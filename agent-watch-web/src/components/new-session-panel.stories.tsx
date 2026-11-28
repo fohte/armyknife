@@ -8,17 +8,26 @@ import {
 } from '#new-session-story-fixtures.test'
 
 const selectedDirectory = exampleSessionDirectories[0]
+type NewSessionPanelStoryArgs = Parameters<typeof NewSessionPanel>[0]
+const paletteArgs = {
+  place: 'palette',
+  state: createNewSessionStoryState(),
+  now: new Date('2026-05-06T12:00:00Z'),
+  onOpenForm: () => undefined,
+  onClose: () => undefined,
+  onStart: () => undefined,
+} satisfies NewSessionPanelStoryArgs
+const paneArgs = {
+  place: 'pane',
+  state: createNewSessionStoryState(),
+  now: new Date('2026-05-06T12:00:00Z'),
+  onClose: () => undefined,
+  onStart: () => undefined,
+} satisfies NewSessionPanelStoryArgs
 
 const meta = {
   component: NewSessionPanel,
-  args: {
-    place: 'palette',
-    state: createNewSessionStoryState(),
-    now: new Date('2026-05-06T12:00:00Z'),
-    onOpenForm: () => undefined,
-    onClose: () => undefined,
-    onStart: () => undefined,
-  },
+  args: paletteArgs,
   decorators: [
     (Story) => (
       <div style={{ width: 'min(680px, 100%)', height: 'min(580px, 80vh)' }}>
@@ -26,18 +35,20 @@ const meta = {
       </div>
     ),
   ],
-} satisfies Meta<typeof NewSessionPanel>
+} satisfies Meta<NewSessionPanelStoryArgs>
 
 export default meta
-type Story = StoryObj<typeof meta>
+type Story = StoryObj<NewSessionPanelStoryArgs>
 
 export const RecentDirectories: Story = {
   name: 'The palette lists recent directories under an empty input',
+  args: paletteArgs,
 }
 
 export const DirectoryQueryHighlightsFirstMatch: Story = {
   name: 'Typing a query highlights the first matching directory',
   args: {
+    ...paletteArgs,
     state: createNewSessionStoryState({
       directoryQuery: 'service',
       directories: exampleSessionDirectories.filter((directory) =>
@@ -50,6 +61,7 @@ export const DirectoryQueryHighlightsFirstMatch: Story = {
 export const ClaudeCodeCanStart: Story = {
   name: 'A chosen directory becomes a chip and Claude Code is highlighted to start',
   args: {
+    ...paletteArgs,
     state: createNewSessionStoryState({
       selectedDirectory: selectedDirectory ?? null,
     }),
@@ -59,6 +71,7 @@ export const ClaudeCodeCanStart: Story = {
 export const CodexOptions: Story = {
   name: 'Codex is highlighted and only its options are listed',
   args: {
+    ...paletteArgs,
     state: createNewSessionStoryState({
       selectedDirectory: selectedDirectory ?? null,
       engine: 'codex',
@@ -69,6 +82,7 @@ export const CodexOptions: Story = {
 export const ModelValues: Story = {
   name: 'The Model row is highlighted with its values and left and right hints',
   args: {
+    ...paletteArgs,
     defaultRow: 'model',
     state: createNewSessionStoryState({
       selectedDirectory: selectedDirectory ?? null,
@@ -79,6 +93,7 @@ export const ModelValues: Story = {
 export const EffortValuesMatchSelectedModel: Story = {
   name: 'Effort lists only the levels accepted by the chosen model',
   args: {
+    ...paletteArgs,
     defaultRow: 'effort',
     state: createNewSessionStoryState({
       selectedDirectory: selectedDirectory ?? null,
@@ -97,6 +112,7 @@ export const EffortValuesMatchSelectedModel: Story = {
 export const WorktreeIsOn: Story = {
   name: 'New worktree from main is on',
   args: {
+    ...paletteArgs,
     defaultRow: 'worktree',
     state: createNewSessionStoryState({
       selectedDirectory: selectedDirectory ?? null,
@@ -108,6 +124,7 @@ export const WorktreeIsOn: Story = {
 export const RestoredDraftWhileWriting: Story = {
   name: 'The restored draft notice appears under the input while writing',
   args: {
+    ...paletteArgs,
     state: createNewSessionStoryState({
       selectedDirectory: selectedDirectory ?? null,
       initialMessage: 'Continue the unfinished task.',
@@ -119,6 +136,7 @@ export const RestoredDraftWhileWriting: Story = {
 export const RestoredDraftWhileChoosing: Story = {
   name: 'The restored draft notice appears under the input while choosing a directory',
   args: {
+    ...paletteArgs,
     state: createNewSessionStoryState({
       directoryQuery: 'service',
       restoredAt: '2026-05-06T12:03:00Z',
@@ -129,6 +147,7 @@ export const RestoredDraftWhileChoosing: Story = {
 export const SessionIsStarting: Story = {
   name: 'Start is dimmed while the session starts',
   args: {
+    ...paletteArgs,
     launchPending: true,
     state: createNewSessionStoryState({
       selectedDirectory: selectedDirectory ?? null,
@@ -139,6 +158,7 @@ export const SessionIsStarting: Story = {
 export const ModelOptionsAreLoading: Story = {
   name: 'Model and Effort show loading while model options are fetched',
   args: {
+    ...paletteArgs,
     defaultRow: 'model',
     state: createNewSessionStoryState({
       selectedDirectory: selectedDirectory ?? null,
@@ -167,6 +187,7 @@ export const ModelOptionsAreLoading: Story = {
 export const LaunchError: Story = {
   name: 'A launch error appears under the input',
   args: {
+    ...paletteArgs,
     state: createNewSessionStoryState({
       selectedDirectory: selectedDirectory ?? null,
       error: 'The session could not be started.',
@@ -176,7 +197,7 @@ export const LaunchError: Story = {
 
 export const IPhoneDirectoryList: Story = {
   name: 'The iPhone hides directory paths and keyboard hints',
-  args: { isMobile: true },
+  args: { ...paletteArgs, isMobile: true },
   decorators: [
     (Story) => (
       <div className="story-mobile-layout" style={{ width: 390, height: 844 }}>
@@ -189,6 +210,7 @@ export const IPhoneDirectoryList: Story = {
 export const IPhoneOptions: Story = {
   name: 'The iPhone lists both engines and their options',
   args: {
+    ...paletteArgs,
     isMobile: true,
     state: createNewSessionStoryState({
       selectedDirectory: selectedDirectory ?? null,
@@ -205,5 +227,5 @@ export const IPhoneOptions: Story = {
 
 export const PaneDirectoryChooser: Story = {
   name: 'The directory step outside the palette labels Enter as Choose',
-  args: { place: 'pane' },
+  args: paneArgs,
 }

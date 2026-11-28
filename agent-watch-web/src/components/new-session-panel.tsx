@@ -23,10 +23,11 @@ type NewSessionPanelBaseProps = {
   onStart: (request: LaunchSessionRequest) => void
 }
 
-type NewSessionPanelProps = NewSessionPanelBaseProps & {
-  place: 'palette' | 'pane'
-  onOpenForm?: () => void
-}
+type NewSessionPanelProps = NewSessionPanelBaseProps &
+  (
+    | { place: 'palette'; onOpenForm: () => void }
+    | { place: 'pane'; onOpenForm?: undefined }
+  )
 
 function directoryName(path: string) {
   return path.split('/').filter(Boolean).at(-1) ?? path
@@ -62,9 +63,7 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
       : `${panelId}-directory-option-${String(activeDirectoryIndex)}`
     : `${listId}-${state.engine}-${activeRow}`
   const onOpenForm =
-    place === 'palette'
-      ? (props.onOpenForm ?? (() => undefined))
-      : () => undefined
+    props.place === 'palette' ? props.onOpenForm : () => undefined
   const handleKeyDown = useNewSessionPanelKeys({
     state,
     place,
@@ -92,7 +91,7 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
     state.chooseDirectory(directory)
     setActiveRow('engine')
     inputRef.current?.focus()
-    if (props.place === 'palette') props.onOpenForm?.()
+    if (props.place === 'palette') props.onOpenForm()
   }
 
   const start = () => {

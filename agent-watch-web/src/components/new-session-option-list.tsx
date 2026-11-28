@@ -114,10 +114,8 @@ export function NewSessionOptionList({
           ({ id: modelId }) => modelId === defaultModel,
         )
         const defaultModelLabel =
-          defaultModel === null
-            ? null
-            : (models.find(({ id: modelId }) => modelId === defaultModel)
-                ?.label ?? 'Default')
+          models.find(({ id: modelId }) => modelId === defaultModel)?.label ??
+          null
         const activeModel = options.activeModelOption
         const efforts = activeModel?.efforts ?? []
         const defaultEffort = activeModel?.defaultEffort ?? null

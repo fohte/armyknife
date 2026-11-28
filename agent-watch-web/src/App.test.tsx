@@ -550,7 +550,11 @@ function createSessionLaunchFetcher(
 
 async function waitForDirectoryResults() {
   await act(async () => {
-    await new Promise<void>((resolve) => window.setTimeout(resolve, 200))
+    await vi.waitFor(() => {
+      expect(
+        container.querySelector('[aria-label="Directories"] [role="option"]'),
+      ).not.toBeNull()
+    })
   })
 }
 

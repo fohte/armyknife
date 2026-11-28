@@ -13,6 +13,7 @@ import { type NewSessionState, useNewSession } from '#use-new-session'
 let container: HTMLDivElement
 let root: Root | null = null
 let currentState: NewSessionState | null = null
+let directoryFetchCount = 0
 
 function NewSessionHarness({ active = true }: { active?: boolean } = {}) {
   currentState = useNewSession(active)
@@ -41,7 +42,10 @@ async function flushRequests() {
 
 async function flushDirectoryRequest() {
   await act(async () => {
-    await new Promise((resolve) => window.setTimeout(resolve, 200))
+    await vi.waitFor(() => {
+      expect(directoryFetchCount).toBeGreaterThan(0)
+      expect(currentState?.isLoadingDirectories).toBe(false)
+    })
   })
 }
 
@@ -49,6 +53,7 @@ afterEach(() => {
   if (root !== null) act(() => root?.unmount())
   root = null
   currentState = null
+  directoryFetchCount = 0
   window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
   container.remove()
   vi.unstubAllGlobals()
@@ -406,6 +411,7 @@ it('uses profile defaults after clearing an effort unsupported by the default mo
   }
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
+    if (url.startsWith('/api/directories')) directoryFetchCount += 1
     const body =
       url === '/api/model-options?engine=claude'
         ? modelOptions

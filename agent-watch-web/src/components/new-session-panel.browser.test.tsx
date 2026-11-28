@@ -143,7 +143,18 @@ async function renderPanel(testCase: PanelCase) {
     )
   })
   await act(async () => {
-    await new Promise((resolve) => window.setTimeout(resolve, 200))
+    await vi.waitFor(() => {
+      if (
+        testCase.initial?.selectedDirectory === null ||
+        testCase.initial?.selectedDirectory === undefined
+      ) {
+        expect(
+          container.querySelector('[aria-label="Directories"] [role="option"]'),
+        ).not.toBeNull()
+        return
+      }
+      expect(requireRadio('Orbit').textContent).toBe('Orbit')
+    })
   })
 }
 
@@ -285,7 +296,11 @@ const keyCases: PanelCase[] = [
     action: async () => {
       await key('{ArrowDown}')
       await userEvent.type(requireInput(), 'service')
-      await new Promise((resolve) => window.setTimeout(resolve, 200))
+      await vi.waitFor(() => {
+        expect(snapshot().selectedOption).toBe(
+          'Select directory /Users/example/work/service',
+        )
+      })
     },
     expected: {
       startCalls: [],
@@ -513,6 +528,83 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-model',
+      checkedValues: ['off', 'Orbit', 'medium'],
+    },
+  },
+  {
+    name: 'ArrowDown moves rows after typing a message',
+    initial: { selectedDirectory },
+    action: async () => {
+      await userEvent.type(requireInput(), 'task')
+      await key('{ArrowDown}')
+    },
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: 'task',
+      selectedOption: 'codex-engine',
+      checkedValues: ['off', 'Orbit', 'medium'],
+    },
+  },
+  {
+    name: 'ArrowUp moves rows after typing a message',
+    initial: { selectedDirectory },
+    defaultRow: 'worktree',
+    action: async () => {
+      await userEvent.type(requireInput(), 'task')
+      await key('{ArrowUp}')
+    },
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: 'task',
+      selectedOption: 'codex-engine',
+      checkedValues: ['off', 'Orbit', 'medium'],
+    },
+  },
+  {
+    name: 'ArrowRight changes the model after typing a message',
+    initial: { selectedDirectory },
+    defaultRow: 'model',
+    action: async () => {
+      await userEvent.type(requireInput(), 'task')
+      await key('{ArrowRight}')
+    },
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: 'task',
+      selectedOption: 'claude-model',
+      checkedValues: ['off', 'Comet', 'high'],
+    },
+  },
+  {
+    name: 'ArrowLeft changes effort after typing a message',
+    initial: {
+      selectedDirectory,
+      selections: {
+        claude: { model: null, effort: 'high' },
+        codex: { model: null, effort: null },
+      },
+    },
+    defaultRow: 'effort',
+    action: async () => {
+      await userEvent.type(requireInput(), 'task')
+      await key('{ArrowLeft}')
+    },
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: 'task',
+      selectedOption: 'claude-effort',
       checkedValues: ['off', 'Orbit', 'medium'],
     },
   },
