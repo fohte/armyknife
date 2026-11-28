@@ -34,7 +34,7 @@ export function NewSessionPicker({
         <NewSessionPanel
           isMobile={isMobile}
           launchPending={launchPending}
-          now={now}
+          {...(now === undefined ? {} : { now })}
           onClose={onClose}
           onOpenForm={onOpenForm}
           onStart={onStart}

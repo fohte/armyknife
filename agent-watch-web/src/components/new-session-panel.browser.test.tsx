@@ -695,10 +695,9 @@ const clickCases: PanelCase[] = [
     modelOptions: {
       ...exampleModelOptions,
       defaultEffort: null,
-      models: [
-        { ...exampleModelOptions.models[0], defaultEffort: null },
-        exampleModelOptions.models[1],
-      ],
+      models: exampleModelOptions.models.map((model, index) =>
+        index === 0 ? { ...model, defaultEffort: null } : model,
+      ),
     },
     initial: {
       selectedDirectory,

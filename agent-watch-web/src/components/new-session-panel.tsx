@@ -23,11 +23,10 @@ type NewSessionPanelBaseProps = {
   onStart: (request: LaunchSessionRequest) => void
 }
 
-type NewSessionPanelProps = NewSessionPanelBaseProps &
-  (
-    | { place: 'palette'; onOpenForm: () => void }
-    | { place: 'pane'; onOpenForm?: undefined }
-  )
+type NewSessionPanelProps = NewSessionPanelBaseProps & {
+  place: 'palette' | 'pane'
+  onOpenForm?: () => void
+}
 
 function directoryName(path: string) {
   return path.split('/').filter(Boolean).at(-1) ?? path
@@ -53,6 +52,9 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
     ? state.directoryQuery
     : state.initialMessage
   const inputLabel = choosingDirectory ? 'Directory' : 'First message'
+  const statusText = choosingDirectory
+    ? 'Choose a directory to start'
+    : (state.error ?? (launchPending ? 'Waiting for session feed…' : undefined))
   const listId = `${panelId}-list`
   const activeDescendant = choosingDirectory
     ? state.directories[activeDirectoryIndex] === undefined
@@ -60,7 +62,9 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
       : `${panelId}-directory-option-${String(activeDirectoryIndex)}`
     : `${listId}-${state.engine}-${activeRow}`
   const onOpenForm =
-    props.place === 'palette' ? props.onOpenForm : () => undefined
+    place === 'palette'
+      ? (props.onOpenForm ?? (() => undefined))
+      : () => undefined
   const handleKeyDown = useNewSessionPanelKeys({
     state,
     place,
@@ -88,7 +92,7 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
     state.chooseDirectory(directory)
     setActiveRow('engine')
     inputRef.current?.focus()
-    if (props.place === 'palette') props.onOpenForm()
+    if (props.place === 'palette') props.onOpenForm?.()
   }
 
   const start = () => {
@@ -135,12 +139,7 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
           statusRole={
             !choosingDirectory && state.error !== null ? 'alert' : 'status'
           }
-          statusText={
-            choosingDirectory
-              ? 'Choose a directory to start'
-              : (state.error ??
-                (launchPending ? 'Waiting for session feed…' : undefined))
-          }
+          {...(statusText === undefined ? {} : { statusText })}
         >
           <div className="new-session-panel-input-row">
             {place === 'palette' ? (
@@ -216,7 +215,7 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
           idPrefix={`${panelId}-directory`}
           isLoading={state.isLoadingDirectories}
           isMobile={isMobile}
-          now={now}
+          {...(now === undefined ? {} : { now })}
           onActiveIndexChange={setActiveDirectoryIndex}
           onSelect={selectDirectory}
           showEnterKey={!isMobile}

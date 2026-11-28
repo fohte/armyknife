@@ -205,8 +205,5 @@ export const IPhoneOptions: Story = {
 
 export const PaneDirectoryChooser: Story = {
   name: 'The directory step outside the palette labels Enter as Choose',
-  args: {
-    place: 'pane',
-    onOpenForm: undefined,
-  },
+  args: { place: 'pane' },
 }

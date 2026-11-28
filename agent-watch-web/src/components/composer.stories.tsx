@@ -5,7 +5,7 @@ import { Composer } from '#components/composer'
 const imagePreview =
   'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs='
 
-const meta = {
+const meta: Meta<typeof Composer> = {
   component: Composer,
   args: {
     children: <textarea aria-label="Message" placeholder="Write a message" />,
