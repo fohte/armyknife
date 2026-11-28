@@ -25,6 +25,7 @@ export function useStartupDeadlineRefresh({
     if (startup !== 'pending' || startupAt === undefined) return
     const delay = startupDeadlineRefreshDelay(startupAt)
     if (delay === null) return
+    // A refresh may return false when superseded, so it cannot trigger a retry.
     const timeout = window.setTimeout(() => {
       void refreshActions()
     }, delay)

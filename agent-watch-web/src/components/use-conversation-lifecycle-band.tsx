@@ -90,7 +90,10 @@ export function useConversationLifecycleBand({
   }, [])
   const retryStuckResume = useCallback(async () => {
     const succeeded = await onRetryStuckResume()
-    if (succeeded) setPaneRefreshKey((current) => current + 1)
+    if (succeeded) {
+      setStartupCause('resumed')
+      setPaneRefreshKey((current) => current + 1)
+    }
     return succeeded
   }, [onRetryStuckResume])
   const pane = (
