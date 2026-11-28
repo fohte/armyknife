@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1016](https://github.com/fohte/armyknife/compare/v0.1.1015...v0.1.1016) (2026-11-28)
+
+
+### Features
+
+* **agent-watch-web:** show sent message on start ([#2459](https://github.com/fohte/armyknife/issues/2459)) ([4ece1f7](https://github.com/fohte/armyknife/commit/4ece1f7a9cee1828aacebe7593fcaab1308649f1))
+
 ## [0.1.1015](https://github.com/fohte/armyknife/compare/v0.1.1014...v0.1.1015) (2026-11-28)
 
 
