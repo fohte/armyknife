@@ -26,6 +26,10 @@ import { SessionStatusPanel } from '#components/session-status-panel'
 import { clearSessionAttachments } from '#components/use-composer-message'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
 import { useSessionLinkTargets } from '#session-link-targets'
+import {
+  SessionOperationProvider,
+  useSessionOperations,
+} from '#session-operation-context'
 import type {
   BackgroundTask,
   ChatItem,
@@ -82,6 +86,111 @@ const actions: SessionActions = {
   openInTerminal: true,
   rewind: false,
 }
+
+it('retries a stuck resume through the session operation and Activity flow', async () => {
+  let startup: 'stuck' | 'pending' = 'stuck'
+  const fetchMock = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(jsonResponse(messagesResponse([])))
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(
+        jsonResponse({
+          ...endedActions,
+          startup,
+          startupAt: '2026-01-01T05:32:00.000Z',
+        }),
+      )
+    }
+    if (url.endsWith('/resume/retry')) {
+      startup = 'pending'
+      return Promise.resolve(jsonResponse({ ok: true }))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  function RetryHarness() {
+    const feedback = useOptionalAsyncActionFeedback()
+    const { pendingOperations } = useSessionOperations()
+    return (
+      <>
+        <output data-testid="retry-operation">
+          {feedback?.actions
+            .map(({ kind, status }) => `${kind}:${status}`)
+            .join('|') ?? ''}
+        </output>
+        <output data-testid="pending-operation">
+          {pendingOperations.map(({ operation }) => operation.type).join('|')}
+        </output>
+        <ConversationPane
+          session={endedSession}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          shouldSkipSessionTreeFetch
+          onSelectSession={() => undefined}
+          onClose={() => undefined}
+        />
+      </>
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <SessionOperationProvider>
+          <RetryHarness />
+        </SessionOperationProvider>
+      </AsyncActionFeedbackProvider>,
+    )
+  })
+  const retryReady = await waitForState(() =>
+    Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        '.stuck-session-band-actions button',
+      ),
+    ).some((button) => button.textContent === 'Retry'),
+  )
+  if (!retryReady) throw new Error('Expected the stuck session Retry button')
+  await userEvent.click(
+    requireElement(
+      Array.from(
+        container.querySelectorAll<HTMLButtonElement>(
+          '.stuck-session-band-actions button',
+        ),
+      ).find((button) => button.textContent === 'Retry'),
+    ),
+  )
+  const retryCompleted = await waitForState(
+    () =>
+      container.querySelector('[data-testid="retry-operation"]')
+        ?.textContent === 'resume_retry:resumeRetried',
+  )
+  if (!retryCompleted) throw new Error('Expected the resume retry result')
+
+  const retryResult = () => ({
+    retryRequests: fetchMock.mock.calls
+      .map(([input, init]) => ({
+        url: requestUrl(input),
+        method: init?.method ?? 'GET',
+      }))
+      .filter(({ url }) => url.endsWith('/resume/retry')),
+    activity: container.querySelector('[data-testid="retry-operation"]')
+      ?.textContent,
+    pendingOperation: container.querySelector(
+      '[data-testid="pending-operation"]',
+    )?.textContent,
+  })
+  expect(retryResult()).toEqual({
+    retryRequests: [
+      { url: '/api/sessions/sample-session/resume/retry', method: 'POST' },
+    ],
+    activity: 'resume_retry:resumeRetried',
+    pendingOperation: '',
+  })
+})
 
 const codexTerminalActions: SessionActions = {
   message: true,

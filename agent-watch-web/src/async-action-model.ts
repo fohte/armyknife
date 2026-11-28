@@ -23,6 +23,9 @@ export type AsyncActionStatus =
   | 'rewinding'
   | 'rewound'
   | 'rewindFailed'
+  | 'retryingResume'
+  | 'resumeRetried'
+  | 'resumeRetryFailed'
   | 'launching'
   | 'launched'
   | 'launchFailed'
@@ -37,6 +40,7 @@ export type AsyncAction = {
     | 'discard'
     | 'command'
     | 'rewind'
+    | 'resume_retry'
     | 'review_document'
     | 'launch'
   status: AsyncActionStatus
@@ -79,10 +83,12 @@ export type AsyncActionOutcome =
     }
   | { status: 'merged' | 'alreadyMerged' | 'queued'; message?: string }
   | { status: 'closed' | 'rewound' }
+  | { status: 'resumeRetried' }
   | { status: 'launched' }
   | { status: 'launchFailed'; error: string }
   | {
-      status: 'mergeFailed' | 'closeFailed' | 'rewindFailed'
+      status:
+        'mergeFailed' | 'closeFailed' | 'rewindFailed' | 'resumeRetryFailed'
       error: string
       checks?: CloseWorktreeChecks
     }
@@ -133,6 +139,7 @@ export function isAsyncActionFailureStatus(status: AsyncActionStatus) {
     status === 'deleteBlocked' ||
     status === 'deleteFailed' ||
     status === 'rewindFailed' ||
+    status === 'resumeRetryFailed' ||
     status === 'commandFailed' ||
     status === 'commandTimedOut' ||
     status === 'reviewDocumentActionFailed' ||
@@ -146,6 +153,7 @@ export function isAsyncActionRunningStatus(status: AsyncActionStatus) {
     status === 'closing' ||
     status === 'deleting' ||
     status === 'rewinding' ||
+    status === 'retryingResume' ||
     status === 'runningCommand' ||
     status === 'reviewDocumentActionRunning' ||
     status === 'launching'
@@ -169,6 +177,8 @@ export function runningStatusFor(kind: AsyncAction['kind']): AsyncActionStatus {
       return 'runningCommand'
     case 'rewind':
       return 'rewinding'
+    case 'resume_retry':
+      return 'retryingResume'
     case 'review_document':
       return 'reviewDocumentActionRunning'
     case 'launch':

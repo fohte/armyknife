@@ -1,0 +1,85 @@
+.stuck-session-band {
+  width: min(712px, calc(100% - 48px));
+  box-sizing: border-box;
+  flex: none;
+  margin: 12px auto 6px;
+  padding: 12px;
+  border: 1px solid var(--aw-color-warning);
+  background: var(--tint-yellow);
+}
+
+.conversation-startup-pending {
+  width: min(712px, calc(100% - 48px));
+  box-sizing: border-box;
+  flex: none;
+  margin: 12px auto 6px;
+  padding: 12px;
+  border: 1px solid var(--aw-border);
+  color: var(--aw-text-secondary);
+  font-size: 13px;
+}
+
+.stuck-session-band-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--aw-text-secondary);
+  font-size: 12px;
+}
+
+.stuck-session-band-copy strong {
+  color: var(--aw-text-primary);
+  font-size: 13px;
+}
+
+.stuck-session-band-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.stuck-session-band-actions [data-slot='button'] {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--aw-border);
+  font-size: 12px;
+}
+
+.stuck-session-band-actions [data-slot='button']:last-child {
+  border-color: var(--aw-color-error);
+  color: var(--aw-color-error);
+}
+
+.stuck-session-band-actions svg {
+  width: 14px;
+  height: 14px;
+}
+
+.conversation-pane[data-mobile='true'] .stuck-session-band {
+  width: 100%;
+  margin: 0;
+  padding: 12px;
+  border-right: 0;
+  border-left: 0;
+}
+
+.conversation-pane[data-mobile='true'] .conversation-startup-pending {
+  width: 100%;
+  margin: 0;
+  border-right: 0;
+  border-left: 0;
+}
+
+.conversation-pane[data-mobile='true'] .stuck-session-band-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.conversation-pane[data-mobile='true']
+  .stuck-session-band-actions
+  [data-slot='button'] {
+  min-height: 44px;
+  font-size: 13px;
+}

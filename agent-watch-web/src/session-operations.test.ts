@@ -182,6 +182,11 @@ const requests: {
     path: 'resume',
   },
   {
+    name: 'retry a stuck session resume',
+    operation: { type: 'resume_retry', sessionId: 'test-session' },
+    path: 'resume/retry',
+  },
+  {
     name: 'interrupt session',
     operation: { type: 'interrupt', sessionId: 'test-session' },
     path: 'interrupt',
@@ -629,6 +634,12 @@ const operationFactories: [
   ],
   ['terminal focus', 'focus', {}, { type: 'focus', sessionId: session.id }],
   ['resume', 'resume', {}, { type: 'resume', sessionId: session.id }],
+  [
+    'retry resume',
+    'resume/retry',
+    {},
+    { type: 'resume_retry', sessionId: session.id },
+  ],
   ['interrupt', 'interrupt', {}, { type: 'interrupt', sessionId: session.id }],
   [
     'title change',

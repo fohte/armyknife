@@ -102,6 +102,8 @@ function requestFor(operation: SessionOperation) {
       return { path: 'focus', body: undefined }
     case 'resume':
       return { path: 'resume', body: undefined }
+    case 'resume_retry':
+      return { path: 'resume/retry', body: undefined }
     case 'interrupt':
       return { path: 'interrupt', body: undefined }
     case 'vibe':
@@ -292,6 +294,8 @@ export function createSessionOperation(
       return ok<SessionOperation, Error>({ type: 'focus', sessionId })
     case 'resume':
       return ok<SessionOperation, Error>({ type: 'resume', sessionId })
+    case 'resume/retry':
+      return ok<SessionOperation, Error>({ type: 'resume_retry', sessionId })
     case 'interrupt':
       return ok<SessionOperation, Error>({ type: 'interrupt', sessionId })
     case 'title': {

@@ -519,6 +519,7 @@ export function useConversationPaneData({
     messagesLoadedAt,
     pruneOldMessages,
     refresh,
+    refreshActions,
     refreshForOperation,
     setError,
   }

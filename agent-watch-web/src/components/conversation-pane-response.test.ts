@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import {
   isConversationResponse,
   isReviewDocumentResponse,
+  isSessionActions,
   isSessionTreeResponse,
 } from '#components/conversation-pane-response'
 
@@ -36,6 +37,47 @@ const groupedToolSummary = (items: unknown[]) => ({
   summary: 'Read ×1',
   operations: [{ tool: 'Read', target: 'fixture/source.rs', failed: false }],
   items,
+})
+
+it.each([
+  {
+    name: 'accepts pending and stuck startup details',
+    actions: {
+      message: false,
+      answerQuestion: false,
+      interrupt: false,
+      openInTerminal: true,
+      rewind: false,
+      startup: 'stuck',
+      startupAt: '2026-01-01T05:32:00.000Z',
+    },
+    expected: true,
+  },
+  {
+    name: 'accepts legacy actions without startup details',
+    actions: {
+      message: true,
+      answerQuestion: false,
+      interrupt: false,
+      openInTerminal: false,
+      rewind: false,
+    },
+    expected: true,
+  },
+  {
+    name: 'rejects an unknown startup state',
+    actions: {
+      message: true,
+      answerQuestion: false,
+      interrupt: false,
+      openInTerminal: false,
+      rewind: false,
+      startup: 'starting',
+    },
+    expected: false,
+  },
+])('$name', ({ actions, expected }) => {
+  expect(isSessionActions(actions)).toEqual(expected)
 })
 
 it.each([

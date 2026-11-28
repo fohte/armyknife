@@ -338,6 +338,8 @@ export type SessionActions = {
   message: boolean
   answerQuestion: boolean
   resume?: boolean
+  startup?: 'pending' | 'stuck'
+  startupAt?: string
   resumeDisabledReason?: 'noTmux' | 'workingDirectoryMissing'
   permission?: { approve: boolean; reject: boolean }
   interrupt: boolean
