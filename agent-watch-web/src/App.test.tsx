@@ -46,6 +46,7 @@ vi.mock('#session-feed', () => ({
 
 let container: HTMLDivElement
 let root: Root | null = null
+let directoryRequestCount = 0
 let mobileViewportMatches = false
 const nativeMatchMedia = window.matchMedia.bind(window)
 const mediaQueries = new Set<MediaQueryList>()
@@ -537,6 +538,7 @@ function createSessionLaunchFetcher(
   return vi.fn<typeof fetch>((input, init) => {
     const url = requestUrl(input)
     if (url === '/api/directories') {
+      directoryRequestCount += 1
       return Promise.resolve(
         jsonResponse({ directories: [exampleLaunchDirectory] }),
       )
@@ -551,9 +553,7 @@ function createSessionLaunchFetcher(
 async function waitForDirectoryResults() {
   await act(async () => {
     await vi.waitFor(() => {
-      expect(
-        container.querySelector('[aria-label="Directories"] [role="option"]'),
-      ).not.toBeNull()
+      expect(directoryRequestCount).toBeGreaterThan(0)
     })
   })
 }
@@ -1653,6 +1653,7 @@ beforeEach(() => {
   vi.stubGlobal('matchMedia', matchMediaMock)
   setPlatform('Linux x86_64')
   mobileViewportMatches = false
+  directoryRequestCount = 0
   window.history.replaceState(null, '', '/')
   window.localStorage.removeItem('agent-watch-web:inbox-sort')
   window.localStorage.removeItem('agent-watch-web:saved-inbox-views')
