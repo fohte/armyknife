@@ -24,6 +24,7 @@ import { formatMessageTime } from '#components/message-time'
 import { SessionConversationCacheProvider } from '#components/session-conversation-cache'
 import { SessionStatusPanel } from '#components/session-status-panel'
 import { clearSessionAttachments } from '#components/use-composer-message'
+import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
 import { useSessionLinkTargets } from '#session-link-targets'
 import {
@@ -207,6 +208,81 @@ it('retries a stuck resume through the session operation and Activity flow', asy
     activity: 'resume_retry:resumeRetried',
     pendingOperation: '',
     retryDisabledDuringRequest: true,
+  })
+})
+
+it('refreshes actions when the retry request fails', async () => {
+  const fetchMock = vi.fn<typeof fetch>(() =>
+    Promise.resolve(
+      jsonResponse({ error: 'session startup is not stuck' }, 409),
+    ),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  const refreshActions = vi.fn<() => Promise<boolean>>().mockResolvedValue(true)
+
+  function RetryFailureHarness() {
+    const { run } = useSessionOperations()
+    const [outcome, setOutcome] = useState('pending')
+    const { retryResume } = useConversationPaneResumeRetry({
+      sessionId: 'sample-session',
+      sessionTitle: 'Choose a retry policy',
+      timelineIndex: 0,
+      refreshActions,
+      setError: () => {},
+      run,
+    })
+
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            void retryResume().then((result) => {
+              setOutcome(String(result))
+            })
+          }}
+        >
+          Retry
+        </button>
+        <output data-testid="retry-outcome">{outcome}</output>
+      </>
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <RetryFailureHarness />
+      </SessionOperationProvider>,
+    )
+  })
+  const retryButton = requireElement(
+    container.querySelector<HTMLButtonElement>('button'),
+  )
+  await userEvent.click(retryButton)
+  const completed = await waitForState(
+    () =>
+      container.querySelector('[data-testid="retry-outcome"]')?.textContent ===
+      'false',
+  )
+  if (!completed) throw new Error('Expected the failed retry result')
+
+  const retryFailureResult = () => ({
+    requests: fetchMock.mock.calls.map(([input, init]) => ({
+      url: requestUrl(input),
+      method: init?.method ?? 'GET',
+    })),
+    refreshCalls: refreshActions.mock.calls.length,
+    outcome: container.querySelector('[data-testid="retry-outcome"]')
+      ?.textContent,
+  })
+  expect(retryFailureResult()).toEqual({
+    requests: [
+      { url: '/api/sessions/sample-session/resume/retry', method: 'POST' },
+    ],
+    refreshCalls: 1,
+    outcome: 'false',
   })
 })
 

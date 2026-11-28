@@ -15,6 +15,7 @@ type ConversationLifecycleBandProps = {
   isMobile: boolean
   canOpenInTerminal: boolean
   paneVisible: boolean
+  retryPending?: boolean
   pane: ReactNode
   onResume: () => void
   onTogglePane: () => void
@@ -35,6 +36,7 @@ export function ConversationLifecycleBand({
   isMobile,
   canOpenInTerminal,
   paneVisible,
+  retryPending = false,
   pane,
   onResume,
   onTogglePane,
@@ -50,6 +52,7 @@ export function ConversationLifecycleBand({
         isMobile={isMobile}
         canOpenInTerminal={canOpenInTerminal}
         paneVisible={paneVisible}
+        retryPending={retryPending}
         pane={pane}
         onTogglePane={onTogglePane}
         onOpenInTerminal={onOpenInTerminal}

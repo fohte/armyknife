@@ -41,7 +41,7 @@ export function useConversationPaneResumeRetry({
       setIsRetrying(true)
       const attempt = (async (): Promise<AsyncActionOutcome> => {
         const result = await run(operation)
-        if (result.isOk()) await refreshActions()
+        await refreshActions()
         return result.match(
           () => ({ status: 'resumeRetried' }),
           (requestError) => ({

@@ -21,13 +21,18 @@ function bandOutput(calls: string[]) {
   return {
     heading: textContent('strong'),
     detail: textContent('.stuck-session-band-copy span'),
-    buttons: buttons.map((button) => button.innerText.trim()),
+    buttons: buttons.map((button) => ({
+      label: button.getAttribute('aria-label') ?? button.innerText.trim(),
+      expanded: button.getAttribute('aria-expanded'),
+      title: button.getAttribute('title'),
+      disabled: button.disabled,
+    })),
     calls,
   }
 }
 let root: Root | null = null
 
-function render(isMobile: boolean) {
+function render(isMobile: boolean, retryPending = false) {
   const calls: string[] = []
   act(() => {
     root?.render(
@@ -37,6 +42,7 @@ function render(isMobile: boolean) {
         isMobile={isMobile}
         canOpenInTerminal
         paneVisible={false}
+        retryPending={retryPending}
         pane={<pre>captured pane</pre>}
         onTogglePane={() => calls.push('toggle')}
         onOpenInTerminal={() => calls.push('terminal')}
@@ -74,7 +80,22 @@ it('shows the stuck actions and copy on desktop', async () => {
   expect(bandOutput(calls)).toEqual({
     heading: "Session hasn't started",
     detail: 'Resumed at — · no reply after 20 s',
-    buttons: ['Show pane', 'Open in terminal', 'Retry', 'Close session'],
+    buttons: [
+      {
+        label: 'Show pane',
+        expanded: 'false',
+        title: null,
+        disabled: false,
+      },
+      {
+        label: 'Open in terminal',
+        expanded: null,
+        title: 'Open in terminal',
+        disabled: false,
+      },
+      { label: 'Retry', expanded: null, title: null, disabled: false },
+      { label: 'Close session', expanded: null, title: null, disabled: false },
+    ],
     calls: ['toggle', 'terminal', 'retry', 'close'],
   })
 })
@@ -91,7 +112,42 @@ it('shows the stuck actions and copy on a phone', async () => {
   expect(bandOutput(calls)).toEqual({
     heading: "Session hasn't started",
     detail: 'Sent at — · no reply after 20 s',
-    buttons: ['Show pane', 'Retry', 'Close session'],
+    buttons: [
+      {
+        label: 'Show pane',
+        expanded: 'false',
+        title: null,
+        disabled: false,
+      },
+      { label: 'Retry', expanded: null, title: null, disabled: false },
+      { label: 'Close session', expanded: null, title: null, disabled: false },
+    ],
     calls: ['toggle', 'retry', 'close'],
+  })
+})
+
+it('disables Retry while a request is pending', () => {
+  const calls = render(false, true)
+
+  expect(bandOutput(calls)).toEqual({
+    heading: "Session hasn't started",
+    detail: 'Resumed at — · no reply after 20 s',
+    buttons: [
+      {
+        label: 'Show pane',
+        expanded: 'false',
+        title: null,
+        disabled: false,
+      },
+      {
+        label: 'Open in terminal',
+        expanded: null,
+        title: 'Open in terminal',
+        disabled: false,
+      },
+      { label: 'Retry', expanded: null, title: null, disabled: true },
+      { label: 'Close session', expanded: null, title: null, disabled: false },
+    ],
+    calls: [],
   })
 })

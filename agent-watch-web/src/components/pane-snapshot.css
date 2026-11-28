@@ -12,9 +12,20 @@
   gap: 10px;
   padding: 4px 8px 4px 12px;
   border-bottom: 1px solid var(--aw-border);
-  color: var(--aw-text-primary);
+  background: #141414;
+  color: var(--aw-text-muted);
   font-size: 12px;
   font-weight: 700;
+}
+
+.stuck-pane-snapshot-header > svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.stuck-pane-snapshot-header > span {
+  color: var(--aw-text-primary);
 }
 
 .stuck-pane-snapshot-updated {

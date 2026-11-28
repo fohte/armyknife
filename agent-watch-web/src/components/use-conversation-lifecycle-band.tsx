@@ -1,0 +1,136 @@
+import { useCallback, useState } from 'react'
+
+import { ConversationLifecycleBand } from '#components/conversation-lifecycle-band'
+import { PaneSnapshot } from '#components/pane-snapshot'
+import type { PermissionRequestIdentity } from '#components/permission-card'
+import { usePaneSnapshot } from '#components/use-pane-snapshot'
+import { useSessionResume } from '#components/use-session-resume'
+import type { SessionActions } from '#types'
+
+type ConversationAction = (
+  action: string,
+  payload?: Record<string, unknown>,
+  permissionIdentity?: PermissionRequestIdentity,
+) => Promise<boolean>
+
+type UseConversationLifecycleBandOptions = {
+  sessionId: string
+  sessionRefreshKey: number
+  startup: SessionActions['startup']
+  startupAt: SessionActions['startupAt']
+  isEnded: boolean
+  isResuming: boolean
+  endedAt: string | undefined
+  canResume: boolean
+  resumeDisabledReason: SessionActions['resumeDisabledReason']
+  canOpenInTerminal: boolean
+  isMobile: boolean
+  retryPending: boolean
+  onAction: ConversationAction
+  onOpenInTerminal?: (() => void) | undefined
+  onRetryStuckResume: () => Promise<boolean>
+  onClose?: (() => void) | undefined
+}
+
+export function useConversationLifecycleBand({
+  sessionId,
+  sessionRefreshKey,
+  startup,
+  startupAt,
+  isEnded,
+  isResuming,
+  endedAt,
+  canResume,
+  resumeDisabledReason,
+  canOpenInTerminal,
+  isMobile,
+  retryPending,
+  onAction,
+  onOpenInTerminal,
+  onRetryStuckResume,
+  onClose,
+}: UseConversationLifecycleBandOptions) {
+  const [startupCause, setStartupCause] = useState<'resumed' | 'sent'>(
+    'resumed',
+  )
+  const onLifecycleAction = useCallback(
+    (
+      action: string,
+      payload?: Record<string, unknown>,
+      permissionIdentity?: PermissionRequestIdentity,
+    ) => {
+      if (action === 'messages') setStartupCause('sent')
+      if (action === 'resume') setStartupCause('resumed')
+      return onAction(action, payload, permissionIdentity)
+    },
+    [onAction],
+  )
+  const { isPending: isResumePending, resume } = useSessionResume(
+    sessionId,
+    isEnded,
+    isResuming,
+    onLifecycleAction,
+  )
+  const openInTerminal = useCallback(() => {
+    if (onOpenInTerminal === undefined) {
+      void onAction('focus')
+    } else {
+      onOpenInTerminal()
+    }
+  }, [onAction, onOpenInTerminal])
+  const [paneVisible, setPaneVisible] = useState(false)
+  const [paneRefreshKey, setPaneRefreshKey] = useState(0)
+  const paneSnapshot = usePaneSnapshot({
+    sessionId,
+    enabled: paneVisible && startup === 'stuck',
+    refreshKey: `${String(sessionRefreshKey)}:${String(paneRefreshKey)}`,
+  })
+  const togglePane = useCallback(() => {
+    setPaneVisible((visible) => !visible)
+  }, [])
+  const retryStuckResume = useCallback(async () => {
+    const succeeded = await onRetryStuckResume()
+    if (succeeded) setPaneRefreshKey((current) => current + 1)
+    return succeeded
+  }, [onRetryStuckResume])
+  const pane = (
+    <PaneSnapshot
+      snapshot={paneSnapshot.snapshot}
+      loading={paneSnapshot.loading}
+      error={paneSnapshot.error}
+      isMobile={isMobile}
+      onRefresh={() => void paneSnapshot.refresh()}
+    />
+  )
+  const lifecycleBand =
+    isEnded || startup !== undefined ? (
+      <ConversationLifecycleBand
+        endedAt={endedAt}
+        startup={startup}
+        startupAt={startupAt}
+        startKind={startupCause}
+        isEnded={isEnded}
+        isResuming={isResumePending}
+        canResume={canResume}
+        resumeDisabledReason={resumeDisabledReason}
+        isMobile={isMobile}
+        canOpenInTerminal={canOpenInTerminal}
+        paneVisible={paneVisible}
+        pane={pane}
+        onResume={resume}
+        onTogglePane={togglePane}
+        onOpenInTerminal={openInTerminal}
+        onRetry={() => {
+          void retryStuckResume()
+        }}
+        retryPending={retryPending}
+        onClose={onClose ?? (() => undefined)}
+      />
+    ) : null
+
+  return {
+    lifecycleBand,
+    onLifecycleAction,
+    openInTerminal,
+  }
+}

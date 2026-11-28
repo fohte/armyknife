@@ -97,7 +97,7 @@ it('refreshes session actions once just after the startup deadline', async () =>
   })
 })
 
-it('retries a failed deadline refresh with bounded delays', async () => {
+it('does not retry a failed deadline refresh', async () => {
   const refresh = vi
     .fn<() => Promise<boolean>>()
     .mockResolvedValueOnce(false)
@@ -112,18 +112,12 @@ it('retries a failed deadline refresh with bounded delays', async () => {
   })
   const afterDeadline = refresh.mock.calls.length
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(1_000)
-  })
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(2_000)
-  })
-  await act(async () => {
     await vi.advanceTimersByTimeAsync(30_000)
   })
 
-  const retryResult = () => ({
+  const refreshResult = () => ({
     afterDeadline,
     totalCalls: refresh.mock.calls.length,
   })
-  expect(retryResult()).toEqual({ afterDeadline: 1, totalCalls: 3 })
+  expect(refreshResult()).toEqual({ afterDeadline: 1, totalCalls: 1 })
 })

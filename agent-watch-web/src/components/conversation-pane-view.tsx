@@ -12,7 +12,6 @@ import type {
   CommandOutputRefresh,
   CommandOutputStart,
 } from '#components/command-result-message'
-import { ConversationLifecycleBand } from '#components/conversation-lifecycle-band'
 import { ConversationPaneHeader } from '#components/conversation-pane-header'
 import type { EditorReviewDocumentState } from '#components/conversation-pane-response'
 import { ConversationSelectionReply } from '#components/conversation-selection-reply'
@@ -21,7 +20,6 @@ import { getConversationStatusBandState } from '#components/conversation-status-
 import { ConversationTimeline } from '#components/conversation-timeline'
 import { FileDropIndicator } from '#components/file-drop-indicator'
 import { MessageComposer } from '#components/message-composer'
-import { PaneSnapshot } from '#components/pane-snapshot'
 import type {
   PendingPermissionActions,
   PermissionRequestIdentity,
@@ -31,13 +29,12 @@ import { scrollToConversationStatusCard } from '#components/scroll-to-conversati
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import { SessionUsageRow } from '#components/session-usage-row'
 import { useConversationCommandOutputHighlight } from '#components/use-conversation-command-output-highlight'
+import { useConversationLifecycleBand } from '#components/use-conversation-lifecycle-band'
 import { useConversationMessageElements } from '#components/use-conversation-message-elements'
 import { useConversationPaneComposer } from '#components/use-conversation-pane-composer'
 import { useConversationPaneInput } from '#components/use-conversation-pane-input'
 import { useConversationPaneScrolling } from '#components/use-conversation-pane-scrolling'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
-import { usePaneSnapshot } from '#components/use-pane-snapshot'
-import { useSessionResume } from '#components/use-session-resume'
 import { useSessionLinkTargets } from '#session-link-targets'
 import type {
   BackgroundTask,
@@ -187,39 +184,25 @@ export function ConversationPaneView({
   const sessionUsage =
     usage?.sessions.find((entry) => entry.sessionId === session.id) ?? null
   const isEnded = actions?.message === false
-  const [startupCause, setStartupCause] = useState<'resumed' | 'sent'>(
-    'resumed',
-  )
-  const onLifecycleAction = useCallback(
-    (
-      action: string,
-      payload?: Record<string, unknown>,
-      permissionIdentity?: PermissionRequestIdentity,
-    ) => {
-      if (action === 'messages') setStartupCause('sent')
-      if (action === 'resume') setStartupCause('resumed')
-      return onAction(action, payload, permissionIdentity)
-    },
-    [onAction],
-  )
-  const { isPending: isResumePending, resume } = useSessionResume(
-    session.id,
-    isEnded,
-    isResuming,
-    onLifecycleAction,
-  )
-  const [paneVisible, setPaneVisible] = useState(false)
-  const [paneRefreshKey, setPaneRefreshKey] = useState(0)
-  const paneSnapshot = usePaneSnapshot({
-    sessionId: session.id,
-    enabled: paneVisible && actions?.startup === 'stuck',
-    refreshKey: `${String(sessionRefreshKey)}:${String(paneRefreshKey)}`,
-  })
-  const retryStuckResume = useCallback(async () => {
-    const succeeded = await onRetryStuckResume()
-    if (succeeded) setPaneRefreshKey((current) => current + 1)
-    return succeeded
-  }, [onRetryStuckResume])
+  const { lifecycleBand, onLifecycleAction, openInTerminal } =
+    useConversationLifecycleBand({
+      sessionId: session.id,
+      sessionRefreshKey,
+      startup: actions?.startup,
+      startupAt: actions?.startupAt,
+      isEnded,
+      isResuming,
+      endedAt: session.updatedAt,
+      canResume: actions?.resume !== false,
+      resumeDisabledReason: actions?.resumeDisabledReason,
+      canOpenInTerminal: actions?.openInTerminal ?? false,
+      isMobile,
+      retryPending,
+      onAction,
+      onOpenInTerminal,
+      onRetryStuckResume,
+      onClose,
+    })
   const currentDate = new Date()
   const currentYear = currentDate.getFullYear()
   const currentMonth = currentDate.getMonth()
@@ -289,13 +272,6 @@ export function ConversationPaneView({
   const selectLinkedSession = useCallback((id: string) => {
     onSelectSessionRef.current(id)
   }, [])
-  const openInTerminal = useCallback(() => {
-    if (onOpenInTerminal === undefined) {
-      void onAction('focus')
-    } else {
-      onOpenInTerminal()
-    }
-  }, [onAction, onOpenInTerminal])
   const rewindMessage = useCallback(
     (
       messageId: string,
@@ -460,40 +436,7 @@ export function ConversationPaneView({
       />
 
       <div className="conversation-merge-band-slot" ref={setMergeBandTarget} />
-      {isEnded || actions?.startup !== undefined ? (
-        <ConversationLifecycleBand
-          endedAt={session.updatedAt}
-          startup={actions.startup}
-          startupAt={actions.startupAt}
-          startKind={startupCause}
-          isEnded={isEnded}
-          isResuming={isResumePending}
-          canResume={actions.resume !== false}
-          resumeDisabledReason={actions.resumeDisabledReason}
-          isMobile={isMobile}
-          canOpenInTerminal={actions.openInTerminal}
-          paneVisible={paneVisible}
-          pane={
-            <PaneSnapshot
-              snapshot={paneSnapshot.snapshot}
-              loading={paneSnapshot.loading}
-              error={paneSnapshot.error}
-              isMobile={isMobile}
-              onRefresh={() => void paneSnapshot.refresh()}
-            />
-          }
-          onResume={resume}
-          onTogglePane={() => {
-            setPaneVisible((visible) => !visible)
-          }}
-          onOpenInTerminal={openInTerminal}
-          onRetry={() => {
-            void retryStuckResume()
-          }}
-          retryPending={retryPending}
-          onClose={onClose ?? (() => undefined)}
-        />
-      ) : (
+      {lifecycleBand ?? (
         <>
           <ConversationStatusBand
             state={statusBandState}
