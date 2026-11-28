@@ -455,6 +455,9 @@ export function AppWorkspace({
           <NewSessionPicker
             isMobile={state.isMobile}
             launchPending={state.pendingLaunch !== null}
+            onOpenForm={() => {
+              actions.openNewSession('form')
+            }}
             onClose={actions.closeNewSession}
             onStart={actions.onStart}
             state={newSession}

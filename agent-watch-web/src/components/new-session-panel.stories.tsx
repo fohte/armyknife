@@ -1,0 +1,212 @@
+import type { Meta, StoryObj } from '@storybook/react-vite'
+
+import { NewSessionPanel } from '#components/new-session-panel'
+import {
+  createNewSessionStoryState,
+  exampleModelOptions,
+  exampleSessionDirectories,
+} from '#new-session-story-fixtures.test'
+
+const selectedDirectory = exampleSessionDirectories[0]
+
+const meta = {
+  component: NewSessionPanel,
+  args: {
+    place: 'palette',
+    state: createNewSessionStoryState(),
+    now: new Date('2026-05-06T12:00:00Z'),
+    onOpenForm: () => undefined,
+    onClose: () => undefined,
+    onStart: () => undefined,
+  },
+  decorators: [
+    (Story) => (
+      <div style={{ width: 'min(680px, 100%)', height: 'min(580px, 80vh)' }}>
+        <Story />
+      </div>
+    ),
+  ],
+} satisfies Meta<typeof NewSessionPanel>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+export const RecentDirectories: Story = {
+  name: 'The palette lists recent directories under an empty input',
+}
+
+export const DirectoryQueryHighlightsFirstMatch: Story = {
+  name: 'Typing a query highlights the first matching directory',
+  args: {
+    state: createNewSessionStoryState({
+      directoryQuery: 'service',
+      directories: exampleSessionDirectories.filter((directory) =>
+        directory.path.includes('service'),
+      ),
+    }),
+  },
+}
+
+export const ClaudeCodeCanStart: Story = {
+  name: 'A chosen directory becomes a chip and Claude Code is highlighted to start',
+  args: {
+    state: createNewSessionStoryState({
+      selectedDirectory: selectedDirectory ?? null,
+    }),
+  },
+}
+
+export const CodexOptions: Story = {
+  name: 'Codex is highlighted and only its options are listed',
+  args: {
+    state: createNewSessionStoryState({
+      selectedDirectory: selectedDirectory ?? null,
+      engine: 'codex',
+    }),
+  },
+}
+
+export const ModelValues: Story = {
+  name: 'The Model row is highlighted with its values and left and right hints',
+  args: {
+    defaultRow: 'model',
+    state: createNewSessionStoryState({
+      selectedDirectory: selectedDirectory ?? null,
+    }),
+  },
+}
+
+export const EffortValuesMatchSelectedModel: Story = {
+  name: 'Effort lists only the levels accepted by the chosen model',
+  args: {
+    defaultRow: 'effort',
+    state: createNewSessionStoryState({
+      selectedDirectory: selectedDirectory ?? null,
+      engineOptions: {
+        ...createNewSessionStoryState().engineOptions,
+        claude: {
+          ...createNewSessionStoryState().engineOptions.claude,
+          selectedModel: 'fixture-model-comet',
+          activeModelOption: exampleModelOptions.models[1],
+        },
+      },
+    }),
+  },
+}
+
+export const WorktreeIsOn: Story = {
+  name: 'New worktree from main is on',
+  args: {
+    defaultRow: 'worktree',
+    state: createNewSessionStoryState({
+      selectedDirectory: selectedDirectory ?? null,
+      worktree: true,
+    }),
+  },
+}
+
+export const RestoredDraftWhileWriting: Story = {
+  name: 'The restored draft notice appears under the input while writing',
+  args: {
+    state: createNewSessionStoryState({
+      selectedDirectory: selectedDirectory ?? null,
+      initialMessage: 'Continue the unfinished task.',
+      restoredAt: '2026-05-06T12:03:00Z',
+    }),
+  },
+}
+
+export const RestoredDraftWhileChoosing: Story = {
+  name: 'The restored draft notice appears under the input while choosing a directory',
+  args: {
+    state: createNewSessionStoryState({
+      directoryQuery: 'service',
+      restoredAt: '2026-05-06T12:03:00Z',
+    }),
+  },
+}
+
+export const SessionIsStarting: Story = {
+  name: 'Start is dimmed while the session starts',
+  args: {
+    launchPending: true,
+    state: createNewSessionStoryState({
+      selectedDirectory: selectedDirectory ?? null,
+    }),
+  },
+}
+
+export const ModelOptionsAreLoading: Story = {
+  name: 'Model and Effort show loading while model options are fetched',
+  args: {
+    defaultRow: 'model',
+    state: createNewSessionStoryState({
+      selectedDirectory: selectedDirectory ?? null,
+      engineOptions: {
+        claude: {
+          modelOptions: null,
+          isLoading: true,
+          error: null,
+          selectedModel: null,
+          selectedEffort: null,
+          activeModelOption: undefined,
+        },
+        codex: {
+          modelOptions: null,
+          isLoading: true,
+          error: null,
+          selectedModel: null,
+          selectedEffort: null,
+          activeModelOption: undefined,
+        },
+      },
+    }),
+  },
+}
+
+export const LaunchError: Story = {
+  name: 'A launch error appears under the input',
+  args: {
+    state: createNewSessionStoryState({
+      selectedDirectory: selectedDirectory ?? null,
+      error: 'The session could not be started.',
+    }),
+  },
+}
+
+export const IPhoneDirectoryList: Story = {
+  name: 'The iPhone hides directory paths and keyboard hints',
+  args: { isMobile: true },
+  decorators: [
+    (Story) => (
+      <div className="story-mobile-layout" style={{ width: 390, height: 844 }}>
+        <Story />
+      </div>
+    ),
+  ],
+}
+
+export const IPhoneOptions: Story = {
+  name: 'The iPhone lists both engines and their options',
+  args: {
+    isMobile: true,
+    state: createNewSessionStoryState({
+      selectedDirectory: selectedDirectory ?? null,
+    }),
+  },
+  decorators: [
+    (Story) => (
+      <div className="story-mobile-layout" style={{ width: 390, height: 844 }}>
+        <Story />
+      </div>
+    ),
+  ],
+}
+
+export const PaneDirectoryChooser: Story = {
+  name: 'The directory step outside the palette labels Enter as Choose',
+  args: {
+    place: 'pane',
+    onOpenForm: undefined,
+  },
+}

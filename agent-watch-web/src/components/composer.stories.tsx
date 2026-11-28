@@ -99,6 +99,11 @@ export const AttachmentButtonIsDisabled: Story = {
   args: { addDisabled: true },
 }
 
+export const AttachmentsAreNotSupported: Story = {
+  name: 'The attachment button is hidden when attachments are not supported',
+  args: { onAddAttachments: undefined },
+}
+
 export const IPhoneComposer: Story = {
   name: 'The iPhone composer uses larger controls and centered status text',
   args: {

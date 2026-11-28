@@ -4186,8 +4186,8 @@ it('opens a launched session from a new-session palette on the Board', async () 
   renderApp()
   publishSessions({ revision: 1, sessions: [] })
   await waitForDirectoryResults()
-  clickButton('[aria-label="Select directory /Users/example/work/service"]')
-  await clickButtonAndFlush('.new-session-picker-start-desktop')
+  await act(async () => userEvent.keyboard('{Tab}'))
+  await clickButtonAndFlush('[aria-label="Start session"]')
   publishSessions({
     revision: 2,
     sessions: [

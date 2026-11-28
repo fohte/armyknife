@@ -14,11 +14,12 @@ export type ComposerProps = {
   children: ReactNode
   attachments?: readonly AttachmentPreview[]
   onRemoveAttachment?: (id: string) => void
-  onAddAttachments: () => void
+  onAddAttachments?: (() => void) | undefined
   sendState: ComposerSendState
   keyHint?: ReactNode
   keyHint2?: ReactNode
   statusText?: string
+  sendLabel?: string
   isMobile?: boolean
   isBusy?: boolean
   addDisabled?: boolean
@@ -34,6 +35,7 @@ export function Composer({
   keyHint,
   keyHint2,
   statusText,
+  sendLabel = 'Send message',
   isMobile = false,
   isBusy = false,
   addDisabled = false,
@@ -89,16 +91,18 @@ export function Composer({
         ) : null}
         <div className="composer-input-slot">{children}</div>
         <div className="composer-footer">
-          <Button
-            className="composer-add-button"
-            type="button"
-            variant="plain"
-            aria-label="Add attachment"
-            disabled={addDisabled}
-            onClick={onAddAttachments}
-          >
-            <Plus aria-hidden="true" size={isMobile ? 22 : 18} />
-          </Button>
+          {onAddAttachments === undefined ? null : (
+            <Button
+              className="composer-add-button"
+              type="button"
+              variant="plain"
+              aria-label="Add attachment"
+              disabled={addDisabled}
+              onClick={onAddAttachments}
+            >
+              <Plus aria-hidden="true" size={isMobile ? 22 : 18} />
+            </Button>
+          )}
           <div className="composer-key-hint">{keyHint}</div>
           {keyHint2 === undefined ? null : (
             <div className="composer-key-hint2">{keyHint2}</div>
@@ -109,7 +113,7 @@ export function Composer({
               className={`composer-send-button composer-send-button--${sendState}`}
               type="submit"
               variant="plain"
-              aria-label="Send message"
+              aria-label={sendLabel}
               disabled={sendState !== 'on'}
             >
               <ArrowUp aria-hidden="true" size={isMobile ? 22 : 18} />

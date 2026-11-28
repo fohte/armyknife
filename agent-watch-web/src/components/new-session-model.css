@@ -2,14 +2,6 @@
   position: relative;
 }
 
-.new-session-picker-model {
-  grid-template-columns: 16px minmax(0, 1fr) auto;
-}
-
-.new-session-picker-model svg {
-  color: var(--aw-text-muted);
-}
-
 .new-session-model-trigger {
   display: inline-flex;
   align-items: center;
