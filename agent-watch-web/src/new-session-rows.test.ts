@@ -85,6 +85,14 @@ it.each([
     'medium',
     'high',
   ],
+  [
+    'a listed default moves back to the previous value',
+    ['low', 'medium', 'high'],
+    null,
+    'left',
+    'medium',
+    'low',
+  ],
 ] as const)(
   '%s',
   (_name, values, current, direction, defaultValue, expected) => {

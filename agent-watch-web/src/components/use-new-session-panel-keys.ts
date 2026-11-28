@@ -117,31 +117,24 @@ export function useNewSessionPanelKeys({
         const options = state.engineOptions[state.engine]
         const models = options.modelOptions?.models ?? []
         const defaultModel = options.modelOptions?.defaultModel ?? null
-        const defaultIsListed = models.some(({ id }) => id === defaultModel)
-        const current = defaultIsListed
-          ? (options.selectedModel ?? defaultModel)
-          : options.selectedModel
         const next = stepOptionValue(
           models.map(({ id }) => id),
-          current,
+          options.selectedModel,
           direction,
           defaultModel,
         )
-        state.chooseModelFor(state.engine, next === defaultModel ? null : next)
+        state.chooseModelFor(state.engine, next)
       } else {
         const options = state.engineOptions[state.engine]
         const efforts = options.activeModelOption?.efforts ?? []
         const defaultEffort = options.activeModelOption?.defaultEffort ?? null
-        const defaultIsListed =
-          defaultEffort !== null && efforts.includes(defaultEffort)
-        const current = defaultIsListed
-          ? (options.selectedEffort ?? defaultEffort)
-          : options.selectedEffort
-        const next = stepOptionValue(efforts, current, direction, defaultEffort)
-        state.chooseEffortFor(
-          state.engine,
-          next === defaultEffort ? null : next,
+        const next = stepOptionValue(
+          efforts,
+          options.selectedEffort,
+          direction,
+          defaultEffort,
         )
+        state.chooseEffortFor(state.engine, next)
       }
       return
     }

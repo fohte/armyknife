@@ -44,6 +44,6 @@ export const DirectoryLoading: Story = {
 }
 
 export const IPhoneDirectories: Story = {
-  name: 'The iPhone directory list hides paths and timestamps',
+  name: 'The iPhone directory list hides paths and keeps recent timestamps',
   args: { isMobile: true, showEnterKey: false },
 }
