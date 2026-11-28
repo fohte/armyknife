@@ -58,6 +58,8 @@ type PanelCase = {
 let container: HTMLDivElement
 let root: Root | null = null
 let currentState: NewSessionState | null = null
+let directoryRequestCount = 0
+let lastDirectoryQuery: string | null = null
 
 function createStartMock() {
   return vi.fn<(request: LaunchSessionRequest) => void>()
@@ -164,6 +166,8 @@ async function renderPanel(
       ).not.toBeNull()
     } else {
       expect(requireRadio('Orbit').textContent.trim()).toBe('Orbit')
+      expect(directoryRequestCount).toBeGreaterThan(0)
+      expect(currentState?.isLoadingDirectories).toBe(false)
     }
   })
 }
@@ -244,6 +248,10 @@ function requireRadio(label: string) {
 function mockApi() {
   return vi.fn<typeof fetch>((input) => {
     const url = new URL(requestUrl(input), window.location.href)
+    if (url.pathname === '/api/directories') {
+      directoryRequestCount += 1
+      lastDirectoryQuery = url.searchParams.get('q') ?? ''
+    }
     const body =
       url.pathname === '/api/directories'
         ? {
@@ -273,6 +281,8 @@ beforeEach(() => {
   openForm = createCallbackMock()
   close = createCallbackMock()
   modelOptionsResponse = exampleModelOptions
+  directoryRequestCount = 0
+  lastDirectoryQuery = null
   vi.stubGlobal('fetch', mockApi())
 })
 
@@ -327,9 +337,7 @@ const keyCases: PanelCase[] = [
       await key('{ArrowDown}')
       await userEvent.type(requireInput(), 'service')
       await vi.waitFor(() => {
-        expect(snapshot().selectedOption).toBe(
-          'Select directory /Users/example/work/service',
-        )
+        expect(lastDirectoryQuery).toBe('service')
       })
     },
     expected: {
