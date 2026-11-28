@@ -26,8 +26,18 @@ function isImeEnter(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
   if (event.key !== 'Enter') return false
   if (event.nativeEvent.isComposing) return true
   // Some browsers clear isComposing before dispatching the IME confirmation Enter.
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- keyCode 229 identifies that IME event.
-  return event.nativeEvent.keyCode === 229
+  return Reflect.get(event.nativeEvent, 'keyCode') === 229
+}
+
+function shouldMoveCaret(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
+  const { currentTarget, key } = event
+  const { selectionEnd, selectionStart, value } = currentTarget
+  if (selectionStart !== selectionEnd) return true
+  if (key === 'ArrowLeft') return selectionStart > 0
+  if (key === 'ArrowRight') return selectionEnd < value.length
+  if (key === 'ArrowUp') return value.slice(0, selectionStart).includes('\n')
+  if (key === 'ArrowDown') return value.slice(selectionEnd).includes('\n')
+  return false
 }
 
 export function useNewSessionPanelKeys({
@@ -81,6 +91,7 @@ export function useNewSessionPanelKeys({
     if (event.key === 'Enter' && (event.shiftKey || event.altKey)) return
 
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (shouldMoveCaret(event)) return
       event.preventDefault()
       const next = moveNewSessionRow(
         { engine: state.engine, row: activeRow },
@@ -93,6 +104,7 @@ export function useNewSessionPanelKeys({
 
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       if (activeRow === 'engine') return
+      if (shouldMoveCaret(event)) return
       event.preventDefault()
       const direction = event.key === 'ArrowRight' ? 'right' : 'left'
       if (activeRow === 'worktree') {

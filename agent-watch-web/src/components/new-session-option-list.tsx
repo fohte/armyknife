@@ -108,10 +108,15 @@ export function NewSessionOptionList({
         const models = modelOptions?.models ?? []
         const defaultModel = modelOptions?.defaultModel ?? null
         const selectedModel = options.selectedModel ?? defaultModel
+        const hasDefaultModel = models.some(
+          ({ id: modelId }) => modelId === defaultModel,
+        )
         const activeModel = options.activeModelOption
         const efforts = activeModel?.efforts ?? []
-        const selectedEffort =
-          options.selectedEffort ?? activeModel?.defaultEffort ?? null
+        const defaultEffort = activeModel?.defaultEffort ?? null
+        const selectedEffort = options.selectedEffort ?? defaultEffort
+        const hasDefaultEffort =
+          defaultEffort !== null && efforts.includes(defaultEffort)
         const setEngineRow = (row: NewSessionRow) => {
           if (state.engine !== engine) state.setEngine(engine)
           onRowChange(row)
@@ -157,6 +162,25 @@ export function NewSessionOptionList({
               <>
                 <span>Model</span>
                 <span className="new-session-option-values">
+                  {modelOptions !== null && !hasDefaultModel ? (
+                    <button
+                      aria-checked={options.selectedModel === null}
+                      className={
+                        options.selectedModel === null
+                          ? 'is-value-selected'
+                          : ''
+                      }
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        setEngineRow('model')
+                        state.chooseModelFor(engine, null)
+                      }}
+                      role="radio"
+                      type="button"
+                    >
+                      Default
+                    </button>
+                  ) : null}
                   {models.map((model) => (
                     <button
                       key={model.id}
@@ -183,7 +207,8 @@ export function NewSessionOptionList({
                   ) : null}
                 </span>
                 {modelOptions === null ||
-                options.selectedModel !== null ? null : (
+                options.selectedModel !== null ||
+                defaultModel === null ? null : (
                   <small>default {defaultModel}</small>
                 )}
               </>,
@@ -199,34 +224,56 @@ export function NewSessionOptionList({
                       {options.isLoading ? 'Loading…' : 'Unavailable'}
                     </span>
                   ) : (
-                    efforts.map((effort) => (
-                      <button
-                        key={effort}
-                        aria-checked={selectedEffort === effort}
-                        className={
-                          selectedEffort === effort ? 'is-value-selected' : ''
-                        }
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          setEngineRow('effort')
-                          state.chooseEffortFor(
-                            engine,
-                            effort === activeModel.defaultEffort
-                              ? null
-                              : effort,
-                          )
-                        }}
-                        role="radio"
-                        type="button"
-                      >
-                        {effort}
-                      </button>
-                    ))
+                    <>
+                      {!hasDefaultEffort ? (
+                        <button
+                          aria-checked={options.selectedEffort === null}
+                          className={
+                            options.selectedEffort === null
+                              ? 'is-value-selected'
+                              : ''
+                          }
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            setEngineRow('effort')
+                            state.chooseEffortFor(engine, null)
+                          }}
+                          role="radio"
+                          type="button"
+                        >
+                          Default
+                        </button>
+                      ) : null}
+                      {efforts.map((effort) => (
+                        <button
+                          key={effort}
+                          aria-checked={selectedEffort === effort}
+                          className={
+                            selectedEffort === effort ? 'is-value-selected' : ''
+                          }
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            setEngineRow('effort')
+                            state.chooseEffortFor(
+                              engine,
+                              effort === activeModel.defaultEffort
+                                ? null
+                                : effort,
+                            )
+                          }}
+                          role="radio"
+                          type="button"
+                        >
+                          {effort}
+                        </button>
+                      ))}
+                    </>
                   )}
                 </span>
                 {activeModel !== undefined &&
                 options.selectedEffort === null &&
-                activeModel.defaultEffort !== null ? (
+                activeModel.defaultEffort !== null &&
+                hasDefaultEffort ? (
                   <small>default {activeModel.defaultEffort}</small>
                 ) : null}
               </>,

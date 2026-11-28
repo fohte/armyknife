@@ -13,6 +13,7 @@ import type {
 } from '#new-session-api'
 import {
   createNewSessionStoryState,
+  exampleModelOptions,
   exampleSessionDirectories,
 } from '#new-session-story-fixtures.test'
 import type { NewSessionState } from '#use-new-session'
@@ -60,6 +61,14 @@ function PanelHarness({
 }: Omit<PanelCase, 'name' | 'action' | 'expected'>) {
   const base = createNewSessionStoryState(initial)
   const [directoryQuery, setDirectoryQuery] = useState(base.directoryQuery)
+  const directories =
+    directoryQuery.trim().length === 0
+      ? base.directories
+      : base.directories.filter((directory) =>
+          directory.path
+            .toLowerCase()
+            .includes(directoryQuery.trim().toLowerCase()),
+        )
   const [selectedDirectory, setSelectedDirectory] = useState(
     base.selectedDirectory,
   )
@@ -106,6 +115,7 @@ function PanelHarness({
   const state: NewSessionState = {
     ...base,
     directoryQuery,
+    directories,
     selectedDirectory,
     engine,
     worktree,
@@ -284,6 +294,22 @@ const keyCases: PanelCase[] = [
       inputLabel: 'Directory',
       inputValue: '',
       selectedOption: 'Select directory /Users/example/work/handbook',
+      checkedValues: [],
+    },
+  },
+  {
+    name: 'Typing a directory query resets the highlight to its first match',
+    action: async () => {
+      await key('{ArrowDown}')
+      await userEvent.type(requireInput(), 'service')
+    },
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'Directory',
+      inputValue: 'service',
+      selectedOption: 'Select directory /Users/example/work/service',
       checkedValues: [],
     },
   },
@@ -471,6 +497,56 @@ const keyCases: PanelCase[] = [
     },
   },
   {
+    name: 'ArrowLeft moves the caret before changing the selected model',
+    initial: {
+      selectedDirectory,
+      initialMessage: 'task',
+      engineOptions: {
+        ...createNewSessionStoryState().engineOptions,
+        claude: {
+          ...createNewSessionStoryState().engineOptions.claude,
+          selectedModel: 'fixture-model-comet',
+          activeModelOption: exampleModelOptions.models[1],
+        },
+      },
+    },
+    defaultRow: 'model',
+    action: () => {
+      const input = requireInput()
+      input.focus()
+      input.setSelectionRange(2, 2)
+      return key('{ArrowLeft}')
+    },
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: 'task',
+      selectedOption: 'claude-model',
+      checkedValues: ['off', 'Comet', 'high'],
+    },
+  },
+  {
+    name: 'ArrowUp stays in a multiline message when the caret can move',
+    initial: { selectedDirectory, initialMessage: 'first\nsecond' },
+    action: () => {
+      const input = requireInput()
+      input.focus()
+      input.setSelectionRange('first\nsecond'.length, 'first\nsecond'.length)
+      return key('{ArrowUp}')
+    },
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: 'first\nsecond',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium'],
+    },
+  },
+  {
     name: 'ArrowLeft lowers effort',
     initial: {
       selectedDirectory,
@@ -653,6 +729,64 @@ const clickCases: PanelCase[] = [
       inputValue: '',
       selectedOption: 'claude-model',
       checkedValues: ['off', 'Comet', 'high'],
+    },
+  },
+  {
+    name: 'Clicking Default stores the default model as null',
+    initial: {
+      selectedDirectory,
+      engineOptions: {
+        ...createNewSessionStoryState().engineOptions,
+        claude: {
+          ...createNewSessionStoryState().engineOptions.claude,
+          modelOptions: {
+            ...exampleModelOptions,
+            defaultModel: null,
+            defaultEffort: null,
+          },
+          selectedModel: 'fixture-model-comet',
+          selectedEffort: 'high',
+        },
+      },
+    },
+    action: () =>
+      userEvent.click(requireElement('[id$="claude-model"] [role="radio"]')),
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: 'claude-model',
+      checkedValues: ['off', 'Default', 'high'],
+    },
+  },
+  {
+    name: 'Clicking Default stores the default effort as null',
+    initial: {
+      selectedDirectory,
+      engineOptions: {
+        ...createNewSessionStoryState().engineOptions,
+        claude: {
+          ...createNewSessionStoryState().engineOptions.claude,
+          activeModelOption: {
+            ...exampleModelOptions.models[0],
+            defaultEffort: null,
+          },
+          selectedEffort: 'high',
+        },
+      },
+    },
+    action: () =>
+      userEvent.click(requireElement('[id$="claude-effort"] [role="radio"]')),
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: 'claude-effort',
+      checkedValues: ['off', 'Orbit', 'Default'],
     },
   },
   {

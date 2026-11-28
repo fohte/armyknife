@@ -59,15 +59,3 @@ export const CachedChoicesHaveARefreshError: Story = {
     error: 'Model catalog refresh failed.',
   },
 }
-
-export const PalettePicker: Story = {
-  name: 'The command palette shows the model and effort selection view',
-  args: { variant: 'palette', isOpen: true },
-  decorators: [
-    (Story) => (
-      <div style={{ height: '420px', width: '680px' }}>
-        <Story />
-      </div>
-    ),
-  ],
-}
