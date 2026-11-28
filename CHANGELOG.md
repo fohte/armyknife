@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1017](https://github.com/fohte/armyknife/compare/v0.1.1016...v0.1.1017) (2026-11-28)
+
+
+### Features
+
+* **agent-watch-web:** allow per-engine options ([#2465](https://github.com/fohte/armyknife/issues/2465)) ([103a165](https://github.com/fohte/armyknife/commit/103a165cc81352fac97a5d62ce9f7a2ffafa5748))
+
 ## [0.1.1016](https://github.com/fohte/armyknife/compare/v0.1.1015...v0.1.1016) (2026-11-28)
 
 
