@@ -34,6 +34,7 @@ function SnapshotHarness({ sessionId }: { sessionId: string }) {
       >
         Refresh
       </button>
+      {pane.error === null ? null : <p role="alert">{pane.error}</p>}
       <pre>{pane.snapshot?.content ?? ''}</pre>
       <span>{pane.loading ? 'Loading' : 'Ready'}</span>
     </div>

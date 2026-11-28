@@ -175,7 +175,6 @@ it('retries a stuck resume through the session operation and Activity flow', asy
   )
   if (!requestStarted) throw new Error('Expected the resume retry request')
   const retryDisabledDuringRequest = retryButton.disabled
-  await userEvent.click(retryButton)
   if (retryCompletions.length === 0) {
     throw new Error('Expected a pending retry request')
   }

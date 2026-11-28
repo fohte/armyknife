@@ -51,6 +51,7 @@ const appTestFiles = [
   'src/components/conversation-action-timeline.browser.test.tsx',
   'src/components/conversation-status-band.browser.test.tsx',
   'src/components/stuck-session-band.browser.test.tsx',
+  'src/components/use-conversation-lifecycle-band.browser.test.tsx',
   'src/components/use-pane-snapshot.browser.test.tsx',
   'src/components/use-startup-deadline-refresh.browser.test.tsx',
   'src/components/use-editor-review-document.browser.test.tsx',

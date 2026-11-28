@@ -54,14 +54,11 @@ export function useConversationLifecycleBand({
     'resumed',
   )
   const onLifecycleAction = useCallback(
-    (
-      action: string,
-      payload?: Record<string, unknown>,
-      permissionIdentity?: PermissionRequestIdentity,
-    ) => {
+    (...args: Parameters<ConversationAction>) => {
+      const [action] = args
       if (action === 'messages') setStartupCause('sent')
       if (action === 'resume') setStartupCause('resumed')
-      return onAction(action, payload, permissionIdentity)
+      return onAction(...args)
     },
     [onAction],
   )
