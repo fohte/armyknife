@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1019](https://github.com/fohte/armyknife/compare/v0.1.1018...v0.1.1019) (2026-11-28)
+
+
+### Features
+
+* **agent-watch-web:** redesign new session panel ([#2470](https://github.com/fohte/armyknife/issues/2470)) ([b580803](https://github.com/fohte/armyknife/commit/b5808033a44c3f47d63659bf9cd70bedbe45076c))
+
 ## [0.1.1018](https://github.com/fohte/armyknife/compare/v0.1.1017...v0.1.1018) (2026-11-28)
 
 
