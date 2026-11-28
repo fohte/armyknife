@@ -1,4 +1,4 @@
-import type { Meta, StoryObj } from '@storybook/react-vite'
+import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 
 import { NewSessionPanel } from '#components/new-session-panel'
 import {
@@ -24,6 +24,11 @@ const paneArgs = {
   onClose: () => undefined,
   onStart: () => undefined,
 } satisfies NewSessionPanelStoryArgs
+const iPhoneLayoutDecorator: Decorator = (Story) => (
+  <div className="story-mobile-layout" style={{ width: 390, height: 844 }}>
+    <Story />
+  </div>
+)
 
 const meta = {
   component: NewSessionPanel,
@@ -198,13 +203,7 @@ export const LaunchError: Story = {
 export const IPhoneDirectoryList: Story = {
   name: 'The iPhone hides directory paths and keyboard hints',
   args: { ...paletteArgs, isMobile: true },
-  decorators: [
-    (Story) => (
-      <div className="story-mobile-layout" style={{ width: 390, height: 844 }}>
-        <Story />
-      </div>
-    ),
-  ],
+  decorators: [iPhoneLayoutDecorator],
 }
 
 export const IPhoneOptions: Story = {
@@ -216,13 +215,7 @@ export const IPhoneOptions: Story = {
       selectedDirectory: selectedDirectory ?? null,
     }),
   },
-  decorators: [
-    (Story) => (
-      <div className="story-mobile-layout" style={{ width: 390, height: 844 }}>
-        <Story />
-      </div>
-    ),
-  ],
+  decorators: [iPhoneLayoutDecorator],
 }
 
 export const PaneDirectoryChooser: Story = {
