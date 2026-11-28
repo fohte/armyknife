@@ -911,11 +911,12 @@ it('ignores a retry response from an earlier activation', async () => {
   await flushRequests()
   act(() => currentState?.chooseModel('fixture-model-codex'))
 
-  if (resolveRetry === undefined) {
+  const pendingRetry = resolveRetry
+  if (pendingRetry === undefined) {
     throw new Error('Expected a pending Codex retry')
   }
   await act(async () => {
-    resolveRetry(
+    pendingRetry(
       new Response(JSON.stringify(staleModelOptions), {
         status: 200,
         headers: { 'content-type': 'application/json' },
