@@ -3,12 +3,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useDraft } from '#components/use-composer-draft'
 import {
   getSessionDirectories,
-  getSessionModelOptions,
   getSessionSkillSuggestions,
   type LaunchSessionRequest,
   type SessionDirectory,
   type SessionEngine,
-  type SessionModelOptions,
 } from '#new-session-api'
 import {
   decodeNewSessionDraft,
@@ -18,12 +16,9 @@ import {
   NEW_SESSION_DRAFT_STORAGE_KEY,
   type NewSessionDraftFields,
 } from '#new-session-draft'
-import {
-  defaultEffortModelOption,
-  type NewSessionModelSelection,
-  reconcileModelSelection,
-} from '#new-session-selection'
+import type { NewSessionModelSelection } from '#new-session-selection'
 import type { SkillSuggestion } from '#types'
+import { useNewSessionModelOptions } from '#use-new-session-model-options'
 
 export function useNewSession(active: boolean) {
   const { draft: storedDraft, updateDraft } = useDraft(
@@ -38,13 +33,6 @@ export function useNewSession(active: boolean) {
     useState<SessionDirectory | null>(() => initialDraft?.directory ?? null)
   const [engine, setEngine] = useState<SessionEngine>(
     () => initialDraft?.engine ?? 'claude',
-  )
-  const [modelOptionsCache, setModelOptionsCache] = useState<
-    Partial<Record<SessionEngine, SessionModelOptions>>
-  >({})
-  const [isLoadingModelOptions, setIsLoadingModelOptions] = useState(false)
-  const [modelOptionsError, setModelOptionsError] = useState<string | null>(
-    null,
   )
   const [selections, setSelections] = useState<
     Record<SessionEngine, NewSessionModelSelection>
@@ -154,36 +142,13 @@ export function useNewSession(active: boolean) {
     [],
   )
 
-  useEffect(() => {
-    if (!active) {
-      setModelOptionsCache({})
-      setIsLoadingModelOptions(false)
-      return
-    }
-    let current = true
-    setModelOptionsError(null)
-    setIsLoadingModelOptions(true)
-    void getSessionModelOptions(engine).match(
-      (options) => {
-        if (!current) return
-        setModelOptionsCache((cache) => ({ ...cache, [engine]: options }))
-        setIsLoadingModelOptions(false)
-        const reconciled = reconcileModelSelection(
-          selectionsRef.current[engine],
-          options,
-        )
-        updateSelection(engine, reconciled, false)
-      },
-      (error) => {
-        if (!current) return
-        setIsLoadingModelOptions(false)
-        setModelOptionsError(error.message)
-      },
-    )
-    return () => {
-      current = false
-    }
-  }, [active, engine, updateSelection])
+  const {
+    engineOptions,
+    chooseModelFor,
+    chooseEffortFor,
+    retryFailedModelOptionsFor,
+    resetModelOptions,
+  } = useNewSessionModelOptions(active, selections, updateSelection)
 
   useEffect(() => {
     if (!active) return
@@ -265,43 +230,32 @@ export function useNewSession(active: boolean) {
     skillSuggestionsSequence.current += 1
     clearDraft()
     setDirectories([])
-    setModelOptionsCache({})
-    setIsLoadingModelOptions(false)
-    setModelOptionsError(null)
+    resetModelOptions()
     setSkillSuggestions([])
     setIsLoadingDirectories(false)
-  }, [clearDraft])
+  }, [clearDraft, resetModelOptions])
 
-  const changeEngine = useCallback((nextEngine: SessionEngine) => {
-    setEngine(nextEngine)
-  }, [])
+  const changeEngine = useCallback(
+    (nextEngine: SessionEngine) => {
+      if (nextEngine === engine) return
+      setEngine(nextEngine)
+      retryFailedModelOptionsFor(nextEngine)
+    },
+    [engine, retryFailedModelOptionsFor],
+  )
 
   const chooseModel = useCallback(
     (model: string | null) => {
-      const selection = selectionsRef.current[engine]
-      const options = modelOptionsCache[engine]
-      const target =
-        model === null
-          ? options === undefined
-            ? undefined
-            : defaultEffortModelOption(options)
-          : options?.models.find((option) => option.id === model)
-      const effort =
-        selection.effort !== null &&
-        target !== undefined &&
-        !target.efforts.includes(selection.effort)
-          ? null
-          : selection.effort
-      updateSelection(engine, { model, effort })
+      chooseModelFor(engine, model)
     },
-    [engine, modelOptionsCache, updateSelection],
+    [chooseModelFor, engine],
   )
 
   const chooseEffort = useCallback(
     (effort: string | null) => {
-      updateSelection(engine, { ...selectionsRef.current[engine], effort })
+      chooseEffortFor(engine, effort)
     },
-    [engine, updateSelection],
+    [chooseEffortFor, engine],
   )
 
   const chooseDirectory = useCallback((directory: SessionDirectory | null) => {
@@ -319,7 +273,7 @@ export function useNewSession(active: boolean) {
       const launchEngine = engineOverride ?? engine
       const launchSelection = selectionsRef.current[launchEngine]
       const launchModel = launchSelection.model
-      const launchOptions = modelOptionsCache[launchEngine]
+      const launchOptions = engineOptions[launchEngine].modelOptions
       const chosenModel = launchOptions?.models.find(
         (option) => option.id === launchModel,
       )
@@ -336,29 +290,23 @@ export function useNewSession(active: boolean) {
         initialMessage,
       })
     },
-    [engine, initialMessage, modelOptionsCache, selectedDirectory, worktree],
+    [engine, engineOptions, initialMessage, selectedDirectory, worktree],
   )
 
-  const modelOptions = modelOptionsCache[engine] ?? null
-  const { model: selectedModel, effort: selectedEffort } = selections[engine]
-  const activeModel = modelOptions?.models.find(
-    (option) => option.id === selectedModel,
-  )
-  const defaultModel =
-    modelOptions === null ? undefined : defaultEffortModelOption(modelOptions)
-  const activeModelOption = selectedModel === null ? defaultModel : activeModel
+  const currentEngineOptions = engineOptions[engine]
 
   return {
     directoryQuery,
     directories,
     selectedDirectory,
     engine,
-    modelOptions,
-    isLoadingModelOptions,
-    modelOptionsError,
-    selectedModel,
-    selectedEffort,
-    activeModelOption,
+    engineOptions,
+    modelOptions: currentEngineOptions.modelOptions,
+    isLoadingModelOptions: currentEngineOptions.isLoading,
+    modelOptionsError: currentEngineOptions.error,
+    selectedModel: currentEngineOptions.selectedModel,
+    selectedEffort: currentEngineOptions.selectedEffort,
+    activeModelOption: currentEngineOptions.activeModelOption,
     worktree,
     initialMessage,
     restoredAt,
@@ -371,6 +319,8 @@ export function useNewSession(active: boolean) {
     setEngine: changeEngine,
     chooseModel,
     setSelectedEffort: chooseEffort,
+    chooseModelFor,
+    chooseEffortFor,
     setWorktree,
     setInitialMessage,
     start,
