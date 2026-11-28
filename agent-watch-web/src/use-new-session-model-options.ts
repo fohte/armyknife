@@ -64,6 +64,21 @@ export function useNewSessionModelOptions(
     }
   }, [])
 
+  const applySelection = useCallback(
+    (
+      engine: SessionEngine,
+      selection: NewSessionModelSelection,
+      persistDraft = true,
+    ) => {
+      selectionsRef.current = {
+        ...selectionsRef.current,
+        [engine]: selection,
+      }
+      updateSelection(engine, selection, persistDraft)
+    },
+    [updateSelection],
+  )
+
   const loadModelOptionsFor = useCallback(
     (engine: SessionEngine) => {
       const sequence = requestSequenceRef.current[engine] + 1
@@ -84,7 +99,7 @@ export function useNewSessionModelOptions(
             ...states,
             [engine]: { modelOptions: options, isLoading: false, error: null },
           }))
-          updateSelection(
+          applySelection(
             engine,
             reconcileModelSelection(selectionsRef.current[engine], options),
             false,
@@ -108,7 +123,7 @@ export function useNewSessionModelOptions(
         },
       )
     },
-    [updateSelection],
+    [applySelection],
   )
 
   useEffect(() => {
@@ -156,16 +171,19 @@ export function useNewSessionModelOptions(
         !target.efforts.includes(selection.effort)
           ? null
           : selection.effort
-      updateSelection(engine, { model, effort })
+      applySelection(engine, { model, effort })
     },
-    [updateSelection],
+    [applySelection],
   )
 
   const chooseEffortFor = useCallback(
     (engine: SessionEngine, effort: string | null) => {
-      updateSelection(engine, { ...selectionsRef.current[engine], effort })
+      applySelection(engine, {
+        ...selectionsRef.current[engine],
+        effort,
+      })
     },
-    [updateSelection],
+    [applySelection],
   )
 
   const getEngineOptions = (engine: SessionEngine): EngineOptionsState => {
