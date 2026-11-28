@@ -1,7 +1,7 @@
 import '#components/new-session.css'
 import '#components/new-session-model.css'
 
-import { Cpu, X } from 'lucide-react'
+import { Cpu } from 'lucide-react'
 import { type CSSProperties, useRef, useState } from 'react'
 
 import { useDismissableLayer } from '#components/use-dismissable-layer'
@@ -12,7 +12,7 @@ import type {
 } from '#new-session-api'
 
 type NewSessionModelPickerProps = {
-  variant: 'control' | 'palette'
+  variant: 'control'
   engine: SessionEngine
   options: SessionModelOptions | null
   activeModelOption: SessionModelOption | undefined
@@ -149,7 +149,6 @@ function ModelChoices({
 
 export function NewSessionModelPicker(props: NewSessionModelPickerProps) {
   const {
-    variant,
     engine,
     options,
     activeModelOption,
@@ -171,54 +170,7 @@ export function NewSessionModelPicker(props: NewSessionModelPickerProps) {
   const triggerRef = useRef<HTMLButtonElement>(null)
   const controlRef = useRef<HTMLDivElement>(null)
   const [popoverPosition, setPopoverPosition] = useState<CSSProperties>({})
-  useDismissableLayer(variant === 'control' && isOpen, onOpenChange, [
-    controlRef,
-  ])
-
-  if (variant === 'palette') {
-    return (
-      <section
-        aria-label="Model and reasoning effort"
-        className="new-session-model-picker is-palette"
-      >
-        <header>
-          <span>Model · effort</span>
-          <button
-            aria-label="Back to new session options"
-            onClick={() => {
-              onOpenChange(false)
-            }}
-            type="button"
-          >
-            <X aria-hidden="true" size={15} />
-          </button>
-        </header>
-        <ModelChoices
-          {...props}
-          options={options}
-          activeModelOption={activeModelOption}
-          selectedModel={selectedModel}
-          selectedEffort={selectedEffort}
-          onModelChange={onModelChange}
-          onEffortChange={onEffortChange}
-          engine={engine}
-          isLoading={isLoading}
-          error={error}
-        />
-        <footer>
-          ↑↓ Model <span>←→ Effort</span>{' '}
-          <button
-            onClick={() => {
-              onOpenChange(false)
-            }}
-            type="button"
-          >
-            ↵ Done
-          </button>
-        </footer>
-      </section>
-    )
-  }
+  useDismissableLayer(isOpen, onOpenChange, [controlRef])
 
   return (
     <div ref={controlRef} className="new-session-model-control">
