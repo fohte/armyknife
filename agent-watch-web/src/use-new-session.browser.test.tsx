@@ -41,10 +41,9 @@ async function flushRequests() {
 }
 
 async function flushDirectoryRequest() {
-  await act(async () => {
-    await vi.waitFor(() => {
-      expect(directoryFetchCount).toBeGreaterThan(0)
-    })
+  await vi.waitFor(() => {
+    expect(directoryFetchCount).toBeGreaterThan(0)
+    expect(currentState?.isLoadingDirectories).toBe(false)
   })
 }
 

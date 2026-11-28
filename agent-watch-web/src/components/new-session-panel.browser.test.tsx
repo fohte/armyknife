@@ -58,9 +58,6 @@ type PanelCase = {
 let container: HTMLDivElement
 let root: Root | null = null
 let currentState: NewSessionState | null = null
-let directoryRequestCount = 0
-let modelOptionsRequestCount = 0
-let lastDirectoryQuery: string | null = null
 
 function createStartMock() {
   return vi.fn<(request: LaunchSessionRequest) => void>()
@@ -160,21 +157,15 @@ async function renderPanel(
       />,
     )
   })
-  await act(async () => {
-    await vi.waitFor(() => {
+  await vi.waitFor(() => {
+    if (choosingDirectory) {
       expect(
-        choosingDirectory ? directoryRequestCount : modelOptionsRequestCount,
-      ).toBeGreaterThan(0)
-    })
-  })
-  if (choosingDirectory) {
-    const directoryOption = container.querySelector(
-      '[aria-label="Directories"] [role="option"]',
-    )
-    if (directoryOption === null) {
-      throw new Error('The directory results were not rendered')
+        container.querySelector('[aria-label="Directories"] [role="option"]'),
+      ).not.toBeNull()
+    } else {
+      expect(requireRadio('Orbit').textContent.trim()).toBe('Orbit')
     }
-  } else expect(requireRadio('Orbit').textContent.trim()).toBe('Orbit')
+  })
 }
 
 function requireInput() {
@@ -253,11 +244,6 @@ function requireRadio(label: string) {
 function mockApi() {
   return vi.fn<typeof fetch>((input) => {
     const url = new URL(requestUrl(input), window.location.href)
-    if (url.pathname === '/api/directories') {
-      directoryRequestCount += 1
-      lastDirectoryQuery = url.searchParams.get('q') ?? ''
-    }
-    if (url.pathname === '/api/model-options') modelOptionsRequestCount += 1
     const body =
       url.pathname === '/api/directories'
         ? {
@@ -287,9 +273,6 @@ beforeEach(() => {
   openForm = createCallbackMock()
   close = createCallbackMock()
   modelOptionsResponse = exampleModelOptions
-  directoryRequestCount = 0
-  modelOptionsRequestCount = 0
-  lastDirectoryQuery = null
   vi.stubGlobal('fetch', mockApi())
 })
 
@@ -343,10 +326,10 @@ const keyCases: PanelCase[] = [
     action: async () => {
       await key('{ArrowDown}')
       await userEvent.type(requireInput(), 'service')
-      await act(async () => {
-        await vi.waitFor(() => {
-          expect(lastDirectoryQuery).toBe('service')
-        })
+      await vi.waitFor(() => {
+        expect(snapshot().selectedOption).toBe(
+          'Select directory /Users/example/work/service',
+        )
       })
     },
     expected: {
