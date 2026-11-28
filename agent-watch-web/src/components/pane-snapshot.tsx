@@ -3,6 +3,8 @@ import '#components/pane-snapshot.css'
 import { Button } from '@fohte/ui/button'
 import { RefreshCw } from 'lucide-react'
 
+import { formatSessionLocalTime } from '#components/format-session-time'
+
 export type PaneSnapshotData = {
   content: string
   capturedAt: string
@@ -23,7 +25,7 @@ export function PaneSnapshot({
   isMobile,
   onRefresh,
 }: PaneSnapshotProps) {
-  const updatedTime = formatSnapshotTime(snapshot?.capturedAt)
+  const updatedTime = formatSessionLocalTime(snapshot?.capturedAt)
 
   return (
     <section className="stuck-pane-snapshot" aria-label="Session pane">
@@ -63,15 +65,4 @@ export function PaneSnapshot({
       )}
     </section>
   )
-}
-
-function formatSnapshotTime(value: string | undefined) {
-  if (value === undefined) return null
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return null
-  return new Intl.DateTimeFormat(undefined, {
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).format(date)
 }

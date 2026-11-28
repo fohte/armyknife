@@ -192,7 +192,7 @@ export function useConversationPaneData({
       actionsRequestGeneration.current !== generation ||
       currentSessionId.current !== sessionId
     ) {
-      return
+      return false
     }
     if (result.isOk()) {
       actionsRef.current = result.value
@@ -205,6 +205,7 @@ export function useConversationPaneData({
     }
     setActionsSettled(true)
     setError(messagesError.current ?? actionsError.current)
+    return result.isOk()
   }, [confirmPendingOperations, sessionId])
 
   const refresh = useCallback(async () => {

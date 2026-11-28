@@ -41,7 +41,7 @@ const groupedToolSummary = (items: unknown[]) => ({
 
 it.each([
   {
-    name: 'accepts pending and stuck startup details',
+    name: 'accepts stuck startup details',
     actions: {
       message: false,
       answerQuestion: false,
@@ -49,6 +49,19 @@ it.each([
       openInTerminal: true,
       rewind: false,
       startup: 'stuck',
+      startupAt: '2026-01-01T05:32:00.000Z',
+    },
+    expected: true,
+  },
+  {
+    name: 'accepts pending startup details',
+    actions: {
+      message: true,
+      answerQuestion: false,
+      interrupt: false,
+      openInTerminal: true,
+      rewind: false,
+      startup: 'pending',
       startupAt: '2026-01-01T05:32:00.000Z',
     },
     expected: true,

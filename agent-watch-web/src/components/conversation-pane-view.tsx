@@ -116,6 +116,7 @@ type ConversationPaneViewProps = {
   composerFocusRequestId?: number | null
   onComposerFocusRequestHandled?: (requestId: number) => void
   onRetryStuckResume?: () => Promise<boolean>
+  retryPending?: boolean
   sessionRefreshKey?: number
 }
 
@@ -175,6 +176,7 @@ export function ConversationPaneView({
   composerFocusRequestId = null,
   onComposerFocusRequestHandled = () => undefined,
   onRetryStuckResume = () => Promise.resolve(false),
+  retryPending = false,
   sessionRefreshKey = 0,
 }: ConversationPaneViewProps) {
   const actionFeedback = useOptionalAsyncActionFeedback()
@@ -466,7 +468,7 @@ export function ConversationPaneView({
           startKind={startupCause}
           isEnded={isEnded}
           isResuming={isResumePending}
-          canResume={actions.resume}
+          canResume={actions.resume !== false}
           resumeDisabledReason={actions.resumeDisabledReason}
           isMobile={isMobile}
           canOpenInTerminal={actions.openInTerminal}
@@ -488,6 +490,7 @@ export function ConversationPaneView({
           onRetry={() => {
             void retryStuckResume()
           }}
+          retryPending={retryPending}
           onClose={onClose ?? (() => undefined)}
         />
       ) : (

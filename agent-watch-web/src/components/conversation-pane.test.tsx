@@ -89,6 +89,7 @@ const actions: SessionActions = {
 
 it('retries a stuck resume through the session operation and Activity flow', async () => {
   let startup: 'stuck' | 'pending' = 'stuck'
+  const retryCompletions: Array<() => void> = []
   const fetchMock = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
     if (url.endsWith('/messages?limit=100')) {
@@ -104,8 +105,12 @@ it('retries a stuck resume through the session operation and Activity flow', asy
       )
     }
     if (url.endsWith('/resume/retry')) {
-      startup = 'pending'
-      return Promise.resolve(jsonResponse({ ok: true }))
+      return new Promise<Response>((resolve) => {
+        retryCompletions.push(() => {
+          startup = 'pending'
+          resolve(jsonResponse({ ok: true }))
+        })
+      })
     }
     return Promise.resolve(jsonResponse({}))
   })
@@ -154,15 +159,26 @@ it('retries a stuck resume through the session operation and Activity flow', asy
     ).some((button) => button.textContent === 'Retry'),
   )
   if (!retryReady) throw new Error('Expected the stuck session Retry button')
-  await userEvent.click(
-    requireElement(
-      Array.from(
-        container.querySelectorAll<HTMLButtonElement>(
-          '.stuck-session-band-actions button',
-        ),
-      ).find((button) => button.textContent === 'Retry'),
+  const retryButton = requireElement(
+    Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        '.stuck-session-band-actions button',
+      ),
+    ).find((button) => button.textContent === 'Retry') ?? null,
+  )
+  await userEvent.click(retryButton)
+  const requestStarted = await waitForState(() =>
+    fetchMock.mock.calls.some(([input]) =>
+      requestUrl(input).endsWith('/resume/retry'),
     ),
   )
+  if (!requestStarted) throw new Error('Expected the resume retry request')
+  const retryDisabledDuringRequest = retryButton.disabled
+  await userEvent.click(retryButton)
+  if (retryCompletions.length === 0) {
+    throw new Error('Expected a pending retry request')
+  }
+  for (const complete of retryCompletions) complete()
   const retryCompleted = await waitForState(
     () =>
       container.querySelector('[data-testid="retry-operation"]')
@@ -182,6 +198,7 @@ it('retries a stuck resume through the session operation and Activity flow', asy
     pendingOperation: container.querySelector(
       '[data-testid="pending-operation"]',
     )?.textContent,
+    retryDisabledDuringRequest,
   })
   expect(retryResult()).toEqual({
     retryRequests: [
@@ -189,6 +206,7 @@ it('retries a stuck resume through the session operation and Activity flow', asy
     ],
     activity: 'resume_retry:resumeRetried',
     pendingOperation: '',
+    retryDisabledDuringRequest: true,
   })
 })
 
@@ -211,6 +229,13 @@ const endedActions: SessionActions = {
   message: false,
   answerQuestion: false,
   resume: true,
+  interrupt: false,
+}
+
+const legacyEndedActions: SessionActions = {
+  ...actions,
+  message: false,
+  answerQuestion: false,
   interrupt: false,
 }
 
@@ -708,6 +733,25 @@ it('resumes an ended session and restores the composer after it becomes active',
     afterSessionResumes: { endedBannerVisible: false, composerVisible: true },
   }
   expect(getActual()).toEqual(expected)
+})
+
+it('keeps legacy ended sessions resumable when actions omit resume', () => {
+  renderView(
+    () => Promise.resolve(true),
+    endedSession,
+    () => undefined,
+    [],
+    legacyEndedActions,
+  )
+
+  const resumeButton = requireElement(
+    container.querySelector<HTMLButtonElement>('.conversation-ended-resume'),
+  )
+  const actual = () => ({
+    label: resumeButton.textContent,
+    disabled: resumeButton.disabled,
+  })
+  expect(actual()).toEqual({ label: 'Resume', disabled: false })
 })
 
 it('disables Resume when the session has no tmux location', () => {

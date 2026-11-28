@@ -8,8 +8,6 @@ import {
   useState,
 } from 'react'
 
-import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
-import type { AsyncActionOutcome } from '#async-action-model'
 import { BackgroundTaskElapsedStartedAtProvider } from '#components/background-task-elapsed-context'
 import { commandResultMatchesCommands } from '#components/command-result-message'
 import { getConversationTimelineEndIndex } from '#components/conversation-message-timeline'
@@ -22,6 +20,7 @@ import { SessionStatusPanel } from '#components/session-status-panel'
 import { useConversationPaneActions } from '#components/use-conversation-pane-actions'
 import { useConversationPaneData } from '#components/use-conversation-pane-data'
 import { useConversationPaneOperation } from '#components/use-conversation-pane-operation'
+import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
 import { useEditorReviewDocument } from '#components/use-editor-review-document'
 import {
@@ -33,7 +32,6 @@ import { useSessionLinkTargets } from '#session-link-targets'
 import { useSessionOperations } from '#session-operation-context'
 import {
   applyConversationOperation,
-  createSessionOperation,
   type SessionOperation,
 } from '#session-operations'
 import type { SessionTreeViewState } from '#session-tree-model'
@@ -109,7 +107,6 @@ export function ConversationPane({
     onSelectSessionRef.current(id)
   }, [])
   const { pendingOperations, run, confirm } = useSessionOperations()
-  const actionFeedback = useOptionalAsyncActionFeedback()
   const { sessionTree, sessionTreeError } = useSessionTree({
     session,
     initialSessionTree,
@@ -199,6 +196,15 @@ export function ConversationPane({
     },
     [clearErrors, setError],
   )
+  const { retryResume, isRetrying: isRetryingResume } =
+    useConversationPaneResumeRetry({
+      sessionId: session.id,
+      sessionTitle: session.title,
+      timelineIndex: conversation.total,
+      refreshActions,
+      setError: setPaneError,
+      run,
+    })
   const onCommandStarted = useCallback(
     () =>
       conversationRef.current.start + conversationRef.current.messages.length,
@@ -274,53 +280,6 @@ export function ConversationPane({
     clearErrors,
     run,
   })
-  const onRetryStuckResume = useCallback(() => {
-    const operationResult = createSessionOperation(session.id, 'resume/retry')
-    if (operationResult.isErr()) {
-      setPaneError(operationResult.error.message)
-      return Promise.resolve(false)
-    }
-    const operation = operationResult.value
-    let retryPromise: Promise<AsyncActionOutcome> | null = null
-    const runRetry = () => {
-      if (retryPromise !== null) return retryPromise
-      retryPromise = (async () => {
-        const result = await run(operation)
-        if (result.isOk()) await refreshActions()
-        return result.match(
-          () => ({ status: 'resumeRetried' }),
-          (requestError) => ({
-            status: 'resumeRetryFailed',
-            error: requestError.message,
-          }),
-        )
-      })()
-      return retryPromise
-    }
-    if (actionFeedback !== null) {
-      actionFeedback.start({
-        kind: 'resume_retry',
-        sessionId: session.id,
-        sessionTitle: session.title,
-        timelineIndex: conversation.total,
-        run: runRetry,
-        onRetry: (retry) => {
-          retryPromise = null
-          retry()
-        },
-      })
-    }
-    return runRetry().then((outcome) => outcome.status === 'resumeRetried')
-  }, [
-    actionFeedback,
-    conversation.total,
-    refreshActions,
-    run,
-    session.id,
-    session.title,
-    setPaneError,
-  ])
-
   const pendingPermissionActions =
     pendingOperations.reduce<PendingPermissionActions>(
       (pending, pendingOperation) => {
@@ -453,7 +412,8 @@ export function ConversationPane({
         clearErrors()
       }}
       onAction={onAction}
-      onRetryStuckResume={onRetryStuckResume}
+      onRetryStuckResume={retryResume}
+      retryPending={isRetryingResume}
       sessionRefreshKey={refreshKey}
       onCommandExecuted={onCommandExecuted}
       onCommandStarted={onCommandStarted}

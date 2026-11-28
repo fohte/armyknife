@@ -4,12 +4,15 @@ import { Button } from '@fohte/ui/button'
 import { ExternalLink } from 'lucide-react'
 import type { ReactNode } from 'react'
 
+import { formatSessionLocalTime } from '#components/format-session-time'
+
 type StuckSessionBandProps = {
   startedAt: string | undefined
   startKind: 'resumed' | 'sent'
   isMobile: boolean
   canOpenInTerminal: boolean
   paneVisible: boolean
+  retryPending?: boolean
   pane: ReactNode
   onTogglePane: () => void
   onOpenInTerminal: () => void
@@ -23,13 +26,14 @@ export function StuckSessionBand({
   isMobile,
   canOpenInTerminal,
   paneVisible,
+  retryPending = false,
   pane,
   onTogglePane,
   onOpenInTerminal,
   onRetry,
   onClose,
 }: StuckSessionBandProps) {
-  const startedTime = formatStartedTime(startedAt)
+  const startedTime = formatSessionLocalTime(startedAt)
 
   return (
     <section className="stuck-session-band" role="status">
@@ -50,7 +54,7 @@ export function StuckSessionBand({
             Open in terminal
           </Button>
         )}
-        <Button type="button" onClick={onRetry}>
+        <Button type="button" disabled={retryPending} onClick={onRetry}>
           Retry
         </Button>
         <Button type="button" onClick={onClose}>
@@ -60,15 +64,4 @@ export function StuckSessionBand({
       {paneVisible ? pane : null}
     </section>
   )
-}
-
-function formatStartedTime(value: string | undefined) {
-  if (value === undefined) return null
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return null
-  return new Intl.DateTimeFormat(undefined, {
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).format(date)
 }
