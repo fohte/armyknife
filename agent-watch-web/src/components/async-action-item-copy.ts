@@ -97,6 +97,24 @@ export function copyAsyncAction(action: AsyncAction) {
         return action.kind === 'rewind'
           ? { title: 'Rewind failed', line: 'Rewind failed' }
           : { title: '', line: '' }
+      case 'retryingResume':
+        return action.kind === 'resume_retry'
+          ? {
+              title: 'Retrying session resume',
+              line: 'Retrying session resume…',
+            }
+          : { title: '', line: '' }
+      case 'resumeRetried':
+        return action.kind === 'resume_retry'
+          ? { title: 'Session resume retried', line: 'Session resume retried' }
+          : { title: '', line: '' }
+      case 'resumeRetryFailed':
+        return action.kind === 'resume_retry'
+          ? {
+              title: 'Session resume retry failed',
+              line: 'Session resume retry failed',
+            }
+          : { title: '', line: '' }
       case 'runningCommand':
         return { title: 'Running command', line: 'Running command…' }
       case 'ranCommand':
@@ -141,6 +159,7 @@ export function copyAsyncAction(action: AsyncAction) {
     action.status === 'closing' ||
     action.status === 'deleting' ||
     action.status === 'rewinding' ||
+    action.status === 'retryingResume' ||
     action.status === 'runningCommand' ||
     action.status === 'reviewDocumentActionRunning' ||
     action.status === 'launching'
@@ -148,6 +167,7 @@ export function copyAsyncAction(action: AsyncAction) {
       : action.status === 'merged' ||
           action.status === 'closed' ||
           action.status === 'rewound' ||
+          action.status === 'resumeRetried' ||
           action.status === 'ranCommand' ||
           action.status === 'reviewDocumentActionSucceeded' ||
           action.status === 'launched'

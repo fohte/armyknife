@@ -18,7 +18,6 @@ import { ConversationSelectionReply } from '#components/conversation-selection-r
 import { ConversationStatusBand } from '#components/conversation-status-band'
 import { getConversationStatusBandState } from '#components/conversation-status-band-state'
 import { ConversationTimeline } from '#components/conversation-timeline'
-import { EndedSessionBanner } from '#components/ended-session-banner'
 import { FileDropIndicator } from '#components/file-drop-indicator'
 import { MessageComposer } from '#components/message-composer'
 import type {
@@ -30,12 +29,12 @@ import { scrollToConversationStatusCard } from '#components/scroll-to-conversati
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import { SessionUsageRow } from '#components/session-usage-row'
 import { useConversationCommandOutputHighlight } from '#components/use-conversation-command-output-highlight'
+import { useConversationLifecycleBand } from '#components/use-conversation-lifecycle-band'
 import { useConversationMessageElements } from '#components/use-conversation-message-elements'
 import { useConversationPaneComposer } from '#components/use-conversation-pane-composer'
 import { useConversationPaneInput } from '#components/use-conversation-pane-input'
 import { useConversationPaneScrolling } from '#components/use-conversation-pane-scrolling'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
-import { useSessionResume } from '#components/use-session-resume'
 import { useSessionLinkTargets } from '#session-link-targets'
 import type {
   BackgroundTask,
@@ -113,6 +112,9 @@ type ConversationPaneViewProps = {
   onToggleToday?: (isToday: boolean) => void
   composerFocusRequestId?: number | null
   onComposerFocusRequestHandled?: (requestId: number) => void
+  onRetryStuckResume?: () => Promise<boolean>
+  retryPending?: boolean
+  sessionRefreshKey?: number
 }
 
 export function ConversationPaneView({
@@ -170,6 +172,9 @@ export function ConversationPaneView({
   onToggleToday,
   composerFocusRequestId = null,
   onComposerFocusRequestHandled = () => undefined,
+  onRetryStuckResume = () => Promise.resolve(false),
+  retryPending = false,
+  sessionRefreshKey = 0,
 }: ConversationPaneViewProps) {
   const actionFeedback = useOptionalAsyncActionFeedback()
   const { usage } = useAgentUsageContext()
@@ -179,12 +184,25 @@ export function ConversationPaneView({
   const sessionUsage =
     usage?.sessions.find((entry) => entry.sessionId === session.id) ?? null
   const isEnded = actions?.message === false
-  const { isPending: isResumePending, resume } = useSessionResume(
-    session.id,
-    isEnded,
-    isResuming,
-    onAction,
-  )
+  const { lifecycleBand, onLifecycleAction, openInTerminal } =
+    useConversationLifecycleBand({
+      sessionId: session.id,
+      sessionRefreshKey,
+      startup: actions?.startup,
+      startupAt: actions?.startupAt,
+      isEnded,
+      isResuming,
+      endedAt: session.updatedAt,
+      canResume: actions?.resume !== false,
+      resumeDisabledReason: actions?.resumeDisabledReason,
+      canOpenInTerminal: actions?.openInTerminal ?? false,
+      isMobile,
+      retryPending,
+      onAction,
+      onOpenInTerminal,
+      onRetryStuckResume,
+      onClose,
+    })
   const currentDate = new Date()
   const currentYear = currentDate.getFullYear()
   const currentMonth = currentDate.getMonth()
@@ -208,7 +226,7 @@ export function ConversationPaneView({
     sessionId: session.id,
     messageEnabled: actions?.message !== false,
     externalSending: sending,
-    onAction,
+    onAction: onLifecycleAction,
   })
   const {
     focusDraft,
@@ -254,13 +272,6 @@ export function ConversationPaneView({
   const selectLinkedSession = useCallback((id: string) => {
     onSelectSessionRef.current(id)
   }, [])
-  const openInTerminal = useCallback(() => {
-    if (onOpenInTerminal === undefined) {
-      void onAction('focus')
-    } else {
-      onOpenInTerminal()
-    }
-  }, [onAction, onOpenInTerminal])
   const rewindMessage = useCallback(
     (
       messageId: string,
@@ -425,16 +436,7 @@ export function ConversationPaneView({
       />
 
       <div className="conversation-merge-band-slot" ref={setMergeBandTarget} />
-      {isEnded ? (
-        <EndedSessionBanner
-          endedAt={session.updatedAt}
-          isMobile={isMobile}
-          isResuming={isResumePending}
-          canResume={actions.resume !== false}
-          resumeDisabledReason={actions.resumeDisabledReason}
-          onResume={resume}
-        />
-      ) : (
+      {lifecycleBand ?? (
         <>
           <ConversationStatusBand
             state={statusBandState}

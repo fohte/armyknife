@@ -20,12 +20,14 @@ import { SessionStatusPanel } from '#components/session-status-panel'
 import { useConversationPaneActions } from '#components/use-conversation-pane-actions'
 import { useConversationPaneData } from '#components/use-conversation-pane-data'
 import { useConversationPaneOperation } from '#components/use-conversation-pane-operation'
+import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
 import { useEditorReviewDocument } from '#components/use-editor-review-document'
 import {
   type SessionTreeCallbacks,
   useSessionTree,
 } from '#components/use-session-tree'
+import { useStartupDeadlineRefresh } from '#components/use-startup-deadline-refresh'
 import { useSessionLinkTargets } from '#session-link-targets'
 import { useSessionOperations } from '#session-operation-context'
 import {
@@ -130,6 +132,7 @@ export function ConversationPane({
     messagesLoadedAt,
     pruneOldMessages,
     refresh,
+    refreshActions,
     refreshForOperation,
     setError,
   } = useConversationPaneData({
@@ -137,6 +140,11 @@ export function ConversationPane({
     refreshKey,
     pendingOperations,
     confirm,
+  })
+  useStartupDeadlineRefresh({
+    startup: actions?.startup,
+    startupAt: actions?.startupAt,
+    refreshActions,
   })
   const [optimisticConversation, dispatchConversationOperation] = useOptimistic(
     conversation,
@@ -188,6 +196,15 @@ export function ConversationPane({
     },
     [clearErrors, setError],
   )
+  const { retryResume, isRetrying: isRetryingResume } =
+    useConversationPaneResumeRetry({
+      sessionId: session.id,
+      sessionTitle: session.title,
+      timelineIndex: conversation.total,
+      refreshActions,
+      setError: setPaneError,
+      run,
+    })
   const onCommandStarted = useCallback(
     () =>
       conversationRef.current.start + conversationRef.current.messages.length,
@@ -263,7 +280,6 @@ export function ConversationPane({
     clearErrors,
     run,
   })
-
   const pendingPermissionActions =
     pendingOperations.reduce<PendingPermissionActions>(
       (pending, pendingOperation) => {
@@ -396,6 +412,9 @@ export function ConversationPane({
         clearErrors()
       }}
       onAction={onAction}
+      onRetryStuckResume={retryResume}
+      retryPending={isRetryingResume}
+      sessionRefreshKey={refreshKey}
       onCommandExecuted={onCommandExecuted}
       onCommandStarted={onCommandStarted}
       onRewind={onRewind}

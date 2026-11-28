@@ -2,6 +2,7 @@ import '#components/ended-session-banner.css'
 
 import { Button } from '@fohte/ui/button'
 
+import { formatSessionLocalTime } from '#components/format-session-time'
 import type { SessionActions } from '#types'
 
 type ResumeDisabledReason = NonNullable<SessionActions['resumeDisabledReason']>
@@ -37,7 +38,7 @@ export function EndedSessionBanner({
   resumeDisabledReason,
   onResume,
 }: EndedSessionBannerProps) {
-  const endedTime = formatEndedTime(endedAt)
+  const endedTime = formatSessionLocalTime(endedAt)
   const disabledCopy = canResume
     ? undefined
     : RESUME_DISABLED_COPY[resumeDisabledReason ?? 'noTmux']
@@ -72,15 +73,4 @@ export function EndedSessionBanner({
       </Button>
     </div>
   )
-}
-
-function formatEndedTime(value?: string) {
-  if (value === undefined) return null
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return null
-  return new Intl.DateTimeFormat(undefined, {
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).format(date)
 }

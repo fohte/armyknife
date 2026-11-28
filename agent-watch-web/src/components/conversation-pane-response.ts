@@ -406,6 +406,11 @@ export function isSessionActions(value: unknown): value is SessionActions {
     isRecord(value) &&
     typeof value['message'] === 'boolean' &&
     typeof value['answerQuestion'] === 'boolean' &&
+    (value['startup'] === undefined ||
+      value['startup'] === 'pending' ||
+      value['startup'] === 'stuck') &&
+    (value['startupAt'] === undefined ||
+      typeof value['startupAt'] === 'string') &&
     typeof value['interrupt'] === 'boolean' &&
     typeof value['openInTerminal'] === 'boolean' &&
     typeof value['rewind'] === 'boolean' &&

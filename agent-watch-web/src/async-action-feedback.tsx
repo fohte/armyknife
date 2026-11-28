@@ -152,6 +152,7 @@ export function AsyncActionFeedbackProvider({
         outcome.status === 'queued' ||
         outcome.status === 'closed' ||
         outcome.status === 'rewound' ||
+        outcome.status === 'resumeRetried' ||
         outcome.status === 'ranCommand' ||
         outcome.status === 'reviewDocumentActionSucceeded' ||
         outcome.status === 'launched'
