@@ -29,17 +29,6 @@ function isImeEnter(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
   return Reflect.get(event.nativeEvent, 'keyCode') === 229
 }
 
-function shouldMoveCaret(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
-  const { currentTarget, key } = event
-  const { selectionEnd, selectionStart, value } = currentTarget
-  if (selectionStart !== selectionEnd) return true
-  if (key === 'ArrowLeft') return selectionStart > 0
-  if (key === 'ArrowRight') return selectionEnd < value.length
-  if (key === 'ArrowUp') return value.slice(0, selectionStart).includes('\n')
-  if (key === 'ArrowDown') return value.slice(selectionEnd).includes('\n')
-  return false
-}
-
 export function useNewSessionPanelKeys({
   state,
   place,
@@ -88,10 +77,20 @@ export function useNewSessionPanelKeys({
       return
     }
 
-    if (event.key === 'Enter' && (event.shiftKey || event.altKey)) return
+    if (event.key === 'Enter' && (event.shiftKey || event.altKey)) {
+      event.preventDefault()
+      const textarea = event.currentTarget
+      textarea.setRangeText(
+        '\n',
+        textarea.selectionStart,
+        textarea.selectionEnd,
+        'end',
+      )
+      state.setInitialMessage(textarea.value)
+      return
+    }
 
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      if (shouldMoveCaret(event)) return
       event.preventDefault()
       const next = moveNewSessionRow(
         { engine: state.engine, row: activeRow },
@@ -104,7 +103,6 @@ export function useNewSessionPanelKeys({
 
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       if (activeRow === 'engine') return
-      if (shouldMoveCaret(event)) return
       event.preventDefault()
       const direction = event.key === 'ArrowRight' ? 'right' : 'left'
       if (activeRow === 'worktree') {
@@ -119,19 +117,27 @@ export function useNewSessionPanelKeys({
         const options = state.engineOptions[state.engine]
         const models = options.modelOptions?.models ?? []
         const defaultModel = options.modelOptions?.defaultModel ?? null
-        const current = options.selectedModel ?? defaultModel
+        const defaultIsListed = models.some(({ id }) => id === defaultModel)
+        const current = defaultIsListed
+          ? (options.selectedModel ?? defaultModel)
+          : options.selectedModel
         const next = stepOptionValue(
           models.map(({ id }) => id),
           current,
           direction,
+          defaultModel,
         )
         state.chooseModelFor(state.engine, next === defaultModel ? null : next)
       } else {
         const options = state.engineOptions[state.engine]
         const efforts = options.activeModelOption?.efforts ?? []
         const defaultEffort = options.activeModelOption?.defaultEffort ?? null
-        const current = options.selectedEffort ?? defaultEffort
-        const next = stepOptionValue(efforts, current, direction)
+        const defaultIsListed =
+          defaultEffort !== null && efforts.includes(defaultEffort)
+        const current = defaultIsListed
+          ? (options.selectedEffort ?? defaultEffort)
+          : options.selectedEffort
+        const next = stepOptionValue(efforts, current, direction, defaultEffort)
         state.chooseEffortFor(
           state.engine,
           next === defaultEffort ? null : next,

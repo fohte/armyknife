@@ -99,7 +99,9 @@ export function NewSessionOptionList({
               <small>in {directoryName(state.selectedDirectory.path)}</small>
             )}
           </span>
-          {state.engine === engine && !isMobile ? <kbd>↵</kbd> : null}
+          {state.engine === engine && activeRow === 'engine' && !isMobile ? (
+            <kbd>↵</kbd>
+          ) : null}
         </div>
       ))}
       {engines.map((engine) => {
@@ -111,6 +113,11 @@ export function NewSessionOptionList({
         const hasDefaultModel = models.some(
           ({ id: modelId }) => modelId === defaultModel,
         )
+        const defaultModelLabel =
+          defaultModel === null
+            ? null
+            : (models.find(({ id: modelId }) => modelId === defaultModel)
+                ?.label ?? 'Default')
         const activeModel = options.activeModelOption
         const efforts = activeModel?.efforts ?? []
         const defaultEffort = activeModel?.defaultEffort ?? null
@@ -206,10 +213,10 @@ export function NewSessionOptionList({
                     <span>Loading…</span>
                   ) : null}
                 </span>
-                {modelOptions === null ||
-                options.selectedModel !== null ||
-                defaultModel === null ? null : (
-                  <small>default {defaultModel}</small>
+                {defaultModelLabel === null ? null : (
+                  <small className="new-session-option-default">
+                    default {defaultModelLabel}
+                  </small>
                 )}
               </>,
             )}
@@ -270,12 +277,11 @@ export function NewSessionOptionList({
                     </>
                   )}
                 </span>
-                {activeModel !== undefined &&
-                options.selectedEffort === null &&
-                activeModel.defaultEffort !== null &&
-                hasDefaultEffort ? (
-                  <small>default {activeModel.defaultEffort}</small>
-                ) : null}
+                {defaultEffort === null ? null : (
+                  <small className="new-session-option-default">
+                    default {defaultEffort}
+                  </small>
+                )}
               </>,
             )}
           </section>

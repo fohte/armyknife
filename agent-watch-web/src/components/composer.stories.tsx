@@ -94,6 +94,14 @@ export const SendButtonOff: Story = {
   },
 }
 
+export const ErrorStatus: Story = {
+  name: 'The composer reports an error in its status line',
+  args: {
+    statusRole: 'alert',
+    statusText: 'The session could not be started.',
+  },
+}
+
 export const AttachmentButtonIsDisabled: Story = {
   name: 'The attachment button is disabled while the session starts',
   args: { addDisabled: true },

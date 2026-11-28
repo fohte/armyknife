@@ -103,7 +103,7 @@ export function SessionDirectoryList({
                           }
                         : undefined
                     }
-                    onMouseEnter={() => {
+                    onMouseMove={() => {
                       onActiveIndexChange(index)
                     }}
                     role="option"
@@ -113,7 +113,7 @@ export function SessionDirectoryList({
                       <span className="session-directory-option-title">
                         {title ?? directory.path}
                       </span>
-                      {lastUsed === null || isMobile ? null : (
+                      {lastUsed === null ? null : (
                         <span className="session-directory-option-when">
                           {lastUsed}
                         </span>

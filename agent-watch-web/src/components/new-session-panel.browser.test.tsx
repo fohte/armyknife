@@ -1,6 +1,6 @@
 import '#index.css'
 
-import { act, useState } from 'react'
+import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -10,18 +10,36 @@ import type {
   LaunchSessionRequest,
   SessionDirectory,
   SessionEngine,
+  SessionModelOptions,
 } from '#new-session-api'
 import {
-  createNewSessionStoryState,
+  emptyNewSessionDraftFields,
+  encodeNewSessionDraft,
+  NEW_SESSION_DRAFT_STORAGE_KEY,
+  type NewSessionDraftFields,
+} from '#new-session-draft'
+import type { NewSessionModelSelection } from '#new-session-selection'
+import {
   exampleModelOptions,
   exampleSessionDirectories,
 } from '#new-session-story-fixtures.test'
-import type { NewSessionState } from '#use-new-session'
+import { useNewSession } from '#use-new-session'
+
+type PanelInitial = {
+  directoryQuery?: string
+  selectedDirectory?: SessionDirectory | null
+  engine?: SessionEngine
+  selections?: Record<SessionEngine, NewSessionModelSelection>
+  worktree?: boolean
+  initialMessage?: string
+  restoredAt?: string
+}
 
 type PanelCase = {
   name: string
   place?: 'palette' | 'pane'
-  initial?: Partial<NewSessionState>
+  initial?: PanelInitial
+  modelOptions?: SessionModelOptions
   defaultRow?: 'engine' | 'worktree' | 'model' | 'effort'
   launchPending?: boolean
   isMobile?: boolean
@@ -51,131 +69,15 @@ function createCallbackMock() {
 let start: ReturnType<typeof createStartMock>
 let openForm: ReturnType<typeof createCallbackMock>
 let close: ReturnType<typeof createCallbackMock>
+let modelOptionsResponse = exampleModelOptions
 
 function PanelHarness({
   place = 'palette',
-  initial = {},
   defaultRow = 'engine',
   launchPending = false,
   isMobile = false,
-}: Omit<PanelCase, 'name' | 'action' | 'expected'>) {
-  const base = createNewSessionStoryState(initial)
-  const [directoryQuery, setDirectoryQuery] = useState(base.directoryQuery)
-  const directories =
-    directoryQuery.trim().length === 0
-      ? base.directories
-      : base.directories.filter((directory) =>
-          directory.path
-            .toLowerCase()
-            .includes(directoryQuery.trim().toLowerCase()),
-        )
-  const [selectedDirectory, setSelectedDirectory] = useState(
-    base.selectedDirectory,
-  )
-  const [engine, setEngine] = useState(base.engine)
-  const [worktree, setWorktree] = useState(base.worktree)
-  const [initialMessage, setInitialMessage] = useState(base.initialMessage)
-  const [error, setError] = useState(base.error)
-  const [restoredAt, setRestoredAt] = useState(base.restoredAt)
-  const [engineOptions, setEngineOptions] = useState(base.engineOptions)
-
-  const chooseModelFor = (target: SessionEngine, model: string | null) => {
-    setEngineOptions((current) => {
-      const currentOptions = current[target]
-      const activeModelOption =
-        model === null
-          ? (currentOptions.modelOptions?.models.find(
-              ({ id }) => id === currentOptions.modelOptions?.defaultModel,
-            ) ?? currentOptions.activeModelOption)
-          : currentOptions.modelOptions?.models.find(({ id }) => id === model)
-      const selectedEffort =
-        currentOptions.selectedEffort !== null &&
-        activeModelOption !== undefined &&
-        !activeModelOption.efforts.includes(currentOptions.selectedEffort)
-          ? null
-          : currentOptions.selectedEffort
-      return {
-        ...current,
-        [target]: {
-          ...currentOptions,
-          selectedModel: model,
-          selectedEffort,
-          activeModelOption,
-        },
-      }
-    })
-  }
-  const chooseEffortFor = (target: SessionEngine, effort: string | null) => {
-    setEngineOptions((current) => ({
-      ...current,
-      [target]: { ...current[target], selectedEffort: effort },
-    }))
-  }
-  const currentOptions = engineOptions[engine]
-  const state: NewSessionState = {
-    ...base,
-    directoryQuery,
-    directories,
-    selectedDirectory,
-    engine,
-    worktree,
-    initialMessage,
-    error,
-    restoredAt,
-    engineOptions,
-    modelOptions: currentOptions.modelOptions,
-    isLoadingModelOptions: currentOptions.isLoading,
-    modelOptionsError: currentOptions.error,
-    selectedModel: currentOptions.selectedModel,
-    selectedEffort: currentOptions.selectedEffort,
-    activeModelOption: currentOptions.activeModelOption,
-    setLaunchError: setError,
-    setDirectoryQuery,
-    chooseDirectory: (directory: SessionDirectory | null) => {
-      setSelectedDirectory(directory)
-      if (directory !== null) setDirectoryQuery('')
-      setError(null)
-    },
-    setEngine,
-    chooseModel: (model) => {
-      chooseModelFor(engine, model)
-    },
-    setSelectedEffort: (effort) => {
-      chooseEffortFor(engine, effort)
-    },
-    chooseModelFor,
-    chooseEffortFor,
-    setWorktree,
-    setInitialMessage,
-    start: (onStart, engineOverride) => {
-      if (selectedDirectory === null) return
-      const targetEngine = engineOverride ?? engine
-      const options = engineOptions[targetEngine]
-      const chosenModel = options.selectedModel
-      const activeModel = options.activeModelOption
-      const reasoningEffort =
-        options.selectedEffort ??
-        (chosenModel === null ? null : (activeModel?.defaultEffort ?? null))
-      onStart({
-        directory: selectedDirectory.path,
-        engine: targetEngine,
-        worktree,
-        ...(chosenModel === null ? {} : { model: chosenModel }),
-        ...(reasoningEffort === null ? {} : { reasoningEffort }),
-        initialMessage,
-      })
-    },
-    clearDraft: () => {
-      setDirectoryQuery('')
-      setSelectedDirectory(null)
-      setEngine('claude')
-      setWorktree(false)
-      setInitialMessage('')
-      setError(null)
-      setRestoredAt(null)
-    },
-    reset: () => undefined,
-  }
+}: Pick<PanelCase, 'place' | 'defaultRow' | 'launchPending' | 'isMobile'>) {
+  const state = useNewSession(true)
 
   return (
     <NewSessionPanel
@@ -189,6 +91,60 @@ function PanelHarness({
       now={new Date('2026-05-06T12:00:00Z')}
     />
   )
+}
+
+function requestUrl(input: RequestInfo | URL) {
+  if (typeof input === 'string') return input
+  if (input instanceof URL) return input.href
+  return input.url
+}
+
+function storeInitialDraft(initial: PanelInitial | undefined) {
+  const defaults = emptyNewSessionDraftFields()
+  const fields: NewSessionDraftFields = {
+    ...defaults,
+    directory: initial?.selectedDirectory ?? null,
+    directoryQuery: initial?.directoryQuery ?? '',
+    engine: initial?.engine ?? 'claude',
+    selections: initial?.selections ?? {
+      claude: { model: null, effort: null },
+      codex: { model: null, effort: null },
+    },
+    worktree: initial?.worktree ?? false,
+    initialMessage: initial?.initialMessage ?? '',
+  }
+  const draft = encodeNewSessionDraft(
+    fields,
+    initial?.restoredAt ?? '2026-05-06T12:03:00.000Z',
+  )
+  if (draft === '')
+    window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
+  else window.localStorage.setItem(NEW_SESSION_DRAFT_STORAGE_KEY, draft)
+}
+
+async function renderPanel(testCase: PanelCase) {
+  modelOptionsResponse = testCase.modelOptions ?? exampleModelOptions
+  storeInitialDraft(testCase.initial)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <PanelHarness
+        {...(testCase.defaultRow === undefined
+          ? {}
+          : { defaultRow: testCase.defaultRow })}
+        {...(testCase.isMobile === undefined
+          ? {}
+          : { isMobile: testCase.isMobile })}
+        {...(testCase.launchPending === undefined
+          ? {}
+          : { launchPending: testCase.launchPending })}
+        {...(testCase.place === undefined ? {} : { place: testCase.place })}
+      />,
+    )
+  })
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, 200))
+  })
 }
 
 function requireInput() {
@@ -256,18 +212,45 @@ function requireRadio(label: string) {
   return radio
 }
 
+function mockApi() {
+  return vi.fn<typeof fetch>((input) => {
+    const url = new URL(requestUrl(input), window.location.href)
+    const body =
+      url.pathname === '/api/directories'
+        ? {
+            directories: exampleSessionDirectories.filter((directory) => {
+              const query = url.searchParams.get('q') ?? ''
+              return directory.path.toLowerCase().includes(query.toLowerCase())
+            }),
+          }
+        : url.pathname === '/api/model-options'
+          ? modelOptionsResponse
+          : { skills: [] }
+    return Promise.resolve(
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    )
+  })
+}
+
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
   container = document.createElement('div')
   document.body.append(container)
   start = createStartMock()
   openForm = createCallbackMock()
   close = createCallbackMock()
+  modelOptionsResponse = exampleModelOptions
+  vi.stubGlobal('fetch', mockApi())
 })
 
 afterEach(() => {
   if (root !== null) act(() => root?.unmount())
   root = null
+  window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
   container.remove()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -302,6 +285,7 @@ const keyCases: PanelCase[] = [
     action: async () => {
       await key('{ArrowDown}')
       await userEvent.type(requireInput(), 'service')
+      await new Promise((resolve) => window.setTimeout(resolve, 200))
     },
     expected: {
       startCalls: [],
@@ -497,65 +481,12 @@ const keyCases: PanelCase[] = [
     },
   },
   {
-    name: 'ArrowLeft moves the caret before changing the selected model',
-    initial: {
-      selectedDirectory,
-      initialMessage: 'task',
-      engineOptions: {
-        ...createNewSessionStoryState().engineOptions,
-        claude: {
-          ...createNewSessionStoryState().engineOptions.claude,
-          selectedModel: 'fixture-model-comet',
-          activeModelOption: exampleModelOptions.models[1],
-        },
-      },
-    },
-    defaultRow: 'model',
-    action: () => {
-      const input = requireInput()
-      input.focus()
-      input.setSelectionRange(2, 2)
-      return key('{ArrowLeft}')
-    },
-    expected: {
-      startCalls: [],
-      openFormCalls: [],
-      closeCalls: [],
-      inputLabel: 'First message',
-      inputValue: 'task',
-      selectedOption: 'claude-model',
-      checkedValues: ['off', 'Comet', 'high'],
-    },
-  },
-  {
-    name: 'ArrowUp stays in a multiline message when the caret can move',
-    initial: { selectedDirectory, initialMessage: 'first\nsecond' },
-    action: () => {
-      const input = requireInput()
-      input.focus()
-      input.setSelectionRange('first\nsecond'.length, 'first\nsecond'.length)
-      return key('{ArrowUp}')
-    },
-    expected: {
-      startCalls: [],
-      openFormCalls: [],
-      closeCalls: [],
-      inputLabel: 'First message',
-      inputValue: 'first\nsecond',
-      selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
-    },
-  },
-  {
     name: 'ArrowLeft lowers effort',
     initial: {
       selectedDirectory,
-      engineOptions: {
-        ...createNewSessionStoryState().engineOptions,
-        claude: {
-          ...createNewSessionStoryState().engineOptions.claude,
-          selectedEffort: 'high',
-        },
+      selections: {
+        claude: { model: null, effort: 'high' },
+        codex: { model: null, effort: null },
       },
     },
     defaultRow: 'effort',
@@ -633,7 +564,12 @@ const keyCases: PanelCase[] = [
   {
     name: 'Backspace with text keeps the writing step',
     initial: { selectedDirectory, initialMessage: 'task' },
-    action: () => key('{Backspace}'),
+    action: () => {
+      const input = requireInput()
+      input.focus()
+      input.setSelectionRange(4, 4)
+      return key('{Backspace}')
+    },
     expected: {
       startCalls: [],
       openFormCalls: [],
@@ -693,10 +629,7 @@ const keyCases: PanelCase[] = [
 ]
 
 it.each(keyCases)('$name', async (testCase) => {
-  root = createRoot(container)
-  act(() => {
-    root?.render(<PanelHarness {...testCase} />)
-  })
+  await renderPanel(testCase)
   await act(async () => testCase.action())
   expect(snapshot()).toEqual(testCase.expected)
 })
@@ -733,20 +666,16 @@ const clickCases: PanelCase[] = [
   },
   {
     name: 'Clicking Default stores the default model as null',
+    modelOptions: {
+      ...exampleModelOptions,
+      defaultModel: null,
+      defaultEffort: null,
+    },
     initial: {
       selectedDirectory,
-      engineOptions: {
-        ...createNewSessionStoryState().engineOptions,
-        claude: {
-          ...createNewSessionStoryState().engineOptions.claude,
-          modelOptions: {
-            ...exampleModelOptions,
-            defaultModel: null,
-            defaultEffort: null,
-          },
-          selectedModel: 'fixture-model-comet',
-          selectedEffort: 'high',
-        },
+      selections: {
+        claude: { model: 'fixture-model-comet', effort: 'high' },
+        codex: { model: null, effort: null },
       },
     },
     action: () =>
@@ -763,18 +692,19 @@ const clickCases: PanelCase[] = [
   },
   {
     name: 'Clicking Default stores the default effort as null',
+    modelOptions: {
+      ...exampleModelOptions,
+      defaultEffort: null,
+      models: [
+        { ...exampleModelOptions.models[0], defaultEffort: null },
+        exampleModelOptions.models[1],
+      ],
+    },
     initial: {
       selectedDirectory,
-      engineOptions: {
-        ...createNewSessionStoryState().engineOptions,
-        claude: {
-          ...createNewSessionStoryState().engineOptions.claude,
-          activeModelOption: {
-            ...exampleModelOptions.models[0],
-            defaultEffort: null,
-          },
-          selectedEffort: 'high',
-        },
+      selections: {
+        claude: { model: null, effort: 'high' },
+        codex: { model: null, effort: null },
       },
     },
     action: () =>
@@ -844,10 +774,7 @@ const clickCases: PanelCase[] = [
 ]
 
 it.each(clickCases)('$name', async (testCase) => {
-  root = createRoot(container)
-  act(() => {
-    root?.render(<PanelHarness {...testCase} />)
-  })
+  await renderPanel(testCase)
   await act(async () => testCase.action())
   expect(snapshot()).toEqual(testCase.expected)
 })

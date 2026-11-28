@@ -132,12 +132,14 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
           isBusy={launchPending}
           sendLabel="Start session"
           sendState={choosingDirectory ? 'off' : launchPending ? 'dim' : 'on'}
+          statusRole={
+            !choosingDirectory && state.error !== null ? 'alert' : 'status'
+          }
           statusText={
             choosingDirectory
               ? 'Choose a directory to start'
-              : state.error === null && launchPending
-                ? 'Waiting for session feed…'
-                : undefined
+              : (state.error ??
+                (launchPending ? 'Waiting for session feed…' : undefined))
           }
         >
           <div className="new-session-panel-input-row">
@@ -193,11 +195,6 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
           </div>
         </Composer>
       </form>
-      {!choosingDirectory && state.error !== null ? (
-        <p className="new-session-panel-error" role="alert">
-          {state.error}
-        </p>
-      ) : null}
       {state.restoredAt === null ? null : (
         <NewSessionRestoredNotice
           savedAt={state.restoredAt}

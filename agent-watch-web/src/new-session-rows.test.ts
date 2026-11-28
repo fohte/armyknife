@@ -44,16 +44,52 @@ it.each([
 })
 
 it.each([
-  ['default advances to the first value', ['one', 'two'], null, 'right', 'one'],
+  [
+    'default advances to the first value',
+    ['one', 'two'],
+    null,
+    'right',
+    null,
+    'one',
+  ],
   [
     'the first value moves back to default',
     ['one', 'two'],
     'one',
     'left',
     null,
+    null,
   ],
-  ['the last value stops at the end', ['one', 'two'], 'two', 'right', 'two'],
-  ['default stops at the beginning', ['one', 'two'], null, 'left', null],
-] as const)('%s', (_name, values, current, direction, expected) => {
-  expect(stepOptionValue(values, current, direction)).toEqual(expected)
-})
+  [
+    'the last value stops at the end',
+    ['one', 'two'],
+    'two',
+    'right',
+    null,
+    'two',
+  ],
+  ['default stops at the beginning', ['one', 'two'], null, 'left', null, null],
+  [
+    'a listed default is not an extra step before the first value',
+    ['low', 'medium', 'high'],
+    'low',
+    'left',
+    'medium',
+    'low',
+  ],
+  [
+    'a listed default advances directly to the next value',
+    ['low', 'medium', 'high'],
+    null,
+    'right',
+    'medium',
+    'high',
+  ],
+] as const)(
+  '%s',
+  (_name, values, current, direction, defaultValue, expected) => {
+    expect(stepOptionValue(values, current, direction, defaultValue)).toEqual(
+      expected,
+    )
+  },
+)

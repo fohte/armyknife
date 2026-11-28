@@ -28,12 +28,19 @@ export function stepOptionValue<T>(
   values: readonly T[],
   current: T | null,
   direction: 'left' | 'right',
+  defaultValue: T | null = null,
 ): T | null {
-  const options: Array<T | null> = [null, ...values]
-  const index = options.indexOf(current)
+  const defaultIsListed = defaultValue !== null && values.includes(defaultValue)
+  const options: readonly (T | null)[] = defaultIsListed
+    ? values
+    : [null, ...values]
+  const normalizedCurrent =
+    defaultIsListed && current === null ? defaultValue : current
+  const index = options.indexOf(normalizedCurrent)
   const nextIndex = Math.max(
     0,
     Math.min(options.length - 1, index + (direction === 'right' ? 1 : -1)),
   )
-  return options[nextIndex] ?? null
+  const next = options[nextIndex] ?? null
+  return defaultIsListed && next === defaultValue ? null : next
 }

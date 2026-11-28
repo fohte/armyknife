@@ -19,6 +19,7 @@ export type ComposerProps = {
   keyHint?: ReactNode
   keyHint2?: ReactNode
   statusText?: string
+  statusRole?: 'status' | 'alert'
   sendLabel?: string
   isMobile?: boolean
   isBusy?: boolean
@@ -35,6 +36,7 @@ export function Composer({
   keyHint,
   keyHint2,
   statusText,
+  statusRole = 'status',
   sendLabel = 'Send message',
   isMobile = false,
   isBusy = false,
@@ -122,7 +124,7 @@ export function Composer({
         </div>
       </div>
       {statusText === undefined || statusText === '' ? null : (
-        <div className="composer-status" role="status">
+        <div className="composer-status" role={statusRole}>
           {statusText}
         </div>
       )}
