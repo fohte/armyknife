@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1018](https://github.com/fohte/armyknife/compare/v0.1.1017...v0.1.1018) (2026-11-28)
+
+
+### Features
+
+* **agent-watch-web:** show recovery actions ([#2468](https://github.com/fohte/armyknife/issues/2468)) ([4b07d78](https://github.com/fohte/armyknife/commit/4b07d781fa149c196dc8c4212f38ce0f026754ef))
+
 ## [0.1.1017](https://github.com/fohte/armyknife/compare/v0.1.1016...v0.1.1017) (2026-11-28)
 
 
