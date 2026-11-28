@@ -23,7 +23,7 @@ import {
   exampleModelOptions,
   exampleSessionDirectories,
 } from '#new-session-story-fixtures.test'
-import { useNewSession } from '#use-new-session'
+import { type NewSessionState, useNewSession } from '#use-new-session'
 
 type PanelInitial = {
   directoryQuery?: string
@@ -57,6 +57,7 @@ type PanelCase = {
 
 let container: HTMLDivElement
 let root: Root | null = null
+let currentState: NewSessionState | null = null
 
 function createStartMock() {
   return vi.fn<(request: LaunchSessionRequest) => void>()
@@ -78,6 +79,7 @@ function PanelHarness({
   isMobile = false,
 }: Pick<PanelCase, 'place' | 'defaultRow' | 'launchPending' | 'isMobile'>) {
   const state = useNewSession(true)
+  currentState = state
 
   return (
     <NewSessionPanel
@@ -122,7 +124,17 @@ function storeInitialDraft(initial: PanelInitial | undefined) {
   else window.localStorage.setItem(NEW_SESSION_DRAFT_STORAGE_KEY, draft)
 }
 
-async function renderPanel(testCase: PanelCase) {
+async function renderPanel(
+  testCase: Pick<
+    PanelCase,
+    | 'place'
+    | 'initial'
+    | 'modelOptions'
+    | 'defaultRow'
+    | 'launchPending'
+    | 'isMobile'
+  >,
+) {
   modelOptionsResponse = testCase.modelOptions ?? exampleModelOptions
   storeInitialDraft(testCase.initial)
   root = createRoot(container)
@@ -187,6 +199,14 @@ function snapshot() {
         '[role="radio"][aria-checked="true"]',
       ),
     ).map((radio) => radio.textContent.trim()),
+  }
+}
+
+function statusSnapshot() {
+  const status = container.querySelector<HTMLElement>('.composer-status')
+  return {
+    role: status?.getAttribute('role') ?? null,
+    text: status?.textContent ?? null,
   }
 }
 
@@ -261,6 +281,7 @@ beforeEach(() => {
 afterEach(() => {
   if (root !== null) act(() => root?.unmount())
   root = null
+  currentState = null
   window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
   container.remove()
   vi.restoreAllMocks()
@@ -268,6 +289,17 @@ afterEach(() => {
 })
 
 const selectedDirectory = exampleSessionDirectories[0] ?? null
+
+it('announces a launch error through the status line', async () => {
+  await renderPanel({ initial: { selectedDirectory } })
+  act(() => currentState?.setLaunchError('The session could not be started.'))
+
+  expect(statusSnapshot()).toEqual({
+    role: 'alert',
+    text: 'The session could not be started.',
+  })
+})
+
 const startRequest = (
   engine: SessionEngine = 'claude',
 ): LaunchSessionRequest => ({
