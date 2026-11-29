@@ -62,7 +62,7 @@ export function reviewDocumentPreviousEdits(
   base: ReviewDocumentResponse,
   edited: ReviewDocumentResponse,
 ): ReviewDocumentPreviousEdit[] {
-  const edits = reviewDocumentFieldChanges(
+  const edits: ReviewDocumentPreviousEdit[] = reviewDocumentFieldChanges(
     base.frontmatter,
     edited.frontmatter,
     'frontmatter',

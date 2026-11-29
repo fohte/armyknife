@@ -568,7 +568,11 @@ it.each([
       toast: {
         label: toastOptions?.reviewDocumentAction ?? null,
         status: outcome.status,
-        message: normalizeConflictMessage(outcome.message ?? ''),
+        message: normalizeConflictMessage(
+          outcome.status === 'draftConflict' || outcome.status === 'prConflict'
+            ? outcome.message
+            : '',
+        ),
         hasCompareCallback:
           toastOptions?.onOpenDraftConflict === conflictOpener,
         timelineIndex: toastOptions?.timelineIndex ?? null,
