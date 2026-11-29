@@ -115,7 +115,7 @@ async function waitForState(condition: () => boolean) {
 
 async function editDraft(title: string, body: string) {
   await act(async () => {
-    await page.getByRole('textbox', { name: 'title' }).fill(title)
+    await page.getByRole('textbox', { name: 'Draft title' }).fill(title)
     await page.getByRole('button', { name: 'Edit', exact: true }).click()
     await page.getByRole('textbox', { name: 'Markdown body' }).fill(body)
     await page.getByRole('button', { name: 'Preview', exact: true }).click()
@@ -157,7 +157,7 @@ it('keeps unsaved edits and shows the rewrite band after an external refresh', a
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
-      container.querySelector<HTMLInputElement>('[aria-label="title"]')
+      container.querySelector<HTMLInputElement>('[aria-label="Draft title"]')
         ?.value === 'Original title',
   )
   await editDraft('My title', 'My draft body.')
@@ -170,8 +170,9 @@ it('keeps unsaved edits and shows the rewrite band after an external refresh', a
   )
 
   const snapshot = () => ({
-    title: container.querySelector<HTMLInputElement>('[aria-label="title"]')
-      ?.value,
+    title: container.querySelector<HTMLInputElement>(
+      '[aria-label="Draft title"]',
+    )?.value,
     body: container.querySelector('.review-document-body')?.textContent,
     banner: normalizeBannerText(
       container.querySelector('.review-document-conflict-band')?.textContent ??
@@ -212,7 +213,7 @@ it('keeps edited fields on the latest revision and saves them when Keep my versi
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
-      container.querySelector<HTMLInputElement>('[aria-label="title"]')
+      container.querySelector<HTMLInputElement>('[aria-label="Draft title"]')
         ?.value === 'Original title',
   )
   await editDraft('My title', 'My draft body.')
@@ -465,7 +466,7 @@ it('loads the latest draft and keeps the prior edits available after Use latest 
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
-      container.querySelector<HTMLInputElement>('[aria-label="title"]')
+      container.querySelector<HTMLInputElement>('[aria-label="Draft title"]')
         ?.value === 'Original title',
   )
   await editDraft('My title', 'My draft body.')
@@ -482,8 +483,9 @@ it('loads the latest draft and keeps the prior edits available after Use latest 
   })
 
   const snapshot = () => ({
-    title: container.querySelector<HTMLInputElement>('[aria-label="title"]')
-      ?.value,
+    title: container.querySelector<HTMLInputElement>(
+      '[aria-label="Draft title"]',
+    )?.value,
     body: container.querySelector('.review-document-body')?.textContent,
     previousEdits: Array.from(
       container.querySelectorAll('.review-document-previous-edits li'),
@@ -528,7 +530,7 @@ it('keeps edits from each re-edit available after another rewrite', async () => 
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
-      container.querySelector<HTMLInputElement>('[aria-label="title"]')
+      container.querySelector<HTMLInputElement>('[aria-label="Draft title"]')
         ?.value === 'Original title',
   )
   await editDraft('My title', 'My draft body.')
@@ -557,8 +559,9 @@ it('keeps edits from each re-edit available after another rewrite', async () => 
   })
 
   const snapshot = () => ({
-    title: container.querySelector<HTMLInputElement>('[aria-label="title"]')
-      ?.value,
+    title: container.querySelector<HTMLInputElement>(
+      '[aria-label="Draft title"]',
+    )?.value,
     body: container.querySelector('.review-document-body')?.textContent,
     previousEdits: Array.from(
       container.querySelectorAll('.review-document-previous-edits li'),
@@ -606,7 +609,7 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
-      container.querySelector<HTMLInputElement>('[aria-label="title"]')
+      container.querySelector<HTMLInputElement>('[aria-label="Draft title"]')
         ?.value === 'Original title',
   )
   await editDraft('My title', 'My draft body.')
