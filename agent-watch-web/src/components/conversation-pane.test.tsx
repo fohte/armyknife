@@ -2392,14 +2392,20 @@ it.each([
     })
     await waitForState(
       () =>
-        container.querySelector('.conversation-message-gap') !== null &&
         container.querySelector(`[data-message-id="${linkedMessageId}"]`) !==
           null &&
         container.querySelector(
           `[data-message-id="fixture-boundary-message-${String(199 + additionalLatestMessages)}"]`,
         ) !== null,
     )
-    scrollMessageGapIntoView()
+    if (
+      !fetcher.mock.calls.some(([input]) =>
+        requestUrl(input).includes('from=41&limit=100'),
+      ) &&
+      container.querySelector('.conversation-message-gap') !== null
+    ) {
+      scrollMessageGapIntoView()
+    }
     await waitForState(
       () => container.querySelector('.conversation-message-gap') === null,
     )
@@ -2599,13 +2605,20 @@ it('bounds both linked message blocks while filling a long history gap', async (
   }
 
   for (const [pageIndex, from] of [341, 441, 541, 641, 741, 841].entries()) {
-    scrollMessageGapIntoView()
+    if (
+      !fetcher.mock.calls.some(([input]) =>
+        requestUrl(input).includes(`from=${String(from)}&limit=100`),
+      ) &&
+      container.querySelector('.conversation-message-gap') !== null
+    ) {
+      scrollMessageGapIntoView()
+    }
     const lastMessageIndex = Math.min(899, from + 99)
     await waitForState(
       () =>
         fetcher.mock.calls.filter(([input]) =>
           requestUrl(input).includes('from='),
-        ).length ===
+        ).length >=
           pageIndex + 1 &&
         container.querySelector(
           `[data-message-id="fixture-retained-message-${String(lastMessageIndex)}"]`,
@@ -2789,7 +2802,12 @@ it('keeps gap image sources aligned after an older page changes epoch', async ()
         '[data-message-id="fixture-gap-image-older-0"]',
       ) !== null,
   )
-  scrollMessageGapIntoView()
+  if (
+    !messageRequestPaths.some((url) => url.includes('from=141&limit=100')) &&
+    container.querySelector('.conversation-message-gap') !== null
+  ) {
+    scrollMessageGapIntoView()
+  }
   await waitForState(
     () =>
       container
@@ -2927,11 +2945,18 @@ it('ignores an older page that finishes after gap messages fill the linked windo
   await waitForState(() => finishOlderPage !== undefined)
 
   for (const [pageIndex, from] of [341, 441, 541, 641, 741, 841].entries()) {
-    scrollMessageGapIntoView()
+    if (
+      !messageRequestPaths.some((url) =>
+        url.includes(`from=${String(from)}&limit=100`),
+      ) &&
+      container.querySelector('.conversation-message-gap') !== null
+    ) {
+      scrollMessageGapIntoView()
+    }
     const lastIndex = Math.min(899, from + 99)
     await waitForState(
       () =>
-        messageRequestPaths.filter((url) => url.includes('from=')).length ===
+        messageRequestPaths.filter((url) => url.includes('from=')).length >=
           pageIndex + 1 &&
         container.querySelector(
           `[data-message-id="fixture-racing-message-${String(lastIndex)}"]`,

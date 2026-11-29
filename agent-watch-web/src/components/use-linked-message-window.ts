@@ -42,16 +42,6 @@ function transcriptMessageCount(
   return messages.filter((message) => message.type !== 'queued_user').length
 }
 
-function transcriptTailCount(conversation: ConversationResponse): number {
-  return Math.max(
-    0,
-    Math.min(
-      conversation.total - conversation.start,
-      transcriptMessageCount(conversation.messages),
-    ),
-  )
-}
-
 function transcriptEnd(response: ConversationResponse): number {
   const transcriptCount = transcriptMessageCount(response.messages)
   return (
@@ -114,7 +104,6 @@ export function useLinkedMessageWindow({
   const linkedWindowEpochRef = useRef<string | undefined>(undefined)
   const linkedWindowOlderEpochRef = useRef<string | undefined>(undefined)
   const linkedWindowOlderCursorRef = useRef<string | undefined>(undefined)
-  const latestBoundaryNeedsAlignmentRef = useRef(false)
   const newerRequestGeneration = useRef(0)
   const olderRequestGeneration = useRef(0)
 
@@ -145,7 +134,6 @@ export function useLinkedMessageWindow({
     setNewerStart(0)
     newerCursorStartRef.current = 0
     latestCursorStartRef.current = 0
-    latestBoundaryNeedsAlignmentRef.current = false
     latestStartRef.current = 0
     setLatestStart(0)
     linkedWindowDisplayOffsetRef.current = 0
@@ -180,22 +168,15 @@ export function useLinkedMessageWindow({
       )
       const latestConversationStart =
         overlappingIndex === undefined
-          ? latestBoundaryNeedsAlignmentRef.current
-            ? Math.max(
-                current.start,
-                current.total - transcriptTailCount(latestConversation),
-              )
-            : latestCursorStartRef.current
+          ? latestConversation.start
           : current.start + overlappingIndex
       const windowMessageEnd =
         overlappingIndex !== undefined
           ? current.start + overlappingIndex
-          : latestBoundaryNeedsAlignmentRef.current
-            ? Math.min(
-                current.start + current.messages.length,
-                Math.max(current.start, latestConversationStart),
-              )
-            : current.start + current.messages.length
+          : Math.min(
+              current.start + current.messages.length,
+              Math.max(current.start, latestConversationStart),
+            )
       const windowMessages = current.messages.slice(
         0,
         windowMessageEnd - current.start,
@@ -214,7 +195,6 @@ export function useLinkedMessageWindow({
         cursorStart,
         latestConversationStart,
       )
-      latestBoundaryNeedsAlignmentRef.current = false
       latestStartRef.current =
         latestCursorStartRef.current + linkedWindowDisplayOffsetRef.current
       setLatestStart(latestStartRef.current)
@@ -294,10 +274,7 @@ export function useLinkedMessageWindow({
         const response = messageResult.value
         const latestSideStartEstimate = Math.max(
           response.start,
-          transcriptEnd(response) -
-            (loadedConversation === null
-              ? pageLimit
-              : transcriptTailCount(loadedConversation)),
+          transcriptEnd(response) - pageLimit,
         )
         const overlappingIndex =
           loadedConversation === null
@@ -308,7 +285,7 @@ export function useLinkedMessageWindow({
               )
         const latestSideStart =
           overlappingIndex === undefined
-            ? latestSideStartEstimate
+            ? (loadedConversation?.start ?? latestSideStartEstimate)
             : response.start + overlappingIndex
         const windowMessages =
           loadedConversation !== null &&
@@ -323,7 +300,6 @@ export function useLinkedMessageWindow({
         linkedWindowEpochRef.current = response.epoch
         linkedWindowOlderEpochRef.current = response.epoch
         linkedWindowOlderCursorRef.current = response.olderCursor
-        latestBoundaryNeedsAlignmentRef.current = loadedConversation === null
         setWindow({ ...response, messages: windowMessages })
         const cursorStart = response.start + windowMessages.length
         newerCursorStartRef.current = cursorStart
