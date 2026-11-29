@@ -59,6 +59,14 @@ type ConversationPaneViewProps = {
   sessions?: readonly Session[]
   sessionLinkTargets?: readonly SessionLinkTarget[]
   messages: readonly ChatItem[]
+  newerMessages?: readonly ChatItem[]
+  newerStart?: number
+  latestMessages?: readonly ChatItem[]
+  latestStart?: number
+  gapLoading?: boolean
+  onLoadNewer?: () => void
+  linkedWindow?: boolean
+  onBackToLatest?: () => void
   linkedMessage?: LinkedConversationMessage | null
   messageImageSources?: Record<string, Record<string, string | null>>
   start?: number
@@ -129,6 +137,14 @@ export function ConversationPaneView({
   sessions = [],
   sessionLinkTargets: providedSessionLinkTargets,
   messages,
+  newerMessages = [],
+  newerStart = 0,
+  latestMessages = [],
+  latestStart = 0,
+  gapLoading = false,
+  onLoadNewer = () => undefined,
+  linkedWindow = false,
+  onBackToLatest = () => undefined,
   linkedMessage = null,
   messageImageSources,
   start = 0,
@@ -217,6 +233,29 @@ export function ConversationPaneView({
     () => new Date(currentYear, currentMonth, currentDay),
     [currentYear, currentMonth, currentDay],
   )
+  const messageElementOptions = {
+    ...(messageImageSources === undefined ? {} : { messageImageSources }),
+    ...(responseHasUnansweredProposal === undefined
+      ? {}
+      : { hasUnansweredProposal: responseHasUnansweredProposal }),
+    sessionCategory: session.category,
+    sessionId: session.id,
+    isCompacting: session.isCompacting === true,
+    sessionEngine: session.engine,
+    actions,
+    actionsReady,
+    isMobile,
+    onAction,
+    ...(onCommandExecuted === undefined ? {} : { onCommandExecuted }),
+    ...(onCommandStarted === undefined ? {} : { onCommandStarted }),
+    onOpenInTerminal: openInTerminal,
+    openInTerminalStatus,
+    onSelectSession: selectLinkedSession,
+    onRewind: rewindMessage,
+    pendingActions: pendingPermissionActions,
+    sessions: sessionLinkTargets,
+    now,
+  }
   const {
     draft,
     updateDraft,
@@ -303,34 +342,38 @@ export function ConversationPaneView({
     hasUnansweredProposal,
   } = useConversationMessageElements({
     messages,
-    ...(messageImageSources === undefined ? {} : { messageImageSources }),
     start,
-    ...(responseHasUnansweredProposal === undefined
-      ? {}
-      : { hasUnansweredProposal: responseHasUnansweredProposal }),
-    sessionCategory: session.category,
-    sessionId: session.id,
-    isCompacting: session.isCompacting === true,
-    sessionEngine: session.engine,
-    actions,
-    actionsReady,
-    isMobile,
-    onAction,
-    ...(onCommandExecuted === undefined ? {} : { onCommandExecuted }),
-    ...(onCommandStarted === undefined ? {} : { onCommandStarted }),
-    onOpenInTerminal: openInTerminal,
-    openInTerminalStatus,
-    onSelectSession: selectLinkedSession,
-    onRewind: rewindMessage,
-    pendingActions: pendingPermissionActions,
-    sessions: sessionLinkTargets,
-    now,
+    ...messageElementOptions,
+  })
+  const newerMessageElements = useConversationMessageElements({
+    messages: newerMessages,
+    start: newerStart,
+    ...messageElementOptions,
+  })
+  const latestMessageElements = useConversationMessageElements({
+    messages: latestMessages,
+    start: latestStart,
+    ...messageElementOptions,
   })
   const conversationTimelineMessages = conversationMessageElements.flatMap(
     (element, offset) => {
       const index = conversationMessageIndices[offset]
       return [{ element, ...(index === undefined ? {} : { index }) }]
     },
+  )
+  const newerTimelineMessages = [
+    ...newerMessageElements.elements.flatMap((element, offset) => {
+      const index = newerMessageElements.conversationMessageIndices[offset]
+      return [{ element, ...(index === undefined ? {} : { index }) }]
+    }),
+    ...latestMessageElements.elements.flatMap((element, offset) => {
+      const index = latestMessageElements.conversationMessageIndices[offset]
+      return [{ element, ...(index === undefined ? {} : { index }) }]
+    }),
+  ].toSorted((left, right) => (left.index ?? 0) - (right.index ?? 0))
+  const newerGapCount = Math.max(
+    0,
+    latestStart - (newerStart + newerMessages.length),
   )
   const statusBandState = getConversationStatusBandState({
     session,
@@ -429,6 +472,11 @@ export function ConversationPaneView({
         loadingOlder={loadingOlder}
         messageCount={conversationMessageCount}
         messages={conversationTimelineMessages}
+        newerMessages={newerTimelineMessages}
+        gapCount={newerGapCount}
+        gapStart={latestStart}
+        gapLoading={gapLoading}
+        onLoadNewer={onLoadNewer}
         onLoadOlder={loadOlder}
         onScroll={() => {
           dismissSelectionReply()
@@ -446,6 +494,16 @@ export function ConversationPaneView({
         {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
         {...(actionFeedback === null ? {} : { onRetry: actionFeedback.retry })}
       />
+      {linkedWindow ? (
+        <Button
+          className="conversation-back-to-latest"
+          type="button"
+          variant="secondary"
+          onClick={onBackToLatest}
+        >
+          Back to latest
+        </Button>
+      ) : null}
 
       <div className="conversation-merge-band-slot" ref={setMergeBandTarget} />
       {lifecycleBand ?? (

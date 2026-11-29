@@ -3,6 +3,7 @@ import '#components/conversation-pane-view.css'
 
 import { Button } from '@fohte/ui/button'
 import type { ReactNode, Ref } from 'react'
+import { useEffect, useRef } from 'react'
 
 import { type AsyncAction, formatAsyncActionTime } from '#async-action-feedback'
 import { AsyncActionItem } from '#components/async-action-item'
@@ -25,6 +26,11 @@ type ConversationTimelineProps = {
   loadingOlder: boolean
   messageCount: number
   messages: readonly ConversationTimelineMessage[]
+  newerMessages?: readonly ConversationTimelineMessage[]
+  gapCount?: number
+  gapStart?: number
+  gapLoading?: boolean
+  onLoadNewer?: () => void
   onCommandExecuted?: CommandOutputRefresh
   onCommandStarted?: CommandOutputStart
   onLoadOlder: () => void
@@ -45,6 +51,11 @@ export function ConversationTimeline({
   loadingOlder,
   messageCount,
   messages,
+  newerMessages = [],
+  gapCount = 0,
+  gapStart = 0,
+  gapLoading = false,
+  onLoadNewer = () => undefined,
   onCommandExecuted,
   onCommandStarted,
   onLoadOlder,
@@ -56,6 +67,28 @@ export function ConversationTimeline({
   start,
   trailingActions,
 }: ConversationTimelineProps) {
+  const gapRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const gap = gapRef.current
+    const scrollRoot = gap?.closest('.conversation-scroll')
+    if (
+      gap === null ||
+      scrollRoot === null ||
+      scrollRoot === undefined ||
+      typeof IntersectionObserver === 'undefined'
+    )
+      return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) onLoadNewer()
+      },
+      { root: scrollRoot, rootMargin: '120px 0px' },
+    )
+    observer.observe(gap)
+    return () => {
+      observer.disconnect()
+    }
+  }, [gapCount, onLoadNewer])
   const positionedActions = actions
     .filter(
       (action) =>
@@ -69,6 +102,21 @@ export function ConversationTimeline({
         left.createdAt - right.createdAt ||
         left.id - right.id,
     )
+  const handleScroll = () => {
+    onScroll()
+    const gap = gapRef.current
+    const scrollRoot = gap?.closest('.conversation-scroll')
+    if (
+      gapCount > 0 &&
+      gap !== null &&
+      scrollRoot !== null &&
+      scrollRoot !== undefined &&
+      gap.getBoundingClientRect().top <=
+        scrollRoot.getBoundingClientRect().bottom + 120
+    ) {
+      onLoadNewer()
+    }
+  }
   const elements: ReactNode[] = []
   const renderPositionedAction = (action: AsyncAction) => (
     <AsyncActionItem
@@ -89,8 +137,41 @@ export function ConversationTimeline({
           })}
     />
   )
+  const allMessages = [...messages, ...newerMessages].toSorted(
+    (left, right) => (left.index ?? 0) - (right.index ?? 0),
+  )
+  let gapInserted = false
+  const gapElement = (
+    <div
+      className="conversation-message-gap"
+      key="conversation-message-gap"
+      ref={gapRef}
+      role="status"
+      aria-live="polite"
+    >
+      <span>
+        {gapLoading
+          ? 'Loading messages…'
+          : `${String(gapCount)} messages not loaded`}
+      </span>
+      {!gapLoading ? (
+        <Button type="button" variant="plain" onClick={onLoadNewer}>
+          Load messages
+        </Button>
+      ) : null}
+    </div>
+  )
   let nextAction = 0
-  for (const message of messages) {
+  for (const message of allMessages) {
+    if (
+      gapCount > 0 &&
+      !gapInserted &&
+      message.index !== undefined &&
+      message.index >= gapStart
+    ) {
+      elements.push(gapElement)
+      gapInserted = true
+    }
     while (
       nextAction < positionedActions.length &&
       message.index !== undefined &&
@@ -101,8 +182,13 @@ export function ConversationTimeline({
       if (action !== undefined) elements.push(renderPositionedAction(action))
       nextAction += 1
     }
+    if (gapCount > 0 && !gapInserted && message.index === undefined) {
+      elements.push(gapElement)
+      gapInserted = true
+    }
     elements.push(message.element)
   }
+  if (gapCount > 0 && !gapInserted) elements.push(gapElement)
   while (nextAction < positionedActions.length) {
     const action = positionedActions[nextAction]
     if (action !== undefined) elements.push(renderPositionedAction(action))
@@ -114,7 +200,7 @@ export function ConversationTimeline({
       ref={scrollRef}
       className="conversation-scroll"
       aria-live="polite"
-      onScroll={onScroll}
+      onScroll={handleScroll}
     >
       {hasOlderMessages ? (
         <Button

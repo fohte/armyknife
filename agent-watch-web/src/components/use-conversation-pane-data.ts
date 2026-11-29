@@ -61,6 +61,8 @@ function shiftMessageImageSources(
 
 type UseConversationPaneDataOptions = {
   sessionId: string
+  linkedMessageId?: string | null
+  onLinkedMessageMissing?: () => void
   refreshKey: number
   pendingOperations: ReturnType<
     typeof useSessionOperations
@@ -70,6 +72,8 @@ type UseConversationPaneDataOptions = {
 
 export function useConversationPaneData({
   sessionId,
+  linkedMessageId = null,
+  onLinkedMessageMissing,
   refreshKey,
   pendingOperations,
   confirm,
@@ -97,9 +101,35 @@ export function useConversationPaneData({
   const [actionsReady, setActionsReady] = useState(false)
   const [actionsSettled, setActionsSettled] = useState(false)
   const [loading, setLoading] = useState(
-    initialCachedConversation === undefined,
+    initialCachedConversation === undefined ||
+      (linkedMessageId !== null &&
+        !initialCachedConversation.conversation.messages.some(
+          (message) => 'id' in message && message.id === linkedMessageId,
+        )),
   )
   const [loadingOlder, setLoadingOlder] = useState(false)
+  const [newerMessages, setNewerMessages] = useState<
+    ConversationResponse['messages']
+  >([])
+  const newerMessagesRef = useRef(newerMessages)
+  const [newerStart, setNewerStart] = useState(0)
+  const newerStartRef = useRef(newerStart)
+  const [latestMessages, setLatestMessages] = useState<
+    ConversationResponse['messages']
+  >([])
+  const [latestStart, setLatestStart] = useState(0)
+  const latestStartRef = useRef(latestStart)
+  const [loadingNewer, setLoadingNewer] = useState(false)
+  const loadingNewerRef = useRef(false)
+  const linkedMessageIdRef = useRef(linkedMessageId)
+  linkedMessageIdRef.current = linkedMessageId
+  const onLinkedMessageMissingRef = useRef(onLinkedMessageMissing)
+  onLinkedMessageMissingRef.current = onLinkedMessageMissing
+  const resolvedMissingMessageIdRef = useRef<string | null>(null)
+  const linkedWindowRef = useRef(false)
+  const linkedWindowMessageIdRef = useRef<string | null>(null)
+  const forceLatestRequestRef = useRef(false)
+  const newerRequestGeneration = useRef(0)
   const loadingOlderRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const currentSessionId = useRef(sessionId)
@@ -250,15 +280,70 @@ export function useConversationPaneData({
       pendingPromptIds.size === 0
         ? ''
         : `&pendingPromptIds=${encodeURIComponent([...pendingPromptIds].join(','))}`
+    const requestedLinkedMessageId = linkedMessageIdRef.current
+    if (
+      requestedLinkedMessageId !== null &&
+      linkedWindowRef.current &&
+      requestedLinkedMessageId !== linkedWindowMessageIdRef.current
+    ) {
+      linkedWindowRef.current = false
+      linkedWindowMessageIdRef.current = null
+    }
+    const shouldFetchAround =
+      linkedWindowRef.current ||
+      (requestedLinkedMessageId !== null &&
+        (loadedConversation === null ||
+          !loadedConversation.messages.some(
+            (message) =>
+              'id' in message && message.id === requestedLinkedMessageId,
+          )))
+    const aroundMessageId = linkedWindowRef.current
+      ? linkedWindowMessageIdRef.current
+      : requestedLinkedMessageId
     const messagesRequest = requestJson(
-      loadedConversation === null
-        ? `${sessionPath}/messages?limit=${String(INITIAL_MESSAGE_LIMIT)}${pendingPromptIdsQuery}`
-        : `${sessionPath}/messages?from=${String(loadedConversation.start)}${epochQuery}${stableDigestQuery}${pendingPromptIdsQuery}`,
+      shouldFetchAround
+        ? `${sessionPath}/messages?around=${encodeURIComponent(aroundMessageId ?? '')}`
+        : forceLatestRequestRef.current
+          ? `${sessionPath}/messages?limit=${String(INITIAL_MESSAGE_LIMIT)}${pendingPromptIdsQuery}`
+          : loadedConversation === null
+            ? `${sessionPath}/messages?limit=${String(INITIAL_MESSAGE_LIMIT)}${pendingPromptIdsQuery}`
+            : `${sessionPath}/messages?from=${String(loadedConversation.start)}${epochQuery}${stableDigestQuery}${pendingPromptIdsQuery}`,
       isConversationResponse,
     )
+    const aroundFailure = { didFail: false }
+    const resolvedMessagesRequest = shouldFetchAround
+      ? messagesRequest.orElse(() => {
+          aroundFailure.didFail = true
+          return requestJson(
+            `${sessionPath}/messages?limit=${String(INITIAL_MESSAGE_LIMIT)}${pendingPromptIdsQuery}`,
+            isConversationResponse,
+          )
+        })
+      : messagesRequest
+    forceLatestRequestRef.current = false
+    if (shouldFetchAround) setLoading(true)
     void refreshActions()
     try {
-      const messagesResult = await messagesRequest
+      const messagesResult = await resolvedMessagesRequest
+      let openedAround = false
+      if (
+        shouldFetchAround &&
+        messagesResult.isOk() &&
+        !aroundFailure.didFail
+      ) {
+        openedAround = !linkedWindowRef.current
+        linkedWindowRef.current = true
+        linkedWindowMessageIdRef.current = aroundMessageId
+      } else if (shouldFetchAround) {
+        linkedWindowRef.current = false
+        if (
+          aroundMessageId !== null &&
+          resolvedMissingMessageIdRef.current !== aroundMessageId
+        ) {
+          resolvedMissingMessageIdRef.current = aroundMessageId
+          onLinkedMessageMissingRef.current?.()
+        }
+      }
       if (
         requestGeneration.current !== generation ||
         currentSessionId.current !== sessionId
@@ -307,6 +392,75 @@ export function useConversationPaneData({
                   previous.start,
                   start,
                 ),
+        }
+        if (openedAround) {
+          const anchorEnd =
+            refreshedConversation.start + refreshedConversation.messages.length
+          const tailStart = Math.max(
+            anchorEnd,
+            refreshedConversation.total - INITIAL_MESSAGE_LIMIT,
+          )
+          newerStartRef.current = anchorEnd
+          newerMessagesRef.current = []
+          latestStartRef.current = 0
+          setLatestStart(0)
+          setLatestMessages([])
+          setNewerStart(anchorEnd)
+          setNewerMessages([])
+          const epochQuery =
+            refreshedConversation.epoch === undefined
+              ? ''
+              : `&epoch=${encodeURIComponent(refreshedConversation.epoch)}`
+          const tailResult =
+            tailStart < refreshedConversation.total
+              ? await requestJson(
+                  `${sessionPath}/messages?from=${String(tailStart)}${epochQuery}`,
+                  isConversationResponse,
+                )
+              : null
+          if (
+            requestGeneration.current !== generation ||
+            currentSessionId.current !== sessionId
+          ) {
+            return
+          }
+          if (tailResult !== null && tailResult.isOk()) {
+            latestStartRef.current = tailResult.value.start
+            setLatestStart(tailResult.value.start)
+            setLatestMessages(tailResult.value.messages)
+          } else {
+            latestStartRef.current = tailStart
+            setLatestStart(tailStart)
+            setLatestMessages([])
+          }
+        } else if (linkedWindowRef.current) {
+          const current = refreshedConversation
+          const tailStart = Math.max(
+            current.start + current.messages.length,
+            current.total - INITIAL_MESSAGE_LIMIT,
+          )
+          const epochQuery =
+            current.epoch === undefined
+              ? ''
+              : `&epoch=${encodeURIComponent(current.epoch)}`
+          const tailResult =
+            tailStart < current.total
+              ? await requestJson(
+                  `${sessionPath}/messages?from=${String(tailStart)}${epochQuery}`,
+                  isConversationResponse,
+                )
+              : null
+          if (
+            requestGeneration.current !== generation ||
+            currentSessionId.current !== sessionId
+          ) {
+            return
+          }
+          if (tailResult !== null && tailResult.isOk()) {
+            latestStartRef.current = tailResult.value.start
+            setLatestStart(tailResult.value.start)
+            setLatestMessages(tailResult.value.messages)
+          }
         }
         conversationSessionId.current = sessionId
         markMessagesLoaded()
@@ -359,6 +513,66 @@ export function useConversationPaneData({
     },
     [confirm, refresh],
   )
+
+  const loadNewer = useCallback(() => {
+    if (!linkedWindowRef.current || loadingNewerRef.current) return
+    const current = conversationRef.current
+    const from = newerStartRef.current + newerMessagesRef.current.length
+    if (from >= latestStartRef.current) return
+    loadingNewerRef.current = true
+    setLoadingNewer(true)
+    const generation = newerRequestGeneration.current + 1
+    newerRequestGeneration.current = generation
+    const epochQuery =
+      current.epoch === undefined
+        ? ''
+        : `&epoch=${encodeURIComponent(current.epoch)}`
+    void requestJson(
+      `/api/sessions/${encodeURIComponent(sessionId)}/messages?from=${String(from)}&limit=${String(INITIAL_MESSAGE_LIMIT)}${epochQuery}`,
+      isConversationResponse,
+    ).match(
+      (response) => {
+        if (newerRequestGeneration.current !== generation) return
+        if (conversationSessionId.current !== sessionId) return
+        const expectedStart =
+          newerStartRef.current + newerMessagesRef.current.length
+        if (response.start !== expectedStart) {
+          loadingNewerRef.current = false
+          setLoadingNewer(false)
+          void refreshRef.current?.()
+          return
+        }
+        const uniqueCount = Math.max(0, latestStartRef.current - expectedStart)
+        const nextMessages = [
+          ...newerMessagesRef.current,
+          ...response.messages.slice(0, uniqueCount),
+        ]
+        newerMessagesRef.current = nextMessages
+        setNewerMessages(nextMessages)
+        loadingNewerRef.current = false
+        setLoadingNewer(false)
+      },
+      () => {
+        if (newerRequestGeneration.current !== generation) return
+        loadingNewerRef.current = false
+        setLoadingNewer(false)
+      },
+    )
+  }, [sessionId])
+
+  const returnToLatest = useCallback(() => {
+    requestGeneration.current += 1
+    linkedWindowRef.current = false
+    linkedWindowMessageIdRef.current = null
+    forceLatestRequestRef.current = true
+    newerRequestGeneration.current += 1
+    loadingNewerRef.current = false
+    setLoadingNewer(false)
+    newerMessagesRef.current = []
+    setNewerMessages([])
+    setLatestMessages([])
+    void refreshRef.current?.()
+  }, [])
 
   const loadOlder = useCallback(() => {
     const current = conversationRef.current
@@ -493,6 +707,14 @@ export function useConversationPaneData({
 
   useEffect(() => {
     if (conversationSessionId.current !== sessionId) {
+      newerRequestGeneration.current += 1
+      linkedWindowRef.current = false
+      linkedWindowMessageIdRef.current = null
+      newerMessagesRef.current = []
+      setNewerMessages([])
+      setLatestMessages([])
+      setNewerStart(0)
+      setLatestStart(0)
       updateConversation(EMPTY_CONVERSATION)
       messagesLoadedAtRef.current = null
       setMessagesLoadedAt(null)
@@ -515,6 +737,14 @@ export function useConversationPaneData({
     currentSessionId,
     error,
     loadOlder,
+    loadNewer,
+    newerMessages,
+    newerStart,
+    latestMessages,
+    latestStart,
+    loadingNewer,
+    linkedWindow: linkedWindowRef.current,
+    returnToLatest,
     loading,
     loadingOlder,
     messagesLoadedAt,

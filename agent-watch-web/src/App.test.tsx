@@ -1849,6 +1849,11 @@ it('opens the latest messages when the link target is outside the loaded page', 
   }
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
+    if (
+      url === '/api/sessions/fixture-session/messages?around=fixture-not-loaded'
+    ) {
+      return Promise.resolve(jsonResponse({ error: 'message_not_found' }, 404))
+    }
     if (url === '/api/sessions/fixture-session/messages?limit=100') {
       return Promise.resolve(
         jsonResponse({
@@ -1919,6 +1924,179 @@ it('opens the latest messages when the link target is outside the loaded page', 
     url: '?session=fixture-session&screen=conversation',
   })
 })
+
+it.each([{ mobile: false }, { mobile: true }])(
+  'opens an older linked message, fills the gap, and returns to latest for mobile=$mobile',
+  async ({ mobile }) => {
+    window.history.replaceState(
+      null,
+      '',
+      '/?session=fixture-session&message=fixture-linked-message',
+    )
+    mobileViewportMatches = mobile
+    const linkedMessages = Array.from({ length: 41 }, (_, index) =>
+      index === 20
+        ? {
+            type: 'user' as const,
+            id: 'fixture-linked-message',
+            text: 'Please keep this decision in view.',
+          }
+        : {
+            type: 'assistant' as const,
+            text: `Context message ${String(index)}.`,
+          },
+    )
+    const tailMessages = [
+      { type: 'assistant' as const, text: 'The change is ready for review.' },
+      { type: 'user' as const, text: 'Thank you.' },
+    ]
+    const gapMessages = Array.from({ length: 59 }, (_, index) => ({
+      type: 'assistant' as const,
+      id: `fixture-gap-${String(index)}`,
+      text: `Gap message ${String(index)}.`,
+    }))
+    const fetcher = vi.fn<typeof fetch>((input) => {
+      const url = requestUrl(input)
+      if (
+        url ===
+        '/api/sessions/fixture-session/messages?around=fixture-linked-message'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: linkedMessages,
+            backgroundTasks: [],
+            start: 0,
+            total: 200,
+            newerCount: 159,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-epoch',
+          }),
+        )
+      }
+      if (
+        url ===
+        '/api/sessions/fixture-session/messages?from=100&epoch=fixture-epoch'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: tailMessages,
+            backgroundTasks: [],
+            start: 100,
+            total: 200,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-epoch',
+          }),
+        )
+      }
+      if (
+        url ===
+        '/api/sessions/fixture-session/messages?from=41&limit=100&epoch=fixture-epoch'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: gapMessages,
+            backgroundTasks: [],
+            start: 3,
+            total: 200,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-epoch',
+          }),
+        )
+      }
+      if (url === '/api/sessions/fixture-session/messages?limit=100') {
+        return Promise.resolve(
+          jsonResponse({
+            messages: tailMessages,
+            backgroundTasks: [],
+            start: 0,
+            total: 100,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+          }),
+        )
+      }
+      if (url === '/api/sessions/fixture-session/actions') {
+        return Promise.resolve(
+          jsonResponse({
+            message: true,
+            answerQuestion: true,
+            permission: { approve: true, reject: true },
+            openInTerminal: true,
+            interrupt: true,
+            rewind: false,
+          }),
+        )
+      }
+      return mockPendingResponse()
+    })
+    vi.stubGlobal('fetch', fetcher)
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [session('fixture-session', 'Linked session')],
+    })
+    await vi.waitFor(() => {
+      if (window.location.search.includes('message=')) {
+        throw new Error('Linked message has not been consumed')
+      }
+    })
+    const target = container.querySelector<HTMLElement>(
+      '[data-message-id="fixture-linked-message"]',
+    )
+    const landedState = () => ({
+      highlighted:
+        target?.getAttribute('data-conversation-message-highlighted') ?? null,
+      gap: container.querySelector('.conversation-message-gap')?.textContent,
+      backToLatest: container.querySelector('.conversation-back-to-latest')
+        ?.textContent,
+      mobileScreen:
+        container
+          .querySelector('.agent-watch-shell')
+          ?.getAttribute('data-mobile-screen') ?? null,
+    })
+    expect(landedState()).toEqual({
+      highlighted: 'true',
+      gap: '59 messages not loadedLoad messages',
+      backToLatest: 'Back to latest',
+      mobileScreen: mobile ? 'conversation' : 'inbox',
+    })
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('.conversation-message-gap button')
+        ?.click()
+    })
+    await vi.waitFor(() => {
+      if (container.querySelector('.conversation-message-gap') !== null) {
+        throw new Error('The message gap has not been loaded')
+      }
+    })
+    const loadedGapMessages = Array.from(
+      container.querySelectorAll('[data-message-id^="fixture-gap-"]'),
+      (element) => element.getAttribute('data-message-id'),
+    )
+    expect(loadedGapMessages).toEqual(
+      gapMessages.map(({ id }) => id).toSorted(),
+    )
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('.conversation-back-to-latest')
+        ?.click()
+    })
+    await vi.waitFor(() => {
+      if (container.querySelector('.conversation-back-to-latest') !== null) {
+        throw new Error('The latest conversation has not opened')
+      }
+    })
+    expect(
+      container.querySelector('[data-message-id="fixture-linked-message"]'),
+    ).toBeNull()
+  },
+)
 
 it('uses browser back when Inbox is the previous entry for the same session', async () => {
   window.history.replaceState(null, '', '/?session=session-b')

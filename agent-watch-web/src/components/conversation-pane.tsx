@@ -130,6 +130,14 @@ export function ConversationPane({
     currentSessionId,
     error,
     loadOlder,
+    loadNewer,
+    newerMessages,
+    newerStart,
+    latestMessages,
+    latestStart,
+    loadingNewer,
+    linkedWindow,
+    returnToLatest,
     loading,
     loadingOlder,
     messagesLoadedAt,
@@ -140,6 +148,8 @@ export function ConversationPane({
     setError,
   } = useConversationPaneData({
     sessionId: session.id,
+    linkedMessageId: linkedMessage?.id ?? null,
+    onLinkedMessageMissing: linkedMessage?.onConsumed,
     refreshKey,
     pendingOperations,
     confirm,
@@ -390,6 +400,14 @@ export function ConversationPane({
       sessions={sessions}
       sessionLinkTargets={sessionLinkTargets}
       messages={messages}
+      newerMessages={newerMessages}
+      newerStart={newerStart}
+      latestMessages={latestMessages}
+      latestStart={latestStart}
+      gapLoading={loadingNewer}
+      onLoadNewer={loadNewer}
+      linkedWindow={linkedWindow}
+      onBackToLatest={returnToLatest}
       {...(displayedConversation.messageImageSources === undefined
         ? {}
         : { messageImageSources: displayedConversation.messageImageSources })}

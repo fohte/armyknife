@@ -312,6 +312,32 @@
   font-size: 12px;
 }
 
+.conversation-message-gap {
+  display: flex;
+  min-height: 180px;
+  box-sizing: border-box;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border-block: 1px dashed var(--aw-border-row);
+  color: var(--aw-text-secondary);
+  font-size: 12px;
+}
+
+.conversation-back-to-latest {
+  position: absolute;
+  right: max(24px, calc((100% - 672px) / 2));
+  bottom: 76px;
+  z-index: 2;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 35%);
+}
+
+.conversation-pane[data-mobile='true'] .conversation-back-to-latest {
+  right: 16px;
+  bottom: 76px;
+}
+
 .conversation-error {
   width: 100%;
   box-sizing: border-box;
