@@ -25,6 +25,7 @@ vi.mock('#components/use-copy-session-id', () => ({
 
 let container: HTMLDivElement
 let root: Root | null = null
+let portalFixture: HTMLDivElement | null = null
 
 const session: Session = {
   id: 'fixture-session',
@@ -195,6 +196,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   document.documentElement.removeAttribute('data-agent-watch-desktop')
+  portalFixture = null
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -204,6 +206,8 @@ afterEach(() => {
   if (root !== null) act(() => root?.unmount())
   root = null
   container.remove()
+  portalFixture?.remove()
+  portalFixture = null
   document.documentElement.removeAttribute('data-agent-watch-desktop')
   vi.unstubAllGlobals()
 })
@@ -244,6 +248,40 @@ it('keeps the desktop header actions menu outside drag regions', async () => {
     portal: 'no-drag',
     popup: 'no-drag',
     item: 'no-drag',
+  })
+})
+
+it('keeps custom desktop dialog portals outside drag regions', () => {
+  document.documentElement.dataset['agentWatchDesktop'] = 'true'
+  portalFixture = document.createElement('div')
+  portalFixture.innerHTML = `
+    <div class="confirm-dialog-backdrop"><button>Confirm</button></div>
+    <dialog class="image-lightbox-dialog" open><button>Close</button></dialog>
+  `
+  document.body.append(portalFixture)
+
+  const confirmation = requireElement(
+    portalFixture.querySelector<HTMLElement>('.confirm-dialog-backdrop'),
+  )
+  const confirmationButton = requireElement(
+    confirmation.querySelector<HTMLButtonElement>('button'),
+  )
+  const lightbox = requireElement(
+    portalFixture.querySelector<HTMLDialogElement>('.image-lightbox-dialog'),
+  )
+  const lightboxButton = requireElement(
+    lightbox.querySelector<HTMLButtonElement>('button'),
+  )
+  const region = (element: Element) =>
+    getComputedStyle(element).getPropertyValue('-webkit-app-region')
+  const regions = () => ({
+    confirmation: [region(confirmation), region(confirmationButton)],
+    lightbox: [region(lightbox), region(lightboxButton)],
+  })
+
+  expect(regions()).toEqual({
+    confirmation: ['no-drag', 'no-drag'],
+    lightbox: ['no-drag', 'no-drag'],
   })
 })
 
