@@ -4147,15 +4147,25 @@ it.each([
       isMobile,
     )
 
+    const parentLink = requireElement(
+      container.querySelector<HTMLAnchorElement>(
+        '.conversation-parent, .mobile-conversation-parent',
+      ),
+    )
     act(() => {
-      requireElement(
-        container.querySelector<HTMLAnchorElement>(
-          '.conversation-parent, .mobile-conversation-parent',
-        ),
-      ).click()
+      parentLink.click()
     })
 
-    expect(onSelectSession.mock.calls).toEqual([['parent-session']])
+    const snapshot = () => ({
+      selectedSessions: onSelectSession.mock.calls,
+      title: parentLink.getAttribute('title'),
+      ariaLabel: parentLink.getAttribute('aria-label'),
+    })
+    expect(snapshot()).toEqual({
+      selectedSessions: [['parent-session']],
+      title: 'Parent session',
+      ariaLabel: 'Parent session: Parent session',
+    })
   },
 )
 
@@ -4189,10 +4199,19 @@ it('uses the session heading fallback for an untitled parent', () => {
     parent: { id: 'parent-session', title: null },
   })
 
-  const parentTitle = container.querySelector(
-    '.conversation-parent > span:first-child',
+  const parentLink = requireElement(
+    container.querySelector<HTMLAnchorElement>('.conversation-parent'),
   )
-  expect(parentTitle?.textContent ?? null).toBe(UNTITLED_SESSION_TITLE)
+  const snapshot = () => ({
+    text: parentLink.querySelector('span:first-child')?.textContent ?? null,
+    title: parentLink.getAttribute('title'),
+    ariaLabel: parentLink.getAttribute('aria-label'),
+  })
+  expect(snapshot()).toEqual({
+    text: UNTITLED_SESSION_TITLE,
+    title: UNTITLED_SESSION_TITLE,
+    ariaLabel: `Parent session: ${UNTITLED_SESSION_TITLE}`,
+  })
 })
 
 it('links known session IDs in user, rich user, and assistant messages', () => {
