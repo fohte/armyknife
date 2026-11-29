@@ -70,6 +70,11 @@ export const PhoneAssistantMessageActionsAreVisible: Story = {
     messageActionsOpen: true,
     messageActionsIndex: 0,
   },
+  render: (args) => (
+    <div style={{ padding: '54px 10px 10px' }}>
+      <ConversationMessageRow {...args} />
+    </div>
+  ),
 }
 
 export const NarrationInConversation: Story = {

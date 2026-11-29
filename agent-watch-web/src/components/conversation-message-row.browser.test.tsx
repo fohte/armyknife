@@ -217,3 +217,31 @@ it('keeps desktop toolbars clear of long first lines and previous messages', () 
     },
   ])
 })
+
+it('keeps a phone assistant message in place when its copy menu opens', () => {
+  container.style.width = '360px'
+  const message: ChatItem = {
+    type: 'assistant',
+    id: 'message-fixture',
+    text: 'A message remains readable when its available width is stable. '.repeat(
+      5,
+    ),
+  }
+  act(() => root?.render(renderMessage(message, false, true)))
+
+  const body = container.querySelector<HTMLElement>('.markdown-message')
+  if (body === null) throw new Error('Expected an assistant message body')
+  const bodyBefore = body.getBoundingClientRect()
+  act(() => root?.render(renderMessage(message, true, true)))
+
+  const bodyAfter = body.getBoundingClientRect()
+  const messageActions =
+    container.querySelector<HTMLElement>('.message-actions')
+  const actual = JSON.stringify([
+    messageActions?.dataset.menuOpen ?? null,
+    bodyAfter.top - bodyBefore.top,
+    bodyAfter.width - bodyBefore.width,
+    bodyAfter.height - bodyBefore.height,
+  ])
+  expect(actual).toEqual(JSON.stringify(['true', 0, 0, 0]))
+})
