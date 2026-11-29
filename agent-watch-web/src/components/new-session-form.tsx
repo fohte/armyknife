@@ -35,7 +35,7 @@ export function NewSessionForm({
   const hadPendingLaunch = useRef(false)
   const viewRef = useRef<HTMLElement>(null)
   const launchPending = pendingLaunch !== null
-  const fileDrop = useFileDrop(
+  const { isFileDragActive, ...fileDropHandlers } = useFileDrop(
     state.addAttachments,
     !isMobile && pendingLaunch === null && !state.isPreparingLaunch,
   )
@@ -56,7 +56,7 @@ export function NewSessionForm({
       aria-label="New session"
       className="new-session-view"
       data-mobile={isMobile ? 'true' : undefined}
-      {...fileDrop}
+      {...fileDropHandlers}
       onKeyDown={(event) => {
         if (launchPending && event.key === 'Escape') {
           event.preventDefault()
@@ -65,7 +65,7 @@ export function NewSessionForm({
       }}
       ref={viewRef}
     >
-      {fileDropActive || fileDrop.isFileDragActive ? (
+      {fileDropActive || isFileDragActive ? (
         <FileDropIndicator
           className="new-session-drop-target"
           label="Drop images to attach to the first message"
