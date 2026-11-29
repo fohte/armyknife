@@ -90,6 +90,17 @@ pub(super) fn resolved_until_done_waits(
                 return None;
             }
             let task_blockers = blockers_by_task.get(task_id)?;
+            let all_targets_match = targets.iter().all(|target| {
+                task_blockers.iter().any(|blocker| {
+                    blocker
+                        .references
+                        .iter()
+                        .any(|reference| reference == target)
+                })
+            });
+            if !all_targets_match {
+                return None;
+            }
             let target_blockers = summarize_target_blockers(task_blockers, targets);
             (!target_blockers.blockers.is_empty()
                 && target_blockers
@@ -301,15 +312,23 @@ mod tests {
     }
 
     #[rstest]
-    #[case::target_resolved(Some(SessionBlockerState::Resolved), true, true, true)]
-    #[case::stale_resolved_target(Some(SessionBlockerState::Resolved), false, true, false)]
-    #[case::target_waiting(Some(SessionBlockerState::Waiting), true, true, false)]
-    #[case::target_failed(Some(SessionBlockerState::Failed), true, true, false)]
-    #[case::target_removed(None, true, true, false)]
+    #[case::target_resolved(Some(SessionBlockerState::Resolved), true, true, false, true)]
+    #[case::stale_resolved_target(Some(SessionBlockerState::Resolved), false, true, false, false)]
+    #[case::target_waiting(Some(SessionBlockerState::Waiting), true, true, false, false)]
+    #[case::target_failed(Some(SessionBlockerState::Failed), true, true, false, false)]
+    #[case::target_removed(None, true, true, false, false)]
     #[case::unrelated_resolved_blocker_does_not_clear_wait(
         Some(SessionBlockerState::Resolved),
         true,
         false,
+        false,
+        false
+    )]
+    #[case::one_resolved_match_and_one_missing_target_keeps_wait(
+        Some(SessionBlockerState::Resolved),
+        true,
+        true,
+        true,
         false
     )]
     fn resolved_targets_release_the_saved_wait(
@@ -318,8 +337,17 @@ mod tests {
         #[case] target_state: Option<SessionBlockerState>,
         #[case] blocker_data_is_fresh: bool,
         #[case] blocker_matches_target: bool,
+        #[case] additional_target_is_missing: bool,
         #[case] should_clear: bool,
     ) {
+        let mut until_done_state = until_done_state;
+        if additional_target_is_missing {
+            until_done_state
+                .until_done_targets
+                .as_mut()
+                .expect("fixture should have until-done targets")
+                .push("missing-target".to_string());
+        }
         let target_blockers = target_state
             .map(|state| {
                 let mut target = blocker_catalog[usize::from(!blocker_matches_target)].clone();
