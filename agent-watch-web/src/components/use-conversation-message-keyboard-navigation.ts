@@ -61,8 +61,8 @@ export function useConversationMessageKeyboardNavigation({
           scrollContainer.querySelectorAll<HTMLElement>('[data-message-id]'),
         ).filter(
           (message) =>
-            message.dataset.messageId !== undefined &&
-            message.dataset.messageId !== '' &&
+            message.dataset['messageId'] !== undefined &&
+            message.dataset['messageId'] !== '' &&
             message.querySelector('.message-actions-toolbar button') !== null,
         ),
       )
@@ -72,7 +72,7 @@ export function useConversationMessageKeyboardNavigation({
         ),
       ).filter(
         (message) =>
-          message.dataset.ownMessage === 'true' ||
+          message.dataset['ownMessage'] === 'true' ||
           messagesWithActions.has(message),
       )
       if (messages.length === 0) return
@@ -112,7 +112,7 @@ export function useConversationMessageKeyboardNavigation({
       event.preventDefault()
       message.scrollIntoView({ block: 'center', behavior: 'instant' })
       clearHighlight()
-      if (message.dataset.ownMessage === 'true') {
+      if (message.dataset['ownMessage'] === 'true') {
         message.setAttribute('data-own-message-highlighted', 'true')
         highlightedMessage = message
         highlightTimeout = window.setTimeout(() => {

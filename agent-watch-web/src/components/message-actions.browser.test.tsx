@@ -198,9 +198,11 @@ it('keeps focus in the toolbar after copying with the keyboard', async () => {
   const feedback = container.querySelector('[role="status"]')?.textContent ?? ''
   await userEvent.keyboard('{Tab}')
 
-  const nextFocusedAction = String(
-    document.activeElement.getAttribute('aria-label'),
-  )
+  const activeElement = document.activeElement
+  const nextFocusedAction =
+    activeElement === null
+      ? ''
+      : String(activeElement.getAttribute('aria-label'))
   expect(
     `${String(focusedAfterCopy)}\n${feedback}\n${nextFocusedAction}`,
   ).toEqual('true\nMessage link copied\nCopy text')
