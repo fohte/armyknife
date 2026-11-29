@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1046](https://github.com/fohte/armyknife/compare/v0.1.1045...v0.1.1046) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** copy message links and text ([#2530](https://github.com/fohte/armyknife/issues/2530)) ([398c87b](https://github.com/fohte/armyknife/commit/398c87b8f3b00a990f4886c2b28c218049a13b79))
+
 ## [0.1.1045](https://github.com/fohte/armyknife/compare/v0.1.1044...v0.1.1045) (2026-11-29)
 
 
