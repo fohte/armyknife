@@ -170,11 +170,13 @@ function CandidateRow({
   selected,
   active,
   onToggle,
+  onActiveCandidateChange,
 }: {
   candidate: WaitCandidate
   selected: boolean
   active: boolean
   onToggle?: ((candidate: WaitCandidate) => void) | undefined
+  onActiveCandidateChange?: ((candidateId: string) => void) | undefined
 }) {
   const rightContent =
     candidate.disabled === true ? (
@@ -199,7 +201,9 @@ function CandidateRow({
       id={waitCandidateDomId(candidate.id)}
       role="option"
       onClick={() => {
-        if (candidate.disabled !== true) onToggle?.(candidate)
+        if (candidate.disabled === true) return
+        onActiveCandidateChange?.(candidate.id)
+        onToggle?.(candidate)
       }}
     >
       {candidate.kind === 'session' && candidate.sessionDetails ? (
@@ -249,12 +253,14 @@ export function WaitPaletteCandidateGroup({
   selectedIds,
   activeCandidateId,
   onToggleCandidate,
+  onActiveCandidateChange,
 }: {
   title: string
   candidates: readonly WaitCandidate[]
   selectedIds: readonly string[]
   activeCandidateId: string | null
   onToggleCandidate?: ((candidate: WaitCandidate) => void) | undefined
+  onActiveCandidateChange?: ((candidateId: string) => void) | undefined
 }) {
   if (candidates.length === 0) return null
 
@@ -273,6 +279,7 @@ export function WaitPaletteCandidateGroup({
             active={candidate.id === activeCandidateId}
             candidate={candidate}
             selected={selectedIds.includes(candidate.id)}
+            onActiveCandidateChange={onActiveCandidateChange}
             onToggle={onToggleCandidate}
           />
         ))}

@@ -91,7 +91,11 @@ function InteractivePalette({
   return (
     <WaitPalette
       activeCandidateId={activeCandidateId}
-      candidates={query.length === 0 ? [pullRequest, issue] : [task]}
+      candidates={
+        query.length === 0
+          ? [pullRequest, issue]
+          : [task, pullRequest, issue, session]
+      }
       onActiveCandidateChange={setActiveCandidateId}
       onToggleCandidate={onToggleCandidate}
       query={query}
@@ -190,47 +194,66 @@ it('groups search results by candidate type', () => {
   ])
 })
 
-it('filters search results with the scope tabs below the toolbar', () => {
-  renderPalette({
-    query: 'imaginary',
-    candidates: [task, pullRequest, issue, session],
-    relatedCandidates: [],
-  })
-  const issuesTab = Array.from(
-    container.querySelectorAll<HTMLButtonElement>('.wait-palette-tab'),
-  ).find((tab) => tab.textContent === 'Issues and PRs')
-  if (issuesTab === undefined)
-    throw new Error('Issues and PRs tab was not rendered')
-
-  act(() => {
-    issuesTab.click()
-  })
-
-  const snapshot = () => ({
-    tabNames: Array.from(
-      container.querySelectorAll('.wait-palette-tab'),
-      (tab) => tab.textContent,
-    ),
-    selectedTab: issuesTab.getAttribute('aria-pressed'),
-    groupNames: Array.from(
-      container.querySelectorAll('.wait-palette-group'),
-      (group) => group.getAttribute('aria-label'),
-    ),
-    candidateNames: Array.from(
-      container.querySelectorAll('[role="option"]'),
-      candidateName,
-    ),
-  })
-  expect(snapshot()).toEqual({
-    tabNames: ['All', 'Sessions', 'tq tasks #', 'Issues and PRs'],
-    selectedTab: 'true',
-    groupNames: ['ISSUES AND PRS'],
+it.each([
+  {
+    label: 'Sessions',
+    groupName: 'SESSIONS',
+    candidateNames: ['Review an imaginary plan'],
+  },
+  {
+    label: 'tq tasks #',
+    groupName: 'TQ TASKS',
+    candidateNames: ['#713 Outline a fictional feature'],
+  },
+  {
+    label: 'Issues and PRs',
+    groupName: 'ISSUES AND PRS',
     candidateNames: [
       'PR #821 Publish an imaginary update',
       'issue #934 Track a fictional concern',
     ],
-  })
-})
+  },
+])(
+  'filters search results with the $label scope tab',
+  ({ label, groupName, candidateNames }) => {
+    renderPalette({
+      query: 'imaginary',
+      candidates: [task, pullRequest, issue, session],
+      relatedCandidates: [],
+    })
+    const selectedTab = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.wait-palette-tab'),
+    ).find((tab) => tab.textContent === label)
+    if (selectedTab === undefined)
+      throw new Error(`${label} tab was not rendered`)
+
+    act(() => {
+      selectedTab.click()
+    })
+
+    const snapshot = () => ({
+      tabNames: Array.from(
+        container.querySelectorAll('.wait-palette-tab'),
+        (tab) => tab.textContent,
+      ),
+      selectedTab: selectedTab.getAttribute('aria-pressed'),
+      groupNames: Array.from(
+        container.querySelectorAll('.wait-palette-group'),
+        (group) => group.getAttribute('aria-label'),
+      ),
+      candidateNames: Array.from(
+        container.querySelectorAll('[role="option"]'),
+        candidateName,
+      ),
+    })
+    expect(snapshot()).toEqual({
+      tabNames: ['All', 'Sessions', 'tq tasks #', 'Issues and PRs'],
+      selectedTab: 'true',
+      groupNames: [groupName],
+      candidateNames,
+    })
+  },
+)
 
 it('shows Wait and the empty state when nothing is selected', () => {
   renderPalette({ candidates: [], relatedCandidates: [], recentCandidates: [] })
@@ -419,6 +442,58 @@ it('adds a search result with Space after keyboard navigation', () => {
       { id: 'task-imaginary-plan', title: 'Outline a fictional feature' },
     ],
     defaultPrevented: [true, true],
+  })
+})
+
+it('moves Space activation to a candidate selected with the pointer', () => {
+  const onToggleCandidate = vi.fn<(candidate: WaitCandidate) => void>()
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <InteractivePalette
+        onToggleCandidate={onToggleCandidate}
+        query="imaginary"
+      />,
+    )
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  const pullRequestRow = container.querySelector<HTMLElement>(
+    `[role="option"][data-candidate-id="${pullRequest.id}"]`,
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  if (pullRequestRow === null)
+    throw new Error('Pull request candidate was not rendered')
+
+  act(() => {
+    pressKey(input, 'ArrowDown')
+  })
+  act(() => {
+    pullRequestRow.click()
+  })
+  let spaceEvent: KeyboardEvent | undefined
+  act(() => {
+    spaceEvent = pressKey(input, ' ')
+  })
+
+  const snapshot = () => ({
+    activeName: container
+      .querySelector('.wait-palette-row[data-active="true"]')
+      ?.getAttribute('aria-label'),
+    toggledCandidates: onToggleCandidate.mock.calls.map(([candidate]) => ({
+      id: candidate.id,
+      title: candidate.title,
+    })),
+    spacePrevented: spaceEvent?.defaultPrevented,
+  })
+  expect(snapshot()).toEqual({
+    activeName: 'PR #821 Publish an imaginary update',
+    toggledCandidates: [
+      { id: pullRequest.id, title: pullRequest.title },
+      { id: pullRequest.id, title: pullRequest.title },
+    ],
+    spacePrevented: true,
   })
 })
 

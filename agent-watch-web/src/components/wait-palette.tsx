@@ -417,6 +417,9 @@ export function WaitPalette({
                   activeCandidateId={activeCandidateId}
                   candidates={group.candidates}
                   onToggleCandidate={onToggleCandidate}
+                  onActiveCandidateChange={(candidateId) => {
+                    onActiveCandidateChange?.(candidateId)
+                  }}
                   selectedIds={selectedIds}
                   title={group.title}
                 />
