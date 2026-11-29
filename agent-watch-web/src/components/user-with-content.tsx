@@ -23,6 +23,7 @@ export type UndeliveredMessageProps = {
   actionsReady?: boolean
   canResume?: boolean
   error?: string
+  failedMessageIds?: readonly string[]
   messageIds?: readonly string[]
   onResend?: (messageIds: readonly string[], resume: boolean) => void
   onDiscard?: (messageIds: readonly string[]) => void
@@ -95,7 +96,12 @@ export function UserWithContent({
   const undeliveredActionsReady = undelivered?.actionsReady ?? true
   const undeliveredCanResume = undelivered?.canResume ?? true
   const undeliveredError = undelivered?.error
+  const undeliveredFailedMessageIds = undelivered?.failedMessageIds ?? []
   const undeliveredMessageIds = undelivered?.messageIds ?? []
+  const undeliveredDiscardCount =
+    undeliveredFailedMessageIds.length > 0
+      ? undeliveredFailedMessageIds.length
+      : undeliveredCount
   const content: UserContentPart[] =
     message.type === 'user'
       ? [{ type: 'text', text: message.text }]
@@ -300,12 +306,16 @@ export function UserWithContent({
               <button
                 className="chat-undelivered-discard"
                 type="button"
-                aria-label={`Discard ${String(undeliveredCount)} ${undeliveredCount === 1 ? 'message' : 'messages'}`}
+                aria-label={`${undeliveredFailedMessageIds.length > 0 ? 'Discard failed' : 'Discard'} ${String(undeliveredDiscardCount)} ${undeliveredDiscardCount === 1 ? 'message' : 'messages'}`}
                 disabled={undeliveredPending || !undeliveredActionsReady}
                 onClick={() => undelivered?.onDiscard?.(undeliveredMessageIds)}
               >
-                Discard
-                {undeliveredCount > 1 ? ` ${String(undeliveredCount)}` : ''}
+                {undeliveredFailedMessageIds.length > 0
+                  ? 'Discard failed'
+                  : 'Discard'}
+                {undeliveredDiscardCount > 1
+                  ? ` ${String(undeliveredDiscardCount)}`
+                  : ''}
               </button>
             </div>
           )}

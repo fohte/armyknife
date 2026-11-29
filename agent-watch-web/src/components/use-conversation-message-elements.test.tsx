@@ -68,6 +68,7 @@ function MessageImageSourceProbe({
       discard: () => {},
       getBusyAction: () => null,
       getError: () => undefined,
+      getFailedMessageIds: () => [],
     },
   })
 
@@ -82,8 +83,16 @@ function MessageImageSourceProbe({
 
 function UndeliveredMessageGroupingProbe({
   onSnapshot,
+  actionsReady = true,
+  isSessionEnded = true,
+  isSessionResuming = false,
+  startup,
 }: {
   onSnapshot: (value: unknown) => void
+  actionsReady?: boolean
+  isSessionEnded?: boolean
+  isSessionResuming?: boolean
+  startup?: 'pending' | 'stuck'
 }) {
   const conversation = useConversationMessageElements({
     messages: undeliveredMessages,
@@ -96,13 +105,14 @@ function UndeliveredMessageGroupingProbe({
       message: false,
       answerQuestion: false,
       resume: true,
+      ...(startup === undefined ? {} : { startup }),
       interrupt: false,
       openInTerminal: false,
       rewind: false,
     },
-    actionsReady: true,
+    actionsReady,
     isMobile: false,
-    isSessionResuming: false,
+    isSessionResuming,
     onAction: () => Promise.resolve(true),
     onOpenInTerminal: () => undefined,
     openInTerminalStatus: null,
@@ -110,12 +120,13 @@ function UndeliveredMessageGroupingProbe({
     pendingActions: {},
     sessions: [],
     now: new Date('2030-01-02T03:04:05.000Z'),
-    isSessionEnded: true,
+    isSessionEnded,
     undeliveredPromptActions: {
       resend: () => {},
       discard: () => {},
       getBusyAction: () => null,
       getError: () => undefined,
+      getFailedMessageIds: () => [],
     },
   })
 
@@ -124,6 +135,8 @@ function UndeliveredMessageGroupingProbe({
       state: element.props.undelivered?.state ?? 'no',
       count: element.props.undelivered?.count ?? null,
       messageIds: element.props.undelivered?.messageIds ?? [],
+      actionsReady: element.props.undelivered?.actionsReady ?? null,
+      canResume: element.props.undelivered?.canResume ?? null,
     })),
   )
   return null
@@ -159,11 +172,78 @@ it('groups consecutive undelivered messages under the final message', () => {
     />,
   )
   expect(snapshot).toEqual([
-    { state: 'grouped', count: 2, messageIds: [] },
+    {
+      state: 'grouped',
+      count: 2,
+      messageIds: [],
+      actionsReady: true,
+      canResume: true,
+    },
     {
       state: 'resumeResend',
       count: 2,
       messageIds: ['fixture-first-message-id', 'fixture-second-message-id'],
+      actionsReady: true,
+      canResume: true,
+    },
+  ])
+})
+
+it('disables resend while an ended session is resuming', () => {
+  let snapshot: unknown
+  renderToStaticMarkup(
+    <UndeliveredMessageGroupingProbe
+      isSessionEnded={false}
+      isSessionResuming
+      onSnapshot={(value) => {
+        snapshot = value
+      }}
+    />,
+  )
+
+  expect(snapshot).toEqual([
+    {
+      state: 'grouped',
+      count: 2,
+      messageIds: [],
+      actionsReady: false,
+      canResume: true,
+    },
+    {
+      state: 'resend',
+      count: 2,
+      messageIds: ['fixture-first-message-id', 'fixture-second-message-id'],
+      actionsReady: false,
+      canResume: true,
+    },
+  ])
+})
+
+it('keeps a stuck resume from starting another undelivered resume', () => {
+  let snapshot: unknown
+  renderToStaticMarkup(
+    <UndeliveredMessageGroupingProbe
+      startup="stuck"
+      onSnapshot={(value) => {
+        snapshot = value
+      }}
+    />,
+  )
+
+  expect(snapshot).toEqual([
+    {
+      state: 'grouped',
+      count: 2,
+      messageIds: [],
+      actionsReady: true,
+      canResume: false,
+    },
+    {
+      state: 'resumeResend',
+      count: 2,
+      messageIds: ['fixture-first-message-id', 'fixture-second-message-id'],
+      actionsReady: true,
+      canResume: false,
     },
   ])
 })

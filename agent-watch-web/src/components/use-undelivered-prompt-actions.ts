@@ -8,9 +8,46 @@ import { postQueuedPromptAction } from '#queued-prompt-http'
 type BusyAction = 'resend' | 'discard'
 type UndeliveredPromptAction = BusyAction
 const actionPollTimeoutMs = 5_000
+const resumeActionTimeoutMs = 35_000
 
 function isAborted(signal: AbortSignal) {
   return signal.aborted
+}
+
+function waitForResumeAction(
+  onResume: () => Promise<boolean>,
+  signal: AbortSignal,
+): Promise<boolean | null> {
+  return new Promise((resolve) => {
+    const timeoutRef: { current: number | null } = { current: null }
+    const finish = (result: boolean | null) => {
+      if (timeoutRef.current !== null) {
+        window.clearTimeout(timeoutRef.current)
+      }
+      signal.removeEventListener('abort', abort)
+      resolve(result)
+    }
+    const abort = () => {
+      finish(null)
+    }
+    timeoutRef.current = window.setTimeout(() => {
+      finish(false)
+    }, resumeActionTimeoutMs)
+    signal.addEventListener('abort', abort, { once: true })
+    if (isAborted(signal)) {
+      abort()
+    }
+    void Promise.resolve()
+      .then(onResume)
+      .then(
+        (result) => {
+          finish(result)
+        },
+        () => {
+          finish(false)
+        },
+      )
+  })
 }
 
 type UseUndeliveredPromptActionsOptions = {
@@ -174,8 +211,8 @@ export function useUndeliveredPromptActions({
       const isRunStale = () =>
         isAborted(signal) || sessionIdRef.current !== runSessionId
       if (resume) {
-        const resumed = await onResume()
-        if (isRunStale()) {
+        const resumed = await waitForResumeAction(onResume, signal)
+        if (resumed === null || isRunStale()) {
           finish()
           return
         }
@@ -259,9 +296,21 @@ export function useUndeliveredPromptActions({
   )
   const discard = useCallback(
     (messageIds: readonly string[]) => {
-      void run(messageIds, 'discard', false)
+      const failedMessageIds = messageIds.filter(
+        (id) => errors[id] !== undefined,
+      )
+      void run(
+        failedMessageIds.length > 0 ? failedMessageIds : messageIds,
+        'discard',
+        false,
+      )
     },
-    [run],
+    [errors, run],
+  )
+  const getFailedMessageIds = useCallback(
+    (messageIds: readonly string[]) =>
+      messageIds.filter((id) => errors[id] !== undefined),
+    [errors],
   )
 
   const getBusyAction = useCallback(
@@ -288,5 +337,5 @@ export function useUndeliveredPromptActions({
     [errors],
   )
 
-  return { discard, getBusyAction, getError, resend }
+  return { discard, getBusyAction, getError, getFailedMessageIds, resend }
 }

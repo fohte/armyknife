@@ -159,6 +159,7 @@ it('labels undelivered controls and announces only their error', () => {
         state: 'resumeResend',
         count: 2,
         messageIds: ['fixture-first-id', 'fixture-second-id'],
+        failedMessageIds: ['fixture-first-id'],
         error: 'One message could not be resent.',
         onResend: () => undefined,
         onDiscard: () => undefined,
@@ -170,7 +171,7 @@ it('labels undelivered controls and announces only their error', () => {
     articleLabel: 'Your message, not delivered',
     bandRole: null,
     errorRole: 'alert',
-    actionLabels: ['Resume and resend 2 messages', 'Discard 2 messages'],
+    actionLabels: ['Resume and resend 2 messages', 'Discard failed 1 message'],
   })
 })
 
