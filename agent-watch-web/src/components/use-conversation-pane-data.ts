@@ -236,17 +236,37 @@ export function useConversationPaneData({
         : `&pendingPromptIds=${encodeURIComponent([...pendingPromptIds].join(','))}`
     const forceLatestRequest = forceLatestRequestRef.current
     forceLatestRequestRef.current = false
-    void refreshActions()
+    const requestedLinkedMessageId = linkedMessageIdRef.current
+    const linkedMessageIsLoaded =
+      requestedLinkedMessageId === null ||
+      (loadedConversation !== null &&
+        loadedConversation.messages.some(
+          (message) =>
+            'id' in message && message.id === requestedLinkedMessageId,
+        ))
+    const shouldRefreshLinkedWindow =
+      requestedLinkedMessageId !== null &&
+      (linkedWindowRef.current || !linkedMessageIsLoaded)
     try {
-      const linkedRefresh = await refreshLinkedMessageWindow({
+      const linkedRefreshRequest = refreshLinkedMessageWindow({
         sessionPath,
-        requestedLinkedMessageId: linkedMessageIdRef.current,
+        requestedLinkedMessageId,
         loadedConversation,
         pendingPromptIdsQuery,
         isCurrent: () =>
           requestGeneration.current === generation &&
           currentSessionId.current === sessionId,
       })
+      const normalMessagesRequest = shouldRefreshLinkedWindow
+        ? null
+        : requestJson(
+            forceLatestRequest || loadedConversation === null
+              ? `${sessionPath}/messages?limit=${String(INITIAL_MESSAGE_LIMIT)}${pendingPromptIdsQuery}`
+              : `${sessionPath}/messages?from=${String(loadedConversation.start)}${epochQuery}${stableDigestQuery}${pendingPromptIdsQuery}`,
+            isConversationResponse,
+          )
+      void refreshActions()
+      const linkedRefresh = await linkedRefreshRequest
       if (
         requestGeneration.current !== generation ||
         currentSessionId.current !== sessionId
@@ -284,12 +304,13 @@ export function useConversationPaneData({
       const messagesRequest =
         linkedRefresh.kind === 'lookup'
           ? linkedRefresh.messageResult
-          : requestJson(
+          : (normalMessagesRequest ??
+            requestJson(
               forceLatestRequest || loadedConversation === null
                 ? `${sessionPath}/messages?limit=${String(INITIAL_MESSAGE_LIMIT)}${pendingPromptIdsQuery}`
                 : `${sessionPath}/messages?from=${String(loadedConversation.start)}${epochQuery}${stableDigestQuery}${pendingPromptIdsQuery}`,
               isConversationResponse,
-            )
+            ))
       const messagesResult = await messagesRequest
       if (
         requestGeneration.current !== generation ||

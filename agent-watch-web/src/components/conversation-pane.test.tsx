@@ -2118,7 +2118,7 @@ it('reloads the latest range when linked polling resets its epoch', async () => 
     { type: 'assistant', id: 'fixture-rebased-latest', text: 'Latest view.' },
   ]
   const messageRequestPaths: string[] = []
-  let refreshConversation = () => {
+  let refreshConversation: () => void = () => {
     throw new Error('The linked conversation refresh was not set')
   }
   const fetcher = vi.fn<typeof fetch>((input) => {
@@ -2224,7 +2224,9 @@ it('reloads the latest range when linked polling resets its epoch', async () => 
   await waitForState(
     () => container.querySelector('.conversation-back-to-latest') !== null,
   )
-  act(() => refreshConversation())
+  act(() => {
+    refreshConversation()
+  })
   await waitForState(
     () =>
       container.querySelector('.conversation-back-to-latest') === null &&
