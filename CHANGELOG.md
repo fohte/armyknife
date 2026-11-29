@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1047](https://github.com/fohte/armyknife/compare/v0.1.1046...v0.1.1047) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** restore phone text selection ([#2532](https://github.com/fohte/armyknife/issues/2532)) ([3f184d6](https://github.com/fohte/armyknife/commit/3f184d6a53e008d7d7549084dd187cbe8a82127d))
+
 ## [0.1.1046](https://github.com/fohte/armyknife/compare/v0.1.1045...v0.1.1046) (2026-11-29)
 
 
