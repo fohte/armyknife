@@ -357,6 +357,95 @@ it('combines nested user and agent frontmatter edits when Keep my version is cho
   ])
 })
 
+it('keeps only edited descendants when the latest draft removes their parent object', async () => {
+  let documentRequests = 0
+  const requests: Array<{ url: string; body: unknown }> = []
+  const nestedBaseDocument = {
+    ...baseDocument,
+    frontmatter: {
+      title: 'Original title',
+      plan: { summary: 'Original summary', target: 'Original target' },
+    },
+  }
+  const nestedLatestDocument = {
+    ...latestDocument,
+    frontmatter: { title: 'Agent title' },
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>((input, init) => {
+      const url = requestUrl(input)
+      const body =
+        typeof init?.body === 'string'
+          ? (JSON.parse(init.body) as unknown)
+          : null
+      requests.push({ url, body })
+      if (url.endsWith('/review-document/save')) {
+        return Promise.resolve(
+          Response.json({ success: true, revision: 'fixture-revision-c' }),
+        )
+      }
+      documentRequests += 1
+      return Promise.resolve(
+        Response.json(
+          documentRequests === 1 ? nestedBaseDocument : nestedLatestDocument,
+        ),
+      )
+    }),
+  )
+  renderPanel()
+  await waitForState(() => documentRequests === 1)
+  await waitForState(
+    () =>
+      container.querySelector<HTMLInputElement>('[aria-label="summary"]')
+        ?.value === 'Original summary',
+  )
+  await act(async () => {
+    await page.getByRole('textbox', { name: 'summary' }).fill('My summary')
+  })
+  act(() => {
+    window.dispatchEvent(new Event('review-documents-changed'))
+  })
+  await waitForState(
+    () => container.querySelector('.review-document-conflict-band') !== null,
+  )
+  await act(async () => {
+    await page.getByRole('button', { name: 'Compare' }).click()
+  })
+  await act(async () => {
+    await page.getByRole('button', { name: 'Keep my version' }).click()
+  })
+  await waitForState(
+    () =>
+      container
+        .querySelector('.review-document-panel')
+        ?.getAttribute('data-status') === 'saved',
+  )
+
+  expect(requests).toEqual([
+    {
+      url: '/api/sessions/fixture-session/review-documents/fixture-draft',
+      body: null,
+    },
+    {
+      url: '/api/sessions/fixture-session/review-documents/fixture-draft',
+      body: null,
+    },
+    {
+      url: '/api/sessions/fixture-session/review-document/save',
+      body: {
+        id: 'fixture-draft',
+        revision: 'fixture-revision-b',
+        frontmatter: {
+          title: 'Agent title',
+          plan: { summary: 'My summary' },
+        },
+        body: 'Latest draft body.',
+      },
+    },
+  ])
+})
+
 it('loads the latest draft and keeps the prior edits available after Use latest and re-edit', async () => {
   let documentRequests = 0
   vi.stubGlobal(

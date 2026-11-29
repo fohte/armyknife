@@ -125,7 +125,14 @@ function mergeEditedJson(
         editedValue !== undefined &&
         JSON.stringify(baseValue) !== JSON.stringify(editedValue)
       ) {
-        merged[key] = editedValue
+        if (isRecord(baseValue) && isRecord(editedValue)) {
+          const mergedValue = mergeEditedJson(baseValue, editedValue, {})
+          if (isRecord(mergedValue) && Object.keys(mergedValue).length > 0) {
+            merged[key] = mergedValue
+          }
+        } else {
+          merged[key] = editedValue
+        }
       }
       continue
     }
