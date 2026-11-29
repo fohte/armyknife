@@ -37,6 +37,9 @@ function waitCandidateFromRecord(
   const githubNumber = /\/(?:issues|pull)\/(\d+)(?:\/|$)/.exec(
     candidate.reference,
   )?.[1]
+  const number =
+    candidate.number ??
+    (githubNumber === undefined ? undefined : Number(githubNumber))
   return {
     id: `${candidate.kind}:${candidate.reference}`,
     reference: candidate.reference,
@@ -48,13 +51,7 @@ function waitCandidateFromRecord(
           : 'pull-request',
     title: candidate.title,
     status: candidate.state.replaceAll('_', ' '),
-    ...(candidate.number === undefined && githubNumber === undefined
-      ? {}
-      : {
-          number:
-            candidate.number ??
-            (githubNumber === undefined ? undefined : Number(githubNumber)),
-        }),
+    ...(number === undefined ? {} : { number }),
     ...(candidate.priority === undefined
       ? {}
       : { priority: candidate.priority }),
@@ -218,6 +215,7 @@ export function useWaitPalette({
         (candidate.kind === 'task' || !taskOnly) &&
         matchesQuery(candidate, text) &&
         (candidate.kind !== 'task' ||
+          candidate.reference === undefined ||
           !matchingSessionTaskReferences.has(candidate.reference)),
     )
     const matchingTasks = taskOnly

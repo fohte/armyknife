@@ -175,7 +175,9 @@ function CandidateRow({
         <SessionRow
           density="full"
           session={candidate.sessionDetails}
-          metaSuffix={candidate.waitsForTask}
+          {...(candidate.waitsForTask === undefined
+            ? {}
+            : { metaSuffix: candidate.waitsForTask })}
         />
       ) : (
         <>

@@ -238,7 +238,7 @@ export function WaitPalette({
                 dialogRef.current?.querySelectorAll<HTMLButtonElement>(
                   '.wait-palette-row',
                 ) ?? [],
-              ).find((row) => row.dataset.candidateId === nextCandidate.id)
+              ).find((row) => row.dataset['candidateId'] === nextCandidate.id)
               if (nextRow === undefined) {
                 onActiveCandidateChange?.(nextCandidate.id)
               } else {
