@@ -414,6 +414,7 @@ mod tests {
             owner: "sample-owner".to_string(),
             repo: "sample-repo".to_string(),
             branch: "saved-branch".to_string(),
+            worktree_path: None,
             checklist_item_id: Some("saved-item".to_string()),
         }
     }
@@ -426,6 +427,7 @@ mod tests {
             owner: "sample-owner".to_string(),
             repo: "sample-repo".to_string(),
             branch: "live-branch".to_string(),
+            worktree_path: None,
             checklist_item_id: Some("live-item".to_string()),
         })),
         BranchLookup::Query {
@@ -467,6 +469,7 @@ mod tests {
                         owner: "other-owner".to_string(),
                         repo: "other-repo".to_string(),
                         branch: "live-branch".to_string(),
+                        worktree_path: None,
                         checklist_item_id: Some("live-item".to_string()),
                     }))
                 }),

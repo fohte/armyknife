@@ -7230,6 +7230,7 @@ mod tests {
                         "owner": "sample-owner",
                         "repo": "sample-repo",
                         "branch": "sample-branch",
+                        "worktree_path": "/workspace/sample-worktree",
                         "checklist_item_id": "sample-item"
                     },
                     "cwd": "/tmp/test",

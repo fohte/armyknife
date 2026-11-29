@@ -401,6 +401,7 @@ mod tests {
                 owner: "sample-owner".to_string(),
                 repo: "sample-repo".to_string(),
                 branch: "sample-branch".to_string(),
+                worktree_path: None,
                 checklist_item_id: Some("sample-item".to_string()),
             }),
             SessionMetadata {
@@ -480,6 +481,7 @@ mod tests {
                 "owner": "sample-owner",
                 "repo": "sample-repo",
                 "branch": "sample-branch",
+                "worktree_path": "/workspace/sample-worktree",
                 "checklist_item_id": "sample-item"
             },
             "cwd": "/workspace/delegate",

@@ -2912,6 +2912,7 @@ mod tests {
                         owner: "sample-owner".to_string(),
                         repo: "sample-repository".to_string(),
                         branch: "cwd-branch".to_string(),
+                        worktree_path: None,
                         checklist_item_id: None,
                     }),
                     vec![pr_url],
