@@ -299,23 +299,18 @@ fn image_placeholder(text: &str) -> Option<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use indoc::formatdoc;
+    use rstest::rstest;
 
     use super::{ChatItem, append_user_text_with_rewind_id};
-    #[test]
-    fn leaves_attachment_path_text_in_unmarked_transcript_messages() {
-        let text = indoc::indoc! {"
-            Inspect the attachments.
-
-            Attached file(s):
-            - /fixture/upload/image.png
-            - /fixture/upload/notes.txt
-        "}
-        .to_string();
+    #[rstest]
+    #[case::transcript_attachment_paths(ATTACHMENT_PATH_TEXT)]
+    #[case::unavailable_storage_directory(UNAVAILABLE_STORAGE_TEXT)]
+    fn preserves_attachment_listings_in_unmarked_transcript_messages(#[case] text: &str) {
         let mut items = Vec::new();
 
         let appended = append_user_text_with_rewind_id(
             &mut items,
-            text.clone(),
+            text.to_owned(),
             false,
             None,
             None,
@@ -329,43 +324,7 @@ mod tests {
                 vec![ChatItem::User {
                     id: None,
                     rewind_id: None,
-                    text,
-                    from: None,
-                    timestamp: None,
-                    queued_prompt_id: None,
-                }],
-                true,
-            )
-        );
-    }
-
-    #[test]
-    fn retains_the_attachment_listing_when_storage_directory_resolution_fails() {
-        let text = formatdoc! {"
-            Inspect this image.
-
-            Attached image(s):
-            - /unavailable/00000000-0000-4000-8000-000000000001.png
-        "};
-        let mut items = Vec::new();
-
-        let appended = append_user_text_with_rewind_id(
-            &mut items,
-            text.clone(),
-            false,
-            None,
-            None,
-            None,
-            None,
-        );
-
-        assert_eq!(
-            (items, appended),
-            (
-                vec![ChatItem::User {
-                    id: None,
-                    rewind_id: None,
-                    text,
+                    text: text.to_owned(),
                     from: None,
                     timestamp: None,
                     queued_prompt_id: None,
@@ -374,6 +333,21 @@ mod tests {
             ),
         );
     }
+
+    const ATTACHMENT_PATH_TEXT: &str = indoc::indoc! {"
+        Inspect the attachments.
+
+        Attached file(s):
+        - /fixture/upload/image.png
+        - /fixture/upload/notes.txt
+    "};
+
+    const UNAVAILABLE_STORAGE_TEXT: &str = indoc::indoc! {"
+        Inspect this image.
+
+        Attached image(s):
+        - /unavailable/00000000-0000-4000-8000-000000000001.png
+    "};
 
     #[test]
     fn preserves_notice_text_quoted_by_the_user_before_the_transport_notice() {

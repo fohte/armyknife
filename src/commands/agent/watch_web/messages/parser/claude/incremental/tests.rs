@@ -308,7 +308,7 @@ fn stable_ids_match_across_full_tail_window_and_incremental_parses() {
     "#};
     let transcript = format!("{prefix}{suffix}");
     let full = parse_all(transcript.as_bytes(), empty_additions());
-    let tail = tail_window_parser(Cursor::new(transcript.as_bytes()), 2, &[])
+    let tail = tail_window_parser(Cursor::new(transcript.as_bytes()), 1, &[])
         .unwrap()
         .unwrap()
         .render_with(fixed_time(), empty_additions())
