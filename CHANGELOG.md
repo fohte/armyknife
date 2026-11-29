@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1038](https://github.com/fohte/armyknife/compare/v0.1.1037...v0.1.1038) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** add stable message IDs ([#2514](https://github.com/fohte/armyknife/issues/2514)) ([f382ae2](https://github.com/fohte/armyknife/commit/f382ae22883a31202c0ee7d9bc82bd6429d2f9a7))
+
 ## [0.1.1037](https://github.com/fohte/armyknife/compare/v0.1.1036...v0.1.1037) (2026-11-29)
 
 
