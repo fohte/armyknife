@@ -120,6 +120,26 @@ function requestSnapshot(fetchMock: ReturnType<typeof vi.fn<typeof fetch>>) {
   }))
 }
 
+function compressedRequestSnapshot(
+  fetchMock: ReturnType<typeof vi.fn<typeof fetch>>,
+) {
+  return requestSnapshot(fetchMock).reduce<
+    Array<{ url: string; method: string; count: number }>
+  >((requests, request) => {
+    const previous = requests.at(-1)
+    if (
+      previous !== undefined &&
+      previous.url === request.url &&
+      previous.method === request.method
+    ) {
+      previous.count += 1
+    } else {
+      requests.push({ ...request, count: 1 })
+    }
+    return requests
+  }, [])
+}
+
 function basicActionSnapshot(
   fetchMock: ReturnType<typeof vi.fn<typeof fetch>>,
   onRefresh: ReturnType<typeof vi.fn>,
@@ -201,9 +221,7 @@ function resumeDeadlineSnapshot(
 ) {
   return {
     actions: onAction.mock.calls,
-    resendRequests: requestSnapshot(fetchMock).filter(({ url }) =>
-      url.endsWith('/resend'),
-    ),
+    requests: compressedRequestSnapshot(fetchMock),
     busy: container.querySelector('[data-testid="busy"]')?.textContent,
     error: container.querySelector('[data-testid="error"]')?.textContent,
     toast: actionToast(),
@@ -325,6 +343,63 @@ it('resends an undelivered prompt and refreshes the conversation', async () => {
       },
     ],
     refreshes: 1,
+  })
+})
+
+it('keeps recovery actions busy until the conversation refresh completes', async () => {
+  const fetchMock = vi.fn<typeof fetch>(() =>
+    Promise.resolve(
+      Response.json({ ok: true, queuedPromptId: 'fixture-replacement-id' }),
+    ),
+  )
+  let beginRefresh: () => void = () => undefined
+  const refreshStarted = new Promise<void>((resolve) => {
+    beginRefresh = resolve
+  })
+  let completeRefresh: () => void = () => undefined
+  const refreshComplete = new Promise<void>((resolve) => {
+    completeRefresh = resolve
+  })
+  const onRefresh = vi.fn(() => {
+    beginRefresh()
+    return refreshComplete
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  renderHarness({ messageIds: [firstMessageId], onRefresh })
+
+  await act(async () => {
+    await userEvent.click(getButton('resend'))
+    await refreshStarted
+  })
+  const busyWhileRefreshing = container.querySelector(
+    '[data-testid="busy"]',
+  )?.textContent
+  await act(async () => {
+    completeRefresh()
+    await refreshComplete
+    await Promise.resolve()
+  })
+
+  const snapshot = () => ({
+    busyWhileRefreshing,
+    final: {
+      ...basicActionSnapshot(fetchMock, onRefresh),
+      busy: container.querySelector('[data-testid="busy"]')?.textContent,
+    },
+  })
+
+  expect(snapshot()).toEqual({
+    busyWhileRefreshing: 'resend',
+    final: {
+      requests: [
+        {
+          url: `/api/sessions/${sessionId}/queued-prompts/${firstMessageId}/resend`,
+          method: 'POST',
+        },
+      ],
+      refreshes: 1,
+      busy: 'idle',
+    },
   })
 })
 
@@ -635,7 +710,13 @@ it('uses one deadline for resuming and waiting for the session', async () => {
 
   expect(resumeDeadlineSnapshot(fetchMock, onRefresh, onAction)).toEqual({
     actions: [['resume']],
-    resendRequests: [],
+    requests: [
+      {
+        url: `/api/sessions/${sessionId}/actions`,
+        method: 'GET',
+        count: 60,
+      },
+    ],
     busy: 'idle',
     error: 'The session did not resume in time.',
     toast: {
