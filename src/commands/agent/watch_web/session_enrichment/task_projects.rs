@@ -73,6 +73,7 @@ mod tests {
             id: id.to_string(),
             number: 1,
             title: "example task".to_string(),
+            status: None,
             updated_at: None,
             priority: None,
             project_id: project_id.map(str::to_string),

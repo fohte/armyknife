@@ -362,6 +362,9 @@ mod tests {
                   "url": "https://github.com/sample-org/sample-project/pull/17",
                   "state": "open"
                 }
+              ],
+              "subtasks": [
+                { "id": "task-2", "number": 59, "title": "Complete a sample step", "status": "todo" }
               ]
             }
         "#};
@@ -383,6 +386,12 @@ mod tests {
                     title: Some("Add a sample feature".to_string()),
                     url: Some("https://github.com/sample-org/sample-project/pull/17".to_string()),
                     state: Some("open".to_string()),
+                }],
+                subtasks: vec![super::super::TqSubtask {
+                    id: "task-2".to_string(),
+                    number: 59,
+                    title: "Complete a sample step".to_string(),
+                    status: "todo".to_string(),
                 }],
             },
         );
