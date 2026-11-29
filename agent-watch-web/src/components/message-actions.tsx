@@ -92,6 +92,8 @@ export function MessageActions({
       target instanceof Element &&
       target.closest('.message-actions-toolbar') !== null
     ) {
+      selectedAtPointerDown.current = false
+      menuOpenAtPointerDown.current = false
       return
     }
     if (
@@ -103,6 +105,15 @@ export function MessageActions({
       onMobileMessageTap?.(null)
     } else if (menuOpenAtPointerDown.current) {
       onMobileMessageTap?.(null)
+    } else if (
+      target instanceof Element &&
+      target.closest(
+        'a, button, input, textarea, select, summary, label, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [contenteditable="true"], [tabindex]:not([tabindex="-1"])',
+      ) !== null
+    ) {
+      selectedAtPointerDown.current = false
+      menuOpenAtPointerDown.current = false
+      return
     } else {
       onMobileMessageTap?.(messageActionsIndex)
     }

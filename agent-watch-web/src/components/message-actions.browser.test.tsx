@@ -161,7 +161,7 @@ it('clears an active text selection without opening the phone menu', () => {
   expect(actual).toEqual('\n[[null]]')
 })
 
-it('does not prevent a phone message link from opening', async () => {
+it('keeps a phone message link clickable without opening the copy menu', async () => {
   const onMobileMessageTap = vi.fn<(index: number | null) => void>()
   let clickDefaultPrevented: boolean | null = null
   render({
@@ -177,8 +177,87 @@ it('does not prevent a phone message link from opening', async () => {
   if (link !== null) await userEvent.click(link)
 
   const actual = `${String(clickDefaultPrevented)}\n${JSON.stringify(onMobileMessageTap.mock.calls)}`
-  expect(actual).toEqual('false\n[[9]]')
+  expect(actual).toEqual('false\n[]')
 })
+
+it.each([
+  {
+    name: 'button',
+    children: <button type="button">Run action</button>,
+    selector: 'button',
+  },
+  {
+    name: 'input',
+    children: <input aria-label="Enable option" type="checkbox" />,
+    selector: 'input',
+  },
+  {
+    name: 'textarea',
+    children: <textarea aria-label="Edit message" />,
+    selector: 'textarea',
+  },
+  {
+    name: 'select',
+    children: (
+      <select aria-label="Choose option">
+        <option>Option A</option>
+      </select>
+    ),
+    selector: 'select',
+  },
+  {
+    name: 'summary',
+    children: (
+      <details>
+        <summary>Show details</summary>
+        <p>Additional message text.</p>
+      </details>
+    ),
+    selector: 'summary',
+  },
+  {
+    name: 'label',
+    children: (
+      <label>
+        <input type="checkbox" /> Enable option
+      </label>
+    ),
+    selector: 'label',
+  },
+  {
+    name: 'button role',
+    children: (
+      <div role="button" tabIndex={0}>
+        Run action
+      </div>
+    ),
+    selector: '[role="button"]',
+  },
+  {
+    name: 'link role',
+    children: (
+      <div role="link" tabIndex={0}>
+        Open link
+      </div>
+    ),
+    selector: '[role="link"]',
+  },
+])(
+  'does not open the phone copy menu from a $name',
+  async ({ children, selector }) => {
+    const onMobileMessageTap = vi.fn<(index: number | null) => void>()
+    render({
+      children,
+      isMobile: true,
+      messageActionsIndex: 9,
+      onMobileMessageTap,
+    })
+    const control = container.querySelector<HTMLElement>(selector)
+    if (control !== null) await userEvent.click(control)
+
+    expect(onMobileMessageTap.mock.calls).toEqual([])
+  },
+)
 
 it('restores focus after copying through the execCommand fallback', async () => {
   Object.defineProperty(navigator, 'clipboard', {
