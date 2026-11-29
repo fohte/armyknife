@@ -490,13 +490,16 @@ function requireElement<T extends Element>(element: T | null): T {
 function LinkedMessageHighlightHarness({
   messages,
   onConsumed,
+  linkedMessageLookupFailed = false,
 }: {
   messages: readonly ChatItem[]
   onConsumed: () => void
+  linkedMessageLookupFailed?: boolean
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   useConversationMessageHighlight({
     loading: false,
+    linkedMessageLookupFailed,
     linkedMessage: {
       id: 'fixture-linked-message',
       onConsumed,
@@ -519,6 +522,7 @@ function renderLinkedMessageHighlight(
   messages: readonly ChatItem[],
   onConsumed: () => void,
   strictMode = false,
+  linkedMessageLookupFailed = false,
 ) {
   root ??= createRoot(container)
   act(() => {
@@ -526,6 +530,7 @@ function renderLinkedMessageHighlight(
       <LinkedMessageHighlightHarness
         messages={messages}
         onConsumed={onConsumed}
+        linkedMessageLookupFailed={linkedMessageLookupFailed}
       />
     )
     root?.render(strictMode ? <StrictMode>{harness}</StrictMode> : harness)
@@ -3854,6 +3859,64 @@ it.each([{ source: 'poll' }, { source: 'older load' }])(
     })
   },
 )
+
+it('keeps the linked message pending after a transient lookup failure', () => {
+  const onConsumed = vi.fn()
+  const scrollIntoView = vi
+    .spyOn(HTMLElement.prototype, 'scrollIntoView')
+    .mockImplementation(() => undefined)
+  const currentMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-current-message',
+    text: 'The current message.',
+  }
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-linked-message',
+    text: 'A linked message loaded after retry.',
+  }
+  renderLinkedMessageHighlight([currentMessage], onConsumed, false, true)
+  const failedLookupSnapshot = () => ({
+    highlighted:
+      container
+        .querySelector('[data-message-id="fixture-current-message"]')
+        ?.getAttribute('data-conversation-message-highlighted') ?? null,
+    scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
+    consumedCalls: onConsumed.mock.calls,
+  })
+  const failedLookup = failedLookupSnapshot()
+
+  renderLinkedMessageHighlight([currentMessage, linkedMessage], onConsumed)
+  const target = requireElement(
+    container.querySelector<HTMLElement>(
+      '[data-message-id="fixture-linked-message"]',
+    ),
+  )
+  const recoveredLookup = () => ({
+    highlighted:
+      target.getAttribute('data-conversation-message-highlighted') ?? null,
+    scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
+    consumedCalls: onConsumed.mock.calls,
+  })
+
+  const snapshot = () => ({
+    failedLookup,
+    recoveredLookup: recoveredLookup(),
+  })
+
+  expect(snapshot()).toEqual({
+    failedLookup: {
+      highlighted: null,
+      scrollOptions: [],
+      consumedCalls: [],
+    },
+    recoveredLookup: {
+      highlighted: 'true',
+      scrollOptions: [{ block: 'center', behavior: 'instant' }],
+      consumedCalls: [[]],
+    },
+  })
+})
 
 it('keeps the linked message highlight through StrictMode effect replay', () => {
   const onConsumed = vi.fn()

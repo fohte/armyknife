@@ -137,6 +137,7 @@ export function ConversationPane({
     latestStart,
     loadingNewer,
     linkedWindow,
+    linkedMessageLookupFailed,
     returnToLatest,
     loading,
     loadingOlder,
@@ -395,6 +396,7 @@ export function ConversationPane({
     <ConversationPaneView
       session={session}
       linkedMessage={linkedMessage}
+      linkedMessageLookupFailed={linkedMessageLookupFailed}
       actionTimelineIndex={actionTimelineIndex}
       vibeMode={conversation.vibeMode ?? session.vibeMode}
       sessions={sessions}

@@ -38,6 +38,7 @@ export type ConversationPaneViewProps = {
   linkedWindow?: boolean
   onBackToLatest?: () => void
   linkedMessage?: LinkedConversationMessage | null
+  linkedMessageLookupFailed?: boolean
   messageImageSources?: Record<string, Record<string, string | null>>
   start?: number
   epoch?: string | undefined

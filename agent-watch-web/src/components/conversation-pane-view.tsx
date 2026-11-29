@@ -52,6 +52,7 @@ export function ConversationPaneView({
   linkedWindow = false,
   onBackToLatest = () => undefined,
   linkedMessage = null,
+  linkedMessageLookupFailed = false,
   messageImageSources,
   start = 0,
   epoch,
@@ -187,6 +188,7 @@ export function ConversationPaneView({
   })
   useConversationMessageHighlight({
     loading,
+    linkedMessageLookupFailed,
     linkedMessage,
     messages,
     scrollRef: conversationScrollRef,

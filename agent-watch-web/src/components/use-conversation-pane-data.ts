@@ -67,6 +67,9 @@ export function useConversationPaneData({
         )),
   )
   const [error, setError] = useState<string | null>(null)
+  const [failedLinkedMessageId, setFailedLinkedMessageId] = useState<
+    string | null
+  >(null)
   const currentSessionId = useRef(sessionId)
   currentSessionId.current = sessionId
   const requestGeneration = useRef(0)
@@ -281,6 +284,15 @@ export function useConversationPaneData({
       ) {
         return
       }
+      if (shouldFetchAround) {
+        setFailedLinkedMessageId(
+          messagesResult.isErr() &&
+            !aroundFailure.messageNotFound &&
+            aroundMessageId !== null
+            ? aroundMessageId
+            : null,
+        )
+      }
       let openedAround = false
       if (
         shouldFetchAround &&
@@ -484,6 +496,8 @@ export function useConversationPaneData({
     latestMessages,
     latestStart,
     loadingNewer,
+    linkedMessageLookupFailed:
+      linkedMessageId !== null && failedLinkedMessageId === linkedMessageId,
     linkedWindow: linkedWindowRef.current,
     returnToLatest,
     loading,
