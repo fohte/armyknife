@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1034](https://github.com/fohte/armyknife/compare/v0.1.1033...v0.1.1034) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** detect undelivered prompts ([#2505](https://github.com/fohte/armyknife/issues/2505)) ([275a3c0](https://github.com/fohte/armyknife/commit/275a3c04f5b02fe39335aaeefb48aacd1a881524))
+
 ## [0.1.1033](https://github.com/fohte/armyknife/compare/v0.1.1032...v0.1.1033) (2026-11-29)
 
 
