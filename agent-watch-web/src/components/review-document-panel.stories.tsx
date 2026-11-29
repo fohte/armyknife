@@ -679,6 +679,140 @@ export const MobilePreview: Story = {
   decorators: [phoneViewport],
 }
 
+const latestConflictDocument = {
+  id: prDraft.id,
+  revision: 'fixture-latest-revision',
+  frontmatter: {
+    title: 'Make the retry delay configurable',
+    steps: { 'ready-for-translation': false, submit: false },
+  },
+  body: `${englishPrDraftBody}\n\n- Add a configurable delay`,
+}
+
+const previousConflictEdits = [
+  { field: 'frontmatter.title', value: 'Make the retry limit configurable' },
+  {
+    field: 'body',
+    value: `${englishPrDraftBody}\n\n- Add a configurable limit`,
+  },
+]
+
+export const DraftHasNoConflict: Story = {
+  name: 'The panel shows the draft without a conflict notice.',
+  args: { summary: prDraft, summaries: [prDraft] },
+  decorators: [desktopViewport],
+}
+
+export const DraftWasSynced: Story = {
+  name: 'The panel shows that it synced to the agent’s latest draft.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    conflict: 'synced',
+    syncedAt: '2026-11-29T09:35:00.000Z',
+  },
+  decorators: [desktopViewport],
+}
+
+export const PhoneDraftWasSynced: Story = {
+  name: 'The phone panel shows that it synced to the agent’s latest draft.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    conflict: 'synced',
+    syncedAt: '2026-11-29T09:35:00.000Z',
+    isMobile: true,
+  },
+  decorators: [phoneViewport],
+}
+
+export const AgentRewriteKeepsMyEdits: Story = {
+  name: 'The panel keeps your edits and shows the agent rewrite band.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    frontmatter: { title: 'Make the retry limit configurable' },
+    body: `${englishPrDraftBody}\n\n- Add a configurable limit`,
+    conflict: 'band',
+    latestDocument: latestConflictDocument,
+    conflictUpdatedAt: '2026-11-29T09:35:00.000Z',
+    unsavedChanges: true,
+  },
+  decorators: [desktopViewport],
+}
+
+export const PhoneAgentRewriteKeepsMyEdits: Story = {
+  name: 'The phone panel keeps your edits and shows the agent rewrite band.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    frontmatter: { title: 'Make the retry limit configurable' },
+    body: `${englishPrDraftBody}\n\n- Add a configurable limit`,
+    conflict: 'band',
+    latestDocument: latestConflictDocument,
+    conflictUpdatedAt: '2026-11-29T09:35:00.000Z',
+    unsavedChanges: true,
+    isMobile: true,
+  },
+  decorators: [phoneViewport],
+}
+
+export const DraftConflictShowsFieldDifferences: Story = {
+  name: 'The comparison shows your fields beside the agent’s latest values.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    frontmatter: { title: 'Make the retry limit configurable' },
+    body: `${englishPrDraftBody}\n\n- Add a configurable limit`,
+    conflict: 'compare',
+    latestDocument: latestConflictDocument,
+    unsavedChanges: true,
+  },
+  decorators: [desktopViewport],
+}
+
+export const PhoneDraftConflictShowsFieldDifferences: Story = {
+  name: 'The phone comparison shows your fields beside the latest values.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    frontmatter: { title: 'Make the retry limit configurable' },
+    body: `${englishPrDraftBody}\n\n- Add a configurable limit`,
+    conflict: 'compare',
+    latestDocument: latestConflictDocument,
+    unsavedChanges: true,
+    isMobile: true,
+  },
+  decorators: [phoneViewport],
+}
+
+export const LatestDraftKeepsPreviousEditsAvailable: Story = {
+  name: 'The latest draft lists your previous edits with copy buttons.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    frontmatter: latestConflictDocument.frontmatter,
+    body: latestConflictDocument.body,
+    conflict: 'reedit',
+    previousEdits: previousConflictEdits,
+  },
+  decorators: [desktopViewport],
+}
+
+export const PhoneLatestDraftKeepsPreviousEditsAvailable: Story = {
+  name: 'The phone panel lists your previous edits with copy buttons.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    frontmatter: latestConflictDocument.frontmatter,
+    body: latestConflictDocument.body,
+    conflict: 'reedit',
+    previousEdits: previousConflictEdits,
+    isMobile: true,
+  },
+  decorators: [phoneViewport],
+}
+
 export const SavingChanges: Story = {
   name: 'The edited review document is being saved',
   args: { status: 'saving' },

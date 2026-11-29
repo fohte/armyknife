@@ -3,7 +3,13 @@ import '#components/review-document-panel.css'
 import { Maximize2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
+import type { ReviewDocumentResponse } from '#components/conversation-pane-response'
 import { MarkdownEditor } from '#components/markdown-editor'
+import {
+  ConflictDiff,
+  PreviousReviewDocumentEdits,
+} from '#components/review-document-conflict'
+import type { ReviewDocumentPreviousEdit } from '#components/review-document-conflict-model'
 import { ReviewDocumentNavigation } from '#components/review-document-navigation'
 import { ReviewDocumentActions } from '#components/review-document-panel/actions'
 import {
@@ -35,6 +41,11 @@ type ReviewDocumentPanelProps = {
   pendingAction?: ReviewDocumentAction | undefined
   unsavedChanges?: boolean
   newerVersionAvailable?: boolean
+  conflict?: 'none' | 'synced' | 'band' | 'compare' | 'reedit'
+  latestDocument?: ReviewDocumentResponse | null
+  conflictUpdatedAt?: string | null
+  syncedAt?: string | null
+  previousEdits?: readonly ReviewDocumentPreviousEdit[]
   refreshError?: string | null
   error?: string | null
   view?: 'edit' | 'preview'
@@ -45,6 +56,10 @@ type ReviewDocumentPanelProps = {
   onFinish?: () => void
   onApproveForTranslation?: () => void
   onSubmit?: (action: ReviewDocumentAction) => void
+  onCompare?: () => void
+  onBackToEditing?: () => void
+  onKeepMyVersion?: () => void
+  onUseLatestAndReedit?: () => void
 }
 
 function NumberField({
@@ -212,6 +227,11 @@ export function ReviewDocumentPanel({
   pendingAction,
   unsavedChanges = false,
   newerVersionAvailable = false,
+  conflict = 'none',
+  latestDocument = null,
+  conflictUpdatedAt = null,
+  syncedAt = null,
+  previousEdits = [],
   refreshError = null,
   error = null,
   view = 'preview',
@@ -222,6 +242,10 @@ export function ReviewDocumentPanel({
   onFinish = () => undefined,
   onApproveForTranslation = onFinish,
   onSubmit = () => undefined,
+  onCompare = () => undefined,
+  onBackToEditing = () => undefined,
+  onKeepMyVersion = () => undefined,
+  onUseLatestAndReedit = () => undefined,
 }: ReviewDocumentPanelProps) {
   const busy =
     status === 'saving' || status === 'finishing' || status === 'submitting'
@@ -274,135 +298,179 @@ export function ReviewDocumentPanel({
         onSelectDocument={onSelectDocument}
       />
       <div className="review-document-content">
+        {conflict === 'synced' && syncedAt !== null ? (
+          <p className="review-document-synced" role="status">
+            Updated to the agent's latest · {formatConflictTime(syncedAt)}
+          </p>
+        ) : null}
+        {conflict === 'band' ? (
+          <div className="review-document-conflict-band" role="status">
+            <span>
+              Updated by the agent
+              {conflictUpdatedAt === null
+                ? ''
+                : ` at ${formatConflictTime(conflictUpdatedAt)}`}{' '}
+              · your edits are kept
+            </span>
+            <button type="button" onClick={onCompare}>
+              Compare
+            </button>
+          </div>
+        ) : null}
         {refreshError === null ? null : (
           <p className="review-document-refresh-error" role="status">
             Could not check for a newer draft: {refreshError}
           </p>
         )}
-        {isIssueDocument && (!isIssueDraft || showIssueDraftEditor) ? (
-          <ReviewDocumentPreview
-            mode="frontmatter"
-            {...(summary === undefined ? {} : { summary })}
-            relatedIssueTitles={relatedIssueTitles}
-            body={body}
+        {conflict === 'compare' ? (
+          <ConflictDiff
             frontmatter={frontmatter}
-            disabled={!canSave || busy}
-            onFrontmatterChange={onFrontmatterChange}
+            body={body}
+            latestDocument={latestDocument}
+            onBackToEditing={onBackToEditing}
+            onKeepMyVersion={onKeepMyVersion}
+            onUseLatestAndReedit={onUseLatestAndReedit}
           />
-        ) : null}
-        {showFrontmatter ? (
-          <section
-            className="review-document-frontmatter"
-            aria-label="Document metadata"
-          >
-            <h2>Frontmatter</h2>
-            {visibleFrontmatterEntries !== null ? (
-              <dl className="review-document-fields">
-                {visibleFrontmatterEntries.map(([name, value]) => (
-                  <FieldEditor
-                    key={name}
-                    name={name}
-                    path={[name]}
-                    value={value}
-                    disabled={!canSave || busy}
-                    onChange={updateFrontmatter}
-                  />
-                ))}
-              </dl>
-            ) : (
-              <FieldEditor
-                name="Frontmatter"
-                path={[]}
-                value={frontmatter}
-                disabled={!canSave || busy}
-                onChange={(path, value) => {
-                  if (path.length === 0) onFrontmatterChange(value)
-                }}
-              />
-            )}
-          </section>
-        ) : null}
-
-        <section
-          className="review-document-body-editor"
-          aria-label="Document body"
-        >
-          <div className="review-document-body-heading">
-            <h2>BODY</h2>
-            <div className="review-document-body-toolbar">
-              {isMobile ? null : (
-                <button
-                  aria-label="Open draft full width"
-                  className="review-document-full-width"
-                  type="button"
-                  onClick={onOpenFocus}
-                >
-                  <Maximize2 aria-hidden="true" size={13} />
-                  <span>Full width</span>
-                </button>
-              )}
-              <div
-                className="review-document-view-toggle"
-                aria-label="Body view"
-              >
-                <button
-                  aria-pressed={view === 'preview'}
-                  type="button"
-                  onClick={() => {
-                    onViewChange('preview')
-                  }}
-                >
-                  Preview
-                </button>
-                <button
-                  aria-pressed={view === 'edit'}
-                  type="button"
-                  onClick={() => {
-                    onViewChange('edit')
-                  }}
-                >
-                  Edit
-                </button>
-              </div>
-            </div>
-          </div>
-          <div className="review-document-body-columns">
-            <div className="review-document-edit-column">
-              <MarkdownEditor
-                value={body}
-                disabled={!canSave || busy}
-                onChange={onBodyChange}
-              />
-            </div>
-            <div className="review-document-preview-column">
+        ) : (
+          <>
+            {conflict === 'reedit' ? (
+              <PreviousReviewDocumentEdits edits={previousEdits} />
+            ) : null}
+            {isIssueDocument && (!isIssueDraft || showIssueDraftEditor) ? (
               <ReviewDocumentPreview
+                mode="frontmatter"
                 {...(summary === undefined ? {} : { summary })}
+                relatedIssueTitles={relatedIssueTitles}
                 body={body}
-                canSave={canSave && !busy}
-                onBodyChange={onBodyChange}
+                frontmatter={frontmatter}
+                disabled={!canSave || busy}
+                onFrontmatterChange={onFrontmatterChange}
               />
-            </div>
-          </div>
-        </section>
+            ) : null}
+            {showFrontmatter ? (
+              <section
+                className="review-document-frontmatter"
+                aria-label="Document metadata"
+              >
+                <h2>Frontmatter</h2>
+                {visibleFrontmatterEntries !== null ? (
+                  <dl className="review-document-fields">
+                    {visibleFrontmatterEntries.map(([name, value]) => (
+                      <FieldEditor
+                        key={name}
+                        name={name}
+                        path={[name]}
+                        value={value}
+                        disabled={!canSave || busy}
+                        onChange={updateFrontmatter}
+                      />
+                    ))}
+                  </dl>
+                ) : (
+                  <FieldEditor
+                    name="Frontmatter"
+                    path={[]}
+                    value={frontmatter}
+                    disabled={!canSave || busy}
+                    onChange={(path, value) => {
+                      if (path.length === 0) onFrontmatterChange(value)
+                    }}
+                  />
+                )}
+              </section>
+            ) : null}
+
+            <section
+              className="review-document-body-editor"
+              aria-label="Document body"
+            >
+              <div className="review-document-body-heading">
+                <h2>BODY</h2>
+                <div className="review-document-body-toolbar">
+                  {isMobile ? null : (
+                    <button
+                      aria-label="Open draft full width"
+                      className="review-document-full-width"
+                      type="button"
+                      onClick={onOpenFocus}
+                    >
+                      <Maximize2 aria-hidden="true" size={13} />
+                      <span>Full width</span>
+                    </button>
+                  )}
+                  <div
+                    className="review-document-view-toggle"
+                    aria-label="Body view"
+                  >
+                    <button
+                      aria-pressed={view === 'preview'}
+                      type="button"
+                      onClick={() => {
+                        onViewChange('preview')
+                      }}
+                    >
+                      Preview
+                    </button>
+                    <button
+                      aria-pressed={view === 'edit'}
+                      type="button"
+                      onClick={() => {
+                        onViewChange('edit')
+                      }}
+                    >
+                      Edit
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div className="review-document-body-columns">
+                <div className="review-document-edit-column">
+                  <MarkdownEditor
+                    value={body}
+                    disabled={!canSave || busy}
+                    onChange={onBodyChange}
+                  />
+                </div>
+                <div className="review-document-preview-column">
+                  <ReviewDocumentPreview
+                    {...(summary === undefined ? {} : { summary })}
+                    body={body}
+                    canSave={canSave && !busy}
+                    onBodyChange={onBodyChange}
+                  />
+                </div>
+              </div>
+            </section>
+          </>
+        )}
       </div>
 
-      <ReviewDocumentActions
-        summary={summary}
-        isMobile={isMobile}
-        canSave={canSave}
-        canFinish={canFinish}
-        frontmatter={frontmatter}
-        body={body}
-        status={status}
-        pendingAction={pendingAction}
-        unsavedChanges={unsavedChanges}
-        newerVersionAvailable={newerVersionAvailable}
-        error={error}
-        onSave={onSave}
-        onFinish={onFinish}
-        onApproveForTranslation={onApproveForTranslation}
-        onSubmit={onSubmit}
-      />
+      {conflict === 'compare' ? null : (
+        <ReviewDocumentActions
+          summary={summary}
+          isMobile={isMobile}
+          canSave={canSave}
+          canFinish={canFinish}
+          frontmatter={frontmatter}
+          body={body}
+          status={status}
+          pendingAction={pendingAction}
+          unsavedChanges={unsavedChanges}
+          newerVersionAvailable={conflict === 'none' && newerVersionAvailable}
+          error={error}
+          onSave={onSave}
+          onFinish={onFinish}
+          onApproveForTranslation={onApproveForTranslation}
+          onSubmit={onSubmit}
+        />
+      )}
     </article>
   )
+}
+
+function formatConflictTime(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }

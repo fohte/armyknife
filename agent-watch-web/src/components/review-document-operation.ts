@@ -6,6 +6,7 @@ import {
 } from '#async-action-feedback'
 import { type ReviewDocumentResponse } from '#components/conversation-pane-response'
 import { reviewDocumentActionLabel } from '#components/review-document-action-label'
+import type { ReviewDocumentPreviousEdit } from '#components/review-document-conflict-model'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
 import { useSessionOperations } from '#session-operation-context'
 import type {
@@ -28,6 +29,12 @@ export type ReviewDocumentState = {
   saveError: string | null
   pendingAction?: ReviewDocumentAction | undefined
   newerVersionAvailable: boolean
+  latestDocument?: ReviewDocumentResponse | null
+  latestUpdatedAt?: string | null
+  prConflictPending?: boolean
+  syncedAt?: string | null
+  conflictView?: 'none' | 'compare' | 'reedit'
+  previousEdits?: readonly ReviewDocumentPreviousEdit[]
   view: 'edit' | 'preview'
 }
 
@@ -46,6 +53,7 @@ export function updateReviewDocumentFrontmatter(
   return {
     ...state,
     document: { ...state.document, frontmatter },
+    syncedAt: null,
     saveStatus: 'idle',
     saveError: null,
   }
@@ -59,6 +67,7 @@ export function updateReviewDocumentBody(
   return {
     ...state,
     document: { ...state.document, body },
+    syncedAt: null,
     saveStatus: 'idle',
     saveError: null,
   }
@@ -103,10 +112,14 @@ export function requestReviewDocumentAction(
     frontmatter = document.frontmatter,
     timelineIndex,
     invalidateReads,
+    refreshDocument,
+    onOpenDraftConflict,
   }: {
     frontmatter?: JsonValue
     timelineIndex?: number | undefined
     invalidateReads?: ((documentId: string) => void) | undefined
+    refreshDocument?: (() => void) | undefined
+    onOpenDraftConflict?: (() => void) | undefined
   } = {},
 ) {
   const savedRevision = (value: unknown) =>
@@ -165,11 +178,16 @@ export function requestReviewDocumentAction(
           saveStatus: 'saved',
           saveError: null,
           newerVersionAvailable: false,
+          prConflictPending: false,
         },
       }
     })
   }
   const onError = (error: Error) => {
+    const isCreatePrConflict =
+      action === 'create_pr' &&
+      'code' in error &&
+      error.code === 'review_document_changed'
     setState((current) => {
       const state = current[document.id]
       return state === undefined || state.sessionId !== sessionId
@@ -188,12 +206,24 @@ export function requestReviewDocumentAction(
                     },
                   }
                 : {}),
-              saveStatus: 'error',
-              saveError: error.message,
+              saveStatus: isCreatePrConflict ? 'idle' : 'error',
+              saveError: isCreatePrConflict ? null : error.message,
+              ...(isCreatePrConflict
+                ? {
+                    newerVersionAvailable: true,
+                    latestUpdatedAt: new Date().toISOString(),
+                    prConflictPending: true,
+                    conflictView: 'none' as const,
+                  }
+                : {}),
               pendingAction: undefined,
             },
           }
     })
+    if (isCreatePrConflict) {
+      invalidateReads?.(document.id)
+      refreshDocument?.()
+    }
   }
   const operationName =
     action === 'save' || action === 'finish' ? action : 'action'
@@ -229,13 +259,25 @@ export function requestReviewDocumentAction(
               },
               (error) => {
                 onError(error)
-                resolve({
-                  status: 'reviewDocumentActionFailed',
-                  error: error.message,
-                  ...(error.retryable === undefined
-                    ? {}
-                    : { retryable: error.retryable }),
-                })
+                if (
+                  action === 'create_pr' &&
+                  'code' in error &&
+                  error.code === 'review_document_changed'
+                ) {
+                  resolve({
+                    status: 'prConflict',
+                    message:
+                      'The agent rewrote the draft. Your edits are still in the panel.',
+                  })
+                } else {
+                  resolve({
+                    status: 'reviewDocumentActionFailed',
+                    error: error.message,
+                    ...(error.retryable === undefined
+                      ? {}
+                      : { retryable: error.retryable }),
+                  })
+                }
               },
             )
           })
@@ -281,6 +323,9 @@ export function requestReviewDocumentAction(
     sessionId,
     sessionTitle,
     ...(timelineIndex === undefined ? {} : { timelineIndex }),
+    ...(action === 'create_pr' && onOpenDraftConflict !== undefined
+      ? { onOpenDraftConflict }
+      : {}),
     run: runAction,
   })
 }

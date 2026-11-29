@@ -1,0 +1,395 @@
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { page } from 'vitest/browser'
+
+import { AsyncActionFeedbackProvider } from '#async-action-feedback'
+import type { ReviewDocumentSummary } from '#components/review-document-summary'
+import { SessionStatusPanel } from '#components/session-status-panel'
+import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
+import type { Session } from '#types'
+
+const session: Session = {
+  id: 'fixture-session',
+  category: 'needs_action',
+  isPaused: false,
+  kind: 'Review',
+  title: 'Fixture session',
+  preview: null,
+  elapsedSeconds: 20,
+  unread: false,
+  task: null,
+  repo: 'example/project',
+  project: 'Example project',
+  parent: null,
+  ancestorSessionIds: [],
+  pullRequest: null,
+  reviewDocumentId: 'fixture-draft',
+}
+
+const summary: ReviewDocumentSummary = {
+  id: 'fixture-draft',
+  kind: 'pr_draft',
+  target: { repository: 'example/project', branch: 'feature/sample' },
+  isEditor: true,
+  canSave: true,
+  canFinish: true,
+}
+
+const baseDocument = {
+  id: 'fixture-draft',
+  revision: 'fixture-revision-a',
+  frontmatter: { title: 'Original title', unchanged: 'Original value' },
+  body: 'Original draft body.',
+}
+
+const latestDocument = {
+  id: 'fixture-draft',
+  revision: 'fixture-revision-b',
+  frontmatter: { title: 'Agent title', unchanged: 'Agent value' },
+  body: 'Latest draft body.',
+}
+
+let container: HTMLDivElement
+let root: Root | null = null
+
+function ConflictHarness() {
+  const panel = useConversationStatusPanel({
+    session,
+    reviewDocumentSummaries: { status: 'ready', summaries: [summary] },
+    backgroundTasks: [],
+    statusPanelOpen: true,
+    onAction: () => Promise.resolve(true),
+    onCloseStatusPanel: () => undefined,
+  })
+  return (
+    <SessionStatusPanel
+      tabs={panel.tabs}
+      activeTabId={panel.activeTabId}
+      onTabChange={panel.onTabChange}
+      onClose={() => undefined}
+      showCollapseControl={false}
+      size="desktop"
+    />
+  )
+}
+
+function renderPanel(withFeedback = false) {
+  act(() => {
+    root?.render(
+      withFeedback ? (
+        <AsyncActionFeedbackProvider>
+          <ConflictHarness />
+        </AsyncActionFeedbackProvider>
+      ) : (
+        <ConflictHarness />
+      ),
+    )
+  })
+}
+
+function requestUrl(input: RequestInfo | URL): string {
+  return typeof input === 'string'
+    ? input
+    : input instanceof URL
+      ? input.href
+      : input.url
+}
+
+async function waitForState(condition: () => boolean) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (condition()) return
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 10))
+    })
+  }
+  if (condition()) return
+  throw new Error('The expected draft conflict state did not appear')
+}
+
+async function editDraft(title: string, body: string) {
+  await act(async () => {
+    await page.getByRole('textbox', { name: 'title' }).fill(title)
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    await page.getByRole('textbox', { name: 'Markdown body' }).fill(body)
+    await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  })
+}
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  container = document.createElement('div')
+  container.style.display = 'flex'
+  container.style.width = '640px'
+  container.style.height = '800px'
+  document.body.append(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  if (root !== null) act(() => root?.unmount())
+  root = null
+  container.remove()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+it('keeps unsaved edits and shows the rewrite band after an external refresh', async () => {
+  let documentRequests = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() => {
+      documentRequests += 1
+      return Promise.resolve(
+        Response.json(documentRequests === 1 ? baseDocument : latestDocument, {
+          status: 200,
+        }),
+      )
+    }),
+  )
+  renderPanel()
+  await waitForState(() => documentRequests === 1)
+  await waitForState(
+    () =>
+      container.querySelector<HTMLInputElement>('[aria-label="title"]')
+        ?.value === 'Original title',
+  )
+  await editDraft('My title', 'My draft body.')
+  act(() => {
+    window.dispatchEvent(new Event('review-documents-changed'))
+  })
+  await waitForState(
+    () => container.querySelector('.review-document-conflict-band') !== null,
+  )
+
+  const snapshot = () => ({
+    title: container.querySelector<HTMLInputElement>('[aria-label="title"]')
+      ?.value,
+    body: container.querySelector('.review-document-body')?.textContent,
+    banner: normalizeBannerText(
+      container.querySelector('.review-document-conflict-band')?.textContent ??
+        '',
+    ),
+  })
+  expect(snapshot()).toEqual({
+    title: 'My title',
+    body: 'My draft body.',
+    banner: 'Updated by the agent at <time> · your edits are keptCompare',
+  })
+})
+
+it('keeps edited fields on the latest revision and saves them when Keep my version is chosen', async () => {
+  let documentRequests = 0
+  const requests: Array<{ url: string; body: unknown }> = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>((input, init) => {
+      const url = requestUrl(input)
+      const body =
+        typeof init?.body === 'string'
+          ? (JSON.parse(init.body) as unknown)
+          : null
+      requests.push({ url, body })
+      if (url.endsWith('/review-document/save')) {
+        return Promise.resolve(
+          Response.json({ success: true, revision: 'fixture-revision-c' }),
+        )
+      }
+      documentRequests += 1
+      return Promise.resolve(
+        Response.json(documentRequests === 1 ? baseDocument : latestDocument),
+      )
+    }),
+  )
+  renderPanel()
+  await waitForState(() => documentRequests === 1)
+  await waitForState(
+    () =>
+      container.querySelector<HTMLInputElement>('[aria-label="title"]')
+        ?.value === 'Original title',
+  )
+  await editDraft('My title', 'My draft body.')
+  act(() => {
+    window.dispatchEvent(new Event('review-documents-changed'))
+  })
+  await waitForState(
+    () => container.querySelector('.review-document-conflict-band') !== null,
+  )
+  await act(async () => {
+    await page.getByRole('button', { name: 'Compare' }).click()
+  })
+  await act(async () => {
+    await page.getByRole('button', { name: 'Keep my version' }).click()
+  })
+  await waitForState(
+    () =>
+      container
+        .querySelector('.review-document-panel')
+        ?.getAttribute('data-status') === 'saved',
+  )
+
+  expect(requests).toEqual([
+    {
+      url: '/api/sessions/fixture-session/review-documents/fixture-draft',
+      body: null,
+    },
+    {
+      url: '/api/sessions/fixture-session/review-documents/fixture-draft',
+      body: null,
+    },
+    {
+      url: '/api/sessions/fixture-session/review-document/save',
+      body: {
+        id: 'fixture-draft',
+        revision: 'fixture-revision-b',
+        frontmatter: { title: 'My title', unchanged: 'Agent value' },
+        body: 'My draft body.',
+      },
+    },
+  ])
+})
+
+it('loads the latest draft and keeps the prior edits available after Use latest and re-edit', async () => {
+  let documentRequests = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() => {
+      documentRequests += 1
+      return Promise.resolve(
+        Response.json(documentRequests === 1 ? baseDocument : latestDocument),
+      )
+    }),
+  )
+  renderPanel()
+  await waitForState(() => documentRequests === 1)
+  await waitForState(
+    () =>
+      container.querySelector<HTMLInputElement>('[aria-label="title"]')
+        ?.value === 'Original title',
+  )
+  await editDraft('My title', 'My draft body.')
+  act(() => {
+    window.dispatchEvent(new Event('review-documents-changed'))
+  })
+  await waitForState(
+    () => container.querySelector('.review-document-conflict-band') !== null,
+  )
+  await act(async () => {
+    await page.getByRole('button', { name: 'Compare' }).click()
+    await page.getByRole('button', { name: 'Use latest and re-edit' }).click()
+  })
+
+  const snapshot = () => ({
+    title: container.querySelector<HTMLInputElement>('[aria-label="title"]')
+      ?.value,
+    body: container.querySelector('.review-document-body')?.textContent,
+    previousEdits: Array.from(
+      container.querySelectorAll('.review-document-previous-edits li'),
+      (edit) => ({
+        text: edit.textContent,
+        copy: edit.querySelector('button')?.textContent,
+      }),
+    ),
+  })
+  expect(snapshot()).toEqual({
+    title: 'Agent title',
+    body: 'Latest draft body.',
+    previousEdits: [
+      { text: 'frontmatter.titleMy titleCopy', copy: 'Copy' },
+      { text: 'bodyMy draft body.Copy', copy: 'Copy' },
+    ],
+  })
+})
+
+it('shows a PR conflict toast whose Compare button opens the draft comparison', async () => {
+  let documentRequests = 0
+  let actionRequested = false
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>((_input, init) => {
+      const method = init?.method ?? 'GET'
+      if (method === 'POST') {
+        actionRequested = true
+        return Promise.resolve(
+          Response.json(
+            {
+              code: 'review_document_changed',
+              error: 'The draft changed after it was opened.',
+            },
+            { status: 409 },
+          ),
+        )
+      }
+      documentRequests += 1
+      return Promise.resolve(
+        Response.json(documentRequests === 1 ? baseDocument : latestDocument),
+      )
+    }),
+  )
+  renderPanel(true)
+  await waitForState(() => documentRequests === 1)
+  await waitForState(
+    () =>
+      container.querySelector<HTMLInputElement>('[aria-label="title"]')
+        ?.value === 'Original title',
+  )
+  await editDraft('My title', 'My draft body.')
+  await act(async () => {
+    await page.getByRole('button', { name: 'Create PR' }).click()
+  })
+  await waitForState(
+    () =>
+      actionRequested &&
+      container.querySelector('.async-action-item--toast strong')
+        ?.textContent === 'Did not create PR · draft was rewritten',
+  )
+  await waitForState(() => documentRequests === 2)
+  await waitForState(
+    () => container.querySelector('.review-document-conflict-band') !== null,
+  )
+  const compareButton = container.querySelector<HTMLButtonElement>(
+    '.async-action-item--toast button',
+  )
+  if (compareButton !== null) {
+    act(() => {
+      compareButton.click()
+    })
+  }
+
+  const snapshot = () => ({
+    toast: container.querySelector('.async-action-item--toast strong')
+      ?.textContent,
+    comparison: {
+      title: container.querySelector('.review-document-conflict h2')
+        ?.textContent,
+      rows: Array.from(
+        container.querySelectorAll('.review-document-conflict-row'),
+        (row) => ({
+          field: row.querySelector('strong')?.textContent,
+          values: Array.from(
+            row.querySelectorAll('pre'),
+            (value) => value.textContent,
+          ),
+        }),
+      ),
+    },
+  })
+  expect(snapshot()).toEqual({
+    toast: 'Did not create PR · draft was rewritten',
+    comparison: {
+      title: 'Draft was rewritten',
+      rows: [
+        { field: 'frontmatter.title', values: ['My title', 'Agent title'] },
+        {
+          field: 'frontmatter.unchanged',
+          values: ['Original value', 'Agent value'],
+        },
+        { field: 'body', values: ['My draft body.', 'Latest draft body.'] },
+      ],
+    },
+  })
+})
+
+function normalizeBannerText(value: string) {
+  return value.replace(/ at [^·]+ ·/u, ' at <time> ·')
+}

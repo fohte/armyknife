@@ -1113,3 +1113,22 @@ export const TimedOutCommandOutputIsHighlightedOnIPhone: Story = {
   name: 'The iPhone conversation highlights a timed out result after Show output.',
   ...commandSceneStory('timedOut', true, true),
 }
+
+export const PrDraftConflictShowsCompare: Story = {
+  name: 'The toast explains that the draft changed and offers Compare.',
+  args: {
+    action: {
+      id: 7,
+      kind: 'review_document',
+      reviewDocumentAction: 'Create PR',
+      sessionId: 'example-session',
+      sessionTitle: 'Review the example draft',
+      status: 'prConflict',
+      message:
+        'The agent rewrote the draft. Your edits are still in the panel.',
+      createdAt: 1_800_000_000_000,
+    },
+    form: 'toast',
+    onCompareDraftConflict: () => undefined,
+  },
+}

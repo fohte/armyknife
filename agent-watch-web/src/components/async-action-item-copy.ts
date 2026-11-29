@@ -25,6 +25,13 @@ export function copyAsyncAction(action: AsyncAction) {
           title: `${action.reviewDocumentAction ?? 'Review action'} failed`,
           line: `${action.reviewDocumentAction ?? 'Review action'} failed`,
         }
+      case 'prConflict':
+        return action.kind === 'review_document'
+          ? {
+              title: 'Did not create PR · draft was rewritten',
+              line: 'Did not create PR · draft was rewritten',
+            }
+          : { title: '', line: '' }
       case 'merging':
         return action.kind === 'merge'
           ? { title: `Merging ${pr}`, line: `Merging ${pr}…` }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { isReviewDocumentResponse } from '#components/conversation-pane-response'
 import { requestJson } from '#components/conversation-requests'
@@ -69,6 +69,13 @@ export function useReviewDocumentLoader({
     )
     inFlightReads.current.delete(documentId)
   }
+  const refreshSelectedDocument = useCallback(() => {
+    if (selectedDocumentId === null) return
+    setRefreshCounts((counts) => ({
+      ...counts,
+      [selectedDocumentId]: (counts[selectedDocumentId] ?? 0) + 1,
+    }))
+  }, [selectedDocumentId])
   const finishRead = (documentId: string, requestId: number) => {
     const requests = inFlightReads.current.get(documentId)
     if (requests === undefined) return
@@ -78,19 +85,14 @@ export function useReviewDocumentLoader({
 
   useEffect(() => {
     if (selectedDocumentId === null) return
-    const refreshDocument = () => {
-      setRefreshCounts((counts) => ({
-        ...counts,
-        [selectedDocumentId]: (counts[selectedDocumentId] ?? 0) + 1,
-      }))
-    }
+    const refreshDocument = refreshSelectedDocument
     window.addEventListener('focus', refreshDocument)
     window.addEventListener('review-documents-changed', refreshDocument)
     return () => {
       window.removeEventListener('focus', refreshDocument)
       window.removeEventListener('review-documents-changed', refreshDocument)
     }
-  }, [selectedDocumentId])
+  }, [refreshSelectedDocument, selectedDocumentId])
 
   useEffect(() => {
     if (selectedDocumentId === null || !active) return
@@ -128,6 +130,12 @@ export function useReviewDocumentLoader({
                 saveStatus: 'idle',
                 saveError: null,
                 newerVersionAvailable: false,
+                latestDocument: null,
+                latestUpdatedAt: null,
+                prConflictPending: false,
+                syncedAt: null,
+                conflictView: 'none',
+                previousEdits: [],
                 view: 'preview',
               },
       }
@@ -160,7 +168,14 @@ export function useReviewDocumentLoader({
                 refreshError: null,
                 refreshAfterAction: true,
               }
-            } else if (hasUnsavedReviewDocumentChanges(currentState)) {
+            } else if (
+              hasUnsavedReviewDocumentChanges(currentState) ||
+              currentState.prConflictPending === true
+            ) {
+              const latestDocument =
+                currentState.loadedDocument?.revision === document.revision
+                  ? (currentState.latestDocument ?? null)
+                  : document
               nextState = {
                 ...currentState,
                 error: null,
@@ -168,9 +183,17 @@ export function useReviewDocumentLoader({
                 refreshError: null,
                 refreshAfterAction: false,
                 newerVersionAvailable:
-                  currentState.loadedDocument?.revision !== document.revision,
+                  currentState.loadedDocument?.revision !==
+                  latestDocument?.revision,
+                latestDocument,
+                latestUpdatedAt:
+                  currentState.loadedDocument?.revision !== document.revision
+                    ? (currentState.latestUpdatedAt ?? new Date().toISOString())
+                    : (currentState.latestUpdatedAt ?? null),
               }
             } else {
+              const documentWasUpdated =
+                currentState.loadedDocument?.revision !== document.revision
               nextState = {
                 ...currentState,
                 reviewDocumentId: document.id,
@@ -188,6 +211,14 @@ export function useReviewDocumentLoader({
                     : null,
                 pendingAction: undefined,
                 newerVersionAvailable: false,
+                latestDocument: null,
+                latestUpdatedAt: null,
+                prConflictPending: false,
+                syncedAt: documentWasUpdated
+                  ? new Date().toISOString()
+                  : (currentState.syncedAt ?? null),
+                conflictView:
+                  currentState.conflictView === 'reedit' ? 'reedit' : 'none',
               }
             }
           } else {
@@ -203,6 +234,12 @@ export function useReviewDocumentLoader({
               saveStatus: 'idle',
               saveError: null,
               newerVersionAvailable: false,
+              latestDocument: null,
+              latestUpdatedAt: null,
+              prConflictPending: false,
+              syncedAt: null,
+              conflictView: 'none',
+              previousEdits: [],
               view: 'preview',
             }
           }
@@ -238,6 +275,12 @@ export function useReviewDocumentLoader({
                     saveStatus: 'idle',
                     saveError: null,
                     newerVersionAvailable: false,
+                    latestDocument: null,
+                    latestUpdatedAt: null,
+                    prConflictPending: false,
+                    syncedAt: null,
+                    conflictView: 'none',
+                    previousEdits: [],
                     view: 'preview',
                   },
           }
@@ -307,6 +350,7 @@ export function useReviewDocumentLoader({
     setStates,
     updateSelectedDocument,
     invalidateReads,
+    refresh: refreshSelectedDocument,
     retry,
   }
 }

@@ -2,15 +2,8 @@ import { useEffect, useState } from 'react'
 
 import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
 import { getPendingCritReviewUrl } from '#components/conversation-crit-url'
-import {
-  frontmatterForReviewFinish,
-  hasUnsavedReviewDocumentChanges,
-  requestReviewDocumentAction,
-  reviewDocumentBodyForSession,
-  updateReviewDocumentBody,
-  updateReviewDocumentFrontmatter,
-} from '#components/review-document-operation'
-import { ReviewDocumentPanel } from '#components/review-document-panel'
+import { reviewDocumentBodyForSession } from '#components/review-document-operation'
+import { ReviewDocumentPanelContainer } from '#components/review-document-panel-container'
 import type { ReviewDocumentSummariesState } from '#components/review-document-summary'
 import { RunningTasksPanel } from '#components/running-tasks-panel'
 import { getSessionPullRequests } from '#components/session-pull-request-utils'
@@ -154,6 +147,7 @@ export function useConversationStatusPanel({
     setStates: setReviewDocumentStates,
     updateSelectedDocument: updateSelectedReviewDocument,
     invalidateReads: invalidateReviewDocumentReads,
+    refresh: refreshSelectedReviewDocument,
     retry: retrySelectedReviewDocument,
   } = useReviewDocumentLoader({
     sessionId: session.id,
@@ -297,129 +291,26 @@ export function useConversationStatusPanel({
                   </button>
                 </div>
               ) : reviewDocumentState.document === null ? null : (
-                <ReviewDocumentPanel
+                <ReviewDocumentPanelContainer
+                  sessionId={session.id}
+                  sessionTitle={session.title}
                   summary={selectedSummary}
                   summaries={reviewDocuments}
+                  state={reviewDocumentState}
+                  setStates={setReviewDocumentStates}
+                  updateState={updateSelectedReviewDocument}
+                  invalidateReads={invalidateReviewDocumentReads}
+                  refreshDocument={refreshSelectedReviewDocument}
+                  run={run}
+                  feedback={actionFeedback}
+                  actionTimelineIndex={actionTimelineIndex}
                   isMobile={isMobile}
-                  canSave={selectedSummary.canSave}
-                  canFinish={selectedSummary.canFinish}
-                  relatedIssueTitles={
-                    reviewDocumentState.document.relatedIssueTitles
-                  }
-                  frontmatter={reviewDocumentState.document.frontmatter}
-                  body={reviewDocumentState.document.body}
-                  status={reviewDocumentState.saveStatus}
-                  pendingAction={reviewDocumentState.pendingAction}
-                  refreshError={reviewDocumentState.refreshError}
-                  unsavedChanges={hasUnsavedReviewDocumentChanges(
-                    reviewDocumentState,
-                  )}
-                  newerVersionAvailable={
-                    reviewDocumentState.newerVersionAvailable
-                  }
-                  error={reviewDocumentState.saveError}
-                  view={reviewDocumentState.view}
                   onSelectDocument={setSelectedReviewDocumentId}
+                  onOpenConflict={() => {
+                    setActivePanelTabId('review-document')
+                  }}
                   onOpenFocus={() => {
                     if (!isMobile) setReviewFocusOpen(true)
-                  }}
-                  onFrontmatterChange={(frontmatter) => {
-                    updateSelectedReviewDocument((current) =>
-                      updateReviewDocumentFrontmatter(current, frontmatter),
-                    )
-                  }}
-                  onBodyChange={(body) => {
-                    updateSelectedReviewDocument((current) =>
-                      updateReviewDocumentBody(current, body),
-                    )
-                  }}
-                  onViewChange={(view) => {
-                    updateSelectedReviewDocument((current) => ({
-                      ...current,
-                      view,
-                    }))
-                  }}
-                  onSave={() => {
-                    const document = reviewDocumentState.document
-                    if (document !== null)
-                      requestReviewDocumentAction(
-                        session.id,
-                        document,
-                        selectedSummary,
-                        'save',
-                        setReviewDocumentStates,
-                        run,
-                        session.title,
-                        actionFeedback,
-                        {
-                          timelineIndex: actionTimelineIndex,
-                          invalidateReads: invalidateReviewDocumentReads,
-                        },
-                      )
-                  }}
-                  onFinish={() => {
-                    const document = reviewDocumentState.document
-                    if (document !== null)
-                      requestReviewDocumentAction(
-                        session.id,
-                        document,
-                        selectedSummary,
-                        'finish',
-                        setReviewDocumentStates,
-                        run,
-                        session.title,
-                        actionFeedback,
-                        {
-                          frontmatter: frontmatterForReviewFinish(
-                            document.frontmatter,
-                            false,
-                            selectedSummary.kind === 'draft' &&
-                              selectedSummary.target.repository !== undefined,
-                          ),
-                          timelineIndex: actionTimelineIndex,
-                          invalidateReads: invalidateReviewDocumentReads,
-                        },
-                      )
-                  }}
-                  onApproveForTranslation={() => {
-                    const document = reviewDocumentState.document
-                    if (document !== null)
-                      requestReviewDocumentAction(
-                        session.id,
-                        document,
-                        selectedSummary,
-                        'finish',
-                        setReviewDocumentStates,
-                        run,
-                        session.title,
-                        actionFeedback,
-                        {
-                          frontmatter: frontmatterForReviewFinish(
-                            document.frontmatter,
-                            true,
-                          ),
-                          timelineIndex: actionTimelineIndex,
-                          invalidateReads: invalidateReviewDocumentReads,
-                        },
-                      )
-                  }}
-                  onSubmit={(action) => {
-                    const document = reviewDocumentState.document
-                    if (document !== null)
-                      requestReviewDocumentAction(
-                        session.id,
-                        document,
-                        selectedSummary,
-                        action,
-                        setReviewDocumentStates,
-                        run,
-                        session.title,
-                        actionFeedback,
-                        {
-                          timelineIndex: actionTimelineIndex,
-                          invalidateReads: invalidateReviewDocumentReads,
-                        },
-                      )
                   }}
                 />
               ),

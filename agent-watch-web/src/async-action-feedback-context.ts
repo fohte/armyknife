@@ -39,6 +39,7 @@ export type AsyncActionFeedbackValue = {
   reviewDiscardAgain: (id: number) => void
   openInTerminal: (id: number) => void
   openSession: (id: number) => void
+  openDraftConflict: (id: number) => void
 }
 
 export const AsyncActionFeedbackContext =

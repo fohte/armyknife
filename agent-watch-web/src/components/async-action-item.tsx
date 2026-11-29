@@ -27,6 +27,7 @@ type AsyncActionItemProps = {
   onOpenInTerminal?: () => void
   onShowOutput?: () => void
   onOpenSession?: () => void
+  onCompareDraftConflict?: () => void
 }
 
 function closeFailureSummary(checks: CloseWorktreeChecks) {
@@ -65,6 +66,7 @@ export function AsyncActionItem({
   onOpenInTerminal,
   onShowOutput,
   onOpenSession,
+  onCompareDraftConflict,
 }: AsyncActionItemProps) {
   const text = copyAsyncAction(action)
   const Icon =
@@ -99,7 +101,10 @@ export function AsyncActionItem({
     action.kind === 'discard' && action.status === 'deleteBlocked'
   const discardFailed =
     action.kind === 'discard' && action.status === 'deleteFailed'
-  const canRetry = action.kind !== 'rewind' && action.retryable !== false
+  const canRetry =
+    action.kind !== 'rewind' &&
+    action.status !== 'prConflict' &&
+    action.retryable !== false
   const canShowCommandOutput =
     action.kind === 'command' &&
     (action.status === 'commandFailed' || action.status === 'commandTimedOut')
@@ -171,6 +176,13 @@ export function AsyncActionItem({
           <div className="async-action-controls async-action-controls--command-output">
             <button type="button" onClick={onShowOutput}>
               Show output
+            </button>
+          </div>
+        ) : null}
+        {action.status === 'prConflict' && form === 'toast' ? (
+          <div className="async-action-controls">
+            <button type="button" onClick={onCompareDraftConflict}>
+              Compare
             </button>
           </div>
         ) : null}
