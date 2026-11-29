@@ -486,106 +486,49 @@ mod tests {
     use crate::commands::agent::watch_web::messages::{ChatItem, RouteLoaders, UserContentPart};
 
     #[rstest]
-    fn skips_process_lookups_when_no_unresolved_prompt_has_a_pid() {
-        let mut session: Session = serde_json::from_value(json!({
-            "session_id": "fixture-session",
-            "cwd": "/fixture/project",
-            "status": "ended",
-            "created_at": "2026-01-01T00:00:00Z",
-            "updated_at": "2026-01-01T00:00:00Z",
-            "last_message": null,
-        }))
-        .unwrap();
-        session.engine = Engine::Claude;
-        let queued_prompt = WatchWebQueuedPrompt {
-            id: 12,
-            message_id: Some("fixture-message-id".to_owned()),
-            content: "Continue the fixture task.".to_owned(),
-            action_event_kind: None,
-            attachments: Vec::new(),
-            resolved: false,
-            receiver_pid: None,
-            sent_at: Utc.with_ymd_and_hms(2026, 6, 1, 12, 5, 0).single().unwrap(),
-        };
-        let current_pid_calls = std::sync::Arc::new(AtomicUsize::new(0));
-        let process_liveness_calls = std::sync::Arc::new(AtomicUsize::new(0));
-        let current_pid_calls_for_loader = current_pid_calls.clone();
-        let process_liveness_calls_for_loader = process_liveness_calls.clone();
-        let loaders = RouteLoaders::new(
-            move |_| Ok(vec![queued_prompt.clone()]),
-            |_| Ok(Vec::new()),
-            |_, _| Ok(()),
-            |_| Ok(Vec::new()),
-        )
-        .with_process_liveness_loaders(
-            move |_| {
-                current_pid_calls_for_loader.fetch_add(1, Ordering::SeqCst);
-                None
-            },
-            move |_| {
-                process_liveness_calls_for_loader.fetch_add(1, Ordering::SeqCst);
-                false
-            },
-        );
-
-        let conversation = load_conversation_with_queued_prompts(
-            "fixture-session",
-            |id| Ok((id == "fixture-session").then(|| session.clone())),
-            |_| Ok(None),
-            &loaders,
-        )
-        .unwrap()
-        .unwrap();
-
-        assert_eq!(
-            (
-                conversation.messages,
-                current_pid_calls.load(Ordering::SeqCst),
-                process_liveness_calls.load(Ordering::SeqCst),
-            ),
-            (
-                vec![ChatItem::QueuedUser {
-                    content: vec![UserContentPart::Text {
-                        text: "Continue the fixture task.".to_owned(),
-                    }],
-                    queued_prompt_id: Some("fixture-message-id".to_owned()),
-                    undelivered: false,
-                    from: None,
-                    timestamp: Some("2026-06-01T12:05:00+00:00".to_owned()),
-                }],
-                0,
-                0,
-            ),
-        );
-    }
-
-    #[rstest]
-    fn resolves_a_prompt_whose_marker_reached_the_transcript_even_after_exit() {
+    #[case::skips_process_lookups_when_no_unresolved_prompt_has_a_pid(None, false, None, 0, 0)]
+    #[case::resolves_a_prompt_whose_marker_reached_the_transcript_even_after_exit(
+        Some(4242),
+        true,
+        Some("watch-web-launch:fixture-launch"),
+        1,
+        1
+    )]
+    fn queued_prompt_resolution_and_process_lookup_cases(
+        #[case] receiver_pid: Option<u32>,
+        #[case] transcript_contains_prompt: bool,
+        #[case] expected_confirmed_prompt_id: Option<&str>,
+        #[case] expected_current_pid_calls: usize,
+        #[case] expected_process_liveness_calls: usize,
+    ) {
         let directory = tempfile::tempdir().unwrap();
-        let transcript_path = directory.path().join("fixture-session.jsonl");
         let message_id = "watch-web-launch:fixture-launch";
-        let transcript = json!({
-            "type": "user",
-            "uuid": "fixture-user-message",
-            "parentUuid": null,
-            "origin": {"kind": "human"},
-            "timestamp": "2026-06-01T12:05:00Z",
-            "message": {"content": formatdoc! {"
-                Inspect this image.
+        let transcript_path = transcript_contains_prompt.then(|| {
+            let path = directory.path().join("fixture-session.jsonl");
+            let transcript = json!({
+                "type": "user",
+                "uuid": "fixture-user-message",
+                "parentUuid": null,
+                "origin": {"kind": "human"},
+                "timestamp": "2026-06-01T12:05:00Z",
+                "message": {"content": formatdoc! {"
+                    Inspect this image.
 
-                Attached file(s):
-                - /fixture/upload/image.png
-                <!-- armyknife-queued-prompt-id:{} -->
+                    Attached file(s):
+                    - /fixture/upload/image.png
+                    <!-- armyknife-queued-prompt-id:{} -->
 
-                <session-context>
-                - Working directory: /fixture/project
-                - Branch: fixture-branch
-                - Base: fixture-base
-                - Parent working directory: /fixture
-                </session-context>
-            ", message_id}},
+                    <session-context>
+                    - Working directory: /fixture/project
+                    - Branch: fixture-branch
+                    - Base: fixture-base
+                    - Parent working directory: /fixture
+                    </session-context>
+                ", message_id}},
+            });
+            std::fs::write(&path, format!("{transcript}\n")).unwrap();
+            path
         });
-        std::fs::write(&transcript_path, format!("{transcript}\n")).unwrap();
 
         let mut session: Session = serde_json::from_value(json!({
             "session_id": "fixture-session",
@@ -597,18 +540,18 @@ mod tests {
         }))
         .unwrap();
         session.engine = Engine::Claude;
-        session.transcript_path = Some(transcript_path);
+        session.transcript_path = transcript_path;
         let queued_prompt = WatchWebQueuedPrompt {
             id: 12,
-            message_id: Some(message_id.to_string()),
-            content: "Inspect this image.".to_string(),
+            message_id: Some(message_id.to_owned()),
+            content: "Inspect this image.".to_owned(),
             action_event_kind: None,
             attachments: vec![WatchWebQueuedAttachment::Image {
-                source: "/api/images/fixture.png".to_string(),
+                source: "/api/images/fixture.png".to_owned(),
                 path: None,
             }],
             resolved: false,
-            receiver_pid: Some(4242),
+            receiver_pid,
             sent_at: Utc.with_ymd_and_hms(2026, 6, 1, 12, 5, 0).single().unwrap(),
         };
         let current_pid_calls = Arc::new(AtomicUsize::new(0));
@@ -640,6 +583,39 @@ mod tests {
         )
         .unwrap()
         .unwrap();
+        let expected_message = if expected_confirmed_prompt_id.is_some() {
+            ChatItem::UserWithContent {
+                content: vec![
+                    UserContentPart::Text {
+                        text: "Inspect this image.".to_owned(),
+                    },
+                    UserContentPart::Image {
+                        source: "/api/images/fixture.png".to_owned(),
+                        available: false,
+                    },
+                ],
+                from: None,
+                timestamp: Some("2026-06-01T12:05:00+00:00".to_owned()),
+                rewind_id: Some("fixture-user-message".to_owned()),
+                queued_prompt_id: Some(message_id.to_owned()),
+            }
+        } else {
+            ChatItem::QueuedUser {
+                content: vec![
+                    UserContentPart::Text {
+                        text: "Inspect this image.".to_owned(),
+                    },
+                    UserContentPart::Image {
+                        source: "/api/images/fixture.png".to_owned(),
+                        available: false,
+                    },
+                ],
+                queued_prompt_id: Some(message_id.to_owned()),
+                undelivered: false,
+                from: None,
+                timestamp: Some("2026-06-01T12:05:00+00:00".to_owned()),
+            }
+        };
 
         assert_eq!(
             (
@@ -649,24 +625,13 @@ mod tests {
                 process_liveness_calls.load(Ordering::SeqCst),
             ),
             (
-                vec![message_id.to_string()],
-                vec![ChatItem::UserWithContent {
-                    content: vec![
-                        UserContentPart::Text {
-                            text: "Inspect this image.".to_string(),
-                        },
-                        UserContentPart::Image {
-                            source: "/api/images/fixture.png".to_string(),
-                            available: false,
-                        },
-                    ],
-                    from: None,
-                    timestamp: Some("2026-06-01T12:05:00+00:00".to_string()),
-                    rewind_id: Some("fixture-user-message".to_string()),
-                    queued_prompt_id: Some(message_id.to_string()),
-                }],
-                1,
-                1,
+                expected_confirmed_prompt_id
+                    .map(str::to_owned)
+                    .into_iter()
+                    .collect(),
+                vec![expected_message],
+                expected_current_pid_calls,
+                expected_process_liveness_calls,
             ),
         );
     }
