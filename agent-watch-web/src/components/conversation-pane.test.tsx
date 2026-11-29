@@ -4516,18 +4516,9 @@ it('shows the linked task count in a peer session card', async () => {
   const card = requireElement(
     document.querySelector<HTMLElement>('.session-link-card'),
   )
-  expect(
-    [
-      card.querySelector('.session-link-card-heading')?.textContent,
-      card.querySelector('.session-link-card-status')?.textContent,
-      card.querySelector('.session-link-card-task-row')?.textContent,
-      card.querySelector('.session-link-card-repo .session-repo-label')
-        ?.textContent,
-      card.querySelector('.session-link-card-hint')?.textContent,
-    ].join(''),
-  ).toBe(
+  expect(card.textContent).toBe(
     `Review task linksPM · claudeReview · Check the linked task summary. · 2m` +
-      `P1 #71Review the linked task +2…/example-repo` +
+      `P1 #71Review the linked task +2…/example-reposample-org/example-repo` +
       `Click to open · ${openBesideModifier}-click to open beside`,
   )
 })

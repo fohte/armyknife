@@ -32,23 +32,11 @@ const openBesideModifier =
     : 'Ctrl'
 const expectedCardText =
   `Inspect an example workflowPM · claudePlan · Review the sample configuration. · 2m` +
-  `P2 #24Inspect the example workflow +2…/example-service` +
+  `P2 #24Inspect the example workflow +2…/example-servicesample-org/example-service` +
   `Click to open · ${openBesideModifier}-click to open beside`
 
 function repositoryLabelText(container: ParentNode | null) {
   return container?.querySelector('.session-repo-label')?.textContent ?? null
-}
-
-function sessionLinkCardText(card: ParentNode | null) {
-  return [
-    card?.querySelector('.session-link-card-heading')?.textContent,
-    card?.querySelector('.session-link-card-status')?.textContent,
-    card?.querySelector('.session-link-card-task-row')?.textContent,
-    repositoryLabelText(card),
-    card?.querySelector('.session-link-card-hint')?.textContent,
-  ]
-    .filter((text): text is string => text !== null && text !== undefined)
-    .join('')
 }
 
 let container: HTMLDivElement
@@ -119,7 +107,7 @@ it('shows session details on hover', async () => {
   const getActual = () => ({
     linkClass: link.className,
     linkHref: link.getAttribute('href'),
-    cardText: sessionLinkCardText(card),
+    cardText: card?.textContent ?? null,
     kind:
       card
         ?.querySelector('.session-link-card-kind')
@@ -155,9 +143,9 @@ it('keeps the card open while the pointer is over it', async () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
   })
 
-  expect(
-    sessionLinkCardText(document.querySelector('.session-link-card')),
-  ).toBe(expectedCardText)
+  expect(document.querySelector('.session-link-card')?.textContent).toBe(
+    expectedCardText,
+  )
 })
 
 it('hides unavailable session details', () => {
@@ -373,7 +361,7 @@ it('opens the session when clicked while the card is visible', async () => {
 
   const getActual = () => ({
     linkHref: link.getAttribute('href'),
-    cardText: sessionLinkCardText(document.querySelector('.session-link-card')),
+    cardText: document.querySelector('.session-link-card')?.textContent ?? null,
     selectedIds: onSelectSession.mock.calls.map(([id]) => id),
   })
   expect(getActual()).toEqual({
@@ -435,7 +423,7 @@ it('shows the card when a keyboard user focuses the link', async () => {
   if (link === null) throw new Error('Expected a session link')
   await act(async () => userEvent.tab())
 
-  expect(
-    sessionLinkCardText(document.querySelector('.session-link-card')),
-  ).toBe(expectedCardText)
+  expect(document.querySelector('.session-link-card')?.textContent).toBe(
+    expectedCardText,
+  )
 })
