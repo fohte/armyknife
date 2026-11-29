@@ -1,4 +1,4 @@
-import { act, type ReactNode, useState } from 'react'
+import { act, type ReactNode, useRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -24,6 +24,7 @@ import { formatMessageTime } from '#components/message-time'
 import { SessionConversationCacheProvider } from '#components/session-conversation-cache'
 import { SessionStatusPanel } from '#components/session-status-panel'
 import { clearSessionAttachments } from '#components/use-composer-message'
+import { useConversationMessageHighlight } from '#components/use-conversation-message-highlight'
 import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
 import { useSessionLinkTargets } from '#session-link-targets'
@@ -483,6 +484,49 @@ type ActionHandler = (
 function requireElement<T extends Element>(element: T | null): T {
   if (element === null) throw new Error('Expected element was not rendered')
   return element
+}
+
+function LinkedMessageHighlightHarness({
+  messages,
+  onConsumed,
+}: {
+  messages: readonly ChatItem[]
+  onConsumed: () => void
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null)
+  useConversationMessageHighlight({
+    loading: false,
+    linkedMessage: {
+      id: 'fixture-linked-message',
+      onConsumed,
+    },
+    messages,
+    scrollRef,
+  })
+  return (
+    <div ref={scrollRef}>
+      {messages.map((message) =>
+        'id' in message ? (
+          <article key={message.id} data-message-id={message.id} />
+        ) : null,
+      )}
+    </div>
+  )
+}
+
+function renderLinkedMessageHighlight(
+  messages: readonly ChatItem[],
+  onConsumed: () => void,
+) {
+  root ??= createRoot(container)
+  act(() => {
+    root?.render(
+      <LinkedMessageHighlightHarness
+        messages={messages}
+        onConsumed={onConsumed}
+      />,
+    )
+  })
 }
 
 function stubResizeObserver() {
@@ -3724,6 +3768,84 @@ it('removes the navigation highlight after one and a half seconds', async () => 
   expect(snapshot()).toEqual({
     highlightedBeforeTimeout: true,
     highlightedAfterTimeout: false,
+  })
+})
+
+it.each([{ source: 'poll' }, { source: 'older load' }])(
+  'does not jump when the linked message arrives from a later $source',
+  () => {
+    const onConsumed = vi.fn()
+    const scrollIntoView = vi
+      .spyOn(HTMLElement.prototype, 'scrollIntoView')
+      .mockImplementation(() => undefined)
+    const currentMessage: ChatItem = {
+      type: 'assistant',
+      id: 'fixture-current-message',
+      text: 'The current message.',
+    }
+    const linkedMessage: ChatItem = {
+      type: 'assistant',
+      id: 'fixture-linked-message',
+      text: 'A linked message loaded later.',
+    }
+    renderLinkedMessageHighlight([currentMessage], onConsumed)
+    renderLinkedMessageHighlight([currentMessage, linkedMessage], onConsumed)
+
+    const target = requireElement(
+      container.querySelector<HTMLElement>(
+        '[data-message-id="fixture-linked-message"]',
+      ),
+    )
+    const snapshot = () => ({
+      highlighted:
+        target.getAttribute('data-conversation-message-highlighted') ?? null,
+      scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
+      consumedCalls: onConsumed.mock.calls,
+    })
+
+    expect(snapshot()).toEqual({
+      highlighted: null,
+      scrollOptions: [],
+      consumedCalls: [[]],
+    })
+  },
+)
+
+it('removes the linked message highlight after one and a half seconds', async () => {
+  vi.useFakeTimers()
+  const onConsumed = vi.fn()
+  const scrollIntoView = vi
+    .spyOn(HTMLElement.prototype, 'scrollIntoView')
+    .mockImplementation(() => undefined)
+  const message: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-linked-message',
+    text: 'A linked message.',
+  }
+  renderLinkedMessageHighlight([message], onConsumed)
+  const target = requireElement(
+    container.querySelector<HTMLElement>(
+      '[data-message-id="fixture-linked-message"]',
+    ),
+  )
+  const highlightedBeforeTimeout =
+    target.getAttribute('data-conversation-message-highlighted') === 'true'
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1_500)
+  })
+
+  const snapshot = () => ({
+    highlightedBeforeTimeout,
+    highlightedAfterTimeout:
+      target.getAttribute('data-conversation-message-highlighted') === 'true',
+    scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
+    consumedCalls: onConsumed.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    highlightedBeforeTimeout: true,
+    highlightedAfterTimeout: false,
+    scrollOptions: [{ block: 'center', behavior: 'instant' }],
+    consumedCalls: [[]],
   })
 })
 

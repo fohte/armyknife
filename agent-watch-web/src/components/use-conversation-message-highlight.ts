@@ -24,6 +24,7 @@ export function useConversationMessageHighlight({
 }: UseConversationMessageHighlightOptions) {
   const highlightedMessage = useRef<HTMLElement | null>(null)
   const timeout = useRef<number | null>(null)
+  const handledMessageId = useRef<string | null>(null)
 
   useEffect(
     () => () => {
@@ -36,27 +37,33 @@ export function useConversationMessageHighlight({
   )
 
   useEffect(() => {
-    if (loading || linkedMessage === null) return
+    if (linkedMessage === null) {
+      handledMessageId.current = null
+      return
+    }
+    if (loading || handledMessageId.current === linkedMessage.id) return
+    handledMessageId.current = linkedMessage.id
 
     const target = Array.from(
       scrollRef.current?.querySelectorAll<HTMLElement>('[data-message-id]') ??
         [],
     ).find((element) => element.dataset['messageId'] === linkedMessage.id)
 
-    if (target === undefined) return
+    if (target !== undefined) {
+      if (timeout.current !== null) window.clearTimeout(timeout.current)
+      highlightedMessage.current?.removeAttribute(
+        'data-conversation-message-highlighted',
+      )
+      target.scrollIntoView({ block: 'center', behavior: 'instant' })
+      target.setAttribute('data-conversation-message-highlighted', 'true')
+      highlightedMessage.current = target
+      timeout.current = window.setTimeout(() => {
+        target.removeAttribute('data-conversation-message-highlighted')
+        highlightedMessage.current = null
+        timeout.current = null
+      }, conversationMessageHighlightDurationMs)
+    }
 
-    if (timeout.current !== null) window.clearTimeout(timeout.current)
-    highlightedMessage.current?.removeAttribute(
-      'data-conversation-message-highlighted',
-    )
-    target.scrollIntoView({ block: 'center', behavior: 'instant' })
-    target.setAttribute('data-conversation-message-highlighted', 'true')
-    highlightedMessage.current = target
-    timeout.current = window.setTimeout(() => {
-      target.removeAttribute('data-conversation-message-highlighted')
-      highlightedMessage.current = null
-      timeout.current = null
-    }, conversationMessageHighlightDurationMs)
     linkedMessage.onConsumed()
   }, [loading, linkedMessage, messages, scrollRef])
 }

@@ -167,7 +167,14 @@ export function useSessionHistory() {
       window.history.back()
       return
     }
-    navigate((current) => ({ ...current, conversationOpen: false }), 'replace')
+    navigate(
+      (current) => ({
+        ...current,
+        messageId: null,
+        conversationOpen: false,
+      }),
+      'replace',
+    )
   }, [navigate])
 
   const backFromNewSession = useCallback(() => {

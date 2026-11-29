@@ -127,6 +127,7 @@ function SessionHistoryProbe() {
         })}
       />
       <button
+        data-serialize-link="true"
         onClick={() => {
           history.navigate(
             (current) => ({ ...current, view: 'board' }),
@@ -136,6 +137,18 @@ function SessionHistoryProbe() {
         type="button"
       >
         Serialize linked message
+      </button>
+      <button
+        data-switch-session="true"
+        onClick={() => {
+          history.navigate(
+            (current) => ({ ...current, selectedId: 'fixture-next-session' }),
+            'replace',
+          )
+        }}
+        type="button"
+      >
+        Switch session
       </button>
     </>
   )
@@ -225,7 +238,9 @@ it('reads and serializes the linked message URL parameter', () => {
   const parsedState = container
     .querySelector('output')
     ?.getAttribute('data-history-state')
-  const serializeButton = container.querySelector<HTMLButtonElement>('button')
+  const serializeButton = container.querySelector<HTMLButtonElement>(
+    '[data-serialize-link="true"]',
+  )
   act(() => {
     serializeButton?.click()
   })
@@ -240,6 +255,34 @@ it('reads and serializes the linked message URL parameter', () => {
       '{"selectedId":"fixture-session","messageId":"fixture-message","conversationOpen":true}',
     serializedUrl:
       '?session=fixture-session&message=fixture-message&view=board&screen=conversation',
+  })
+})
+
+it('clears the linked message when the selected session changes', () => {
+  window.history.replaceState(
+    null,
+    '',
+    '/?session=fixture-session&message=fixture-message',
+  )
+  renderSessionHistoryProbe()
+  const switchButton = container.querySelector<HTMLButtonElement>(
+    '[data-switch-session="true"]',
+  )
+  act(() => {
+    switchButton?.click()
+  })
+
+  const snapshot = () => ({
+    state: container
+      .querySelector('output')
+      ?.getAttribute('data-history-state'),
+    url: window.location.search,
+  })
+
+  expect(snapshot()).toEqual({
+    state:
+      '{"selectedId":"fixture-next-session","messageId":null,"conversationOpen":true}',
+    url: '?session=fixture-next-session&screen=conversation',
   })
 })
 
@@ -1631,6 +1674,38 @@ it('opens the session and screen encoded in a mobile URL', () => {
   })
 })
 
+it('clears a pending message link when returning to the mobile inbox', () => {
+  window.history.replaceState(
+    null,
+    '',
+    '/?session=fixture-session&message=fixture-message',
+  )
+  mobileViewportMatches = true
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('fixture-session', 'Linked session')],
+  })
+  const backButton = container.querySelector<HTMLButtonElement>(
+    '[aria-label="Back to Inbox"]',
+  )
+  act(() => {
+    backButton?.click()
+  })
+
+  const snapshot = () => ({
+    screen: container
+      .querySelector('.agent-watch-shell')
+      ?.getAttribute('data-mobile-screen'),
+    url: window.location.search,
+  })
+
+  expect(snapshot()).toEqual({
+    screen: 'inbox',
+    url: '?session=fixture-session',
+  })
+})
+
 it.each([
   {
     role: 'user',
@@ -1717,7 +1792,11 @@ it.each([
       sessions: [session('fixture-session', 'Linked session')],
     })
     await act(async () => {
-      for (let index = 0; index < 12; index += 1) await Promise.resolve()
+      await vi.waitFor(() => {
+        if (window.location.search.includes('message=')) {
+          throw new Error('Linked message has not been consumed')
+        }
+      })
     })
 
     const target = container.querySelector<HTMLElement>(
@@ -1744,12 +1823,12 @@ it.each([
       highlighted: 'true',
       scrollOptions: [{ block: 'center', behavior: 'instant' }],
       url: '?session=fixture-session&screen=conversation',
-      mobileScreen: mobile ? 'conversation' : null,
+      mobileScreen: mobile ? 'conversation' : 'inbox',
     })
   },
 )
 
-it('keeps a link pending when its message is outside the loaded page', async () => {
+it('opens the latest messages when the link target is outside the loaded page', async () => {
   window.history.replaceState(
     null,
     '',
@@ -1801,7 +1880,11 @@ it('keeps a link pending when its message is outside the loaded page', async () 
     sessions: [session('fixture-session', 'Linked session')],
   })
   await act(async () => {
-    for (let index = 0; index < 12; index += 1) await Promise.resolve()
+    await vi.waitFor(() => {
+      if (window.location.search.includes('message=')) {
+        throw new Error('Unavailable linked message has not been consumed')
+      }
+    })
   })
 
   const latestTarget = container.querySelector<HTMLElement>(
@@ -1827,7 +1910,7 @@ it('keeps a link pending when its message is outside the loaded page', async () 
     linkedMessageLoaded: false,
     highlighted: null,
     scrollOptions: [],
-    url: '?session=fixture-session&message=fixture-not-loaded',
+    url: '?session=fixture-session&screen=conversation',
   })
 })
 
