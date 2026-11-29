@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1024](https://github.com/fohte/armyknife/compare/v0.1.1023...v0.1.1024) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** explain no-verdict denials ([#2482](https://github.com/fohte/armyknife/issues/2482)) ([262ec2f](https://github.com/fohte/armyknife/commit/262ec2f6cb1722244ba1ee0f8fbbfe471dd5f8aa))
+
 ## [0.1.1023](https://github.com/fohte/armyknife/compare/v0.1.1022...v0.1.1023) (2026-11-29)
 
 
