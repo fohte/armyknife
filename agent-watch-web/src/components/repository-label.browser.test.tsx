@@ -191,7 +191,7 @@ it('shortens a clipped owner within the one-pixel repository fit tolerance', asy
   expect(snapshots()).toEqual([
     {
       repositoryIsWithinToleranceButDoesNotFit: true,
-      repository: 'sample-team/service',
+      repository: '…/service',
       repositoryTitle: 'sample-team/service',
       owner: '…',
       ownerVisible: true,
