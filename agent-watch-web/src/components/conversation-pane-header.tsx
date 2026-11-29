@@ -68,7 +68,7 @@ type ConversationPaneHeaderProps = {
   onBack?: () => void
   onOpenNavigation?: () => void
   onLater?: () => void
-  onClose?: () => void
+  onClose?: (() => void) | undefined
 }
 
 export function ConversationPaneHeader({
