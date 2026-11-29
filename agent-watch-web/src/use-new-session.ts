@@ -244,20 +244,6 @@ export function useNewSession(active: boolean) {
     [engine, retryFailedModelOptionsFor],
   )
 
-  const chooseModel = useCallback(
-    (model: string | null) => {
-      chooseModelFor(engine, model)
-    },
-    [chooseModelFor, engine],
-  )
-
-  const chooseEffort = useCallback(
-    (effort: string | null) => {
-      chooseEffortFor(engine, effort)
-    },
-    [chooseEffortFor, engine],
-  )
-
   const chooseDirectory = useCallback((directory: SessionDirectory | null) => {
     setSelectedDirectory(directory)
     if (directory !== null) setDirectoryQuery('')
@@ -293,20 +279,12 @@ export function useNewSession(active: boolean) {
     [engine, engineOptions, initialMessage, selectedDirectory, worktree],
   )
 
-  const currentEngineOptions = engineOptions[engine]
-
   return {
     directoryQuery,
     directories,
     selectedDirectory,
     engine,
     engineOptions,
-    modelOptions: currentEngineOptions.modelOptions,
-    isLoadingModelOptions: currentEngineOptions.isLoading,
-    modelOptionsError: currentEngineOptions.error,
-    selectedModel: currentEngineOptions.selectedModel,
-    selectedEffort: currentEngineOptions.selectedEffort,
-    activeModelOption: currentEngineOptions.activeModelOption,
     worktree,
     initialMessage,
     restoredAt,
@@ -317,8 +295,6 @@ export function useNewSession(active: boolean) {
     setDirectoryQuery,
     chooseDirectory,
     setEngine: changeEngine,
-    chooseModel,
-    setSelectedEffort: chooseEffort,
     chooseModelFor,
     chooseEffortFor,
     setWorktree,

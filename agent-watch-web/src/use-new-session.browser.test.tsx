@@ -20,11 +20,16 @@ function NewSessionHarness({ active = true }: { active?: boolean } = {}) {
   return null
 }
 
+function currentEngineOptions() {
+  const state = currentState
+  return state === null ? undefined : state.engineOptions[state.engine]
+}
+
 function currentEngineSelection() {
   return {
     engine: currentState?.engine,
-    selectedModel: currentState?.selectedModel,
-    selectedEffort: currentState?.selectedEffort,
+    selectedModel: currentEngineOptions()?.selectedModel,
+    selectedEffort: currentEngineOptions()?.selectedEffort,
   }
 }
 
@@ -101,8 +106,8 @@ it('restores a saved draft and clears it back to defaults', async () => {
     directory: currentState?.selectedDirectory,
     directoryQuery: currentState?.directoryQuery,
     engine: currentState?.engine,
-    model: currentState?.selectedModel,
-    effort: currentState?.selectedEffort,
+    model: currentEngineOptions()?.selectedModel,
+    effort: currentEngineOptions()?.selectedEffort,
     worktree: currentState?.worktree,
     initialMessage: currentState?.initialMessage,
     restoredAt: currentState?.restoredAt,
@@ -127,7 +132,7 @@ it('restores a saved draft and clears it back to defaults', async () => {
     worktree: currentState?.worktree,
     initialMessage: currentState?.initialMessage,
     restoredAt: currentState?.restoredAt,
-    modelOptions: currentState?.modelOptions,
+    modelOptions: currentEngineOptions()?.modelOptions,
     storedDraft: window.localStorage.getItem(NEW_SESSION_DRAFT_STORAGE_KEY),
   })
   expect(cleared()).toEqual({
@@ -181,8 +186,8 @@ it('keeps the saved time when unavailable model choices are reconciled', async (
   await flushRequests()
 
   const snapshot = () => ({
-    selectedModel: currentState?.selectedModel,
-    selectedEffort: currentState?.selectedEffort,
+    selectedModel: currentEngineOptions()?.selectedModel,
+    selectedEffort: currentEngineOptions()?.selectedEffort,
     storedDraft: window.localStorage.getItem(NEW_SESSION_DRAFT_STORAGE_KEY),
   })
   expect(snapshot()).toEqual({
@@ -366,8 +371,8 @@ it('passes the selected model and effort to the launch handler', async () => {
       path: '/fixture/project',
       source: 'recent',
     })
-    currentState?.chooseModel('fixture-model-orbit')
-    currentState?.setSelectedEffort('high')
+    currentState?.chooseModelFor('claude', 'fixture-model-orbit')
+    currentState?.chooseEffortFor('claude', 'high')
   })
   const requests: unknown[] = []
   act(() => {
@@ -436,9 +441,9 @@ it('uses profile defaults after clearing an effort unsupported by the default mo
       path: '/fixture/project',
       source: 'recent',
     })
-    currentState?.chooseModel('fixture-model-comet')
-    currentState?.setSelectedEffort('xhigh')
-    currentState?.chooseModel(null)
+    currentState?.chooseModelFor('claude', 'fixture-model-comet')
+    currentState?.chooseEffortFor('claude', 'xhigh')
+    currentState?.chooseModelFor('claude', null)
   })
   const requests: unknown[] = []
   act(() => {
@@ -638,15 +643,15 @@ it('restores each engine model and effort selection after switching', async () =
   act(() => root?.render(<NewSessionHarness />))
   await flushRequests()
   act(() => {
-    currentState?.chooseModel('fixture-model-comet')
-    currentState?.setSelectedEffort('high')
+    currentState?.chooseModelFor('claude', 'fixture-model-comet')
+    currentState?.chooseEffortFor('claude', 'high')
     currentState?.setEngine('codex')
   })
   await flushRequests()
   const codexStartsEmpty = currentEngineSelection()
   act(() => {
-    currentState?.chooseModel('fixture-model-codex')
-    currentState?.setSelectedEffort('xhigh')
+    currentState?.chooseModelFor('codex', 'fixture-model-codex')
+    currentState?.chooseEffortFor('codex', 'xhigh')
     currentState?.setEngine('claude')
   })
   await flushRequests()
@@ -709,14 +714,14 @@ it('passes the overridden engine model and effort selection to launch', async ()
       path: '/fixture/project',
       source: 'recent',
     })
-    currentState?.chooseModel('fixture-model-comet')
-    currentState?.setSelectedEffort('high')
+    currentState?.chooseModelFor('claude', 'fixture-model-comet')
+    currentState?.chooseEffortFor('claude', 'high')
     currentState?.setEngine('codex')
   })
   await flushRequests()
   act(() => {
-    currentState?.chooseModel('fixture-model-codex')
-    currentState?.setSelectedEffort('xhigh')
+    currentState?.chooseModelFor('codex', 'fixture-model-codex')
+    currentState?.chooseEffortFor('codex', 'xhigh')
     currentState?.setEngine('claude')
   })
   await flushRequests()
@@ -779,8 +784,8 @@ it('retries a failed engine catalog and restores its selection', async () => {
   act(() => currentState?.setEngine('codex'))
   await flushRequests()
   act(() => {
-    currentState?.chooseModel('fixture-model-codex')
-    currentState?.setSelectedEffort('xhigh')
+    currentState?.chooseModelFor('codex', 'fixture-model-codex')
+    currentState?.chooseEffortFor('codex', 'xhigh')
     currentState?.setEngine('claude')
   })
   await flushRequests()
@@ -794,14 +799,7 @@ it('retries a failed engine catalog and restores its selection', async () => {
     modelOptionRequests: fetcher.mock.calls
       .map(([input]) => requestUrl(input))
       .filter((url) => url.startsWith('/api/model-options')),
-    currentEngineState: {
-      engine: currentState?.engine,
-      isLoadingModelOptions: currentState?.isLoadingModelOptions,
-      modelOptions: currentState?.modelOptions,
-      modelOptionsError: currentState?.modelOptionsError,
-      selectedModel: currentState?.selectedModel,
-      selectedEffort: currentState?.selectedEffort,
-    },
+    currentEngineOptions: currentEngineOptions(),
   })
   expect(snapshot()).toEqual({
     engineOptions: {
@@ -836,13 +834,13 @@ it('retries a failed engine catalog and restores its selection', async () => {
       '/api/model-options?engine=codex',
       '/api/model-options?engine=codex',
     ],
-    currentEngineState: {
-      engine: 'codex',
-      isLoadingModelOptions: false,
+    currentEngineOptions: {
       modelOptions: codexModelOptions,
-      modelOptionsError: null,
+      isLoading: false,
+      error: null,
       selectedModel: 'fixture-model-codex',
       selectedEffort: 'xhigh',
+      activeModelOption: codexModelOptions.models[0],
     },
   })
 })
@@ -913,7 +911,7 @@ it('ignores a retry response from an earlier activation', async () => {
   act(() => root?.render(<NewSessionHarness active={false} />))
   act(() => root?.render(<NewSessionHarness />))
   await flushRequests()
-  act(() => currentState?.chooseModel('fixture-model-codex'))
+  act(() => currentState?.chooseModelFor('codex', 'fixture-model-codex'))
 
   const pendingRetry = resolveRetry
   if (pendingRetry === undefined) {
@@ -979,14 +977,14 @@ it('clears model and effort selections for both engines on reset', async () => {
   act(() => root?.render(<NewSessionHarness />))
   await flushRequests()
   act(() => {
-    currentState?.chooseModel('fixture-model-comet')
-    currentState?.setSelectedEffort('high')
+    currentState?.chooseModelFor('claude', 'fixture-model-comet')
+    currentState?.chooseEffortFor('claude', 'high')
     currentState?.setEngine('codex')
   })
   await flushRequests()
   act(() => {
-    currentState?.chooseModel('fixture-model-codex')
-    currentState?.setSelectedEffort('xhigh')
+    currentState?.chooseModelFor('codex', 'fixture-model-codex')
+    currentState?.chooseEffortFor('codex', 'xhigh')
     currentState?.reset()
   })
   await flushRequests()
