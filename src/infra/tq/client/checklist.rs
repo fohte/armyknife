@@ -72,6 +72,22 @@ struct TaskGithubLinks {
 }
 
 impl TqClient {
+    /// Resolves a GitHub URL to its linked tq task, if one exists.
+    pub async fn resolve_github_url(&self, github_url: &str) -> Result<super::TqGithubResolve> {
+        let args = build_github_resolve_args(github_url);
+        let github_url = github_url.to_string();
+        let join_result =
+            tokio::task::spawn_blocking(move || run_github_resolve(&github_url)).await;
+        match join_result {
+            Ok(result) => result,
+            Err(error) => Err(TqError::command_failed(
+                &args,
+                format!("task panicked: {error}"),
+                None,
+            )),
+        }
+    }
+
     /// Lists all checklists attached to a task.
     pub async fn list_checklists(&self, task_id: &str) -> Result<Vec<TqChecklist>> {
         let args = build_checklist_list_args(task_id);
@@ -142,6 +158,14 @@ fn build_checklist_list_args(task_id: &str) -> Vec<String> {
     ]
 }
 
+fn build_github_resolve_args(github_url: &str) -> Vec<String> {
+    vec![
+        "github".to_string(),
+        "resolve".to_string(),
+        github_url.to_string(),
+    ]
+}
+
 fn build_checklist_item_update_args(item_id: &str, github_url: &str) -> Vec<String> {
     vec![
         "checklist".to_string(),
@@ -159,6 +183,10 @@ fn build_task_get_args(task_id: &str) -> Vec<String> {
 
 fn run_checklist_list(task_id: &str) -> Result<Vec<TqChecklist>> {
     run_tq_json(&build_checklist_list_args(task_id))
+}
+
+fn run_github_resolve(github_url: &str) -> Result<super::TqGithubResolve> {
+    run_tq_json(&build_github_resolve_args(github_url))
 }
 
 fn run_task_github_links(task_id: &str) -> Result<Vec<TqGithubLink>> {

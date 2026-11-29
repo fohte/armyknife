@@ -21,6 +21,7 @@ use crate::shared::{
 };
 
 mod checks;
+mod linked_tasks;
 mod merge_flow;
 mod watch_web;
 
@@ -55,7 +56,11 @@ pub async fn run(args: &PrMergeArgs) -> anyhow::Result<()> {
         &owner,
         &repo,
         args.pr_number,
-        |merged_pr| async move { close_merged_head_worktree(&merged_pr).await },
+        |merged_pr| async move {
+            let cleanup_result = close_merged_head_worktree(&merged_pr).await;
+            linked_tasks::report_linked_task(&merged_pr.url).await;
+            cleanup_result
+        },
     )
     .await?;
     Ok(())
