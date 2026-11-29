@@ -1,4 +1,6 @@
 .new-session-view {
+  --file-drop-indicator-inset: 8px;
+
   position: relative;
   display: flex;
   width: 100%;

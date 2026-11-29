@@ -26,6 +26,11 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
+export const DraggingAFileOverTheNewSessionScreen: Story = {
+  name: 'Dragging a file over the + screen shows the drop overlay',
+  args: { fileDropActive: true },
+}
+
 export const NewSessionTitleAndDirectoryList: Story = {
   name: 'The + screen shows the New session title above the directory list with Choose hints',
   args: {

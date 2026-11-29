@@ -72,6 +72,17 @@ function makeState(overrides: Partial<NewSessionState> = {}): NewSessionState {
   }
 }
 
+function dispatchFileEvent(target: Element, type: string, file: File) {
+  const event = new Event(type, { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'dataTransfer', {
+    value: { types: ['Files'], files: [file], dropEffect: 'none' },
+  })
+  act(() => {
+    target.dispatchEvent(event)
+  })
+  return event
+}
+
 function makePendingLaunch(
   requestOverrides: Partial<LaunchSessionRequest> = {},
 ): PendingLaunchView {
@@ -230,6 +241,127 @@ it.each([
   const snapshot = () => ({ isFocused: document.activeElement === input })
   expect(snapshot()).toEqual({ isFocused: expectedFocused })
 })
+
+it.each([
+  {
+    name: 'dragging files over the + screen shows the drop overlay',
+    isMobile: false,
+    pendingLaunch: null,
+    isPreparingLaunch: false,
+    events: ['dragenter'],
+    expected: {
+      overlay: 'Drop images to attach to the first message',
+      attachments: [],
+      dragoverPrevented: null,
+      dropPrevented: null,
+    },
+  },
+  {
+    name: "dropping files adds them to the first message's attachments",
+    isMobile: false,
+    pendingLaunch: null,
+    isPreparingLaunch: false,
+    events: ['dragenter', 'dragover', 'drop'],
+    expected: {
+      overlay: null,
+      attachments: [{ name: 'diagram.png', type: 'image/png' }],
+      dragoverPrevented: true,
+      dropPrevented: true,
+    },
+  },
+  {
+    name: 'dragging leaves hide the overlay',
+    isMobile: false,
+    pendingLaunch: null,
+    isPreparingLaunch: false,
+    events: ['dragenter', 'dragleave'],
+    expected: {
+      overlay: null,
+      attachments: [],
+      dragoverPrevented: null,
+      dropPrevented: null,
+    },
+  },
+  {
+    name: 'iPhone ignores dropped files',
+    isMobile: true,
+    pendingLaunch: null,
+    isPreparingLaunch: false,
+    events: ['dragenter', 'drop'],
+    expected: {
+      overlay: null,
+      attachments: [],
+      dragoverPrevented: null,
+      dropPrevented: false,
+    },
+  },
+  {
+    name: 'dropping while the session starts is ignored',
+    isMobile: false,
+    pendingLaunch: makePendingLaunch(),
+    isPreparingLaunch: false,
+    events: ['dragenter', 'drop'],
+    expected: {
+      overlay: null,
+      attachments: [],
+      dragoverPrevented: null,
+      dropPrevented: false,
+    },
+  },
+  {
+    name: 'dropping while attachment encoding is pending is ignored',
+    isMobile: false,
+    pendingLaunch: null,
+    isPreparingLaunch: true,
+    events: ['dragenter', 'drop'],
+    expected: {
+      overlay: null,
+      attachments: [],
+      dragoverPrevented: null,
+      dropPrevented: false,
+    },
+  },
+])(
+  '$name',
+  ({ isMobile, pendingLaunch, isPreparingLaunch, events, expected }) => {
+    const file = new File(['image'], 'diagram.png', { type: 'image/png' })
+    const addAttachments = vi.fn<(files: File[]) => void>()
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <NewSessionForm
+          state={makeState({ addAttachments, isPreparingLaunch })}
+          isMobile={isMobile}
+          pendingLaunch={pendingLaunch}
+          onClose={() => undefined}
+          onStart={() => undefined}
+        />,
+      )
+    })
+
+    const view = container.querySelector('.new-session-view')
+    if (view === null) throw new Error('Expected new session view')
+    let dragOverEvent: Event | null = null
+    let dropEvent: Event | null = null
+    for (const type of events) {
+      const event = dispatchFileEvent(view, type, file)
+      if (type === 'dragover') dragOverEvent = event
+      if (type === 'drop') dropEvent = event
+    }
+
+    const snapshot = () => ({
+      overlay:
+        container.querySelector('.new-session-drop-target')?.textContent ??
+        null,
+      attachments: addAttachments.mock.calls.flatMap(([files]) =>
+        files.map(({ name, type }) => ({ name, type })),
+      ),
+      dragoverPrevented: dragOverEvent?.defaultPrevented ?? null,
+      dropPrevented: dropEvent?.defaultPrevented ?? null,
+    })
+    expect(snapshot()).toEqual(expected)
+  },
+)
 
 async function startSessionFromInput() {
   root = createRoot(container)

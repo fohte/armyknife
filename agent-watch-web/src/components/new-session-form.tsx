@@ -3,8 +3,10 @@ import '#components/new-session.css'
 import { ChevronLeft } from 'lucide-react'
 import { type ReactNode, useLayoutEffect, useRef } from 'react'
 
+import { FileDropIndicator } from '#components/file-drop-indicator'
 import { NewSessionPanel } from '#components/new-session-panel'
 import { NewSessionStarting } from '#components/new-session-starting'
+import { useFileDrop } from '#components/use-file-drop'
 import type { LaunchSessionRequest } from '#new-session-api'
 import type { NewSessionState } from '#use-new-session'
 import type { PendingLaunchView } from '#use-session-launch'
@@ -13,6 +15,7 @@ type NewSessionFormProps = {
   state: NewSessionState
   isMobile?: boolean
   pendingLaunch?: PendingLaunchView | null
+  fileDropActive?: boolean
   now?: Date
   onClose: () => void
   onStart: (request: LaunchSessionRequest) => void
@@ -23,6 +26,7 @@ export function NewSessionForm({
   state,
   isMobile = false,
   pendingLaunch = null,
+  fileDropActive = false,
   now,
   onClose,
   onStart,
@@ -31,6 +35,10 @@ export function NewSessionForm({
   const hadPendingLaunch = useRef(false)
   const viewRef = useRef<HTMLElement>(null)
   const launchPending = pendingLaunch !== null
+  const { isFileDragActive, ...fileDropHandlers } = useFileDrop(
+    state.addAttachments,
+    !isMobile && pendingLaunch === null && !state.isPreparingLaunch,
+  )
 
   useLayoutEffect(() => {
     if (launchPending) {
@@ -48,6 +56,7 @@ export function NewSessionForm({
       aria-label="New session"
       className="new-session-view"
       data-mobile={isMobile ? 'true' : undefined}
+      {...fileDropHandlers}
       onKeyDown={(event) => {
         if (launchPending && event.key === 'Escape') {
           event.preventDefault()
@@ -56,6 +65,13 @@ export function NewSessionForm({
       }}
       ref={viewRef}
     >
+      {fileDropActive || isFileDragActive ? (
+        <FileDropIndicator
+          className="new-session-drop-target"
+          label="Drop images to attach to the first message"
+          variant="conversation"
+        />
+      ) : null}
       <header className="new-session-header">
         {isMobile ? (
           <button
