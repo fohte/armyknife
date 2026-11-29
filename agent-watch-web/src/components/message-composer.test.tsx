@@ -512,6 +512,94 @@ it('shows Claude skill suggestions after a slash following whitespace', () => {
   })
 })
 
+it('suggests a plugin skill from the part after its prefix', () => {
+  renderFreshComposer({
+    engine: 'claude',
+    skills: [
+      { name: 'sample-tools:export-digest', description: 'Export a digest.' },
+    ],
+  })
+  setTextareaValue(
+    requireElement(container.querySelector<HTMLTextAreaElement>('textarea')),
+    '/digest',
+  )
+
+  const snapshot = () =>
+    Array.from(container.querySelectorAll('[role="option"]')).map(
+      (option) => option.textContent,
+    )
+  expect(snapshot()).toEqual(['/sample-tools:export-digestExport a digest.'])
+})
+
+it('inserts the full plugin-prefixed name for a suffix match', () => {
+  renderFreshComposer({
+    engine: 'claude',
+    skills: [
+      { name: 'sample-tools:export-digest', description: 'Export a digest.' },
+    ],
+  })
+  const textarea = requireElement(
+    container.querySelector<HTMLTextAreaElement>('textarea'),
+  )
+  setTextareaValue(textarea, '/digest')
+  act(() => {
+    requireElement(
+      container.querySelector<HTMLButtonElement>('[role="option"]'),
+    ).click()
+  })
+
+  const snapshot = () => ({
+    draft: textarea.value,
+    options: container.querySelectorAll('[role="option"]').length,
+  })
+  expect(snapshot()).toEqual({
+    draft: '/sample-tools:export-digest ',
+    options: 0,
+  })
+})
+
+it('still suggests a plugin skill when typed with its prefix', () => {
+  renderFreshComposer({
+    engine: 'claude',
+    skills: [
+      { name: 'sample-tools:export-digest', description: 'Export a digest.' },
+    ],
+  })
+  setTextareaValue(
+    requireElement(container.querySelector<HTMLTextAreaElement>('textarea')),
+    '/sample-tools:export',
+  )
+
+  const snapshot = () =>
+    Array.from(container.querySelectorAll('[role="option"]')).map(
+      (option) => option.textContent,
+    )
+  expect(snapshot()).toEqual(['/sample-tools:export-digestExport a digest.'])
+})
+
+it('lists full-name matches before suffix matches', () => {
+  renderFreshComposer({
+    engine: 'claude',
+    skills: [
+      { name: 'reporting:alpha-digest', description: 'Suffix match.' },
+      { name: 'alpha-tools:build-digest', description: 'Full-name match.' },
+    ],
+  })
+  setTextareaValue(
+    requireElement(container.querySelector<HTMLTextAreaElement>('textarea')),
+    '/alpha',
+  )
+
+  const snapshot = () =>
+    Array.from(container.querySelectorAll('[role="option"]')).map(
+      (option) => option.textContent,
+    )
+  expect(snapshot()).toEqual([
+    '/alpha-tools:build-digestFull-name match.',
+    '/reporting:alpha-digestSuffix match.',
+  ])
+})
+
 it('inserts the selected skill while preserving surrounding text', () => {
   renderFreshComposer({
     engine: 'claude',
