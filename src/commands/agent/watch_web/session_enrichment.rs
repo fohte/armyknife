@@ -476,6 +476,9 @@ mod tests {
     };
     use super::*;
     use crate::commands::agent::tq_session_tasks::task_priority_metadata;
+    use crate::commands::agent::watch_web::blockers::{
+        SessionBlockerKind, SessionBlockerState, SessionBlockerView,
+    };
     use crate::infra::github::{PrCiState, PrInfo, PrProgressInfo, PrState};
     use crate::infra::tq::TqGithubLink;
     use rstest::{fixture, rstest};
@@ -489,6 +492,117 @@ mod tests {
             origin: None,
             task_ids: None,
         })
+    }
+
+    fn blocker(state: SessionBlockerState) -> SessionBlockerView {
+        SessionBlockerView {
+            kind: SessionBlockerKind::TqTask,
+            title: "Complete a prerequisite".to_string(),
+            url: None,
+            state,
+        }
+    }
+
+    #[tokio::test]
+    async fn task_metadata_returns_successfully_fetched_blockers() {
+        let updates = EnrichmentUpdates::new();
+        let mut receiver = updates.subscribe();
+        let task_fetcher: TaskMetadataFetcher =
+            Arc::new(|session_ids, _| Box::pin(async move { Ok(metadata(session_ids)) }));
+        let blocker_fetcher: BlockerFetcher = Arc::new(|task_ids, mut previous| {
+            Box::pin(async move {
+                for task_id in task_ids {
+                    previous.insert(task_id, vec![blocker(SessionBlockerState::Waiting)]);
+                }
+                Ok(previous)
+            })
+        });
+        let pull_request_fetcher: PullRequestFetcher =
+            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
+        let cache = SessionEnrichmentCache::with_blocker_fetcher(
+            updates,
+            FETCH_TIMEOUT,
+            task_fetcher,
+            blocker_fetcher,
+            pull_request_fetcher,
+        );
+        let session = session("session-a", None);
+
+        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
+        wait_for_refresh(&mut receiver).await;
+        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
+        wait_for_refresh(&mut receiver).await;
+        let actual = cache.task_metadata(std::slice::from_ref(&session)).await;
+        let mut expected = metadata(HashSet::from([session.session_id]));
+        expected.blockers = HashMap::from([(
+            "task-session-a".to_string(),
+            vec![blocker(SessionBlockerState::Waiting)],
+        )]);
+
+        assert_eq!(actual, expected);
+    }
+
+    #[rstest]
+    #[case::task(tq_change(TqChangeResource::Task))]
+    #[case::github(tq_change(TqChangeResource::Github))]
+    #[case::unknown(tq_change(TqChangeResource::Unknown))]
+    #[tokio::test]
+    async fn task_and_github_events_refetch_blockers(#[case] event: TqEvent) {
+        let updates = EnrichmentUpdates::new();
+        let mut receiver = updates.subscribe();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let fetch_calls = Arc::clone(&calls);
+        let blocker_fetcher: BlockerFetcher = Arc::new(move |task_ids, mut previous| {
+            let calls = Arc::clone(&fetch_calls);
+            Box::pin(async move {
+                let call = calls.fetch_add(1, Ordering::SeqCst);
+                let state = if call == 0 {
+                    SessionBlockerState::Waiting
+                } else {
+                    SessionBlockerState::Resolved
+                };
+                for task_id in task_ids {
+                    previous.insert(task_id, vec![blocker(state)]);
+                }
+                Ok(previous)
+            })
+        });
+        let task_fetcher: TaskMetadataFetcher =
+            Arc::new(|_, previous| Box::pin(async move { Ok(previous) }));
+        let pull_request_fetcher: PullRequestFetcher =
+            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
+        let cache = SessionEnrichmentCache::with_blocker_fetcher(
+            updates,
+            FETCH_TIMEOUT,
+            task_fetcher,
+            blocker_fetcher,
+            pull_request_fetcher,
+        );
+        let task_ids = HashSet::from(["task-sample".to_string()]);
+
+        let _ = cache.task_blockers(task_ids.clone()).await;
+        wait_for_refresh(&mut receiver).await;
+        let initial = cache.task_blockers(task_ids.clone()).await;
+        cache.apply_tq_event(&event).await;
+        let _ = receiver.changed().await;
+        let _ = cache.task_blockers(task_ids.clone()).await;
+        wait_for_refresh(&mut receiver).await;
+        let refreshed = cache.task_blockers(task_ids).await;
+
+        assert_eq!(
+            (initial, refreshed, calls.load(Ordering::SeqCst)),
+            (
+                HashMap::from([(
+                    "task-sample".to_string(),
+                    vec![blocker(SessionBlockerState::Waiting)],
+                )]),
+                HashMap::from([(
+                    "task-sample".to_string(),
+                    vec![blocker(SessionBlockerState::Resolved)],
+                )]),
+                2,
+            ),
+        );
     }
 
     struct CountingTaskCache {

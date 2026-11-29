@@ -13,7 +13,8 @@ use futures_util::stream::{self, StreamExt};
 
 use super::EnrichmentUpdates;
 
-pub(super) const BLOCKER_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const BLOCKER_FETCH_TIMEOUT: Duration = Duration::from_secs(12);
+const BLOCKER_FETCH_CONCURRENCY: usize = 8;
 pub(super) type BlockerMetadata = HashMap<String, Vec<SessionBlockerView>>;
 pub(super) type BlockerFetcher = Arc<
     dyn Fn(HashSet<String>, BlockerMetadata) -> super::FetchFuture<BlockerMetadata> + Send + Sync,
@@ -22,11 +23,12 @@ pub(super) type BlockerFetcher = Arc<
 impl SessionEnrichmentCache {
     pub(super) async fn task_blockers(&self, task_ids: HashSet<String>) -> BlockerMetadata {
         let fetcher = Arc::clone(&self.blocker_fetcher);
+        let fetch_timeout = blocker_fetch_timeout(task_ids.len());
         self.blockers
             .get_or_refresh(
                 "tq task blockers",
                 task_ids,
-                Some(BLOCKER_FETCH_TIMEOUT),
+                Some(fetch_timeout),
                 move |previous, task_ids| fetcher(task_ids, previous),
                 CacheOperations {
                     merge: merge_blocker_results,
@@ -60,7 +62,7 @@ pub(super) async fn fetch_task_blockers(
         let client = &client;
         async move { (task_id.clone(), client.task_details(&task_id).await) }
     }))
-    .buffer_unordered(8);
+    .buffer_unordered(BLOCKER_FETCH_CONCURRENCY);
     while let Some((task_id, result)) = detail_results.next().await {
         match result {
             Ok(details) => {
@@ -72,6 +74,11 @@ pub(super) async fn fetch_task_blockers(
         }
     }
     Ok(previous)
+}
+
+fn blocker_fetch_timeout(task_count: usize) -> Duration {
+    let waves = task_count.div_ceil(BLOCKER_FETCH_CONCURRENCY).max(1);
+    BLOCKER_FETCH_TIMEOUT.saturating_mul(waves.min(u32::MAX as usize) as u32)
 }
 
 fn remove_blocker_result(cached: &mut BlockerMetadata, task_id: &String) {
@@ -322,6 +329,16 @@ mod tests {
         FETCH_TIMEOUT, PullRequestFetcher, SessionPullRequestInfo, SessionTaskMetadata,
         TaskMetadataFetcher,
     };
+
+    #[rstest]
+    #[case::one_wave(8, Duration::from_secs(12))]
+    #[case::two_waves(9, Duration::from_secs(24))]
+    fn blocker_fetch_deadline_covers_all_concurrency_waves(
+        #[case] task_count: usize,
+        #[case] expected: Duration,
+    ) {
+        assert_eq!(blocker_fetch_timeout(task_count), expected);
+    }
 
     fn head_info(number: u64, title: impl Into<String>, url: impl Into<String>) -> PrProgressInfo {
         PrProgressInfo {

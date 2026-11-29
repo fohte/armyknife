@@ -219,6 +219,36 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case::missing_status_defaults_to_todo(indoc! {r#"
+        {
+          "id": "task-current",
+          "number": 50,
+          "blockedBy": [
+            { "id": "task-prerequisite", "number": 51, "title": "Complete a prerequisite" }
+          ]
+        }
+    "#})]
+    fn missing_task_blocker_status_defaults_to_todo(#[case] json: &str) {
+        assert_eq!(
+            serde_json::from_str::<TqTaskDetails>(json).unwrap(),
+            TqTaskDetails {
+                id: "task-current".to_string(),
+                number: 50,
+                blocked_by: vec![TqTaskBlocker {
+                    id: "task-prerequisite".to_string(),
+                    number: 51,
+                    title: "Complete a prerequisite".to_string(),
+                    status: TqTaskStatus::Todo,
+                }],
+                blocked_by_github_refs: Vec::new(),
+                github_blockers: Vec::new(),
+                github_links: Vec::new(),
+                subtasks: Vec::new(),
+            },
+        );
+    }
+
     #[test]
     fn adding_a_blocker_preserves_existing_blockers() {
         let details = serde_json::from_str::<TqTaskDetails>(indoc! {r#"

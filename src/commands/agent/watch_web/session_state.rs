@@ -140,7 +140,7 @@ async fn set_later(
             .find_task_for_session(id.clone(), primary_task_id)
             .await
             .map_err(|error| {
-                tracing::warn!(%error, session_id = %id, "failed to find the session's primary tq task");
+                tracing::warn!(%error, session = %id, "failed to find the session's primary tq task");
                 LaterError::new(StatusCode::BAD_GATEWAY)
             })?
             .ok_or_else(|| {
