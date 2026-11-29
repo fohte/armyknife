@@ -91,6 +91,9 @@ function AppContent() {
   >({})
   const { sessionRevisions, recordSessionChanges } =
     useSessionRefreshRevisions()
+  const notifyReviewDocumentsChanged = useCallback(() => {
+    window.dispatchEvent(new Event('review-documents-changed'))
+  }, [])
   const [sessionsReceivedAt, setSessionsReceivedAt] = useState(() => Date.now())
   const {
     selectedId,
@@ -276,9 +279,19 @@ function AppContent() {
           setLoaded(true)
         },
         setError,
-        { onUpdateAvailable: setAvailableVersion, onUsage, onUsageError },
+        {
+          onUpdateAvailable: setAvailableVersion,
+          onUsage,
+          onUsageError,
+          onReviewDocumentsChange: notifyReviewDocumentsChanged,
+        },
       ),
-    [recordSessionSnapshot, onUsage, onUsageError],
+    [
+      recordSessionSnapshot,
+      onUsage,
+      onUsageError,
+      notifyReviewDocumentsChanged,
+    ],
   )
 
   const selectedWaitingIndex = inboxSort.navigableSessions

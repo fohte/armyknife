@@ -1260,7 +1260,7 @@ Assistant replies and to-do/proposal cards can display local images written as M
 
 By default, watch-web accepts loopback Host values. To access it through a proxy or tunnel, set `ARMYKNIFE_WATCH_WEB_ALLOWED_HOSTS` to the comma-separated DNS hostnames it will receive, then forward requests to `127.0.0.1:4317` (or the port selected with `--port`) with matching Host and Origin authorities.
 
-`GET /api/events` sends per-session usage for Claude Code and Codex plus the latest quota for each engine with the `usage` event, and sends `usage-error` when a snapshot cannot be loaded.
+`GET /api/events` sends per-session usage for Claude Code and Codex plus the latest quota for each engine with the `usage` event, and sends `usage-error` when a snapshot cannot be loaded. It emits `review-documents` with the `changed` payload when a PR draft file changes.
 
 Files sent by an agent are served by `GET /api/sessions/{id}/files/{file_id}` only when recorded for that session, or by `GET /api/sessions/{id}/transcript-files/{tool_use_id}/{index}` only when the session transcript contains the matching file-send record and file index.
 
@@ -1279,6 +1279,7 @@ Files sent by an agent are served by `GET /api/sessions/{id}/files/{file_id}` on
 - `GET /api/sessions/{id}/actions`
 - `GET /api/sessions/{id}/pane` returns `{"content":"...","capturedAt":"..."}` with plain pane text and an RFC 3339 capture timestamp. It returns `404` for a missing session, `409` when no tmux pane is recorded, and `502` when capture fails.
 - `GET /api/sessions/{id}/tree` returns the ancestor-rooted session tree, excluding ended sessions.
+- `GET /api/sessions/{id}/wait-candidates?q=<query>` returns session-related subtasks, linked pull requests, and child-session tasks in `related`; a non-empty `q` adds tq task search results in `search`. Each candidate includes `kind`, `reference`, `title`, `state`, and `isResolved`.
 - `POST /api/sessions/{id}/pull-requests/{number}/merge` with `{"owner":"sample-owner","repo":"sample-repo","expectedHeadSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}` merges the PR identified by the route number and request repository when its head SHA still matches. The watch-web header and PR list use this route for a selected PR. It returns `merged`, `alreadyMerged`, or `enqueued`; the merge flow runs `pre-pr-merge` and closes the head worktree after a completed merge.
 - `GET /api/sessions/{id}/background-tasks/{task_id}/output/events` for the complete output tail on connection and when file-change notifications arrive; notifications can coalesce, and each event carries a JSON object with the output string, capped to 20 lines and 64 KiB. Tasks without output paths send `Output is unavailable for this task.`
 - `GET /api/images/{name}` for saved conversation images
