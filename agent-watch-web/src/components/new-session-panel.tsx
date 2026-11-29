@@ -2,8 +2,12 @@ import '#components/new-session-panel.css'
 import '#components/new-session.css'
 
 import { Folder } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
+import {
+  handleAttachmentFileInputChange,
+  handleAttachmentPaste,
+} from '#components/attachment-preview-list'
 import { Composer } from '#components/composer'
 import { NewSessionOptionList } from '#components/new-session-option-list'
 import { NewSessionRestoredNotice } from '#components/new-session-restored-notice'
@@ -53,6 +57,7 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
     onStart,
   } = props
   const panelId = useId()
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const [activeRow, setActiveRow] = useState<NewSessionRow>(defaultRow)
   const [activeDirectoryIndex, setActiveDirectoryIndex] = useState(0)
   const choosingDirectory = state.selectedDirectory === null
@@ -60,9 +65,16 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
     ? state.directoryQuery
     : state.initialMessage
   const inputLabel = choosingDirectory ? 'Directory' : 'First message'
-  const statusText = choosingDirectory
-    ? 'Choose a directory to start'
-    : (state.error ?? (launchPending ? 'Waiting for session feed…' : undefined))
+  const statusText =
+    state.attachmentError ??
+    (choosingDirectory
+      ? 'Choose a directory to start'
+      : (state.error ??
+        (state.isPreparingLaunch || state.isProcessingAttachments
+          ? 'Preparing attachments…'
+          : launchPending
+            ? 'Waiting for session feed…'
+            : undefined)))
   const listId = `${panelId}-list`
   const activeDescendant = choosingDirectory
     ? state.directories[activeDirectoryIndex] === undefined
@@ -127,8 +139,8 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
   }
 
   const start = () => {
-    if (launchPending || choosingDirectory) return
-    state.start(onStart, state.engine)
+    if (launchPending || choosingDirectory || state.isPreparingLaunch) return
+    void state.start(onStart, state.engine)
   }
 
   return (
@@ -164,11 +176,32 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
       >
         <Composer
           isMobile={isMobile}
-          isBusy={launchPending}
+          isBusy={
+            launchPending ||
+            state.isProcessingAttachments ||
+            state.isPreparingLaunch
+          }
+          attachments={state.attachments}
+          {...(state.isPreparingLaunch
+            ? {}
+            : { onRemoveAttachment: state.removeAttachment })}
+          onAddAttachments={() => fileInputRef.current?.click()}
+          addDisabled={state.isPreparingLaunch}
           sendLabel="Start session"
-          sendState={choosingDirectory ? 'off' : launchPending ? 'dim' : 'on'}
+          sendState={
+            choosingDirectory
+              ? 'off'
+              : launchPending ||
+                  state.isProcessingAttachments ||
+                  state.isPreparingLaunch
+                ? 'dim'
+                : 'on'
+          }
           statusRole={
-            !choosingDirectory && state.error !== null ? 'alert' : 'status'
+            state.attachmentError !== null ||
+            (!choosingDirectory && state.error !== null)
+              ? 'alert'
+              : 'status'
           }
           {...(statusText === undefined ? {} : { statusText })}
         >
@@ -211,6 +244,14 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
                 }
               }}
               onSelect={skillCompletion.handleSelect}
+              onPaste={(event) => {
+                if (state.isPreparingLaunch) {
+                  if (event.clipboardData.files.length > 0)
+                    event.preventDefault()
+                  return
+                }
+                handleAttachmentPaste(event, state.addAttachments)
+              }}
               onKeyDown={skillCompletion.handleKeyDown}
               placeholder={
                 choosingDirectory
@@ -232,6 +273,20 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
             ) : null}
           </div>
         </Composer>
+        <input
+          ref={fileInputRef}
+          type="file"
+          hidden
+          multiple
+          disabled={state.isPreparingLaunch}
+          onChange={(event) => {
+            handleAttachmentFileInputChange(
+              event,
+              state.addAttachments,
+              inputRef.current,
+            )
+          }}
+        />
       </form>
       {state.restoredAt === null ? null : (
         <NewSessionRestoredNotice
@@ -266,7 +321,7 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
           isMobile={isMobile}
           onRowChange={setActiveRow}
           onStart={(engine) => {
-            if (!launchPending) state.start(onStart, engine)
+            if (!launchPending) void state.start(onStart, engine)
           }}
           state={state}
         />

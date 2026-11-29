@@ -54,7 +54,19 @@ type PanelCase = {
     checkedValues: string[]
     skillOptions?: string[]
     activeSkill?: string
+    attachments?: string[]
+    thumbnails?: string[]
+    fileChooserOpened?: boolean
+    startDisabled?: boolean
+    status?: { role: string | null; text: string | null }
   }
+  snapshotFields?: (
+    | 'attachments'
+    | 'thumbnails'
+    | 'fileChooserOpened'
+    | 'startDisabled'
+    | 'status'
+  )[]
 }
 
 let container: HTMLDivElement
@@ -62,6 +74,7 @@ let root: Root | null = null
 let currentState: NewSessionState | null = null
 let directoryRequestCount = 0
 let lastDirectoryQuery: string | null = null
+let fileChooserOpened = false
 const skillSuggestionsByEngine = {
   claude: [
     { name: 'deploy', description: 'Prepare a deployment.' },
@@ -239,6 +252,34 @@ function snapshot() {
   }
 }
 
+function snapshotWithFields(fields: PanelCase['snapshotFields'] = []) {
+  const result = snapshot()
+  return {
+    ...result,
+    ...(fields.includes('attachments')
+      ? { attachments: currentState?.attachments.map(({ name }) => name) ?? [] }
+      : {}),
+    ...(fields.includes('thumbnails')
+      ? {
+          thumbnails: Array.from(
+            container.querySelectorAll<HTMLImageElement>(
+              '.composer-attachment-image',
+            ),
+          ).map(({ alt }) => alt),
+        }
+      : {}),
+    ...(fields.includes('fileChooserOpened') ? { fileChooserOpened } : {}),
+    ...(fields.includes('startDisabled')
+      ? {
+          startDisabled:
+            container.querySelector<HTMLButtonElement>('.composer-send-button')
+              ?.disabled ?? false,
+        }
+      : {}),
+    ...(fields.includes('status') ? { status: statusSnapshot() } : {}),
+  }
+}
+
 function statusSnapshot() {
   const status = container.querySelector<HTMLElement>('.composer-status')
   return {
@@ -250,6 +291,31 @@ function statusSnapshot() {
 async function key(keys: string) {
   requireInput().focus()
   await userEvent.keyboard(keys)
+}
+
+async function pasteFiles(files: File[]) {
+  const previousCount = currentState?.attachments.length ?? 0
+  const clipboard = new DataTransfer()
+  files.forEach((file) => clipboard.items.add(file))
+  requireInput().dispatchEvent(
+    new ClipboardEvent('paste', {
+      bubbles: true,
+      clipboardData: clipboard,
+    }),
+  )
+  await vi.waitFor(() => {
+    if (
+      (currentState?.attachments.length ?? 0) !==
+      previousCount + files.length
+    )
+      throw new Error('Attachments are still being prepared')
+  })
+}
+
+function fileList(files: File[]) {
+  const transfer = new DataTransfer()
+  files.forEach((file) => transfer.items.add(file))
+  return transfer.files
 }
 
 function dispatchImeEnter(isComposing: boolean, keyCode?: number) {
@@ -270,6 +336,12 @@ function requireElement(selector: string): HTMLElement {
   if (element === null)
     throw new Error(`Expected element not found: ${selector}`)
   return element
+}
+
+function requireFileInput() {
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]')
+  if (input === null) throw new Error('The file input is missing')
+  return input
 }
 
 function requireRadio(label: string) {
@@ -327,11 +399,15 @@ beforeEach(() => {
   modelOptionsResponse = exampleModelOptions
   directoryRequestCount = 0
   lastDirectoryQuery = null
+  fileChooserOpened = false
   vi.stubGlobal('fetch', mockApi())
 })
 
 afterEach(() => {
-  if (root !== null) act(() => root?.unmount())
+  if (root !== null) {
+    act(() => currentState?.reset())
+    act(() => root?.unmount())
+  }
   root = null
   currentState = null
   window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
@@ -1088,10 +1164,171 @@ const clickCases: PanelCase[] = [
       checkedValues: ['off', 'Orbit', 'medium'],
     },
   },
+  {
+    name: 'pasting an image in the pane shows its thumbnail',
+    place: 'pane',
+    initial: { selectedDirectory },
+    action: () =>
+      pasteFiles([
+        new File(['fixture image bytes'], 'diagram.png', {
+          type: 'image/png',
+        }),
+      ]),
+    snapshotFields: ['attachments', 'thumbnails'],
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium'],
+      attachments: ['diagram.png'],
+      thumbnails: ['diagram.png'],
+    },
+  },
+  {
+    name: 'pasting an image while choosing a directory keeps it and leaves Start off',
+    place: 'pane',
+    action: () =>
+      pasteFiles([
+        new File(['fixture image bytes'], 'diagram.png', {
+          type: 'image/png',
+        }),
+      ]),
+    snapshotFields: ['attachments', 'startDisabled'],
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'Directory',
+      inputValue: '',
+      selectedOption: 'Select directory /Users/example/work/service',
+      checkedValues: [],
+      attachments: ['diagram.png'],
+      startDisabled: true,
+    },
+  },
+  {
+    name: 'the palette accepts a pasted image',
+    place: 'palette',
+    initial: { selectedDirectory },
+    action: () =>
+      pasteFiles([
+        new File(['fixture image bytes'], 'diagram.png', {
+          type: 'image/png',
+        }),
+      ]),
+    snapshotFields: ['attachments', 'thumbnails'],
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium'],
+      attachments: ['diagram.png'],
+      thumbnails: ['diagram.png'],
+    },
+  },
+  {
+    name: '+ opens the file chooser and adds the chosen files',
+    place: 'pane',
+    initial: { selectedDirectory },
+    action: async () => {
+      const click = vi
+        .spyOn(HTMLInputElement.prototype, 'click')
+        .mockImplementation(() => undefined)
+      await userEvent.click(requireElement('[aria-label="Add attachment"]'))
+      fileChooserOpened = click.mock.calls.length > 0
+      const input = requireFileInput()
+      Object.defineProperty(input, 'files', {
+        configurable: true,
+        value: fileList([
+          new File(['fixture file'], 'brief.txt', { type: 'text/plain' }),
+          new File(['fixture image bytes'], 'diagram.png', {
+            type: 'image/png',
+          }),
+        ]),
+      })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      await vi.waitFor(() => {
+        if (currentState?.attachments.length !== 2)
+          throw new Error('Attachments are still being prepared')
+      })
+    },
+    snapshotFields: ['attachments', 'fileChooserOpened'],
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium'],
+      attachments: ['brief.txt', 'diagram.png'],
+      fileChooserOpened: true,
+    },
+  },
+  {
+    name: '× removes the attachment',
+    place: 'pane',
+    initial: { selectedDirectory },
+    action: async () => {
+      await pasteFiles([
+        new File(['fixture image bytes'], 'diagram.png', {
+          type: 'image/png',
+        }),
+      ])
+      await userEvent.click(requireElement('[aria-label="Remove diagram.png"]'))
+    },
+    snapshotFields: ['attachments', 'thumbnails'],
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium'],
+      attachments: [],
+      thumbnails: [],
+    },
+  },
+  {
+    name: 'the limit error is announced as an alert',
+    place: 'pane',
+    initial: { selectedDirectory },
+    action: () =>
+      pasteFiles(
+        Array.from(
+          { length: 17 },
+          (_, index) =>
+            new File(['fixture bytes'], `brief-${String(index + 1)}.txt`, {
+              type: 'text/plain',
+            }),
+        ),
+      ),
+    snapshotFields: ['status'],
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium'],
+      status: {
+        role: 'alert',
+        text: 'brief-17.txt exceeds the limit of 16 attachments per message',
+      },
+    },
+  },
 ]
 
 it.each(clickCases)('$name', async (testCase) => {
   await renderPanel(testCase)
   await act(async () => testCase.action())
-  expect(snapshot()).toEqual(testCase.expected)
+  expect(snapshotWithFields(testCase.snapshotFields)).toEqual(testCase.expected)
 })

@@ -47,6 +47,10 @@ function makeState(overrides: Partial<NewSessionState> = {}): NewSessionState {
     },
     worktree: false,
     initialMessage: '',
+    attachments: [],
+    attachmentError: null,
+    isProcessingAttachments: false,
+    isPreparingLaunch: false,
     restoredAt: null,
     skillSuggestions: [],
     isLoadingDirectories: false,
@@ -59,7 +63,9 @@ function makeState(overrides: Partial<NewSessionState> = {}): NewSessionState {
     chooseEffortFor: () => undefined,
     setWorktree: () => undefined,
     setInitialMessage: () => undefined,
-    start: () => undefined,
+    addAttachments: () => undefined,
+    removeAttachment: () => undefined,
+    start: () => Promise.resolve(),
     clearDraft: () => undefined,
     reset: () => undefined,
     ...overrides,
@@ -93,6 +99,7 @@ function PendingLaunchFocusForm() {
     setLaunchError: setError,
     start: (onStart) => {
       onStart(request)
+      return Promise.resolve()
     },
   })
 

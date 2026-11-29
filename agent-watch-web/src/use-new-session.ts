@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import {
+  clearSessionAttachments,
+  useAttachments,
+} from '#components/use-attachments'
 import { useDraft } from '#components/use-composer-draft'
 import {
   getSessionDirectories,
@@ -20,7 +24,21 @@ import type { NewSessionModelSelection } from '#new-session-selection'
 import type { SkillSuggestion } from '#types'
 import { useNewSessionModelOptions } from '#use-new-session-model-options'
 
+const NEW_SESSION_ATTACHMENT_SCOPE = 'new-session'
+
 export function useNewSession(active: boolean) {
+  const {
+    attachments,
+    error: attachmentError,
+    hasLimitError,
+    isProcessingAttachments,
+    onPasteFiles,
+    removeAttachment,
+    sendWithAttachments,
+    clearError: clearAttachmentError,
+  } = useAttachments(NEW_SESSION_ATTACHMENT_SCOPE)
+  const [isPreparingLaunch, setIsPreparingLaunch] = useState(false)
+  const isPreparingLaunchRef = useRef(false)
   const { draft: storedDraft, updateDraft } = useDraft(
     NEW_SESSION_DRAFT_STORAGE_KEY,
   )
@@ -207,6 +225,8 @@ export function useNewSession(active: boolean) {
   }, [active, engine, selectedDirectory?.path])
 
   const clearDraft = useCallback(() => {
+    clearSessionAttachments(NEW_SESSION_ATTACHMENT_SCOPE)
+    clearAttachmentError()
     const emptyFields = emptyNewSessionDraftFields()
     lastFieldsRef.current = JSON.stringify(emptyFields)
     updateDraft('')
@@ -223,7 +243,7 @@ export function useNewSession(active: boolean) {
     setInitialMessage('')
     setError(null)
     setRestoredAt(null)
-  }, [updateDraft])
+  }, [clearAttachmentError, updateDraft])
 
   const reset = useCallback(() => {
     requestSequence.current += 1
@@ -251,11 +271,18 @@ export function useNewSession(active: boolean) {
   }, [])
 
   const start = useCallback(
-    (
+    async (
       onStart: (request: LaunchSessionRequest) => void,
       engineOverride?: SessionEngine,
     ) => {
       if (selectedDirectory === null) return
+      if (
+        isProcessingAttachments ||
+        hasLimitError ||
+        isPreparingLaunchRef.current
+      ) {
+        return
+      }
       const launchEngine = engineOverride ?? engine
       const launchSelection = selectionsRef.current[launchEngine]
       const launchModel = launchSelection.model
@@ -267,16 +294,41 @@ export function useNewSession(active: boolean) {
         launchSelection.effort ??
         (launchModel === null ? null : (chosenModel?.defaultEffort ?? null))
       setError(null)
-      onStart({
+      const request: LaunchSessionRequest = {
         directory: selectedDirectory.path,
         engine: launchEngine,
         worktree,
         ...(launchModel === null ? {} : { model: launchModel }),
         ...(launchEffort === null ? {} : { reasoningEffort: launchEffort }),
         initialMessage,
-      })
+      }
+      if (attachments.length === 0) {
+        onStart(request)
+        return
+      }
+      isPreparingLaunchRef.current = true
+      setIsPreparingLaunch(true)
+      try {
+        await sendWithAttachments((encodedAttachments) => {
+          onStart({ ...request, attachments: [...encodedAttachments] })
+          return Promise.resolve(true)
+        })
+      } finally {
+        isPreparingLaunchRef.current = false
+        setIsPreparingLaunch(false)
+      }
     },
-    [engine, engineOptions, initialMessage, selectedDirectory, worktree],
+    [
+      attachments,
+      engine,
+      engineOptions,
+      hasLimitError,
+      initialMessage,
+      isProcessingAttachments,
+      selectedDirectory,
+      sendWithAttachments,
+      worktree,
+    ],
   )
 
   return {
@@ -287,6 +339,10 @@ export function useNewSession(active: boolean) {
     engineOptions,
     worktree,
     initialMessage,
+    attachments,
+    attachmentError,
+    isProcessingAttachments,
+    isPreparingLaunch,
     restoredAt,
     skillSuggestions,
     isLoadingDirectories,
@@ -299,6 +355,8 @@ export function useNewSession(active: boolean) {
     chooseEffortFor,
     setWorktree,
     setInitialMessage,
+    addAttachments: onPasteFiles,
+    removeAttachment,
     start,
     clearDraft,
     reset,

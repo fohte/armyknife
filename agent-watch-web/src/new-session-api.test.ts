@@ -270,3 +270,74 @@ it('includes selected model and effort in the launch request', async () => {
     ],
   ])
 })
+
+it.each([
+  {
+    name: 'includes encoded attachments in the launch request',
+    attachments: [
+      {
+        name: 'brief.txt',
+        mimeType: 'text/plain',
+        size: 12,
+        data: 'Zml4dHVyZSBieXRlcw==',
+      },
+    ],
+    expectedAttachments: [
+      {
+        name: 'brief.txt',
+        mimeType: 'text/plain',
+        size: 12,
+        data: 'Zml4dHVyZSBieXRlcw==',
+      },
+    ],
+  },
+  {
+    name: 'omits an empty attachment list from the launch request',
+    attachments: [],
+    expectedAttachments: undefined,
+  },
+])('$name', async ({ attachments, expectedAttachments }) => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+    new Response(JSON.stringify({ launchId: 'launch-fixture' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }),
+  )
+  vi.stubGlobal('fetch', fetcher)
+
+  const result = await launchSession({
+    directory: '/Users/example/work/service',
+    engine: 'claude',
+    worktree: false,
+    attachments,
+  })
+  const expectedBody = {
+    directory: '/Users/example/work/service',
+    engine: 'claude',
+    worktree: false,
+    ...(expectedAttachments === undefined
+      ? {}
+      : { attachments: expectedAttachments }),
+  }
+  const snapshot = () => ({
+    result: result.match(
+      (value) => value,
+      (error) => error.message,
+    ),
+    requests: fetcher.mock.calls,
+  })
+
+  expect(snapshot()).toEqual({
+    result: { launchId: 'launch-fixture' },
+    requests: [
+      [
+        '/api/sessions',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(expectedBody),
+        },
+      ],
+    ],
+  })
+})

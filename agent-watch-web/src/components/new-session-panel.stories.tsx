@@ -1,5 +1,6 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 
+import type { AttachmentPreview } from '#components/attachment-preview-list'
 import { NewSessionPanel } from '#components/new-session-panel'
 import {
   createNewSessionStoryState,
@@ -8,6 +9,40 @@ import {
 } from '#new-session-story-fixtures.test'
 
 const selectedDirectory = exampleSessionDirectories[0]
+type StoryAttachment = AttachmentPreview & { file: File }
+const firstExampleAttachment: StoryAttachment = {
+  id: 'sketch-one',
+  name: 'sketch-one.png',
+  size: 2048,
+  file: new File([new Uint8Array(2048)], 'sketch-one.png', {
+    type: 'image/png',
+  }),
+  previewUrl:
+    'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"%3E%3Crect width="96" height="96" fill="%23426374"/%3E%3Ccircle cx="48" cy="48" r="24" fill="%23f4c95d"/%3E%3C/svg%3E',
+}
+const exampleAttachments: StoryAttachment[] = [
+  firstExampleAttachment,
+  {
+    id: 'sketch-two',
+    name: 'sketch-two.png',
+    size: 4096,
+    file: new File([new Uint8Array(4096)], 'sketch-two.png', {
+      type: 'image/png',
+    }),
+    previewUrl:
+      'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"%3E%3Crect width="96" height="96" fill="%23634274"/%3E%3Cpath d="M18 70 46 25l32 45Z" fill="%23f4c95d"/%3E%3C/svg%3E',
+  },
+  {
+    id: 'sketch-three',
+    name: 'sketch-three.png',
+    size: 3072,
+    file: new File([new Uint8Array(3072)], 'sketch-three.png', {
+      type: 'image/png',
+    }),
+    previewUrl:
+      'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"%3E%3Crect width="96" height="96" fill="%233f7042"/%3E%3Cpath d="M48 17 58 39l24 3-18 16 5 24-21-12-21 12 5-24-18-16 24-3Z" fill="%23f4c95d"/%3E%3C/svg%3E',
+  },
+]
 type NewSessionPanelStoryArgs = Parameters<typeof NewSessionPanel>[0]
 const paletteArgs = {
   place: 'palette',
@@ -236,4 +271,62 @@ export const IPhoneOptions: Story = {
 export const PaneDirectoryChooser: Story = {
   name: 'The directory step outside the palette labels Enter as Choose',
   args: paneArgs,
+}
+
+export const PaneWithThreePastedImages: Story = {
+  name: 'The pane shows three pasted images above the first message',
+  args: {
+    ...paneArgs,
+    state: createNewSessionStoryState({
+      selectedDirectory: selectedDirectory ?? null,
+      attachments: exampleAttachments,
+    }),
+  },
+}
+
+export const IPhonePaneWithThreeImages: Story = {
+  name: 'On iPhone the pane shows three images with 44px controls',
+  args: {
+    ...paneArgs,
+    isMobile: true,
+    state: createNewSessionStoryState({
+      selectedDirectory: selectedDirectory ?? null,
+      attachments: exampleAttachments,
+    }),
+  },
+  decorators: [iPhoneLayoutDecorator],
+}
+
+export const ImageBeforeChoosingDirectory: Story = {
+  name: 'An image pasted before choosing a directory stays while Start is off',
+  args: {
+    ...paneArgs,
+    state: createNewSessionStoryState({
+      attachments: [firstExampleAttachment],
+    }),
+  },
+}
+
+export const PaletteWithPastedImage: Story = {
+  name: 'The palette shows a pasted image in the same box',
+  args: {
+    ...paletteArgs,
+    state: createNewSessionStoryState({
+      selectedDirectory: selectedDirectory ?? null,
+      attachments: [firstExampleAttachment],
+    }),
+  },
+}
+
+export const AttachmentsExceedLimit: Story = {
+  name: 'The status warns that the attachments exceed the limit',
+  args: {
+    ...paneArgs,
+    state: createNewSessionStoryState({
+      selectedDirectory: selectedDirectory ?? null,
+      attachments: exampleAttachments,
+      attachmentError:
+        'seventeenth-image.png exceeds the limit of 16 attachments per message',
+    }),
+  },
 }
