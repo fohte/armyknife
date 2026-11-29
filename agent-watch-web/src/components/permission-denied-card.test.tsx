@@ -197,7 +197,7 @@ it('sends no retry action for denials without a classifier verdict', () => {
   expect(snapshot()).toEqual({
     buttons: ['Dismiss'],
     unavailable:
-      'This denial has no classifier verdict and cannot be approved here.',
+      'Auto mode did not review this call. For example, a hook may have changed another call in the same response. This call was not judged unsafe, and Claude will retry it automatically. No action is needed.',
   })
 })
 
