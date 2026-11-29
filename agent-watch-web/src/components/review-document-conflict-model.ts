@@ -122,9 +122,10 @@ export function reviewDocumentPreviousEdits(
       const bodyEditIndex = edits.findIndex(
         ({ isBodySection }) => isBodySection === true,
       )
-      if (bodyEditIndex !== -1) {
+      const bodyEdit = edits[bodyEditIndex]
+      if (bodyEdit !== undefined) {
         edits[bodyEditIndex] = {
-          ...edits[bodyEditIndex],
+          ...bodyEdit,
           sectionOrder: afterSections.map(({ field }) => field),
         }
       }
