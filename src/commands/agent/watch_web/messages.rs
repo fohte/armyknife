@@ -2158,6 +2158,29 @@ mod tests {
         (status, content_type, serde_json::from_str(&body).unwrap())
     }
 
+    fn expected_transcript_messages(indices: std::ops::Range<usize>) -> Vec<serde_json::Value> {
+        indices
+            .map(|index| {
+                let turn = index / 2;
+                if index.is_multiple_of(2) {
+                    let id = format!("fixture-user-{turn}");
+                    json!({
+                        "type": "user",
+                        "id": id,
+                        "rewindId": id,
+                        "text": format!("Fixture user message {turn}"),
+                    })
+                } else {
+                    json!({
+                        "type": "assistant",
+                        "id": format!("fixture-assistant-{turn}"),
+                        "text": format!("Fixture assistant message {turn}"),
+                    })
+                }
+            })
+            .collect()
+    }
+
     #[tokio::test]
     async fn messages_route_returns_around_window_for_message_outside_initial_tail() {
         let directory = tempfile::tempdir().unwrap();
@@ -2209,26 +2232,7 @@ mod tests {
         response["epoch"] = json!(epoch);
         response["olderCursor"] = json!(older_cursor);
         response["stableDigest"] = json!(stable_digest);
-        let expected_messages = (30_usize..71)
-            .map(|index| {
-                let turn = index / 2;
-                if index.is_multiple_of(2) {
-                    let id = format!("fixture-user-{turn}");
-                    json!({
-                        "type": "user",
-                        "id": id,
-                        "rewindId": id,
-                        "text": format!("Fixture user message {turn}"),
-                    })
-                } else {
-                    json!({
-                        "type": "assistant",
-                        "id": format!("fixture-assistant-{turn}"),
-                        "text": format!("Fixture assistant message {turn}"),
-                    })
-                }
-            })
-            .collect::<Vec<_>>();
+        let expected_messages = expected_transcript_messages(30..71);
 
         assert_eq!(
             (status, content_type, response),
@@ -2261,26 +2265,7 @@ mod tests {
         newer_response["epoch"] = json!(newer_epoch);
         newer_response["olderCursor"] = json!(newer_older_cursor);
         newer_response["stableDigest"] = json!(newer_stable_digest);
-        let newer_messages = (71_usize..81)
-            .map(|index| {
-                let turn = index / 2;
-                if index.is_multiple_of(2) {
-                    let id = format!("fixture-user-{turn}");
-                    json!({
-                        "type": "user",
-                        "id": id,
-                        "rewindId": id,
-                        "text": format!("Fixture user message {turn}"),
-                    })
-                } else {
-                    json!({
-                        "type": "assistant",
-                        "id": format!("fixture-assistant-{turn}"),
-                        "text": format!("Fixture assistant message {turn}"),
-                    })
-                }
-            })
-            .collect::<Vec<_>>();
+        let newer_messages = expected_transcript_messages(71..81);
 
         assert_eq!(
             (newer_status, newer_content_type, newer_response),

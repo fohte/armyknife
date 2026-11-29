@@ -27,15 +27,16 @@ pub(super) fn apply(conversation: &mut ConversationResponse, message_id: &str) -
         start += 1;
     }
     let messages = conversation.messages[start..end].to_vec();
-    let active_question_index = conversation.messages[start..]
+    let relative_active_question_index = conversation.messages[start..]
         .iter()
         .rposition(|message| matches!(message, ChatItem::Question { .. }));
     conversation.rebase_image_sources(start, end);
 
     let epoch = MessageEpochCursor::from_messages(&messages).and_then(|cursor| cursor.encode());
+    let uses_epoch = epoch.is_some();
     conversation.messages = messages;
-    conversation.start = if epoch.is_some() { 0 } else { start };
-    conversation.total = if epoch.is_some() {
+    conversation.start = if uses_epoch { 0 } else { start };
+    conversation.total = if uses_epoch {
         source_total.saturating_sub(start)
     } else {
         source_total
@@ -43,7 +44,8 @@ pub(super) fn apply(conversation: &mut ConversationResponse, message_id: &str) -
     conversation.newer_count = Some(source_total.saturating_sub(end));
     conversation.epoch = epoch.clone();
     conversation.older_cursor = (start > 0).then_some(epoch).flatten();
-    conversation.active_question_index = active_question_index;
+    conversation.active_question_index =
+        relative_active_question_index.map(|index| if uses_epoch { index } else { start + index });
     let (stable_start, stable_end, stable_digest) =
         ConversationResponse::stable_range(0, &conversation.messages);
     conversation.stable_start = stable_start;
@@ -389,6 +391,52 @@ mod tests {
                 81,
                 (80..100).map(message).collect::<Vec<_>>(),
             ),
+        );
+    }
+
+    #[test]
+    fn transcript_attachment_at_window_start_remains_in_the_around_window() {
+        let attachment = ChatItem::FileAttachment {
+            files: Vec::new(),
+            caption: Some("Fixture transcript attachment".to_owned()),
+            origin: FileAttachmentOrigin::Transcript,
+            timestamp: None,
+        };
+        let mut source = conversation();
+        source.messages.insert(21, attachment.clone());
+        source.total = source.messages.len();
+        let found = apply(&mut source, "message-40");
+
+        assert_eq!(
+            (
+                found,
+                source.messages.first().cloned(),
+                source.messages.len(),
+                source.start,
+                source.total,
+            ),
+            (true, Some(attachment), 41, 0, 80),
+        );
+    }
+
+    #[test]
+    fn no_epoch_active_question_index_uses_absolute_coordinates() {
+        let mut source = conversation_with_stored_attachment_at(80);
+        source.messages[85] = ChatItem::Question {
+            request_id: None,
+            cancelled: false,
+            questions: Vec::new(),
+        };
+        let found = apply(&mut source, "message-99");
+
+        assert_eq!(
+            (
+                found,
+                source.start,
+                source.total,
+                source.active_question_index,
+            ),
+            (true, 81, 101, Some(85)),
         );
     }
 

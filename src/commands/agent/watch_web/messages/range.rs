@@ -8,7 +8,7 @@ use super::{ChatItem, ConversationResponse, UserContentPart};
 const RECENT_TAIL_MESSAGE_COUNT: usize = 20;
 pub(super) const INITIAL_EPOCH_MESSAGE_COUNT: usize = 100;
 const MAX_EPOCH_TOKEN_BYTES: usize = 4096;
-const EPOCH_CURSOR_VERSION: u8 = 3;
+const EPOCH_CURSOR_VERSION: u8 = 4;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct MessageRange {
@@ -127,6 +127,8 @@ pub(super) struct MessageEpochCursor {
     version: u8,
     anchor_count: usize,
     anchor_digests: Vec<String>,
+    #[serde(default)]
+    anchor_offset: usize,
 }
 
 impl MessageEpochCursor {
@@ -146,6 +148,7 @@ impl MessageEpochCursor {
                 .iter()
                 .map(|(_, digest)| digest.clone())
                 .collect(),
+            anchor_offset: anchor_messages.first()?.0,
         })
     }
 
@@ -156,7 +159,7 @@ impl MessageEpochCursor {
     fn decode(value: &str) -> Option<Self> {
         let decoded = URL_SAFE_NO_PAD.decode(value).ok()?;
         let cursor = serde_json::from_slice::<Self>(&decoded).ok()?;
-        (matches!(cursor.version, 2 | EPOCH_CURSOR_VERSION)
+        (matches!(cursor.version, 2 | 3 | EPOCH_CURSOR_VERSION)
             && cursor.anchor_count > 0
             && cursor.anchor_count <= RECENT_TAIL_MESSAGE_COUNT
             && cursor.anchor_count == cursor.anchor_digests.len()
@@ -189,7 +192,10 @@ impl MessageEpochCursor {
             {
                 continue;
             }
-            let resolved_start = message_digests[start].0;
+            let Some(resolved_start) = message_digests[start].0.checked_sub(self.anchor_offset)
+            else {
+                continue;
+            };
             if matched_start.replace(resolved_start).is_some() {
                 return None;
             }
@@ -503,6 +509,7 @@ mod tests {
         MessageEpochCursor, MessageRange, active_question_index, epoch_token_is_decodable,
         message_digests,
     };
+    use crate::commands::agent::watch_web::messages::items::FileAttachmentOrigin;
     use crate::commands::agent::watch_web::messages::{ChatItem, ConversationResponse};
 
     #[test]
@@ -511,6 +518,7 @@ mod tests {
             version: 3,
             anchor_count: 1,
             anchor_digests: vec!["a".repeat(64)],
+            anchor_offset: 0,
         }
         .encode()
         .unwrap();
@@ -936,6 +944,39 @@ mod tests {
     }
 
     #[test]
+    fn version_four_epoch_cursor_preserves_leading_stored_attachment_offset() {
+        let mut messages = (0..200)
+            .map(|index| ChatItem::Assistant {
+                id: None,
+                text: format!("Fixture message {index}."),
+            })
+            .collect::<Vec<_>>();
+        messages.insert(
+            100,
+            ChatItem::FileAttachment {
+                files: Vec::new(),
+                caption: None,
+                origin: FileAttachmentOrigin::Stored,
+                timestamp: None,
+            },
+        );
+        let page = messages[100..].to_vec();
+        let decoded = MessageEpochCursor::from_messages(&page)
+            .and_then(|cursor| cursor.encode())
+            .and_then(|encoded| MessageEpochCursor::decode(&encoded))
+            .unwrap();
+
+        assert_eq!(
+            (
+                decoded.version,
+                decoded.anchor_offset,
+                decoded.find_start(&messages)
+            ),
+            (4, 1, Some(100)),
+        );
+    }
+
+    #[test]
     fn epoch_anchor_matches_images_after_availability_changes() {
         let mut messages = vec![ChatItem::UserWithContent {
             id: None,
@@ -982,6 +1023,7 @@ mod tests {
             version: 2,
             anchor_count: 10,
             anchor_digests: message_digests(&messages[..10]).unwrap(),
+            anchor_offset: 0,
         };
         let decoded = cursor
             .encode()
