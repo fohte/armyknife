@@ -34,6 +34,10 @@ export function useReviewDocumentLoader({
     selectedDocumentId === null ? 0 : (refreshCounts[selectedDocumentId] ?? 0)
   const state =
     selectedDocumentId === null ? null : (states[selectedDocumentId] ?? null)
+  const actionInProgress =
+    state?.saveStatus === 'saving' ||
+    state?.saveStatus === 'finishing' ||
+    state?.saveStatus === 'submitting'
 
   const updateSelectedDocument = (
     update: (state: ReviewDocumentState) => ReviewDocumentState,
@@ -83,7 +87,7 @@ export function useReviewDocumentLoader({
         ...current,
         [selectedDocumentId]:
           state?.sessionId === sessionId
-            ? { ...state, error: null, loading: true }
+            ? { ...state, error: null, loading: true, refreshError: null }
             : {
                 sessionId,
                 reviewDocumentId: selectedDocumentId,
@@ -91,6 +95,8 @@ export function useReviewDocumentLoader({
                 loadedDocument: null,
                 error: null,
                 loading: true,
+                refreshError: null,
+                refreshAfterAction: false,
                 saveStatus: 'idle',
                 saveError: null,
                 newerVersionAvailable: false,
@@ -113,17 +119,25 @@ export function useReviewDocumentLoader({
             currentState?.sessionId === sessionId &&
             currentState.document !== null
           ) {
-            const actionInProgress =
+            const actionIsActive =
               currentState.saveStatus === 'saving' ||
               currentState.saveStatus === 'finishing' ||
               currentState.saveStatus === 'submitting'
-            if (actionInProgress) {
-              nextState = { ...currentState, error: null, loading: false }
+            if (actionIsActive) {
+              nextState = {
+                ...currentState,
+                error: null,
+                loading: false,
+                refreshError: null,
+                refreshAfterAction: true,
+              }
             } else if (hasUnsavedReviewDocumentChanges(currentState)) {
               nextState = {
                 ...currentState,
                 error: null,
                 loading: false,
+                refreshError: null,
+                refreshAfterAction: false,
                 newerVersionAvailable:
                   currentState.loadedDocument?.revision !== document.revision,
               }
@@ -135,8 +149,14 @@ export function useReviewDocumentLoader({
                 loadedDocument: document,
                 error: null,
                 loading: false,
-                saveStatus: 'idle',
-                saveError: null,
+                refreshError: null,
+                refreshAfterAction: false,
+                saveStatus:
+                  currentState.saveStatus === 'error' ? 'error' : 'idle',
+                saveError:
+                  currentState.saveStatus === 'error'
+                    ? currentState.saveError
+                    : null,
                 pendingAction: undefined,
                 newerVersionAvailable: false,
               }
@@ -149,6 +169,8 @@ export function useReviewDocumentLoader({
               loadedDocument: document,
               error: null,
               loading: false,
+              refreshError: null,
+              refreshAfterAction: false,
               saveStatus: 'idle',
               saveError: null,
               newerVersionAvailable: false,
@@ -169,7 +191,11 @@ export function useReviewDocumentLoader({
             [selectedDocumentId]:
               currentState?.sessionId === sessionId &&
               currentState.document !== null
-                ? { ...currentState, loading: false }
+                ? {
+                    ...currentState,
+                    loading: false,
+                    refreshError: error.message,
+                  }
                 : {
                     sessionId,
                     reviewDocumentId: selectedDocumentId,
@@ -177,6 +203,8 @@ export function useReviewDocumentLoader({
                     loadedDocument: null,
                     error: error.message,
                     loading: false,
+                    refreshError: null,
+                    refreshAfterAction: false,
                     saveStatus: 'idle',
                     saveError: null,
                     newerVersionAvailable: false,
@@ -196,6 +224,32 @@ export function useReviewDocumentLoader({
     refreshCount,
   ])
 
+  useEffect(() => {
+    if (
+      selectedDocumentId === null ||
+      state?.refreshAfterAction !== true ||
+      actionInProgress
+    ) {
+      return
+    }
+    setStates((current) => {
+      const currentState = current[selectedDocumentId]
+      return currentState?.refreshAfterAction !== true
+        ? current
+        : {
+            ...current,
+            [selectedDocumentId]: {
+              ...currentState,
+              refreshAfterAction: false,
+            },
+          }
+    })
+    setRefreshCounts((counts) => ({
+      ...counts,
+      [selectedDocumentId]: (counts[selectedDocumentId] ?? 0) + 1,
+    }))
+  }, [actionInProgress, selectedDocumentId, state?.refreshAfterAction])
+
   const retry = () => {
     if (selectedDocumentId === null) return
     setStates((current) => {
@@ -208,6 +262,7 @@ export function useReviewDocumentLoader({
               ...currentState,
               error: null,
               loading: true,
+              refreshError: null,
             },
           }
     })

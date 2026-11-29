@@ -22,6 +22,8 @@ export type ReviewDocumentState = {
   loadedDocument: ReviewDocumentResponse | null
   error: string | null
   loading: boolean
+  refreshError: string | null
+  refreshAfterAction: boolean
   saveStatus: 'idle' | 'saving' | 'saved' | 'error' | 'finishing' | 'submitting'
   saveError: string | null
   pendingAction?: ReviewDocumentAction | undefined
@@ -90,6 +92,7 @@ export function requestReviewDocumentAction(
       ...current,
       [document.id]: {
         ...state,
+        refreshAfterAction: true,
         saveStatus:
           action === 'save'
             ? 'saving'

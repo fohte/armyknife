@@ -151,6 +151,8 @@ it('keeps the approved frontmatter in sync with the loaded snapshot', async () =
     loadedDocument: document,
     error: null,
     loading: false,
+    refreshError: null,
+    refreshAfterAction: false,
     saveStatus: 'idle' as const,
     saveError: null,
     newerVersionAvailable: false,

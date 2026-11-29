@@ -308,6 +308,7 @@ export function useConversationStatusPanel({
                   body={reviewDocumentState.document.body}
                   status={reviewDocumentState.saveStatus}
                   pendingAction={reviewDocumentState.pendingAction}
+                  refreshError={reviewDocumentState.refreshError}
                   unsavedChanges={hasUnsavedReviewDocumentChanges(
                     reviewDocumentState,
                   )}

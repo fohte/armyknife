@@ -39,6 +39,7 @@ type ReviewDocumentPanelProps = {
   pendingAction?: ReviewDocumentAction | undefined
   unsavedChanges?: boolean
   newerVersionAvailable?: boolean
+  refreshError?: string | null
   error?: string | null
   view?: 'edit' | 'preview'
   onFrontmatterChange?: (value: JsonValue) => void
@@ -290,6 +291,7 @@ export function ReviewDocumentPanel({
   pendingAction,
   unsavedChanges = false,
   newerVersionAvailable = false,
+  refreshError = null,
   error = null,
   view = 'preview',
   onFrontmatterChange = () => undefined,
@@ -351,6 +353,11 @@ export function ReviewDocumentPanel({
         onSelectDocument={onSelectDocument}
       />
       <div className="review-document-content">
+        {refreshError === null ? null : (
+          <p className="review-document-refresh-error" role="status">
+            Could not check for a newer draft: {refreshError}
+          </p>
+        )}
         {isIssueDocument && (!isIssueDraft || showIssueDraftEditor) ? (
           <ReviewDocumentPreview
             mode="frontmatter"

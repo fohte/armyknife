@@ -1276,6 +1276,61 @@ it('keeps a frontmatter-only edit after an external draft rewrite', async () => 
   })
 })
 
+it('shows a refresh failure separately from review action errors', async () => {
+  let requestCount = 0
+  const fetcher = vi.fn<typeof fetch>(() => {
+    requestCount += 1
+    return Promise.resolve(
+      requestCount === 1
+        ? Response.json({
+            id: 'fixture-review-a',
+            revision: 'fixture-revision-a',
+            frontmatter: { title: 'Original title' },
+            body: 'Original draft body',
+          })
+        : Response.json({ error: 'Fixture refresh failed' }, { status: 500 }),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  act(() => {
+    root?.render(
+      <StatusPanelHarness
+        currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+        statusPanelOpen
+      />,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.review-document-body')?.textContent ===
+      'Original draft body',
+  )
+  act(() => {
+    window.dispatchEvent(new Event('review-documents-changed'))
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.review-document-refresh-error')?.textContent ===
+      'Could not check for a newer draft: Fixture refresh failed',
+  )
+
+  const snapshot = () => ({
+    requestCount,
+    body: container.querySelector('.review-document-body')?.textContent,
+    refreshError: container.querySelector('.review-document-refresh-error')
+      ?.textContent,
+    actionError:
+      container.querySelector('.review-document-error')?.textContent ?? null,
+  })
+  expect(snapshot()).toEqual({
+    requestCount: 2,
+    body: 'Original draft body',
+    refreshError: 'Could not check for a newer draft: Fixture refresh failed',
+    actionError: null,
+  })
+})
+
 it('creates a PR using the revision from an external rewrite', async () => {
   let documentRequestCount = 0
   const requests: Array<{
@@ -1397,6 +1452,10 @@ it('keeps a PR action pending while a draft refresh completes', async () => {
   const refreshParsed = new Promise<void>((resolve) => {
     markRefreshParsed = resolve
   })
+  let markFinalRefreshParsed: () => void = () => {}
+  const finalRefreshParsed = new Promise<void>((resolve) => {
+    markFinalRefreshParsed = resolve
+  })
   let markActionParsed: () => void = () => {}
   const actionParsed = new Promise<void>((resolve) => {
     markActionParsed = resolve
@@ -1405,7 +1464,22 @@ it('keeps a PR action pending while a draft refresh completes', async () => {
     const method = init?.method ?? 'GET'
     if (method !== 'GET') return actionResponse
     documentRequestCount += 1
-    if (documentRequestCount > 1) return refreshResponse
+    if (documentRequestCount === 2) return refreshResponse
+    if (documentRequestCount === 3) {
+      const response = Response.json({
+        id: 'fixture-review-a',
+        revision: 'fixture-revision-d',
+        frontmatter: { title: 'Latest title' },
+        body: 'Latest draft body',
+      })
+      const parseJson = response.json.bind(response)
+      response.json = async () => {
+        const result: unknown = await parseJson()
+        markFinalRefreshParsed()
+        return result
+      }
+      return Promise.resolve(response)
+    }
     return Promise.resolve(
       Response.json({
         id: 'fixture-review-a',
@@ -1477,6 +1551,7 @@ it('keeps a PR action pending while a draft refresh completes', async () => {
 
   const observations: unknown[] = []
   observations.push({
+    documentRequestCount,
     body: container.querySelector('.review-document-body')?.textContent,
     status: container
       .querySelector('.review-document-panel')
@@ -1507,12 +1582,39 @@ it('keeps a PR action pending while a draft refresh completes', async () => {
         .querySelector('.review-document-panel')
         ?.getAttribute('data-status') === 'saved',
   )
+  await waitForState(() => documentRequestCount === 3)
+  await act(async () => {
+    await finalRefreshParsed
+    await Promise.resolve()
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.review-document-body')?.textContent ===
+      'Latest draft body',
+  )
+  observations.push({
+    documentRequestCount,
+    body: container.querySelector('.review-document-body')?.textContent,
+    status: container
+      .querySelector('.review-document-panel')
+      ?.getAttribute('data-status'),
+    actionDisabled: container.querySelector<HTMLButtonElement>(
+      '.review-document-finish',
+    )?.disabled,
+  })
 
   expect(observations).toEqual([
     {
+      documentRequestCount: 2,
       body: 'Original draft body',
       status: 'submitting',
       actionDisabled: true,
+    },
+    {
+      documentRequestCount: 3,
+      body: 'Latest draft body',
+      status: 'idle',
+      actionDisabled: false,
     },
   ])
 })
