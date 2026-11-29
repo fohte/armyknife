@@ -68,6 +68,9 @@ export function useConversationLifecycleBand({
     isResuming,
     onLifecycleAction,
   )
+  const resumeFromLifecycleBand = useCallback(() => {
+    void resume()
+  }, [resume])
   const openInTerminal = useCallback(() => {
     if (onOpenInTerminal === undefined) {
       void onAction('focus')
@@ -117,7 +120,7 @@ export function useConversationLifecycleBand({
         canOpenInTerminal={canOpenInTerminal}
         paneVisible={paneVisible}
         pane={pane}
-        onResume={resume}
+        onResume={resumeFromLifecycleBand}
         onTogglePane={togglePane}
         onOpenInTerminal={openInTerminal}
         onRetry={() => {
@@ -132,5 +135,7 @@ export function useConversationLifecycleBand({
     lifecycleBand,
     onLifecycleAction,
     openInTerminal,
+    resume,
+    isResumePending,
   }
 }

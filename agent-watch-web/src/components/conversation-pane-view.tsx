@@ -1,123 +1,34 @@
 import '#components/conversation-pane.css'
 import '#components/conversation-pane-view.css'
 
-import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 
 import {
   isAsyncActionFailureStatus,
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
 import { useAgentUsageContext } from '#components/agent-usage-context'
-import type {
-  CommandOutputRefresh,
-  CommandOutputStart,
-} from '#components/command-result-message'
 import { ConversationPaneHeader } from '#components/conversation-pane-header'
-import type { EditorReviewDocumentState } from '#components/conversation-pane-response'
+import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
 import { ConversationSelectionReply } from '#components/conversation-selection-reply'
 import { ConversationStatusBand } from '#components/conversation-status-band'
 import { getConversationStatusBandState } from '#components/conversation-status-band-state'
 import { ConversationTimeline } from '#components/conversation-timeline'
 import { FileDropIndicator } from '#components/file-drop-indicator'
 import { MessageComposer } from '#components/message-composer'
-import type {
-  PendingPermissionActions,
-  PermissionRequestIdentity,
-} from '#components/permission-card'
 import { renderConversationAsyncActionItems } from '#components/render-conversation-async-action-items'
 import { scrollToConversationStatusCard } from '#components/scroll-to-conversation-status-card'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import { SessionUsageRow } from '#components/session-usage-row'
 import { useConversationCommandOutputHighlight } from '#components/use-conversation-command-output-highlight'
 import { useConversationLifecycleBand } from '#components/use-conversation-lifecycle-band'
-import { useConversationMessageElements } from '#components/use-conversation-message-elements'
 import { useConversationPaneComposer } from '#components/use-conversation-pane-composer'
 import { useConversationPaneInput } from '#components/use-conversation-pane-input'
+import { useConversationPaneMessageElements } from '#components/use-conversation-pane-message-elements'
 import { useConversationPaneScrolling } from '#components/use-conversation-pane-scrolling'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
-import { useUndeliveredPromptActions } from '#components/use-undelivered-prompt-actions'
 import { useSessionLinkTargets } from '#session-link-targets'
-import type {
-  BackgroundTask,
-  ChatItem,
-  OpenInTerminalStatus,
-  RewindMode,
-  Session,
-  SessionActions,
-  SessionLinkTarget,
-  SkillSuggestion,
-  VibeMode,
-} from '#types'
-
-type ConversationPaneViewProps = {
-  session: Session
-  actionTimelineIndex?: number | undefined
-  vibeMode?: VibeMode | undefined
-  sessions?: readonly Session[]
-  sessionLinkTargets?: readonly SessionLinkTarget[]
-  messages: readonly ChatItem[]
-  messageImageSources?: Record<string, Record<string, string | null>>
-  start?: number
-  epoch?: string | undefined
-  olderCursor?: string | undefined
-  hasUnansweredProposal?: boolean
-  loadingOlder?: boolean
-  onLoadOlder?: () => void
-  onPruneOldMessages?: () => void
-  backgroundTasks?: readonly BackgroundTask[]
-  skills?: readonly SkillSuggestion[]
-  actions: SessionActions | null
-  actionsReady?: boolean
-  actionsSettled?: boolean
-  isResuming?: boolean
-  pendingPermissionActions?: PendingPermissionActions | undefined
-  openInTerminalStatus?: OpenInTerminalStatus
-  loading: boolean
-  sending?: boolean
-  interruptPending?: boolean
-  error: string | null
-  onClearError?: () => void
-  onAction: (
-    action: string,
-    payload?: Record<string, unknown>,
-    permissionIdentity?: PermissionRequestIdentity,
-  ) => Promise<boolean>
-  onRefresh?: () => Promise<void>
-  onCommandExecuted?: CommandOutputRefresh
-  onCommandStarted?: CommandOutputStart
-  onRewind?: (
-    messageId: string,
-    mode: RewindMode,
-    draft: string,
-    timelineIndex?: number,
-  ) => Promise<boolean>
-  onOpenInTerminal?: () => void
-  onSelectSession: (id: string) => void
-  onReviewInCrit?: () => void
-  onOpenDrafts?: () => void
-  editorReviewDocument?: EditorReviewDocumentState | null
-  isMobile?: boolean
-  statusPanelOpen?: boolean
-  mobileStatusPanel?: ReactNode
-  pullRequestListTarget?: HTMLElement | null
-  mobileWebUi?: ReactNode
-  mobileUpdateNotice?: ReactNode
-  onToggleStatusPanel?: () => void
-  onOpenTasks?: () => void
-  fileDropActive?: boolean
-  onBack?: () => void
-  onOpenNavigation?: () => void
-  mobileNavOpen?: boolean
-  onLater?: () => void
-  onClose?: () => void
-  isToday?: boolean
-  onToggleToday?: (isToday: boolean) => void
-  composerFocusRequestId?: number | null
-  onComposerFocusRequestHandled?: (requestId: number) => void
-  onRetryStuckResume?: () => Promise<boolean>
-  retryPending?: boolean
-  sessionRefreshKey?: number
-}
+import type { RewindMode } from '#types'
 
 export function ConversationPaneView({
   session,
@@ -187,25 +98,32 @@ export function ConversationPaneView({
   const sessionUsage =
     usage?.sessions.find((entry) => entry.sessionId === session.id) ?? null
   const isEnded = actions?.message === false
-  const { lifecycleBand, onLifecycleAction, openInTerminal } =
-    useConversationLifecycleBand({
-      sessionId: session.id,
-      sessionRefreshKey,
-      startup: actions?.startup,
-      startupAt: actions?.startupAt,
-      isEnded,
-      isResuming,
-      endedAt: session.updatedAt,
-      canResume: actions?.resume !== false,
-      resumeDisabledReason: actions?.resumeDisabledReason,
-      canOpenInTerminal: actions?.openInTerminal ?? false,
-      isMobile,
-      retryPending,
-      onAction,
-      onOpenInTerminal,
-      onRetryStuckResume,
-      onClose,
-    })
+  const {
+    lifecycleBand,
+    onLifecycleAction,
+    openInTerminal,
+    resume,
+    isResumePending,
+  } = useConversationLifecycleBand({
+    sessionId: session.id,
+    sessionRefreshKey,
+    startup: actions?.startup,
+    startupAt: actions?.startupAt,
+    isEnded,
+    isResuming,
+    endedAt: session.updatedAt,
+    canResume: actions?.resume !== false,
+    resumeDisabledReason: actions?.resumeDisabledReason,
+    canOpenInTerminal: actions?.openInTerminal ?? false,
+    isMobile,
+    retryPending,
+    onAction,
+    onOpenInTerminal,
+    onRetryStuckResume,
+    onClose,
+  })
+  const isSessionResuming =
+    isResuming || actions?.startup === 'pending' || isResumePending
   const currentDate = new Date()
   const currentYear = currentDate.getFullYear()
   const currentMonth = currentDate.getMonth()
@@ -286,18 +204,17 @@ export function ConversationPaneView({
       Promise.resolve(false),
     [onRewind],
   )
-  const undeliveredPromptActions = useUndeliveredPromptActions({
-    sessionId: session.id,
-    onAction: onLifecycleAction,
-    onRefresh,
-  })
   const {
     activeTool,
     conversationMessageCount,
     conversationMessageIndices,
     elements: conversationMessageElements,
     hasUnansweredProposal,
-  } = useConversationMessageElements({
+  } = useConversationPaneMessageElements({
+    sessionId: session.id,
+    sessionTitle: session.title,
+    onResume: resume,
+    onRefresh,
     messages,
     ...(messageImageSources === undefined ? {} : { messageImageSources }),
     start,
@@ -305,12 +222,12 @@ export function ConversationPaneView({
       ? {}
       : { hasUnansweredProposal: responseHasUnansweredProposal }),
     sessionCategory: session.category,
-    sessionId: session.id,
     isCompacting: session.isCompacting === true,
     sessionEngine: session.engine,
     actions,
     actionsReady,
     isMobile,
+    isSessionResuming,
     onAction,
     ...(onCommandExecuted === undefined ? {} : { onCommandExecuted }),
     ...(onCommandStarted === undefined ? {} : { onCommandStarted }),
@@ -321,8 +238,7 @@ export function ConversationPaneView({
     pendingActions: pendingPermissionActions,
     sessions: sessionLinkTargets,
     now,
-    isSessionEnded: isEnded,
-    undeliveredPromptActions,
+    isSessionEnded: isEnded && !isSessionResuming,
   })
   const conversationTimelineMessages = conversationMessageElements.flatMap(
     (element, offset) => {

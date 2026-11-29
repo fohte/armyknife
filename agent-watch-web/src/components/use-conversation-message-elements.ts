@@ -10,7 +10,7 @@ import type {
   PendingPermissionActions,
   PendingPermissionActionState,
 } from '#components/permission-card'
-import type { UndeliveredMessageState } from '#components/user-with-content'
+import type { UndeliveredMessageProps } from '#components/user-with-content'
 import type {
   ChatItem,
   OpenInTerminalStatus,
@@ -21,7 +21,7 @@ import type {
   UserContentPart,
 } from '#types'
 
-type UseConversationMessageElementsOptions = {
+export type UseConversationMessageElementsOptions = {
   messages: readonly ChatItem[]
   messageImageSources?: Readonly<
     Record<string, Readonly<Record<string, string | null>>>
@@ -35,6 +35,7 @@ type UseConversationMessageElementsOptions = {
   actions: SessionActions | null
   actionsReady: boolean
   isMobile: boolean
+  isSessionResuming: boolean
   onAction: (
     action: string,
     payload?: Record<string, unknown>,
@@ -185,6 +186,7 @@ export function useConversationMessageElements({
   actions,
   actionsReady,
   isMobile,
+  isSessionResuming,
   onAction,
   onCommandExecuted,
   onCommandStarted,
@@ -213,18 +215,7 @@ export function useConversationMessageElements({
         (message) => message.type === 'proposal' && isPendingProposal(message),
       )
     const keyOccurrences = new Map<string, number>()
-    const undeliveredStateByIndex = new Map<
-      number,
-      {
-        state: UndeliveredMessageState
-        count: number
-        ids: string[]
-        pending: boolean
-        actionsReady: boolean
-        canResume: boolean
-        error: string | undefined
-      }
-    >()
+    const undeliveredStateByIndex = new Map<number, UndeliveredMessageProps>()
     for (let index = 0; index < conversationMessages.length;) {
       const entry = conversationMessages[index]
       if (
@@ -258,15 +249,15 @@ export function useConversationMessageElements({
         undeliveredStateByIndex.set(messageIndex, {
           state: 'grouped',
           count: group.length,
-          ids: [],
+          messageIds: [],
           pending: busyAction !== null,
-          actionsReady,
+          actionsReady: actionsReady && !isSessionResuming,
           canResume: actions?.resume !== false,
-          error: undefined,
         })
       }
       const last = group.at(-1)
       if (last !== undefined) {
+        const error = undeliveredPromptActions.getError(messageIds)
         undeliveredStateByIndex.set(last.index, {
           state:
             busyAction === 'resend'
@@ -275,11 +266,13 @@ export function useConversationMessageElements({
                 ? 'resumeResend'
                 : 'resend',
           count: group.length,
-          ids: messageIds,
+          messageIds,
           pending: busyAction !== null,
-          actionsReady,
+          actionsReady: actionsReady && !isSessionResuming,
           canResume: actions?.resume !== false,
-          error: undeliveredPromptActions.getError(messageIds),
+          ...(error === undefined ? {} : { error }),
+          onResend: undeliveredPromptActions.resend,
+          onDiscard: undeliveredPromptActions.discard,
         })
       }
       index = end
@@ -305,21 +298,7 @@ export function useConversationMessageElements({
           actionsReady,
           isMobile,
           message,
-          ...(undelivered === undefined
-            ? {}
-            : {
-                undeliveredState: undelivered.state,
-                undeliveredCount: undelivered.count,
-                undeliveredPending: undelivered.pending,
-                undeliveredActionsReady: undelivered.actionsReady,
-                undeliveredCanResume: undelivered.canResume,
-                ...(undelivered.error === undefined
-                  ? {}
-                  : { undeliveredError: undelivered.error }),
-                undeliveredMessageIds: undelivered.ids,
-                onUndeliveredResend: undeliveredPromptActions.resend,
-                onUndeliveredDiscard: undeliveredPromptActions.discard,
-              }),
+          ...(undelivered === undefined ? {} : { undelivered }),
           ...((message.type === 'assistant' ||
             message.type === 'todo' ||
             message.type === 'proposal') &&
@@ -359,6 +338,7 @@ export function useConversationMessageElements({
     actionsReady,
     isCompacting,
     isMobile,
+    isSessionResuming,
     isSessionEnded,
     messages,
     messageImageSources,

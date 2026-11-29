@@ -1,18 +1,22 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { requestJson } from '#api-requests'
+import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
 import { isSessionActions } from '#components/conversation-pane-response'
-import {
-  postQueuedPromptAction,
-  requestSessionActions,
-} from '#queued-prompt-http'
+import { postQueuedPromptAction } from '#queued-prompt-http'
 
 type BusyAction = 'resend' | 'discard'
-type UndeliveredPromptAction = 'resend' | 'discard'
+type UndeliveredPromptAction = BusyAction
 const actionPollTimeoutMs = 5_000
+
+function isAborted(signal: AbortSignal) {
+  return signal.aborted
+}
 
 type UseUndeliveredPromptActionsOptions = {
   sessionId: string
-  onAction: (action: string) => Promise<boolean>
+  sessionTitle: string
+  onResume: () => Promise<boolean>
   onRefresh: () => Promise<void>
 }
 
@@ -38,49 +42,90 @@ function isDiscardResponse(value: unknown): value is { ok: true } {
   )
 }
 
-function wait(milliseconds: number) {
+function wait(milliseconds: number, signal: AbortSignal) {
   return new Promise<void>((resolve) => {
-    window.setTimeout(resolve, milliseconds)
+    const timeoutRef: { current: number | null } = { current: null }
+    const finish = () => {
+      if (timeoutRef.current !== null) {
+        window.clearTimeout(timeoutRef.current)
+      }
+      signal.removeEventListener('abort', finish)
+      resolve()
+    }
+    timeoutRef.current = window.setTimeout(finish, milliseconds)
+    signal.addEventListener('abort', finish, { once: true })
+    if (signal.aborted) finish()
   })
 }
 
-async function waitForSessionToRun(sessionId: string): Promise<string | null> {
+async function waitForSessionToRun(
+  sessionId: string,
+  signal: AbortSignal,
+): Promise<string | null> {
   const deadline = Date.now() + 35_000
 
-  while (Date.now() < deadline) {
-    const controller = new AbortController()
+  while (!isAborted(signal) && Date.now() < deadline) {
+    const pollController = new AbortController()
+    const abortPoll = () => {
+      pollController.abort()
+    }
+    let timedOut = false
+    const pollTimedOut = () => timedOut
+    signal.addEventListener('abort', abortPoll, { once: true })
     const timeout = window.setTimeout(() => {
-      controller.abort()
+      timedOut = true
+      pollController.abort()
     }, actionPollTimeoutMs)
-    const result = await requestSessionActions(
-      sessionId,
-      controller.signal,
+    const result = await requestJson(
+      `/api/sessions/${encodeURIComponent(sessionId)}/actions`,
       isSessionActions,
+      { signal: pollController.signal },
     )
     window.clearTimeout(timeout)
+    signal.removeEventListener('abort', abortPoll)
+    if (isAborted(signal)) return null
+    if (pollTimedOut()) {
+      return 'Timed out waiting for the session to resume.'
+    }
     if (result.isErr()) {
-      return controller.signal.aborted
-        ? 'Timed out waiting for the session to resume.'
-        : result.error.message
+      return result.error.message
     }
     if (result.value.message && result.value.startup === undefined) return null
     if (result.value.startup === 'stuck') {
       return 'The session could not be resumed.'
     }
-    await wait(250)
+    await wait(250, signal)
   }
 
-  return 'The session did not resume in time.'
+  return isAborted(signal) ? null : 'The session did not resume in time.'
 }
 
 export function useUndeliveredPromptActions({
   sessionId,
-  onAction,
+  sessionTitle,
+  onResume,
   onRefresh,
 }: UseUndeliveredPromptActionsOptions) {
+  const actionFeedback = useOptionalAsyncActionFeedback()
   const [busyActions, setBusyActions] = useState<Record<string, BusyAction>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
   const busyActionsRef = useRef<Record<string, BusyAction>>({})
+  const sessionIdRef = useRef(sessionId)
+  const mountedRef = useRef(false)
+  const controllersRef = useRef(new Set<AbortController>())
+  sessionIdRef.current = sessionId
+
+  useEffect(() => {
+    mountedRef.current = true
+    busyActionsRef.current = {}
+    setBusyActions({})
+    setErrors({})
+    return () => {
+      mountedRef.current = false
+      for (const controller of controllersRef.current) controller.abort()
+      controllersRef.current.clear()
+    }
+  }, [sessionId])
 
   const run = useCallback(
     async (
@@ -96,6 +141,10 @@ export function useUndeliveredPromptActions({
         return
       }
 
+      const runSessionId = sessionId
+      const controller = new AbortController()
+      controllersRef.current.add(controller)
+      const { signal } = controller
       const busy = Object.fromEntries(
         uniqueMessageIds.map((id) => [id, action]),
       )
@@ -109,41 +158,97 @@ export function useUndeliveredPromptActions({
         )
       })
 
-      let resumeError: string | null = null
-      if (resume) {
-        const resumed = await onAction('resume')
-        if (!resumed) {
-          resumeError = 'The session could not be resumed.'
-        } else {
-          resumeError = await waitForSessionToRun(sessionId)
-        }
-      }
-
       const nextErrors: Record<string, string> = {}
-      for (const messageId of uniqueMessageIds) {
-        if (resumeError !== null) {
-          nextErrors[messageId] = resumeError
-          continue
-        }
-        const result = await postQueuedPromptAction(
-          sessionId,
-          messageId,
-          action,
-          action === 'resend' ? isResendResponse : isDiscardResponse,
+      let resumeError: string | null = null
+      const finish = () => {
+        controllersRef.current.delete(controller)
+        if (!mountedRef.current || sessionIdRef.current !== runSessionId) return
+        busyActionsRef.current = Object.fromEntries(
+          Object.entries(busyActionsRef.current).filter(
+            ([id]) => !uniqueMessageIds.includes(id),
+          ),
         )
-        if (result.isErr()) nextErrors[messageId] = result.error.message
+        setBusyActions({ ...busyActionsRef.current })
+        setErrors((current) => ({ ...current, ...nextErrors }))
+      }
+      const isRunStale = () =>
+        isAborted(signal) || sessionIdRef.current !== runSessionId
+      if (resume) {
+        const resumed = await onResume()
+        if (isRunStale()) {
+          finish()
+          return
+        }
+        resumeError = resumed
+          ? await waitForSessionToRun(runSessionId, signal)
+          : 'The session could not be resumed.'
+      }
+      if (isRunStale()) {
+        finish()
+        return
       }
 
+      if (resumeError !== null) {
+        for (const messageId of uniqueMessageIds) {
+          nextErrors[messageId] = resumeError
+        }
+      } else {
+        for (const messageId of uniqueMessageIds) {
+          if (isRunStale()) {
+            finish()
+            return
+          }
+          const result = await postQueuedPromptAction(
+            runSessionId,
+            messageId,
+            action,
+            action === 'resend' ? isResendResponse : isDiscardResponse,
+            signal,
+          )
+          if (isRunStale()) {
+            finish()
+            return
+          }
+          if (result.isErr()) {
+            nextErrors[messageId] = result.error.message
+            if (action === 'resend') break
+          }
+        }
+      }
+
+      if (isRunStale()) {
+        finish()
+        return
+      }
       await onRefresh()
-      busyActionsRef.current = Object.fromEntries(
-        Object.entries(busyActionsRef.current).filter(
-          ([id]) => !uniqueMessageIds.includes(id),
-        ),
-      )
-      setBusyActions({ ...busyActionsRef.current })
-      setErrors((current) => ({ ...current, ...nextErrors }))
+      if (isRunStale()) {
+        finish()
+        return
+      }
+
+      const failureDetails = [...new Set(Object.values(nextErrors))]
+      if (failureDetails.length > 0 && actionFeedback !== null) {
+        const prefix =
+          resumeError === null
+            ? action === 'resend'
+              ? 'Resend failed'
+              : 'Discard failed'
+            : 'Resume and resend failed'
+        actionFeedback.start({
+          kind: 'undelivered_message',
+          sessionId: runSessionId,
+          sessionTitle,
+          run: () =>
+            Promise.resolve({
+              status: 'undeliveredMessageActionFailed',
+              error: `${prefix}: ${failureDetails.join('; ')}`,
+              retryable: false,
+            }),
+        })
+      }
+      finish()
     },
-    [onAction, onRefresh, sessionId],
+    [actionFeedback, onRefresh, onResume, sessionId, sessionTitle],
   )
 
   const resend = useCallback(

@@ -22,7 +22,7 @@ import { SubagentReport } from '#components/subagent-report'
 import { TodoCard } from '#components/todo-card'
 import { summarizeToolGroupItems, ToolSummary } from '#components/tool-summary'
 import {
-  type UndeliveredMessageState,
+  type UndeliveredMessageProps,
   UserWithContent,
 } from '#components/user-with-content'
 import type {
@@ -64,15 +64,7 @@ export type ConversationMessageRowProps = {
   sessionId?: string
   sessions: readonly SessionLinkTarget[]
   now?: Date
-  undeliveredState?: UndeliveredMessageState
-  undeliveredCount?: number
-  undeliveredPending?: boolean
-  undeliveredActionsReady?: boolean
-  undeliveredCanResume?: boolean
-  undeliveredError?: string
-  undeliveredMessageIds?: readonly string[]
-  onUndeliveredResend?: (messageIds: readonly string[], resume: boolean) => void
-  onUndeliveredDiscard?: (messageIds: readonly string[]) => void
+  undelivered?: UndeliveredMessageProps
 }
 
 export function renderConversationMessage({
@@ -94,15 +86,7 @@ export function renderConversationMessage({
   sessionId,
   sessions,
   now,
-  undeliveredState,
-  undeliveredCount,
-  undeliveredPending,
-  undeliveredActionsReady,
-  undeliveredCanResume,
-  undeliveredError,
-  undeliveredMessageIds,
-  onUndeliveredResend,
-  onUndeliveredDiscard,
+  undelivered,
 }: ConversationMessageRowProps): ReactNode {
   if (message.type === 'file_attachment') {
     return (
@@ -123,23 +107,7 @@ export function renderConversationMessage({
         canRewind={actions?.rewind === true}
         sessionEngine={sessionEngine}
         onRewind={onRewind}
-        {...(undeliveredState === undefined ? {} : { undeliveredState })}
-        {...(undeliveredCount === undefined ? {} : { undeliveredCount })}
-        {...(undeliveredPending === undefined ? {} : { undeliveredPending })}
-        {...(undeliveredActionsReady === undefined
-          ? {}
-          : { undeliveredActionsReady })}
-        {...(undeliveredCanResume === undefined
-          ? {}
-          : { undeliveredCanResume })}
-        {...(undeliveredError === undefined ? {} : { undeliveredError })}
-        {...(undeliveredMessageIds === undefined
-          ? {}
-          : { undeliveredMessageIds })}
-        {...(onUndeliveredResend === undefined ? {} : { onUndeliveredResend })}
-        {...(onUndeliveredDiscard === undefined
-          ? {}
-          : { onUndeliveredDiscard })}
+        {...(undelivered === undefined ? {} : { undelivered })}
         isMobile={isMobile}
         {...(conversationIndex === undefined ? {} : { conversationIndex })}
         {...(now === undefined ? {} : { now })}

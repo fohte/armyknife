@@ -95,12 +95,14 @@
 
 .chat-user-group[data-undelivered='resend'],
 .chat-user-group[data-undelivered='resumeResend'],
-.chat-user-group[data-undelivered='resending'] {
+.chat-user-group[data-undelivered='resending'],
+.chat-user-group[data-undelivered='grouped'] {
   min-width: min(420px, 100%);
 }
 
 .chat-user-group[data-undelivered='resend'] .chat-user-message,
-.chat-user-group[data-undelivered='resumeResend'] .chat-user-message {
+.chat-user-group[data-undelivered='resumeResend'] .chat-user-message,
+.chat-user-group[data-undelivered='grouped'] .chat-user-message {
   color: #d4d4d8;
 }
 
@@ -116,7 +118,7 @@
   border-top: 0;
   background: #1a1111;
   color: #d4d4d8;
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .chat-undelivered-description {
@@ -162,7 +164,10 @@
 
 .chat-user-group[data-undelivered='resending']
   .chat-undelivered-description
-  strong,
+  strong {
+  color: #d4d4d8;
+}
+
 .chat-user-group[data-undelivered='resending'] .chat-undelivered-icon {
   color: #a1a1aa;
 }
@@ -213,7 +218,8 @@
 
 .chat-user-group[data-mobile='true'][data-undelivered='resend'],
 .chat-user-group[data-mobile='true'][data-undelivered='resumeResend'],
-.chat-user-group[data-mobile='true'][data-undelivered='resending'] {
+.chat-user-group[data-mobile='true'][data-undelivered='resending'],
+.chat-user-group[data-mobile='true'][data-undelivered='grouped'] {
   min-width: 100%;
   max-width: 100%;
 }
@@ -234,4 +240,9 @@
 .chat-user-group[data-mobile='true'] .chat-undelivered-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
+}
+
+.chat-user-group[data-mobile='true'][data-undelivered-only-discard='true']
+  .chat-undelivered-actions {
+  grid-template-columns: 1fr;
 }

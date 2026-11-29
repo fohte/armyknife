@@ -25,7 +25,6 @@ export default config(
       'src/new-session-http.ts',
       'src/freeze-profiler-http.ts',
       'src/api-requests.ts',
-      'src/queued-prompt-http.ts',
       'src/session-feed.ts',
       'src/**/*.test.*',
       'src/**/*.stories.*',
@@ -57,12 +56,9 @@ export default config(
       'no-restricted-syntax': [
         'error',
         {
-          selector: "CallExpression[callee.name='fetch'][arguments.length!=1]",
-          message: 'The shared request abstraction only supports GET requests.',
-        },
-        {
           selector: "NewExpression[callee.name='Request']",
-          message: 'The shared request abstraction only supports GET requests.',
+          message:
+            'Use the shared request abstraction instead of Request directly.',
         },
       ],
     },

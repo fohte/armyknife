@@ -103,13 +103,33 @@ export function jsonFromResponse<T>(
   )
 }
 
+function requestResponse(url: string, init?: RequestInit) {
+  return ResultAsync.fromPromise(
+    init === undefined ? fetch(url) : fetch(url, init),
+    toError,
+  )
+}
+
 export function requestJson<T>(
   url: string,
   validate: (value: unknown) => value is T,
+  options: { signal?: AbortSignal } = {},
 ) {
-  return ResultAsync.fromPromise(fetch(url), toError).andThen((response) =>
-    jsonFromResponse(response, validate),
-  )
+  return requestResponse(
+    url,
+    options.signal === undefined ? undefined : { signal: options.signal },
+  ).andThen((response) => jsonFromResponse(response, validate))
+}
+
+export function requestPostJson<T>(
+  url: string,
+  validate: (value: unknown) => value is T,
+  options: { signal?: AbortSignal } = {},
+) {
+  return requestResponse(url, {
+    method: 'POST',
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+  }).andThen((response) => jsonFromResponse(response, validate))
 }
 
 export function requestUtf8Text(url: string) {

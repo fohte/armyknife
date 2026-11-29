@@ -164,10 +164,12 @@ export const UndeliveredResend: Story = {
       queuedPromptId: 'fixture-undelivered-message',
       undelivered: true,
     },
-    undeliveredState: 'resend',
-    undeliveredMessageIds: ['fixture-undelivered-message'],
-    onUndeliveredResend: () => undefined,
-    onUndeliveredDiscard: () => undefined,
+    undelivered: {
+      state: 'resend',
+      messageIds: ['fixture-undelivered-message'],
+      onResend: () => undefined,
+      onDiscard: () => undefined,
+    },
   },
 }
 
@@ -178,7 +180,7 @@ export const NoUndeliveredPrompt: Story = {
       type: 'queued_user',
       content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
     },
-    undeliveredState: 'no',
+    undelivered: { state: 'no' },
   },
 }
 
@@ -191,10 +193,12 @@ export const UndeliveredResumeAndResend: Story = {
       queuedPromptId: 'fixture-undelivered-message',
       undelivered: true,
     },
-    undeliveredState: 'resumeResend',
-    undeliveredMessageIds: ['fixture-undelivered-message'],
-    onUndeliveredResend: () => undefined,
-    onUndeliveredDiscard: () => undefined,
+    undelivered: {
+      state: 'resumeResend',
+      messageIds: ['fixture-undelivered-message'],
+      onResend: () => undefined,
+      onDiscard: () => undefined,
+    },
   },
 }
 
@@ -207,10 +211,12 @@ export const UndeliveredSessionCannotResume: Story = {
       queuedPromptId: 'fixture-undelivered-message',
       undelivered: true,
     },
-    undeliveredState: 'resumeResend',
-    undeliveredCanResume: false,
-    undeliveredMessageIds: ['fixture-undelivered-message'],
-    onUndeliveredDiscard: () => undefined,
+    undelivered: {
+      state: 'resumeResend',
+      canResume: false,
+      messageIds: ['fixture-undelivered-message'],
+      onDiscard: () => undefined,
+    },
   },
 }
 
@@ -223,7 +229,7 @@ export const UndeliveredResending: Story = {
       queuedPromptId: 'fixture-undelivered-message',
       undelivered: true,
     },
-    undeliveredState: 'resending',
+    undelivered: { state: 'resending' },
   },
 }
 
@@ -236,8 +242,7 @@ export const EarlierUndeliveredMessageIsGrouped: Story = {
       queuedPromptId: 'fixture-undelivered-message',
       undelivered: true,
     },
-    undeliveredState: 'grouped',
-    undeliveredCount: 2,
+    undelivered: { state: 'grouped', count: 2 },
   },
 }
 
@@ -250,14 +255,13 @@ export const UndeliveredGroupResend: Story = {
       queuedPromptId: 'fixture-last-message-id',
       undelivered: true,
     },
-    undeliveredState: 'resumeResend',
-    undeliveredCount: 2,
-    undeliveredMessageIds: [
-      'fixture-first-message-id',
-      'fixture-last-message-id',
-    ],
-    onUndeliveredResend: () => undefined,
-    onUndeliveredDiscard: () => undefined,
+    undelivered: {
+      state: 'resumeResend',
+      count: 2,
+      messageIds: ['fixture-first-message-id', 'fixture-last-message-id'],
+      onResend: () => undefined,
+      onDiscard: () => undefined,
+    },
   },
 }
 
@@ -271,10 +275,31 @@ export const UndeliveredPhoneActions: Story = {
       undelivered: true,
     },
     isMobile: true,
-    undeliveredState: 'resumeResend',
-    undeliveredMessageIds: ['fixture-undelivered-message'],
-    onUndeliveredResend: () => undefined,
-    onUndeliveredDiscard: () => undefined,
+    undelivered: {
+      state: 'resumeResend',
+      messageIds: ['fixture-undelivered-message'],
+      onResend: () => undefined,
+      onDiscard: () => undefined,
+    },
+  },
+}
+
+export const UndeliveredPhoneDiscardOnly: Story = {
+  name: 'A phone message keeps one discard action full width',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-undelivered-message',
+      undelivered: true,
+    },
+    isMobile: true,
+    undelivered: {
+      state: 'resumeResend',
+      canResume: false,
+      messageIds: ['fixture-undelivered-message'],
+      onDiscard: () => undefined,
+    },
   },
 }
 

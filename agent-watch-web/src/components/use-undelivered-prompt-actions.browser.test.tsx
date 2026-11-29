@@ -5,6 +5,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
+import { AsyncActionFeedbackProvider } from '#async-action-feedback'
+import { useSessionResume } from '#components/use-session-resume'
 import { useUndeliveredPromptActions } from '#components/use-undelivered-prompt-actions'
 
 const sessionId = 'fixture-session-id'
@@ -16,18 +18,24 @@ let root: Root | null = null
 
 function ActionHarness({
   messageIds,
+  secondGroupMessageIds,
+  currentSessionId = sessionId,
   ended = false,
   onAction = () => Promise.resolve(true),
   onRefresh = () => Promise.resolve(),
 }: {
   messageIds: readonly string[]
+  secondGroupMessageIds?: readonly string[]
+  currentSessionId?: string
   ended?: boolean
   onAction?: (action: string) => Promise<boolean>
   onRefresh?: () => Promise<void>
 }) {
+  const { resume } = useSessionResume(currentSessionId, ended, false, onAction)
   const actions = useUndeliveredPromptActions({
-    sessionId,
-    onAction,
+    sessionId: currentSessionId,
+    sessionTitle: 'Fixture session',
+    onResume: resume,
     onRefresh,
   })
   return (
@@ -41,6 +49,17 @@ function ActionHarness({
       >
         Resend
       </button>
+      {secondGroupMessageIds === undefined ? null : (
+        <button
+          data-testid="second-resend"
+          onClick={() => {
+            actions.resend(secondGroupMessageIds, true)
+          }}
+          type="button"
+        >
+          Resume and resend second group
+        </button>
+      )}
       <button
         data-testid="discard"
         onClick={() => {
@@ -61,8 +80,18 @@ function ActionHarness({
 function renderHarness(props: ComponentProps<typeof ActionHarness>) {
   root ??= createRoot(container)
   act(() => {
-    root?.render(<ActionHarness {...props} />)
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <ActionHarness {...props} />
+      </AsyncActionFeedbackProvider>,
+    )
   })
+}
+
+function unmountHarness() {
+  if (root === null) return
+  act(() => root?.unmount())
+  root = null
 }
 
 function getButton(testId: string) {
@@ -116,8 +145,21 @@ function partialFailureSnapshot(
     requests: requestSnapshot(fetchMock),
     busy: container.querySelector('[data-testid="busy"]')?.textContent,
     error: container.querySelector('[data-testid="error"]')?.textContent,
+    toast: actionToast(),
     refreshes: onRefresh.mock.calls.length,
   }
+}
+
+function actionToast() {
+  const toast = container.querySelector(
+    '.async-action-toast-stack .async-action-item',
+  )
+  return toast === null
+    ? null
+    : {
+        title: toast.querySelector('strong')?.textContent,
+        error: toast.querySelector('.async-action-error')?.textContent,
+      }
 }
 
 function resumeRejectionSnapshot(
@@ -130,6 +172,31 @@ function resumeRejectionSnapshot(
     requests: requestSnapshot(fetchMock),
     busy: container.querySelector('[data-testid="busy"]')?.textContent,
     error: container.querySelector('[data-testid="error"]')?.textContent,
+    toast: actionToast(),
+    refreshes: onRefresh.mock.calls.length,
+  }
+}
+
+function sharedResumeSnapshot(
+  fetchMock: ReturnType<typeof vi.fn<typeof fetch>>,
+  onAction: ReturnType<typeof vi.fn>,
+  refreshCount: number,
+) {
+  return {
+    actions: onAction.mock.calls,
+    requests: requestSnapshot(fetchMock),
+    refreshes: refreshCount,
+  }
+}
+
+function pollingCancellationSnapshot(
+  fetchMock: ReturnType<typeof vi.fn<typeof fetch>>,
+  pollSignal: AbortSignal | null | undefined,
+  onRefresh: ReturnType<typeof vi.fn>,
+) {
+  return {
+    requests: requestSnapshot(fetchMock),
+    pollAborted: pollSignal?.aborted,
     refreshes: onRefresh.mock.calls.length,
   }
 }
@@ -220,6 +287,44 @@ it('discards an undelivered prompt and refreshes the conversation', async () => 
   })
 })
 
+it('continues discarding later messages after one discard fails', async () => {
+  const fetchMock = vi.fn<typeof fetch>((input) => {
+    return Promise.resolve(
+      requestUrl(input).endsWith(`/${firstMessageId}/discard`)
+        ? Response.json({ error: 'attachment unavailable' }, { status: 409 })
+        : Response.json({ ok: true }),
+    )
+  })
+  const { onRefresh, reached } = refreshSignal()
+  vi.stubGlobal('fetch', fetchMock)
+  renderHarness({ messageIds: [firstMessageId, secondMessageId], onRefresh })
+
+  await act(async () => {
+    await userEvent.click(getButton('discard'))
+    await reached
+  })
+
+  expect(partialFailureSnapshot(fetchMock, onRefresh)).toEqual({
+    requests: [
+      {
+        url: `/api/sessions/${sessionId}/queued-prompts/${firstMessageId}/discard`,
+        method: 'POST',
+      },
+      {
+        url: `/api/sessions/${sessionId}/queued-prompts/${secondMessageId}/discard`,
+        method: 'POST',
+      },
+    ],
+    busy: 'idle',
+    error: '1 of 2 messages failed: attachment unavailable',
+    toast: {
+      title: 'Undelivered message action failed',
+      error: 'Discard failed: 1 of 2 messages failed: attachment unavailable',
+    },
+    refreshes: 1,
+  })
+})
+
 it('waits for a resumed session before resending', async () => {
   let actionPolls = 0
   const fetchMock = vi.fn<typeof fetch>((input) => {
@@ -269,11 +374,11 @@ it('waits for a resumed session before resending', async () => {
   })
 })
 
-it('continues after one resend fails and keeps the failed message available', async () => {
+it('stops after one resend fails and leaves the remaining message unsent', async () => {
   const fetchMock = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
     return Promise.resolve(
-      url.endsWith(`/${secondMessageId}/resend`)
+      url.endsWith(`/${firstMessageId}/resend`)
         ? Response.json({ error: 'attachment unavailable' }, { status: 409 })
         : Response.json({ ok: true, queuedPromptId: 'fixture-replacement-id' }),
     )
@@ -296,13 +401,13 @@ it('continues after one resend fails and keeps the failed message available', as
         url: `/api/sessions/${sessionId}/queued-prompts/${firstMessageId}/resend`,
         method: 'POST',
       },
-      {
-        url: `/api/sessions/${sessionId}/queued-prompts/${secondMessageId}/resend`,
-        method: 'POST',
-      },
     ],
     busy: 'idle',
     error: '1 of 2 messages failed: attachment unavailable',
+    toast: {
+      title: 'Undelivered message action failed',
+      error: 'Resend failed: 1 of 2 messages failed: attachment unavailable',
+    },
     refreshes: 1,
   })
 })
@@ -331,6 +436,174 @@ it('does not resend when the session resume action fails', async () => {
     requests: [],
     busy: 'idle',
     error: 'The session could not be resumed.',
+    toast: {
+      title: 'Undelivered message action failed',
+      error: 'Resume and resend failed: The session could not be resumed.',
+    },
     refreshes: 1,
   })
+})
+
+it('shares one resume while separate undelivered groups are submitted', async () => {
+  let resolveResume: (success: boolean) => void = () => undefined
+  const resumeResult = new Promise<boolean>((resolve) => {
+    resolveResume = resolve
+  })
+  const onAction = vi.fn(() => resumeResult)
+  let refreshCount = 0
+  let finishRefresh: () => void = () => undefined
+  const refreshed = new Promise<void>((resolve) => {
+    finishRefresh = resolve
+  })
+  const onRefresh = vi.fn(() => {
+    refreshCount += 1
+    if (refreshCount === 2) finishRefresh()
+    return Promise.resolve()
+  })
+  const fetchMock = vi.fn<typeof fetch>((input) => {
+    return Promise.resolve(
+      requestUrl(input).endsWith('/actions')
+        ? actionsResponse()
+        : Response.json({ ok: true, queuedPromptId: 'fixture-replacement-id' }),
+    )
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  renderHarness({
+    messageIds: [firstMessageId],
+    secondGroupMessageIds: [secondMessageId],
+    ended: true,
+    onAction,
+    onRefresh,
+  })
+
+  await act(async () => {
+    await userEvent.click(getButton('resend'))
+    await userEvent.click(getButton('second-resend'))
+  })
+  resolveResume(true)
+  await act(async () => {
+    await refreshed
+  })
+
+  expect(sharedResumeSnapshot(fetchMock, onAction, refreshCount)).toEqual({
+    actions: [['resume']],
+    requests: [
+      { url: `/api/sessions/${sessionId}/actions`, method: 'GET' },
+      { url: `/api/sessions/${sessionId}/actions`, method: 'GET' },
+      {
+        url: `/api/sessions/${sessionId}/queued-prompts/${firstMessageId}/resend`,
+        method: 'POST',
+      },
+      {
+        url: `/api/sessions/${sessionId}/queued-prompts/${secondMessageId}/resend`,
+        method: 'POST',
+      },
+    ],
+    refreshes: 2,
+  })
+})
+
+it('aborts session polling on unmount before it resends', async () => {
+  let notifyPollStarted: () => void = () => undefined
+  const pollStarted = new Promise<void>((resolve) => {
+    notifyPollStarted = resolve
+  })
+  let notifyPollAborted: () => void = () => undefined
+  const pollAborted = new Promise<void>((resolve) => {
+    notifyPollAborted = resolve
+  })
+  const fetchMock = vi.fn<typeof fetch>((input, init) => {
+    if (requestUrl(input).endsWith('/actions')) {
+      notifyPollStarted()
+      return new Promise((_resolve, reject) => {
+        const signal = init?.signal
+        signal?.addEventListener(
+          'abort',
+          () => {
+            notifyPollAborted()
+            reject(new DOMException('Aborted', 'AbortError'))
+          },
+          { once: true },
+        )
+      })
+    }
+    return Promise.resolve(
+      Response.json({ ok: true, queuedPromptId: 'fixture-replacement-id' }),
+    )
+  })
+  const onRefresh = vi.fn(() => Promise.resolve())
+  vi.stubGlobal('fetch', fetchMock)
+  renderHarness({ messageIds: [firstMessageId], ended: true, onRefresh })
+
+  await act(async () => {
+    await userEvent.click(getButton('resend'))
+    await pollStarted
+  })
+  const pollSignal = fetchMock.mock.calls[0]?.[1]?.signal
+  await act(async () => {
+    unmountHarness()
+    await pollAborted
+  })
+
+  expect(pollingCancellationSnapshot(fetchMock, pollSignal, onRefresh)).toEqual(
+    {
+      requests: [{ url: `/api/sessions/${sessionId}/actions`, method: 'GET' }],
+      pollAborted: true,
+      refreshes: 0,
+    },
+  )
+})
+
+it('aborts session polling when the selected session changes', async () => {
+  let notifyPollStarted: () => void = () => undefined
+  const pollStarted = new Promise<void>((resolve) => {
+    notifyPollStarted = resolve
+  })
+  let notifyPollAborted: () => void = () => undefined
+  const pollAborted = new Promise<void>((resolve) => {
+    notifyPollAborted = resolve
+  })
+  const fetchMock = vi.fn<typeof fetch>((input, init) => {
+    if (requestUrl(input).endsWith('/actions')) {
+      notifyPollStarted()
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          'abort',
+          () => {
+            notifyPollAborted()
+            reject(new DOMException('Aborted', 'AbortError'))
+          },
+          { once: true },
+        )
+      })
+    }
+    return Promise.resolve(
+      Response.json({ ok: true, queuedPromptId: 'fixture-replacement-id' }),
+    )
+  })
+  const onRefresh = vi.fn(() => Promise.resolve())
+  vi.stubGlobal('fetch', fetchMock)
+  renderHarness({ messageIds: [firstMessageId], ended: true, onRefresh })
+
+  await act(async () => {
+    await userEvent.click(getButton('resend'))
+    await pollStarted
+  })
+  const pollSignal = fetchMock.mock.calls[0]?.[1]?.signal
+  renderHarness({
+    messageIds: [firstMessageId],
+    currentSessionId: 'fixture-next-session',
+    onRefresh,
+  })
+  await act(async () => {
+    await pollAborted
+  })
+
+  expect(pollingCancellationSnapshot(fetchMock, pollSignal, onRefresh)).toEqual(
+    {
+      requests: [{ url: `/api/sessions/${sessionId}/actions`, method: 'GET' }],
+      pollAborted: true,
+      refreshes: 0,
+    },
+  )
 })

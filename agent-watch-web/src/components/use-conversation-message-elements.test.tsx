@@ -36,7 +36,11 @@ const undeliveredMessages: ChatItem[] = [
   },
 ]
 
-function MessageImageSourceProbe() {
+function MessageImageSourceProbe({
+  onSnapshot,
+}: {
+  onSnapshot: (value: unknown) => void
+}) {
   const conversation = useConversationMessageElements({
     messages,
     messageImageSources: {
@@ -50,6 +54,7 @@ function MessageImageSourceProbe() {
     actions: null,
     actionsReady: true,
     isMobile: false,
+    isSessionResuming: false,
     onAction: () => Promise.resolve(true),
     onOpenInTerminal: () => undefined,
     openInTerminalStatus: null,
@@ -66,19 +71,20 @@ function MessageImageSourceProbe() {
     },
   })
 
-  return (
-    <pre>
-      {JSON.stringify({
-        indices: conversation.conversationMessageIndices,
-        imageSources: conversation.elements.map(
-          (element) => element.props.imageSources ?? null,
-        ),
-      })}
-    </pre>
-  )
+  onSnapshot({
+    indices: conversation.conversationMessageIndices,
+    imageSources: conversation.elements.map(
+      (element) => element.props.imageSources ?? null,
+    ),
+  })
+  return null
 }
 
-function UndeliveredMessageGroupingProbe() {
+function UndeliveredMessageGroupingProbe({
+  onSnapshot,
+}: {
+  onSnapshot: (value: unknown) => void
+}) {
   const conversation = useConversationMessageElements({
     messages: undeliveredMessages,
     start: 0,
@@ -96,6 +102,7 @@ function UndeliveredMessageGroupingProbe() {
     },
     actionsReady: true,
     isMobile: false,
+    isSessionResuming: false,
     onAction: () => Promise.resolve(true),
     onOpenInTerminal: () => undefined,
     openInTerminalStatus: null,
@@ -112,27 +119,51 @@ function UndeliveredMessageGroupingProbe() {
     },
   })
 
-  return (
-    <pre>
-      {JSON.stringify(
-        conversation.elements.map((element) => ({
-          state: element.props.undeliveredState ?? 'no',
-          count: element.props.undeliveredCount ?? null,
-          messageIds: element.props.undeliveredMessageIds ?? [],
-        })),
-      )}
-    </pre>
+  onSnapshot(
+    conversation.elements.map((element) => ({
+      state: element.props.undelivered?.state ?? 'no',
+      count: element.props.undelivered?.count ?? null,
+      messageIds: element.props.undelivered?.messageIds ?? [],
+    })),
   )
+  return null
 }
 
 it('routes a card image map from its absolute conversation index', () => {
-  expect(renderToStaticMarkup(<MessageImageSourceProbe />)).toBe(
-    '<pre>{&quot;indices&quot;:[17,18],&quot;imageSources&quot;:[null,{&quot;/Users/guest/screenshot.png&quot;:&quot;/api/sessions/fixture-session/answer-images/fixture-image&quot;}]}</pre>',
+  let snapshot: unknown
+  renderToStaticMarkup(
+    <MessageImageSourceProbe
+      onSnapshot={(value) => {
+        snapshot = value
+      }}
+    />,
   )
+  expect(snapshot).toEqual({
+    indices: [17, 18],
+    imageSources: [
+      null,
+      {
+        [localImagePath]: servedImageSource,
+      },
+    ],
+  })
 })
 
 it('groups consecutive undelivered messages under the final message', () => {
-  expect(renderToStaticMarkup(<UndeliveredMessageGroupingProbe />)).toBe(
-    '<pre>[{"state":"grouped","count":2,"messageIds":[]},{"state":"resumeResend","count":2,"messageIds":["fixture-first-message-id","fixture-second-message-id"]}]</pre>',
+  let snapshot: unknown
+  renderToStaticMarkup(
+    <UndeliveredMessageGroupingProbe
+      onSnapshot={(value) => {
+        snapshot = value
+      }}
+    />,
   )
+  expect(snapshot).toEqual([
+    { state: 'grouped', count: 2, messageIds: [] },
+    {
+      state: 'resumeResend',
+      count: 2,
+      messageIds: ['fixture-first-message-id', 'fixture-second-message-id'],
+    },
+  ])
 })
