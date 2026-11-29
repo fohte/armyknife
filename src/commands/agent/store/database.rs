@@ -101,9 +101,10 @@ pub(crate) use unreported_stop_checks::check_unreported_stop;
 pub(crate) use web_state::WatchWebSessionState;
 pub(crate) use web_state::set_watch_web_compacting;
 pub(super) use web_state::{
-    clear_watch_web_later, clear_watch_web_later_after_back_now, set_watch_web_later,
-    set_watch_web_later_after_until_done, set_watch_web_primary_task, set_watch_web_today,
-    watch_web_session_start_generation, watch_web_session_states, watch_web_user_marker,
+    clear_watch_web_later, clear_watch_web_later_after_back_now, clear_watch_web_until_done,
+    set_watch_web_later, set_watch_web_later_after_until_done, set_watch_web_primary_task,
+    set_watch_web_today, watch_web_session_start_generation, watch_web_session_states,
+    watch_web_user_marker,
 };
 pub(crate) use withdrawal_reason::WithdrawalReason;
 
@@ -1016,9 +1017,9 @@ mod tests {
         connection
             .execute(
                 "INSERT INTO watch_web_session_state
-                    (session_id, is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id)
-                 VALUES (?1, 1, ?2, ?3, 1, ?4)",
-                params![previous.session_id, "fixture-task", "fixture-marker", "fixture-task"],
+                    (session_id, is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets)
+                 VALUES (?1, 1, ?2, ?3, 1, ?4, ?5)",
+                params![previous.session_id, "fixture-task", "fixture-marker", "fixture-task", r#"["fixture-target"]"#],
             )
             .unwrap();
         drop(connection);
@@ -1044,7 +1045,7 @@ mod tests {
         let connection = open_connection(temp_dir.path()).unwrap();
         let copied_state = connection
             .query_row(
-                "SELECT is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id
+                "SELECT is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets
                  FROM watch_web_session_state WHERE session_id = ?1",
                 [&forked.session_id],
                 |row| {
@@ -1054,6 +1055,7 @@ mod tests {
                         row.get::<_, Option<String>>(2)?,
                         row.get::<_, bool>(3)?,
                         row.get::<_, Option<String>>(4)?,
+                        row.get::<_, Option<String>>(5)?,
                     ))
                 },
             )
@@ -1086,6 +1088,7 @@ mod tests {
                     Some("fixture-marker".to_string()),
                     true,
                     Some("fixture-task".to_string()),
+                    Some(r#"["fixture-target"]"#.to_string()),
                 ),
             ),
         );

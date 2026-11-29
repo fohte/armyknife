@@ -166,7 +166,7 @@ async fn set_later(
         if let Some(enrichment) = &state.enrichment {
             enrichment.seed_blockers_for_task(&task.id, &targets).await;
         }
-        save_later_after_until_done(&state, &id, &task.id, session.updated_at)
+        save_later_after_until_done(&state, &id, &task.id, &targets, session.updated_at)
             .map_err(LaterError::from)?;
         tracing::debug!(task_id = %task.id, "added until-done tq task blockers");
         return Ok(StatusCode::NO_CONTENT);
@@ -303,13 +303,14 @@ fn save_later_after_until_done(
     state: &SessionStateStore,
     id: &str,
     task_id: &str,
+    targets: &[String],
     activity_snapshot: DateTime<Utc>,
 ) -> Result<(), StatusCode> {
     let updated = if let Some(dir) = &state.sessions_dir {
-        store::set_watch_web_later_after_until_done_in(dir, id, task_id, activity_snapshot)
+        store::set_watch_web_later_after_until_done_in(dir, id, task_id, targets, activity_snapshot)
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     } else {
-        store::set_watch_web_later_after_until_done(id, task_id, activity_snapshot)
+        store::set_watch_web_later_after_until_done(id, task_id, targets, activity_snapshot)
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     };
     updated.then_some(()).ok_or(StatusCode::NOT_FOUND)
@@ -572,7 +573,7 @@ mod tests {
                 String::new(),
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_string(),
-                    expected_targets
+                    expected_targets.clone()
                 )],
                 vec![store::WatchWebSessionState {
                     session_id: session.session_id,
@@ -581,6 +582,7 @@ mod tests {
                     until_activity: false,
                     blocker_later_disabled: false,
                     until_done_task_id: Some("a625b3dc-0daa-4846-931a-3b531caa6c91".to_string()),
+                    until_done_targets: Some(expected_targets.clone()),
                     is_today: false,
                     is_compacting: false,
                     primary_task_id: None,
@@ -905,6 +907,7 @@ mod tests {
                     until_activity: true,
                     blocker_later_disabled: false,
                     until_done_task_id: None,
+                    until_done_targets: None,
                     is_today: true,
                     is_compacting: false,
                     primary_task_id: None,
@@ -927,6 +930,7 @@ mod tests {
             dir,
             &session.session_id,
             "task-primary",
+            &["https://github.com/example-team/sample-repo/issues/18".to_string()],
             session.updated_at,
         )
         .unwrap();
@@ -968,7 +972,8 @@ mod tests {
                     activity_snapshot: None,
                     until_activity: false,
                     blocker_later_disabled: true,
-                    until_done_task_id: Some("task-primary".to_string()),
+                    until_done_task_id: None,
+                    until_done_targets: None,
                     is_today: true,
                     is_compacting: false,
                     primary_task_id: None,
@@ -1132,6 +1137,7 @@ mod tests {
                     until_activity,
                     blocker_later_disabled: false,
                     until_done_task_id: None,
+                    until_done_targets: None,
                     is_today: false,
                     is_compacting: false,
                     primary_task_id: None,
@@ -1199,6 +1205,7 @@ mod tests {
             until_activity: false,
             blocker_later_disabled: false,
             until_done_task_id: None,
+            until_done_targets: None,
             is_today: false,
             is_compacting: false,
             primary_task_id: None,
@@ -1280,6 +1287,7 @@ mod tests {
                 until_activity: true,
                 blocker_later_disabled: false,
                 until_done_task_id: None,
+                until_done_targets: None,
                 is_today: true,
                 is_compacting: false,
                 primary_task_id: None,

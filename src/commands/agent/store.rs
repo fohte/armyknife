@@ -898,12 +898,14 @@ pub(crate) fn set_watch_web_later_in(
 pub(crate) fn set_watch_web_later_after_until_done(
     session_id: &str,
     task_id: &str,
+    targets: &[String],
     activity_snapshot: DateTime<Utc>,
 ) -> Result<bool> {
     database::set_watch_web_later_after_until_done(
         &sessions_dir()?,
         session_id,
         task_id,
+        targets,
         activity_snapshot,
     )
 }
@@ -912,14 +914,25 @@ pub(crate) fn set_watch_web_later_after_until_done_in(
     sessions_dir: &Path,
     session_id: &str,
     task_id: &str,
+    targets: &[String],
     activity_snapshot: DateTime<Utc>,
 ) -> Result<bool> {
     database::set_watch_web_later_after_until_done(
         sessions_dir,
         session_id,
         task_id,
+        targets,
         activity_snapshot,
     )
+}
+
+pub(crate) fn clear_watch_web_until_done_in(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+) -> Result<bool> {
+    database::clear_watch_web_until_done(sessions_dir, session_id, task_id, targets)
 }
 
 pub(crate) fn clear_watch_web_later(session_id: &str) -> Result<bool> {
