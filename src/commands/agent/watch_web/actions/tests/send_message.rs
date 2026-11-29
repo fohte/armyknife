@@ -27,6 +27,37 @@ fn normalize_message_ids(ids: Vec<String>, labels: &mut HashMap<String, String>)
         .collect()
 }
 
+#[rstest]
+#[tokio::test]
+async fn send_message_records_the_receiving_pid(action_context: ActionContext) {
+    let session = session("sample-session");
+    action_context.save_session(&session);
+    let response = action_context
+        .router()
+        .oneshot(post(
+            "/sessions/sample-session/messages",
+            json!({ "content": "Continue the fixture task." }),
+        ))
+        .await
+        .unwrap();
+    let prompts = store::watch_web_queued_prompts_from(
+        &action_context.temp_dir.path().join("sessions"),
+        "sample-session",
+    )
+    .unwrap();
+
+    assert_eq!(
+        (
+            response.status(),
+            prompts
+                .iter()
+                .map(|prompt| prompt.receiver_pid)
+                .collect::<Vec<_>>()
+        ),
+        (StatusCode::OK, vec![Some(4242)]),
+    );
+}
+
 #[derive(Debug, Clone, Copy)]
 enum PausedMessageScenario {
     DeliveredWithoutStart,
@@ -714,8 +745,8 @@ async fn duplicate_messages_keep_their_ids_and_structured_attachments(
                     .attachments
                     .iter()
                     .map(|attachment| match attachment {
-                        store::WatchWebQueuedAttachment::File { name } => name.clone(),
-                        store::WatchWebQueuedAttachment::Image { source } => source.clone(),
+                        store::WatchWebQueuedAttachment::File { name, .. } => name.clone(),
+                        store::WatchWebQueuedAttachment::Image { source, .. } => source.clone(),
                     })
                     .collect::<Vec<_>>(),
             )
@@ -904,17 +935,20 @@ async fn send_message_accepts_legacy_image_payloads_during_page_restarts(
     )
     .unwrap();
     let prompt = prompts.first().unwrap();
+    let stored_attachment_path = path.display().to_string();
     let attachments = prompt
         .attachments
         .iter()
         .map(|attachment| match attachment {
-            store::WatchWebQueuedAttachment::Image { source } => json!({
+            store::WatchWebQueuedAttachment::Image { source, path } => json!({
                 "type": "image",
                 "source": source.replace(filename.as_ref(), "<image-file>"),
+                "path": path.as_deref().map(|path| path.replace(&stored_attachment_path, "<attachment-path>")),
             }),
-            store::WatchWebQueuedAttachment::File { name } => json!({
+            store::WatchWebQueuedAttachment::File { name, path } => json!({
                 "type": "file",
                 "name": name,
+                "path": path.as_deref().map(|path| path.replace(&stored_attachment_path, "<attachment-path>")),
             }),
         })
         .collect::<Vec<_>>();
@@ -951,6 +985,7 @@ async fn send_message_accepts_legacy_image_payloads_during_page_restarts(
                 "attachments": [{
                     "type": "image",
                     "source": "/api/images/<image-file>",
+                    "path": "<attachment-path>",
                 }],
             },
         }),

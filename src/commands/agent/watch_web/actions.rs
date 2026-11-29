@@ -18,6 +18,7 @@ use super::messages::RouteLoaders;
 use crate::infra::process::SHELL_COMMANDS;
 use crate::shared::config::{self, Config};
 
+mod action_events;
 mod answer_question;
 mod api_error;
 mod bang_commands;
@@ -33,6 +34,7 @@ mod permission_denied;
 mod permission_denied_locks;
 mod proposal_answer_locks;
 mod proposals;
+mod queued_prompts;
 mod request_fields;
 mod resume;
 mod rewind;
@@ -69,6 +71,7 @@ pub(super) fn router(
         interrupt_locks: InterruptLocks::default(),
         resume_locks: KeyedMutexRegistry::default(),
         resume_pending: resume::PendingSessionResumes::new(resume_updates),
+        process_is_alive: Arc::new(crate::infra::process::is_process_alive),
         message_loaders,
         close_checks_inspector: Arc::new(|session, stop_and_close| {
             Box::pin(
@@ -89,6 +92,14 @@ fn router_with_state(state: ActionState) -> Router {
             "/sessions/{id}/messages",
             post(messages::send_message)
                 .layer(DefaultBodyLimit::max(messages::MAX_MESSAGE_BODY_BYTES)),
+        )
+        .route(
+            "/sessions/{id}/queued-prompts/{message_id}/discard",
+            post(queued_prompts::discard),
+        )
+        .route(
+            "/sessions/{id}/queued-prompts/{message_id}/resend",
+            post(queued_prompts::resend),
         )
         .route("/sessions/{id}/rewind", post(rewind::rewind))
         .route(
@@ -157,6 +168,7 @@ struct ActionState {
     interrupt_locks: InterruptLocks,
     resume_locks: KeyedMutexRegistry<String>,
     resume_pending: resume::PendingSessionResumes,
+    process_is_alive: Arc<dyn Fn(u32) -> bool + Send + Sync>,
 }
 
 type RepoIdentityResolver = Arc<dyn Fn(&Path) -> Option<(String, String)> + Send + Sync>;
@@ -182,7 +194,7 @@ trait ActionRuntime: Send + Sync {
         session: &Session,
         check_generation: &mut dyn FnMut() -> std::result::Result<bool, resume::RetryResumeError>,
     ) -> std::result::Result<resume::RetryResumeOutcome, resume::RetryResumeError>;
-    fn send_message(&self, session: &Session, content: &str) -> Result<()>;
+    fn send_message(&self, session: &Session, content: &str) -> Result<Option<u32>>;
     fn execute_command(&self, cwd: &std::path::Path, command: &str) -> Result<CommandResult>;
     fn rewind_session(
         &self,
@@ -547,6 +559,9 @@ mod tests {
     #[path = "send_message.rs"]
     mod send_message;
 
+    #[path = "queued_prompts.rs"]
+    mod queued_prompts;
+
     #[path = "vibe.rs"]
     mod vibe;
 
@@ -687,7 +702,7 @@ mod tests {
             Ok(super::resume::RetryResumeOutcome::Retried)
         }
 
-        fn send_message(&self, session: &Session, content: &str) -> Result<()> {
+        fn send_message(&self, session: &Session, content: &str) -> Result<Option<u32>> {
             self.calls.lock().unwrap().push(json!({
                 "kind": "message",
                 "sessionId": session.session_id,
@@ -703,7 +718,7 @@ mod tests {
             if let Some(message) = self.message_error.lock().unwrap().clone() {
                 return Err(anyhow::anyhow!(message));
             }
-            Ok(())
+            Ok((session.engine == Engine::Claude).then_some(4242))
         }
 
         fn execute_command(&self, cwd: &std::path::Path, command: &str) -> Result<CommandResult> {
@@ -957,6 +972,7 @@ mod tests {
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
+                process_is_alive: Arc::new(|_| false),
                 message_loaders: empty_message_loaders(),
             })
         }
@@ -978,6 +994,7 @@ mod tests {
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
+                process_is_alive: Arc::new(|_| false),
                 message_loaders: empty_message_loaders(),
             });
             (router, permission_denied_locks)
@@ -1003,6 +1020,7 @@ mod tests {
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
+                process_is_alive: Arc::new(|_| false),
                 message_loaders,
             });
             (router, proposal_answer_locks)

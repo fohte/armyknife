@@ -377,6 +377,16 @@ pub fn notify(
     from: Option<&str>,
     from_engine_hint: Option<Engine>,
 ) -> Result<Delivery> {
+    notify_with_receiver_pid(session_id, message, from, from_engine_hint)
+        .map(|(delivery, _)| delivery)
+}
+
+pub(crate) fn notify_with_receiver_pid(
+    session_id: &str,
+    message: &str,
+    from: Option<&str>,
+    from_engine_hint: Option<Engine>,
+) -> Result<(Delivery, Option<u32>)> {
     ensure_not_self_notify(session_id, from)?;
     let sessions_dir = store::sessions_dir()?;
     let mut current_session_id = store::resolve_current_session_id_from(&sessions_dir, session_id)?;
@@ -408,7 +418,8 @@ pub fn notify(
             woke_session,
             &session,
         )?;
-        return notify_session(
+        let mut receiver_pid = None;
+        let delivery = notify_session(
             &current_session_id,
             message,
             from,
@@ -417,7 +428,7 @@ pub fn notify(
             |_| Ok(None),
             |session, content| match session.engine {
                 Engine::Claude => {
-                    send_to_claude(&session.session_id, content)?;
+                    receiver_pid = Some(send_to_claude(&session.session_id, content)?);
                     Ok(Delivery::Sent)
                 }
                 Engine::Codex => send_to_codex(
@@ -430,7 +441,8 @@ pub fn notify(
                     codex_steer::send_message,
                 ),
             },
-        );
+        )?;
+        return Ok((delivery, receiver_pid));
     }
 }
 
@@ -496,14 +508,15 @@ where
     }
 }
 
-fn send_to_claude(session_id: &str, content: &str) -> Result<()> {
+fn send_to_claude(session_id: &str, content: &str) -> Result<u32> {
     let connection = claude_registry::load_peer_connection(session_id).ok_or_else(|| {
         anyhow::anyhow!("no active Claude Code session registry entry for session {session_id}")
     })?;
     let socket_path = connection
         .messaging_socket_path
         .ok_or_else(|| CcError::NoMessagingSocket(session_id.to_string()))?;
-    claude_messaging::send_message(&socket_path, connection.pid, content)
+    claude_messaging::send_message(&socket_path, connection.pid, content)?;
+    Ok(connection.pid)
 }
 
 /// Best-effort: `from` not resolving to a tracked session (unknown ID, lookup

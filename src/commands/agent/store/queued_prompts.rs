@@ -74,6 +74,15 @@ pub(crate) fn mark_watch_web_queued_prompts_resolved_from(
     database::mark_watch_web_queued_prompts_resolved(sessions_dir, session_id, ids)
 }
 
+pub(crate) fn set_watch_web_queued_prompt_receiver_pid_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    id: i64,
+    receiver_pid: u32,
+) -> Result<()> {
+    database::set_watch_web_queued_prompt_receiver_pid(sessions_dir, session_id, id, receiver_pid)
+}
+
 pub(crate) fn watch_web_queued_prompts_from(
     sessions_dir: &Path,
     session_id: &str,

@@ -162,6 +162,7 @@ async fn codex_vibe_notifications_record_the_kind_and_normalized_event_text(
                 action_event_kind: Some(action_event_kind),
                 attachments: Vec::new(),
                 resolved: false,
+                receiver_pid: Some(4242),
                 sent_at: Utc.with_ymd_and_hms(2026, 3, 14, 9, 26, 53).unwrap(),
             }],
         ),

@@ -891,3 +891,35 @@ fn adds_withdrawal_reasons_to_version_thirty_five_database(database_fixture: Dat
         ),
     );
 }
+
+#[rstest]
+fn adds_receiver_pid_to_version_thirty_six_database(database_fixture: DatabaseFixture) {
+    let DatabaseFixture {
+        temp_dir,
+        mut connection,
+    } = database_fixture;
+    Migrations::from_slice(&MIGRATION_ENTRIES[..36])
+        .to_latest(&mut connection)
+        .expect("version thirty-six schema should be created");
+    drop(connection);
+
+    let connection = super::super::open_connection(temp_dir.path())
+        .expect("version thirty-six database should migrate");
+    let actual = (
+        connection
+            .query_row(
+                "SELECT EXISTS(
+                SELECT 1 FROM pragma_table_info('watch_web_queued_prompt')
+                WHERE name = 'receiver_pid'
+            )",
+                [],
+                |row| row.get::<_, bool>(0),
+            )
+            .expect("receiver PID column should be queryable"),
+        connection
+            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .expect("database version should be readable"),
+    );
+
+    assert_eq!(actual, (true, current_version()));
+}

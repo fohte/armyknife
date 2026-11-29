@@ -144,9 +144,11 @@ async fn launch_session(
         .map(|attachment| match &attachment.image_source {
             Some(source) => store::WatchWebQueuedAttachment::Image {
                 source: source.clone(),
+                path: Some(attachment.path.to_string_lossy().into_owned()),
             },
             None => store::WatchWebQueuedAttachment::File {
                 name: attachment.name.clone(),
+                path: Some(attachment.path.to_string_lossy().into_owned()),
             },
         })
         .collect::<Vec<_>>();
@@ -491,8 +493,10 @@ mod tests {
                     action_event_kind: None,
                     attachments: vec![store::WatchWebQueuedAttachment::Image {
                         source: format!("/api/images/{image_name}"),
+                        path: None,
                     }],
                     resolved: false,
+                    receiver_pid: None,
                     sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).single().unwrap(),
                 }],
             ),

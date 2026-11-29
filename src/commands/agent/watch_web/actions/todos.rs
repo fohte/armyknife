@@ -154,9 +154,11 @@ pub(super) async fn resolve_todo(
             .map(|attachment| match &attachment.image_source {
                 Some(source) => store::WatchWebQueuedAttachment::Image {
                     source: source.clone(),
+                    path: Some(attachment.path.to_string_lossy().into_owned()),
                 },
                 None => store::WatchWebQueuedAttachment::File {
                     name: attachment.name.clone(),
+                    path: Some(attachment.path.to_string_lossy().into_owned()),
                 },
             })
             .collect::<Vec<_>>();
@@ -164,10 +166,10 @@ pub(super) async fn resolve_todo(
         let send_session = session.clone();
         let send_sessions_dir = sessions_dir.clone();
         if let Err(error) = run_blocking(move || {
-            super::messages::send_action_event_message(
+            super::action_events::send_action_event_message(
                 &send_sessions_dir,
                 &send_session,
-                super::messages::ActionEventMessage {
+                super::action_events::ActionEventMessage {
                     marker: marker.as_deref(),
                     message_content: &content,
                     event_text: &event_text,

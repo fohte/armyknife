@@ -193,7 +193,19 @@ fn load_conversation_with_tail_window_from(
     } else {
         None
     };
-    let cache_key = MessageCacheKey::new(
+    let undelivered_prompt_ids = if session.engine == Engine::Claude {
+        let current_pid =
+            crate::commands::agent::claude_registry::load_peer_connection(&session.session_id)
+                .map(|connection| connection.pid);
+        super::queued_prompt_delivery::undelivered_prompt_ids(
+            &queued_prompts,
+            current_pid,
+            crate::infra::process::is_process_alive,
+        )
+    } else {
+        Vec::new()
+    };
+    let mut cache_key = MessageCacheKey::new(
         &session,
         parent.clone(),
         user_marker.clone(),
@@ -206,6 +218,7 @@ fn load_conversation_with_tail_window_from(
             permission_denials: permission_denials.clone(),
         },
     )?;
+    cache_key.undelivered_queued_prompt_ids = undelivered_prompt_ids.clone();
     if let Some(mut cached) = loaders.message_cache.get(session_id, &cache_key)? {
         cached.conversation.initial_epoch =
             options.tail_window_limit.is_some() && session.engine == Engine::Claude;
@@ -227,6 +240,12 @@ fn load_conversation_with_tail_window_from(
         cached.conversation.update_metadata();
         cached.conversation.confirmed_queued_prompt_ids = confirmed_queued_prompt_message_ids(
             &queued_prompts,
+            &cached.resolved_queued_prompt_ids,
+        );
+        super::queued_prompt_delivery::apply_to_messages(
+            &mut cached.conversation.messages,
+            &queued_prompts,
+            &undelivered_prompt_ids,
             &cached.resolved_queued_prompt_ids,
         );
         cached
@@ -294,6 +313,12 @@ fn load_conversation_with_tail_window_from(
         )
     }?;
     let (mut conversation, resolved_queued_prompt_ids, used_tail_window) = parsed;
+    super::queued_prompt_delivery::apply_to_messages(
+        &mut conversation.messages,
+        &queued_prompts,
+        &undelivered_prompt_ids,
+        &resolved_queued_prompt_ids,
+    );
     conversation.confirmed_queued_prompt_ids =
         confirmed_queued_prompt_message_ids(&queued_prompts, &resolved_queued_prompt_ids);
     let used_tail_window = used_tail_window || conversation.tail_window_start.is_some();
@@ -502,8 +527,10 @@ mod tests {
             action_event_kind: None,
             attachments: vec![WatchWebQueuedAttachment::Image {
                 source: "/api/images/fixture.png".to_string(),
+                path: None,
             }],
             resolved: false,
+            receiver_pid: None,
             sent_at: Utc.with_ymd_and_hms(2026, 6, 1, 12, 5, 0).single().unwrap(),
         };
         let loaders = RouteLoaders::new(

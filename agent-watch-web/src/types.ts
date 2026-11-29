@@ -129,6 +129,7 @@ export type ChatItem =
       type: 'queued_user'
       content: UserContentPart[]
       queuedPromptId?: string
+      undelivered?: boolean
       from?: string
       timestamp?: string
     }

@@ -111,6 +111,7 @@ pub(super) async fn execute(
         message_content: result_message,
         queued_attachments: Vec::new(),
         attachment_paths: Vec::new(),
+        cleanup_attachments_on_failure: true,
     })
     .await?;
 
