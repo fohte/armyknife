@@ -56,7 +56,7 @@ fn render_task(task: &TqGithubResolvedTask) -> String {
     let mut output = format!(
         "tq task #{} [{}]: {}",
         task.number,
-        escape_terminal_controls(&task.status),
+        task.status,
         escape_terminal_controls(&task.title),
     );
     for line in unchecked_criteria(task.description.as_deref()) {
