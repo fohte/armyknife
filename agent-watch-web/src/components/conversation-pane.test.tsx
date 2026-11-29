@@ -3864,7 +3864,7 @@ it('focuses one message toolbar at a time with Alt-arrow shortcuts', () => {
     selectedAfterPrevious: 0,
     tabIndexesAfterPrevious: [['0'], ['-1', '-1'], ['-1']],
     selectedAfterNext: 1,
-    tabIndexesAfterNext: [['-1'], ['0', '0'], ['-1', '-1']],
+    tabIndexesAfterNext: [['-1'], ['0', '0'], ['-1']],
     selectedAfterSecondNext: 2,
     tabIndexesAfterSecondNext: [['-1'], ['-1', '-1'], ['0']],
     messageTabIndexes: ['none', 'none', 'none'],
