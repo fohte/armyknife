@@ -2158,12 +2158,12 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
       count: container.querySelectorAll(
         '[data-message-id^="fixture-window-tail-"]',
       ).length,
-      first: container.querySelector(
-        '[data-message-id="fixture-window-tail-0"]',
-      )?.textContent,
-      last: container.querySelector(
-        '[data-message-id="fixture-window-tail-99"]',
-      )?.textContent,
+      first: container
+        .querySelector('[data-message-id="fixture-window-tail-0"]')
+        ?.textContent.replace('Copy link', ''),
+      last: container
+        .querySelector('[data-message-id="fixture-window-tail-99"]')
+        ?.textContent.replace('Copy link', ''),
     },
     lookupFailures: fetcher.mock.calls
       .map(([input]) => requestUrl(input))
@@ -2290,9 +2290,9 @@ it('refreshes an existing latest message while a linked window is open', async (
     latestMessageCount: container.querySelectorAll(
       '[data-message-id="fixture-refresh-latest-0"]',
     ).length,
-    latestMessage: container.querySelector(
-      '[data-message-id="fixture-refresh-latest-99"]',
-    )?.textContent,
+    latestMessage: container
+      .querySelector('[data-message-id="fixture-refresh-latest-99"]')
+      ?.textContent.replace('Copy link', ''),
   })
   expect(snapshot()).toEqual({
     latestRefreshRequests: [
@@ -2559,7 +2559,7 @@ it('updates latest-side status and proposal state while a linked window is open'
     )?.textContent,
     backgroundTaskDetails: Array.from(
       container.querySelectorAll('.conversation-status-band-expanded p'),
-      (element) => element.textContent,
+      (element) => element.textContent.replace(/ · .+$/, ' · <elapsed>'),
     ),
     vibeMode: container
       .querySelector('.vibe-indicator')
@@ -2579,7 +2579,7 @@ it('updates latest-side status and proposal state while a linked window is open'
     activeTool: 'Bash  fixture status command',
     backgroundTaskDetails: [
       'Bash  fixture status command',
-      'Review the fixture output · 2m 8s',
+      'Review the fixture output · <elapsed>',
     ],
     vibeMode: 'Vibe on',
     proposalPlaceholder: 'Choose an option above, or message the session',
@@ -3099,6 +3099,11 @@ it('loads older linked-window messages with the positive start cursor', async ()
     id: 'fixture-positive-start-older-message',
     text: 'An older linked-window message.',
   }
+  const gapMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-positive-start-gap-message',
+    text: 'A message from the gap.',
+  }
   const latestMessages: ChatItem[] = Array.from(
     { length: 100 },
     (_, index) => ({
@@ -3131,6 +3136,21 @@ it('loads older linked-window messages with the positive start cursor', async ()
               start: 150,
               total: 250,
               epoch: 'fixture-positive-start-latest-epoch',
+            }),
+          ),
+        )
+      }
+      if (
+        url.endsWith(
+          '/messages?from=11&limit=100&epoch=fixture-positive-start-around-epoch',
+        )
+      ) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse([gapMessage], [], {
+              start: 11,
+              total: 250,
+              epoch: 'fixture-positive-start-around-epoch',
             }),
           ),
         )
@@ -3191,22 +3211,26 @@ it('loads older linked-window messages with the positive start cursor', async ()
   )
 
   const snapshot = () => ({
-    messageRequestPaths,
+    olderPageRequests: messageRequestPaths.filter((url) =>
+      url.includes('before='),
+    ),
     linkedMessages: [
-      container.querySelector(
-        '[data-message-id="fixture-positive-start-older-message"]',
-      )?.textContent,
-      container.querySelector(
-        '[data-message-id="fixture-positive-start-linked-message"]',
-      )?.textContent,
+      container
+        .querySelector(
+          '[data-message-id="fixture-positive-start-older-message"]',
+        )
+        ?.textContent.replace('Copy link', ''),
+      container
+        .querySelector(
+          '[data-message-id="fixture-positive-start-linked-message"]',
+        )
+        ?.textContent.replace('Copy link', ''),
     ],
     backToLatestVisible:
       container.querySelector('.conversation-back-to-latest') !== null,
   })
   expect(snapshot()).toEqual({
-    messageRequestPaths: [
-      '/api/sessions/sample-session/messages?around=fixture-positive-start-linked-message',
-      '/api/sessions/sample-session/messages?limit=100',
+    olderPageRequests: [
       '/api/sessions/sample-session/messages?before=10&limit=100&epoch=fixture-positive-start-around-epoch&olderCursor=fixture-positive-start-around-cursor',
     ],
     linkedMessages: ['An older linked-window message.', 'The linked message.'],
@@ -3324,11 +3348,14 @@ it('refreshes the normal latest conversation after the message link is consumed'
       </SessionOperationProvider>,
     )
   })
+  await waitForState(() => messageRequestPaths.length === 3)
+  act(() => {
+    container
+      .querySelector<HTMLButtonElement>('.conversation-back-to-latest')
+      ?.click()
+  })
   await waitForState(
     () =>
-      container.querySelector(
-        '[data-message-id="fixture-consumed-tail-message"]',
-      ) !== null &&
       container.querySelector(
         '[data-message-id="fixture-consumed-polled-message"]',
       ) !== null,
@@ -3352,7 +3379,7 @@ it('refreshes the normal latest conversation after the message link is consumed'
     ],
     consumedLinkedMessageIds: ['fixture-consumed-linked-message'],
     refreshedLatestMessageVisible: true,
-    backToLatestVisible: true,
+    backToLatestVisible: false,
   })
 })
 

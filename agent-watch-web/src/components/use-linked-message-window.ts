@@ -256,6 +256,7 @@ export function useLinkedMessageWindow({
             ? latestSideStartEstimate
             : response.start + overlappingIndex
         const windowMessages =
+          loadedConversation !== null &&
           latestSideStart < response.start + response.messages.length
             ? response.messages.slice(
                 0,
