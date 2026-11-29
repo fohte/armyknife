@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::hash::Hash;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,9 +14,9 @@ use crate::infra::github::{PrNumberQuery, PrProgressInfo, PrState};
 use crate::infra::tq::{
     TqChangeEvent, TqChangeResource, TqClient, TqEvent, TqGithubLink, TqTaskSummary,
 };
-use tokio::time::Instant;
 
 mod cache;
+mod cache_refresh;
 mod task_projects;
 mod task_pull_requests;
 use super::blockers::SessionBlockerView;
@@ -28,10 +27,9 @@ use cache::{
     BLOCKER_FETCH_TIMEOUT, BlockerFetchResult, BlockerFetcher, BlockerMetadata,
     fetch_task_blockers, merge_session_task_metadata, prune_session_task_metadata,
 };
+use cache_refresh::{CACHE_TTL, CacheOperations, CacheRefresh, CacheState, RefreshingCache};
 use task_projects::fetch_task_projects;
 
-const CACHE_TTL: Duration = Duration::from_secs(30);
-const CACHE_KEY_RETENTION: Duration = Duration::from_secs(10 * 60);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(35);
 type BranchPrKey = (String, String, String);
 type NumberPrKey = (String, String, u64);
@@ -239,207 +237,6 @@ pub(super) struct SessionTaskMetadata {
     pub(super) project_names: HashMap<String, String>,
     pub(super) github_links: HashMap<String, Vec<TqGithubLink>>,
     pub(super) blockers: HashMap<String, Vec<SessionBlockerView>>,
-}
-
-struct RefreshingCache<T, K> {
-    state: tokio::sync::Mutex<CacheState<T, K>>,
-    updates: EnrichmentUpdates,
-    fetch_timeout: Duration,
-}
-
-struct CacheOperations<T, K> {
-    merge: fn(&mut T, T, &HashSet<K>),
-    prune: fn(&mut T, &HashSet<K>),
-    can_refresh: fn(&T, &K) -> bool,
-    fetched_keys: fn(&HashSet<K>, &HashSet<K>) -> HashSet<K>,
-}
-
-struct CacheRefresh<T, K> {
-    value: T,
-    failed_keys: HashSet<K>,
-}
-
-struct CacheState<T, K> {
-    value: T,
-    attempted_at: HashMap<K, Instant>,
-    // Failed fetches need a retry interval when successful entries have no TTL.
-    failed_at: HashMap<K, Instant>,
-    last_requested: HashMap<K, Instant>,
-    refresh_in_flight: bool,
-    cache_ttl: Option<Duration>,
-    generation: u64,
-}
-
-impl<T, K> RefreshingCache<T, K>
-where
-    T: Clone + Default + Send + 'static,
-    K: Clone + Eq + Hash + Send + 'static,
-{
-    async fn get_or_refresh<F, Fut>(
-        self: &Arc<Self>,
-        resource: &'static str,
-        keys: HashSet<K>,
-        fetch_timeout: Option<Duration>,
-        fetch: F,
-        operations: CacheOperations<T, K>,
-    ) -> T
-    where
-        F: FnOnce(T, HashSet<K>) -> Fut + Send + 'static,
-        Fut: Future<Output = Result<T, String>> + Send + 'static,
-    {
-        self.get_or_refresh_with_fresh_keys(resource, keys, fetch_timeout, fetch, operations)
-            .await
-            .0
-    }
-
-    async fn get_or_refresh_with_fresh_keys<F, Fut>(
-        self: &Arc<Self>,
-        resource: &'static str,
-        keys: HashSet<K>,
-        fetch_timeout: Option<Duration>,
-        fetch: F,
-        operations: CacheOperations<T, K>,
-    ) -> (T, HashSet<K>)
-    where
-        F: FnOnce(T, HashSet<K>) -> Fut + Send + 'static,
-        Fut: Future<Output = Result<T, String>> + Send + 'static,
-    {
-        self.get_or_refresh_with_partial_fresh_keys(
-            resource,
-            keys,
-            fetch_timeout,
-            move |previous, fetched_keys| async move {
-                fetch(previous, fetched_keys)
-                    .await
-                    .map(|value| CacheRefresh {
-                        value,
-                        failed_keys: HashSet::new(),
-                    })
-            },
-            operations,
-        )
-        .await
-    }
-
-    async fn get_or_refresh_with_partial_fresh_keys<F, Fut>(
-        self: &Arc<Self>,
-        resource: &'static str,
-        keys: HashSet<K>,
-        fetch_timeout: Option<Duration>,
-        fetch: F,
-        operations: CacheOperations<T, K>,
-    ) -> (T, HashSet<K>)
-    where
-        F: FnOnce(T, HashSet<K>) -> Fut + Send + 'static,
-        Fut: Future<Output = Result<CacheRefresh<T, K>, String>> + Send + 'static,
-    {
-        let mut state = self.state.lock().await;
-        let now = Instant::now();
-        for key in &keys {
-            state.last_requested.insert(key.clone(), now);
-        }
-        let stale_keys = state
-            .last_requested
-            .iter()
-            .filter(|(_, last_requested)| last_requested.elapsed() >= CACHE_KEY_RETENTION)
-            .map(|(key, _)| key.clone())
-            .collect::<HashSet<_>>();
-        for key in &stale_keys {
-            state.last_requested.remove(key);
-            state.attempted_at.remove(key);
-            state.failed_at.remove(key);
-        }
-        (operations.prune)(&mut state.value, &stale_keys);
-        let cached = state.value.clone();
-        let fresh_keys = successful_cache_keys(&state, &keys);
-        let expired_keys = keys
-            .iter()
-            .filter(|key| {
-                (operations.can_refresh)(&state.value, key)
-                    && state.attempted_at.get(*key).is_none_or(|last_attempt| {
-                        state
-                            .cache_ttl
-                            .is_some_and(|ttl| last_attempt.elapsed() >= ttl)
-                            || state
-                                .failed_at
-                                .get(*key)
-                                .is_some_and(|failed_at| failed_at.elapsed() >= CACHE_TTL)
-                    })
-            })
-            .cloned()
-            .collect::<HashSet<_>>();
-
-        if !expired_keys.is_empty() && !state.refresh_in_flight {
-            state.refresh_in_flight = true;
-            let generation = state.generation;
-            let cache = Arc::clone(self);
-            let previous = cached.clone();
-            let fetched_keys = (operations.fetched_keys)(&keys, &expired_keys);
-            let expired_keys = expired_keys.clone();
-            let fetch_timeout = fetch_timeout.unwrap_or(self.fetch_timeout);
-            tokio::spawn(async move {
-                let result = match tokio::time::timeout(
-                    fetch_timeout,
-                    fetch(previous, expired_keys),
-                )
-                .await
-                {
-                    Ok(result) => result,
-                    Err(_) => Err(format!("lookup exceeded {fetch_timeout:?}")),
-                };
-                let mut state = cache.state.lock().await;
-                let generation_matches = state.generation == generation;
-                if generation_matches {
-                    let attempted_at = Instant::now();
-                    for key in &fetched_keys {
-                        state.attempted_at.insert(key.clone(), attempted_at);
-                        if result
-                            .as_ref()
-                            .is_ok_and(|refresh| !refresh.failed_keys.contains(key))
-                        {
-                            state.failed_at.remove(key);
-                        } else {
-                            state.failed_at.insert(key.clone(), attempted_at);
-                        }
-                    }
-                }
-                match result {
-                    Ok(refresh) if generation_matches => {
-                        let successful_keys = fetched_keys
-                            .difference(&refresh.failed_keys)
-                            .cloned()
-                            .collect();
-                        (operations.merge)(&mut state.value, refresh.value, &successful_keys);
-                    }
-                    Ok(_) => {}
-                    Err(error) => {
-                        tracing::warn!(%error, resource, "Failed to refresh agent watch metadata; keeping cached values");
-                    }
-                };
-                state.refresh_in_flight = false;
-                drop(state);
-                cache.updates.notify();
-            });
-        }
-
-        (cached, fresh_keys)
-    }
-}
-
-fn successful_cache_keys<T, K>(state: &CacheState<T, K>, keys: &HashSet<K>) -> HashSet<K>
-where
-    K: Clone + Eq + Hash,
-{
-    keys.iter()
-        .filter(|key| {
-            state.attempted_at.get(*key).is_some_and(|attempted_at| {
-                state
-                    .cache_ttl
-                    .is_none_or(|cache_ttl| attempted_at.elapsed() < cache_ttl)
-            }) && !state.failed_at.contains_key(*key)
-        })
-        .cloned()
-        .collect()
 }
 
 async fn fetch_task_metadata(
@@ -650,16 +447,16 @@ mod tests {
     }
 
     #[rstest]
-    #[case::one_task_details_failure_only_marks_that_key_failed("task-failed", "task-success")]
+    #[case::one_task_details_failure_preserves_cached_key("task-failed", "task-success")]
     #[tokio::test]
     async fn one_blocker_fetch_failure_preserves_successful_results(
         #[case] failed_task_id: &str,
         #[case] successful_task_id: &str,
     ) {
         let updates = EnrichmentUpdates::new();
-        let mut receiver = updates.subscribe();
         let failed_task_id = failed_task_id.to_string();
         let successful_task_id = successful_task_id.to_string();
+        let failed_target = "https://github.com/sample-org/sample-repo/issues/31".to_string();
         let failed_task_for_fetch = failed_task_id.clone();
         let successful_task_for_fetch = successful_task_id.clone();
         let blocker_fetcher: BlockerFetcher = Arc::new(move |_, mut previous| {
@@ -681,42 +478,35 @@ mod tests {
         let pull_request_fetcher: PullRequestFetcher =
             Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
         let cache = SessionEnrichmentCache::with_blocker_fetcher(
-            updates,
+            updates.clone(),
             FETCH_TIMEOUT,
             task_fetcher,
             blocker_fetcher,
             pull_request_fetcher,
         );
+        cache
+            .seed_blockers_for_task(&failed_task_id, std::slice::from_ref(&failed_target))
+            .await;
+        let mut receiver = updates.subscribe();
         let task_ids = HashSet::from([failed_task_id.clone(), successful_task_id.clone()]);
 
         let _ = cache.task_blockers_with_fresh_keys(task_ids.clone()).await;
         wait_for_refresh(&mut receiver).await;
         let (actual_blockers, actual_fresh_task_ids) =
             cache.task_blockers_with_fresh_keys(task_ids).await;
-        let actual_failed_task_ids = cache
-            .blockers
-            .state
-            .lock()
-            .await
-            .failed_at
-            .keys()
-            .cloned()
-            .collect::<HashSet<_>>();
-
+        let expected_blockers = HashMap::from([
+            (
+                failed_task_id.clone(),
+                vec![blocker_from_target(&failed_target)],
+            ),
+            (
+                successful_task_id.clone(),
+                vec![blocker(SessionBlockerState::Waiting)],
+            ),
+        ]);
         assert_eq!(
-            (
-                actual_blockers,
-                actual_fresh_task_ids,
-                actual_failed_task_ids,
-            ),
-            (
-                HashMap::from([(
-                    successful_task_id.clone(),
-                    vec![blocker(SessionBlockerState::Waiting)],
-                )]),
-                HashSet::from([successful_task_id]),
-                HashSet::from([failed_task_id]),
-            ),
+            (actual_blockers, actual_fresh_task_ids),
+            (expected_blockers, HashSet::from([successful_task_id]),),
         );
     }
 

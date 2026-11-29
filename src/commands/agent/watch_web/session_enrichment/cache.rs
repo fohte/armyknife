@@ -323,7 +323,6 @@ pub(super) fn prune_session_task_metadata(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{CacheState, successful_cache_keys};
     use super::*;
     use crate::commands::agent::types::Session;
     use crate::infra::github::{PrCiState, PrInfo, PrProgressInfo, PrState};
@@ -352,42 +351,6 @@ mod tests {
         #[case] expected: Duration,
     ) {
         assert_eq!(blocker_fetch_timeout(task_count), expected);
-    }
-
-    #[rstest]
-    #[case::fresh(Duration::from_secs(1), false, true)]
-    #[case::expired(Duration::from_secs(31), false, false)]
-    #[case::failed(Duration::from_secs(1), true, false)]
-    fn successful_blocker_keys_exclude_expired_and_failed_results(
-        #[case] age: Duration,
-        #[case] failed: bool,
-        #[case] is_successful: bool,
-    ) {
-        let task_id = "task-sample".to_string();
-        let attempted_at = tokio::time::Instant::now() - age;
-        let state: CacheState<BlockerMetadata, String> = CacheState {
-            value: HashMap::from([(task_id.clone(), Vec::new())]),
-            attempted_at: HashMap::from([(task_id.clone(), attempted_at)]),
-            failed_at: if failed {
-                HashMap::from([(task_id.clone(), attempted_at)])
-            } else {
-                HashMap::new()
-            },
-            last_requested: HashMap::new(),
-            refresh_in_flight: false,
-            cache_ttl: Some(Duration::from_secs(30)),
-            generation: 0,
-        };
-        let expected = if is_successful {
-            HashSet::from([task_id.clone()])
-        } else {
-            HashSet::new()
-        };
-
-        assert_eq!(
-            successful_cache_keys(&state, &HashSet::from([task_id])),
-            expected,
-        );
     }
 
     fn head_info(number: u64, title: impl Into<String>, url: impl Into<String>) -> PrProgressInfo {
