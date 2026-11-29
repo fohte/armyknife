@@ -150,7 +150,9 @@ export function ConversationPane({
   } = useConversationPaneData({
     sessionId: session.id,
     linkedMessageId: linkedMessage?.id ?? null,
-    onLinkedMessageMissing: linkedMessage?.onConsumed,
+    ...(linkedMessage === null
+      ? {}
+      : { onLinkedMessageMissing: linkedMessage.onConsumed }),
     refreshKey,
     pendingOperations,
     confirm,

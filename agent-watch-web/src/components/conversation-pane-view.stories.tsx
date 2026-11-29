@@ -1014,7 +1014,6 @@ const linkWindowArgs = {
     onConsumed: () => undefined,
   },
   start: 0,
-  total: 200,
 }
 
 export const MessageLinkLandedWithGap: Story = {
@@ -1035,7 +1034,6 @@ export const MessageLinkReturnsToLatest: Story = {
   args: {
     messages: latestMessageWindow,
     start: 0,
-    total: latestMessageWindow.length,
   },
 }
 
@@ -1064,7 +1062,6 @@ export const IPhoneMessageLinkReturnsToLatest: Story = {
     messages: latestMessageWindow,
     isMobile: true,
     start: 0,
-    total: latestMessageWindow.length,
   },
   decorators: [iPhoneViewportDecorator],
 }

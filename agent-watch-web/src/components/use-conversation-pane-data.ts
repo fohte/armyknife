@@ -113,7 +113,9 @@ export function useConversationPaneData({
     refreshRef,
     setError,
     clearErrors,
-    onMessageMissing: onLinkedMessageMissing,
+    ...(onLinkedMessageMissing === undefined
+      ? {}
+      : { onMessageMissing: onLinkedMessageMissing }),
     pageLimit: INITIAL_MESSAGE_LIMIT,
   })
   const {

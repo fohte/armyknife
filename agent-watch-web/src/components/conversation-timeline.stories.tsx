@@ -116,8 +116,8 @@ const mergedMessages: ChatItem[] = [
 
 function ConversationTimelineStory({
   actions,
-  gapCount,
-  gapLoading,
+  gapCount = 0,
+  gapLoading = false,
   isMobile,
   messages,
 }: {
