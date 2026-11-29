@@ -142,12 +142,13 @@ afterEach(() => {
 
 it('keeps unsaved edits and shows the rewrite band after an external refresh', async () => {
   let documentRequests = 0
+  let externalRewrite = false
   vi.stubGlobal(
     'fetch',
     vi.fn<typeof fetch>(() => {
       documentRequests += 1
       return Promise.resolve(
-        Response.json(documentRequests === 1 ? baseDocument : latestDocument, {
+        Response.json(externalRewrite ? latestDocument : baseDocument, {
           status: 200,
         }),
       )
@@ -161,6 +162,7 @@ it('keeps unsaved edits and shows the rewrite band after an external refresh', a
         ?.value === 'Original title',
   )
   await editDraft('My title', 'My draft body.')
+  externalRewrite = true
   act(() => {
     window.dispatchEvent(new Event('review-documents-changed'))
   })
