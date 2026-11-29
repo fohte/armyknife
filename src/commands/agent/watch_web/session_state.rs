@@ -163,11 +163,11 @@ async fn set_later(
                 tracing::warn!(%error, session_id = %id, "failed to add until-done blockers");
                 LaterError::new(StatusCode::BAD_GATEWAY)
             })?;
-        save_later_after_until_done(&state, &id, &task.id, session.updated_at)
-            .map_err(LaterError::from)?;
         if let Some(enrichment) = &state.enrichment {
             enrichment.seed_blockers_for_task(&task.id, &targets).await;
         }
+        save_later_after_until_done(&state, &id, &task.id, session.updated_at)
+            .map_err(LaterError::from)?;
         tracing::debug!(task_id = %task.id, "added until-done tq task blockers");
         return Ok(StatusCode::NO_CONTENT);
     }
@@ -462,6 +462,7 @@ mod tests {
     use super::*;
     use crate::commands::agent::store;
     use crate::commands::agent::types::{Engine, Session, SessionStatus};
+    use crate::commands::agent::watch_web::EnrichmentUpdates;
     use axum::body::{Body, to_bytes};
     use axum::http::header::{HOST, ORIGIN};
     use axum::http::{Request, StatusCode};
@@ -528,9 +529,12 @@ mod tests {
         let tq_blockers = RecordingTqBlockers {
             added: Arc::clone(&added),
         };
+        let updates = EnrichmentUpdates::new();
+        let receiver = updates.subscribe();
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(dir.to_path_buf()),
             tq_blockers: Arc::new(tq_blockers),
+            enrichment: Some(SessionEnrichmentCache::new(updates)),
             ..SessionStateStore::default()
         });
 
@@ -561,6 +565,7 @@ mod tests {
                 body,
                 added.lock().unwrap().clone(),
                 store::watch_web_session_states_from(dir).unwrap(),
+                receiver.has_changed().is_ok_and(|changed| changed),
             ),
             (
                 StatusCode::NO_CONTENT,
@@ -580,6 +585,7 @@ mod tests {
                     is_compacting: false,
                     primary_task_id: None,
                 }],
+                true,
             ),
         );
     }

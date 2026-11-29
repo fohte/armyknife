@@ -717,13 +717,13 @@ mod tests {
         cache
             .seed_blockers_for_task("task-session-a", std::slice::from_ref(&target))
             .await;
-        let actual = cache
-            .task_metadata(std::slice::from_ref(&session))
-            .await
-            .blockers
-            .get("task-session-a")
-            .cloned();
-        assert_eq!(actual, Some(vec![blocker_from_target(&target)]),);
+        let actual = cache.task_metadata(std::slice::from_ref(&session)).await;
+        let mut expected = metadata(HashSet::from([session.session_id]));
+        expected.blockers.insert(
+            "task-session-a".to_string(),
+            vec![blocker_from_target(&target)],
+        );
+        assert_eq!(actual, expected);
     }
 
     #[rstest]
