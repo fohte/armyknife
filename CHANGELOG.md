@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1044](https://github.com/fohte/armyknife/compare/v0.1.1043...v0.1.1044) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** recover undelivered messages ([#2526](https://github.com/fohte/armyknife/issues/2526)) ([0af474c](https://github.com/fohte/armyknife/commit/0af474c76d4d32f6e0cb3a0dfa9f78c6611911d1))
+
 ## [0.1.1043](https://github.com/fohte/armyknife/compare/v0.1.1042...v0.1.1043) (2026-11-29)
 
 
