@@ -37,7 +37,7 @@
 
   .wait-palette-overlay[data-mobile='true'] .wait-palette-toolbar {
     min-height: 52px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 6px;
     padding: 8px 16px;
   }
@@ -50,26 +50,24 @@
 
   .wait-palette-overlay[data-mobile='true'] .wait-palette-session-chip {
     max-width: min(48vw, 230px);
+    flex: 0 1 auto;
   }
 
   .wait-palette-overlay[data-mobile='true'][data-no-task='true']
     .wait-palette-session-chip {
-    max-width: calc(100vw - 220px);
+    max-width: calc(100vw - 270px);
   }
 
   .wait-palette-overlay[data-mobile='true'] .wait-palette-selected {
-    flex-basis: 100%;
-    flex-wrap: wrap;
-    overflow: visible;
-    padding-top: 2px;
+    max-width: 34vw;
+    flex: 0 1 auto;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-top: 0;
   }
 
   .wait-palette-overlay[data-mobile='true'] .wait-palette-chip {
-    max-width: 100%;
-  }
-
-  .wait-palette-overlay[data-mobile='true'] .wait-palette-chip-title {
-    max-width: 210px;
+    max-width: none;
   }
 
   .wait-palette-overlay[data-mobile='true'] .wait-palette-cancel {
@@ -87,10 +85,24 @@
     font-weight: 450;
   }
 
+  .wait-palette-overlay[data-mobile='true'] .wait-palette-cancel:focus-visible {
+    outline: none;
+  }
+
   .wait-palette-overlay[data-mobile='true']
     .wait-palette-toolbar
     > .wait-palette-cancel {
     margin-left: auto;
+  }
+
+  .wait-palette-overlay[data-mobile='true'][data-no-task='true']
+    .wait-palette-toolbar {
+    flex-wrap: nowrap;
+  }
+
+  .wait-palette-overlay[data-mobile='true'] .wait-palette-tabs {
+    min-height: 38px;
+    padding: 0 16px 8px;
   }
 
   .wait-palette-overlay[data-mobile='true'] .wait-palette-content {
@@ -112,14 +124,29 @@
   }
 
   .wait-palette-overlay[data-mobile='true'] .wait-palette-row--session {
-    min-height: 68px;
-    padding: 0;
+    min-height: 72px;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 5px;
+    padding: 5px 18px;
   }
 
   .wait-palette-overlay[data-mobile='true']
     .wait-palette-row--session
-    .session-row-content.density-full {
-    padding: 8px 18px;
+    .session-row-content.density-compact {
+    min-width: 0;
+    padding: 0;
+  }
+
+  .wait-palette-overlay[data-mobile='true'] .wait-palette-session-side {
+    min-width: 80px;
+    gap: 3px;
+    font-size: 9px;
+  }
+
+  .wait-palette-overlay[data-mobile='true']
+    .wait-palette-session-side
+    .session-age {
+    font-size: 9px;
   }
 
   .wait-palette-overlay[data-mobile='true'] .wait-palette-summary {

@@ -136,13 +136,13 @@ pub(super) async fn wait_candidates<S: SessionSource>(
         task_ids.extend(details.subtasks.iter().map(|task| task.id.clone()));
     }
     task_ids.extend(search_results.iter().map(|candidate| candidate.id.clone()));
-    let task_summaries = source
-        .fetch_wait_task_summaries(&task_ids)
-        .await
-        .map_err(|error| {
+    let task_summaries = match source.fetch_wait_task_summaries(&task_ids).await {
+        Ok(summaries) => summaries,
+        Err(error) => {
             tracing::warn!(%error, "failed to load wait candidate task metadata");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
+            Vec::new()
+        }
+    };
     let task_summaries_by_id = task_summaries
         .iter()
         .map(|task| (task.id.as_str(), task))

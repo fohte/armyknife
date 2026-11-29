@@ -1049,6 +1049,7 @@ mod tests {
         wait_task_search_results: Vec<TqTaskSearchResult>,
         wait_task_search_queries: Arc<Mutex<Vec<String>>>,
         wait_task_summaries: Vec<TqTaskSummary>,
+        wait_task_summary_error: bool,
         pull_requests: HashMap<String, Vec<SessionPullRequestInfo>>,
         session_revisions: HashMap<String, i64>,
         session_store_dir: Option<PathBuf>,
@@ -1198,13 +1199,19 @@ mod tests {
             &self,
             task_ids: &HashSet<String>,
         ) -> impl Future<Output = anyhow::Result<Vec<TqTaskSummary>>> + Send + '_ {
+            let should_fail = self.wait_task_summary_error;
             let summaries = self
                 .wait_task_summaries
                 .iter()
                 .filter(|task| task_ids.contains(&task.id))
                 .cloned()
                 .collect::<Vec<_>>();
-            async move { Ok(summaries) }
+            async move {
+                if should_fail {
+                    anyhow::bail!("fixture wait task summary lookup failed")
+                }
+                Ok(summaries)
+            }
         }
 
         fn review_document_queue(&self, _session: &Session) -> ReviewDocumentQueue {
@@ -1406,6 +1413,7 @@ mod tests {
             wait_task_search_results: Vec::new(),
             wait_task_search_queries: Arc::default(),
             wait_task_summaries: Vec::new(),
+            wait_task_summary_error: false,
             pull_requests: HashMap::from([(
                 "child-session".to_string(),
                 vec![
@@ -2156,6 +2164,46 @@ mod tests {
                     }),
                 ),
                 vec!["sample".to_string()],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn wait_candidates_route_keeps_candidates_when_task_summaries_fail(
+        mut source: TestSessionSource,
+    ) {
+        let mut candidate_session = session(SessionStatus::Stopped);
+        candidate_session.session_id = "wait-candidate-summary-error".to_string();
+        source.all_sessions.push(candidate_session);
+        source.wait_task_summary_error = true;
+        source.wait_task_search_results = vec![TqTaskSearchResult {
+            id: "task-search-result".to_string(),
+            number: 29,
+            title: "Review a sample dependency".to_string(),
+            status: "todo".to_string(),
+        }];
+        let router = Router::new().nest("/api", router_with_source(source));
+
+        assert_eq!(
+            sessions_request(
+                &router,
+                "/api/sessions/wait-candidate-summary-error/wait-candidates?q=sample",
+            )
+            .await,
+            (
+                StatusCode::OK,
+                serde_json::json!({
+                    "related": [],
+                    "search": [{
+                        "kind": "task",
+                        "reference": "task-search-result",
+                        "title": "Review a sample dependency",
+                        "state": "todo",
+                        "isResolved": false,
+                        "number": 29,
+                    }],
+                }),
             ),
         );
     }

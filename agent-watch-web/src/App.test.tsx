@@ -6734,28 +6734,32 @@ it('renders candidate metadata and saves selected wait references', async () => 
   })
 
   const candidateRows = Array.from(
-    container.querySelectorAll<HTMLButtonElement>('.wait-palette-row'),
+    container.querySelectorAll<HTMLElement>('.wait-palette-row[role="option"]'),
     (row) => ({
-      title:
-        row.querySelector('[data-wait-candidate-title]')?.textContent ?? null,
+      title: row.getAttribute('aria-label'),
       detail:
         row.querySelector('.wait-palette-row-detail')?.textContent ?? null,
     }),
   )
   expect(candidateRows).toEqual([
     {
-      title: 'Complete a sample dependency',
+      title: '#43 Complete a sample dependency',
       detail: 'tq task · P1 · subtask of #48 · waits until it is closed',
     },
     {
-      title: 'Track a sample concern',
-      detail: 'Issue · waits until it is closed',
+      title: 'issue #29 Track a sample concern',
+      detail: 'issue · waits until it is closed',
     },
     { title: 'Review a child session', detail: null },
   ])
   const taskRow = Array.from(
-    container.querySelectorAll<HTMLButtonElement>('.wait-palette-row'),
-  ).find((row) => row.textContent.includes('Complete a sample dependency'))
+    container.querySelectorAll<HTMLElement>('.wait-palette-row[role="option"]'),
+  ).find(
+    (row) =>
+      row
+        .getAttribute('aria-label')
+        ?.endsWith('Complete a sample dependency') === true,
+  )
   if (taskRow === undefined) {
     throw new Error('The related task candidate was not rendered')
   }
@@ -6864,9 +6868,9 @@ it('omits matching sessions that share the current tq task', async () => {
   const snapshot = () => ({
     matchingTitles: Array.from(
       container.querySelectorAll(
-        '.wait-palette-group[aria-label="SESSIONS"] .wait-palette-row [data-wait-candidate-title]',
+        '.wait-palette-group[aria-label="SESSIONS"] .wait-palette-row[role="option"]',
       ),
-      (title) => title.textContent,
+      (row) => row.getAttribute('aria-label'),
     ),
   })
   expect(snapshot()).toEqual({
@@ -7019,16 +7023,14 @@ it('omits resolved work and done sessions from WaitPalette candidates', async ()
 
   const snapshot = () => ({
     candidateTitles: Array.from(
-      container.querySelectorAll(
-        '.wait-palette-row [data-wait-candidate-title]',
-      ),
-      (title) => title.textContent,
+      container.querySelectorAll('.wait-palette-row[role="option"]'),
+      (row) => row.getAttribute('aria-label'),
     ),
   })
   expect(snapshot()).toEqual({
     candidateTitles: [
       'Complete a sample dependency',
-      'Track a sample concern',
+      'issue #42 Track a sample concern',
       'Sample active search session',
     ],
   })
@@ -7104,10 +7106,8 @@ it('shows task matches after the WaitPalette search debounce', async () => {
 
   const snapshot = () => ({
     candidateTitles: Array.from(
-      container.querySelectorAll(
-        '.wait-palette-row [data-wait-candidate-title]',
-      ),
-      (title) => title.textContent,
+      container.querySelectorAll('.wait-palette-row[role="option"]'),
+      (row) => row.getAttribute('aria-label'),
     ),
     requests: fetchMock.mock.calls
       .map(([request]) => requestUrl(request))
@@ -7213,9 +7213,11 @@ it('filters to tq tasks when the search starts with #', async () => {
       container.querySelectorAll<HTMLElement>('.wait-palette-group'),
       (group) => ({
         title: group.getAttribute('aria-label'),
-        candidateTitles: Array.from(
-          group.querySelectorAll<HTMLElement>('[data-wait-candidate-title]'),
-          (title) => title.textContent,
+        candidateNames: Array.from(
+          group.querySelectorAll<HTMLElement>(
+            '.wait-palette-row[role="option"]',
+          ),
+          (row) => row.getAttribute('aria-label'),
         ),
       }),
     ),
@@ -7229,7 +7231,7 @@ it('filters to tq tasks when the search starts with #', async () => {
     groups: [
       {
         title: 'TQ TASKS',
-        candidateTitles: [
+        candidateNames: [
           'Sketch an imaginary plan',
           'Inspect an imaginary task',
         ],
@@ -7289,8 +7291,9 @@ it('keeps the selection and palette open when saving wait conditions fails', asy
     dispatchKey(window, '6')
     await flushAsyncState()
   })
-  const taskRow =
-    container.querySelector<HTMLButtonElement>('.wait-palette-row')
+  const taskRow = container.querySelector<HTMLElement>(
+    '.wait-palette-row[role="option"]',
+  )
   if (taskRow === null)
     throw new Error('The related task candidate was not rendered')
   await act(async () => {
@@ -7370,8 +7373,9 @@ it('keeps WaitPalette open and disables Wait while saving', async () => {
     dispatchKey(window, '6')
     await flushAsyncState()
   })
-  const taskRow =
-    container.querySelector<HTMLButtonElement>('.wait-palette-row')
+  const taskRow = container.querySelector<HTMLElement>(
+    '.wait-palette-row[role="option"]',
+  )
   if (taskRow === null)
     throw new Error('The related task candidate was not rendered')
   await act(async () => {
@@ -7463,23 +7467,22 @@ it('selects a WaitPalette candidate with the keyboard', async () => {
     dispatchKey(input, 'ArrowDown')
     await flushAsyncState()
   })
-  const activeRow = container.querySelector<HTMLButtonElement>(
+  const activeRow = container.querySelector<HTMLElement>(
     '.wait-palette-row[data-active="true"]',
   )
   if (activeRow === null)
     throw new Error('Active candidate row was not rendered')
   await act(async () => {
-    dispatchKey(activeRow, ' ')
+    dispatchKey(input, ' ')
     await flushAsyncState()
   })
 
   const snapshot = () => ({
     activeCandidateTitles: Array.from(
-      container.querySelectorAll<HTMLButtonElement>(
+      container.querySelectorAll<HTMLElement>(
         '.wait-palette-row[data-active="true"]',
       ),
-      (row) =>
-        row.querySelector('[data-wait-candidate-title]')?.textContent ?? null,
+      (row) => row.getAttribute('aria-label'),
     ),
     selectedCandidateTitles: Array.from(
       container.querySelectorAll('.wait-palette-chip-title'),
@@ -7542,8 +7545,13 @@ it('shows candidate loading and save errors together', async () => {
     await flushAsyncState()
   })
   const candidate = Array.from(
-    container.querySelectorAll<HTMLButtonElement>('.wait-palette-row'),
-  ).find((row) => row.textContent.includes('Complete a sample dependency'))
+    container.querySelectorAll<HTMLElement>('.wait-palette-row[role="option"]'),
+  ).find(
+    (row) =>
+      row
+        .getAttribute('aria-label')
+        ?.endsWith('Complete a sample dependency') === true,
+  )
   if (candidate === undefined) {
     throw new Error('The related task candidate was not rendered')
   }

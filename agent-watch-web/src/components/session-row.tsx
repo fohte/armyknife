@@ -51,6 +51,7 @@ type SessionRowProps = {
   density?: 'full' | 'compact' | 'compact-phone'
   isMobile?: boolean
   showWaitingReason?: boolean
+  showAge?: boolean
   metaSuffix?: string
 }
 
@@ -63,7 +64,7 @@ function formatElapsedTime(totalSeconds: number) {
   return `${String(Math.floor(hours / 24))}d`
 }
 
-function SessionAge({ elapsedSeconds }: { elapsedSeconds: number }) {
+export function SessionAge({ elapsedSeconds }: { elapsedSeconds: number }) {
   const startedAt = useSessionElapsedStartedAt()
   if (startedAt === null) {
     return (
@@ -142,6 +143,7 @@ export function SessionRow({
   density = 'full',
   isMobile = false,
   showWaitingReason = false,
+  showAge = true,
   metaSuffix,
 }: SessionRowProps) {
   const role = rolePresentation(session.workType)
@@ -210,7 +212,6 @@ export function SessionRow({
         <span className="session-title-line">
           <span
             className={`session-title${session.unread === true ? ' is-unread' : ''}`}
-            data-wait-candidate-title=""
             title={session.title}
           >
             {session.title}
@@ -218,7 +219,9 @@ export function SessionRow({
           {session.vibeMode === undefined ? null : (
             <VibeIndicator mode={session.vibeMode} />
           )}
-          <SessionAge elapsedSeconds={session.elapsedSeconds} />
+          {showAge ? (
+            <SessionAge elapsedSeconds={session.elapsedSeconds} />
+          ) : null}
         </span>
         {showPreview && rowPreview.length > 0 ? (
           <span className="session-preview">{rowPreview}</span>

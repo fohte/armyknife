@@ -2,13 +2,19 @@ import '#components/wait-palette.css'
 import '#components/wait-palette-mobile.css'
 
 import { Search } from 'lucide-react'
-import { type RefObject, useEffect, useRef } from 'react'
+import { type RefObject, useEffect, useRef, useState } from 'react'
 
 import { useFocusTrap } from '#components/use-focus-trap'
 import {
+  waitCandidateDomId,
+  waitCandidateGroupDomId,
   WaitPaletteCandidateGroup,
   WaitPaletteSelectedChips,
 } from '#components/wait-palette-candidates'
+import {
+  joinedWaitConditions,
+  savedBlockersSentence,
+} from '#components/wait-palette-summary'
 import type {
   WaitCandidate,
   WaitPaletteError,
@@ -30,7 +36,7 @@ type WaitPaletteProps = {
   selectedCandidates?: readonly WaitCandidate[]
   query?: string
   activeCandidateId?: string | null
-  onActiveCandidateChange?: (candidateId: string) => void
+  onActiveCandidateChange?: (candidateId: string | null) => void
   isMobile?: boolean
   isLoading?: boolean
   isSubmitting?: boolean
@@ -40,41 +46,6 @@ type WaitPaletteProps = {
   onRemoveCandidate?: (candidate: WaitCandidate) => void
   onWait?: () => void
   onCancel?: () => void
-}
-
-function selectedCondition(candidate: WaitCandidate) {
-  switch (candidate.kind) {
-    case 'task':
-      return candidate.number === undefined
-        ? `${candidate.title} is closed`
-        : `tq #${String(candidate.number)} is closed`
-    case 'pull-request':
-      return candidate.number === undefined
-        ? `${candidate.title} is merged`
-        : `PR #${String(candidate.number)} is merged`
-    case 'issue':
-      return candidate.number === undefined
-        ? `${candidate.title} is closed`
-        : `issue #${String(candidate.number)} is closed`
-    case 'session': {
-      const task = candidate.sessionDetails?.task
-      return task === null || task === undefined
-        ? `the tq task for session “${candidate.title}” is closed`
-        : `tq #${String(task.number)} is closed`
-    }
-  }
-}
-
-function joinedConditions(candidates: readonly WaitCandidate[]) {
-  const values = candidates.map(selectedCondition)
-  if (values.length < 2) return values[0] ?? ''
-  return `${values.slice(0, -1).join(', ')} and ${values.at(-1) ?? ''}`
-}
-
-function savedBlockersSentence(task: WaitCandidate) {
-  return task.number === undefined
-    ? 'Saved as blockers on its tq task.'
-    : `Saved as blockers on tq #${String(task.number)}.`
 }
 
 function SessionChip({ title, category }: { title: string; category: string }) {
@@ -93,21 +64,41 @@ function SessionChip({ title, category }: { title: string; category: string }) {
 function SearchField({
   query,
   searchRef,
+  activeCandidateId,
+  controlledListIds,
   onQueryChange,
+  onSearchChanged,
 }: {
   query: string
   searchRef: RefObject<HTMLInputElement | null>
+  activeCandidateId: string | null
+  controlledListIds: string
   onQueryChange?: ((query: string) => void) | undefined
+  onSearchChanged?: (() => void) | undefined
 }) {
   return (
     <label className="wait-palette-search">
       <Search aria-hidden="true" />
       <input
+        aria-autocomplete="list"
         aria-label="Search sessions, tasks, issues, and pull requests"
+        aria-activedescendant={
+          activeCandidateId === null
+            ? undefined
+            : waitCandidateDomId(activeCandidateId)
+        }
+        aria-controls={
+          controlledListIds.length === 0 ? undefined : controlledListIds
+        }
+        aria-expanded={controlledListIds.length > 0}
         placeholder="Search tq tasks, issues, PRs and sessions"
         ref={searchRef}
+        role="combobox"
         value={query}
-        onChange={(event) => onQueryChange?.(event.currentTarget.value)}
+        onChange={(event) => {
+          onSearchChanged?.()
+          onQueryChange?.(event.currentTarget.value)
+        }}
       />
     </label>
   )
@@ -136,6 +127,11 @@ export function WaitPalette({
 }: WaitPaletteProps) {
   const dialogRef = useRef<HTMLElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
+  const [scope, setScope] = useState<
+    'all' | 'sessions' | 'tasks' | 'issues-and-prs'
+  >('all')
+  const [activeCandidateWasNavigated, setActiveCandidateWasNavigated] =
+    useState(false)
   useEffect(() => {
     if (activeCandidateId === null) return
     const activeRow = dialogRef.current?.querySelector<HTMLElement>(
@@ -158,6 +154,13 @@ export function WaitPalette({
   const noTask = sessionTask === null
   const selectedIds = selectedCandidates.map(({ id }) => id)
   const searching = query.trim().length > 0
+  const activeScope = query.trim().startsWith('#') ? 'tasks' : scope
+  const matchesScope = (candidate: WaitCandidate) => {
+    if (activeScope === 'all') return true
+    if (activeScope === 'sessions') return candidate.kind === 'session'
+    if (activeScope === 'tasks') return candidate.kind === 'task'
+    return candidate.kind === 'issue' || candidate.kind === 'pull-request'
+  }
   const groupedCandidates: {
     title: string
     candidates: readonly WaitCandidate[]
@@ -165,22 +168,36 @@ export function WaitPalette({
     ? [
         {
           title: 'TQ TASKS',
-          candidates: candidates.filter(({ kind }) => kind === 'task'),
+          candidates: candidates.filter(
+            (candidate) => candidate.kind === 'task' && matchesScope(candidate),
+          ),
         },
         {
           title: 'ISSUES AND PRS',
           candidates: candidates.filter(
-            ({ kind }) => kind === 'issue' || kind === 'pull-request',
+            (candidate) =>
+              (candidate.kind === 'issue' ||
+                candidate.kind === 'pull-request') &&
+              matchesScope(candidate),
           ),
         },
         {
           title: 'SESSIONS',
-          candidates: candidates.filter(({ kind }) => kind === 'session'),
+          candidates: candidates.filter(
+            (candidate) =>
+              candidate.kind === 'session' && matchesScope(candidate),
+          ),
         },
       ]
     : [
-        { title: 'RELATED TO THIS SESSION', candidates: relatedCandidates },
-        { title: 'RECENT', candidates: recentCandidates },
+        {
+          title: 'RELATED TO THIS SESSION',
+          candidates: relatedCandidates.filter(matchesScope),
+        },
+        {
+          title: 'RECENT',
+          candidates: recentCandidates.filter(matchesScope),
+        },
       ]
   const visibleGroups = groupedCandidates.filter(
     ({ candidates: groupCandidates }) => groupCandidates.length > 0,
@@ -188,6 +205,14 @@ export function WaitPalette({
   const keyboardCandidates = visibleGroups
     .flatMap(({ candidates: groupCandidates }) => groupCandidates)
     .filter((candidate) => candidate.disabled !== true)
+  const visibleActiveCandidateId = keyboardCandidates.some(
+    ({ id }) => id === activeCandidateId,
+  )
+    ? activeCandidateId
+    : null
+  const controlledListIds = visibleGroups
+    .map(({ title }) => waitCandidateGroupDomId(title))
+    .join(' ')
   const waitButtonDisabled =
     noTask || selectedCandidates.length === 0 || isSubmitting
   const waitButtonLabel = isSubmitting
@@ -216,6 +241,7 @@ export function WaitPalette({
             return
           }
           if (
+            event.target === searchRef.current &&
             (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
             !isSubmitting &&
             keyboardCandidates.length > 0
@@ -234,26 +260,18 @@ export function WaitPalette({
                   keyboardCandidates.length
             const nextCandidate = keyboardCandidates[nextIndex]
             if (nextCandidate !== undefined) {
-              const nextRow = Array.from(
-                dialogRef.current?.querySelectorAll<HTMLButtonElement>(
-                  '.wait-palette-row',
-                ) ?? [],
-              ).find((row) => row.dataset['candidateId'] === nextCandidate.id)
-              if (nextRow === undefined) {
-                onActiveCandidateChange?.(nextCandidate.id)
-              } else {
-                nextRow.focus()
-              }
+              onActiveCandidateChange?.(nextCandidate.id)
+              setActiveCandidateWasNavigated(true)
             }
             return
           }
           if (
             event.key === ' ' &&
-            event.target instanceof HTMLElement &&
-            event.target.matches('.wait-palette-row') &&
+            event.target === searchRef.current &&
             !noTask &&
             !isSubmitting &&
-            activeCandidateId !== null
+            activeCandidateId !== null &&
+            (!searching || activeCandidateWasNavigated)
           ) {
             const activeCandidate = keyboardCandidates.find(
               (candidate) => candidate.id === activeCandidateId,
@@ -262,16 +280,6 @@ export function WaitPalette({
               event.preventDefault()
               onToggleCandidate?.(activeCandidate)
             }
-            return
-          }
-          if (
-            event.key === 'Enter' &&
-            !event.metaKey &&
-            !event.ctrlKey &&
-            event.target instanceof HTMLElement &&
-            event.target.matches('.wait-palette-row')
-          ) {
-            event.preventDefault()
             return
           }
           if (
@@ -290,7 +298,13 @@ export function WaitPalette({
           {isMobile && !noTask ? (
             <div className="wait-palette-mobile-search-row">
               <SearchField
+                activeCandidateId={visibleActiveCandidateId}
+                controlledListIds={controlledListIds}
                 onQueryChange={onQueryChange}
+                onSearchChanged={() => {
+                  setActiveCandidateWasNavigated(false)
+                  onActiveCandidateChange?.(null)
+                }}
                 query={query}
                 searchRef={searchRef}
               />
@@ -317,13 +331,16 @@ export function WaitPalette({
             ) : null}
             {!isMobile && !noTask ? (
               <SearchField
+                activeCandidateId={visibleActiveCandidateId}
+                controlledListIds={controlledListIds}
                 onQueryChange={onQueryChange}
+                onSearchChanged={() => {
+                  setActiveCandidateWasNavigated(false)
+                  onActiveCandidateChange?.(null)
+                }}
                 query={query}
                 searchRef={searchRef}
               />
-            ) : null}
-            {!isMobile && !noTask ? (
-              <kbd className="wait-palette-escape">esc</kbd>
             ) : null}
             {isMobile && noTask ? (
               <button
@@ -336,6 +353,32 @@ export function WaitPalette({
               </button>
             ) : null}
           </div>
+          {noTask ? null : (
+            <div aria-label="Filter candidates" className="wait-palette-tabs">
+              {(
+                [
+                  ['all', 'All'],
+                  ['sessions', 'Sessions'],
+                  ['tasks', 'tq tasks #'],
+                  ['issues-and-prs', 'Issues and PRs'],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  aria-pressed={activeScope === value}
+                  className="wait-palette-tab"
+                  key={value}
+                  type="button"
+                  onClick={() => {
+                    setScope(value)
+                    setActiveCandidateWasNavigated(false)
+                    onActiveCandidateChange?.(null)
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
         </header>
         <div className="wait-palette-content">
           {noTask ? (
@@ -373,7 +416,6 @@ export function WaitPalette({
                   key={group.title}
                   activeCandidateId={activeCandidateId}
                   candidates={group.candidates}
-                  onActiveCandidateChange={onActiveCandidateChange}
                   onToggleCandidate={onToggleCandidate}
                   selectedIds={selectedIds}
                   title={group.title}
@@ -384,7 +426,7 @@ export function WaitPalette({
         </div>
         {!noTask && selectedCandidates.length > 0 ? (
           <div aria-label="Wait summary" className="wait-palette-summary">
-            <p>Waits until {joinedConditions(selectedCandidates)}</p>
+            <p>Waits until {joinedWaitConditions(selectedCandidates)}</p>
             <p>{savedBlockersSentence(sessionTask)}</p>
           </div>
         ) : null}

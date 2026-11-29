@@ -1,18 +1,56 @@
-import { Check, CircleDot, GitPullRequest, X } from 'lucide-react'
+import '#components/wait-palette.css'
 
-import { SessionRow } from '#components/session-row'
+import { Check, CircleDot, GitPullRequest } from 'lucide-react'
+
+import { SessionAge, SessionRow } from '#components/session-row'
 import type {
   WaitCandidate,
   WaitCandidateKind,
 } from '#components/wait-palette-types'
 
+export function waitCandidateDomId(candidateId: string) {
+  return `wait-candidate-${encodeURIComponent(candidateId)}`
+}
+
+export function waitCandidateGroupDomId(title: string) {
+  return `wait-candidate-group-${encodeURIComponent(title)}`
+}
+
 function candidateReference(candidate: WaitCandidate) {
-  if (candidate.number === undefined) {
-    return candidate.kind === 'session' ? 'Session' : ''
+  if (candidate.number === undefined) return ''
+  switch (candidate.kind) {
+    case 'task':
+      return `#${String(candidate.number)}`
+    case 'pull-request':
+      return `PR #${String(candidate.number)}`
+    case 'issue':
+      return `issue #${String(candidate.number)}`
+    case 'session':
+      return ''
   }
-  return candidate.kind === 'pull-request'
-    ? `PR #${String(candidate.number)}`
-    : `#${String(candidate.number)}`
+}
+
+function selectedCandidateReference(candidate: WaitCandidate) {
+  if (candidate.number === undefined) {
+    return candidate.title
+  }
+  switch (candidate.kind) {
+    case 'task':
+      return `tq #${String(candidate.number)}`
+    case 'pull-request':
+      return `PR #${String(candidate.number)}`
+    case 'issue':
+      return `issue #${String(candidate.number)}`
+    case 'session':
+      return candidate.title
+  }
+}
+
+function candidateAccessibleName(candidate: WaitCandidate) {
+  const reference = candidateReference(candidate)
+  return [reference, candidate.title]
+    .filter((part) => part.length > 0)
+    .join(' ')
 }
 
 function CandidateKindIcon({ kind }: { kind: WaitCandidateKind }) {
@@ -73,7 +111,7 @@ function candidateDescription(candidate: WaitCandidate) {
       .join(' · ')
   }
   if (candidate.kind === 'issue') {
-    return ['Issue', candidate.repository, 'waits until it is closed']
+    return ['issue', candidate.repository, 'waits until it is closed']
       .filter((part): part is string => part !== undefined)
       .join(' · ')
   }
@@ -87,27 +125,20 @@ function CandidateChip({
   candidate: WaitCandidate
   onRemove?: ((candidate: WaitCandidate) => void) | undefined
 }) {
+  const reference = selectedCandidateReference(candidate)
   return (
     <span className="wait-palette-chip">
-      <CandidateKindIcon kind={candidate.kind} />
-      {candidateReference(candidate).length === 0 ? null : (
-        <code className="wait-palette-chip-reference">
-          {candidateReference(candidate)}
-        </code>
-      )}
-      <span className="wait-palette-chip-title" title={candidate.title}>
-        {candidate.title}
-      </span>
+      <span className="wait-palette-chip-title">{reference}</span>
       {onRemove === undefined ? null : (
         <button
-          aria-label={`Remove ${candidateReference(candidate)}${candidateReference(candidate).length === 0 ? '' : ' '}${candidate.title}`}
+          aria-label={`Remove ${reference}`}
           className="wait-palette-chip-remove"
           type="button"
           onClick={() => {
             onRemove(candidate)
           }}
         >
-          <X aria-hidden="true" />
+          ×
         </button>
       )}
     </span>
@@ -138,13 +169,11 @@ function CandidateRow({
   candidate,
   selected,
   active,
-  onActiveCandidateChange,
   onToggle,
 }: {
   candidate: WaitCandidate
   selected: boolean
   active: boolean
-  onActiveCandidateChange?: ((candidateId: string) => void) | undefined
   onToggle?: ((candidate: WaitCandidate) => void) | undefined
 }) {
   const rightContent =
@@ -159,25 +188,25 @@ function CandidateRow({
     ) : null
 
   return (
-    <button
-      aria-pressed={selected}
+    <div
+      aria-disabled={candidate.disabled === true ? true : undefined}
+      aria-label={candidateAccessibleName(candidate)}
+      aria-selected={selected}
       className={`wait-palette-row${candidate.kind === 'session' ? ' wait-palette-row--session' : ''}`}
       data-active={active || undefined}
       data-candidate-id={candidate.id}
       data-selected={selected || undefined}
-      disabled={candidate.disabled}
-      type="button"
-      onClick={() => onToggle?.(candidate)}
-      onFocus={() => onActiveCandidateChange?.(candidate.id)}
-      onMouseEnter={() => onActiveCandidateChange?.(candidate.id)}
+      id={waitCandidateDomId(candidate.id)}
+      role="option"
+      onClick={() => {
+        if (candidate.disabled !== true) onToggle?.(candidate)
+      }}
     >
       {candidate.kind === 'session' && candidate.sessionDetails ? (
         <SessionRow
-          density="full"
+          density="compact"
           session={candidate.sessionDetails}
-          {...(candidate.waitsForTask === undefined
-            ? {}
-            : { metaSuffix: candidate.waitsForTask })}
+          showAge={false}
         />
       ) : (
         <>
@@ -187,12 +216,9 @@ function CandidateRow({
           <span className="wait-palette-row-copy">
             <span className="wait-palette-row-title">
               {candidate.number === undefined ? null : (
-                <code>
-                  {candidate.kind === 'pull-request' ? 'PR ' : ''}#
-                  {String(candidate.number)}
-                </code>
+                <code>{candidateReference(candidate)}</code>
               )}
-              <strong data-wait-candidate-title="">{candidate.title}</strong>
+              <strong>{candidate.title}</strong>
             </span>
             {candidateDescription(candidate) === null ? null : (
               <span className="wait-palette-row-detail">
@@ -202,8 +228,18 @@ function CandidateRow({
           </span>
         </>
       )}
+      {candidate.kind === 'session' && candidate.sessionDetails ? (
+        <span className="wait-palette-session-side">
+          <SessionAge
+            elapsedSeconds={candidate.sessionDetails.elapsedSeconds}
+          />
+          {candidate.waitsForTask === undefined ? null : (
+            <span>{candidate.waitsForTask}</span>
+          )}
+        </span>
+      ) : null}
       {rightContent}
-    </button>
+    </div>
   )
 }
 
@@ -212,14 +248,12 @@ export function WaitPaletteCandidateGroup({
   candidates,
   selectedIds,
   activeCandidateId,
-  onActiveCandidateChange,
   onToggleCandidate,
 }: {
   title: string
   candidates: readonly WaitCandidate[]
   selectedIds: readonly string[]
   activeCandidateId: string | null
-  onActiveCandidateChange?: ((candidateId: string) => void) | undefined
   onToggleCandidate?: ((candidate: WaitCandidate) => void) | undefined
 }) {
   if (candidates.length === 0) return null
@@ -227,16 +261,22 @@ export function WaitPaletteCandidateGroup({
   return (
     <section className="wait-palette-group" aria-label={title}>
       <h3>{title}</h3>
-      {candidates.map((candidate) => (
-        <CandidateRow
-          key={candidate.id}
-          active={candidate.id === activeCandidateId}
-          candidate={candidate}
-          selected={selectedIds.includes(candidate.id)}
-          onActiveCandidateChange={onActiveCandidateChange}
-          onToggle={onToggleCandidate}
-        />
-      ))}
+      <div
+        aria-label={title}
+        className="wait-palette-options"
+        id={waitCandidateGroupDomId(title)}
+        role="listbox"
+      >
+        {candidates.map((candidate) => (
+          <CandidateRow
+            key={candidate.id}
+            active={candidate.id === activeCandidateId}
+            candidate={candidate}
+            selected={selectedIds.includes(candidate.id)}
+            onToggle={onToggleCandidate}
+          />
+        ))}
+      </div>
     </section>
   )
 }

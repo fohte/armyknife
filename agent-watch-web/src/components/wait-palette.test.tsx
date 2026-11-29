@@ -7,6 +7,7 @@ import { type WaitCandidate, WaitPalette } from '#components/wait-palette'
 
 const task: WaitCandidate = {
   id: 'task-imaginary-plan',
+  reference: 'task-imaginary-plan',
   kind: 'task',
   number: 713,
   title: 'Outline a fictional feature',
@@ -30,6 +31,7 @@ const issue: WaitCandidate = {
 }
 const session: WaitCandidate = {
   id: 'session-imaginary-review',
+  reference: 'task-imaginary-plan',
   kind: 'session',
   title: 'Review an imaginary plan',
   waitsForTask: 'waits for tq #713',
@@ -78,8 +80,10 @@ function renderPalette(
 
 function InteractivePalette({
   onToggleCandidate,
+  query = '',
 }: {
   onToggleCandidate: (candidate: WaitCandidate) => void
+  query?: string
 }) {
   const [activeCandidateId, setActiveCandidateId] = useState<string | null>(
     null,
@@ -87,9 +91,10 @@ function InteractivePalette({
   return (
     <WaitPalette
       activeCandidateId={activeCandidateId}
-      candidates={[pullRequest, issue]}
+      candidates={query.length === 0 ? [pullRequest, issue] : [task]}
       onActiveCandidateChange={setActiveCandidateId}
       onToggleCandidate={onToggleCandidate}
+      query={query}
       recentCandidates={[]}
       relatedCandidates={[task, session]}
       sessionTask={task}
@@ -107,6 +112,10 @@ function pressKey(target: HTMLElement, key: string, isComposing = false) {
   })
   target.dispatchEvent(event)
   return event
+}
+
+function candidateName(row: Element) {
+  return row.getAttribute('aria-label')
 }
 
 beforeEach(() => {
@@ -163,22 +172,64 @@ it('groups search results by candidate type', () => {
   expect(
     Array.from(container.querySelectorAll('.wait-palette-group'), (group) => ({
       title: group.getAttribute('aria-label'),
-      candidateTitles: Array.from(
-        group.querySelectorAll('[data-wait-candidate-title]'),
-        (title) => title.textContent,
+      candidateNames: Array.from(
+        group.querySelectorAll('[role="option"]'),
+        candidateName,
       ),
     })),
   ).toEqual([
-    { title: 'TQ TASKS', candidateTitles: ['Outline a fictional feature'] },
+    { title: 'TQ TASKS', candidateNames: ['#713 Outline a fictional feature'] },
     {
       title: 'ISSUES AND PRS',
-      candidateTitles: [
-        'Publish an imaginary update',
-        'Track a fictional concern',
+      candidateNames: [
+        'PR #821 Publish an imaginary update',
+        'issue #934 Track a fictional concern',
       ],
     },
-    { title: 'SESSIONS', candidateTitles: ['Review an imaginary plan'] },
+    { title: 'SESSIONS', candidateNames: ['Review an imaginary plan'] },
   ])
+})
+
+it('filters search results with the scope tabs below the toolbar', () => {
+  renderPalette({
+    query: 'imaginary',
+    candidates: [task, pullRequest, issue, session],
+    relatedCandidates: [],
+  })
+  const issuesTab = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('.wait-palette-tab'),
+  ).find((tab) => tab.textContent === 'Issues and PRs')
+  if (issuesTab === undefined)
+    throw new Error('Issues and PRs tab was not rendered')
+
+  act(() => {
+    issuesTab.click()
+  })
+
+  const snapshot = () => ({
+    tabNames: Array.from(
+      container.querySelectorAll('.wait-palette-tab'),
+      (tab) => tab.textContent,
+    ),
+    selectedTab: issuesTab.getAttribute('aria-pressed'),
+    groupNames: Array.from(
+      container.querySelectorAll('.wait-palette-group'),
+      (group) => group.getAttribute('aria-label'),
+    ),
+    candidateNames: Array.from(
+      container.querySelectorAll('[role="option"]'),
+      candidateName,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    tabNames: ['All', 'Sessions', 'tq tasks #', 'Issues and PRs'],
+    selectedTab: 'true',
+    groupNames: ['ISSUES AND PRS'],
+    candidateNames: [
+      'PR #821 Publish an imaginary update',
+      'issue #934 Track a fictional concern',
+    ],
+  })
 })
 
 it('shows Wait and the empty state when nothing is selected', () => {
@@ -241,6 +292,22 @@ it('describes a selected session by its linked task', () => {
   ])
 })
 
+it('summarizes the same blocker reference only once', () => {
+  renderPalette({ selectedCandidates: [session, task] })
+
+  const snapshot = () => ({
+    summary: Array.from(
+      container.querySelectorAll('.wait-palette-summary p'),
+      (line) => line.textContent,
+    ),
+    waitLabel: container.querySelector('.wait-palette-wait')?.textContent,
+  })
+  expect(snapshot()).toEqual({
+    summary: ['Waits until tq #713 is closed', 'Saved as blockers on tq #713.'],
+    waitLabel: 'Wait for 2⌘ ↵',
+  })
+})
+
 it('moves with arrow keys and toggles the active candidate with Space', () => {
   const onToggleCandidate = vi.fn<(candidate: WaitCandidate) => void>()
   root = createRoot(container)
@@ -258,23 +325,25 @@ it('moves with arrow keys and toggles the active candidate with Space', () => {
   act(() => {
     downEvent = pressKey(input, 'ArrowDown')
   })
-  const activeRow = container.querySelector<HTMLButtonElement>(
+  const activeRow = container.querySelector<HTMLElement>(
     '.wait-palette-row[data-active="true"]',
   )
   if (activeRow === null)
     throw new Error('Active candidate row was not rendered')
   act(() => {
-    spaceEvent = pressKey(activeRow, ' ')
+    spaceEvent = pressKey(input, ' ')
   })
   act(() => {
-    enterEvent = pressKey(activeRow, 'Enter')
+    enterEvent = pressKey(input, 'Enter')
   })
 
   const snapshot = () => ({
-    activeCandidateTitles: Array.from(
+    activeCandidateNames: Array.from(
       container.querySelectorAll('.wait-palette-row[data-active="true"]'),
-      (row) => row.querySelector('[data-wait-candidate-title]')?.textContent,
+      candidateName,
     ),
+    inputRemainsFocused: document.activeElement === input,
+    inputActiveDescendant: input.getAttribute('aria-activedescendant'),
     toggledCandidates: onToggleCandidate.mock.calls.map(([candidate]) => ({
       id: candidate.id,
       title: candidate.title,
@@ -292,19 +361,75 @@ it('moves with arrow keys and toggles the active candidate with Space', () => {
     ],
   })
   expect(snapshot()).toEqual({
-    activeCandidateTitles: ['Outline a fictional feature'],
+    activeCandidateNames: ['#713 Outline a fictional feature'],
+    inputRemainsFocused: true,
+    inputActiveDescendant: activeRow.id,
     toggledCandidates: [
       { id: 'task-imaginary-plan', title: 'Outline a fictional feature' },
     ],
     keyboardHints: ['Space Add'],
     filterHint: '# tq task',
-    defaultPrevented: [true, true, true],
+    defaultPrevented: [true, true, false],
+  })
+})
+
+it('adds a search result with Space after keyboard navigation', () => {
+  const onToggleCandidate = vi.fn<(candidate: WaitCandidate) => void>()
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <InteractivePalette
+        onToggleCandidate={onToggleCandidate}
+        query="imaginary"
+      />,
+    )
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+
+  let arrowEvent: KeyboardEvent | undefined
+  let spaceEvent: KeyboardEvent | undefined
+  act(() => {
+    arrowEvent = pressKey(input, 'ArrowDown')
+  })
+  act(() => {
+    spaceEvent = pressKey(input, ' ')
+  })
+
+  const snapshot = () => ({
+    activeName: container
+      .querySelector('.wait-palette-row[data-active="true"]')
+      ?.getAttribute('aria-label'),
+    inputRemainsFocused: document.activeElement === input,
+    toggledCandidates: onToggleCandidate.mock.calls.map(([candidate]) => ({
+      id: candidate.id,
+      title: candidate.title,
+    })),
+    defaultPrevented: [
+      arrowEvent?.defaultPrevented,
+      spaceEvent?.defaultPrevented,
+    ],
+  })
+  expect(snapshot()).toEqual({
+    activeName: '#713 Outline a fictional feature',
+    inputRemainsFocused: true,
+    toggledCandidates: [
+      { id: 'task-imaginary-plan', title: 'Outline a fictional feature' },
+    ],
+    defaultPrevented: [true, true],
   })
 })
 
 it('keeps spaces available for search while a candidate is active', () => {
   const onToggleCandidate = vi.fn<(candidate: WaitCandidate) => void>()
-  renderPalette({ activeCandidateId: task.id, onToggleCandidate })
+  renderPalette({
+    activeCandidateId: task.id,
+    onToggleCandidate,
+    query: 'imaginary',
+    candidates: [task],
+  })
   const input = container.querySelector<HTMLInputElement>(
     '[aria-label="Search sessions, tasks, issues, and pull requests"]',
   )
@@ -354,7 +479,7 @@ it('leaves Space activation to a focused non-candidate button', () => {
 })
 
 it('ignores navigation and selection keys while an IME composition is active', () => {
-  const onActiveCandidateChange = vi.fn<(id: string) => void>()
+  const onActiveCandidateChange = vi.fn<(id: string | null) => void>()
   const onToggleCandidate = vi.fn<(candidate: WaitCandidate) => void>()
   renderPalette({
     activeCandidateId: task.id,
@@ -445,8 +570,6 @@ it.each([false, true])(
     const snapshot = () => ({
       searchCount: container.querySelectorAll('.wait-palette-search').length,
       footerCount: container.querySelectorAll('.wait-palette-footer').length,
-      desktopEscapeHintCount: container.querySelectorAll('.wait-palette-escape')
-        .length,
       chips: Array.from(
         container.querySelectorAll(
           '.wait-palette-entry-chip, .wait-palette-session-chip',
@@ -461,7 +584,6 @@ it.each([false, true])(
     expect(snapshot()).toEqual({
       searchCount: 0,
       footerCount: 0,
-      desktopEscapeHintCount: 0,
       chips: ['› Later until done…', 'Prepare an imaginary announcement'],
       heading: 'This session has no tq task',
       description:
