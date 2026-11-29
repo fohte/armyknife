@@ -189,3 +189,150 @@ it.each([
     ],
   })
 })
+
+it.each([
+  {
+    name: 'the user adds a section',
+    baseBody: bodyWithTwoSections,
+    editedBody: `${bodyWithTwoSections}\n\n## New\nNovel.`,
+    latestBody: bodyWithTwoSections,
+    expectedComparison: ['## New'],
+    expectedPreviousEdits: ['## New'],
+  },
+  {
+    name: 'the user removes a section',
+    baseBody: bodyWithTwoSections,
+    editedBody: '## Why\nReason.',
+    latestBody: bodyWithTwoSections,
+    expectedComparison: ['## What'],
+    expectedPreviousEdits: ['## What'],
+  },
+  {
+    name: 'the user renames a section',
+    baseBody: bodyWithTwoSections,
+    editedBody: '## Rationale\nReason.\n\n## What\nChange.',
+    latestBody: bodyWithTwoSections,
+    expectedComparison: ['## Why', '## Rationale'],
+    expectedPreviousEdits: ['## Why', '## Rationale'],
+  },
+  {
+    name: 'the agent adds a section',
+    baseBody: bodyWithTwoSections,
+    editedBody: bodyWithTwoSections,
+    latestBody: `${bodyWithTwoSections}\n\n## New\nAgent.`,
+    expectedComparison: ['## New'],
+    expectedPreviousEdits: [],
+  },
+])(
+  'does not report body order when $name',
+  ({
+    baseBody,
+    editedBody,
+    latestBody,
+    expectedComparison,
+    expectedPreviousEdits,
+  }) => {
+    const base: ReviewDocumentResponse = {
+      id: 'fixture-draft',
+      revision: 'fixture-opened-revision',
+      frontmatter: {},
+      body: baseBody,
+    }
+    const yours: ReviewDocumentResponse = {
+      ...base,
+      body: editedBody,
+    }
+    const latest: ReviewDocumentResponse = {
+      ...base,
+      revision: 'fixture-latest-revision',
+      body: latestBody,
+    }
+
+    const snapshot = () => ({
+      comparison: reviewDocumentConflictFields(base, yours, latest).map(
+        ({ field }) => field,
+      ),
+      previousEdits: reviewDocumentPreviousEdits(base, yours).map(
+        ({ field }) => field,
+      ),
+    })
+    expect(snapshot()).toEqual({
+      comparison: expectedComparison,
+      previousEdits: expectedPreviousEdits,
+    })
+  },
+)
+
+it.each([
+  {
+    name: 'the user leaves the body unchanged',
+    baseBody: '## Why\nOriginal reason.',
+    yoursBody: '## Why\nOriginal reason.',
+    latestBody: '## Why\nAgent reason.',
+    expectedKeptBody: '## Why\nAgent reason.',
+    expectedFields: [{ field: '## Why', keepSource: 'latest' }],
+  },
+  {
+    name: 'the user edits a different section',
+    baseBody: '## Why\nOriginal reason.\n\n## What\nOriginal change.',
+    yoursBody: '## Why\nMy reason.\n\n## What\nOriginal change.',
+    latestBody: '## Why\nOriginal reason.\n\n## What\nAgent change.',
+    expectedKeptBody: '## Why\nMy reason.\n\n## What\nOriginal change.',
+    expectedFields: [
+      { field: '## Why', keepSource: 'yours' },
+      { field: '## What', keepSource: 'yours' },
+    ],
+  },
+])(
+  'uses the same body selection for Keep and its comparison marker when $name',
+  ({ baseBody, yoursBody, latestBody, expectedKeptBody, expectedFields }) => {
+    const base: ReviewDocumentResponse = {
+      id: 'fixture-draft',
+      revision: 'fixture-opened-revision',
+      frontmatter: {},
+      body: baseBody,
+    }
+    const yours: ReviewDocumentResponse = {
+      ...base,
+      body: yoursBody,
+    }
+    const latest: ReviewDocumentResponse = {
+      ...base,
+      revision: 'fixture-latest-revision',
+      body: latestBody,
+    }
+    const state: ReviewDocumentState = {
+      sessionId: 'fixture-session',
+      reviewDocumentId: base.id,
+      document: yours,
+      loadedDocument: base,
+      error: null,
+      loading: false,
+      refreshError: null,
+      refreshAfterAction: false,
+      saveStatus: 'idle',
+      saveError: null,
+      newerVersionAvailable: true,
+      latestDocument: latest,
+      latestUpdatedAt: null,
+      prConflictPending: false,
+      syncedAt: null,
+      conflictView: 'compare',
+      previousEdits: [],
+      reeditLoadedAt: null,
+      reeditBannerDismissed: false,
+      view: 'edit',
+    }
+
+    const snapshot = () => ({
+      keptBody: keepReviewDocumentEditsOnLatest(state).document?.body,
+      fields: reviewDocumentConflictFields(base, yours, latest).map(
+        ({ field, keepSource }) => ({ field, keepSource }),
+      ),
+    })
+    expect(snapshot()).toEqual({
+      keptBody: expectedKeptBody,
+      fields: expectedFields,
+    })
+  },
+)

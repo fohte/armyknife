@@ -43,7 +43,7 @@ export function keepReviewDocumentEditsOnLatest(
         edited.frontmatter,
         latest.frontmatter,
       ),
-      body: edited.body === base.body ? latest.body : edited.body,
+      body: mergeEditedBody(base.body, edited.body, latest.body),
     },
     loadedDocument: latest,
     latestDocument: null,
@@ -77,7 +77,10 @@ export function reviewDocumentPreviousEdits(
     const afterById = indexBodySections(afterSections)
     const beforeOrder = sectionOrderValue(beforeSections)
     const afterOrder = sectionOrderValue(afterSections)
-    const orderChanged = beforeOrder !== afterOrder
+    const sectionSequenceChanged = beforeOrder !== afterOrder
+    const orderChanged =
+      sectionSequenceChanged &&
+      hasSameSectionMembership(beforeSections, afterSections)
     const sectionIds = new Set([
       ...beforeSections.map(({ id }) => id),
       ...afterSections.map(({ id }) => id),
@@ -88,11 +91,11 @@ export function reviewDocumentPreviousEdits(
       const beforeContent =
         before === undefined
           ? undefined
-          : normalizeSectionContent(before.content, orderChanged)
+          : normalizeSectionContent(before.content, sectionSequenceChanged)
       const afterContent =
         after === undefined
           ? undefined
-          : normalizeSectionContent(after.content, orderChanged)
+          : normalizeSectionContent(after.content, sectionSequenceChanged)
       if (beforeContent === afterContent) continue
       const section = after ?? before
       if (section === undefined) continue
@@ -176,7 +179,7 @@ export function reviewDocumentConflictFields(
   const baseSections = splitBodySections(base.body)
   const yoursSections = splitBodySections(yours.body)
   const latestSections = splitBodySections(latest.body)
-  const mergedBody = base.body === yours.body ? latest.body : yours.body
+  const mergedBody = mergeEditedBody(base.body, yours.body, latest.body)
   const mergedSections = splitBodySections(mergedBody)
   const baseById = indexBodySections(baseSections)
   const yoursById = indexBodySections(yoursSections)
@@ -186,7 +189,12 @@ export function reviewDocumentConflictFields(
   const yoursOrder = sectionOrderValue(yoursSections)
   const latestOrder = sectionOrderValue(latestSections)
   const mergedOrder = sectionOrderValue(mergedSections)
-  const orderChanged = baseOrder !== yoursOrder || baseOrder !== latestOrder
+  const sectionSequenceChanged =
+    baseOrder !== yoursOrder || baseOrder !== latestOrder
+  const orderChanged =
+    sectionSequenceChanged &&
+    hasSameSectionMembership(baseSections, yoursSections) &&
+    hasSameSectionMembership(baseSections, latestSections)
   const sectionIds = new Set([
     ...baseSections.map(({ id }) => id),
     ...yoursSections.map(({ id }) => id),
@@ -201,15 +209,15 @@ export function reviewDocumentConflictFields(
     const baseValue =
       baseSection === undefined
         ? undefined
-        : normalizeSectionContent(baseSection.content, orderChanged)
+        : normalizeSectionContent(baseSection.content, sectionSequenceChanged)
     const yoursValue =
       yoursSection === undefined
         ? undefined
-        : normalizeSectionContent(yoursSection.content, orderChanged)
+        : normalizeSectionContent(yoursSection.content, sectionSequenceChanged)
     const latestValue =
       latestSection === undefined
         ? undefined
-        : normalizeSectionContent(latestSection.content, orderChanged)
+        : normalizeSectionContent(latestSection.content, sectionSequenceChanged)
     const yoursChanged = baseValue !== yoursValue
     const latestChanged = baseValue !== latestValue
     if (!yoursChanged && !latestChanged) continue
@@ -224,17 +232,18 @@ export function reviewDocumentConflictFields(
       latest: latestValue ?? null,
       yoursChanged,
       latestChanged,
-      keepSource:
-        mergedSection !== undefined &&
-        normalizeSectionContent(mergedSection.content, orderChanged) ===
-          yoursValue
-          ? 'yours'
-          : 'latest',
+      keepSource: sameBodySectionValue(
+        mergedSection,
+        yoursSection,
+        sectionSequenceChanged,
+      )
+        ? 'yours'
+        : 'latest',
     })
   }
   const yoursReordered = baseOrder !== yoursOrder
   const latestReordered = baseOrder !== latestOrder
-  if ((yoursReordered || latestReordered) && yoursOrder !== latestOrder) {
+  if (orderChanged && yoursOrder !== latestOrder) {
     rows.push({
       id: 'body-order',
       field: 'Body order',
@@ -259,8 +268,34 @@ function sectionOrderValue(sections: ReturnType<typeof splitBodySections>) {
   return sections.map(({ field }) => field).join('\n')
 }
 
-function normalizeSectionContent(value: string, orderChanged: boolean) {
-  return orderChanged ? value.replace(/\n+$/u, '') : value
+function hasSameSectionMembership(
+  left: ReturnType<typeof splitBodySections>,
+  right: ReturnType<typeof splitBodySections>,
+) {
+  if (left.length !== right.length) return false
+  const leftFields = left.map(({ field }) => field).sort()
+  const rightFields = right.map(({ field }) => field).sort()
+  return leftFields.every((field, index) => field === rightFields[index])
+}
+
+function normalizeSectionContent(value: string, sequenceChanged: boolean) {
+  return sequenceChanged ? value.replace(/\n+$/u, '') : value
+}
+
+function sameBodySectionValue(
+  left: ReturnType<typeof splitBodySections>[number] | undefined,
+  right: ReturnType<typeof splitBodySections>[number] | undefined,
+  normalize: boolean,
+) {
+  if (left === undefined || right === undefined) return left === right
+  return (
+    normalizeSectionContent(left.content, normalize) ===
+    normalizeSectionContent(right.content, normalize)
+  )
+}
+
+function mergeEditedBody(base: string, edited: string, latest: string) {
+  return edited === base ? latest : edited
 }
 
 function appendConflictFields(
