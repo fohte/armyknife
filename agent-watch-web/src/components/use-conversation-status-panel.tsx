@@ -7,6 +7,8 @@ import {
   hasUnsavedReviewDocumentChanges,
   requestReviewDocumentAction,
   reviewDocumentBodyForSession,
+  updateReviewDocumentBody,
+  updateReviewDocumentFrontmatter,
 } from '#components/review-document-operation'
 import { ReviewDocumentPanel } from '#components/review-document-panel'
 import type { ReviewDocumentSummariesState } from '#components/review-document-summary'
@@ -322,26 +324,14 @@ export function useConversationStatusPanel({
                     if (!isMobile) setReviewFocusOpen(true)
                   }}
                   onFrontmatterChange={(frontmatter) => {
-                    updateSelectedReviewDocument((current) => ({
-                      ...current,
-                      document:
-                        current.document === null
-                          ? null
-                          : { ...current.document, frontmatter },
-                      saveStatus: 'idle',
-                      saveError: null,
-                    }))
+                    updateSelectedReviewDocument((current) =>
+                      updateReviewDocumentFrontmatter(current, frontmatter),
+                    )
                   }}
                   onBodyChange={(body) => {
-                    updateSelectedReviewDocument((current) => ({
-                      ...current,
-                      document:
-                        current.document === null
-                          ? null
-                          : { ...current.document, body },
-                      saveStatus: 'idle',
-                      saveError: null,
-                    }))
+                    updateSelectedReviewDocument((current) =>
+                      updateReviewDocumentBody(current, body),
+                    )
                   }}
                   onViewChange={(view) => {
                     updateSelectedReviewDocument((current) => ({

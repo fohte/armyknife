@@ -33,6 +33,37 @@ export type ReviewDocumentState = {
 
 export type ReviewDocumentStates = Record<string, ReviewDocumentState>
 
+export function updateReviewDocumentFrontmatter(
+  state: ReviewDocumentState,
+  frontmatter: JsonValue,
+): ReviewDocumentState {
+  if (
+    state.document === null ||
+    JSON.stringify(state.document.frontmatter) === JSON.stringify(frontmatter)
+  ) {
+    return state
+  }
+  return {
+    ...state,
+    document: { ...state.document, frontmatter },
+    saveStatus: 'idle',
+    saveError: null,
+  }
+}
+
+export function updateReviewDocumentBody(
+  state: ReviewDocumentState,
+  body: string,
+): ReviewDocumentState {
+  if (state.document === null || state.document.body === body) return state
+  return {
+    ...state,
+    document: { ...state.document, body },
+    saveStatus: 'idle',
+    saveError: null,
+  }
+}
+
 export function hasUnsavedReviewDocumentChanges(
   state: Pick<ReviewDocumentState, 'document' | 'loadedDocument'>,
 ) {
