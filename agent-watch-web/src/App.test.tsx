@@ -570,9 +570,17 @@ async function clickButtonAndFlush(selector: string) {
 async function startNewSessionFromForm() {
   clickButton('[aria-label="New session"]')
   await waitForDirectoryResults()
-  clickButton('.new-session-directory-button')
   clickButton('[aria-label="Select directory /Users/example/work/service"]')
-  await clickButtonAndFlush('.new-session-start')
+  await clickButtonAndFlush('[aria-label="Start session"]')
+}
+
+function pressEscapeInNewSessionInput() {
+  const input = container.querySelector<HTMLTextAreaElement>(
+    '.new-session-view textarea',
+  )
+  if (input === null) throw new Error('New session input was not rendered')
+  input.focus()
+  dispatchKey(input, 'Escape')
 }
 
 function requestPath(input: RequestInfo | URL) {
@@ -3088,7 +3096,7 @@ it('opens the new-session form with c when no field has focus', () => {
     shortcutEvent = dispatchKey(window, 'c')
   })
   const firstMessage = container.querySelector<HTMLTextAreaElement>(
-    '.new-session-view [aria-label="First message"]',
+    '.new-session-view textarea',
   )
 
   let typingEvent: KeyboardEvent | null = null
@@ -3768,7 +3776,9 @@ it('returns to the previous screen after closing a new-session form from Inbox',
 it('clears a directly loaded new-session form without leaving the page', () => {
   window.history.replaceState(null, '', '/?newSession=form')
   renderApp()
-  clickButton('[aria-label="Close new session"]')
+  act(() => {
+    pressEscapeInNewSessionInput()
+  })
 
   const snapshot = () => ({
     newSessionFormOpen: container.querySelector('.new-session-view') !== null,
@@ -3969,7 +3979,6 @@ it('restores the first message and notice after closing and reopening the form',
   publishSessions({ revision: 1, sessions: [] })
   clickButton('[aria-label="New session"]')
   await waitForDirectoryResults()
-  clickButton('.new-session-directory-button')
   clickButton('[aria-label="Select directory /Users/example/work/service"]')
   const messageInput = container.querySelector<HTMLTextAreaElement>(
     '.new-session-view textarea',
@@ -3981,7 +3990,7 @@ it('restores the first message and notice after closing and reopening the form',
     await userEvent.type(messageInput, 'Continue the unfinished setup.')
   })
   const closedForm = waitForPopState()
-  clickButton('.new-session-close')
+  pressEscapeInNewSessionInput()
   await act(async () => {
     await closedForm
   })
@@ -3993,7 +4002,7 @@ it('restores the first message and notice after closing and reopening the form',
     '.new-session-view textarea',
   )
   const snapshot = () => ({
-    directory: container.querySelector('.new-session-directory-button span')
+    directory: container.querySelector('.new-session-panel-directory-chip span')
       ?.textContent,
     initialMessage: restoredMessage?.value,
     notice: container.querySelector('.new-session-restored-notice')
@@ -4001,7 +4010,7 @@ it('restores the first message and notice after closing and reopening the form',
     storedDraft,
   })
   expect(snapshot()).toEqual({
-    directory: '/Users/example/work/service',
+    directory: 'service',
     initialMessage: 'Continue the unfinished setup.',
     notice: `Restored your draft from ${restoredTime}Clear`,
     storedDraft: {
@@ -4030,7 +4039,6 @@ it('restores a draft after switching to another session', async () => {
   })
   clickButton('[aria-label="New session"]')
   await waitForDirectoryResults()
-  clickButton('.new-session-directory-button')
   clickButton('[aria-label="Select directory /Users/example/work/service"]')
   const messageInput = container.querySelector<HTMLTextAreaElement>(
     '.new-session-view textarea',
@@ -4049,14 +4057,14 @@ it('restores a draft after switching to another session', async () => {
     '.new-session-view textarea',
   )
   const snapshot = () => ({
-    directory: container.querySelector('.new-session-directory-button span')
+    directory: container.querySelector('.new-session-panel-directory-chip span')
       ?.textContent,
     initialMessage: restoredMessage?.value,
     notice: container.querySelector('.new-session-restored-notice')
       ?.textContent,
   })
   expect(snapshot()).toEqual({
-    directory: '/Users/example/work/service',
+    directory: 'service',
     initialMessage: 'Switch back to this draft.',
     notice: `Restored your draft from ${restoredTime}Clear`,
   })
@@ -4073,7 +4081,6 @@ it('posts once when Enter is pressed twice before the launch state rerenders', a
   publishSessions({ revision: 1, sessions: [] })
   clickButton('[aria-label="New session"]')
   await waitForDirectoryResults()
-  clickButton('.new-session-directory-button')
   clickButton('[aria-label="Select directory /Users/example/work/service"]')
   const initialMessage = container.querySelector<HTMLTextAreaElement>(
     '.new-session-view textarea',
@@ -4246,7 +4253,6 @@ it.each([
     })
     clickButton('[aria-label="New session"]')
     await waitForDirectoryResults()
-    clickButton('.new-session-directory-button')
     clickButton('[aria-label="Select directory /Users/example/work/service"]')
     const initialMessage = container.querySelector<HTMLTextAreaElement>(
       '.new-session-view textarea',
@@ -4257,7 +4263,7 @@ it.each([
     await act(async () => {
       await userEvent.type(initialMessage, 'Hi from the launch fixture')
     })
-    await clickButtonAndFlush('.new-session-start')
+    await clickButtonAndFlush('[aria-label="Start session"]')
     if (leaveBy === 'back') {
       await act(async () => {
         await changeHistory('back')
@@ -4387,10 +4393,10 @@ it('shows a launch failure and allows another attempt', async () => {
   await startNewSessionFromForm()
 
   const snapshot = () => ({
-    error: container.querySelector('.new-session-launch-status')?.textContent,
-    startDisabled:
-      container.querySelector<HTMLButtonElement>('.new-session-start')
-        ?.disabled,
+    error: container.querySelector('.composer-status')?.textContent,
+    startDisabled: container.querySelector<HTMLButtonElement>(
+      '[aria-label="Start session"]',
+    )?.disabled,
     storedDraft: readStoredNewSessionDraft(),
     toasts: Array.from(
       container.querySelectorAll(
@@ -4430,11 +4436,10 @@ it('keeps a launch in Activity when the form closes during the POST', async () =
   publishSessions({ revision: 1, sessions: [] })
   clickButton('[aria-label="New session"]')
   await waitForDirectoryResults()
-  clickButton('.new-session-directory-button')
   clickButton('[aria-label="Select directory /Users/example/work/service"]')
-  clickButton('.new-session-start')
+  clickButton('[aria-label="Start session"]')
   const closedForm = waitForPopState()
-  clickButton('.new-session-close')
+  pressEscapeInNewSessionInput()
   await act(async () => {
     await closedForm
   })
@@ -4523,7 +4528,6 @@ it('resets the form when history back hands a launch to Activity', async () => {
   })
   clickButton('[aria-label="New session"]')
   await waitForDirectoryResults()
-  clickButton('.new-session-directory-button')
   clickButton('[aria-label="Select directory /Users/example/work/service"]')
   const initialMessage = container.querySelector<HTMLTextAreaElement>(
     '.new-session-view textarea',
@@ -4534,7 +4538,7 @@ it('resets the form when history back hands a launch to Activity', async () => {
   await act(async () => {
     await userEvent.type(initialMessage, 'Keep this message out of history')
   })
-  clickButton('.new-session-start')
+  clickButton('[aria-label="Start session"]')
 
   await act(async () => {
     await changeHistory('back')
@@ -4547,7 +4551,7 @@ it('resets the form when history back hands a launch to Activity', async () => {
     '.new-session-view textarea',
   )
   const restoredDirectory = container.querySelector<HTMLElement>(
-    '.new-session-directory-button span',
+    '.new-session-panel-directory-chip span',
   )
   const snapshot = () => ({
     formOpen: container.querySelector('.new-session-view') !== null,
@@ -4566,7 +4570,7 @@ it('resets the form when history back hands a launch to Activity', async () => {
   })
   expect(snapshot()).toEqual({
     formOpen: true,
-    directory: 'Choose a directory',
+    directory: undefined,
     initialMessage: '',
     postCount: 1,
     toasts: [
@@ -4621,11 +4625,10 @@ it('shows a background launch failure and retries the POST', async () => {
   publishSessions({ revision: 1, sessions: [] })
   clickButton('[aria-label="New session"]')
   await waitForDirectoryResults()
-  clickButton('.new-session-directory-button')
   clickButton('[aria-label="Select directory /Users/example/work/service"]')
-  clickButton('.new-session-start')
+  clickButton('[aria-label="Start session"]')
   const closedForm = waitForPopState()
-  clickButton('.new-session-close')
+  pressEscapeInNewSessionInput()
   await act(async () => {
     await closedForm
   })

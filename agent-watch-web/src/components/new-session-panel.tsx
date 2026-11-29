@@ -23,6 +23,7 @@ type NewSessionPanelBaseProps = {
   state: NewSessionState
   isMobile?: boolean
   launchPending?: boolean
+  autoFocus?: boolean
   now?: Date
   defaultRow?: NewSessionRow
   onClose: () => void
@@ -45,6 +46,7 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
     place,
     isMobile = false,
     launchPending = false,
+    autoFocus = place === 'palette' && !isMobile,
     now,
     defaultRow = 'engine',
     onClose,
@@ -77,6 +79,7 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
     activeDirectoryIndex,
     setActiveDirectoryIndex,
     launchPending,
+    isMobile,
     onOpenForm,
     onStart,
   })
@@ -130,7 +133,7 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
 
   return (
     <section
-      aria-label="New session"
+      aria-label={place === 'palette' ? 'New session' : undefined}
       className={`new-session-panel${isMobile ? ' is-mobile' : ''}${place === 'palette' ? ' is-palette' : ' is-pane'}`}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
@@ -195,7 +198,7 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
               aria-label={inputLabel}
               {...textareaAttributes}
               autoComplete="off"
-              autoFocus={place === 'palette' && !isMobile}
+              autoFocus={autoFocus}
               className="new-session-panel-input"
               onChange={(event) => {
                 event.currentTarget.style.height = 'auto'

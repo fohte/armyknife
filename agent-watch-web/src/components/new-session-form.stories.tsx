@@ -26,35 +26,19 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const DirectoryIsRequired: Story = {
-  name: 'Start stays disabled until a directory is selected',
-}
-
-export const DirectoryPickerIsOpen: Story = {
-  name: 'The directory picker groups recent paths and projects',
+export const NewSessionTitleAndDirectoryList: Story = {
+  name: 'The + screen shows the New session title above the directory list with Choose hints',
   args: {
-    initialDirectoryPickerOpen: true,
     state: createNewSessionStoryState({
+      selectedDirectory: null,
       isLoadingDirectories: false,
       directories: exampleSessionDirectories,
     }),
   },
 }
 
-export const FirstMessageAndWorktreeAreSelected: Story = {
-  name: 'A selected directory can start Codex in a new worktree',
-  args: {
-    state: createNewSessionStoryState({
-      selectedDirectory: exampleSessionDirectories[0] ?? null,
-      engine: 'codex',
-      worktree: true,
-      initialMessage: 'Add a setting for retaining application logs.',
-    }),
-  },
-}
-
 export const RestoredDraft: Story = {
-  name: 'A restored draft keeps its directory and message under a Restored notice',
+  name: 'A restored draft shows the Restored notice under the input on the + screen',
   args: {
     state: createNewSessionStoryState({
       selectedDirectory: exampleSessionDirectories[0] ?? null,
@@ -64,26 +48,8 @@ export const RestoredDraft: Story = {
   },
 }
 
-export const ModelAndEffortPickerIsOpen: Story = {
-  name: 'The selected model shows its available effort levels',
-  args: {
-    initialModelPickerOpen: true,
-    state: createNewSessionStoryState({
-      selectedDirectory: exampleSessionDirectories[0] ?? null,
-      selectedModel: 'fixture-model-orbit',
-      selectedEffort: 'high',
-      activeModelOption: {
-        id: 'fixture-model-orbit',
-        label: 'Orbit',
-        defaultEffort: 'medium',
-        efforts: ['low', 'medium', 'high'],
-      },
-    }),
-  },
-}
-
 export const SessionIsStarting: Story = {
-  name: 'After Start the form shows the sent message and that the session is starting',
+  name: 'The + screen shows the starting view while a session starts',
   args: {
     pendingLaunch: {
       request: {
@@ -101,9 +67,14 @@ export const SessionIsStarting: Story = {
   },
 }
 
-export const IPhoneShowsTheEmptyNewSession: Story = {
-  name: 'The empty session form fills an iPhone screen',
-  args: { isMobile: true },
+export const IPhoneHeader: Story = {
+  name: 'On iPhone the header has Back and the update notice sits under it',
+  args: {
+    isMobile: true,
+    mobileUpdateNotice: (
+      <div className="mobile-update-notice">Update available</div>
+    ),
+  },
   decorators: [
     (Story) => (
       <div

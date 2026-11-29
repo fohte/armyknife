@@ -18,6 +18,7 @@ type UseNewSessionPanelKeysArgs = {
   activeDirectoryIndex: number
   setActiveDirectoryIndex: (index: number) => void
   launchPending: boolean
+  isMobile: boolean
   onOpenForm: () => void
   onStart: (request: LaunchSessionRequest) => void
 }
@@ -37,6 +38,7 @@ export function useNewSessionPanelKeys({
   activeDirectoryIndex,
   setActiveDirectoryIndex,
   launchPending,
+  isMobile,
   onOpenForm,
   onStart,
 }: UseNewSessionPanelKeysArgs) {
@@ -147,6 +149,7 @@ export function useNewSessionPanelKeys({
     }
 
     if (event.key === 'Enter') {
+      if (isMobile) return
       event.preventDefault()
       if (!launchPending) state.start(onStart, state.engine)
     }

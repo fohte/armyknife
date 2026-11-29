@@ -97,6 +97,7 @@ function PanelHarness({
       {...(place === 'palette' ? { place, onOpenForm: openForm } : { place })}
       defaultRow={defaultRow}
       isMobile={isMobile}
+      {...(place === 'pane' ? { autoFocus: !isMobile } : {})}
       launchPending={launchPending}
       onClose={close}
       onStart={start}
@@ -891,6 +892,22 @@ const keyCases: PanelCase[] = [
     },
   },
   {
+    name: 'Enter on iPhone inserts a new line instead of starting',
+    place: 'pane',
+    isMobile: true,
+    initial: { selectedDirectory },
+    action: () => key('{Enter}'),
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '\n',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+    },
+  },
+  {
     name: 'Escape closes the writing panel',
     initial: { selectedDirectory },
     action: () => key('{Escape}'),
@@ -910,6 +927,15 @@ it.each(keyCases)('$name', async (testCase) => {
   await renderPanel(testCase)
   await act(async () => testCase.action())
   expect(snapshot()).toEqual(testCase.expected)
+})
+
+it('Pane focuses the input when it opens on PC', async () => {
+  await renderPanel({ place: 'pane' })
+  const input = container.querySelector('textarea')
+  const snapshot = () => ({ isFocused: document.activeElement === input })
+  expect(snapshot()).toEqual({
+    isFocused: true,
+  })
 })
 
 const clickCases: PanelCase[] = [
