@@ -337,6 +337,7 @@ where
 #[cfg(test)]
 mod tests {
     use indoc::indoc;
+    use rstest::rstest;
     use serde_json::json;
     use std::sync::Arc;
 
@@ -514,6 +515,49 @@ mod tests {
         .unwrap();
 
         assert!(first_key != next_key);
+    }
+
+    #[rstest]
+    fn message_cache_key_changes_when_undelivered_prompt_ids_change() {
+        let session: Session = serde_json::from_value(json!({
+            "session_id": "fixture-session",
+            "cwd": "/fixture/project",
+            "status": "ended",
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+        }))
+        .unwrap();
+        let queued_prompts = Vec::new();
+        let peer_out_messages = Vec::new();
+        let first_key = MessageCacheKey::new(
+            &session,
+            None,
+            None,
+            queued_prompts.clone(),
+            Vec::new(),
+            peer_out_messages.clone(),
+            MessageCacheRecords::default(),
+        )
+        .unwrap();
+        let next_key = MessageCacheKey::new(
+            &session,
+            None,
+            None,
+            queued_prompts,
+            vec![12],
+            peer_out_messages,
+            MessageCacheRecords::default(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            (
+                first_key == next_key,
+                first_key.undelivered_queued_prompt_ids,
+                next_key.undelivered_queued_prompt_ids,
+            ),
+            (false, Vec::new(), vec![12]),
+        );
     }
 
     #[test]

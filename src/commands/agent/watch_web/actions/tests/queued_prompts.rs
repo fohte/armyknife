@@ -34,7 +34,11 @@ fn insert_undelivered_prompt(
     prompt_id
 }
 
-fn insert_unconfirmed_replacement(context: &ActionContext, source_prompt_id: i64) {
+fn insert_unconfirmed_replacement(
+    context: &ActionContext,
+    source_prompt_id: i64,
+    attachments: &[store::WatchWebQueuedAttachment],
+) {
     let sessions_dir = context.temp_dir.path().join("sessions");
     let replacement_message_id = "22222222-2222-4222-8222-222222222222";
     store::set_watch_web_queued_prompt_resend_message_id_from(
@@ -49,7 +53,7 @@ fn insert_unconfirmed_replacement(context: &ActionContext, source_prompt_id: i64
         "sample-session",
         replacement_message_id,
         "Retry the fixture request.",
-        &[],
+        attachments,
         None,
         Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
     )
@@ -98,8 +102,18 @@ async fn discard_removes_source_when_replacement_has_no_receiver_pid(
     action_context: ActionContext,
 ) {
     action_context.save_session(&session("sample-session"));
-    let source_prompt_id = insert_undelivered_prompt(&action_context, &[]);
-    insert_unconfirmed_replacement(&action_context, source_prompt_id);
+    let attachment_path = action_context
+        .temp_dir
+        .path()
+        .join("attachments/fixture-file.txt");
+    std::fs::create_dir_all(attachment_path.parent().unwrap()).unwrap();
+    std::fs::write(&attachment_path, "fixture content").unwrap();
+    let attachments = [store::WatchWebQueuedAttachment::File {
+        name: "fixture-file.txt".to_owned(),
+        path: Some(attachment_path.to_string_lossy().into_owned()),
+    }];
+    let source_prompt_id = insert_undelivered_prompt(&action_context, &attachments);
+    insert_unconfirmed_replacement(&action_context, source_prompt_id, &attachments);
     let response = action_context
         .router()
         .oneshot(post_empty(
@@ -107,14 +121,26 @@ async fn discard_removes_source_when_replacement_has_no_receiver_pid(
         ))
         .await
         .unwrap();
-    let prompts = store::watch_web_queued_prompts_from(
+    let mut prompts = store::watch_web_queued_prompts_from(
         &action_context.temp_dir.path().join("sessions"),
         "sample-session",
     )
     .unwrap();
+    for prompt in &mut prompts {
+        for attachment in &mut prompt.attachments {
+            match attachment {
+                store::WatchWebQueuedAttachment::Image { path, .. }
+                | store::WatchWebQueuedAttachment::File { path, .. } => {
+                    if path.is_some() {
+                        *path = Some("<attachment-path>".to_owned());
+                    }
+                }
+            }
+        }
+    }
 
     assert_eq!(
-        (response.status(), prompts),
+        (response.status(), prompts, attachment_path.exists()),
         (
             StatusCode::OK,
             vec![store::WatchWebQueuedPrompt {
@@ -122,11 +148,15 @@ async fn discard_removes_source_when_replacement_has_no_receiver_pid(
                 message_id: Some("22222222-2222-4222-8222-222222222222".to_owned()),
                 content: "Retry the fixture request.".to_owned(),
                 action_event_kind: None,
-                attachments: Vec::new(),
+                attachments: vec![store::WatchWebQueuedAttachment::File {
+                    name: "fixture-file.txt".to_owned(),
+                    path: Some("<attachment-path>".to_owned()),
+                }],
                 resolved: false,
                 receiver_pid: None,
                 sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
             }],
+            true,
         ),
     );
 }
@@ -250,7 +280,7 @@ async fn resend_cleans_up_source_when_replacement_has_no_receiver_pid(
 ) {
     action_context.save_session(&session("sample-session"));
     let source_prompt_id = insert_undelivered_prompt(&action_context, &[]);
-    insert_unconfirmed_replacement(&action_context, source_prompt_id);
+    insert_unconfirmed_replacement(&action_context, source_prompt_id, &[]);
     let response = action_context
         .router()
         .oneshot(post(
