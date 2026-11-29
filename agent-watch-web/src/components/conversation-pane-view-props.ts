@@ -1,0 +1,102 @@
+import type { ReactNode } from 'react'
+
+import type {
+  CommandOutputRefresh,
+  CommandOutputStart,
+} from '#components/command-result-message'
+import type { EditorReviewDocumentState } from '#components/conversation-pane-response'
+import type {
+  PendingPermissionActions,
+  PermissionRequestIdentity,
+} from '#components/permission-card'
+import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
+import type {
+  BackgroundTask,
+  ChatItem,
+  OpenInTerminalStatus,
+  RewindMode,
+  Session,
+  SessionActions,
+  SessionLinkTarget,
+  SkillSuggestion,
+  VibeMode,
+} from '#types'
+
+export type ConversationPaneViewProps = {
+  session: Session
+  actionTimelineIndex?: number | undefined
+  vibeMode?: VibeMode | undefined
+  sessions?: readonly Session[]
+  sessionLinkTargets?: readonly SessionLinkTarget[]
+  messages: readonly ChatItem[]
+  newerMessages?: readonly ChatItem[]
+  newerStart?: number
+  latestMessages?: readonly ChatItem[]
+  latestStart?: number
+  gapLoading?: boolean
+  onLoadNewer?: () => void
+  linkedWindow?: boolean
+  onBackToLatest?: () => void
+  linkedMessage?: LinkedConversationMessage | null
+  messageImageSources?: Record<string, Record<string, string | null>>
+  start?: number
+  epoch?: string | undefined
+  olderCursor?: string | undefined
+  hasUnansweredProposal?: boolean
+  loadingOlder?: boolean
+  onLoadOlder?: () => void
+  onPruneOldMessages?: () => void
+  backgroundTasks?: readonly BackgroundTask[]
+  skills?: readonly SkillSuggestion[]
+  actions: SessionActions | null
+  actionsReady?: boolean
+  actionsSettled?: boolean
+  isResuming?: boolean
+  pendingPermissionActions?: PendingPermissionActions | undefined
+  openInTerminalStatus?: OpenInTerminalStatus
+  loading: boolean
+  sending?: boolean
+  interruptPending?: boolean
+  error: string | null
+  onClearError?: () => void
+  onAction: (
+    action: string,
+    payload?: Record<string, unknown>,
+    permissionIdentity?: PermissionRequestIdentity,
+  ) => Promise<boolean>
+  onRefresh?: () => Promise<void>
+  onCommandExecuted?: CommandOutputRefresh
+  onCommandStarted?: CommandOutputStart
+  onRewind?: (
+    messageId: string,
+    mode: RewindMode,
+    draft: string,
+    timelineIndex?: number,
+  ) => Promise<boolean>
+  onOpenInTerminal?: () => void
+  onSelectSession: (id: string) => void
+  onReviewInCrit?: () => void
+  onOpenDrafts?: () => void
+  editorReviewDocument?: EditorReviewDocumentState | null
+  isMobile?: boolean
+  statusPanelOpen?: boolean
+  mobileStatusPanel?: ReactNode
+  pullRequestListTarget?: HTMLElement | null
+  mobileWebUi?: ReactNode
+  mobileUpdateNotice?: ReactNode
+  onToggleStatusPanel?: () => void
+  onOpenTasks?: () => void
+  fileDropActive?: boolean
+  onBack?: () => void
+  onOpenNavigation?: () => void
+  mobileNavOpen?: boolean
+  onLater?: () => void
+  onClose?: () => void
+  isToday?: boolean
+  onToggleToday?: (isToday: boolean) => void
+  composerFocusRequestId?: number | null
+  onComposerFocusRequestHandled?: (requestId: number) => void
+  onRetryStuckResume?: () => Promise<boolean>
+  retryPending?: boolean
+  sessionRefreshKey?: number
+}

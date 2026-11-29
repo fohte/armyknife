@@ -1,8 +1,12 @@
 import { errAsync } from 'neverthrow'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { mergeMessageImageSources } from '#components/conversation-message-pages'
 import { shareUnchangedMessages } from '#components/conversation-message-sharing'
+import {
+  EMPTY_CONVERSATION,
+  mergeMessageImageSources,
+} from '#components/conversation-pane-data-helpers'
+import { ConversationPaneRefreshWaiters } from '#components/conversation-pane-refresh-waiters'
 import { isConversationResponse } from '#components/conversation-pane-response'
 import { requestJson } from '#components/conversation-requests'
 import { useSessionConversationCache } from '#components/session-conversation-cache'
@@ -16,15 +20,6 @@ import {
 } from '#session-operations'
 import type { ConversationResponse } from '#types'
 
-const EMPTY_CONVERSATION: ConversationResponse = {
-  messages: [],
-  backgroundTasks: [],
-  skills: [],
-  start: 0,
-  total: 0,
-  hasUnansweredProposal: false,
-  activeQuestionIndex: null,
-}
 const INITIAL_MESSAGE_LIMIT = 100
 const MAX_LOADED_MESSAGES = 300
 const RETAINED_MESSAGE_COUNT = 200
@@ -77,6 +72,7 @@ export function useConversationPaneData({
   const requestGeneration = useRef(0)
   const messagesRequestInFlight = useRef(false)
   const refreshQueued = useRef(false)
+  const refreshWaiters = useRef(new ConversationPaneRefreshWaiters())
   const pendingPromptIdsForNextRefresh = useRef(new Set<string>())
   const refreshRef = useRef<(() => Promise<void>) | null>(null)
   const messagesError = useRef<string | null>(null)
@@ -189,8 +185,10 @@ export function useConversationPaneData({
     if (messagesRequestInFlight.current) {
       void refreshActions()
       refreshQueued.current = true
-      return
+      return refreshWaiters.current.waitForNextRefresh(sessionId)
     }
+    const refreshWaitersForRequest =
+      refreshWaiters.current.claimForRefresh(sessionId)
     messagesRequestInFlight.current = true
     const generation = requestGeneration.current
     const sessionPath = `/api/sessions/${encodeURIComponent(sessionId)}`
@@ -410,6 +408,7 @@ export function useConversationPaneData({
         refreshQueued.current = false
         void refreshRef.current?.()
       }
+      refreshWaiters.current.resolve(refreshWaitersForRequest)
     }
   }, [
     confirmPendingOperations,
@@ -455,6 +454,7 @@ export function useConversationPaneData({
       if (currentSessionId.current === sessionId) {
         refreshQueued.current = false
       }
+      refreshWaiters.current.cancelSession(sessionId)
       pendingPromptIdsForNextRefresh.current.clear()
     }
   }, [sessionId])

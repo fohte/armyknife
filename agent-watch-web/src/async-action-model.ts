@@ -27,6 +27,8 @@ export type AsyncActionStatus =
   | 'retryingResume'
   | 'resumeRetried'
   | 'resumeRetryFailed'
+  | 'undeliveredMessageActionRunning'
+  | 'undeliveredMessageActionFailed'
   | 'launching'
   | 'launched'
   | 'launchFailed'
@@ -42,6 +44,7 @@ export type AsyncAction = {
     | 'command'
     | 'rewind'
     | 'resume_retry'
+    | 'undelivered_message'
     | 'review_document'
     | 'launch'
   status: AsyncActionStatus
@@ -86,6 +89,11 @@ export type AsyncActionOutcome =
   | { status: 'merged' | 'alreadyMerged' | 'queued'; message?: string }
   | { status: 'closed' | 'rewound' }
   | { status: 'resumeRetried' }
+  | {
+      status: 'undeliveredMessageActionFailed'
+      error: string
+      retryable?: boolean
+    }
   | { status: 'launched' }
   | { status: 'launchFailed'; error: string }
   | {
@@ -143,6 +151,7 @@ export function isAsyncActionFailureStatus(status: AsyncActionStatus) {
     status === 'deleteFailed' ||
     status === 'rewindFailed' ||
     status === 'resumeRetryFailed' ||
+    status === 'undeliveredMessageActionFailed' ||
     status === 'commandFailed' ||
     status === 'commandTimedOut' ||
     status === 'reviewDocumentActionFailed' ||
@@ -157,6 +166,7 @@ export function isAsyncActionRunningStatus(status: AsyncActionStatus) {
     status === 'deleting' ||
     status === 'rewinding' ||
     status === 'retryingResume' ||
+    status === 'undeliveredMessageActionRunning' ||
     status === 'runningCommand' ||
     status === 'reviewDocumentActionRunning' ||
     status === 'launching'
@@ -182,6 +192,8 @@ export function runningStatusFor(kind: AsyncAction['kind']): AsyncActionStatus {
       return 'rewinding'
     case 'resume_retry':
       return 'retryingResume'
+    case 'undelivered_message':
+      return 'undeliveredMessageActionRunning'
     case 'review_document':
       return 'reviewDocumentActionRunning'
     case 'launch':

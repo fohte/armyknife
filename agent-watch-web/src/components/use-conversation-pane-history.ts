@@ -1,11 +1,11 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 
 import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
+import { shareUnchangedMessages } from '#components/conversation-message-sharing'
 import {
   mergeMessageImageSources,
   shiftMessageImageSources,
-} from '#components/conversation-message-pages'
-import { shareUnchangedMessages } from '#components/conversation-message-sharing'
+} from '#components/conversation-pane-data-helpers'
 import { isConversationResponse } from '#components/conversation-pane-response'
 import { requestJson } from '#components/conversation-requests'
 import type { ConversationResponse } from '#types'

@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1045](https://github.com/fohte/armyknife/compare/v0.1.1044...v0.1.1045) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** wait for blockers in Later ([#2528](https://github.com/fohte/armyknife/issues/2528)) ([d46b3ca](https://github.com/fohte/armyknife/commit/d46b3caa6bde89624d3fdcd26736c6b1aa08f1e1))
+
+## [0.1.1044](https://github.com/fohte/armyknife/compare/v0.1.1043...v0.1.1044) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** recover undelivered messages ([#2526](https://github.com/fohte/armyknife/issues/2526)) ([0af474c](https://github.com/fohte/armyknife/commit/0af474c76d4d32f6e0cb3a0dfa9f78c6611911d1))
+
 ## [0.1.1043](https://github.com/fohte/armyknife/compare/v0.1.1042...v0.1.1043) (2026-11-29)
 
 

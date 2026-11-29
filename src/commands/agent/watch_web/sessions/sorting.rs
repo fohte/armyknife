@@ -83,6 +83,8 @@ mod tests {
             launch_id: None,
             pull_request: None,
             pull_requests: Vec::new(),
+            blockers: Vec::new(),
+            waiting_for_blocker_count: None,
             crit_url: None,
             is_waiting_for_crit_review: false,
             web_uis: Vec::new(),

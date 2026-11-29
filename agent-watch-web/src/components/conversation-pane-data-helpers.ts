@@ -1,3 +1,15 @@
+import type { ConversationResponse } from '#types'
+
+export const EMPTY_CONVERSATION: ConversationResponse = {
+  messages: [],
+  backgroundTasks: [],
+  skills: [],
+  start: 0,
+  total: 0,
+  hasUnansweredProposal: false,
+  activeQuestionIndex: null,
+}
+
 export function mergeMessageImageSources(
   ...maps: readonly (
     Record<string, Record<string, string | null>> | undefined

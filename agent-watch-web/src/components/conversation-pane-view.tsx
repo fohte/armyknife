@@ -1,134 +1,40 @@
 import '#components/conversation-pane.css'
 import '#components/conversation-pane-view.css'
 
-import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
+import { Button } from '@fohte/ui/button'
+import { useCallback, useMemo, useRef, useState } from 'react'
 
 import {
   isAsyncActionFailureStatus,
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
 import { useAgentUsageContext } from '#components/agent-usage-context'
-import type {
-  CommandOutputRefresh,
-  CommandOutputStart,
-} from '#components/command-result-message'
 import { ConversationPaneHeader } from '#components/conversation-pane-header'
-import type { EditorReviewDocumentState } from '#components/conversation-pane-response'
+import {
+  createConversationTimelineMessages,
+  mergeConversationTimelineMessages,
+} from '#components/conversation-pane-timeline-messages'
+import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
 import { ConversationSelectionReply } from '#components/conversation-selection-reply'
 import { ConversationStatusBand } from '#components/conversation-status-band'
 import { getConversationStatusBandState } from '#components/conversation-status-band-state'
 import { ConversationTimeline } from '#components/conversation-timeline'
 import { FileDropIndicator } from '#components/file-drop-indicator'
 import { MessageComposer } from '#components/message-composer'
-import type {
-  PendingPermissionActions,
-  PermissionRequestIdentity,
-} from '#components/permission-card'
 import { renderConversationAsyncActionItems } from '#components/render-conversation-async-action-items'
 import { scrollToConversationStatusCard } from '#components/scroll-to-conversation-status-card'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import { SessionUsageRow } from '#components/session-usage-row'
 import { useConversationCommandOutputHighlight } from '#components/use-conversation-command-output-highlight'
 import { useConversationLifecycleBand } from '#components/use-conversation-lifecycle-band'
-import { useConversationMessageElements } from '#components/use-conversation-message-elements'
-import {
-  type LinkedConversationMessage,
-  useConversationMessageHighlight,
-} from '#components/use-conversation-message-highlight'
+import { useConversationMessageHighlight } from '#components/use-conversation-message-highlight'
 import { useConversationPaneComposer } from '#components/use-conversation-pane-composer'
 import { useConversationPaneInput } from '#components/use-conversation-pane-input'
+import { useConversationPaneMessagePages } from '#components/use-conversation-pane-message-elements'
 import { useConversationPaneScrolling } from '#components/use-conversation-pane-scrolling'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
 import { useSessionLinkTargets } from '#session-link-targets'
-import type {
-  BackgroundTask,
-  ChatItem,
-  OpenInTerminalStatus,
-  RewindMode,
-  Session,
-  SessionActions,
-  SessionLinkTarget,
-  SkillSuggestion,
-  VibeMode,
-} from '#types'
-
-type ConversationPaneViewProps = {
-  session: Session
-  actionTimelineIndex?: number | undefined
-  vibeMode?: VibeMode | undefined
-  sessions?: readonly Session[]
-  sessionLinkTargets?: readonly SessionLinkTarget[]
-  messages: readonly ChatItem[]
-  newerMessages?: readonly ChatItem[]
-  newerStart?: number
-  latestMessages?: readonly ChatItem[]
-  latestStart?: number
-  gapLoading?: boolean
-  onLoadNewer?: () => void
-  linkedWindow?: boolean
-  onBackToLatest?: () => void
-  linkedMessage?: LinkedConversationMessage | null
-  messageImageSources?: Record<string, Record<string, string | null>>
-  start?: number
-  epoch?: string | undefined
-  olderCursor?: string | undefined
-  hasUnansweredProposal?: boolean
-  loadingOlder?: boolean
-  onLoadOlder?: () => void
-  onPruneOldMessages?: () => void
-  backgroundTasks?: readonly BackgroundTask[]
-  skills?: readonly SkillSuggestion[]
-  actions: SessionActions | null
-  actionsReady?: boolean
-  actionsSettled?: boolean
-  isResuming?: boolean
-  pendingPermissionActions?: PendingPermissionActions | undefined
-  openInTerminalStatus?: OpenInTerminalStatus
-  loading: boolean
-  sending?: boolean
-  interruptPending?: boolean
-  error: string | null
-  onClearError?: () => void
-  onAction: (
-    action: string,
-    payload?: Record<string, unknown>,
-    permissionIdentity?: PermissionRequestIdentity,
-  ) => Promise<boolean>
-  onCommandExecuted?: CommandOutputRefresh
-  onCommandStarted?: CommandOutputStart
-  onRewind?: (
-    messageId: string,
-    mode: RewindMode,
-    draft: string,
-    timelineIndex?: number,
-  ) => Promise<boolean>
-  onOpenInTerminal?: () => void
-  onSelectSession: (id: string) => void
-  onReviewInCrit?: () => void
-  onOpenDrafts?: () => void
-  editorReviewDocument?: EditorReviewDocumentState | null
-  isMobile?: boolean
-  statusPanelOpen?: boolean
-  mobileStatusPanel?: ReactNode
-  pullRequestListTarget?: HTMLElement | null
-  mobileWebUi?: ReactNode
-  mobileUpdateNotice?: ReactNode
-  onToggleStatusPanel?: () => void
-  onOpenTasks?: () => void
-  fileDropActive?: boolean
-  onBack?: () => void
-  onOpenNavigation?: () => void
-  mobileNavOpen?: boolean
-  onLater?: () => void
-  onClose?: () => void
-  isToday?: boolean
-  onToggleToday?: (isToday: boolean) => void
-  composerFocusRequestId?: number | null
-  onComposerFocusRequestHandled?: (requestId: number) => void
-  onRetryStuckResume?: () => Promise<boolean>
-  retryPending?: boolean
-  sessionRefreshKey?: number
-}
+import type { RewindMode } from '#types'
 
 export function ConversationPaneView({
   session,
@@ -168,6 +74,7 @@ export function ConversationPaneView({
   error,
   onClearError = () => undefined,
   onAction,
+  onRefresh = () => Promise.resolve(),
   onCommandExecuted,
   onCommandStarted,
   onRewind,
@@ -206,25 +113,32 @@ export function ConversationPaneView({
   const sessionUsage =
     usage?.sessions.find((entry) => entry.sessionId === session.id) ?? null
   const isEnded = actions?.message === false
-  const { lifecycleBand, onLifecycleAction, openInTerminal } =
-    useConversationLifecycleBand({
-      sessionId: session.id,
-      sessionRefreshKey,
-      startup: actions?.startup,
-      startupAt: actions?.startupAt,
-      isEnded,
-      isResuming,
-      endedAt: session.updatedAt,
-      canResume: actions?.resume !== false,
-      resumeDisabledReason: actions?.resumeDisabledReason,
-      canOpenInTerminal: actions?.openInTerminal ?? false,
-      isMobile,
-      retryPending,
-      onAction,
-      onOpenInTerminal,
-      onRetryStuckResume,
-      onClose,
-    })
+  const {
+    lifecycleBand,
+    onLifecycleAction,
+    openInTerminal,
+    resume,
+    isResumePending,
+  } = useConversationLifecycleBand({
+    sessionId: session.id,
+    sessionRefreshKey,
+    startup: actions?.startup,
+    startupAt: actions?.startupAt,
+    isEnded,
+    isResuming,
+    endedAt: session.updatedAt,
+    canResume: actions?.resume !== false,
+    resumeDisabledReason: actions?.resumeDisabledReason,
+    canOpenInTerminal: actions?.openInTerminal ?? false,
+    isMobile,
+    retryPending,
+    onAction,
+    onOpenInTerminal,
+    onRetryStuckResume,
+    onClose,
+  })
+  const isSessionResuming =
+    isResuming || actions?.startup === 'pending' || isResumePending
   const currentDate = new Date()
   const currentYear = currentDate.getFullYear()
   const currentMonth = currentDate.getMonth()
@@ -233,29 +147,6 @@ export function ConversationPaneView({
     () => new Date(currentYear, currentMonth, currentDay),
     [currentYear, currentMonth, currentDay],
   )
-  const messageElementOptions = {
-    ...(messageImageSources === undefined ? {} : { messageImageSources }),
-    ...(responseHasUnansweredProposal === undefined
-      ? {}
-      : { hasUnansweredProposal: responseHasUnansweredProposal }),
-    sessionCategory: session.category,
-    sessionId: session.id,
-    isCompacting: session.isCompacting === true,
-    sessionEngine: session.engine,
-    actions,
-    actionsReady,
-    isMobile,
-    onAction,
-    ...(onCommandExecuted === undefined ? {} : { onCommandExecuted }),
-    ...(onCommandStarted === undefined ? {} : { onCommandStarted }),
-    onOpenInTerminal: openInTerminal,
-    openInTerminalStatus,
-    onSelectSession: selectLinkedSession,
-    onRewind: rewindMessage,
-    pendingActions: pendingPermissionActions,
-    sessions: sessionLinkTargets,
-    now,
-  }
   const {
     draft,
     updateDraft,
@@ -334,43 +225,60 @@ export function ConversationPaneView({
       Promise.resolve(false),
     [onRewind],
   )
+  const messagePages = useConversationPaneMessagePages({
+    sessionId: session.id,
+    sessionTitle: session.title,
+    onResume: resume,
+    onRefresh,
+    ...(messageImageSources === undefined ? {} : { messageImageSources }),
+    ...(responseHasUnansweredProposal === undefined
+      ? {}
+      : { hasUnansweredProposal: responseHasUnansweredProposal }),
+    sessionCategory: session.category,
+    isCompacting: session.isCompacting === true,
+    sessionEngine: session.engine,
+    actions,
+    actionsReady,
+    isMobile,
+    isSessionResuming,
+    onAction,
+    ...(onCommandExecuted === undefined ? {} : { onCommandExecuted }),
+    ...(onCommandStarted === undefined ? {} : { onCommandStarted }),
+    onOpenInTerminal: openInTerminal,
+    openInTerminalStatus,
+    onSelectSession: selectLinkedSession,
+    onRewind: rewindMessage,
+    pendingActions: pendingPermissionActions,
+    sessions: sessionLinkTargets,
+    now,
+    isSessionEnded: isEnded && !isSessionResuming,
+    conversation: { messages, start },
+    newer: { messages: newerMessages, start: newerStart },
+    latest: { messages: latestMessages, start: latestStart },
+  })
   const {
     activeTool,
     conversationMessageCount,
     conversationMessageIndices,
     elements: conversationMessageElements,
     hasUnansweredProposal,
-  } = useConversationMessageElements({
-    messages,
-    start,
-    ...messageElementOptions,
-  })
-  const newerMessageElements = useConversationMessageElements({
-    messages: newerMessages,
-    start: newerStart,
-    ...messageElementOptions,
-  })
-  const latestMessageElements = useConversationMessageElements({
-    messages: latestMessages,
-    start: latestStart,
-    ...messageElementOptions,
-  })
-  const conversationTimelineMessages = conversationMessageElements.flatMap(
-    (element, offset) => {
-      const index = conversationMessageIndices[offset]
-      return [{ element, ...(index === undefined ? {} : { index }) }]
-    },
+  } = messagePages.conversation
+  const newerMessageElements = messagePages.newer
+  const latestMessageElements = messagePages.latest
+  const conversationTimelineMessages = createConversationTimelineMessages(
+    conversationMessageElements,
+    conversationMessageIndices,
   )
-  const newerTimelineMessages = [
-    ...newerMessageElements.elements.flatMap((element, offset) => {
-      const index = newerMessageElements.conversationMessageIndices[offset]
-      return [{ element, ...(index === undefined ? {} : { index }) }]
-    }),
-    ...latestMessageElements.elements.flatMap((element, offset) => {
-      const index = latestMessageElements.conversationMessageIndices[offset]
-      return [{ element, ...(index === undefined ? {} : { index }) }]
-    }),
-  ].toSorted((left, right) => (left.index ?? 0) - (right.index ?? 0))
+  const newerTimelineMessages = mergeConversationTimelineMessages(
+    createConversationTimelineMessages(
+      newerMessageElements.elements,
+      newerMessageElements.conversationMessageIndices,
+    ),
+    createConversationTimelineMessages(
+      latestMessageElements.elements,
+      latestMessageElements.conversationMessageIndices,
+    ),
+  )
   const newerGapCount = linkedWindow
     ? Math.max(0, latestStart - (newerStart + newerMessages.length))
     : 0
@@ -497,7 +405,7 @@ export function ConversationPaneView({
         <Button
           className="conversation-back-to-latest"
           type="button"
-          variant="secondary"
+          variant="plain"
           onClick={onBackToLatest}
         >
           Back to latest

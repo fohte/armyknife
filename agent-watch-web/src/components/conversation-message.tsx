@@ -21,7 +21,10 @@ import { QuestionCard } from '#components/question-card'
 import { SubagentReport } from '#components/subagent-report'
 import { TodoCard } from '#components/todo-card'
 import { summarizeToolGroupItems, ToolSummary } from '#components/tool-summary'
-import { UserWithContent } from '#components/user-with-content'
+import {
+  type UndeliveredMessageProps,
+  UserWithContent,
+} from '#components/user-with-content'
 import type {
   ChatItem,
   OpenInTerminalStatus,
@@ -61,6 +64,7 @@ export type ConversationMessageRowProps = {
   sessionId?: string
   sessions: readonly SessionLinkTarget[]
   now?: Date
+  undelivered?: UndeliveredMessageProps
 }
 
 export function renderConversationMessage({
@@ -82,6 +86,7 @@ export function renderConversationMessage({
   sessionId,
   sessions,
   now,
+  undelivered,
 }: ConversationMessageRowProps): ReactNode {
   if (message.type === 'file_attachment') {
     return (
@@ -102,6 +107,8 @@ export function renderConversationMessage({
         canRewind={actions?.rewind === true}
         sessionEngine={sessionEngine}
         onRewind={onRewind}
+        {...(undelivered === undefined ? {} : { undelivered })}
+        isMobile={isMobile}
         {...(conversationIndex === undefined ? {} : { conversationIndex })}
         {...(now === undefined ? {} : { now })}
       />

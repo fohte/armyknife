@@ -2150,14 +2150,16 @@ it.each([
         throw new Error('The linked conversation did not poll the new message')
       }
     })
-    const polledState = JSON.stringify([
-      container.querySelector('.conversation-message-gap')?.textContent,
-      container.querySelector('[data-message-id="fixture-latest-new"]')
-        ?.textContent,
-    ])
-    expect(polledState).toBe(
-      '["1 messages not loadedLoad messages","A new message arrived while the gap was open."]',
-    )
+    const polledState = () => ({
+      gap: container.querySelector('.conversation-message-gap')?.textContent,
+      newMessage: container.querySelector(
+        '[data-message-id="fixture-latest-new"]',
+      )?.textContent,
+    })
+    expect(polledState()).toEqual({
+      gap: '1 messages not loadedLoad messages',
+      newMessage: 'A new message arrived while the gap was open.',
+    })
     act(() => {
       container
         .querySelector<HTMLButtonElement>('.conversation-message-gap button')
@@ -2185,18 +2187,26 @@ it.each([
         throw new Error('The latest conversation has not opened')
       }
     })
-    const latestState = JSON.stringify([
-      container.querySelector('[data-message-id="fixture-linked-message"]') !==
-        null,
-      container.querySelectorAll('[data-message-id^="fixture-gap-"]').length,
-      Array.from(
+    const latestState = () => ({
+      linkedMessageVisible:
+        container.querySelector(
+          '[data-message-id="fixture-linked-message"]',
+        ) !== null,
+      remainingGapMessageCount: container.querySelectorAll(
+        '[data-message-id^="fixture-gap-"]',
+      ).length,
+      latestMessages: Array.from(
         container.querySelectorAll<HTMLElement>(
           '[data-message-id^="fixture-latest-"]',
         ),
         (element) => element.dataset['messageId'],
       ),
-    ])
-    expect(latestState).toBe('[false,0,["fixture-latest-new"]]')
+    })
+    expect(latestState()).toEqual({
+      linkedMessageVisible: false,
+      remainingGapMessageCount: 0,
+      latestMessages: ['fixture-latest-new'],
+    })
   },
 )
 

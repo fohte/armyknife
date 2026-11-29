@@ -10,6 +10,7 @@ import type {
   PendingPermissionActions,
   PendingPermissionActionState,
 } from '#components/permission-card'
+import type { UndeliveredMessageProps } from '#components/user-with-content'
 import type {
   ChatItem,
   OpenInTerminalStatus,
@@ -20,7 +21,7 @@ import type {
   UserContentPart,
 } from '#types'
 
-type UseConversationMessageElementsOptions = {
+export type UseConversationMessageElementsOptions = {
   messages: readonly ChatItem[]
   messageImageSources?: Readonly<
     Record<string, Readonly<Record<string, string | null>>>
@@ -34,6 +35,7 @@ type UseConversationMessageElementsOptions = {
   actions: SessionActions | null
   actionsReady: boolean
   isMobile: boolean
+  isSessionResuming: boolean
   onAction: (
     action: string,
     payload?: Record<string, unknown>,
@@ -52,6 +54,15 @@ type UseConversationMessageElementsOptions = {
   pendingActions: PendingPermissionActions
   sessions: readonly SessionLinkTarget[]
   now: Date
+  isSessionEnded: boolean
+  undeliveredPromptActions: {
+    resend: (messageIds: readonly string[], resume: boolean) => void
+    discard: (messageIds: readonly string[]) => void
+    getBusyAction: (
+      messageIds: readonly string[],
+    ) => 'resend' | 'discard' | null
+    getError: (messageIds: readonly string[]) => string | undefined
+  }
 }
 
 function contentIdentity(content: readonly UserContentPart[]): string[] {
@@ -175,6 +186,7 @@ export function useConversationMessageElements({
   actions,
   actionsReady,
   isMobile,
+  isSessionResuming,
   onAction,
   onCommandExecuted,
   onCommandStarted,
@@ -185,6 +197,8 @@ export function useConversationMessageElements({
   pendingActions,
   sessions,
   now,
+  isSessionEnded,
+  undeliveredPromptActions,
 }: UseConversationMessageElementsOptions) {
   return useMemo(() => {
     const activeTool = messages.findLast(
@@ -201,6 +215,68 @@ export function useConversationMessageElements({
         (message) => message.type === 'proposal' && isPendingProposal(message),
       )
     const keyOccurrences = new Map<string, number>()
+    const undeliveredStateByIndex = new Map<number, UndeliveredMessageProps>()
+    for (let index = 0; index < conversationMessages.length;) {
+      const entry = conversationMessages[index]
+      if (
+        entry === undefined ||
+        entry.message.type !== 'queued_user' ||
+        entry.message.undelivered !== true
+      ) {
+        index += 1
+        continue
+      }
+      const group = [entry]
+      let end = index + 1
+      while (end < conversationMessages.length) {
+        const candidate = conversationMessages[end]
+        if (
+          candidate?.message.type !== 'queued_user' ||
+          candidate.message.undelivered !== true
+        ) {
+          break
+        }
+        group.push(candidate)
+        end += 1
+      }
+      const messageIds = group.flatMap(({ message }) =>
+        message.type === 'queued_user' && message.queuedPromptId !== undefined
+          ? [message.queuedPromptId]
+          : [],
+      )
+      const busyAction = undeliveredPromptActions.getBusyAction(messageIds)
+      for (const { index: messageIndex } of group.slice(0, -1)) {
+        undeliveredStateByIndex.set(messageIndex, {
+          state: 'grouped',
+          count: group.length,
+          messageIds: [],
+          pending: busyAction !== null,
+          actionsReady: actionsReady && !isSessionResuming,
+          canResume: actions?.resume !== false && actions?.startup !== 'stuck',
+        })
+      }
+      const last = group.at(-1)
+      if (last !== undefined) {
+        const error = undeliveredPromptActions.getError(messageIds)
+        undeliveredStateByIndex.set(last.index, {
+          state:
+            busyAction === 'resend'
+              ? 'resending'
+              : isSessionEnded
+                ? 'resumeResend'
+                : 'resend',
+          count: group.length,
+          messageIds,
+          pending: busyAction !== null,
+          actionsReady: actionsReady && !isSessionResuming,
+          canResume: actions?.resume !== false && actions?.startup !== 'stuck',
+          ...(error === undefined ? {} : { error }),
+          onResend: undeliveredPromptActions.resend,
+          onDiscard: undeliveredPromptActions.discard,
+        })
+      }
+      index = end
+    }
     const rows = conversationMessages.map(({ message, index }) => {
       const messagePendingAction: PendingPermissionActionState =
         message.type === 'permission' && message.requestId !== undefined
@@ -212,6 +288,7 @@ export function useConversationMessageElements({
       const identity = getConversationMessageIdentity(message)
       const occurrence = keyOccurrences.get(identity) ?? 0
       keyOccurrences.set(identity, occurrence + 1)
+      const undelivered = undeliveredStateByIndex.get(index)
 
       return {
         message,
@@ -221,6 +298,7 @@ export function useConversationMessageElements({
           actionsReady,
           isMobile,
           message,
+          ...(undelivered === undefined ? {} : { undelivered }),
           ...((message.type === 'assistant' ||
             message.type === 'todo' ||
             message.type === 'proposal') &&
@@ -260,6 +338,8 @@ export function useConversationMessageElements({
     actionsReady,
     isCompacting,
     isMobile,
+    isSessionResuming,
+    isSessionEnded,
     messages,
     messageImageSources,
     start,
@@ -270,6 +350,7 @@ export function useConversationMessageElements({
     onOpenInTerminal,
     onSelectSession,
     onRewind,
+    undeliveredPromptActions,
     openInTerminalStatus,
     pendingActions,
     proposalPending,

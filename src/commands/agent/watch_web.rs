@@ -1,6 +1,7 @@
 mod actions;
 mod assets;
 mod attachments;
+mod blockers;
 mod codex_model_catalog;
 mod directories;
 mod draft_document_watcher;
@@ -450,7 +451,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     }
     let api = Router::new()
         .merge(actions::router(loaders.clone(), enrichment_updates.clone()))
-        .merge(session_state::router())
+        .merge(session_state::router(session_enrichment.clone()))
         .merge(sessions::router(session_enrichment, loaders.clone()))
         .merge(freeze_profiler::router())
         .merge(directories::router())
