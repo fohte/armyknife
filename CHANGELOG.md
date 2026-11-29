@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1029](https://github.com/fohte/armyknife/compare/v0.1.1028...v0.1.1029) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** pass worktree paths ([#2495](https://github.com/fohte/armyknife/issues/2495)) ([ea34b56](https://github.com/fohte/armyknife/commit/ea34b56be387ed397117b30e144267a1ff327540))
+
 ## [0.1.1028](https://github.com/fohte/armyknife/compare/v0.1.1027...v0.1.1028) (2026-11-29)
 
 
