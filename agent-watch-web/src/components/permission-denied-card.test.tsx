@@ -179,8 +179,7 @@ it('sends no retry action for denials without a classifier verdict', () => {
   renderCard({
     message: {
       ...operation,
-      reason:
-        'Auto mode could not evaluate this action and is blocking it for safety.',
+      reason: 'Classifier unavailable',
       retryable: false,
     },
   })
@@ -190,14 +189,44 @@ it('sends no retry action for denials without a classifier verdict', () => {
       container.querySelectorAll('button'),
       (button) => button.textContent,
     ),
+    reason: container.querySelector('.permission-denied-reason')?.textContent,
     unavailable: container.querySelector('.permission-denied-unavailable')
       ?.textContent,
   })
 
   expect(snapshot()).toEqual({
     buttons: ['Dismiss'],
+    reason: 'Classifier unavailable',
     unavailable:
       'Auto mode did not review this call. For example, a hook may have changed another call in the same response. This call was not judged unsafe, and Claude will retry it automatically. No action is needed.',
+  })
+})
+
+it('hides the no-verdict retry guidance after the call is resolved', () => {
+  renderCard({
+    message: {
+      ...operation,
+      reason: 'Classifier unavailable',
+      retryable: false,
+      resolved: true,
+      resolution: 'approved',
+    },
+  })
+
+  const snapshot = () => ({
+    heading: container.querySelector('h2')?.textContent,
+    unavailable: container.querySelector('.permission-denied-unavailable')
+      ?.textContent,
+    buttons: Array.from(
+      container.querySelectorAll('button'),
+      (button) => button.textContent,
+    ),
+  })
+
+  expect(snapshot()).toEqual({
+    heading: 'Retry approved',
+    unavailable: undefined,
+    buttons: [],
   })
 })
 

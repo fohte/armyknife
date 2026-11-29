@@ -62,7 +62,7 @@ export function PermissionDeniedCard({
     <article className="chat-permission-card chat-permission-denied-card">
       <h2>{approved ? 'Retry approved' : 'Operation denied'}</h2>
       <PermissionDeniedDetails message={message} />
-      {!message.retryable ? (
+      {!message.retryable && !approved ? (
         <p className="permission-denied-unavailable" role="status">
           Auto mode did not review this call. For example, a hook may have
           changed another call in the same response. This call was not judged
