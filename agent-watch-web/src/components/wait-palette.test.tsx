@@ -1,4 +1,4 @@
-import { act, type ComponentProps } from 'react'
+import { act, type ComponentProps, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -60,6 +60,34 @@ function getVisibleCandidates() {
   )
 }
 
+function InteractivePalette({
+  onToggleCandidate,
+}: {
+  onToggleCandidate: (candidate: WaitCandidate) => void
+}) {
+  const [activeCandidateId, setActiveCandidateId] = useState<string | null>(
+    null,
+  )
+  return (
+    <WaitPalette
+      activeCandidateId={activeCandidateId}
+      candidates={[pullRequest, issue]}
+      onActiveCandidateChange={setActiveCandidateId}
+      onToggleCandidate={onToggleCandidate}
+      recentCandidates={[]}
+      relatedCandidates={[task, session]}
+      sessionTask={task}
+      sessionTitle="Prepare the contribution announcement"
+    />
+  )
+}
+
+function pressKey(target: HTMLElement, key: string) {
+  target.dispatchEvent(
+    new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+  )
+}
+
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   container = document.createElement('div')
@@ -102,6 +130,68 @@ it.each([
   renderPalette({ activeScope: scope })
 
   expect(getVisibleCandidates()).toEqual(expected)
+})
+
+it('shows an empty state when no candidates are available', () => {
+  renderPalette({
+    candidates: [],
+    relatedCandidates: [],
+    recentCandidates: [],
+  })
+
+  expect(
+    Array.from(
+      container.querySelectorAll('[role="status"]'),
+      (status) => status.textContent,
+    ),
+  ).toEqual(['No candidates found.'])
+})
+
+it('moves through candidates with arrow keys and toggles the active candidate with Enter', () => {
+  const onToggleCandidate = vi.fn<(candidate: WaitCandidate) => void>()
+  root = createRoot(container)
+  act(() => {
+    root?.render(<InteractivePalette onToggleCandidate={onToggleCandidate} />)
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+
+  act(() => {
+    pressKey(input, 'ArrowDown')
+  })
+  act(() => {
+    pressKey(input, 'ArrowDown')
+  })
+  act(() => {
+    pressKey(input, 'ArrowUp')
+  })
+  act(() => {
+    pressKey(input, 'Enter')
+  })
+
+  const snapshot = () => ({
+    activeCandidateTitles: Array.from(
+      container.querySelectorAll('.wait-palette-row[data-active="true"]'),
+      (row) => row.querySelector('strong')?.textContent ?? null,
+    ),
+    toggledCandidates: onToggleCandidate.mock.calls.map(([candidate]) => ({
+      id: candidate.id,
+      title: candidate.title,
+    })),
+    keyboardHints: container
+      .querySelector('.wait-palette-hints')
+      ?.textContent.replaceAll(/\s+/g, ' ')
+      .trim(),
+  })
+  expect(snapshot()).toEqual({
+    activeCandidateTitles: ['Draft the contributor guide'],
+    toggledCandidates: [
+      { id: 'task-guide', title: 'Draft the contributor guide' },
+    ],
+    keyboardHints: '↑ ↓ Navigate ↵ Select',
+  })
 })
 
 it('closes the desktop palette when Escape is pressed', () => {

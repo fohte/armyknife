@@ -29,12 +29,17 @@ export type WaitPaletteState = {
 
 type WaitCandidateRecordView = WaitCandidate & { reference: string }
 
-function waitCandidateFromRecord(candidate: {
+type WaitCandidateRecord = {
   kind: 'task' | 'issue' | 'pull_request'
   reference: string
   title: string
   state: string
-}): WaitCandidateRecordView {
+  isResolved: boolean
+}
+
+function waitCandidateFromRecord(
+  candidate: WaitCandidateRecord,
+): WaitCandidateRecordView {
   const githubNumber = /\/(?:issues|pull)\/(\d+)(?:\/|$)/.exec(
     candidate.reference,
   )?.[1]
@@ -51,6 +56,10 @@ function waitCandidateFromRecord(candidate: {
     status: candidate.state.replaceAll('_', ' '),
     ...(githubNumber === undefined ? {} : { number: Number(githubNumber) }),
   }
+}
+
+function isWaitableSession(session: Session) {
+  return session.category !== 'done'
 }
 
 function sessionWaitCandidate(session: Session): WaitCandidate {
@@ -105,6 +114,7 @@ export function useWaitPalette({
       .filter(
         (candidate) =>
           candidate.id !== sessionId &&
+          isWaitableSession(candidate) &&
           (candidate.parent?.id === sessionId ||
             candidate.ancestorSessionIds.includes(sessionId ?? '') ||
             (candidate.task !== null &&
@@ -135,11 +145,16 @@ export function useWaitPalette({
         (currentTask === null || candidate.reference !== currentTask.id),
     )
     const sessionCandidates = sessions
-      .filter((candidate) => candidate.id !== sessionId)
+      .filter(
+        (candidate) =>
+          candidate.id !== sessionId && isWaitableSession(candidate),
+      )
       .map(sessionWaitCandidate)
       .filter(
         (candidate) =>
-          !relatedIds.has(candidate.id) && matchesQuery(candidate, query),
+          !relatedIds.has(candidate.id) &&
+          (currentTask === null || candidate.reference !== currentTask.id) &&
+          matchesQuery(candidate, query),
       )
     const sessionTaskReferences = new Set(
       sessionCandidates.flatMap((candidate) =>
@@ -164,7 +179,9 @@ export function useWaitPalette({
     return sessions
       .filter(
         (candidate) =>
-          candidate.id !== sessionId && recentSessionIdSet.has(candidate.id),
+          candidate.id !== sessionId &&
+          recentSessionIdSet.has(candidate.id) &&
+          isWaitableSession(candidate),
       )
       .map(sessionWaitCandidate)
       .filter(
@@ -185,8 +202,20 @@ export function useWaitPalette({
         void getWaitCandidates(sessionId, query).match(
           (response) => {
             if (currentRequestId !== requestId.current) return
-            setRelatedRecords(response.related.map(waitCandidateFromRecord))
-            setSearchRecords(response.search.map(waitCandidateFromRecord))
+            setRelatedRecords(
+              response.related
+                .filter(
+                  (candidate: WaitCandidateRecord) => !candidate.isResolved,
+                )
+                .map(waitCandidateFromRecord),
+            )
+            setSearchRecords(
+              response.search
+                .filter(
+                  (candidate: WaitCandidateRecord) => !candidate.isResolved,
+                )
+                .map(waitCandidateFromRecord),
+            )
             setIsLoading(false)
           },
           () => {

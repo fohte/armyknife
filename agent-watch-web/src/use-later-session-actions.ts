@@ -47,6 +47,7 @@ export function useLaterSessionActions({
   const [laterTimes, setLaterTimes] = useState<LaterPresetTimes | null>(null)
   const [laterTimesError, setLaterTimesError] = useState(false)
   const laterSubmissionInFlight = useRef(false)
+  const [laterSubmissionPending, setLaterSubmissionPending] = useState(false)
   const laterRequestId = useRef(0)
 
   const openLater = useCallback(
@@ -88,14 +89,20 @@ export function useLaterSessionActions({
     setWaitPaletteSubmissionError(null)
   }, [])
 
+  const closeWaitPalette = useCallback(() => {
+    setWaitPaletteOpen(false)
+  }, [])
+
   const beginLaterMutation = useCallback(() => {
     if (laterSubmissionInFlight.current) return false
     laterSubmissionInFlight.current = true
+    setLaterSubmissionPending(true)
     return true
   }, [])
 
   const finishLaterMutation = useCallback(() => {
     laterSubmissionInFlight.current = false
+    setLaterSubmissionPending(false)
   }, [])
 
   const submitLater = useCallback(
@@ -251,7 +258,7 @@ export function useLaterSessionActions({
   }, [closeLater, laterSessionId, sessions])
 
   const laterMutationPending =
-    laterSubmissionInFlight.current ||
+    laterSubmissionPending ||
     pendingOperations.some(
       ({ operation }) =>
         operation.sessionId === laterSessionId &&
@@ -271,6 +278,7 @@ export function useLaterSessionActions({
     openLater,
     closeLater,
     openWaitPalette,
+    closeWaitPalette,
     submitLater,
     submitWaitForTargets,
     submitBackNow,

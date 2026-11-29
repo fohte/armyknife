@@ -112,6 +112,7 @@ type AppWorkspaceActions = {
   confirmDiscardChanges: () => void
   onLater: (id: string) => void
   closeLater: () => void
+  closeWaitPalette: () => void
   laterSubmissionInFlight: { current: boolean }
   submitLater: (id: string, preset: LaterPreset) => void
   submitBackNow: (id: string) => void
@@ -395,6 +396,7 @@ export function AppWorkspace({
           laterTimesError={state.laterTimesError}
           onBackNow={actions.submitBackNow}
           onCancel={actions.closeLater}
+          onCloseWaitPalette={actions.closeWaitPalette}
           onOpenWaitPalette={actions.openWaitPalette}
           onSelectLater={actions.submitLater}
           onSubmitWaitForTargets={actions.submitWaitForTargets}

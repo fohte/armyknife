@@ -40,21 +40,17 @@ type WaitPaletteProps = {
   query?: string
   activeScope?: WaitPaletteScope
   activeCandidateId?: string | null
-  selectionMode?: 'multiple' | 'single'
+  onActiveCandidateChange?: (candidateId: string) => void
   isMobile?: boolean
-  isWaiting?: boolean
   isLoading?: boolean
   isSubmitting?: boolean
-  error?: string | null
-  showTaskRecoveryActions?: boolean
+  errors?: readonly string[]
   onQueryChange?: (query: string) => void
   onScopeChange?: (scope: WaitPaletteScope) => void
   onToggleCandidate?: (candidate: WaitCandidate) => void
   onRemoveCandidate?: (candidate: WaitCandidate) => void
   onWait?: () => void
   onCancel?: () => void
-  onCreateTask?: () => void
-  onLinkTask?: () => void
 }
 
 const scopes: readonly { id: WaitPaletteScope; label: string }[] = [
@@ -218,21 +214,17 @@ export function WaitPalette({
   query = '',
   activeScope = 'all',
   activeCandidateId = null,
-  selectionMode = 'multiple',
+  onActiveCandidateChange,
   isMobile = false,
-  isWaiting = false,
   isLoading = false,
   isSubmitting = false,
-  error = null,
-  showTaskRecoveryActions = true,
+  errors = [],
   onQueryChange,
   onScopeChange,
   onToggleCandidate,
   onRemoveCandidate,
   onWait,
   onCancel,
-  onCreateTask,
-  onLinkTask,
 }: WaitPaletteProps) {
   const dialogRef = useRef<HTMLElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -243,17 +235,13 @@ export function WaitPalette({
   })
   const selectedIds = new Set(selectedCandidates.map(({ id }) => id))
   const noTask = sessionTask === null
-  const actionLabel =
-    selectionMode === 'single'
-      ? 'Wait'
-      : `Wait for ${String(selectedCandidates.length)}`
   const waitButtonDisabled =
     noTask || selectedCandidates.length === 0 || isSubmitting
   const waitButtonLabel = isSubmitting
     ? 'Saving…'
     : noTask
-      ? 'Link a tq task to continue'
-      : actionLabel
+      ? 'A tq task is required'
+      : `Wait for ${String(selectedCandidates.length)}`
   const visibleCandidates = (items: readonly WaitCandidate[]) =>
     items.filter((candidate) => {
       switch (activeScope) {
@@ -267,6 +255,15 @@ export function WaitPalette({
           return candidate.kind === 'issue' || candidate.kind === 'pull-request'
       }
     })
+  const candidateGroups = [
+    visibleCandidates(relatedCandidates),
+    visibleCandidates(candidates),
+    visibleCandidates(recentCandidates),
+  ]
+  const hasVisibleCandidates = candidateGroups.some((group) => group.length > 0)
+  const keyboardCandidates = candidateGroups
+    .flat()
+    .filter((candidate) => candidate.disabled !== true)
 
   return (
     <div
@@ -286,6 +283,47 @@ export function WaitPalette({
             event.preventDefault()
             if (!isSubmitting) onCancel?.()
             return
+          }
+          if (
+            event.target === searchRef.current &&
+            (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
+            !isSubmitting &&
+            keyboardCandidates.length > 0
+          ) {
+            event.preventDefault()
+            const currentIndex = keyboardCandidates.findIndex(
+              (candidate) => candidate.id === activeCandidateId,
+            )
+            const step = event.key === 'ArrowDown' ? 1 : -1
+            const nextIndex =
+              currentIndex === -1
+                ? step === 1
+                  ? 0
+                  : keyboardCandidates.length - 1
+                : (currentIndex + step + keyboardCandidates.length) %
+                  keyboardCandidates.length
+            const nextCandidate = keyboardCandidates[nextIndex]
+            if (nextCandidate !== undefined) {
+              onActiveCandidateChange?.(nextCandidate.id)
+            }
+            return
+          }
+          if (
+            event.target === searchRef.current &&
+            event.key === 'Enter' &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !noTask &&
+            !isSubmitting
+          ) {
+            const activeCandidate = keyboardCandidates.find(
+              (candidate) => candidate.id === activeCandidateId,
+            )
+            if (activeCandidate !== undefined) {
+              event.preventDefault()
+              onToggleCandidate?.(activeCandidate)
+              return
+            }
           }
           if (
             event.key === 'Enter' &&
@@ -319,9 +357,6 @@ export function WaitPalette({
           </div>
           {selectedCandidates.length > 0 ? (
             <div aria-label="Waiting for" className="wait-palette-selected">
-              {isWaiting ? (
-                <span className="wait-palette-selected-label">WAITING FOR</span>
-              ) : null}
               {selectedCandidates.map((candidate) => (
                 <CandidateChip
                   key={candidate.id}
@@ -329,11 +364,6 @@ export function WaitPalette({
                   onRemove={onRemoveCandidate}
                 />
               ))}
-              {isWaiting ? (
-                <span className="wait-palette-add-another">
-                  Add another to wait for
-                </span>
-              ) : null}
             </div>
           ) : null}
           <label className="wait-palette-search">
@@ -367,40 +397,24 @@ export function WaitPalette({
             <aside className="wait-palette-no-task">
               <div>
                 <strong>No tq task linked</strong>
-                <p>
-                  Wait conditions are saved to a tq task, so link a task to make
-                  this session wait.
-                </p>
+                <p>Wait conditions require a linked tq task.</p>
               </div>
-              {showTaskRecoveryActions ? (
-                <div className="wait-palette-no-task-actions">
-                  <button
-                    className="wait-palette-create"
-                    type="button"
-                    onClick={onCreateTask}
-                  >
-                    Create a tq task for it
-                  </button>
-                  <button
-                    className="wait-palette-link"
-                    type="button"
-                    onClick={onLinkTask}
-                  >
-                    Link an existing task…
-                  </button>
-                </div>
-              ) : null}
             </aside>
           ) : (
             <>
-              {error === null ? null : (
-                <p className="wait-palette-message" role="alert">
-                  {error}
+              {errors.map((message) => (
+                <p className="wait-palette-message" key={message} role="alert">
+                  {message}
                 </p>
-              )}
+              ))}
               {isLoading ? (
                 <p className="wait-palette-message" role="status">
                   Loading candidates…
+                </p>
+              ) : null}
+              {!isLoading && errors.length === 0 && !hasVisibleCandidates ? (
+                <p className="wait-palette-message" role="status">
+                  No candidates found.
                 </p>
               ) : null}
               <CandidateGroup
@@ -429,32 +443,22 @@ export function WaitPalette({
         </div>
         <footer className="wait-palette-footer">
           {isMobile ? (
-            <>
-              {selectionMode === 'single' ? (
-                <span className="wait-palette-single-hint">
-                  Choose one item to bring this session back when it is done.
-                </span>
-              ) : null}
-              <button
-                className="wait-palette-wait"
-                disabled={waitButtonDisabled}
-                type="button"
-                onClick={onWait}
-              >
-                {waitButtonLabel}
-              </button>
-            </>
+            <button
+              className="wait-palette-wait"
+              disabled={waitButtonDisabled}
+              type="button"
+              onClick={onWait}
+            >
+              {waitButtonLabel}
+            </button>
           ) : (
             <>
               <div className="wait-palette-hints">
                 <span>
-                  <kbd>Space</kbd> Add
+                  <kbd>↑</kbd> <kbd>↓</kbd> Navigate
                 </span>
                 <span>
-                  <kbd>⌫</kbd> Remove
-                </span>
-                <span>
-                  <kbd>Tab</kbd> Scope
+                  <kbd>↵</kbd> Select
                 </span>
               </div>
               <button

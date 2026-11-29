@@ -1,7 +1,7 @@
 import '#components/later-today.css'
 
 import { Button } from '@fohte/ui/button'
-import { useRef } from 'react'
+import { type RefObject, useRef } from 'react'
 
 import { MobileSheet } from '#components/mobile-sheet'
 import { useDismissableLayer } from '#components/use-dismissable-layer'
@@ -19,6 +19,7 @@ type LaterMenuProps = {
   isSubmitting: boolean
   onSelect: (preset: LaterPreset) => void
   onOpenWaitPalette?: () => void
+  waitPaletteTriggerRef?: RefObject<HTMLButtonElement | null>
   onBackNow: () => void
   onClose: () => void
   isMobile?: boolean
@@ -32,6 +33,7 @@ export function LaterMenu({
   isSubmitting,
   onSelect,
   onOpenWaitPalette,
+  waitPaletteTriggerRef,
   onBackNow,
   onClose,
   isMobile = false,
@@ -90,6 +92,7 @@ export function LaterMenu({
         ))}
         <div className="later-menu-divider" aria-hidden="true" />
         <Button
+          ref={waitPaletteTriggerRef}
           type="button"
           variant="plain"
           role="menuitem"

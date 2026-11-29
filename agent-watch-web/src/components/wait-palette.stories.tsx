@@ -104,8 +104,6 @@ const meta = {
     onRemoveCandidate: () => {},
     onWait: () => {},
     onCancel: () => {},
-    onCreateTask: () => {},
-    onLinkTask: () => {},
   },
 } satisfies Meta<typeof WaitPalette>
 
@@ -123,34 +121,27 @@ export const DesktopShowsSelectedChips: Story = {
   },
 }
 
-export const DesktopShowsSingleSelection: Story = {
-  name: 'The desktop picker limits a selection to one item',
-  args: {
-    selectionMode: 'single',
-    selectedCandidates: [relatedTask],
-  },
-}
-
-export const DesktopShowsExistingWaits: Story = {
-  name: 'The desktop palette adds another item to existing waits',
-  args: {
-    isWaiting: true,
-    selectedCandidates: [relatedTask],
-  },
-}
-
 export const DesktopLoadsCandidates: Story = {
   name: 'The desktop palette shows a loading state while candidates arrive',
   args: { isLoading: true },
 }
 
-export const DesktopCannotLoadCandidates: Story = {
-  name: 'The desktop palette reports when candidates cannot be loaded',
-  args: { error: 'Could not load wait candidates.' },
+export const DesktopHasNoCandidates: Story = {
+  name: 'The desktop palette explains when no candidates match',
+  args: {
+    candidates: [],
+    relatedCandidates: [],
+    recentCandidates: [],
+  },
 }
 
-export const DesktopShowsNoTaskActions: Story = {
-  name: 'The desktop palette offers task creation and linking when no task is linked',
+export const DesktopCannotLoadCandidates: Story = {
+  name: 'The desktop palette reports when candidates cannot be loaded',
+  args: { errors: ['Could not load wait candidates.'] },
+}
+
+export const DesktopExplainsWaitRequiresLinkedTask: Story = {
+  name: 'The desktop palette explains that waiting requires a linked tq task',
   args: {
     sessionTask: null,
     candidates: [],
@@ -190,19 +181,8 @@ export const IPhoneShowsSelectedChips: Story = {
   parameters: IPhoneShowsTheWaitPicker.parameters ?? {},
 }
 
-export const IPhoneShowsSingleSelection: Story = {
-  name: 'The iPhone picker explains its single-selection action',
-  args: {
-    isMobile: true,
-    selectionMode: 'single',
-    selectedCandidates: [relatedTask],
-  },
-  decorators: IPhoneShowsTheWaitPicker.decorators ?? [],
-  parameters: IPhoneShowsTheWaitPicker.parameters ?? {},
-}
-
-export const IPhoneShowsNoTaskActions: Story = {
-  name: 'The iPhone picker stacks task creation and linking actions',
+export const IPhoneExplainsWaitRequiresLinkedTask: Story = {
+  name: 'The iPhone picker explains that waiting requires a linked tq task',
   args: {
     isMobile: true,
     sessionTask: null,
