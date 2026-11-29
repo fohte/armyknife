@@ -1,4 +1,5 @@
 import '#components/wait-palette.css'
+import '#components/wait-palette-session-candidates.css'
 
 import { Check, CircleDot, GitPullRequest } from 'lucide-react'
 

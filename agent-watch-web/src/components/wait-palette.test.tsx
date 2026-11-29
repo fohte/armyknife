@@ -122,6 +122,30 @@ function TaskPrefixPalette() {
   )
 }
 
+function SelectablePalette() {
+  const [selectedCandidates, setSelectedCandidates] = useState<WaitCandidate[]>(
+    [],
+  )
+  const toggleCandidate = (candidate: WaitCandidate) => {
+    setSelectedCandidates((current) =>
+      current.some(({ id }) => id === candidate.id)
+        ? current.filter(({ id }) => id !== candidate.id)
+        : [...current, candidate],
+    )
+  }
+  return (
+    <WaitPalette
+      sessionTitle="Prepare an imaginary announcement"
+      sessionTask={task}
+      candidates={[pullRequest, issue]}
+      onToggleCandidate={toggleCandidate}
+      relatedCandidates={[task, session]}
+      recentCandidates={[]}
+      selectedCandidates={selectedCandidates}
+    />
+  )
+}
+
 function pressKey(target: HTMLElement, key: string, isComposing = false) {
   const event = new KeyboardEvent('keydown', {
     key,
@@ -221,6 +245,30 @@ it('marks candidate lists as multiselectable', () => {
       listbox.getAttribute('aria-multiselectable'),
     ),
   ).toEqual(['true', 'true', 'true'])
+})
+
+it('announces selected and unselected candidate options after a selection', async () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(<SelectablePalette />)
+  })
+  const taskRow = container.querySelector<HTMLElement>(
+    `[role="option"][data-candidate-id="${task.id}"]`,
+  )
+  if (taskRow === null)
+    throw new Error('Related task candidate was not rendered')
+
+  await userEvent.click(taskRow)
+
+  expect(
+    Array.from(container.querySelectorAll('[role="option"]'), (row) => ({
+      name: candidateName(row),
+      selected: row.getAttribute('aria-selected'),
+    })),
+  ).toEqual([
+    { name: '#713 Outline a fictional feature', selected: 'true' },
+    { name: 'Review an imaginary plan', selected: 'false' },
+  ])
 })
 
 it('renders a recent session without details through the Inbox row component', () => {
