@@ -105,8 +105,8 @@ function getButton(testId: string) {
 
 function requestUrl(input: RequestInfo | URL) {
   if (typeof input === 'string') return input
-  if (input instanceof URL) return input.href
-  return input.url
+  const url = input instanceof URL ? input : new URL(input.url)
+  return `${url.pathname}${url.search}`
 }
 
 function requestSignal(input: RequestInfo | URL, init?: RequestInit) {
@@ -705,7 +705,10 @@ it('uses one deadline for resuming and waiting for the session', async () => {
     getButton('resend').click()
   })
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(35_000)
+    await vi.advanceTimersByTimeAsync(20_000)
+  })
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(15_000)
   })
 
   expect(resumeDeadlineSnapshot(fetchMock, onRefresh, onAction)).toEqual({
