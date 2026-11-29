@@ -284,6 +284,26 @@ export const UndeliveredError: Story = {
   },
 }
 
+export const UndeliveredPhoneError: Story = {
+  name: 'The phone message shows its resend error between the text and the actions',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-undelivered-message',
+      undelivered: true,
+    },
+    isMobile: true,
+    undelivered: {
+      state: 'resend',
+      messageIds: ['fixture-undelivered-message'],
+      error: 'The attachment is unavailable.',
+      onResend: () => undefined,
+      onDiscard: () => undefined,
+    },
+  },
+}
+
 export const UndeliveredGroupResendStopped: Story = {
   name: 'A grouped resend shows how many messages were not sent',
   args: {
