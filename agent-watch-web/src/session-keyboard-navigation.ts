@@ -17,6 +17,7 @@ type SessionKeyboardNavigationOptions = {
   closeLater: () => void
   closeSession: (sessionId: string) => void
   submitLater: (sessionId: string, preset: LaterPreset) => void
+  openWaitPalette: (sessionId: string) => void
   navigableSessions: readonly Session[]
   openLater: (sessionId: string) => void
   selectedId: string | null
@@ -38,6 +39,7 @@ export function useSessionKeyboardNavigation({
   closeLater,
   closeSession,
   submitLater,
+  openWaitPalette,
   navigableSessions,
   openLater,
   selectedId,
@@ -81,10 +83,16 @@ export function useSessionKeyboardNavigation({
           }
           return
         }
+        if (laterSubmissionInFlight.current) return
         if (isMobile) {
           return
         }
         if (event.ctrlKey || event.metaKey) return
+        if (event.key === '6') {
+          event.preventDefault()
+          openWaitPalette(laterSessionId)
+          return
+        }
         const preset = getLaterPresetShortcut(event.key)
         if (preset !== null) {
           event.preventDefault()
@@ -156,6 +164,7 @@ export function useSessionKeyboardNavigation({
     navigate,
     navigableSessions,
     openLater,
+    openWaitPalette,
     selectedId,
     submitLater,
     toggleInbox,

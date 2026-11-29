@@ -1,7 +1,7 @@
 import '#components/later-today.css'
 
 import { Button } from '@fohte/ui/button'
-import { useRef } from 'react'
+import { type RefObject, useRef } from 'react'
 
 import { MobileSheet } from '#components/mobile-sheet'
 import { useDismissableLayer } from '#components/use-dismissable-layer'
@@ -18,6 +18,8 @@ type LaterMenuProps = {
   laterTimesError: boolean
   isSubmitting: boolean
   onSelect: (preset: LaterPreset) => void
+  onOpenWaitPalette?: () => void
+  waitPaletteTriggerRef?: RefObject<HTMLButtonElement | null>
   onBackNow: () => void
   onClose: () => void
   isMobile?: boolean
@@ -30,6 +32,8 @@ export function LaterMenu({
   laterTimesError,
   isSubmitting,
   onSelect,
+  onOpenWaitPalette,
+  waitPaletteTriggerRef,
   onBackNow,
   onClose,
   isMobile = false,
@@ -86,7 +90,35 @@ export function LaterMenu({
             {isMobile ? null : <kbd>{option.key}</kbd>}
           </Button>
         ))}
+        <div className="later-menu-divider" aria-hidden="true" />
+        <Button
+          ref={waitPaletteTriggerRef}
+          type="button"
+          variant="plain"
+          role="menuitem"
+          aria-haspopup="dialog"
+          disabled={isSubmitting}
+          className="later-menu-option later-menu-until cursor-pointer"
+          onClick={() => onOpenWaitPalette?.()}
+        >
+          <span className="later-menu-until-label">
+            <span>Until something else is done…</span>
+            <span className="later-menu-until-description">
+              A tq task, issue, PR or session
+            </span>
+          </span>
+          {isMobile ? (
+            <span className="later-menu-until-chevron" aria-hidden="true">
+              ›
+            </span>
+          ) : (
+            <kbd>6</kbd>
+          )}
+        </Button>
       </div>
+      {isLater ? (
+        <div className="later-menu-divider" aria-hidden="true" />
+      ) : null}
       {laterTimesError ? (
         <p className="later-menu-error" role="alert">
           Could not load return times.

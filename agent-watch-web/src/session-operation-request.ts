@@ -12,6 +12,11 @@ export function requestFor(operation: SessionOperation) {
           expectedDeadline: operation.expectedDeadline,
         },
       }
+    case 'later_until_done':
+      return {
+        path: 'later',
+        body: { preset: 'until_done', targets: operation.targets },
+      }
     case 'back_now':
       return { path: 'later', body: { preset: 'back_now' } }
     case 'close':

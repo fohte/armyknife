@@ -1,5 +1,6 @@
-import type { Dispatch, SetStateAction } from 'react'
+import { type Dispatch, type SetStateAction, useRef } from 'react'
 
+import { AppWorkspaceLaterOverlays } from '#app-workspace-later-overlays'
 import type { BoardProject, WorkTypeNavGroup } from '#board-model'
 import type { PaletteItem } from '#command-palette-model'
 import type { CommandPaletteShortcut } from '#command-palette-shortcut'
@@ -7,7 +8,6 @@ import { AgentWatchNav } from '#components/agent-watch-nav'
 import { BoardView } from '#components/board-view'
 import { CommandPalette } from '#components/command-palette'
 import { InboxConversationPanes } from '#components/inbox-conversation-panes'
-import { LaterMenu } from '#components/later-menu'
 import { MobileNavDrawer } from '#components/mobile-nav-drawer'
 import { NewSessionForm } from '#components/new-session-form'
 import { NewSessionPicker } from '#components/new-session-picker'
@@ -25,6 +25,7 @@ import type { useNewSession } from '#use-new-session'
 import type { useSavedInboxViews } from '#use-saved-inbox-views'
 import type { SessionDiscardConfirmationState } from '#use-session-close'
 import type { PendingLaunchView } from '#use-session-launch'
+import type { WaitPaletteState } from '#use-wait-palette'
 
 type AppWorkspaceState = {
   isMobile: boolean
@@ -60,6 +61,9 @@ type AppWorkspaceState = {
   needsActionCount: number
   composerFocusRequest: { sessionId: string; requestId: number } | null
   laterSession: Session | undefined
+  waitPaletteOpen: boolean
+  waitPalette: WaitPaletteState
+  waitPaletteSubmissionError: string | null
   laterTimes: LaterPresetTimes | null
   laterTimesError: boolean
   laterMutationPending: boolean
@@ -108,9 +112,12 @@ type AppWorkspaceActions = {
   confirmDiscardChanges: () => void
   onLater: (id: string) => void
   closeLater: () => void
+  closeWaitPalette: () => void
   laterSubmissionInFlight: { current: boolean }
   submitLater: (id: string, preset: LaterPreset) => void
   submitBackNow: (id: string) => void
+  openWaitPalette: (id: string) => void
+  submitWaitForTargets: (targets: readonly string[]) => void
   dispatchSessionOperation: (operation: SessionOperation) => void
   selectSession: (id: string) => void
   orderedSessions: readonly Session[]
@@ -143,7 +150,7 @@ export function AppWorkspace({
   newSession,
   paletteShortcut,
 }: AppWorkspaceProps) {
-  const laterSession = state.laterSession
+  const mainFocusRef = useRef<HTMLElement>(null)
   const closeConfirmationSession = state.closeConfirmationSession
   const mobileUpdateNotice =
     state.isMobile && updateNoticeVersion !== null ? (
@@ -257,7 +264,7 @@ export function AppWorkspace({
     />
   )
   const main = (
-    <main className="agent-watch-main">
+    <main className="agent-watch-main" ref={mainFocusRef} tabIndex={-1}>
       {state.view === 'inbox' ? (
         <InboxConversationPanes
           inboxProps={inboxProps}
@@ -381,27 +388,24 @@ export function AppWorkspace({
               : navigation}
           </MobileNavDrawer>
         ) : null}
-        {laterSession !== undefined ? (
-          <LaterMenu
-            sessionTitle={laterSession.title}
-            isLater={laterSession.category === 'later'}
-            laterTimes={state.laterTimes}
-            laterTimesError={state.laterTimesError}
-            isSubmitting={state.laterMutationPending}
-            isMobile={state.isMobile}
-            onClose={() => {
-              if (!actions.laterSubmissionInFlight.current) {
-                actions.closeLater()
-              }
-            }}
-            onBackNow={() => {
-              actions.submitBackNow(laterSession.id)
-            }}
-            onSelect={(preset) => {
-              actions.submitLater(laterSession.id, preset)
-            }}
-          />
-        ) : null}
+        <AppWorkspaceLaterOverlays
+          isMobile={state.isMobile}
+          laterMutationPending={state.laterMutationPending}
+          laterSession={state.laterSession}
+          laterSubmissionInFlight={actions.laterSubmissionInFlight}
+          laterTimes={state.laterTimes}
+          laterTimesError={state.laterTimesError}
+          mainFocusRef={mainFocusRef}
+          onBackNow={actions.submitBackNow}
+          onCancel={actions.closeLater}
+          onCloseWaitPalette={actions.closeWaitPalette}
+          onOpenWaitPalette={actions.openWaitPalette}
+          onSelectLater={actions.submitLater}
+          onSubmitWaitForTargets={actions.submitWaitForTargets}
+          waitPalette={state.waitPalette}
+          waitPaletteOpen={state.waitPaletteOpen}
+          waitPaletteSubmissionError={state.waitPaletteSubmissionError}
+        />
         {state.commandPaletteOpen ? (
           <CommandPalette
             onClose={() => {
