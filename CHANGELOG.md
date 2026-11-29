@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1045](https://github.com/fohte/armyknife/compare/v0.1.1044...v0.1.1045) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** wait for blockers in Later ([#2528](https://github.com/fohte/armyknife/issues/2528)) ([d46b3ca](https://github.com/fohte/armyknife/commit/d46b3caa6bde89624d3fdcd26736c6b1aa08f1e1))
+
 ## [0.1.1044](https://github.com/fohte/armyknife/compare/v0.1.1043...v0.1.1044) (2026-11-29)
 
 
