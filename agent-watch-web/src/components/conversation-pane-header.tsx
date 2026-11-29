@@ -12,6 +12,7 @@ import {
 import { type SubmitEvent, useState } from 'react'
 import { createPortal } from 'react-dom'
 
+import { ConversationHeaderContext } from '#components/conversation-header-context'
 import { DesktopConversationActionsMenu } from '#components/desktop-conversation-actions-menu'
 import { MergeBand } from '#components/merge-band'
 import { MobileConversationActionsMenu } from '#components/mobile-conversation-actions-menu'
@@ -25,12 +26,10 @@ import {
   SessionPullRequestStatusBadge,
   sessionPullRequestStatusLabel,
 } from '#components/session-pull-requests'
-import { SessionTaskLinks } from '#components/session-task-links'
 import { StarredSessionToggle } from '#components/starred-session-toggle'
 import { useConversationPaneHeaderMerge } from '#components/use-conversation-pane-header-merge'
 import { VibeIndicator } from '#components/vibe-indicator'
 import { VibeModeControl } from '#components/vibe-mode-control'
-import { getSessionTasks } from '#session-task-utils'
 import type {
   BackgroundTask,
   OpenInTerminalStatus,
@@ -110,7 +109,6 @@ export function ConversationPaneHeader({
     if (isMobile && !open && statusPanelOpen) onToggleStatusPanel()
   }
   const [mobileVibeOpen, setMobileVibeOpen] = useState(false)
-  const parent = session.parent
   const pullRequests = getSessionPullRequests(session)
   const merge = useConversationPaneHeaderMerge({
     session,
@@ -172,9 +170,6 @@ export function ConversationPaneHeader({
           />,
           mergeBandTarget,
         )
-  const linkedTasks = getSessionTasks(session)
-  const mobileRepoName = session.repo.split('/').at(-1) ?? session.repo
-
   const saveTitle = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
     setIsSavingTitle(true)
@@ -382,45 +377,16 @@ export function ConversationPaneHeader({
               />
             )}
           </div>
-          <div className="mobile-conversation-context">
-            <SessionTaskLinks
-              task={session.task}
-              tasks={linkedTasks}
-              onOpenTasks={onOpenTasks}
-            />
-            {session.task ? <span aria-hidden="true">·</span> : null}
-            <span className="mobile-conversation-repo">{mobileRepoName}</span>
-          </div>
+          <ConversationHeaderContext session={session} isMobile />
         </>
       ) : (
         <>
           <div className="conversation-header-copy">
-            <div className="conversation-context-line">
-              <SessionTaskLinks
-                task={session.task}
-                tasks={linkedTasks}
-                onOpenTasks={onOpenTasks}
-              />
-              <a
-                className="conversation-repo"
-                href={`https://github.com/${session.repo}`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {session.repo}
-              </a>
-              {parent != null ? (
-                <a
-                  className="conversation-parent"
-                  href={`#${encodeURIComponent(parent.id)}`}
-                  onClick={(event) => {
-                    event.preventDefault()
-                    onSelectSession(parent.id)
-                  }}
-                >
-                  ↑ Parent: {parent.title ?? 'session'}
-                </a>
-              ) : null}
+            <ConversationHeaderContext
+              session={session}
+              onOpenTasks={onOpenTasks}
+              onSelectSession={onSelectSession}
+            >
               <div className="conversation-header-actions">
                 <Button
                   className="conversation-status-panel-toggle"
@@ -490,7 +456,7 @@ export function ConversationPaneHeader({
                   />
                 ) : null}
               </div>
-            </div>
+            </ConversationHeaderContext>
             {titleHeading}
           </div>
         </>
