@@ -43,15 +43,10 @@ async function resizeFrame(width: string) {
 
 function repositorySnapshot() {
   const repository = line.querySelector<HTMLElement>('.session-repo')
-  const measure = line.querySelector<HTMLElement>('.session-repo-measure')
-  const repositoryWidth = measure?.getBoundingClientRect().width ?? 0
-  const availableWidth = line.clientWidth
   return {
     text: repository?.querySelector('.session-repo-label')?.textContent,
     title: repository?.title,
     ownerShortened: repository?.classList.contains('is-owner-shortened'),
-    pathExceedsAvailableWidthByAtMostOnePixel:
-      repositoryWidth > availableWidth && repositoryWidth <= availableWidth + 1,
   }
 }
 

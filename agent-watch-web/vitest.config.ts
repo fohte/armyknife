@@ -83,6 +83,7 @@ const appTestFiles = [
   'src/design-tokens.browser.test.tsx',
   'src/components/session-row.test.tsx',
   'src/components/session-row.browser.test.tsx',
+  'src/components/repository-label.browser.test.tsx',
   'src/session-operation-context.browser.test.tsx',
   'src/components/session-task-links.test.tsx',
   'src/components/pull-request-list-panel.test.tsx',
