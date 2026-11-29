@@ -2923,9 +2923,19 @@ it('applies an optimistic answer to a question in the latest range', async () =>
       container.querySelector('.conversation-back-to-latest') !== null &&
       container.querySelector('.chat-question-card') !== null,
   )
+  setTextareaValue(
+    requireElement(
+      container.querySelector<HTMLTextAreaElement>(
+        '.chat-question-card textarea',
+      ),
+    ),
+    'Window A',
+  )
   act(() => {
     container
-      .querySelector<HTMLButtonElement>('.chat-question-choices button')
+      .querySelector<HTMLButtonElement>(
+        '.chat-question-actions .aw-button--primary',
+      )
       ?.click()
   })
   await waitForState(
@@ -2935,9 +2945,9 @@ it('applies an optimistic answer to a question in the latest range', async () =>
   )
 
   const snapshot = () => ({
-    linkedMessage: container.querySelector(
-      '[data-message-id="fixture-answer-linked-message"]',
-    )?.textContent,
+    linkedMessage: container
+      .querySelector('[data-message-id="fixture-answer-linked-message"]')
+      ?.textContent.replace('Copy link', ''),
     latestQuestionAnswer: container.querySelector('.chat-question-answer')
       ?.textContent,
     answerRequests,
