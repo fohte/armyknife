@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1041](https://github.com/fohte/armyknife/compare/v0.1.1040...v0.1.1041) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** show session context ([#2520](https://github.com/fohte/armyknife/issues/2520)) ([b80389a](https://github.com/fohte/armyknife/commit/b80389a902e5413870ad05d80e6e49ba15289371))
+
 ## [0.1.1040](https://github.com/fohte/armyknife/compare/v0.1.1039...v0.1.1040) (2026-11-29)
 
 
