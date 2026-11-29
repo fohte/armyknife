@@ -678,7 +678,10 @@ function renderView(
   })
 }
 
-function renderMobileHeaderWithWorktreePath(worktreePath: string | null) {
+function renderMobileHeaderWithWorktreePath(
+  worktreePath: string | null,
+  isMobile = true,
+) {
   renderView(
     vi.fn().mockResolvedValue(true),
     {
@@ -689,7 +692,7 @@ function renderMobileHeaderWithWorktreePath(worktreePath: string | null) {
     undefined,
     [],
     actions,
-    true,
+    isMobile,
   )
   return requireElement(
     container.querySelector<HTMLElement>(
@@ -6295,6 +6298,42 @@ it('cancels the worktree path popup when touch ends before a long press', () => 
   expect(snapshot()).toBeNull()
 })
 
+it.each([
+  { input: 'touch tap', pointerType: 'touch', isMobile: true },
+  { input: 'PC mouse click', pointerType: 'mouse', isMobile: false },
+])(
+  'does not open the worktree path popup on a short $input',
+  ({ pointerType, isMobile }) => {
+    const trigger = renderMobileHeaderWithWorktreePath(
+      '/workspace/sample/project/.worktrees/queue-recovery',
+      isMobile,
+    )
+
+    act(() => {
+      trigger.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          pointerType,
+        }),
+      )
+      trigger.focus()
+      trigger.dispatchEvent(
+        new PointerEvent('pointerup', {
+          bubbles: true,
+          pointerType,
+        }),
+      )
+      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    const snapshot = () => ({
+      focused: document.activeElement === trigger,
+      popup: document.body.querySelector('.conversation-worktree-path-popup'),
+    })
+    expect(snapshot()).toEqual({ focused: true, popup: null })
+  },
+)
+
 it('cancels the worktree path popup when touch moves before a long press', () => {
   vi.useFakeTimers()
   const trigger = renderMobileHeaderWithWorktreePath(
@@ -6402,31 +6441,44 @@ it('does not render a worktree path popup when its path is null', () => {
   })
 })
 
-it('opens the worktree path popup when its branch receives keyboard focus', () => {
+it('opens the worktree path popup when its branch receives keyboard focus', async () => {
   const trigger = renderMobileHeaderWithWorktreePath(
     '/workspace/sample/project/.worktrees/queue-recovery',
   )
-  act(() => {
-    trigger.focus()
-  })
+  const sentinel = document.createElement('button')
+  sentinel.type = 'button'
+  document.body.insertBefore(sentinel, container)
+  for (const element of container.querySelectorAll<HTMLElement>(
+    'button, a, input, select, textarea, [tabindex]',
+  )) {
+    if (element !== trigger) element.tabIndex = -1
+  }
+  try {
+    sentinel.focus()
+    await act(async () => userEvent.tab())
 
-  const snapshot = () => ({
-    tabIndex: trigger.tabIndex,
-    focused: document.activeElement === trigger,
-    popupLines: Array.from(
-      document.body.querySelector('.conversation-worktree-path-popup')
-        ?.children ?? [],
-      (line) => line.textContent,
-    ),
-  })
-  expect(snapshot()).toEqual({
-    tabIndex: 0,
-    focused: true,
-    popupLines: [
-      'example/service · feature/queue-recovery',
-      '/workspace/sample/project/.worktrees/queue-recovery',
-    ],
-  })
+    const snapshot = () => ({
+      tabIndex: trigger.tabIndex,
+      focused: document.activeElement === trigger,
+      focusVisible: trigger.matches(':focus-visible'),
+      popupLines: Array.from(
+        document.body.querySelector('.conversation-worktree-path-popup')
+          ?.children ?? [],
+        (line) => line.textContent,
+      ),
+    })
+    expect(snapshot()).toEqual({
+      tabIndex: 0,
+      focused: true,
+      focusVisible: true,
+      popupLines: [
+        'example/service · feature/queue-recovery',
+        '/workspace/sample/project/.worktrees/queue-recovery',
+      ],
+    })
+  } finally {
+    sentinel.remove()
+  }
 })
 
 it('shows the task and repository label without shortening a fitting owner', () => {

@@ -46,8 +46,15 @@ export function WorktreePathTooltip({
   return (
     <Tooltip.Root
       open={isOpen}
-      onOpenChange={(nextOpen) => {
-        if (open === undefined) setInternalOpen(nextOpen)
+      onOpenChange={(nextOpen, eventDetails) => {
+        if (
+          open === undefined &&
+          (!nextOpen ||
+            eventDetails.reason !== 'trigger-focus' ||
+            eventDetails.trigger?.matches(':focus-visible') === true)
+        ) {
+          setInternalOpen(nextOpen)
+        }
       }}
     >
       <Tooltip.Trigger
@@ -57,8 +64,13 @@ export function WorktreePathTooltip({
           <span
             className="conversation-worktree-path-trigger"
             tabIndex={0}
-            onFocus={() => {
-              if (open === undefined) setInternalOpen(true)
+            onFocus={(event) => {
+              if (
+                open === undefined &&
+                event.currentTarget.matches(':focus-visible')
+              ) {
+                setInternalOpen(true)
+              }
             }}
             onBlur={() => {
               if (open === undefined) setInternalOpen(false)

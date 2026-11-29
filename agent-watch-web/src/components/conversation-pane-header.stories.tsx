@@ -279,6 +279,36 @@ export const MobileHeaderShowsParent: Story = {
   },
 }
 
+export const MobileHeaderClampsLongTitleWithParent: Story = {
+  name: 'The mobile header clamps a long title to two lines below its parent',
+  args: {
+    isMobile: true,
+    session: {
+      ...session,
+      title:
+        'Review recurring delivery failures across multiple retry stages and keep requests ordered',
+      parent: {
+        id: 'story-parent-session',
+        title: 'Coordinate recovery work',
+      },
+    },
+  },
+}
+
+export const MobileHeaderShowsAnUntitledParent: Story = {
+  name: 'The mobile header labels an untitled parent as an untitled session',
+  args: {
+    isMobile: true,
+    session: {
+      ...session,
+      parent: {
+        id: 'story-parent-session',
+        title: null,
+      },
+    },
+  },
+}
+
 export const MobileHeaderShowsWorktreePath: Story = {
   name: 'The mobile header shows the worktree path after a long press',
   args: {

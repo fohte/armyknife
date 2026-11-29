@@ -282,9 +282,7 @@ export function ConversationPaneHeader({
               ) : null}
             </button>
           </div>
-          <div
-            className={`mobile-conversation-title${session.parent === null ? '' : ' has-parent'}`}
-          >
+          <div className="mobile-conversation-title">
             <ConversationParentLink
               parent={session.parent}
               isMobile
