@@ -26,6 +26,19 @@
   transition: opacity 100ms ease;
 }
 
+.message-actions-feedback {
+  position: absolute;
+  z-index: 4;
+  top: -16px;
+  right: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--aw-border);
+  background: var(--aw-bg-popover);
+  box-shadow: var(--aw-shadow);
+  color: var(--aw-text-primary);
+  font-size: 12px;
+}
+
 .message-actions:hover .message-actions-toolbar,
 .message-actions:focus-within .message-actions-toolbar,
 .message-actions[data-menu-open='true'] .message-actions-toolbar {

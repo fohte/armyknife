@@ -34,6 +34,11 @@ export function MessageActions({
   menuOpen = false,
 }: MessageActionsProps) {
   const [touchMenuOpen, setTouchMenuOpen] = useState(false)
+  const [desktopHover, setDesktopHover] = useState(false)
+  const [desktopFocus, setDesktopFocus] = useState(false)
+  const [lastCopiedAction, setLastCopiedAction] = useState<
+    'link' | 'text' | null
+  >(null)
   const pointerStart = useRef<{
     pointerId: number
     x: number
@@ -49,6 +54,21 @@ export function MessageActions({
   const hasLink = sessionId !== undefined && messageId !== undefined
   const hasText = text.trim() !== ''
   const isPhoneMenuOpen = hasText && isMobile && (menuOpen || touchMenuOpen)
+  const isDesktopMenuOpen =
+    hasText && !isMobile && (menuOpen || desktopHover || desktopFocus)
+  const lastCopiedStatus =
+    lastCopiedAction === 'link'
+      ? copyLink.status
+      : lastCopiedAction === 'text'
+        ? copyText.status
+        : 'idle'
+  const copiedActionLabel = lastCopiedAction === 'link' ? 'link' : 'text'
+  const statusMessage =
+    lastCopiedStatus === 'idle'
+      ? ''
+      : lastCopiedStatus === 'copied'
+        ? `Message ${copiedActionLabel} copied`
+        : `Could not copy message ${copiedActionLabel}`
 
   useEffect(
     () => () => {
@@ -109,11 +129,13 @@ export function MessageActions({
   }
 
   function copyMessageText() {
+    setLastCopiedAction('text')
     copyText.copy()
     setTouchMenuOpen(false)
   }
 
   function copyMessageLink() {
+    setLastCopiedAction('link')
     copyLink.copy()
     setTouchMenuOpen(false)
   }
@@ -123,19 +145,39 @@ export function MessageActions({
       className="message-actions"
       data-menu-open={menuOpen ? 'true' : undefined}
       onContextMenu={(event) => {
-        if (isMobile) event.preventDefault()
+        if (isMobile && hasText) event.preventDefault()
+      }}
+      onFocusCapture={() => {
+        if (!isMobile) setDesktopFocus(true)
+      }}
+      onBlurCapture={(event) => {
+        if (
+          !isMobile &&
+          !(
+            event.relatedTarget instanceof Node &&
+            event.currentTarget.contains(event.relatedTarget)
+          )
+        ) {
+          setDesktopFocus(false)
+        }
       }}
       onPointerCancel={(event) => {
         clearLongPress(event.pointerId)
       }}
       onPointerDown={handlePointerDown}
+      onPointerEnter={(event) => {
+        if (!isMobile && event.pointerType === 'mouse') setDesktopHover(true)
+      }}
+      onPointerLeave={() => {
+        setDesktopHover(false)
+      }}
       onPointerMove={handlePointerMove}
       onPointerUp={(event) => {
         clearLongPress(event.pointerId)
       }}
     >
       {children}
-      {isMobile || !hasText ? null : (
+      {isDesktopMenuOpen && statusMessage === '' ? (
         <div
           aria-label="Message actions"
           className="message-actions-toolbar"
@@ -156,6 +198,11 @@ export function MessageActions({
             <Copy aria-hidden="true" size={13} />
           </button>
         </div>
+      ) : null}
+      {statusMessage === '' ? null : (
+        <span className="message-actions-feedback" role="status">
+          {statusMessage}
+        </span>
       )}
       {isPhoneMenuOpen ? (
         <MobileSheet

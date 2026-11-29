@@ -8,6 +8,7 @@ import { MessageActions } from '#components/message-actions'
 let container: HTMLDivElement
 let root: Root | null = null
 let clipboardDescriptor: PropertyDescriptor | undefined
+let execCommandDescriptor: PropertyDescriptor | undefined
 let originalUrl = ''
 
 function render(props: Partial<ComponentProps<typeof MessageActions>> = {}) {
@@ -35,6 +36,10 @@ beforeEach(() => {
   originalUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`
   window.history.replaceState({}, '', '/sessions/example?filter=active')
   clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  execCommandDescriptor = Object.getOwnPropertyDescriptor(
+    document,
+    'execCommand',
+  )
 })
 
 afterEach(() => {
@@ -47,6 +52,12 @@ afterEach(() => {
     Object.defineProperty(navigator, 'clipboard', clipboardDescriptor)
   }
   clipboardDescriptor = undefined
+  if (execCommandDescriptor === undefined) {
+    Reflect.deleteProperty(document, 'execCommand')
+  } else {
+    Object.defineProperty(document, 'execCommand', execCommandDescriptor)
+  }
+  execCommandDescriptor = undefined
   window.history.replaceState({}, '', originalUrl)
   vi.unstubAllGlobals()
 })
@@ -93,6 +104,30 @@ it('copies the original message text', async () => {
   ])
 })
 
+it('announces when the message text cannot be copied', async () => {
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: {
+      writeText: () => Promise.reject(new Error('clipboard unavailable')),
+    },
+  })
+  Object.defineProperty(document, 'execCommand', {
+    configurable: true,
+    value: () => false,
+  })
+  render()
+
+  const button = container.querySelector<HTMLButtonElement>(
+    '[aria-label="Copy text"]',
+  )
+  if (button !== null) await userEvent.click(button)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  expect(container.querySelector('[role="status"]')?.textContent ?? '').toEqual(
+    'Could not copy message text',
+  )
+})
+
 it('omits Copy link when a message has no id', () => {
   render({ messageId: undefined })
 
@@ -130,6 +165,66 @@ it('opens the mobile actions sheet after a touch long press', async () => {
       .map((item) => item.textContent)
       .join('\n')}`,
   ).toEqual('Message actions\nCopy link\nCopy text')
+})
+
+it('cancels the mobile actions sheet when a touch ends early', async () => {
+  render({ isMobile: true, menuOpen: false })
+  const message = container.querySelector('.message-actions')
+  act(() => {
+    message?.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 5,
+        pointerType: 'touch',
+        button: 0,
+      }),
+    )
+    message?.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        pointerId: 5,
+        pointerType: 'touch',
+        button: 0,
+      }),
+    )
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 550))
+  })
+
+  expect(container.querySelector('[role="dialog"]') !== null).toEqual(false)
+})
+
+it('cancels the mobile actions sheet when a touch moves', async () => {
+  render({ isMobile: true, menuOpen: false })
+  const message = container.querySelector('.message-actions')
+  act(() => {
+    message?.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 6,
+        pointerType: 'touch',
+        button: 0,
+        clientX: 20,
+        clientY: 20,
+      }),
+    )
+    message?.dispatchEvent(
+      new PointerEvent('pointermove', {
+        bubbles: true,
+        pointerId: 6,
+        pointerType: 'touch',
+        button: 0,
+        clientX: 31,
+        clientY: 20,
+      }),
+    )
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 550))
+  })
+
+  expect(container.querySelector('[role="dialog"]') !== null).toEqual(false)
 })
 
 it('does not open the mobile actions sheet for a mouse press', () => {
