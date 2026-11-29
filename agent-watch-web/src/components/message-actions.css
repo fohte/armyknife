@@ -25,12 +25,12 @@
 
 .chat-assistant-message > .message-actions:not([data-mobile='true']) {
   margin: 0 -10px;
-  padding: 12px 10px 4px;
+  padding: 14px 10px 4px;
 }
 
 .chat-user-group > .message-actions:not([data-mobile='true']) {
   margin: 14px -10px 0;
-  padding: 2px 10px 4px;
+  padding: 4px 10px 4px;
 }
 
 .message-actions-toolbar {
