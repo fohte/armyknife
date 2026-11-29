@@ -2,7 +2,13 @@ import '#components/repository-label.css'
 
 import { useLayoutEffect, useRef, useState } from 'react'
 
-export function RepositoryLabel({ repository }: { repository: string }) {
+export function RepositoryLabel({
+  className,
+  repository,
+}: {
+  className?: string | undefined
+  repository: string
+}) {
   const repositoryRef = useRef<HTMLSpanElement>(null)
   const measureRef = useRef<HTMLSpanElement>(null)
   const clippedAtAvailableWidthRef = useRef<number | null>(null)
@@ -11,6 +17,12 @@ export function RepositoryLabel({ repository }: { repository: string }) {
   const isPlaceholder = repository === '—'
   const owner = separator < 0 ? '' : repository.slice(0, separator)
   const name = separator < 0 ? repository : repository.slice(separator + 1)
+  const classNames = [
+    'session-repo',
+    className,
+    isPlaceholder && 'is-placeholder',
+    shortenOwner && 'is-owner-shortened',
+  ].filter((value): value is string => typeof value === 'string')
 
   useLayoutEffect(() => {
     const repositoryElement = repositoryRef.current
@@ -156,7 +168,7 @@ export function RepositoryLabel({ repository }: { repository: string }) {
   return (
     <span
       ref={repositoryRef}
-      className={`session-repo${isPlaceholder ? ' is-placeholder' : ''}${shortenOwner ? ' is-owner-shortened' : ''}`}
+      className={classNames.join(' ')}
       title={repository}
     >
       <span className="session-repo-label">
