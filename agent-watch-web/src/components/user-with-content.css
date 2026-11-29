@@ -6,6 +6,25 @@
   gap: 4px;
 }
 
+.conversation-scroll > .chat-user-group:not([data-mobile='true']) {
+  width: 100%;
+  max-width: 100%;
+  align-self: stretch;
+}
+
+.conversation-scroll > .chat-user-group:not([data-mobile='true']) > .chat-from {
+  width: fit-content;
+  max-width: 80%;
+  align-self: flex-end;
+}
+
+.conversation-scroll
+  > .chat-user-group:not([data-mobile='true'])
+  > .chat-undelivered-band {
+  width: min(420px, 100%);
+  align-self: flex-end;
+}
+
 .chat-user-group .chat-user-image {
   display: block;
   max-width: min(100%, 560px);
@@ -220,6 +239,19 @@
 
 .chat-user-group[data-mobile='true'] {
   max-width: 92%;
+}
+
+.conversation-scroll
+  > .chat-user-group:not([data-mobile='true']):has(> .message-actions:hover),
+.conversation-scroll
+  > .chat-user-group:not([data-mobile='true']):has(
+    > .message-actions:focus-within[data-keyboard-actions-available='true']
+  ),
+.conversation-scroll
+  > .chat-user-group:not([data-mobile='true']):has(
+    > .message-actions[data-menu-open='true']
+  ) {
+  background-color: #141414;
 }
 
 .chat-user-group[data-mobile='true'][data-undelivered='resend'],

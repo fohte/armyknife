@@ -41,6 +41,7 @@ export function NewSessionStarting({
               text: request.initialMessage ?? '',
               timestamp: new Date(startedAt).toISOString(),
             }}
+            isMobile={isMobile}
             {...(now === undefined ? {} : { now })}
           />
         ) : null}

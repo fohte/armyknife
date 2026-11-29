@@ -158,6 +158,7 @@ function ConversationTimelineStory({
         hasOlderMessages={false}
         loading={false}
         loadingOlder={false}
+        isMobile={isMobile}
         messageCount={messageRows.length}
         messages={messageRows}
         onLoadOlder={() => undefined}

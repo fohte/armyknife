@@ -36,7 +36,16 @@ function snapshot() {
   return group === null
     ? null
     : Array.from(group.children)
-        .filter((child) => child.tagName !== 'DIALOG')
+        .flatMap((child) => {
+          if (child.tagName === 'DIALOG') return []
+          if (child.classList.contains('message-actions')) {
+            return Array.from(child.children).filter(
+              (actionChild) =>
+                !actionChild.classList.contains('message-actions-toolbar'),
+            )
+          }
+          return [child]
+        })
         .map((child) => {
           const image = child.querySelector('img')
           return {
