@@ -335,6 +335,7 @@ impl Queue {
                     } => ChatItem::QueuedUser {
                         content: vec![UserContentPart::Text { text }],
                         queued_prompt_id: None,
+                        undelivered: false,
                         from,
                         timestamp,
                     },
@@ -346,6 +347,7 @@ impl Queue {
                     } => ChatItem::QueuedUser {
                         content,
                         queued_prompt_id: None,
+                        undelivered: false,
                         from,
                         timestamp,
                     },
@@ -459,6 +461,7 @@ mod tests {
                     text: "Queued request.".to_string(),
                 }],
                 queued_prompt_id: Some("fixture-message-7".to_string()),
+                undelivered: false,
                 from: None,
                 timestamp: Some("2026-01-01T00:00:00+00:00".to_string()),
             }],
@@ -486,6 +489,7 @@ mod tests {
                     text: "Queued user request.".to_string(),
                 }],
                 queued_prompt_id: None,
+                undelivered: false,
                 timestamp: None,
                 from: None,
             }],
@@ -505,6 +509,7 @@ mod tests {
             parse_transcript(transcript, None, None),
             vec![
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Repeated prompt.".to_string(),
                     timestamp: None,
@@ -528,6 +533,7 @@ mod tests {
             parse_transcript(transcript, None, None),
             vec![
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Earlier delivered message.".to_string(),
                     timestamp: None,
@@ -561,9 +567,11 @@ mod tests {
         prompt.attachments = vec![
             crate::commands::agent::store::WatchWebQueuedAttachment::Image {
                 source: "/api/images/fixture-image.png".to_owned(),
+                path: None,
             },
             crate::commands::agent::store::WatchWebQueuedAttachment::File {
                 name: "fixture-notes.txt".to_owned(),
+                path: None,
             },
         ];
 
@@ -583,6 +591,7 @@ mod tests {
                     },
                 ],
                 queued_prompt_id: Some("fixture-message-7".to_owned()),
+                undelivered: false,
                 from: None,
                 timestamp: Some("2026-01-01T00:00:00+00:00".to_owned()),
             }],
@@ -604,7 +613,8 @@ mod tests {
             ),
             (
                 vec![ChatItem::User {
-                    rewind_id: Some("fixture-user-message".to_string()),
+                    id: Some("fixture-user-message".to_owned()),
+                    rewind_id: Some("fixture-user-message".to_owned()),
                     text: "Delivered request.".to_string(),
                     timestamp: Some("2026-01-01T00:00:01+00:00".to_string()),
                     from: None,
@@ -645,12 +655,14 @@ mod tests {
         let mut prompt = saved_prompt(7, "Inspect this image.");
         prompt.attachments = vec![WatchWebQueuedAttachment::Image {
             source: "/api/images/fixture-image.png".to_owned(),
+            path: None,
         }];
 
         assert_eq!(
             parse_with_saved_prompts(&transcript, &[prompt], None),
             (
                 vec![ChatItem::UserWithContent {
+                    id: Some("fixture-user-message".to_owned()),
                     content: vec![
                         UserContentPart::Text {
                             text: "Inspect this image.".to_owned(),
@@ -714,9 +726,11 @@ mod tests {
         prompt.attachments = vec![
             crate::commands::agent::store::WatchWebQueuedAttachment::Image {
                 source: "/api/images/fixture-image.png".to_owned(),
+                path: None,
             },
             crate::commands::agent::store::WatchWebQueuedAttachment::File {
                 name: "fixture-notes.txt".to_owned(),
+                path: None,
             },
         ];
 
@@ -724,6 +738,7 @@ mod tests {
             parse_with_saved_prompts(transcript, &[prompt], Some(marker)),
             (
                 vec![ChatItem::UserWithContent {
+                    id: Some("fixture-user-message".to_owned()),
                     rewind_id: Some("fixture-user-message".to_owned()),
                     content: vec![
                         UserContentPart::Text {
@@ -810,6 +825,7 @@ mod tests {
             ),
             (
                 vec![ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Delivered request.".to_string(),
                     timestamp: Some("2026-01-01T00:00:01+00:00".to_string()),
@@ -895,6 +911,7 @@ mod tests {
             ),
             (
                 vec![ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Repeated request.".to_string(),
                     timestamp: Some("2025-12-31T23:59:59+00:00".to_string()),
@@ -926,6 +943,7 @@ mod tests {
             (
                 vec![
                     ChatItem::User {
+                        id: None,
                         rewind_id: None,
                         text: "Delivered request.".to_string(),
                         timestamp: None,
@@ -946,6 +964,7 @@ mod tests {
                 text: text.to_owned(),
             }],
             queued_prompt_id: None,
+            undelivered: false,
             timestamp: None,
             from: None,
         }
@@ -957,6 +976,7 @@ mod tests {
                 text: text.to_owned(),
             }],
             queued_prompt_id: Some("fixture-message-7".to_owned()),
+            undelivered: false,
             timestamp: Some(timestamp.to_owned()),
             from: None,
         }
@@ -1024,6 +1044,7 @@ mod tests {
             action_event_kind: None,
             attachments: vec![],
             resolved: false,
+            receiver_pid: None,
             sent_at: DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
                 .unwrap()
                 .with_timezone(&Utc),

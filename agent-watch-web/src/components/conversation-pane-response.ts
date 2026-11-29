@@ -27,6 +27,10 @@ function hasValidOptionalTimestamp(value: Record<string, unknown>): boolean {
   )
 }
 
+function hasValidOptionalId(value: Record<string, unknown>): boolean {
+  return value['id'] === undefined || typeof value['id'] === 'string'
+}
+
 function hasValidOptionalSessionEndedAt(
   value: Record<string, unknown>,
 ): boolean {
@@ -108,7 +112,7 @@ function isChatItem(value: unknown): value is ChatItem {
   if (!isRecord(value) || typeof value['type'] !== 'string') return false
   switch (value['type']) {
     case 'assistant':
-      return typeof value['text'] === 'string'
+      return hasValidOptionalId(value) && typeof value['text'] === 'string'
     case 'narration':
     case 'thinking':
       return (
@@ -121,6 +125,7 @@ function isChatItem(value: unknown): value is ChatItem {
     case 'user':
       return (
         typeof value['text'] === 'string' &&
+        hasValidOptionalId(value) &&
         (value['rewindId'] === undefined ||
           typeof value['rewindId'] === 'string') &&
         (value['queuedPromptId'] === undefined ||
@@ -132,6 +137,10 @@ function isChatItem(value: unknown): value is ChatItem {
       return (
         Array.isArray(value['content']) &&
         value['content'].every(isUserContentPart) &&
+        (value['type'] !== 'user_with_content' || hasValidOptionalId(value)) &&
+        (value['type'] !== 'queued_user' ||
+          value['undelivered'] === undefined ||
+          typeof value['undelivered'] === 'boolean') &&
         (value['type'] !== 'user_with_content' ||
           value['rewindId'] === undefined ||
           typeof value['rewindId'] === 'string') &&

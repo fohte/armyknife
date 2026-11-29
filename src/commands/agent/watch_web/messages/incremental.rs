@@ -542,8 +542,10 @@ mod tests {
                 action_event_kind: None,
                 attachments: vec![WatchWebQueuedAttachment::File {
                     name: (*filename).to_owned(),
+                    path: None,
                 }],
                 resolved: false,
+                receiver_pid: None,
                 sent_at,
             })
             .collect::<Vec<_>>();
@@ -573,6 +575,7 @@ mod tests {
         let subsequent_parse = parse(&resolved_prompts);
         let expected_messages = vec![
             ChatItem::User {
+                id: None,
                 rewind_id: None,
                 text: "Old message.".to_owned(),
                 from: None,
@@ -580,6 +583,7 @@ mod tests {
                 queued_prompt_id: None,
             },
             ChatItem::UserWithContent {
+                id: None,
                 rewind_id: None,
                 content: vec![
                     UserContentPart::Text {
@@ -594,6 +598,7 @@ mod tests {
                 queued_prompt_id: Some("fixture-message-cyan".to_owned()),
             },
             ChatItem::UserWithContent {
+                id: None,
                 rewind_id: None,
                 content: vec![
                     UserContentPart::Text {

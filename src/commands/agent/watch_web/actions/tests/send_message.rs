@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use chrono::Utc;
+use chrono::{TimeZone, Utc};
 use rstest::rstest;
 use serde_json::json;
 use tokio::time::{Duration, advance};
@@ -25,6 +25,48 @@ fn normalize_message_ids(ids: Vec<String>, labels: &mut HashMap<String, String>)
             labels.entry(id).or_insert(label).clone()
         })
         .collect()
+}
+
+#[rstest]
+#[tokio::test]
+async fn send_message_records_the_receiving_pid(action_context: ActionContext) {
+    let session = session("sample-session");
+    action_context.save_session(&session);
+    let response = action_context
+        .router()
+        .oneshot(post(
+            "/sessions/sample-session/messages",
+            json!({ "content": "Continue the fixture task." }),
+        ))
+        .await
+        .unwrap();
+    let mut prompts = store::watch_web_queued_prompts_from(
+        &action_context.temp_dir.path().join("sessions"),
+        "sample-session",
+    )
+    .unwrap();
+    for prompt in &mut prompts {
+        prompt.id = 0;
+        prompt.message_id = Some("fixture-message-id".to_owned());
+        prompt.sent_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+    }
+
+    assert_eq!(
+        (response.status(), prompts),
+        (
+            StatusCode::OK,
+            vec![store::WatchWebQueuedPrompt {
+                id: 0,
+                message_id: Some("fixture-message-id".to_owned()),
+                content: "Continue the fixture task.".to_owned(),
+                action_event_kind: None,
+                attachments: Vec::new(),
+                resolved: false,
+                receiver_pid: Some(4242),
+                sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+            }],
+        ),
+    );
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -714,8 +756,8 @@ async fn duplicate_messages_keep_their_ids_and_structured_attachments(
                     .attachments
                     .iter()
                     .map(|attachment| match attachment {
-                        store::WatchWebQueuedAttachment::File { name } => name.clone(),
-                        store::WatchWebQueuedAttachment::Image { source } => source.clone(),
+                        store::WatchWebQueuedAttachment::File { name, .. } => name.clone(),
+                        store::WatchWebQueuedAttachment::Image { source, .. } => source.clone(),
                     })
                     .collect::<Vec<_>>(),
             )
@@ -904,17 +946,20 @@ async fn send_message_accepts_legacy_image_payloads_during_page_restarts(
     )
     .unwrap();
     let prompt = prompts.first().unwrap();
+    let stored_attachment_path = path.display().to_string();
     let attachments = prompt
         .attachments
         .iter()
         .map(|attachment| match attachment {
-            store::WatchWebQueuedAttachment::Image { source } => json!({
+            store::WatchWebQueuedAttachment::Image { source, path } => json!({
                 "type": "image",
                 "source": source.replace(filename.as_ref(), "<image-file>"),
+                "path": path.as_deref().map(|path| path.replace(&stored_attachment_path, "<attachment-path>")),
             }),
-            store::WatchWebQueuedAttachment::File { name } => json!({
+            store::WatchWebQueuedAttachment::File { name, path } => json!({
                 "type": "file",
                 "name": name,
+                "path": path.as_deref().map(|path| path.replace(&stored_attachment_path, "<attachment-path>")),
             }),
         })
         .collect::<Vec<_>>();
@@ -951,6 +996,7 @@ async fn send_message_accepts_legacy_image_payloads_during_page_restarts(
                 "attachments": [{
                     "type": "image",
                     "source": "/api/images/<image-file>",
+                    "path": "<attachment-path>",
                 }],
             },
         }),

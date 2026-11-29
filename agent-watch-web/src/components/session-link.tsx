@@ -8,6 +8,7 @@ import {
   getCommandPaletteShortcut,
 } from '#command-palette-shortcut'
 import { formatElapsedTime } from '#components/format-elapsed-time'
+import { RepositoryLabel } from '#components/repository-label'
 import { useSessionElapsedStartedAt } from '#components/session-elapsed-context'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import type { SessionLinkTarget } from '#types'
@@ -106,7 +107,10 @@ function SessionLinkCard({
             </div>
           ) : null}
           {session.repo.length > 0 ? (
-            <span className="session-link-card-repo">{session.repo}</span>
+            <RepositoryLabel
+              className="session-link-card-repo"
+              repository={session.repo}
+            />
           ) : null}
         </div>
       ) : null}

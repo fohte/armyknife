@@ -42,6 +42,20 @@ pub(in crate::commands::agent::watch_web) fn event_text_for_kind(
     }
 }
 
+pub(in crate::commands::agent::watch_web) fn message_content_for_kind(
+    kind: WatchWebActionEventKind,
+    event_text: &str,
+) -> String {
+    let (tag, body) = match kind {
+        WatchWebActionEventKind::VibeModeOn => (VIBE_MODE_ON_TAG, VIBE_MODE_ON_NOTICE),
+        WatchWebActionEventKind::VibeModeOff => (VIBE_MODE_OFF_TAG, VIBE_MODE_OFF_NOTICE),
+        WatchWebActionEventKind::TodoCompleted => (TODO_COMPLETED_TAG, event_text),
+        WatchWebActionEventKind::TodoRejected => (TODO_REJECTED_TAG, event_text),
+        WatchWebActionEventKind::DecisionChange => (DECISION_CHANGE_TAG, event_text),
+    };
+    format!("<{tag}>{body}</{tag}>")
+}
+
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }

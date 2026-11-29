@@ -41,6 +41,8 @@ pub(super) type QueuedPromptLoader =
 pub(super) type PeerOutMessageLoader =
     Arc<dyn Fn(&str) -> Result<Vec<WatchWebPeerOutMessage>> + Send + Sync>;
 pub(super) type QueuedPromptUpdater = Arc<dyn Fn(&str, &[i64]) -> Result<()> + Send + Sync>;
+pub(super) type CurrentPeerPidLoader = Arc<dyn Fn(&str) -> Option<u32> + Send + Sync>;
+pub(super) type ProcessLivenessLoader = Arc<dyn Fn(u32) -> bool + Send + Sync>;
 pub(super) type ProposalLoader = Arc<dyn Fn(&str) -> Result<Vec<AgentProposal>> + Send + Sync>;
 pub(super) type TodoLoader = Arc<dyn Fn(&str) -> Result<Vec<AgentTodo>> + Send + Sync>;
 pub(super) type PermissionRequestDataLoader =
@@ -92,6 +94,8 @@ struct MessagesQuery {
 #[derive(Clone)]
 pub(in crate::commands::agent::watch_web) struct RouteLoaders {
     pub(super) queued_prompts: QueuedPromptLoader,
+    pub(super) current_peer_pid: CurrentPeerPidLoader,
+    pub(super) process_is_alive: ProcessLivenessLoader,
     pub(super) peer_out_messages: PeerOutMessageLoader,
     pub(super) mark_queued_prompts_resolved: QueuedPromptUpdater,
     pub(super) proposals: ProposalLoader,
@@ -149,6 +153,8 @@ impl RouteLoaders {
     ) -> Self {
         Self {
             queued_prompts: Arc::new(load_queued_prompts),
+            current_peer_pid: Arc::new(|_| None),
+            process_is_alive: Arc::new(|_| false),
             peer_out_messages: Arc::new(load_peer_out_messages),
             mark_queued_prompts_resolved: Arc::new(mark_queued_prompts_resolved),
             proposals: Arc::new(load_proposals),
@@ -182,6 +188,16 @@ impl RouteLoaders {
         load_todos: impl Fn(&str) -> Result<Vec<AgentTodo>> + Send + Sync + 'static,
     ) -> Self {
         self.todos = Arc::new(load_todos);
+        self
+    }
+
+    pub(in crate::commands::agent::watch_web) fn with_process_liveness_loaders(
+        mut self,
+        load_current_peer_pid: impl Fn(&str) -> Option<u32> + Send + Sync + 'static,
+        is_process_alive: impl Fn(u32) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.current_peer_pid = Arc::new(load_current_peer_pid);
+        self.process_is_alive = Arc::new(is_process_alive);
         self
     }
 

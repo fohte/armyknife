@@ -27,6 +27,7 @@ mod proposals;
 mod question_preview;
 mod questions;
 pub(in crate::commands::agent::watch_web) mod queued_prompt;
+pub(in crate::commands::agent::watch_web) mod queued_prompt_delivery;
 mod range;
 mod routes;
 mod skill_suggestions;
@@ -392,6 +393,7 @@ mod tests {
         assert_eq!(
             conversation.messages,
             vec![ChatItem::Assistant {
+                id: None,
                 text: "Recovered conversation.".to_string(),
             }],
         );
@@ -1048,11 +1050,29 @@ mod tests {
         writeln!(transcript, "{appended_record}").unwrap();
         let appended = message_response(&router).await;
 
+        let expected_first_message = if use_codex_transcript {
+            json!({"type": "assistant", "text": "First response."})
+        } else {
+            json!({
+                "type": "assistant",
+                "id": "fixture-first-record",
+                "text": "First response.",
+            })
+        };
+        let expected_appended_message = if use_codex_transcript {
+            json!({"type": "assistant", "text": "Appended response."})
+        } else {
+            json!({
+                "type": "assistant",
+                "id": "fixture-appended-record",
+                "text": "Appended response.",
+            })
+        };
         let expected_first = (
             StatusCode::OK,
             Some("application/json".to_string()),
             json!({
-                "messages": [{"type": "assistant", "text": "First response."}],
+                "messages": [expected_first_message.clone()],
                 "backgroundTasks": [],
                 "start": 0,
                 "total": 1,
@@ -1065,8 +1085,8 @@ mod tests {
             Some("application/json".to_string()),
             json!({
                 "messages": [
-                    {"type": "assistant", "text": "First response."},
-                    {"type": "assistant", "text": "Appended response."},
+                    expected_first_message,
+                    expected_appended_message,
                 ],
                 "backgroundTasks": [],
                 "start": 0,
@@ -2177,6 +2197,7 @@ mod tests {
             action_event_kind: None,
             attachments: vec![],
             resolved: false,
+            receiver_pid: None,
             sent_at: chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
                 .unwrap()
                 .with_timezone(&chrono::Utc),
@@ -4386,6 +4407,7 @@ mod tests {
                 "messages": [
                     {
                         "type": "user",
+                        "id": "fixture-prompt-row",
                         "text": "Watch the fixture build.",
                         "rewindId": "fixture-prompt-row",
                     },

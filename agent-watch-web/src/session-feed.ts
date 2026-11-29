@@ -28,6 +28,7 @@ type SessionFeedDependencies = {
   onUpdateAvailable?: (version: string | null) => void
   onUsage?: (usage: AgentUsage) => void
   onUsageError?: () => void
+  onReviewDocumentsChange?: () => void
   visibilityTarget?: PageVisibilityTarget
 }
 
@@ -297,6 +298,7 @@ export function startSessionFeed(
     onUpdateAvailable,
     onUsage,
     onUsageError,
+    onReviewDocumentsChange,
     visibilityTarget = typeof document === 'undefined' ? undefined : document,
   }: SessionFeedDependencies = {},
 ) {
@@ -449,6 +451,9 @@ export function startSessionFeed(
       onUsageError?.()
     }
   }
+  const onReviewDocumentsEvent: EventListener = () => {
+    if (active && visible) onReviewDocumentsChange?.()
+  }
   const onConnectionOpen: EventListener = () => {
     if (!active || !visible) {
       return
@@ -468,6 +473,7 @@ export function startSessionFeed(
     eventSource.addEventListener('version', onServerVersion)
     eventSource.addEventListener('usage', onUsageEvent)
     eventSource.addEventListener('usage-error', onUsageErrorEvent)
+    eventSource.addEventListener('review-documents', onReviewDocumentsEvent)
     eventSource.addEventListener('error', onConnectionError)
     eventSource.addEventListener('open', onConnectionOpen)
   }
@@ -485,6 +491,7 @@ export function startSessionFeed(
     eventSource.removeEventListener('version', onServerVersion)
     eventSource.removeEventListener('usage', onUsageEvent)
     eventSource.removeEventListener('usage-error', onUsageErrorEvent)
+    eventSource.removeEventListener('review-documents', onReviewDocumentsEvent)
     eventSource.removeEventListener('error', onConnectionError)
     eventSource.removeEventListener('open', onConnectionOpen)
     eventSource.close()

@@ -3,6 +3,7 @@ mod assets;
 mod attachments;
 mod codex_model_catalog;
 mod directories;
+mod draft_document_watcher;
 mod events;
 pub(super) mod file_attachments;
 mod freeze_profiler;
@@ -344,6 +345,13 @@ fn app(
             },
             store::mark_watch_web_queued_prompts_resolved,
             store::agent_proposals,
+        )
+        .with_process_liveness_loaders(
+            |session_id| {
+                crate::commands::agent::claude_registry::load_peer_connection(session_id)
+                    .map(|connection| connection.pid)
+            },
+            crate::infra::process::is_process_alive,
         )
         .with_todo_loader(store::agent_todos)
         .with_permission_request_data_loader(|session_id, request_id| {
