@@ -114,16 +114,30 @@ it('shows readable changed sections and omits internal approval fields', () => {
   })
 })
 
-it('preserves a body section reorder in the comparison and previous edits', () => {
+const bodyWithTwoSections = '## Why\nReason.\n\n## What\nChange.'
+const bodyWithReorderedSections = '## What\nChange.\n\n## Why\nReason.'
+
+it.each([
+  {
+    name: 'LF line endings',
+    baseBody: bodyWithTwoSections,
+    yoursBody: bodyWithReorderedSections,
+  },
+  {
+    name: 'CRLF line endings',
+    baseBody: bodyWithTwoSections.replaceAll('\n', '\r\n'),
+    yoursBody: bodyWithReorderedSections.replaceAll('\n', '\r\n'),
+  },
+])('preserves a body section reorder with $name', ({ baseBody, yoursBody }) => {
   const base: ReviewDocumentResponse = {
     id: 'fixture-draft',
     revision: 'fixture-opened-revision',
     frontmatter: {},
-    body: '## Why\nReason.\n\n## What\nChange.',
+    body: baseBody,
   }
   const yours: ReviewDocumentResponse = {
     ...base,
-    body: '## What\nChange.\n\n## Why\nReason.',
+    body: yoursBody,
   }
   const latest: ReviewDocumentResponse = {
     ...base,

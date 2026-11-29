@@ -340,7 +340,7 @@ function splitBodySections(body: string) {
     sections.push({ id, field, content: lines.join('\n') })
   }
 
-  for (const line of body.split('\n')) {
+  for (const line of body.split(/\r?\n/u)) {
     if (line.startsWith('## ') && line.slice(3).trim().length > 0) {
       if (hasHeading || lines.length > 0) saveSection()
       field = `## ${line.slice(3).trim()}`
