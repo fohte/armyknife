@@ -120,7 +120,7 @@
 
 .conversation-repo-line .conversation-worktree-path-trigger {
   min-width: 0;
-  flex: 0 1 auto;
+  flex: 0 10000 auto;
 }
 
 .conversation-repo-line .session-branch {

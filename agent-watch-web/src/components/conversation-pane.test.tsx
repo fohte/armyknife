@@ -6602,6 +6602,16 @@ it('shrinks task and branch labels while preserving task ID and session title', 
       '.conversation-context-line .conversation-repo-line',
     ),
   )
+  const repositoryLink = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .conversation-repo-link',
+    ),
+  )
+  const branchTrigger = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .conversation-worktree-path-trigger',
+    ),
+  )
   const repositoryOwner = requireElement(
     container.querySelector<HTMLElement>(
       '.conversation-context-line .session-repo-owner',
@@ -6638,6 +6648,9 @@ it('shrinks task and branch labels while preserving task ID and session title', 
     taskNameShrinksBeforeBranchTail:
       Number.parseFloat(window.getComputedStyle(taskLink).flexShrink) >
       Number.parseFloat(window.getComputedStyle(repositoryLine).flexShrink),
+    branchTailShrinksBeforeRepository:
+      Number.parseFloat(window.getComputedStyle(branchTrigger).flexShrink) >
+      Number.parseFloat(window.getComputedStyle(repositoryLink).flexShrink),
     parentTitleIsShortened: parentTitle.scrollWidth > parentTitle.clientWidth,
     parentShrinksBeforeSessionTitle:
       Number.parseFloat(window.getComputedStyle(parentLink).flexShrink) >
@@ -6655,6 +6668,7 @@ it('shrinks task and branch labels while preserving task ID and session title', 
     branchTailIsShortened: true,
     repositoryOwner: 'example',
     taskNameShrinksBeforeBranchTail: true,
+    branchTailShrinksBeforeRepository: true,
     parentTitleIsShortened: true,
     parentShrinksBeforeSessionTitle: true,
     sessionTitleIsShortened: false,
