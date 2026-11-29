@@ -26,6 +26,7 @@ function areConversationMessagePropsEqual(
         previous.conversationIndex === next.conversationIndex &&
         previous.sessionId === next.sessionId &&
         previous.actions?.rewind === next.actions?.rewind &&
+        previous.undelivered === next.undelivered &&
         previous.onSelectSession === next.onSelectSession &&
         previous.onRewind === next.onRewind &&
         previous.messageActionsOpen === next.messageActionsOpen &&

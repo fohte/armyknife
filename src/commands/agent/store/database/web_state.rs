@@ -12,6 +12,9 @@ pub(crate) struct WatchWebSessionState {
     pub(crate) later_until: Option<DateTime<Utc>>,
     pub(crate) activity_snapshot: Option<DateTime<Utc>>,
     pub(crate) until_activity: bool,
+    pub(crate) blocker_later_disabled: bool,
+    pub(crate) until_done_task_id: Option<String>,
+    pub(crate) until_done_targets: Option<Vec<String>>,
     pub(crate) is_today: bool,
     pub(crate) is_compacting: bool,
     pub(crate) primary_task_id: Option<String>,
@@ -26,7 +29,7 @@ pub(in crate::commands::agent::store) fn watch_web_session_states(
     let connection = open_connection(sessions_dir)?;
     let mut statement = connection.prepare(
         "SELECT session_id, later_until, activity_snapshot, until_activity, is_today, is_compacting,
-                primary_task_id
+                primary_task_id, blocker_later_disabled, until_done_task_id, until_done_targets
          FROM watch_web_session_state",
     )?;
     let rows = statement.query_map([], |row| {
@@ -40,6 +43,9 @@ pub(in crate::commands::agent::store) fn watch_web_session_states(
             row.get::<_, bool>(4)?,
             row.get::<_, Option<bool>>(5)?.unwrap_or(false),
             row.get::<_, Option<String>>(6)?,
+            row.get::<_, bool>(7)?,
+            row.get::<_, Option<String>>(8)?,
+            row.get::<_, Option<String>>(9)?,
         ))
     })?;
     rows.map(|row| {
@@ -51,12 +57,20 @@ pub(in crate::commands::agent::store) fn watch_web_session_states(
             is_today,
             is_compacting,
             primary_task_id,
+            blocker_later_disabled,
+            until_done_task_id,
+            until_done_targets,
         ) = row?;
         Ok(WatchWebSessionState {
             session_id,
             later_until: parse_timestamp(later_until)?,
             activity_snapshot: parse_timestamp(activity_snapshot)?,
             until_activity,
+            blocker_later_disabled,
+            until_done_task_id,
+            until_done_targets: until_done_targets
+                .map(|targets| serde_json::from_str(&targets))
+                .transpose()?,
             is_today,
             is_compacting,
             primary_task_id,
@@ -189,20 +203,76 @@ pub(in crate::commands::agent::store) fn set_watch_web_later(
     activity_snapshot: DateTime<Utc>,
     until_activity: bool,
 ) -> Result<bool> {
+    set_watch_web_later_with_blocker_override(
+        sessions_dir,
+        session_id,
+        later_until,
+        activity_snapshot,
+        until_activity,
+        LaterBlockerUpdate {
+            clear_blocker_later_disabled: false,
+            until_done_task_id: None,
+            until_done_targets: None,
+        },
+    )
+}
+
+pub(in crate::commands::agent::store) fn set_watch_web_later_after_until_done(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+    activity_snapshot: DateTime<Utc>,
+) -> Result<bool> {
+    let targets = serde_json::to_string(targets)?;
+    set_watch_web_later_with_blocker_override(
+        sessions_dir,
+        session_id,
+        None,
+        activity_snapshot,
+        false,
+        LaterBlockerUpdate {
+            clear_blocker_later_disabled: true,
+            until_done_task_id: Some(task_id),
+            until_done_targets: Some(&targets),
+        },
+    )
+}
+
+struct LaterBlockerUpdate<'a> {
+    clear_blocker_later_disabled: bool,
+    until_done_task_id: Option<&'a str>,
+    until_done_targets: Option<&'a str>,
+}
+
+fn set_watch_web_later_with_blocker_override(
+    sessions_dir: &Path,
+    session_id: &str,
+    later_until: Option<DateTime<Utc>>,
+    activity_snapshot: DateTime<Utc>,
+    until_activity: bool,
+    blocker_update: LaterBlockerUpdate<'_>,
+) -> Result<bool> {
     update_session_state(sessions_dir, session_id, |transaction| {
         transaction.execute(
             "INSERT INTO watch_web_session_state
-                (session_id, later_until, activity_snapshot, until_activity)
-             VALUES (?1, ?2, ?3, ?4)
+                (session_id, later_until, activity_snapshot, until_activity, blocker_later_disabled, until_done_task_id, until_done_targets)
+             VALUES (?1, ?2, ?3, ?4, 0, ?6, ?7)
              ON CONFLICT(session_id) DO UPDATE SET
                 later_until = excluded.later_until,
                 activity_snapshot = excluded.activity_snapshot,
-                until_activity = excluded.until_activity",
+                until_activity = excluded.until_activity,
+                blocker_later_disabled = CASE WHEN ?5 THEN 0 ELSE watch_web_session_state.blocker_later_disabled END,
+                until_done_task_id = ?6,
+                until_done_targets = ?7",
             params![
                 session_id,
                 later_until.map(|value| value.to_rfc3339()),
                 activity_snapshot.to_rfc3339(),
                 until_activity,
+                blocker_update.clear_blocker_later_disabled,
+                blocker_update.until_done_task_id,
+                blocker_update.until_done_targets,
             ],
         )?;
         Ok(())
@@ -213,16 +283,52 @@ pub(in crate::commands::agent::store) fn clear_watch_web_later(
     sessions_dir: &Path,
     session_id: &str,
 ) -> Result<bool> {
+    clear_watch_web_later_with_blocker_override(sessions_dir, session_id, false)
+}
+
+pub(in crate::commands::agent::store) fn clear_watch_web_later_after_back_now(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<bool> {
+    clear_watch_web_later_with_blocker_override(sessions_dir, session_id, true)
+}
+
+fn clear_watch_web_later_with_blocker_override(
+    sessions_dir: &Path,
+    session_id: &str,
+    disable_blocker_later: bool,
+) -> Result<bool> {
     update_session_state(sessions_dir, session_id, |transaction| {
         transaction.execute(
             "INSERT INTO watch_web_session_state
-                (session_id, later_until, activity_snapshot, until_activity)
-             VALUES (?1, NULL, NULL, 0)
+                (session_id, later_until, activity_snapshot, until_activity, blocker_later_disabled)
+             VALUES (?1, NULL, NULL, 0, ?2)
              ON CONFLICT(session_id) DO UPDATE SET
                 later_until = NULL,
                 activity_snapshot = NULL,
-                until_activity = 0",
-            [session_id],
+                until_activity = 0,
+                until_done_task_id = NULL,
+                until_done_targets = NULL,
+                blocker_later_disabled = CASE WHEN ?2 THEN 1 ELSE watch_web_session_state.blocker_later_disabled END",
+            params![session_id, disable_blocker_later],
+        )?;
+        Ok(())
+    })
+}
+
+pub(in crate::commands::agent::store) fn clear_watch_web_until_done(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+) -> Result<bool> {
+    let targets = serde_json::to_string(targets)?;
+    update_session_state(sessions_dir, session_id, |transaction| {
+        transaction.execute(
+            "UPDATE watch_web_session_state
+             SET until_done_task_id = NULL, until_done_targets = NULL
+             WHERE session_id = ?1 AND until_done_task_id = ?2 AND until_done_targets = ?3",
+            params![session_id, task_id, targets],
         )?;
         Ok(())
     })
@@ -394,11 +500,180 @@ mod tests {
                     later_until: None,
                     activity_snapshot: Some(session.updated_at),
                     until_activity: true,
+                    blocker_later_disabled: false,
+                    until_done_task_id: None,
+                    until_done_targets: None,
                     is_today: false,
                     is_compacting: false,
                     primary_task_id: None,
                 }],
             ),
+        );
+    }
+
+    #[rstest]
+    fn regular_later_updates_preserve_blocker_suppression(
+        saved_session_dir: TempDir,
+        session: crate::commands::agent::types::Session,
+    ) {
+        let dir = saved_session_dir.path();
+        clear_watch_web_later_after_back_now(dir, &session.session_id)
+            .expect("back now should suppress blocker later");
+        set_watch_web_later(
+            dir,
+            &session.session_id,
+            Some(session.updated_at + chrono::Duration::hours(1)),
+            session.updated_at,
+            false,
+        )
+        .expect("a timed later preset should preserve blocker suppression");
+        let changed = clear_watch_web_later(dir, &session.session_id)
+            .expect("clearing a later deadline should preserve suppression");
+
+        assert_eq!(
+            (
+                changed,
+                watch_web_session_states(dir).expect("state should load"),
+            ),
+            (
+                true,
+                vec![WatchWebSessionState {
+                    session_id: session.session_id,
+                    later_until: None,
+                    activity_snapshot: None,
+                    until_activity: false,
+                    blocker_later_disabled: true,
+                    until_done_task_id: None,
+                    until_done_targets: None,
+                    is_today: false,
+                    is_compacting: false,
+                    primary_task_id: None,
+                }],
+            ),
+        );
+    }
+
+    #[derive(Clone, Copy)]
+    enum WaitTransition {
+        AnotherLater,
+        Clear,
+        BackNow,
+        Resolved,
+    }
+
+    #[rstest]
+    #[case::another_later(WaitTransition::AnotherLater, false)]
+    #[case::clear(WaitTransition::Clear, false)]
+    #[case::back_now(WaitTransition::BackNow, true)]
+    #[case::resolved(WaitTransition::Resolved, false)]
+    fn later_transitions_release_until_done_targets(
+        saved_session_dir: TempDir,
+        session: crate::commands::agent::types::Session,
+        #[case] transition: WaitTransition,
+        #[case] blocker_later_disabled: bool,
+    ) {
+        let dir = saved_session_dir.path();
+        let targets = vec!["https://github.com/sample-org/sample-repo/issues/18".to_string()];
+        let later_until = session.updated_at + chrono::Duration::hours(1);
+        set_watch_web_later_after_until_done(
+            dir,
+            &session.session_id,
+            "task-primary",
+            &targets,
+            session.updated_at,
+        )
+        .expect("until-done wait should save");
+
+        match transition {
+            WaitTransition::AnotherLater => {
+                set_watch_web_later(
+                    dir,
+                    &session.session_id,
+                    Some(later_until),
+                    session.updated_at,
+                    false,
+                )
+                .expect("a timed later preset should replace the until-done wait");
+            }
+            WaitTransition::Clear => {
+                clear_watch_web_later(dir, &session.session_id)
+                    .expect("clearing later should clear the until-done wait");
+            }
+            WaitTransition::BackNow => {
+                clear_watch_web_later_after_back_now(dir, &session.session_id)
+                    .expect("back now should clear the until-done wait");
+            }
+            WaitTransition::Resolved => {
+                clear_watch_web_until_done(dir, &session.session_id, "task-primary", &targets)
+                    .expect("resolved blockers should clear the until-done wait");
+            }
+        };
+
+        let (expected_later_until, expected_activity_snapshot) = match transition {
+            WaitTransition::AnotherLater => (Some(later_until), Some(session.updated_at)),
+            WaitTransition::Resolved => (None, Some(session.updated_at)),
+            WaitTransition::Clear | WaitTransition::BackNow => (None, None),
+        };
+
+        assert_eq!(
+            watch_web_session_states(dir).expect("state should load"),
+            vec![WatchWebSessionState {
+                session_id: session.session_id,
+                later_until: expected_later_until,
+                activity_snapshot: expected_activity_snapshot,
+                until_activity: false,
+                blocker_later_disabled,
+                until_done_task_id: None,
+                until_done_targets: None,
+                is_today: false,
+                is_compacting: false,
+                primary_task_id: None,
+            }],
+        );
+    }
+
+    #[rstest]
+    fn stale_resolution_does_not_clear_a_newer_until_done_wait(
+        saved_session_dir: TempDir,
+        session: crate::commands::agent::types::Session,
+    ) {
+        let dir = saved_session_dir.path();
+        let old_targets = vec!["https://github.com/sample-org/sample-repo/issues/18".to_string()];
+        let new_targets = vec!["https://github.com/sample-org/sample-repo/pull/27".to_string()];
+        set_watch_web_later_after_until_done(
+            dir,
+            &session.session_id,
+            "task-old",
+            &old_targets,
+            session.updated_at,
+        )
+        .expect("initial until-done wait should save");
+        set_watch_web_later_after_until_done(
+            dir,
+            &session.session_id,
+            "task-new",
+            &new_targets,
+            session.updated_at,
+        )
+        .expect("newer until-done wait should replace the old wait");
+
+        clear_watch_web_until_done(dir, &session.session_id, "task-old", &old_targets)
+            .expect("stale blocker resolution should be ignored");
+
+        assert_eq!(
+            watch_web_session_states(dir).expect("state should load"),
+            vec![WatchWebSessionState {
+                session_id: session.session_id,
+                later_until: None,
+                activity_snapshot: Some(session.updated_at),
+                until_activity: false,
+                blocker_later_disabled: false,
+                until_done_task_id: Some("task-new".to_string()),
+                until_done_targets: Some(new_targets),
+                is_today: false,
+                is_compacting: false,
+                primary_task_id: None,
+            }],
         );
     }
 

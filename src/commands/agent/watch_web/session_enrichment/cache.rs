@@ -1,8 +1,146 @@
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
+use std::sync::Arc;
+use std::time::Duration;
 
-use super::{PullRequestKey, SessionTaskMetadata};
+use super::{
+    CacheOperations, PullRequestKey, RefreshingCache, SessionEnrichmentCache, SessionTaskMetadata,
+};
 use crate::commands::agent::tq_session_tasks::order_tasks_by_priority;
+use crate::commands::agent::watch_web::blockers::{
+    SessionBlockerView, blocker_from_target, blockers_from_task_details,
+};
 use crate::infra::github::PrProgressInfo;
+use futures_util::stream::{self, StreamExt};
+
+use super::EnrichmentUpdates;
+
+pub(super) const BLOCKER_FETCH_TIMEOUT: Duration = Duration::from_secs(12);
+const BLOCKER_FETCH_CONCURRENCY: usize = 8;
+pub(super) type BlockerMetadata = HashMap<String, Vec<SessionBlockerView>>;
+pub(super) type BlockerFetchResult = super::CacheRefresh<BlockerMetadata, String>;
+pub(super) type BlockerFetcher = Arc<
+    dyn Fn(HashSet<String>, BlockerMetadata) -> super::FetchFuture<BlockerFetchResult>
+        + Send
+        + Sync,
+>;
+
+impl SessionEnrichmentCache {
+    pub(super) async fn task_blockers_with_fresh_keys(
+        &self,
+        task_ids: HashSet<String>,
+    ) -> (BlockerMetadata, HashSet<String>) {
+        let fetcher = Arc::clone(&self.blocker_fetcher);
+        let fetch_timeout = blocker_fetch_timeout(task_ids.len());
+        self.blockers
+            .get_or_refresh_with_partial_fresh_keys(
+                "tq task blockers",
+                task_ids,
+                Some(fetch_timeout),
+                move |previous, task_ids| fetcher(task_ids, previous),
+                CacheOperations {
+                    merge: merge_blocker_results,
+                    prune: prune_blocker_results,
+                    can_refresh: |_, _| true,
+                    fetched_keys: |_, expired| expired.clone(),
+                },
+            )
+            .await
+    }
+
+    pub(in crate::commands::agent::watch_web) async fn seed_blockers_for_task(
+        &self,
+        task_id: &str,
+        targets: &[String],
+    ) {
+        let mut state = self.blockers.state.lock().await;
+        let cached = state.value.entry(task_id.to_string()).or_default();
+        for target in targets {
+            if !cached
+                .iter()
+                .any(|blocker| blocker.references.contains(target))
+            {
+                cached.push(blocker_from_target(target));
+            }
+        }
+        state.attempted_at.remove(task_id);
+        state.failed_at.remove(task_id);
+        state.generation = state.generation.wrapping_add(1);
+        drop(state);
+        self.blockers.updates.notify();
+    }
+}
+
+pub(super) async fn fetch_task_blockers(
+    task_ids: HashSet<String>,
+    mut previous: BlockerMetadata,
+) -> Result<BlockerFetchResult, String> {
+    let Some(client) = super::detected_tq_client().await? else {
+        return Err("tq CLI is unavailable".to_string());
+    };
+    let mut failed_task_ids = HashSet::new();
+    let mut detail_results = stream::iter(task_ids.into_iter().map(|task_id| {
+        let client = &client;
+        async move { (task_id.clone(), client.task_details(&task_id).await) }
+    }))
+    .buffer_unordered(BLOCKER_FETCH_CONCURRENCY);
+    while let Some((task_id, result)) = detail_results.next().await {
+        match result {
+            Ok(details) => {
+                previous.insert(task_id, blockers_from_task_details(&details));
+            }
+            Err(error) => {
+                tracing::warn!(%error, task_id, "Failed to fetch agent watch tq task blockers");
+                failed_task_ids.insert(task_id);
+            }
+        }
+    }
+    Ok(super::CacheRefresh {
+        value: previous,
+        failed_keys: failed_task_ids,
+    })
+}
+
+fn blocker_fetch_timeout(task_count: usize) -> Duration {
+    let waves = task_count.div_ceil(BLOCKER_FETCH_CONCURRENCY).max(1);
+    BLOCKER_FETCH_TIMEOUT.saturating_mul(waves.min(u32::MAX as usize) as u32)
+}
+
+impl<T, K> RefreshingCache<T, K>
+where
+    T: Default,
+    K: Eq + Hash,
+{
+    pub(super) fn new(
+        updates: EnrichmentUpdates,
+        fetch_timeout: Duration,
+        cache_ttl: Duration,
+    ) -> Self {
+        Self {
+            state: tokio::sync::Mutex::new(super::CacheState {
+                value: T::default(),
+                attempted_at: HashMap::new(),
+                failed_at: HashMap::new(),
+                last_requested: HashMap::new(),
+                refresh_in_flight: false,
+                cache_ttl: Some(cache_ttl),
+                generation: 0,
+            }),
+            updates,
+            fetch_timeout,
+        }
+    }
+
+    pub(super) async fn invalidate(&self, stop_ttl: bool) {
+        let mut state = self.state.lock().await;
+        state.attempted_at.clear();
+        state.failed_at.clear();
+        state.generation = state.generation.wrapping_add(1);
+        if stop_ttl {
+            state.cache_ttl = None;
+        }
+    }
+}
 
 pub(super) fn merge_pull_request_results(
     cached: &mut HashMap<PullRequestKey, Option<PrProgressInfo>>,
@@ -21,6 +159,25 @@ pub(super) fn prune_pull_request_results(
     stale_keys: &HashSet<PullRequestKey>,
 ) {
     cached.retain(|key, _| !stale_keys.contains(key));
+}
+
+pub(super) fn merge_blocker_results(
+    cached: &mut BlockerMetadata,
+    refreshed: BlockerMetadata,
+    requested_task_ids: &HashSet<String>,
+) {
+    for task_id in requested_task_ids {
+        if let Some(blockers) = refreshed.get(task_id) {
+            cached.insert(task_id.clone(), blockers.clone());
+        }
+    }
+}
+
+pub(super) fn prune_blocker_results(
+    cached: &mut BlockerMetadata,
+    stale_task_ids: &HashSet<String>,
+) {
+    cached.retain(|task_id, _| !stale_task_ids.contains(task_id));
 }
 
 pub(super) fn merge_session_task_metadata(
@@ -185,6 +342,16 @@ mod tests {
         FETCH_TIMEOUT, PullRequestFetcher, SessionPullRequestInfo, SessionTaskMetadata,
         TaskMetadataFetcher,
     };
+
+    #[rstest]
+    #[case::one_wave(8, Duration::from_secs(12))]
+    #[case::two_waves(9, Duration::from_secs(24))]
+    fn blocker_fetch_deadline_covers_all_concurrency_waves(
+        #[case] task_count: usize,
+        #[case] expected: Duration,
+    ) {
+        assert_eq!(blocker_fetch_timeout(task_count), expected);
+    }
 
     fn head_info(number: u64, title: impl Into<String>, url: impl Into<String>) -> PrProgressInfo {
         PrProgressInfo {
@@ -411,6 +578,7 @@ mod tests {
                     task_projects: HashMap::new(),
                     project_names: HashMap::new(),
                     github_links: HashMap::new(),
+                    blockers: HashMap::new(),
                 })
             })
         });
@@ -447,6 +615,7 @@ mod tests {
                 task_projects: HashMap::new(),
                 project_names: HashMap::new(),
                 github_links: HashMap::new(),
+                blockers: HashMap::new(),
             },
         );
     }
@@ -710,6 +879,7 @@ mod tests {
                     ("task-session-a".to_string(), Vec::new()),
                     ("task-session-b".to_string(), Vec::new()),
                 ]),
+                blockers: HashMap::new(),
             }
         );
     }

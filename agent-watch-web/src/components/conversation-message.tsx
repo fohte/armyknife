@@ -22,7 +22,10 @@ import { QuestionCard } from '#components/question-card'
 import { SubagentReport } from '#components/subagent-report'
 import { TodoCard } from '#components/todo-card'
 import { summarizeToolGroupItems, ToolSummary } from '#components/tool-summary'
-import { UserWithContent } from '#components/user-with-content'
+import {
+  type UndeliveredMessageProps,
+  UserWithContent,
+} from '#components/user-with-content'
 import type {
   ChatItem,
   OpenInTerminalStatus,
@@ -63,6 +66,7 @@ export type ConversationMessageRowProps = {
   sessions: readonly SessionLinkTarget[]
   now?: Date
   messageActionsOpen?: boolean
+  undelivered?: UndeliveredMessageProps
 }
 
 export function renderConversationMessage({
@@ -85,6 +89,7 @@ export function renderConversationMessage({
   sessions,
   now,
   messageActionsOpen = false,
+  undelivered,
 }: ConversationMessageRowProps): ReactNode {
   if (message.type === 'file_attachment') {
     return (
@@ -108,6 +113,7 @@ export function renderConversationMessage({
         sessionEngine={sessionEngine}
         onRewind={onRewind}
         messageActionsOpen={messageActionsOpen}
+        {...(undelivered === undefined ? {} : { undelivered })}
         {...(conversationIndex === undefined ? {} : { conversationIndex })}
         {...(now === undefined ? {} : { now })}
       />
@@ -158,7 +164,10 @@ export function renderConversationMessage({
         ? 'chat-assistant-message chat-narration-message'
         : 'chat-assistant-message'
     return (
-      <article className={className} data-message-id={messageId}>
+      <article
+        className={className}
+        data-message-id={message.type === 'assistant' ? message.id : undefined}
+      >
         <MessageActions
           isMobile={isMobile}
           messageId={messageId}

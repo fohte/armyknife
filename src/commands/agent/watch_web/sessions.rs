@@ -36,10 +36,16 @@ mod category;
 mod question_preview;
 use self::category::{
     SessionCategory, SessionKind, TodoLaterCategoryContext, categories_for_with_todo_later,
-    kind_for_with_todo,
+    categories_with_blockers, kind_for_with_todo,
+};
+mod blocker_summary;
+use self::blocker_summary::{
+    SessionBlockerSummary, resolved_until_done_waits, summarize_target_blockers,
+    summarize_task_blockers, until_done_targets_for_session,
 };
 mod sorting;
 use self::sorting::sort_session_views;
+use super::blockers::SessionBlockerView;
 mod project;
 #[cfg(test)]
 use self::project::RepoNameCache;
@@ -57,7 +63,7 @@ use self::feed::{
     SessionSnapshotCache, SessionsFeedResponse, SessionsQuery, session_feed_response,
 };
 use self::question_preview::question_previews;
-use self::task_selection::primary_task_id;
+pub(super) use self::task_selection::primary_task_id;
 mod todo_summary;
 use self::todo_summary::{FoldedTodoSummary, summarize as summarize_todos};
 
@@ -208,6 +214,10 @@ struct SessionView {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     web_uis: Vec<WebUiRegistration>,
     later_until: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    blockers: Vec<SessionBlockerView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    waiting_for_blocker_count: Option<usize>,
     is_today: bool,
     is_compacting: bool,
     #[serde(skip_serializing_if = "is_zero")]
@@ -312,6 +322,13 @@ trait SessionSource: Clone + Send + Sync + 'static {
         sessions: &[Session],
     ) -> impl Future<Output = SessionTaskMetadata> + Send;
 
+    fn fetch_task_metadata_with_fresh_blocker_ids<'a>(
+        &'a self,
+        sessions: &'a [Session],
+    ) -> impl Future<Output = (SessionTaskMetadata, HashSet<String>)> + Send + 'a {
+        async move { (self.fetch_task_metadata(sessions).await, HashSet::new()) }
+    }
+
     fn fetch_pull_requests(
         &self,
         sessions: &[Session],
@@ -358,6 +375,15 @@ trait SessionSource: Clone + Send + Sync + 'static {
         }
     }
 
+    fn clear_until_done_wait(
+        &self,
+        _session_id: &str,
+        _task_id: &str,
+        _targets: &[String],
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
+
     fn review_document_queue(&self, _session: &Session) -> ReviewDocumentQueue {
         ReviewDocumentQueue::Unmanaged
     }
@@ -389,12 +415,32 @@ impl SessionSource for LiveSessionSource {
         self.enrichment.task_metadata(sessions).await
     }
 
+    async fn fetch_task_metadata_with_fresh_blocker_ids(
+        &self,
+        sessions: &[Session],
+    ) -> (SessionTaskMetadata, HashSet<String>) {
+        self.enrichment
+            .task_metadata_with_fresh_blocker_task_ids(sessions)
+            .await
+    }
+
     async fn fetch_pull_requests(
         &self,
         sessions: &[Session],
         task_metadata: &SessionTaskMetadata,
     ) -> HashMap<String, Vec<SessionPullRequestInfo>> {
         self.enrichment.pull_requests(sessions, task_metadata).await
+    }
+
+    fn clear_until_done_wait(
+        &self,
+        session_id: &str,
+        task_id: &str,
+        targets: &[String],
+    ) -> anyhow::Result<()> {
+        let sessions_dir = store::sessions_dir()?;
+        store::clear_watch_web_until_done_in(&sessions_dir, session_id, task_id, targets)?;
+        Ok(())
     }
 
     fn review_document_queue(&self, session: &Session) -> ReviewDocumentQueue {
@@ -483,7 +529,20 @@ async fn list_sessions<S: SessionSource>(
         .collect::<Vec<_>>();
     let interrupted_sessions =
         tokio::task::spawn_blocking(move || interrupted_session_ids(sessions_to_check));
-    let task_metadata = source.fetch_task_metadata(&response_sessions).await;
+    let (task_metadata, fresh_blocker_task_ids) = source
+        .fetch_task_metadata_with_fresh_blocker_ids(&response_sessions)
+        .await;
+    for wait in resolved_until_done_waits(
+        &snapshot.web_states,
+        &task_metadata.blockers,
+        &fresh_blocker_task_ids,
+    ) {
+        if let Err(error) =
+            source.clear_until_done_wait(&wait.session_id, &wait.task_id, &wait.targets)
+        {
+            tracing::warn!(%error, session = %wait.session_id, "failed to clear resolved until-done wait");
+        }
+    }
     let (pull_requests, question_previews) = tokio::join!(
         source.fetch_pull_requests(&response_sessions, &task_metadata),
         source.question_previews(&response_sessions),
@@ -604,6 +663,20 @@ async fn list_sessions<S: SessionSource>(
             let todo_title = unanswered_todo_titles.get(&session.session_id);
             let folded_todo_summary = snapshot.folded_todo_summaries.get(&session.session_id);
             let needs_action = interrupted || proposal_title.is_some() || todo_title.is_some();
+            let blocker_summary = summarize_task_blockers(
+                task.as_ref().map(|task| task.id.as_str()),
+                &task_metadata.blockers,
+            );
+            let until_done_targets =
+                until_done_targets_for_session(state, task.as_ref().map(|task| task.id.as_str()));
+            let category_blocker_summary = until_done_targets
+                .map(|targets| summarize_target_blockers(&blocker_summary.blockers, targets))
+                .unwrap_or_else(|| SessionBlockerSummary {
+                    blockers: Vec::new(),
+                    waiting_count: None,
+                    failed_count: 0,
+                });
+            let waiting_for_blocker_count = blocker_summary.waiting_count;
             let (category, category_when_not_later) = categories_for_with_todo_later(
                 session,
                 TodoLaterCategoryContext {
@@ -616,6 +689,20 @@ async fn list_sessions<S: SessionSource>(
                     state,
                     now,
                 },
+            );
+            let blocker_needs_action = needs_action
+                || turn.is_some_and(|kind| {
+                    kind != UserTurnKind::AgentStatus
+                        || agent_status_state == Some(config::AgentStatusState::User)
+                })
+                || session.is_current_tool_named("ExitPlanMode");
+            let (category, category_when_not_later) = categories_with_blockers(
+                category,
+                category_when_not_later,
+                &category_blocker_summary,
+                blocker_needs_action,
+                until_done_targets.is_some(),
+                state.is_some_and(|state| state.blocker_later_disabled),
             );
             let waiting = agent_is_waiting && category_when_not_later == SessionCategory::Waiting;
             let crit_url = session.crit_urls.last().cloned();
@@ -734,6 +821,8 @@ async fn list_sessions<S: SessionSource>(
                 is_waiting_for_crit_review,
                 web_uis,
                 later_until: state.and_then(|state| state.later_until),
+                blockers: blocker_summary.blockers,
+                waiting_for_blocker_count,
                 is_today: state.is_some_and(|state| state.is_today),
                 is_compacting: state.is_some_and(|state| state.is_compacting),
                 todo_later_count: snapshot
@@ -873,8 +962,10 @@ fn session_tree_related_ids(sessions: &[Session]) -> HashSet<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::blocker_summary::ResolvedUntilDoneWait;
     use super::*;
     use crate::commands::agent::types::{AgentStatus, MAIN_THREAD_AGENT_KEY, TmuxInfo};
+    use crate::commands::agent::watch_web::blockers::{SessionBlockerKind, SessionBlockerState};
     use crate::infra::tq::{
         TqGithubLink, TqSubtask, TqTaskDetails, TqTaskSearchResult, TqTaskSummary,
     };
@@ -952,6 +1043,8 @@ mod tests {
         task_priorities: HashMap<String, Option<i32>>,
         task_priority_order: HashMap<String, usize>,
         task_projects: HashMap<String, String>,
+        task_blockers: HashMap<String, Vec<SessionBlockerView>>,
+        cleared_until_done_waits: Arc<Mutex<Vec<ResolvedUntilDoneWait>>>,
         wait_task_details: HashMap<String, TqTaskDetails>,
         wait_task_search_results: Vec<TqTaskSearchResult>,
         wait_task_search_queries: Arc<Mutex<Vec<String>>>,
@@ -1039,7 +1132,17 @@ mod tests {
                 task_projects: self.task_projects.clone(),
                 project_names: HashMap::new(),
                 github_links: HashMap::new(),
+                blockers: self.task_blockers.clone(),
             }
+        }
+
+        async fn fetch_task_metadata_with_fresh_blocker_ids(
+            &self,
+            sessions: &[Session],
+        ) -> (SessionTaskMetadata, HashSet<String>) {
+            let metadata = self.fetch_task_metadata(sessions).await;
+            let fresh_task_ids = metadata.blockers.keys().cloned().collect();
+            (metadata, fresh_task_ids)
         }
 
         async fn fetch_pull_requests(
@@ -1048,6 +1151,23 @@ mod tests {
             _task_metadata: &SessionTaskMetadata,
         ) -> HashMap<String, Vec<SessionPullRequestInfo>> {
             self.pull_requests.clone()
+        }
+
+        fn clear_until_done_wait(
+            &self,
+            session_id: &str,
+            task_id: &str,
+            targets: &[String],
+        ) -> anyhow::Result<()> {
+            self.cleared_until_done_waits
+                .lock()
+                .expect("resolved waits should be writable")
+                .push(ResolvedUntilDoneWait {
+                    session_id: session_id.to_string(),
+                    task_id: task_id.to_string(),
+                    targets: targets.to_vec(),
+                });
+            Ok(())
         }
 
         fn fetch_wait_task_details<'a>(
@@ -1227,6 +1347,9 @@ mod tests {
                 later_until: Some(Utc.timestamp_opt(4_700, 0).unwrap()),
                 activity_snapshot: Some(Utc.timestamp_opt(1_000, 0).unwrap()),
                 until_activity: false,
+                blocker_later_disabled: false,
+                until_done_task_id: None,
+                until_done_targets: None,
                 is_today: true,
                 is_compacting: false,
                 primary_task_id: None,
@@ -1277,6 +1400,8 @@ mod tests {
                 ("parent-task-id".to_string(), "parent project".to_string()),
                 ("task-id".to_string(), "task project".to_string()),
             ]),
+            task_blockers: HashMap::new(),
+            cleared_until_done_waits: Arc::default(),
             wait_task_details: HashMap::new(),
             wait_task_search_results: Vec::new(),
             wait_task_search_queries: Arc::default(),
@@ -1333,6 +1458,157 @@ mod tests {
             review_document_queue_thread_id: Arc::default(),
             now: Utc.timestamp_opt(1_100, 0).unwrap(),
         }
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn sessions_feed_exposes_blockers_and_waiting_count_after_activity(
+        mut source: TestSessionSource,
+    ) {
+        source.sessions[0].updated_at = Utc.timestamp_opt(2_000, 0).unwrap();
+        source.all_sessions[0] = source.sessions[0].clone();
+        source.web_states[0].later_until = None;
+        source.web_states[0].activity_snapshot = Some(Utc.timestamp_opt(1_000, 0).unwrap());
+        source.web_states[0].until_activity = true;
+        source.web_states[0].until_done_task_id = Some("task-id".to_string());
+        source.web_states[0].until_done_targets = Some(vec![
+            "sample-task-id".to_string(),
+            "https://github.com/sample-org/demo-repo/pull/18".to_string(),
+        ]);
+        source.task_blockers.insert(
+            "task-id".to_string(),
+            vec![
+                SessionBlockerView {
+                    kind: SessionBlockerKind::TqTask,
+                    title: "Sample prerequisite".to_string(),
+                    url: None,
+                    state: SessionBlockerState::Waiting,
+                    references: vec!["sample-task-id".to_string()],
+                },
+                SessionBlockerView {
+                    kind: SessionBlockerKind::GithubPullRequest,
+                    title: "Sample change".to_string(),
+                    url: Some("https://github.com/sample-org/demo-repo/pull/18".to_string()),
+                    state: SessionBlockerState::Failed,
+                    references: vec!["https://github.com/sample-org/demo-repo/pull/18".to_string()],
+                },
+            ],
+        );
+
+        let mut expected = expected_response(
+            "later",
+            None,
+            true,
+            ExpectedSessionDetails {
+                kind: Some("Stopped"),
+                category_when_not_later: "needs_action",
+                is_paused: false,
+                unread: true,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:33:20Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+        expected["sessions"][0]["blockers"] = serde_json::json!([
+            {"kind": "tq_task", "title": "Sample prerequisite", "state": "waiting"},
+            {
+                "kind": "github_pull_request",
+                "title": "Sample change",
+                "url": "https://github.com/sample-org/demo-repo/pull/18",
+                "state": "failed"
+            }
+        ]);
+        expected["sessions"][0]["waitingForBlockerCount"] = serde_json::json!(1);
+
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn sessions_feed_clears_resolved_targets_without_forcing_on_other_task_blockers(
+        mut source: TestSessionSource,
+    ) {
+        let target = "https://github.com/sample-org/sample-repo/issues/18".to_string();
+        source.web_states[0].later_until = None;
+        source.web_states[0].activity_snapshot = Some(Utc.timestamp_opt(900, 0).unwrap());
+        source.web_states[0].until_activity = false;
+        source.web_states[0].until_done_task_id = Some("task-id".to_string());
+        source.web_states[0].until_done_targets = Some(vec![target.clone()]);
+        source.task_blockers.insert(
+            "task-id".to_string(),
+            vec![
+                SessionBlockerView {
+                    kind: SessionBlockerKind::GithubIssue,
+                    title: "Resolved issue".to_string(),
+                    url: Some(target.clone()),
+                    state: SessionBlockerState::Resolved,
+                    references: vec![target.clone()],
+                },
+                SessionBlockerView {
+                    kind: SessionBlockerKind::TqTask,
+                    title: "Unrelated task prerequisite".to_string(),
+                    url: None,
+                    state: SessionBlockerState::Waiting,
+                    references: vec!["unrelated-task-id".to_string(), "52".to_string()],
+                },
+            ],
+        );
+        let cleared_waits = Arc::clone(&source.cleared_until_done_waits);
+
+        let (status, response) = sessions_response(source).await;
+        let mut expected = expected_response(
+            "needs_action",
+            None,
+            true,
+            ExpectedSessionDetails {
+                kind: Some("Stopped"),
+                category_when_not_later: "needs_action",
+                is_paused: false,
+                unread: true,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+        expected["sessions"][0]["blockers"] = serde_json::json!([
+            {
+                "kind": "github_issue",
+                "title": "Resolved issue",
+                "url": target,
+                "state": "resolved"
+            },
+            {
+                "kind": "tq_task",
+                "title": "Unrelated task prerequisite",
+                "state": "waiting"
+            }
+        ]);
+        expected["sessions"][0]["waitingForBlockerCount"] = serde_json::json!(1);
+
+        assert_eq!(
+            (status, response, cleared_waits.lock().unwrap().clone()),
+            (
+                StatusCode::OK,
+                expected,
+                vec![ResolvedUntilDoneWait {
+                    session_id: "child-session".to_string(),
+                    task_id: "task-id".to_string(),
+                    targets: vec![target],
+                }],
+            ),
+        );
     }
 
     #[rstest]

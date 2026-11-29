@@ -14,6 +14,21 @@ type UserMessage = Extract<
   { type: 'user' | 'queued_user' | 'user_with_content' }
 >
 
+export type UndeliveredMessageState =
+  'no' | 'resend' | 'resumeResend' | 'resending' | 'grouped'
+
+export type UndeliveredMessageProps = {
+  state?: UndeliveredMessageState
+  count?: number
+  pending?: boolean
+  actionsReady?: boolean
+  canResume?: boolean
+  error?: string
+  messageIds?: readonly string[]
+  onResend?: (messageIds: readonly string[], resume: boolean) => void
+  onDiscard?: (messageIds: readonly string[]) => void
+}
+
 function UserImage({
   source,
   available,
@@ -47,9 +62,8 @@ function UserImage({
 
 export function UserWithContent({
   message,
-  isMobile = false,
-  sessionId,
   now,
+  sessionId,
   canRewind,
   sessionEngine,
   onRewind = () => Promise.resolve(false),
@@ -58,9 +72,10 @@ export function UserWithContent({
   commandOutputHighlighted = false,
   messageActionsOpen = false,
   conversationIndex,
+  undelivered,
+  isMobile = false,
 }: {
   message: UserMessage
-  isMobile?: boolean
   sessionId?: string | undefined
   now?: Date
   canRewind?: boolean
@@ -76,7 +91,16 @@ export function UserWithContent({
   commandOutputHighlighted?: boolean
   messageActionsOpen?: boolean
   conversationIndex?: number
+  undelivered?: UndeliveredMessageProps
+  isMobile?: boolean
 }) {
+  const undeliveredState = undelivered?.state ?? 'no'
+  const undeliveredCount = undelivered?.count ?? 1
+  const undeliveredPending = undelivered?.pending ?? false
+  const undeliveredActionsReady = undelivered?.actionsReady ?? true
+  const undeliveredCanResume = undelivered?.canResume ?? true
+  const undeliveredError = undelivered?.error
+  const undeliveredMessageIds = undelivered?.messageIds ?? []
   const content: UserContentPart[] =
     message.type === 'user'
       ? [{ type: 'text', text: message.text }]
@@ -93,7 +117,9 @@ export function UserWithContent({
   const isOwnMessage = queued || message.from == null || message.from === ''
   const time = formatMessageTime(message.timestamp, now)
   const label = queued
-    ? 'You · Queued'
+    ? message.undelivered === true
+      ? 'You'
+      : 'You · Queued'
     : message.from != null && message.from !== ''
       ? `From ${message.from}`
       : 'You'
@@ -112,6 +138,18 @@ export function UserWithContent({
       }
       data-own-message={isOwnMessage ? 'true' : undefined}
       data-own-message-highlighted={navigationHighlighted ? 'true' : undefined}
+      data-undelivered={
+        undeliveredState !== 'no' ? undeliveredState : undefined
+      }
+      data-undelivered-only-discard={
+        undeliveredState === 'resumeResend' && !undeliveredCanResume
+          ? 'true'
+          : undefined
+      }
+      data-mobile={isMobile ? 'true' : undefined}
+      aria-label={
+        undeliveredState === 'no' ? undefined : 'Your message, not delivered'
+      }
     >
       <div className="chat-from">
         {label}
@@ -218,6 +256,77 @@ export function UserWithContent({
           ),
         )}
       </MessageActions>
+      {undeliveredState !== 'no' && undeliveredState !== 'grouped' ? (
+        <div className="chat-undelivered-band">
+          <div className="chat-undelivered-description">
+            <span className="chat-undelivered-icon" aria-hidden="true">
+              {undeliveredState === 'resending' ? (
+                <svg viewBox="0 0 24 24" fill="none">
+                  <path d="M21 12a9 9 0 1 1-6.2-8.6" />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 24 24" fill="none">
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M12 8v4m0 4h.01" />
+                </svg>
+              )}
+            </span>
+            <div className="chat-undelivered-description-copy">
+              <div>
+                <strong>
+                  {undeliveredState === 'resending'
+                    ? 'Resending…'
+                    : undeliveredCount > 1
+                      ? `${String(undeliveredCount)} messages were not delivered.`
+                      : 'Not delivered.'}
+                </strong>{' '}
+                {undeliveredState === 'resending'
+                  ? 'It is sent once the session is running.'
+                  : `The session exited before it read ${undeliveredCount > 1 ? 'them.' : 'this message.'}`}
+              </div>
+              {undeliveredError === undefined ? null : (
+                <p className="chat-undelivered-error" role="alert">
+                  {undeliveredError}
+                </p>
+              )}
+            </div>
+          </div>
+          {undeliveredMessageIds.length === 0 ||
+          undeliveredState === 'resending' ? null : (
+            <div className="chat-undelivered-actions">
+              {undeliveredState !== 'resumeResend' || undeliveredCanResume ? (
+                <button
+                  className="chat-undelivered-primary"
+                  type="button"
+                  aria-label={`${undeliveredState === 'resumeResend' ? 'Resume and resend' : 'Resend'} ${String(undeliveredCount)} ${undeliveredCount === 1 ? 'message' : 'messages'}`}
+                  disabled={undeliveredPending || !undeliveredActionsReady}
+                  onClick={() =>
+                    undelivered?.onResend?.(
+                      undeliveredMessageIds,
+                      undeliveredState === 'resumeResend',
+                    )
+                  }
+                >
+                  {undeliveredState === 'resumeResend'
+                    ? 'Resume and resend'
+                    : 'Resend'}
+                  {undeliveredCount > 1 ? ` ${String(undeliveredCount)}` : ''}
+                </button>
+              ) : null}
+              <button
+                className="chat-undelivered-discard"
+                type="button"
+                aria-label={`Discard ${String(undeliveredCount)} ${undeliveredCount === 1 ? 'message' : 'messages'}`}
+                disabled={undeliveredPending || !undeliveredActionsReady}
+                onClick={() => undelivered?.onDiscard?.(undeliveredMessageIds)}
+              >
+                Discard
+                {undeliveredCount > 1 ? ` ${String(undeliveredCount)}` : ''}
+              </button>
+            </div>
+          )}
+        </div>
+      ) : null}
     </article>
   )
 }

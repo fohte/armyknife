@@ -155,6 +155,48 @@ it('labels a queued prompt as You and keeps the user bubble style', () => {
   ])
 })
 
+it('labels undelivered controls and announces only their error', () => {
+  render(
+    {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the example check.' }],
+      queuedPromptId: 'fixture-undelivered-message',
+      undelivered: true,
+    },
+    {
+      undelivered: {
+        state: 'resumeResend',
+        count: 2,
+        messageIds: ['fixture-first-id', 'fixture-second-id'],
+        error: 'One message could not be resent.',
+        onResend: () => undefined,
+        onDiscard: () => undefined,
+      },
+    },
+  )
+
+  expect(undeliveredAccessibilitySnapshot()).toEqual({
+    articleLabel: 'Your message, not delivered',
+    bandRole: null,
+    errorRole: 'alert',
+    actionLabels: ['Resume and resend 2 messages', 'Discard 2 messages'],
+  })
+})
+
+function undeliveredAccessibilitySnapshot() {
+  const group = container.querySelector('.chat-user-group')
+  const band = container.querySelector('.chat-undelivered-band')
+  const error = container.querySelector('.chat-undelivered-error')
+  return {
+    articleLabel: group?.getAttribute('aria-label'),
+    bandRole: band?.getAttribute('role') ?? null,
+    errorRole: error?.getAttribute('role'),
+    actionLabels: Array.from(
+      container.querySelectorAll('.chat-undelivered-actions button'),
+    ).map((button) => button.getAttribute('aria-label')),
+  }
+}
+
 it('marks server command results for the output navigation target', () => {
   render({
     type: 'user',
