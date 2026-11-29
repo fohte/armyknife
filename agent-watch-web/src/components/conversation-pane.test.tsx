@@ -6556,20 +6556,25 @@ it('shows the task and repository label without shortening a fitting owner', () 
   })
 })
 
-it('keeps the priority and task number when a desktop task title is shortened', () => {
+it('shrinks task and branch labels while preserving task ID and session title', () => {
   container.style.width = '480px'
   const task = {
     id: 'example-open-task',
     number: 2048,
-    title: 'Improve request reliability across several delivery paths',
+    title: 'Keep retry handling clear across every delivery path',
     priority: 1,
   }
   renderView(vi.fn().mockResolvedValue(true), {
     ...session,
+    title: 'Review the retry flow',
     task,
     tasks: [task],
     repo: 'example/service',
-    branch: 'fix',
+    parent: {
+      id: 'example-parent-session',
+      title: 'Coordinate delivery across dependent services and workflows',
+    },
+    branch: 'feature/preserve-task-reference-before-branch-tail',
   })
 
   const taskId = requireElement(
@@ -6587,6 +6592,39 @@ it('keeps the priority and task number when a desktop task title is shortened', 
       '.conversation-context-line .session-branch',
     ),
   )
+  const taskLink = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .conversation-task-link',
+    ),
+  )
+  const repositoryLine = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .conversation-repo-line',
+    ),
+  )
+  const repositoryOwner = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .session-repo-owner',
+    ),
+  )
+  const parentTitle = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-desktop-title > .conversation-parent > span:first-child',
+    ),
+  )
+  const parentLink = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-desktop-title > .conversation-parent',
+    ),
+  )
+  const sessionTitle = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-desktop-title .session-heading-title-row h1',
+    ),
+  )
+  const sessionTitleHeading = requireElement(
+    sessionTitle.closest<HTMLElement>('.session-title-heading'),
+  )
   const context = requireElement(
     container.querySelector<HTMLElement>('.conversation-context-line'),
   )
@@ -6595,14 +6633,31 @@ it('keeps the priority and task number when a desktop task title is shortened', 
     taskIdIsVisible: taskId.scrollWidth <= taskId.clientWidth,
     taskIdIsInsideContext: context.contains(taskId),
     taskTitleIsShortened: taskTitle.scrollWidth > taskTitle.clientWidth,
-    branchIsVisible: branch.scrollWidth <= branch.clientWidth,
+    branchTailIsShortened: branch.scrollWidth > branch.clientWidth,
+    repositoryOwner: repositoryOwner.textContent,
+    taskNameShrinksBeforeBranchTail:
+      Number.parseFloat(window.getComputedStyle(taskLink).flexShrink) >
+      Number.parseFloat(window.getComputedStyle(repositoryLine).flexShrink),
+    parentTitleIsShortened: parentTitle.scrollWidth > parentTitle.clientWidth,
+    parentShrinksBeforeSessionTitle:
+      Number.parseFloat(window.getComputedStyle(parentLink).flexShrink) >
+      Number.parseFloat(
+        window.getComputedStyle(sessionTitleHeading).flexShrink,
+      ),
+    sessionTitleIsShortened:
+      sessionTitle.scrollWidth > sessionTitle.clientWidth,
   })
   expect(snapshot()).toEqual({
     taskId: 'P1 #2048',
     taskIdIsVisible: true,
     taskIdIsInsideContext: true,
     taskTitleIsShortened: true,
-    branchIsVisible: true,
+    branchTailIsShortened: true,
+    repositoryOwner: 'example',
+    taskNameShrinksBeforeBranchTail: true,
+    parentTitleIsShortened: true,
+    parentShrinksBeforeSessionTitle: true,
+    sessionTitleIsShortened: false,
   })
 })
 

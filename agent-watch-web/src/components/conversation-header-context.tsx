@@ -24,7 +24,10 @@ export function ConversationHeaderContext({
   const linkedTasks = getSessionTasks(session)
   const branch = session.branch?.trim() ?? ''
   const repoLine = (
-    <div className="conversation-repo-line session-repo-line">
+    <div
+      className="conversation-repo-line session-repo-line"
+      data-has-branch={branch.length > 0}
+    >
       <a
         className="conversation-repo-link"
         href={`https://github.com/${session.repo}`}
@@ -72,7 +75,6 @@ export function ConversationHeaderContext({
   return (
     <div className="conversation-context-line">
       {repoLine}
-      {session.task ? <span aria-hidden="true">·</span> : null}
       <SessionTaskLinks
         task={session.task}
         tasks={linkedTasks}

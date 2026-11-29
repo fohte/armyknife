@@ -161,26 +161,31 @@ export const DesktopHeaderShowsParentAndBranch: Story = {
 }
 
 export const DesktopHeaderAt480Pixels: Story = {
-  name: 'The desktop header keeps the task number in a narrow layout',
+  name: 'The desktop header truncates labels but preserves the task reference',
   args: {
     session: {
       ...session,
+      title: 'Review the retry flow',
       task: {
         id: 'story-narrow-task',
         number: 2048,
-        title: 'Improve request reliability across several delivery paths',
+        title: 'Keep retry handling clear across every delivery path',
         priority: 1,
       },
       tasks: [
         {
           id: 'story-narrow-task',
           number: 2048,
-          title: 'Improve request reliability across several delivery paths',
+          title: 'Keep retry handling clear across every delivery path',
           priority: 1,
         },
       ],
-      repo: 'example/queue-recovery-console',
-      branch: 'feature/preserve-task-reference-and-truncate-branch-tail',
+      repo: 'example/service',
+      parent: {
+        id: 'story-long-parent',
+        title: 'Coordinate delivery across dependent services and workflows',
+      },
+      branch: 'feature/preserve-task-reference-before-branch-tail',
     },
   },
   decorators: [

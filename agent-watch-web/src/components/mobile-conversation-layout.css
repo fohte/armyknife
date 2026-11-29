@@ -353,10 +353,6 @@
   font-weight: 400;
 }
 
-.mobile-conversation-context .session-task-link-id {
-  font-weight: 400;
-}
-
 .conversation-pane[data-mobile='true'] .conversation-scroll {
   gap: 14px;
   padding: 0 16px 16px;
