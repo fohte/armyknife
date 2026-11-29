@@ -191,17 +191,20 @@ function requireInput() {
 }
 
 function snapshot() {
-  const selected = container.querySelector<HTMLElement>(
-    '[role="option"][aria-selected="true"]:not(.composer-skill-option)',
-  )
+  const selected = Array.from(
+    container.querySelectorAll<HTMLElement>(
+      '[role="option"][aria-selected="true"]',
+    ),
+  ).find((option) => option.closest('[aria-label="Available skills"]') === null)
+  const skillList = container.querySelector('[aria-label="Available skills"]')
   const skillOptions = Array.from(
-    container.querySelectorAll<HTMLButtonElement>('.composer-skill-option'),
+    skillList?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? [],
   )
-  const activeSkill = container.querySelector<HTMLButtonElement>(
-    '.composer-skill-option[aria-selected="true"]',
+  const activeSkill = skillList?.querySelector<HTMLButtonElement>(
+    '[role="option"][aria-selected="true"]',
   )
   const selectedOption =
-    selected === null
+    selected === undefined
       ? null
       : (selected.getAttribute('aria-label') ??
         selected.id.split('-').slice(-2).join('-'))
@@ -225,7 +228,7 @@ function snapshot() {
           skillOptions: skillOptions.map(
             (option) => option.querySelector('span')?.textContent ?? '',
           ),
-          ...(activeSkill === null
+          ...(activeSkill === null || activeSkill === undefined
             ? {}
             : {
                 activeSkill:
