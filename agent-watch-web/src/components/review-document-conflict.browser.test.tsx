@@ -164,6 +164,7 @@ it('keeps unsaved edits and shows the rewrite band after an external refresh', a
   act(() => {
     window.dispatchEvent(new Event('review-documents-changed'))
   })
+  await waitForState(() => documentRequests >= 2)
   await waitForState(
     () => container.querySelector('.review-document-conflict-band') !== null,
   )
@@ -218,6 +219,7 @@ it('keeps edited fields on the latest revision and saves them when Keep my versi
   act(() => {
     window.dispatchEvent(new Event('review-documents-changed'))
   })
+  await waitForState(() => documentRequests >= 2)
   await waitForState(
     () => container.querySelector('.review-document-conflict-band') !== null,
   )
@@ -313,6 +315,7 @@ it('combines nested user and agent frontmatter edits when Keep my version is cho
   act(() => {
     window.dispatchEvent(new Event('review-documents-changed'))
   })
+  await waitForState(() => documentRequests >= 2)
   await waitForState(
     () => container.querySelector('.review-document-conflict-band') !== null,
   )
@@ -406,6 +409,7 @@ it('keeps only edited descendants when the latest draft removes their parent obj
   act(() => {
     window.dispatchEvent(new Event('review-documents-changed'))
   })
+  await waitForState(() => documentRequests >= 2)
   await waitForState(
     () => container.querySelector('.review-document-conflict-band') !== null,
   )
@@ -468,6 +472,7 @@ it('loads the latest draft and keeps the prior edits available after Use latest 
   act(() => {
     window.dispatchEvent(new Event('review-documents-changed'))
   })
+  await waitForState(() => documentRequests >= 2)
   await waitForState(
     () => container.querySelector('.review-document-conflict-band') !== null,
   )
@@ -530,6 +535,7 @@ it('keeps edits from each re-edit available after another rewrite', async () => 
   act(() => {
     window.dispatchEvent(new Event('review-documents-changed'))
   })
+  await waitForState(() => documentRequests >= 2)
   await waitForState(
     () => container.querySelector('.review-document-conflict-band') !== null,
   )
@@ -541,6 +547,7 @@ it('keeps edits from each re-edit available after another rewrite', async () => 
   act(() => {
     window.dispatchEvent(new Event('review-documents-changed'))
   })
+  await waitForState(() => documentRequests >= 3)
   await waitForState(
     () => container.querySelector('.review-document-conflict-band') !== null,
   )

@@ -257,6 +257,8 @@ function formatJson(value: JsonValue) {
   return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
 }
 
-function isRecord(value: JsonValue): value is { [key: string]: JsonValue } {
+function isRecord(
+  value: JsonValue | undefined,
+): value is { [key: string]: JsonValue } {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
