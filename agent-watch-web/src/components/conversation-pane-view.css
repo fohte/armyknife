@@ -107,7 +107,7 @@
 
 .conversation-repo-link {
   min-width: 0;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   overflow: hidden;
   color: var(--aw-text-secondary);
   text-decoration: none;
