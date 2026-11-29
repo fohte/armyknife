@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1031](https://github.com/fohte/armyknife/compare/v0.1.1030...v0.1.1031) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** keep repo names visible ([#2499](https://github.com/fohte/armyknife/issues/2499)) ([a3f4860](https://github.com/fohte/armyknife/commit/a3f4860774ff67a0a8e7b5d1109903bc5692e927))
+
 ## [0.1.1030](https://github.com/fohte/armyknife/compare/v0.1.1029...v0.1.1030) (2026-11-29)
 
 
