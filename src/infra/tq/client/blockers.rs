@@ -1,6 +1,10 @@
 use serde::{Deserialize, Deserializer};
+use tokio::sync::Mutex;
 
 use super::{Result, TqClient, TqError, TqTaskDetails, run_tq_command};
+
+// `--blocked-by` replaces the full list, so serialize read-merge-write updates.
+static TASK_BLOCKER_UPDATE_LOCK: Mutex<()> = Mutex::const_new(());
 
 /// A tq task that blocks another task.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -53,6 +57,7 @@ impl TqClient {
     /// Adds a task number, task ID, or GitHub URL as a blocker without
     /// replacing blockers that are already attached to the task.
     pub async fn add_task_blocker(&self, task_id: &str, blocker: &str) -> Result<()> {
+        let _guard = TASK_BLOCKER_UPDATE_LOCK.lock().await;
         let details = self.task_details(task_id).await?;
         let mut blockers = blocker_references(&details);
         if !contains_blocker(&details, &blockers, blocker) {
@@ -64,6 +69,7 @@ impl TqClient {
     /// Removes a task number, task ID, or GitHub URL while preserving the
     /// task's other blockers.
     pub async fn remove_task_blocker(&self, task_id: &str, blocker: &str) -> Result<()> {
+        let _guard = TASK_BLOCKER_UPDATE_LOCK.lock().await;
         let details = self.task_details(task_id).await?;
         let blockers = blocker_references(&details)
             .into_iter()
@@ -135,6 +141,7 @@ fn build_task_blocker_update_args(task_id: &str, blockers: &[String]) -> Vec<Str
 #[cfg(test)]
 mod tests {
     use indoc::indoc;
+    use rstest::rstest;
 
     use super::*;
 
@@ -255,6 +262,71 @@ mod tests {
                 "task-current",
                 "--blocked-by",
                 "task-prerequisite,https://github.com/example/project/pull/23",
+            ],
+        );
+    }
+
+    #[rstest]
+    #[case::task_number("42")]
+    #[case::task_id("task-prerequisite")]
+    fn adding_an_existing_task_blocker_does_not_duplicate_it(#[case] blocker: &str) {
+        let details = serde_json::from_str::<TqTaskDetails>(indoc! {r#"
+            {
+              "id": "task-current",
+              "number": 41,
+              "blockedBy": [
+                { "id": "task-prerequisite", "number": 42, "title": "Prepare a component", "status": "todo" }
+              ]
+            }
+        "#})
+        .unwrap();
+        let mut blockers = blocker_references(&details);
+        if !contains_blocker(&details, &blockers, blocker) {
+            blockers.push(blocker.to_string());
+        }
+
+        assert_eq!(
+            build_task_blocker_update_args("task-current", &blockers),
+            vec![
+                "task",
+                "update",
+                "task-current",
+                "--blocked-by",
+                "task-prerequisite",
+            ],
+        );
+    }
+
+    #[rstest]
+    #[case::task_number("42")]
+    #[case::task_id("task-prerequisite")]
+    fn removing_a_task_blocker_preserves_the_other_blockers(#[case] blocker: &str) {
+        let details = serde_json::from_str::<TqTaskDetails>(indoc! {r#"
+            {
+              "id": "task-current",
+              "number": 41,
+              "blockedBy": [
+                { "id": "task-prerequisite", "number": 42, "title": "Prepare a component", "status": "todo" }
+              ],
+              "githubBlockers": [
+                { "url": "https://github.com/example/project/issues/17", "state": "open" }
+              ]
+            }
+        "#})
+        .unwrap();
+        let blockers = blocker_references(&details)
+            .into_iter()
+            .filter(|reference| !matches_blocker(&details, reference, blocker))
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            build_task_blocker_update_args("task-current", &blockers),
+            vec![
+                "task",
+                "update",
+                "task-current",
+                "--blocked-by",
+                "https://github.com/example/project/issues/17",
             ],
         );
     }
