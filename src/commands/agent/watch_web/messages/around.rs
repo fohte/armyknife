@@ -649,7 +649,7 @@ mod tests {
         let found = apply(&mut source, "message-99");
 
         let expected_messages = (80..100).map(|index| {
-            if index == 85 {
+            if index == 84 {
                 ChatItem::Question {
                     request_id: None,
                     cancelled: false,
