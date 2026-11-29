@@ -32,6 +32,16 @@ export function applySessionOperation(
           category: 'later',
           laterUntil: operation.expectedDeadline,
         }
+      case 'later_until_done':
+        return {
+          ...session,
+          categoryWhenNotLater:
+            session.category === 'later'
+              ? (session.categoryWhenNotLater ?? 'needs_action')
+              : session.category,
+          category: 'later',
+          laterUntil: null,
+        }
       case 'back_now': {
         if (
           session.category !== 'later' &&
@@ -352,6 +362,10 @@ export function isSessionOperationConfirmed(
         session?.category === 'later' &&
         (session.laterUntil ?? null) === operation.expectedDeadline
       )
+    case 'later_until_done':
+      return (
+        session?.category === 'later' && (session.laterUntil ?? null) === null
+      )
     case 'back_now':
       return session !== undefined && session.category !== 'later'
     case 'close':
@@ -371,6 +385,7 @@ export function isSessionListOperation(operation: SessionOperation) {
   return (
     operation.type === 'today' ||
     operation.type === 'later' ||
+    operation.type === 'later_until_done' ||
     operation.type === 'back_now' ||
     operation.type === 'close' ||
     operation.type === 'primary_task' ||

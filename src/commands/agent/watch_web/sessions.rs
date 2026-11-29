@@ -1049,6 +1049,7 @@ mod tests {
         wait_task_search_results: Vec<TqTaskSearchResult>,
         wait_task_search_queries: Arc<Mutex<Vec<String>>>,
         wait_task_summaries: Vec<TqTaskSummary>,
+        wait_task_summary_error: bool,
         pull_requests: HashMap<String, Vec<SessionPullRequestInfo>>,
         session_revisions: HashMap<String, i64>,
         session_store_dir: Option<PathBuf>,
@@ -1198,13 +1199,19 @@ mod tests {
             &self,
             task_ids: &HashSet<String>,
         ) -> impl Future<Output = anyhow::Result<Vec<TqTaskSummary>>> + Send + '_ {
+            let should_fail = self.wait_task_summary_error;
             let summaries = self
                 .wait_task_summaries
                 .iter()
                 .filter(|task| task_ids.contains(&task.id))
                 .cloned()
                 .collect::<Vec<_>>();
-            async move { Ok(summaries) }
+            async move {
+                if should_fail {
+                    anyhow::bail!("fixture wait task summary lookup failed")
+                }
+                Ok(summaries)
+            }
         }
 
         fn review_document_queue(&self, _session: &Session) -> ReviewDocumentQueue {
@@ -1406,6 +1413,7 @@ mod tests {
             wait_task_search_results: Vec::new(),
             wait_task_search_queries: Arc::default(),
             wait_task_summaries: Vec::new(),
+            wait_task_summary_error: false,
             pull_requests: HashMap::from([(
                 "child-session".to_string(),
                 vec![
@@ -1966,18 +1974,33 @@ mod tests {
                 blocked_by: Vec::new(),
                 blocked_by_github_refs: Vec::new(),
                 github_blockers: Vec::new(),
-                github_links: vec![TqGithubLink {
-                    id: "link-1".to_string(),
-                    kind: Some("pull_request".to_string()),
-                    owner: Some("example-owner".to_string()),
-                    repo: Some("sample-repository".to_string()),
-                    number: Some(23),
-                    title: Some("Prepare a sample change".to_string()),
-                    url: Some(
-                        "https://github.com/example-owner/sample-repository/pull/23".to_string(),
-                    ),
-                    state: Some("open".to_string()),
-                }],
+                github_links: vec![
+                    TqGithubLink {
+                        id: "link-1".to_string(),
+                        kind: Some("pull_request".to_string()),
+                        owner: Some("fictional-team".to_string()),
+                        repo: Some("paper-boat".to_string()),
+                        number: Some(82),
+                        title: Some("Ship an imaginary release".to_string()),
+                        url: Some(
+                            "https://github.com/fictional-team/paper-boat/pull/82".to_string(),
+                        ),
+                        state: Some("open".to_string()),
+                    },
+                    TqGithubLink {
+                        id: "link-2".to_string(),
+                        kind: Some("issue".to_string()),
+                        owner: Some("example-owner".to_string()),
+                        repo: Some("sample-repository".to_string()),
+                        number: Some(31),
+                        title: Some("Track a sample concern".to_string()),
+                        url: Some(
+                            "https://github.com/example-owner/sample-repository/issues/31"
+                                .to_string(),
+                        ),
+                        state: Some("open".to_string()),
+                    },
+                ],
                 subtasks: vec![TqSubtask {
                     id: "task-subtask".to_string(),
                     number: 18,
@@ -1986,16 +2009,46 @@ mod tests {
                 }],
             },
         );
-        source.wait_task_summaries = vec![TqTaskSummary {
-            id: "task-nested".to_string(),
-            number: 21,
-            title: "Inspect a sample result".to_string(),
-            status: Some("in_progress".to_string()),
-            updated_at: None,
-            priority: None,
-            project_id: None,
-            github_links: Vec::new(),
-        }];
+        source.wait_task_summaries = vec![
+            TqTaskSummary {
+                id: "task-nested".to_string(),
+                number: 21,
+                title: "Inspect a sample result".to_string(),
+                status: Some("in_progress".to_string()),
+                updated_at: None,
+                priority: Some(2),
+                project_id: None,
+                github_links: Vec::new(),
+            },
+            TqTaskSummary {
+                id: "task-subtask".to_string(),
+                number: 18,
+                title: "Complete a sample step".to_string(),
+                status: Some("todo".to_string()),
+                updated_at: None,
+                priority: Some(1),
+                project_id: None,
+                github_links: Vec::new(),
+            },
+        ];
+        source.pull_requests.insert(
+            "child-session".to_string(),
+            vec![SessionPullRequestInfo {
+                owner: "fictional-team".to_string(),
+                repo: "paper-boat".to_string(),
+                progress: crate::infra::github::PrProgressInfo {
+                    pull_request: crate::infra::github::PrInfo {
+                        number: 82,
+                        title: "Ship an imaginary release".to_string(),
+                        state: PrState::Open,
+                        url: "https://github.com/fictional-team/paper-boat/pull/82".to_string(),
+                    },
+                    ci_state: PrCiState::InProgress,
+                    head_sha: None,
+                },
+                from_cwd_branch: false,
+            }],
+        );
         let router = Router::new().nest("/api", router_with_source(source));
 
         assert_eq!(
@@ -2010,13 +2063,28 @@ mod tests {
                             "title": "Complete a sample step",
                             "state": "completed",
                             "isResolved": true,
+                            "number": 18,
+                            "priority": 1,
+                            "parentTaskNumber": 17,
                         },
                         {
                             "kind": "pull_request",
-                            "reference": "https://github.com/example-owner/sample-repository/pull/23",
-                            "title": "Prepare a sample change",
+                            "reference": "https://github.com/fictional-team/paper-boat/pull/82",
+                            "title": "Ship an imaginary release",
                             "state": "open",
                             "isResolved": false,
+                            "number": 82,
+                            "repository": "paper-boat",
+                            "ciState": "InProgress",
+                        },
+                        {
+                            "kind": "issue",
+                            "reference": "https://github.com/example-owner/sample-repository/issues/31",
+                            "title": "Track a sample concern",
+                            "state": "open",
+                            "isResolved": false,
+                            "number": 31,
+                            "repository": "sample-repository",
                         },
                         {
                             "kind": "task",
@@ -2024,6 +2092,8 @@ mod tests {
                             "title": "Inspect a sample result",
                             "state": "in_progress",
                             "isResolved": false,
+                            "number": 21,
+                            "priority": 2,
                         },
                     ],
                     "search": [],
@@ -2089,10 +2159,51 @@ mod tests {
                             "title": "Find a sample task",
                             "state": "todo",
                             "isResolved": false,
+                            "number": 22,
                         }],
                     }),
                 ),
                 vec!["sample".to_string()],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn wait_candidates_route_keeps_candidates_when_task_summaries_fail(
+        mut source: TestSessionSource,
+    ) {
+        let mut candidate_session = session(SessionStatus::Stopped);
+        candidate_session.session_id = "wait-candidate-summary-error".to_string();
+        source.all_sessions.push(candidate_session);
+        source.wait_task_summary_error = true;
+        source.wait_task_search_results = vec![TqTaskSearchResult {
+            id: "task-search-result".to_string(),
+            number: 29,
+            title: "Review a sample dependency".to_string(),
+            status: "todo".to_string(),
+        }];
+        let router = Router::new().nest("/api", router_with_source(source));
+
+        assert_eq!(
+            sessions_request(
+                &router,
+                "/api/sessions/wait-candidate-summary-error/wait-candidates?q=sample",
+            )
+            .await,
+            (
+                StatusCode::OK,
+                serde_json::json!({
+                    "related": [],
+                    "search": [{
+                        "kind": "task",
+                        "reference": "task-search-result",
+                        "title": "Review a sample dependency",
+                        "state": "todo",
+                        "isResolved": false,
+                        "number": 29,
+                    }],
+                }),
             ),
         );
     }

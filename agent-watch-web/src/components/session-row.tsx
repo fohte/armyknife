@@ -19,7 +19,7 @@ import { formatLinkedTaskCount } from '#session-task-count'
 import type { Session, SessionTask } from '#types'
 import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
 
-type SessionRowData = Pick<
+export type SessionRowData = Pick<
   Session,
   | 'title'
   | 'category'
@@ -51,6 +51,12 @@ type SessionRowProps = {
   density?: 'full' | 'compact' | 'compact-phone'
   isMobile?: boolean
   showWaitingReason?: boolean
+  showAge?: boolean
+  showStatus?: boolean
+  showRole?: boolean
+  showEmptyTask?: boolean
+  showEmptyRepo?: boolean
+  metaSuffix?: string
 }
 
 function formatElapsedTime(totalSeconds: number) {
@@ -62,7 +68,7 @@ function formatElapsedTime(totalSeconds: number) {
   return `${String(Math.floor(hours / 24))}d`
 }
 
-function SessionAge({ elapsedSeconds }: { elapsedSeconds: number }) {
+export function SessionAge({ elapsedSeconds }: { elapsedSeconds: number }) {
   const startedAt = useSessionElapsedStartedAt()
   if (startedAt === null) {
     return (
@@ -141,11 +147,19 @@ export function SessionRow({
   density = 'full',
   isMobile = false,
   showWaitingReason = false,
+  showAge = true,
+  showStatus = true,
+  showRole = true,
+  showEmptyTask = true,
+  showEmptyRepo = true,
+  metaSuffix,
 }: SessionRowProps) {
   const role = rolePresentation(session.workType)
   const RoleIcon = role.Icon
   const task = session.task
   const repo = session.repo.trim() || '—'
+  const showTask = task !== null || showEmptyTask
+  const showRepository = session.repo.trim().length > 0 || showEmptyRepo
   const trimmedBranch = session.branch?.trim() ?? ''
   const isCompact = density !== 'full'
   const linkedTaskCount = isCompact ? formatLinkedTaskCount(session.tasks) : ''
@@ -176,34 +190,41 @@ export function SessionRow({
     .join(' · ')
   const showPreview =
     density === 'full' || (session.category === 'waiting' && showWaitingReason)
+  const showMetaLine =
+    showRole ||
+    session.engine !== undefined ||
+    showTask ||
+    (metaSuffix !== undefined && metaSuffix.length > 0)
 
   return (
     <div
-      className={`session-row-content density-${density}${isMobile ? ' is-mobile' : ''}`}
+      className={`session-row-content density-${density}${isMobile ? ' is-mobile' : ''}${showStatus ? '' : ' without-status'}`}
       data-session-row-content=""
     >
-      <span
-        className={`session-row-status category-${session.category}`}
-        role="img"
-        aria-label={
-          session.category === 'in_progress'
-            ? 'Working'
-            : session.category === 'waiting'
-              ? 'Waiting'
-              : session.category === 'done'
-                ? 'Done'
-                : (session.kind ?? 'Stopped')
-        }
-        title={
-          session.category === 'in_progress'
-            ? 'Working'
-            : session.category === 'waiting'
-              ? 'Waiting'
-              : undefined
-        }
-      >
-        {statusIcon(session)}
-      </span>
+      {showStatus ? (
+        <span
+          className={`session-row-status category-${session.category}`}
+          role="img"
+          aria-label={
+            session.category === 'in_progress'
+              ? 'Working'
+              : session.category === 'waiting'
+                ? 'Waiting'
+                : session.category === 'done'
+                  ? 'Done'
+                  : (session.kind ?? 'Stopped')
+          }
+          title={
+            session.category === 'in_progress'
+              ? 'Working'
+              : session.category === 'waiting'
+                ? 'Waiting'
+                : undefined
+          }
+        >
+          {statusIcon(session)}
+        </span>
+      ) : null}
       <span className="session-content">
         <span className="session-title-line">
           <span
@@ -215,71 +236,86 @@ export function SessionRow({
           {session.vibeMode === undefined ? null : (
             <VibeIndicator mode={session.vibeMode} />
           )}
-          <SessionAge elapsedSeconds={session.elapsedSeconds} />
+          {showAge ? (
+            <SessionAge elapsedSeconds={session.elapsedSeconds} />
+          ) : null}
         </span>
         {showPreview && rowPreview.length > 0 ? (
           <span className="session-preview">{rowPreview}</span>
         ) : null}
-        <span className="session-meta-line">
-          <span
-            className="session-role-icon"
-            role="img"
-            aria-label={role.label}
-            title={role.label}
-          >
-            <RoleIcon aria-hidden="true" size={13} />
-          </span>
-          {session.engine ? (
-            <>
-              <span className="session-engine">{session.engine}</span>
-              <span className="session-meta-separator" aria-hidden="true">
-                ·
+        {showMetaLine ? (
+          <span className="session-meta-line">
+            {showRole ? (
+              <span
+                className="session-role-icon"
+                role="img"
+                aria-label={role.label}
+                title={role.label}
+              >
+                <RoleIcon aria-hidden="true" size={13} />
               </span>
-            </>
-          ) : null}
-          <span
-            className="session-task"
-            title={
-              task === null
-                ? undefined
-                : `${taskReference(task)} ${task.title}${linkedTaskCount}`
-            }
-          >
-            {task === null ? (
-              '— No task'
-            ) : (
+            ) : null}
+            {session.engine ? (
               <>
-                <span className="session-task-reference">
-                  {taskReference(task)}
-                </span>{' '}
-                <span className="session-task-title">
-                  {task.title}
-                  {linkedTaskCount}
-                </span>
-              </>
-            )}
-          </span>
-          {!isCompact ? (
-            <>
-              <span className="session-repo-separator" aria-hidden="true">
-                ·
-              </span>
-              <RepositoryLabel repository={repo} />
-            </>
-          ) : null}
-        </span>
-        {isCompact ? (
-          <span className="session-repo-line">
-            <RepositoryLabel repository={repo} />
-            {trimmedBranch.length > 0 ? (
-              <>
-                <span className="session-branch-separator" aria-hidden="true">
-                  ⑂
-                </span>
-                <BranchLabel branch={trimmedBranch} />
+                <span className="session-engine">{session.engine}</span>
+                {showTask ? (
+                  <span className="session-meta-separator" aria-hidden="true">
+                    ·
+                  </span>
+                ) : null}
               </>
             ) : null}
+            {showTask ? (
+              <span
+                className="session-task"
+                title={
+                  task === null
+                    ? undefined
+                    : `${taskReference(task)} ${task.title}${linkedTaskCount}`
+                }
+              >
+                {task === null ? (
+                  '— No task'
+                ) : (
+                  <>
+                    <span className="session-task-reference">
+                      {taskReference(task)}
+                    </span>{' '}
+                    <span className="session-task-title">
+                      {task.title}
+                      {linkedTaskCount}
+                    </span>
+                  </>
+                )}
+              </span>
+            ) : null}
+            {!isCompact && showRepository ? (
+              <>
+                <span className="session-repo-separator" aria-hidden="true">
+                  ·
+                </span>
+                <RepositoryLabel repository={repo} />
+              </>
+            ) : null}
+            {metaSuffix !== undefined && metaSuffix.length > 0 ? (
+              <span className="session-row-meta-suffix">· {metaSuffix}</span>
+            ) : null}
           </span>
+        ) : null}
+        {isCompact ? (
+          showRepository || trimmedBranch.length > 0 ? (
+            <span className="session-repo-line">
+              {showRepository ? <RepositoryLabel repository={repo} /> : null}
+              {trimmedBranch.length > 0 ? (
+                <>
+                  <span className="session-branch-separator" aria-hidden="true">
+                    ⑂
+                  </span>
+                  <BranchLabel branch={trimmedBranch} />
+                </>
+              ) : null}
+            </span>
+          ) : null
         ) : null}
       </span>
     </div>
