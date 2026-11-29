@@ -126,7 +126,7 @@ pub(super) async fn wait_candidates<S: SessionSource>(
     {
         Some(query) => {
             let query = query.to_string();
-            fetch_search_candidates(query, |query| async move {
+            fetch_search_candidates(query, &current_task_ids, |query| async move {
                 source.search_wait_tasks(&query).await
             })
             .await
@@ -200,15 +200,20 @@ fn related_candidates(
     candidates
 }
 
-fn search_candidates(results: &[TqTaskSearchResult]) -> Vec<WaitCandidate> {
+fn search_candidates(
+    results: &[TqTaskSearchResult],
+    current_task_ids: &HashSet<&str>,
+) -> Vec<WaitCandidate> {
     results
         .iter()
+        .filter(|result| !current_task_ids.contains(result.id.as_str()))
         .map(|result| task_candidate(&result.id, &result.title, &result.status))
         .collect()
 }
 
 async fn fetch_search_candidates<F, Fut>(
     query: String,
+    current_task_ids: &HashSet<&str>,
     search: F,
 ) -> anyhow::Result<Vec<WaitCandidate>>
 where
@@ -216,7 +221,7 @@ where
     Fut: Future<Output = anyhow::Result<Vec<TqTaskSearchResult>>> + Send,
 {
     let results = search(query).await?;
-    Ok(search_candidates(&results))
+    Ok(search_candidates(&results, current_task_ids))
 }
 
 fn push_task_candidate(

@@ -1773,12 +1773,20 @@ mod tests {
                 subtasks: Vec::new(),
             },
         );
-        source.wait_task_search_results = vec![TqTaskSearchResult {
-            id: "task-search".to_string(),
-            number: 22,
-            title: "Find a sample task".to_string(),
-            status: "todo".to_string(),
-        }];
+        source.wait_task_search_results = vec![
+            TqTaskSearchResult {
+                id: "task-id".to_string(),
+                number: 17,
+                title: "task title".to_string(),
+                status: "todo".to_string(),
+            },
+            TqTaskSearchResult {
+                id: "task-search".to_string(),
+                number: 22,
+                title: "Find a sample task".to_string(),
+                status: "todo".to_string(),
+            },
+        ];
         let router = Router::new().nest("/api", router_with_source(source.clone()));
 
         let response = sessions_request(

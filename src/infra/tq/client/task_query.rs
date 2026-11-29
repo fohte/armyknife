@@ -70,13 +70,14 @@ pub(super) fn build_task_search_args(query: &str) -> Vec<String> {
         .map(|arg| arg.to_string())
         .collect::<Vec<_>>();
     args.extend([
-        query.to_string(),
         "--context".to_string(),
         "all".to_string(),
         "--status".to_string(),
         "all".to_string(),
         "--limit".to_string(),
         "50".to_string(),
+        "--".to_string(),
+        query.to_string(),
     ]);
     args
 }
@@ -387,7 +388,10 @@ mod tests {
 
     #[rstest]
     #[case::query("sample query", vec![
-        "task", "search", "sample query", "--context", "all", "--status", "all", "--limit", "50",
+        "task", "search", "--context", "all", "--status", "all", "--limit", "50", "--", "sample query",
+    ])]
+    #[case::leading_option_like_query("-foo", vec![
+        "task", "search", "--context", "all", "--status", "all", "--limit", "50", "--", "-foo",
     ])]
     fn builds_task_search_args(#[case] query: &str, #[case] expected: Vec<&str>) {
         assert_eq!(build_task_search_args(query), expected);
