@@ -507,8 +507,11 @@ const keyCases: PanelCase[] = [
   },
   {
     name: 'ArrowDown selects the next skill instead of moving panel rows',
-    initial: { selectedDirectory, initialMessage: '/de' },
-    action: () => key('{ArrowDown}'),
+    initial: { selectedDirectory },
+    action: async () => {
+      await userEvent.type(requireInput(), '/de')
+      await key('{ArrowDown}')
+    },
     expected: {
       startCalls: [],
       openFormCalls: [],
@@ -523,8 +526,11 @@ const keyCases: PanelCase[] = [
   },
   {
     name: 'Enter inserts the highlighted skill instead of starting a session',
-    initial: { selectedDirectory, initialMessage: '/de' },
-    action: () => key('{ArrowDown}{Enter}'),
+    initial: { selectedDirectory },
+    action: async () => {
+      await userEvent.type(requireInput(), '/de')
+      await key('{ArrowDown}{Enter}')
+    },
     expected: {
       startCalls: [],
       openFormCalls: [],
@@ -568,9 +574,11 @@ const keyCases: PanelCase[] = [
     initial: {
       selectedDirectory,
       engine: 'codex',
-      initialMessage: '$de',
     },
-    action: () => key('{ArrowDown}'),
+    action: async () => {
+      await userEvent.type(requireInput(), '$de')
+      await key('{ArrowDown}')
+    },
     expected: {
       startCalls: [],
       openFormCalls: [],
