@@ -277,8 +277,11 @@ function PreviousEdit({
     [edit.before, edit.isBodySection, edit.value],
   )
   const copyValue =
-    edit.isBodySection === true
-      ? changedLines.map((line) => line.text).join('\n')
+    edit.isBodySection === true && edit.field !== 'Body order'
+      ? changedLines
+          .filter((line) => line.kind === 'added')
+          .map((line) => line.text)
+          .join('\n')
       : edit.value
   const { status, copy } = useCopyToClipboard(copyValue)
   return (
@@ -292,11 +295,22 @@ function PreviousEdit({
         )}
         {edit.isBodySection === true ? (
           <pre>
-            {changedLines.map((line, index) => (
-              <span key={String(index)}>
-                {line.text.length === 0 ? '\u00a0' : line.text}
-              </span>
-            ))}
+            {changedLines.map((line, index) => {
+              const text = line.text.length === 0 ? '\u00a0' : line.text
+              const className =
+                line.kind === 'removed'
+                  ? 'review-document-previous-edit-line review-document-previous-edit-line--removed'
+                  : 'review-document-previous-edit-line'
+              return line.kind === 'removed' ? (
+                <del className={className} key={String(index)}>
+                  {text}
+                </del>
+              ) : (
+                <span className={className} key={String(index)}>
+                  {text}
+                </span>
+              )
+            })}
           </pre>
         ) : (
           <pre>{edit.value}</pre>

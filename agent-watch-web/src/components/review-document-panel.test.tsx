@@ -2212,13 +2212,24 @@ it('keeps deleted body lines available in previous edits without diff markers', 
       (edit) => ({
         field: edit.querySelector('strong')?.textContent,
         value: edit.querySelector('pre')?.textContent,
+        removedLines: Array.from(
+          edit.querySelectorAll('.review-document-previous-edit-line--removed'),
+          (line) => line.textContent,
+        ),
         copy: edit.querySelector('button')?.textContent,
       }),
     ),
   })
   expect(snapshot()).toEqual({
     heading: 'Loaded the latest. Your edits from before:',
-    edits: [{ field: '## Why', value: 'remove', copy: 'Copy' }],
+    edits: [
+      {
+        field: '## Why',
+        value: 'remove',
+        removedLines: ['remove'],
+        copy: 'Copy',
+      },
+    ],
   })
 })
 

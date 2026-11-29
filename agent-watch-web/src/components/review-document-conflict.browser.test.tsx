@@ -52,6 +52,7 @@ const latestDocument = {
 
 let container: HTMLDivElement
 let root: Root | null = null
+let restoreClipboard: (() => void) | null = null
 
 function ConflictHarness() {
   const [statusPanelOpen, setStatusPanelOpen] = useState(true)
@@ -136,6 +137,8 @@ afterEach(() => {
   if (root !== null) act(() => root?.unmount())
   root = null
   container.remove()
+  restoreClipboard?.()
+  restoreClipboard = null
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -455,6 +458,24 @@ it('keeps only edited descendants when the latest draft removes their parent obj
 
 it('loads the latest draft and keeps the prior edits available after Use latest and re-edit', async () => {
   let documentRequests = 0
+  const writeText = vi.fn<(text: string) => Promise<void>>(() =>
+    Promise.resolve(),
+  )
+  const originalClipboard = Object.getOwnPropertyDescriptor(
+    navigator,
+    'clipboard',
+  )
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  })
+  restoreClipboard = () => {
+    if (originalClipboard === undefined) {
+      Reflect.deleteProperty(navigator, 'clipboard')
+    } else {
+      Object.defineProperty(navigator, 'clipboard', originalClipboard)
+    }
+  }
   vi.stubGlobal(
     'fetch',
     vi.fn<typeof fetch>(() => {
@@ -483,6 +504,8 @@ it('loads the latest draft and keeps the prior edits available after Use latest 
     await page.getByRole('button', { name: 'Compare' }).click()
     await page.getByRole('button', { name: 'Use latest and re-edit' }).click()
   })
+  await page.getByRole('button', { name: 'Copy Body edit 2' }).click()
+  await waitForState(() => writeText.mock.calls.length === 1)
 
   const snapshot = () => ({
     title: container.querySelector<HTMLInputElement>(
@@ -493,20 +516,37 @@ it('loads the latest draft and keeps the prior edits available after Use latest 
       container.querySelectorAll('.review-document-previous-edits li'),
       (edit) => ({
         text: edit.textContent,
+        lines: Array.from(edit.querySelectorAll('pre > *'), (line) => ({
+          text: line.textContent,
+          className: line.className,
+        })),
         copy: edit.querySelector('button')?.textContent,
       }),
     ),
+    clipboardCalls: writeText.mock.calls,
   })
   expect(snapshot()).toEqual({
     title: 'Agent title',
     body: 'Latest draft body.',
     previousEdits: [
-      { text: 'PR titleMy titleCopy', copy: 'Copy' },
+      { text: 'PR titleMy titleCopy', lines: [], copy: 'Copy' },
       {
         text: 'BodyOriginal draft body.- My draft body.Copy',
+        lines: [
+          {
+            text: 'Original draft body.',
+            className:
+              'review-document-previous-edit-line review-document-previous-edit-line--removed',
+          },
+          {
+            text: '- My draft body.',
+            className: 'review-document-previous-edit-line',
+          },
+        ],
         copy: 'Copy',
       },
     ],
+    clipboardCalls: [['- My draft body.']],
   })
 })
 

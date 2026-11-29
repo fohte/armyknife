@@ -368,6 +368,15 @@
   font-family: inherit;
 }
 
+.review-document-previous-edit-line {
+  display: block;
+}
+
+.review-document-previous-edit-line--removed {
+  color: #a1a1aa;
+  text-decoration: line-through;
+}
+
 .review-document-previous-edit-copy {
   min-width: 54px;
   align-self: center;
