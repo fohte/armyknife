@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1028](https://github.com/fohte/armyknife/compare/v0.1.1027...v0.1.1028) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** truncate peer session names ([#2487](https://github.com/fohte/armyknife/issues/2487)) ([0aaec14](https://github.com/fohte/armyknife/commit/0aaec143484657136854abb47febe75d6e891b9a))
+
 ## [0.1.1027](https://github.com/fohte/armyknife/compare/v0.1.1026...v0.1.1027) (2026-11-29)
 
 
