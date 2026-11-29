@@ -162,7 +162,7 @@ export function renderConversationMessage({
           isMobile={isMobile}
           messageId={message.type === 'assistant' ? message.id : undefined}
           sessionId={sessionId}
-          text={message.text}
+          text={message.type === 'assistant' ? message.text : ''}
           menuOpen={messageActionsOpen}
         >
           <MarkdownMessage

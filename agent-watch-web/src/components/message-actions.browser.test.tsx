@@ -12,6 +12,7 @@ let execCommandDescriptor: PropertyDescriptor | undefined
 let originalUrl = ''
 
 function render(props: Partial<ComponentProps<typeof MessageActions>> = {}) {
+  const { children, ...messageProps } = props
   root ??= createRoot(container)
   act(() => {
     root?.render(
@@ -21,9 +22,9 @@ function render(props: Partial<ComponentProps<typeof MessageActions>> = {}) {
         sessionId="session-fixture"
         text="Retries now stop after the configured limit."
         menuOpen={false}
-        {...props}
+        {...messageProps}
       >
-        <p>Retries now stop after the configured limit.</p>
+        {children ?? <p>Retries now stop after the configured limit.</p>}
       </MessageActions>,
     )
   })
@@ -166,7 +167,9 @@ it('reveals desktop copy actions when the message receives keyboard focus', () =
     '.message-actions-toolbar',
   )
   const button = toolbar?.querySelector<HTMLButtonElement>('button')
-  message?.focus()
+  act(() => {
+    message?.focus()
+  })
 
   const opacity =
     toolbar === null ? 'missing' : getComputedStyle(toolbar).opacity
@@ -316,15 +319,30 @@ it('portals the sheet and stops its pointer events from reaching its message', a
           messageId="message-fixture"
           sessionId="session-fixture"
           text="Retries now stop after the configured limit."
-          menuOpen={true}
+          menuOpen={false}
         >
           <p>Retries now stop after the configured limit.</p>
         </MessageActions>
       </div>,
     )
   })
+  const message = container.querySelector('.message-actions')
+  act(() => {
+    message?.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 7,
+        pointerType: 'touch',
+        button: 0,
+      }),
+    )
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 550))
+  })
   const dialog = document.body.querySelector('[role="dialog"]')
   const isPortaled = dialog !== null && !container.contains(dialog)
+  const pointerDownCallsBeforeSheet = onPointerDown.mock.calls.length
   const cancel = document.body.querySelector<HTMLButtonElement>(
     '.message-actions-cancel',
   )
@@ -345,7 +363,7 @@ it('portals the sheet and stops its pointer events from reaching its message', a
 
   const actual = [
     String(isPortaled),
-    String(onPointerDown.mock.calls.length),
+    String(onPointerDown.mock.calls.length - pointerDownCallsBeforeSheet),
     String(document.body.querySelector('[role="dialog"]') !== null),
   ].join('\n')
   const expected = 'true\n0\nfalse'

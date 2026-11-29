@@ -185,8 +185,8 @@ export function MessageActions({
       onPointerUp={(event) => {
         clearLongPress(event.pointerId)
       }}
-      aria-label="Message"
-      role="group"
+      aria-label={hasText && !isMobile ? 'Conversation message' : undefined}
+      role={hasText && !isMobile ? 'group' : undefined}
       tabIndex={hasText && !isMobile ? 0 : undefined}
     >
       {children}
