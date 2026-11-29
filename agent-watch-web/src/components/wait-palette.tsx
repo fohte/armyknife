@@ -253,6 +253,12 @@ export function WaitPalette({
         aria-modal="true"
         className="wait-palette"
         role="dialog"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            onCancel?.()
+          }
+        }}
       >
         <header className="wait-palette-header">
           <div className="wait-palette-heading">
