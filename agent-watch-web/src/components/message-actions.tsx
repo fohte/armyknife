@@ -58,6 +58,7 @@ export function MessageActions({
     y: number
     timeout: ReturnType<typeof setTimeout>
   } | null>(null)
+  const pointerFocusResetTimeout = useRef<number | null>(null)
   const { status: copyStatus, copyText } = useCopyToClipboard()
   const hasLink = sessionId !== undefined && messageId !== undefined
   const hasText = text.trim() !== ''
@@ -77,9 +78,21 @@ export function MessageActions({
       if (pointerStart.current !== null) {
         clearTimeout(pointerStart.current.timeout)
       }
+      if (pointerFocusResetTimeout.current !== null) {
+        window.clearTimeout(pointerFocusResetTimeout.current)
+      }
     },
     [],
   )
+
+  function handlePointerDownCapture() {
+    if (pointerFocusResetTimeout.current !== null) {
+      window.clearTimeout(pointerFocusResetTimeout.current)
+    }
+    pointerFocusResetTimeout.current = window.setTimeout(() => {
+      pointerFocusResetTimeout.current = null
+    }, 0)
+  }
 
   function clearLongPress(pointerId?: number) {
     const start = pointerStart.current
@@ -157,6 +170,17 @@ export function MessageActions({
     setKeyboardActionsAvailable(false)
   }
 
+  function handleFocusCapture(event: ReactFocusEvent<HTMLDivElement>) {
+    if (
+      !(event.target instanceof Node) ||
+      !event.currentTarget.contains(event.target) ||
+      pointerFocusResetTimeout.current !== null
+    ) {
+      return
+    }
+    setKeyboardActionsAvailable(true)
+  }
+
   return (
     <div
       className="message-actions"
@@ -174,9 +198,8 @@ export function MessageActions({
         }
       }}
       onBlurCapture={handleBlurCapture}
-      onFocusCapture={() => {
-        setKeyboardActionsAvailable(true)
-      }}
+      onFocusCapture={handleFocusCapture}
+      onPointerDownCapture={handlePointerDownCapture}
       onPointerCancel={(event) => {
         clearLongPress(event.pointerId)
       }}
@@ -186,11 +209,13 @@ export function MessageActions({
         clearLongPress(event.pointerId)
       }}
       aria-label={hasText && !isMobile ? 'Conversation message' : undefined}
+      data-keyboard-actions-available={
+        keyboardActionsAvailable ? 'true' : undefined
+      }
       role={hasText && !isMobile ? 'group' : undefined}
-      tabIndex={hasText && !isMobile ? 0 : undefined}
     >
       {children}
-      {hasText && !isMobile && statusMessage === '' ? (
+      {hasText && !isMobile ? (
         <div
           aria-label="Message actions"
           aria-hidden={!menuOpen && !keyboardActionsAvailable}

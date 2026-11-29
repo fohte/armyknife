@@ -160,21 +160,76 @@ it('reveals desktop copy actions while the pointer is over the message', async (
   ).toEqual('0\n1')
 })
 
-it('reveals desktop copy actions when the message receives keyboard focus', () => {
+it('reveals desktop copy actions when a toolbar button receives keyboard focus', () => {
   render()
-  const message = container.querySelector<HTMLElement>('.message-actions')
   const toolbar = container.querySelector<HTMLElement>(
     '.message-actions-toolbar',
   )
   const button = toolbar?.querySelector<HTMLButtonElement>('button')
   act(() => {
-    message?.focus()
+    button?.focus()
   })
 
   const opacity =
     toolbar === null ? 'missing' : getComputedStyle(toolbar).opacity
   const buttonTabIndex = String(button?.tabIndex ?? 'missing')
   expect(`${opacity}\n${buttonTabIndex}`).toEqual('1\n0')
+})
+
+it('keeps focus in the toolbar after copying with the keyboard', async () => {
+  const writeText = vi.fn<(text: string) => Promise<void>>(() =>
+    Promise.resolve(),
+  )
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  })
+  render()
+  const linkButton = container.querySelector<HTMLButtonElement>(
+    '.message-actions-toolbar button',
+  )
+  act(() => {
+    linkButton?.focus()
+  })
+
+  await userEvent.keyboard('{Enter}')
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const focusedAfterCopy = document.activeElement === linkButton
+  const feedback = container.querySelector('[role="status"]')?.textContent ?? ''
+  await userEvent.keyboard('{Tab}')
+
+  const nextFocusedAction = String(
+    document.activeElement.getAttribute('aria-label'),
+  )
+  expect(
+    `${String(focusedAfterCopy)}\n${feedback}\n${nextFocusedAction}`,
+  ).toEqual('true\nMessage link copied\nCopy text')
+})
+
+it('does not keep desktop actions visible after a pointer click moves away', async () => {
+  const writeText = vi.fn<(text: string) => Promise<void>>(() =>
+    Promise.resolve(),
+  )
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  })
+  render()
+  await hoverMessage()
+  const message = container.querySelector<HTMLElement>('.message-actions')
+  const toolbar = container.querySelector<HTMLElement>(
+    '.message-actions-toolbar',
+  )
+  const button = toolbar?.querySelector<HTMLButtonElement>('button')
+  if (button !== null && button !== undefined) await userEvent.click(button)
+  if (message !== null) await userEvent.unhover(message)
+
+  const actual = [
+    toolbar === null ? 'missing' : getComputedStyle(toolbar).opacity,
+    String(button?.tabIndex ?? 'missing'),
+    String(message?.hasAttribute('data-keyboard-actions-available') ?? false),
+  ].join('\n')
+  expect(actual).toEqual('0\n-1\nfalse')
 })
 
 it('opens the mobile actions sheet after a touch long press', async () => {
@@ -342,6 +397,11 @@ it('portals the sheet and stops its pointer events from reaching its message', a
   })
   const dialog = document.body.querySelector('[role="dialog"]')
   const isPortaled = dialog !== null && !container.contains(dialog)
+  const toolbar = container.querySelector<HTMLElement>(
+    '.message-actions-toolbar',
+  )
+  const toolbarButton = toolbar?.querySelector<HTMLButtonElement>('button')
+  const portalFocusState = `${toolbar?.getAttribute('aria-hidden') ?? 'missing'}\n${String(toolbarButton?.tabIndex ?? 'missing')}`
   const pointerDownCallsBeforeSheet = onPointerDown.mock.calls.length
   const cancel = document.body.querySelector<HTMLButtonElement>(
     '.message-actions-cancel',
@@ -363,10 +423,11 @@ it('portals the sheet and stops its pointer events from reaching its message', a
 
   const actual = [
     String(isPortaled),
+    portalFocusState,
     String(onPointerDown.mock.calls.length - pointerDownCallsBeforeSheet),
     String(document.body.querySelector('[role="dialog"]') !== null),
   ].join('\n')
-  const expected = 'true\n0\nfalse'
+  const expected = 'true\ntrue\n-1\n0\nfalse'
   expect(actual).toEqual(expected)
 })
 

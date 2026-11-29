@@ -3770,6 +3770,91 @@ it('jumps between own messages with Alt-arrow shortcuts', () => {
   })
 })
 
+it('focuses one message toolbar at a time with Alt-arrow shortcuts', () => {
+  const onAction = vi.fn(() => Promise.resolve(true))
+  renderView(onAction, session, undefined, [
+    { type: 'user', id: 'fixture-first-message', text: 'First message.' },
+    {
+      type: 'assistant',
+      id: 'fixture-second-message',
+      text: 'Second message.',
+    },
+    { type: 'user', id: 'fixture-third-message', text: 'Third message.' },
+  ])
+
+  const scrollContainer = requireElement(
+    container.querySelector<HTMLElement>('.conversation-scroll'),
+  )
+  const messages = Array.from(
+    container.querySelectorAll<HTMLElement>('[data-message-id]'),
+  )
+  vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(
+    () => undefined,
+  )
+  mockConversationMessageBounds(scrollContainer, messages, [
+    { top: 40, height: 30 },
+    { top: 150, height: 30 },
+    { top: 500, height: 30 },
+  ])
+
+  const previousEvent = dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
+  const selectedAfterPrevious = messages.findIndex((message) =>
+    message.contains(document.activeElement),
+  )
+  const tabIndexesAfterPrevious = messages.map((message) =>
+    Array.from(
+      message.querySelectorAll<HTMLButtonElement>(
+        '.message-actions-toolbar button',
+      ),
+    ).map((button) => String(button.tabIndex)),
+  )
+  const nextEvent = dispatchKeyInAct(
+    requireElement(document.activeElement),
+    'ArrowDown',
+    { altKey: true },
+  )
+
+  const snapshot = () => ({
+    selectedAfterPrevious,
+    tabIndexesAfterPrevious,
+    selectedAfterNext: messages.findIndex((message) =>
+      message.contains(document.activeElement),
+    ),
+    tabIndexesAfterNext: messages.map((message) =>
+      Array.from(
+        message.querySelectorAll<HTMLButtonElement>(
+          '.message-actions-toolbar button',
+        ),
+      ).map((button) => String(button.tabIndex)),
+    ),
+    messageTabIndexes: messages.map(
+      (message) =>
+        message.querySelector('.message-actions')?.getAttribute('tabindex') ??
+        'none',
+    ),
+    defaultPrevented: [
+      previousEvent.defaultPrevented,
+      nextEvent.defaultPrevented,
+    ],
+  })
+  expect(snapshot()).toEqual({
+    selectedAfterPrevious: 0,
+    tabIndexesAfterPrevious: [
+      ['0', '0'],
+      ['-1', '-1'],
+      ['-1', '-1'],
+    ],
+    selectedAfterNext: 1,
+    tabIndexesAfterNext: [
+      ['-1', '-1'],
+      ['0', '0'],
+      ['-1', '-1'],
+    ],
+    messageTabIndexes: ['none', 'none', 'none'],
+    defaultPrevented: [true, true],
+  })
+})
+
 it('removes the navigation highlight after one and a half seconds', async () => {
   vi.useFakeTimers()
   const onAction = vi.fn(() => Promise.resolve(true))

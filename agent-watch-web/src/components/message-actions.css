@@ -48,7 +48,8 @@
 }
 
 .message-actions:hover .message-actions-toolbar,
-.message-actions:focus-within .message-actions-toolbar,
+.message-actions:focus-within[data-keyboard-actions-available='true']
+  .message-actions-toolbar,
 .message-actions[data-menu-open='true'] .message-actions-toolbar {
   opacity: 1;
   pointer-events: auto;

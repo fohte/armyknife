@@ -61,41 +61,66 @@ export function useOwnMessageKeyboardNavigation({
           '[data-own-message="true"]',
         ),
       )
-      if (ownMessages.length === 0) return
+      const messagesWithActions = Array.from(
+        scrollContainer.querySelectorAll<HTMLElement>('[data-message-id]'),
+      ).filter(
+        (message) =>
+          message.dataset.messageId !== undefined &&
+          message.dataset.messageId !== '' &&
+          message.querySelector('.message-actions-toolbar button') !== null,
+      )
+      const messages =
+        messagesWithActions.length === 0 ? ownMessages : messagesWithActions
+      if (messages.length === 0) return
 
       const viewportTop =
         scrollContainer.getBoundingClientRect().top + scrollContainer.clientTop
       const viewportBottom = viewportTop + scrollContainer.clientHeight
-      const messageBounds = ownMessages.map((message) =>
+      const messageBounds = messages.map((message) =>
         message.getBoundingClientRect(),
       )
       const firstVisibleIndex = messageBounds.findIndex(
         (bounds) => bounds.bottom > viewportTop && bounds.top < viewportBottom,
       )
+      const focusedMessage =
+        target instanceof Element
+          ? messages.find((message) => message.contains(target))
+          : undefined
+      const focusedIndex =
+        focusedMessage === undefined ? -1 : messages.indexOf(focusedMessage)
       const targetIndex =
-        firstVisibleIndex !== -1
-          ? event.key === 'ArrowUp'
-            ? firstVisibleIndex - 1
-            : firstVisibleIndex + 1
-          : event.key === 'ArrowUp'
-            ? messageBounds.findLastIndex(
-                (bounds) => bounds.bottom <= viewportTop,
-              )
-            : messageBounds.findIndex((bounds) => bounds.top >= viewportBottom)
-      const message = ownMessages[targetIndex]
+        focusedIndex !== -1
+          ? focusedIndex + (event.key === 'ArrowUp' ? -1 : 1)
+          : firstVisibleIndex !== -1
+            ? event.key === 'ArrowUp'
+              ? firstVisibleIndex - 1
+              : firstVisibleIndex + 1
+            : event.key === 'ArrowUp'
+              ? messageBounds.findLastIndex(
+                  (bounds) => bounds.bottom <= viewportTop,
+                )
+              : messageBounds.findIndex(
+                  (bounds) => bounds.top >= viewportBottom,
+                )
+      const message = messages[targetIndex]
       if (message === undefined) return
 
       event.preventDefault()
       message.scrollIntoView({ block: 'center', behavior: 'instant' })
       clearHighlight()
-      message.setAttribute('data-own-message-highlighted', 'true')
-      highlightedMessage = message
-      highlightTimeout = window.setTimeout(() => {
-        if (highlightedMessage !== message) return
-        message.removeAttribute('data-own-message-highlighted')
-        highlightedMessage = null
-        highlightTimeout = undefined
-      }, conversationMessageHighlightDurationMs)
+      if (message.dataset.ownMessage === 'true') {
+        message.setAttribute('data-own-message-highlighted', 'true')
+        highlightedMessage = message
+        highlightTimeout = window.setTimeout(() => {
+          if (highlightedMessage !== message) return
+          message.removeAttribute('data-own-message-highlighted')
+          highlightedMessage = null
+          highlightTimeout = undefined
+        }, conversationMessageHighlightDurationMs)
+      }
+      message
+        .querySelector<HTMLButtonElement>('.message-actions-toolbar button')
+        ?.focus({ preventScroll: true })
     }
 
     window.addEventListener('keydown', onKeyDown)
