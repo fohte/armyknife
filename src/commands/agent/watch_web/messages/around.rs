@@ -171,6 +171,23 @@ mod tests {
         )
     }
 
+    fn expected_middle_around_response() -> serde_json::Value {
+        serde_json::json!({
+            "messages": messages_json((20..61).map(message)),
+            "backgroundTasks": [],
+            "start": 0,
+            "total": 80,
+            "hasUnansweredProposal": false,
+            "activeQuestionIndex": null,
+            "stableStart": 0,
+            "stableEnd": 21,
+            "stableDigest": "digest",
+            "epoch": "epoch",
+            "olderCursor": "epoch",
+            "newerCount": 39,
+        })
+    }
+
     struct WindowExpectation {
         message_start: usize,
         message_end: usize,
@@ -289,20 +306,7 @@ mod tests {
             }),
             serde_json::json!({
                 "found": true,
-                "around": {
-                    "messages": messages_json((20..61).map(message)),
-                    "backgroundTasks": [],
-                    "start": 0,
-                    "total": 80,
-                    "hasUnansweredProposal": false,
-                    "activeQuestionIndex": null,
-                    "stableStart": 0,
-                    "stableEnd": 21,
-                    "stableDigest": "digest",
-                    "epoch": "epoch",
-                    "olderCursor": "epoch",
-                    "newerCount": 39,
-                },
+                "around": expected_middle_around_response(),
                 "newer": {
                     "messages": messages_json((61..100).map(message)),
                     "backgroundTasks": [],
@@ -343,20 +347,7 @@ mod tests {
             }),
             serde_json::json!({
                 "found": true,
-                "around": {
-                    "messages": messages_json((20..61).map(message)),
-                    "backgroundTasks": [],
-                    "start": 0,
-                    "total": 80,
-                    "hasUnansweredProposal": false,
-                    "activeQuestionIndex": null,
-                    "stableStart": 0,
-                    "stableEnd": 21,
-                    "stableDigest": "digest",
-                    "epoch": "epoch",
-                    "olderCursor": "epoch",
-                    "newerCount": 39,
-                },
+                "around": expected_middle_around_response(),
                 "older": {
                     "messages": messages_json((0..20).map(message)),
                     "backgroundTasks": [],
@@ -479,6 +470,50 @@ mod tests {
                     "total": 101,
                     "hasUnansweredProposal": false,
                     "activeQuestionIndex": null,
+                },
+            }),
+        );
+    }
+
+    #[test]
+    fn epoch_around_rebases_image_sources_to_window_indices() {
+        let image_sources = |key: &str| {
+            std::collections::BTreeMap::from([(
+                "/fixtures/image.png".to_owned(),
+                Some(format!("/api/answer-images/{key}")),
+            )])
+        };
+        let mut source = conversation();
+        source.message_image_sources = std::collections::BTreeMap::from([
+            (10, image_sources("before")),
+            (21, image_sources("inside")),
+            (70, image_sources("after")),
+        ]);
+        let found = apply(&mut source, "message-40");
+
+        assert_eq!(
+            serde_json::json!({
+                "found": found,
+                "response": response_snapshot(&source),
+            }),
+            serde_json::json!({
+                "found": true,
+                "response": {
+                    "messages": messages_json((20..61).map(message)),
+                    "messageImageSources": {
+                        "1": {"/fixtures/image.png": "/api/answer-images/inside"},
+                    },
+                    "backgroundTasks": [],
+                    "start": 0,
+                    "total": 80,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                    "stableStart": 0,
+                    "stableEnd": 21,
+                    "stableDigest": "digest",
+                    "epoch": "epoch",
+                    "olderCursor": "epoch",
+                    "newerCount": 39,
                 },
             }),
         );

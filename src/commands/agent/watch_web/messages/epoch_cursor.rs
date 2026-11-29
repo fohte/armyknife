@@ -331,6 +331,24 @@ mod tests {
     }
 
     #[test]
+    fn version_four_cursor_with_zero_offset_still_matches() {
+        let messages = (0..40)
+            .map(|index| ChatItem::Assistant {
+                id: None,
+                text: format!("Fixture message {index}."),
+            })
+            .collect::<Vec<_>>();
+        let mut cursor = MessageEpochCursor::from_messages(&messages).unwrap();
+        cursor.version = 4;
+        let decoded = cursor
+            .encode()
+            .and_then(|encoded| MessageEpochCursor::decode(&encoded))
+            .unwrap();
+
+        assert_eq!(decoded.find_start(&messages), Some(0));
+    }
+
+    #[test]
     fn version_five_cursor_rejects_a_removed_leading_stored_attachment() {
         let mut messages = vec![stored_attachment()];
         messages.extend((0..40).map(|index| ChatItem::Assistant {
