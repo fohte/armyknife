@@ -2146,21 +2146,42 @@ it.each([
       revision: 2,
       sessions: [session('fixture-session', 'Linked session')],
     })
-    await vi.waitFor(() => {
-      if (
-        container.querySelector('[data-message-id="fixture-latest-new"]')
-          ?.textContent !== latestMessage.text
-      ) {
-        throw new Error('The linked conversation did not poll the new message')
-      }
-    })
     const polledState = () => ({
+      gap:
+        container.querySelector('.conversation-message-gap')?.textContent ??
+        null,
+      gapContinuation:
+        container.querySelector('[data-message-id="fixture-gap-59"]')
+          ?.textContent ?? null,
       newMessage: container.querySelector(
         '[data-message-id="fixture-latest-new"]',
       )?.textContent,
     })
-    expect(polledState()).toEqual({
-      newMessage: 'A new message arrived while the gap was open.',
+    await vi.waitFor(() => {
+      const state = polledState()
+      if (state.newMessage !== latestMessage.text) {
+        throw new Error('The linked conversation did not poll the new message')
+      }
+      if (
+        state.gap === '1 messages not loadedLoad messages' &&
+        state.gapContinuation === null
+      ) {
+        return
+      }
+      if (
+        state.gap === null &&
+        state.gapContinuation === gapContinuation.text
+      ) {
+        return
+      }
+      throw new Error('The linked conversation did not reconcile the new gap')
+    })
+    const receivedPolledState = polledState()
+    const gapRemains = receivedPolledState.gap !== null
+    expect(receivedPolledState).toEqual({
+      gap: gapRemains ? '1 messages not loadedLoad messages' : null,
+      gapContinuation: gapRemains ? null : gapContinuation.text,
+      newMessage: latestMessage.text,
     })
     act(() => {
       container

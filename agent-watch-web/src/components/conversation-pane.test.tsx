@@ -4030,7 +4030,7 @@ it.each([{ source: 'poll' }, { source: 'older load' }])(
 )
 
 it('keeps the linked message pending after a transient lookup failure', () => {
-  const onConsumed = vi.fn()
+  const onConsumed = vi.fn<() => void>()
   const scrollIntoView = vi
     .spyOn(HTMLElement.prototype, 'scrollIntoView')
     .mockImplementation(() => undefined)
@@ -4051,7 +4051,7 @@ it('keeps the linked message pending after a transient lookup failure', () => {
         .querySelector('[data-message-id="fixture-current-message"]')
         ?.getAttribute('data-conversation-message-highlighted') ?? null,
     scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
-    consumedCallCount: onConsumed.mock.calls.length,
+    consumedCalls: onConsumed.mock.calls,
   })
   const failedLookup = failedLookupSnapshot()
 
@@ -4065,7 +4065,7 @@ it('keeps the linked message pending after a transient lookup failure', () => {
     highlighted:
       target.getAttribute('data-conversation-message-highlighted') ?? null,
     scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
-    consumedCallCount: onConsumed.mock.calls.length,
+    consumedCalls: onConsumed.mock.calls,
   })
 
   const snapshot = () => ({
@@ -4077,12 +4077,12 @@ it('keeps the linked message pending after a transient lookup failure', () => {
     failedLookup: {
       highlighted: null,
       scrollOptions: [],
-      consumedCallCount: 0,
+      consumedCalls: [],
     },
     recoveredLookup: {
       highlighted: 'true',
       scrollOptions: [{ block: 'center', behavior: 'instant' }],
-      consumedCallCount: 1,
+      consumedCalls: [[]],
     },
   })
 })
