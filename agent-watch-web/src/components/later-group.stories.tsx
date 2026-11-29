@@ -109,12 +109,6 @@ const desktopViewport = (Story: ComponentType) => (
   </div>
 )
 
-const inboxDesktopViewport = (Story: ComponentType) => (
-  <div style={{ width: '460px', background: '#0a0a0a' }}>
-    <Story />
-  </div>
-)
-
 const phoneViewport = (Story: ComponentType) => (
   <div
     className="story-mobile-layout"
@@ -135,7 +129,6 @@ const meta = {
     children: sessionRows(false),
   },
   argTypes: { children: { control: false } },
-  decorators: [desktopViewport],
 } satisfies Meta<typeof LaterGroup>
 
 export default meta
@@ -143,11 +136,18 @@ type Story = StoryObj<typeof meta>
 
 export const DesktopWaiting: Story = {
   name: 'The desktop group shows a running pull request and two sessions',
+  decorators: [desktopViewport],
 }
 
 export const InboxListWaiting: Story = {
   name: 'The inbox list places a waiting group in its 460-pixel column',
-  decorators: [inboxDesktopViewport],
+  decorators: [
+    (Story) => (
+      <div style={{ width: '460px', background: '#0a0a0a' }}>
+        <Story />
+      </div>
+    ),
+  ],
 }
 
 export const DesktopSomeWaitsAreDone: Story = {
@@ -158,6 +158,7 @@ export const DesktopSomeWaitsAreDone: Story = {
     leftCount: '1 left',
     children: sessionRows(false),
   },
+  decorators: [desktopViewport],
 }
 
 export const DesktopWaitFailed: Story = {
@@ -167,11 +168,13 @@ export const DesktopWaitFailed: Story = {
     sessionCount: '2 sessions',
     children: sessionRows(false),
   },
+  decorators: [desktopViewport],
 }
 
 export const DesktopGroupIsFolded: Story = {
   name: 'The folded desktop group keeps its wait summary visible',
   args: { open: false, children: null },
+  decorators: [desktopViewport],
 }
 
 export const IPhoneWaiting: Story = {

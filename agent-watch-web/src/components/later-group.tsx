@@ -79,7 +79,9 @@ export function LaterGroup({
           className="later-group-toggle"
           aria-label={`${open ? 'Fold' : 'Unfold'} this group`}
           aria-expanded={open}
-          onClick={onToggle}
+          onClick={() => {
+            onToggle()
+          }}
         >
           <ChevronDown aria-hidden="true" />
         </button>
