@@ -26,7 +26,7 @@ Read a JSON object from stdin with a required title and optional detail and fold
 
 Set folded to true when the user needs to check the task later. It starts folded and is marked as added folded in watch-web.
 
-The detail and comment fields shown on the card can embed local PNG, JPEG, GIF, or WebP images using `![](<absolute path>)`."#
+In watch-web, todo card `detail` and `comment` text can embed local PNG, JPEG, GIF, or WebP images using `![](<absolute path>)`."#
     )]
     Add(AddArgs),
     /// Replace one of this session's pending tasks from JSON read from stdin
