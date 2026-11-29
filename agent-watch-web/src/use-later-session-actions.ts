@@ -250,13 +250,15 @@ export function useLaterSessionActions({
     }
   }, [closeLater, laterSessionId, sessions])
 
-  const laterMutationPending = pendingOperations.some(
-    ({ operation }) =>
-      operation.sessionId === laterSessionId &&
-      (operation.type === 'later' ||
-        operation.type === 'later_until_done' ||
-        operation.type === 'back_now'),
-  )
+  const laterMutationPending =
+    laterSubmissionInFlight.current ||
+    pendingOperations.some(
+      ({ operation }) =>
+        operation.sessionId === laterSessionId &&
+        (operation.type === 'later' ||
+          operation.type === 'later_until_done' ||
+          operation.type === 'back_now'),
+    )
 
   return {
     laterSessionId,

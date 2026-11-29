@@ -16,10 +16,11 @@ pub(super) struct WaitCandidatesQuery {
     q: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum WaitCandidateKind {
     Task,
+    Issue,
     PullRequest,
 }
 
@@ -175,7 +176,7 @@ fn related_candidates(
             push_task_candidate(&mut candidates, &mut seen, subtask);
         }
         for link in &details.github_links {
-            push_pull_request_candidate(&mut candidates, &mut seen, link);
+            push_github_candidate(&mut candidates, &mut seen, link);
         }
     }
     for task in child_tasks {
@@ -247,19 +248,22 @@ fn task_candidate(reference: &str, title: &str, state: &str) -> WaitCandidate {
     }
 }
 
-fn push_pull_request_candidate(
+fn push_github_candidate(
     candidates: &mut Vec<WaitCandidate>,
     seen: &mut HashSet<String>,
     link: &TqGithubLink,
 ) {
-    if link.kind.as_deref() != Some("pull_request") {
-        return;
-    }
+    let (kind, path, label) = match link.kind.as_deref() {
+        Some("issue") => (WaitCandidateKind::Issue, "issues", "Issue"),
+        Some("pull_request") => (WaitCandidateKind::PullRequest, "pull", "Pull request"),
+        _ => return,
+    };
     let reference = link.url.clone().or_else(|| {
         Some(format!(
-            "https://github.com/{}/{}/pull/{}",
+            "https://github.com/{}/{}/{}/{}",
             link.owner.as_deref()?,
             link.repo.as_deref()?,
+            path,
             link.number?,
         ))
     });
@@ -269,14 +273,14 @@ fn push_pull_request_candidate(
     let state = link.state.as_deref().unwrap_or("unknown");
     let title = link.title.clone().unwrap_or_else(|| {
         link.number
-            .map(|number| format!("Pull request #{number}"))
-            .unwrap_or_else(|| "Pull request".to_string())
+            .map(|number| format!("{label} #{number}"))
+            .unwrap_or_else(|| label.to_string())
     });
     push_candidate(
         candidates,
         seen,
         WaitCandidate {
-            kind: WaitCandidateKind::PullRequest,
+            kind,
             reference,
             title,
             state: state.to_string(),
@@ -309,23 +313,39 @@ mod tests {
     use rstest::rstest;
 
     #[rstest]
-    fn related_candidates_include_subtasks_linked_pull_requests_and_child_session_tasks() {
+    fn related_candidates_include_subtasks_linked_github_items_and_child_session_tasks() {
         let details = TqTaskDetails {
             id: "task-parent".to_string(),
             number: 17,
             blocked_by: Vec::new(),
             blocked_by_github_refs: Vec::new(),
             github_blockers: Vec::new(),
-            github_links: vec![TqGithubLink {
-                id: "link-1".to_string(),
-                kind: Some("pull_request".to_string()),
-                owner: Some("example-owner".to_string()),
-                repo: Some("sample-repository".to_string()),
-                number: Some(23),
-                title: Some("Prepare a sample change".to_string()),
-                url: Some("https://github.com/example-owner/sample-repository/pull/23".to_string()),
-                state: Some("open".to_string()),
-            }],
+            github_links: vec![
+                TqGithubLink {
+                    id: "link-1".to_string(),
+                    kind: Some("pull_request".to_string()),
+                    owner: Some("example-owner".to_string()),
+                    repo: Some("sample-repository".to_string()),
+                    number: Some(23),
+                    title: Some("Prepare a sample change".to_string()),
+                    url: Some(
+                        "https://github.com/example-owner/sample-repository/pull/23".to_string(),
+                    ),
+                    state: Some("open".to_string()),
+                },
+                TqGithubLink {
+                    id: "link-2".to_string(),
+                    kind: Some("issue".to_string()),
+                    owner: Some("example-owner".to_string()),
+                    repo: Some("sample-repository".to_string()),
+                    number: Some(31),
+                    title: Some("Track a sample concern".to_string()),
+                    url: Some(
+                        "https://github.com/example-owner/sample-repository/issues/31".to_string(),
+                    ),
+                    state: Some("open".to_string()),
+                },
+            ],
             subtasks: vec![TqSubtask {
                 id: "task-subtask".to_string(),
                 number: 18,
@@ -359,6 +379,14 @@ mod tests {
                     reference: "https://github.com/example-owner/sample-repository/pull/23"
                         .to_string(),
                     title: "Prepare a sample change".to_string(),
+                    state: "open".to_string(),
+                    is_resolved: false,
+                },
+                WaitCandidate {
+                    kind: WaitCandidateKind::Issue,
+                    reference: "https://github.com/example-owner/sample-repository/issues/31"
+                        .to_string(),
+                    title: "Track a sample concern".to_string(),
                     state: "open".to_string(),
                     is_resolved: false,
                 },

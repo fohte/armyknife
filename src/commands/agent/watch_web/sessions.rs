@@ -1966,18 +1966,34 @@ mod tests {
                 blocked_by: Vec::new(),
                 blocked_by_github_refs: Vec::new(),
                 github_blockers: Vec::new(),
-                github_links: vec![TqGithubLink {
-                    id: "link-1".to_string(),
-                    kind: Some("pull_request".to_string()),
-                    owner: Some("example-owner".to_string()),
-                    repo: Some("sample-repository".to_string()),
-                    number: Some(23),
-                    title: Some("Prepare a sample change".to_string()),
-                    url: Some(
-                        "https://github.com/example-owner/sample-repository/pull/23".to_string(),
-                    ),
-                    state: Some("open".to_string()),
-                }],
+                github_links: vec![
+                    TqGithubLink {
+                        id: "link-1".to_string(),
+                        kind: Some("pull_request".to_string()),
+                        owner: Some("example-owner".to_string()),
+                        repo: Some("sample-repository".to_string()),
+                        number: Some(23),
+                        title: Some("Prepare a sample change".to_string()),
+                        url: Some(
+                            "https://github.com/example-owner/sample-repository/pull/23"
+                                .to_string(),
+                        ),
+                        state: Some("open".to_string()),
+                    },
+                    TqGithubLink {
+                        id: "link-2".to_string(),
+                        kind: Some("issue".to_string()),
+                        owner: Some("example-owner".to_string()),
+                        repo: Some("sample-repository".to_string()),
+                        number: Some(31),
+                        title: Some("Track a sample concern".to_string()),
+                        url: Some(
+                            "https://github.com/example-owner/sample-repository/issues/31"
+                                .to_string(),
+                        ),
+                        state: Some("open".to_string()),
+                    },
+                ],
                 subtasks: vec![TqSubtask {
                     id: "task-subtask".to_string(),
                     number: 18,
@@ -2015,6 +2031,13 @@ mod tests {
                             "kind": "pull_request",
                             "reference": "https://github.com/example-owner/sample-repository/pull/23",
                             "title": "Prepare a sample change",
+                            "state": "open",
+                            "isResolved": false,
+                        },
+                        {
+                            "kind": "issue",
+                            "reference": "https://github.com/example-owner/sample-repository/issues/31",
+                            "title": "Track a sample concern",
                             "state": "open",
                             "isResolved": false,
                         },

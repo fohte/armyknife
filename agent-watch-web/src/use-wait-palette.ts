@@ -28,23 +28,26 @@ export type WaitPaletteState = {
 }
 
 function waitCandidateFromRecord(candidate: {
-  kind: 'task' | 'pull_request'
+  kind: 'task' | 'issue' | 'pull_request'
   reference: string
   title: string
   state: string
 }): WaitCandidate {
-  const pullRequestNumber = /\/pull\/(\d+)(?:\/|$)/.exec(
+  const githubNumber = /\/(?:issues|pull)\/(\d+)(?:\/|$)/.exec(
     candidate.reference,
   )?.[1]
   return {
     id: `${candidate.kind}:${candidate.reference}`,
     reference: candidate.reference,
-    kind: candidate.kind === 'task' ? 'task' : 'pull-request',
+    kind:
+      candidate.kind === 'task'
+        ? 'task'
+        : candidate.kind === 'issue'
+          ? 'issue'
+          : 'pull-request',
     title: candidate.title,
     status: candidate.state.replaceAll('_', ' '),
-    ...(pullRequestNumber === undefined
-      ? {}
-      : { number: Number(pullRequestNumber) }),
+    ...(githubNumber === undefined ? {} : { number: Number(githubNumber) }),
   }
 }
 

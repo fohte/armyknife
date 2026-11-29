@@ -1,7 +1,7 @@
 import { requestJson } from '#api-requests'
 
 type WaitCandidateRecord = {
-  kind: 'task' | 'pull_request'
+  kind: 'task' | 'issue' | 'pull_request'
   reference: string
   title: string
   state: string
@@ -20,7 +20,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isWaitCandidateRecord(value: unknown): value is WaitCandidateRecord {
   return (
     isRecord(value) &&
-    (value['kind'] === 'task' || value['kind'] === 'pull_request') &&
+    (value['kind'] === 'task' ||
+      value['kind'] === 'issue' ||
+      value['kind'] === 'pull_request') &&
     typeof value['reference'] === 'string' &&
     typeof value['title'] === 'string' &&
     typeof value['state'] === 'string' &&

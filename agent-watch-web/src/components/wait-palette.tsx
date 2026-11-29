@@ -46,6 +46,7 @@ type WaitPaletteProps = {
   isLoading?: boolean
   isSubmitting?: boolean
   error?: string | null
+  showTaskRecoveryActions?: boolean
   onQueryChange?: (query: string) => void
   onScopeChange?: (scope: WaitPaletteScope) => void
   onToggleCandidate?: (candidate: WaitCandidate) => void
@@ -223,6 +224,7 @@ export function WaitPalette({
   isLoading = false,
   isSubmitting = false,
   error = null,
+  showTaskRecoveryActions = true,
   onQueryChange,
   onScopeChange,
   onToggleCandidate,
@@ -245,6 +247,13 @@ export function WaitPalette({
     selectionMode === 'single'
       ? 'Wait'
       : `Wait for ${String(selectedCandidates.length)}`
+  const waitButtonDisabled =
+    noTask || selectedCandidates.length === 0 || isSubmitting
+  const waitButtonLabel = isSubmitting
+    ? 'Saving…'
+    : noTask
+      ? 'Link a tq task to continue'
+      : actionLabel
   const visibleCandidates = (items: readonly WaitCandidate[]) =>
     items.filter((candidate) => {
       switch (activeScope) {
@@ -275,7 +284,7 @@ export function WaitPalette({
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
             event.preventDefault()
-            onCancel?.()
+            if (!isSubmitting) onCancel?.()
             return
           }
           if (
@@ -298,6 +307,7 @@ export function WaitPalette({
             {isMobile ? (
               <button
                 className="wait-palette-cancel"
+                disabled={isSubmitting}
                 type="button"
                 onClick={onCancel}
               >
@@ -362,22 +372,24 @@ export function WaitPalette({
                   this session wait.
                 </p>
               </div>
-              <div className="wait-palette-no-task-actions">
-                <button
-                  className="wait-palette-create"
-                  type="button"
-                  onClick={onCreateTask}
-                >
-                  Create a tq task for it
-                </button>
-                <button
-                  className="wait-palette-link"
-                  type="button"
-                  onClick={onLinkTask}
-                >
-                  Link an existing task…
-                </button>
-              </div>
+              {showTaskRecoveryActions ? (
+                <div className="wait-palette-no-task-actions">
+                  <button
+                    className="wait-palette-create"
+                    type="button"
+                    onClick={onCreateTask}
+                  >
+                    Create a tq task for it
+                  </button>
+                  <button
+                    className="wait-palette-link"
+                    type="button"
+                    onClick={onLinkTask}
+                  >
+                    Link an existing task…
+                  </button>
+                </div>
+              ) : null}
             </aside>
           ) : (
             <>
@@ -425,17 +437,11 @@ export function WaitPalette({
               ) : null}
               <button
                 className="wait-palette-wait"
-                disabled={
-                  noTask || selectedCandidates.length === 0 || isSubmitting
-                }
+                disabled={waitButtonDisabled}
                 type="button"
                 onClick={onWait}
               >
-                {isSubmitting
-                  ? 'Saving…'
-                  : noTask
-                    ? 'Link a tq task to continue'
-                    : actionLabel}
+                {waitButtonLabel}
               </button>
             </>
           ) : (
@@ -453,17 +459,11 @@ export function WaitPalette({
               </div>
               <button
                 className="wait-palette-wait"
-                disabled={
-                  noTask || selectedCandidates.length === 0 || isSubmitting
-                }
+                disabled={waitButtonDisabled}
                 type="button"
                 onClick={onWait}
               >
-                {isSubmitting
-                  ? 'Saving…'
-                  : noTask
-                    ? 'Link a tq task to continue'
-                    : actionLabel}
+                {waitButtonLabel}
                 <kbd>⌘ ↵</kbd>
               </button>
             </>

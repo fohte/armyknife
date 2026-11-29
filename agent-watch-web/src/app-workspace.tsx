@@ -1,5 +1,6 @@
 import type { Dispatch, SetStateAction } from 'react'
 
+import { AppWorkspaceLaterOverlays } from '#app-workspace-later-overlays'
 import type { BoardProject, WorkTypeNavGroup } from '#board-model'
 import type { PaletteItem } from '#command-palette-model'
 import type { CommandPaletteShortcut } from '#command-palette-shortcut'
@@ -7,7 +8,6 @@ import { AgentWatchNav } from '#components/agent-watch-nav'
 import { BoardView } from '#components/board-view'
 import { CommandPalette } from '#components/command-palette'
 import { InboxConversationPanes } from '#components/inbox-conversation-panes'
-import { LaterMenu } from '#components/later-menu'
 import { MobileNavDrawer } from '#components/mobile-nav-drawer'
 import { NewSessionForm } from '#components/new-session-form'
 import { NewSessionPicker } from '#components/new-session-picker'
@@ -15,7 +15,6 @@ import { ResizableColumns } from '#components/resizable-columns'
 import { SessionCloseConfirmation } from '#components/session-close-confirmation'
 import { SessionDiscardConfirmation } from '#components/session-discard-confirmation'
 import { UpdateNotice } from '#components/update-notice'
-import { WaitPalette } from '#components/wait-palette'
 import type { InboxSort } from '#inbox-sort'
 import type { LaunchSessionRequest } from '#new-session-api'
 import type { useSessionHistory } from '#session-history'
@@ -150,7 +149,6 @@ export function AppWorkspace({
   newSession,
   paletteShortcut,
 }: AppWorkspaceProps) {
-  const laterSession = state.laterSession
   const closeConfirmationSession = state.closeConfirmationSession
   const mobileUpdateNotice =
     state.isMobile && updateNoticeVersion !== null ? (
@@ -388,60 +386,22 @@ export function AppWorkspace({
               : navigation}
           </MobileNavDrawer>
         ) : null}
-        {laterSession !== undefined && !state.waitPaletteOpen ? (
-          <LaterMenu
-            sessionTitle={laterSession.title}
-            isLater={laterSession.category === 'later'}
-            laterTimes={state.laterTimes}
-            laterTimesError={state.laterTimesError}
-            isSubmitting={state.laterMutationPending}
-            isMobile={state.isMobile}
-            onClose={() => {
-              if (!actions.laterSubmissionInFlight.current) {
-                actions.closeLater()
-              }
-            }}
-            onBackNow={() => {
-              actions.submitBackNow(laterSession.id)
-            }}
-            onOpenWaitPalette={() => {
-              actions.openWaitPalette(laterSession.id)
-            }}
-            onSelect={(preset) => {
-              actions.submitLater(laterSession.id, preset)
-            }}
-          />
-        ) : null}
-        {laterSession !== undefined && state.waitPaletteOpen ? (
-          <WaitPalette
-            sessionTitle={state.waitPalette.sessionTitle}
-            sessionTask={state.waitPalette.sessionTask}
-            candidates={state.waitPalette.candidates}
-            relatedCandidates={state.waitPalette.relatedCandidates}
-            recentCandidates={state.waitPalette.recentCandidates}
-            selectedCandidates={state.waitPalette.selectedCandidates}
-            query={state.waitPalette.query}
-            activeScope={state.waitPalette.activeScope}
-            isMobile={state.isMobile}
-            isLoading={state.waitPalette.isLoading}
-            isSubmitting={state.laterMutationPending}
-            error={state.waitPalette.error ?? state.waitPaletteSubmissionError}
-            onQueryChange={state.waitPalette.setQuery}
-            onScopeChange={state.waitPalette.setActiveScope}
-            onToggleCandidate={state.waitPalette.toggleCandidate}
-            onRemoveCandidate={state.waitPalette.removeCandidate}
-            onWait={() => {
-              actions.submitWaitForTargets(
-                state.waitPalette.selectedCandidates.flatMap((candidate) =>
-                  candidate.reference === undefined
-                    ? []
-                    : [candidate.reference],
-                ),
-              )
-            }}
-            onCancel={actions.closeLater}
-          />
-        ) : null}
+        <AppWorkspaceLaterOverlays
+          isMobile={state.isMobile}
+          laterMutationPending={state.laterMutationPending}
+          laterSession={state.laterSession}
+          laterSubmissionInFlight={actions.laterSubmissionInFlight}
+          laterTimes={state.laterTimes}
+          laterTimesError={state.laterTimesError}
+          onBackNow={actions.submitBackNow}
+          onCancel={actions.closeLater}
+          onOpenWaitPalette={actions.openWaitPalette}
+          onSelectLater={actions.submitLater}
+          onSubmitWaitForTargets={actions.submitWaitForTargets}
+          waitPalette={state.waitPalette}
+          waitPaletteOpen={state.waitPaletteOpen}
+          waitPaletteSubmissionError={state.waitPaletteSubmissionError}
+        />
         {state.commandPaletteOpen ? (
           <CommandPalette
             onClose={() => {

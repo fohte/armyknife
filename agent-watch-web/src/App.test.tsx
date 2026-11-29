@@ -6666,6 +6666,13 @@ it('opens WaitPalette with 6 and saves selected candidate references', async () 
         state: 'todo',
         isResolved: false,
       },
+      {
+        kind: 'issue',
+        reference: 'https://github.com/example-org/sample-repo/issues/29',
+        title: 'Track a sample concern',
+        state: 'open',
+        isResolved: false,
+      },
     ],
     search: [],
   }
@@ -6728,6 +6735,7 @@ it('opens WaitPalette with 6 and saves selected candidate references', async () 
   )
   expect(candidateTitles).toEqual([
     'Complete a sample dependency',
+    'Track a sample concern',
     'Review a child session',
   ])
   const taskRow = Array.from(
@@ -6771,6 +6779,169 @@ it('opens WaitPalette with 6 and saves selected candidate references', async () 
         },
       ],
     ],
+  })
+})
+
+it('shows task matches after the WaitPalette search debounce', async () => {
+  const candidates = {
+    related: [],
+    search: [
+      {
+        kind: 'task',
+        reference: 'fixture-search-task',
+        title: 'Find a sample task',
+        state: 'todo',
+        isResolved: false,
+      },
+    ],
+  }
+  const fetchMock = vi.fn<typeof fetch>((input) => {
+    if (
+      requestUrl(input).startsWith('/api/sessions/session-a/wait-candidates')
+    ) {
+      const hasQuery = new URL(
+        requestUrl(input),
+        'http://localhost',
+      ).searchParams.has('q')
+      return Promise.resolve(
+        jsonResponse({
+          related: [],
+          search: hasQuery ? candidates.search : [],
+        }),
+      )
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const currentSession = {
+    ...session('session-a', 'Prepare a sample feature'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare a sample feature',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({ revision: 1, sessions: [currentSession] })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  const valueSetter = Reflect.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value',
+  )?.set
+  if (valueSetter === undefined) throw new Error('Input value setter not found')
+  await act(async () => {
+    Reflect.apply(valueSetter, input, ['sample'])
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 200))
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    candidateTitles: Array.from(
+      container.querySelectorAll('.wait-palette-row-title strong'),
+      (title) => title.textContent,
+    ),
+    requests: fetchMock.mock.calls
+      .map(([request]) => requestUrl(request))
+      .filter((url) => url.includes('/wait-candidates')),
+  })
+  expect(snapshot()).toEqual({
+    candidateTitles: ['Find a sample task'],
+    requests: [
+      '/api/sessions/session-a/wait-candidates',
+      '/api/sessions/session-a/wait-candidates?q=sample',
+    ],
+  })
+})
+
+it('keeps the selection and palette open when saving wait conditions fails', async () => {
+  const candidates = {
+    related: [
+      {
+        kind: 'task',
+        reference: 'fixture-target-task',
+        title: 'Complete a sample dependency',
+        state: 'in_progress',
+        isResolved: false,
+      },
+    ],
+    search: [],
+  }
+  const fetchMock = vi.fn<typeof fetch>((input, init) => {
+    if (requestUrl(input) === '/api/sessions/session-a/wait-candidates') {
+      return Promise.resolve(jsonResponse(candidates))
+    }
+    if (
+      requestUrl(input) === '/api/sessions/session-a/later' &&
+      init?.method === 'POST'
+    ) {
+      return Promise.resolve(jsonResponse({ error: 'Request failed' }, 500))
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const currentSession = {
+    ...session('session-a', 'Prepare a sample feature'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare a sample feature',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({ revision: 1, sessions: [currentSession] })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+  const taskRow =
+    container.querySelector<HTMLButtonElement>('.wait-palette-row')
+  if (taskRow === null)
+    throw new Error('The related task candidate was not rendered')
+  await act(async () => {
+    taskRow.click()
+    await flushAsyncState()
+  })
+  await act(async () => {
+    const waitButton =
+      container.querySelector<HTMLButtonElement>('.wait-palette-wait')
+    if (waitButton === null) throw new Error('Wait action was not rendered')
+    waitButton.click()
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    alert: container.querySelector('[role="alert"]')?.textContent ?? null,
+    paletteOpen: container.querySelector('.wait-palette') !== null,
+    selectedCandidateTitles: Array.from(
+      container.querySelectorAll('.wait-palette-chip-title'),
+      (title) => title.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    alert: 'Could not save the wait conditions.',
+    paletteOpen: true,
+    selectedCandidateTitles: ['Complete a sample dependency'],
   })
 })
 

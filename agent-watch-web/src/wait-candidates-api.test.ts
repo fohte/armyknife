@@ -25,6 +25,13 @@ it('loads related and search candidates for a session', async () => {
             state: 'open',
             isResolved: false,
           },
+          {
+            kind: 'issue',
+            reference: 'https://github.com/example-org/sample-repo/issues/29',
+            title: 'Track a sample concern',
+            state: 'open',
+            isResolved: false,
+          },
         ],
         search: [
           {
@@ -68,6 +75,13 @@ it('loads related and search candidates for a session', async () => {
           kind: 'pull_request',
           reference: 'https://github.com/example-org/sample-repo/pull/24',
           title: 'Review a sample change',
+          state: 'open',
+          isResolved: false,
+        },
+        {
+          kind: 'issue',
+          reference: 'https://github.com/example-org/sample-repo/issues/29',
+          title: 'Track a sample concern',
           state: 'open',
           isResolved: false,
         },
