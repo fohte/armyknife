@@ -643,7 +643,8 @@ mod tests {
                         text: format!("Fixture message {index}."),
                     })
                     .collect(),
-                epoch: Some(epoch),
+                epoch: Some(epoch.clone()),
+                older_cursor: Some(epoch),
                 ..ConversationResponse::default()
             },
         );
