@@ -96,6 +96,26 @@ pub struct TqTaskDetails {
     pub github_links: Vec<TqGithubLink>,
 }
 
+/// A task returned when resolving a GitHub URL through tq.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TqGithubResolvedTask {
+    pub number: u32,
+    pub title: String,
+    pub status: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+/// Result of resolving a GitHub URL to a tq task.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TqGithubResolve {
+    pub linked: bool,
+    #[serde(default)]
+    pub task: Option<TqGithubResolvedTask>,
+}
+
 /// Task fields used by the agent watch session list.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]

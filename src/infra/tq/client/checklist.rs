@@ -72,6 +72,22 @@ struct TaskGithubLinks {
 }
 
 impl TqClient {
+    /// Resolves a GitHub URL to its linked tq task, if one exists.
+    pub async fn resolve_github_url(&self, github_url: &str) -> Result<super::TqGithubResolve> {
+        let args = build_github_resolve_args(github_url);
+        let github_url = github_url.to_string();
+        let join_result =
+            tokio::task::spawn_blocking(move || run_github_resolve(&github_url)).await;
+        match join_result {
+            Ok(result) => result,
+            Err(error) => Err(TqError::command_failed(
+                &args,
+                format!("task panicked: {error}"),
+                None,
+            )),
+        }
+    }
+
     /// Lists all checklists attached to a task.
     pub async fn list_checklists(&self, task_id: &str) -> Result<Vec<TqChecklist>> {
         let args = build_checklist_list_args(task_id);
@@ -142,6 +158,14 @@ fn build_checklist_list_args(task_id: &str) -> Vec<String> {
     ]
 }
 
+fn build_github_resolve_args(github_url: &str) -> Vec<String> {
+    vec![
+        "github".to_string(),
+        "resolve".to_string(),
+        github_url.to_string(),
+    ]
+}
+
 fn build_checklist_item_update_args(item_id: &str, github_url: &str) -> Vec<String> {
     vec![
         "checklist".to_string(),
@@ -159,6 +183,10 @@ fn build_task_get_args(task_id: &str) -> Vec<String> {
 
 fn run_checklist_list(task_id: &str) -> Result<Vec<TqChecklist>> {
     run_tq_json(&build_checklist_list_args(task_id))
+}
+
+fn run_github_resolve(github_url: &str) -> Result<super::TqGithubResolve> {
+    run_tq_json(&build_github_resolve_args(github_url))
 }
 
 fn run_task_github_links(task_id: &str) -> Result<Vec<TqGithubLink>> {
@@ -201,8 +229,55 @@ fn run_tq_output(args: &[String]) -> Result<std::process::Output> {
 #[cfg(test)]
 mod tests {
     use indoc::indoc;
+    use rstest::rstest;
 
     use super::*;
+
+    #[rstest]
+    #[case::pull_request_url(
+        "https://github.com/example/project/pull/17",
+        vec![
+            "github".to_string(),
+            "resolve".to_string(),
+            "https://github.com/example/project/pull/17".to_string(),
+        ],
+    )]
+    fn builds_github_resolve_args(#[case] url: &str, #[case] expected: Vec<String>) {
+        assert_eq!(build_github_resolve_args(url), expected);
+    }
+
+    #[rstest]
+    #[case::linked_with_description(
+        indoc! {r#"
+            {
+              "linked": true,
+              "task": {
+                "number": 42,
+                "title": "Update sample settings",
+                "status": "todo",
+                "description": "- [ ] Add a sample setting"
+              }
+            }
+        "#},
+        crate::infra::tq::TqGithubResolve {
+            linked: true,
+            task: Some(crate::infra::tq::TqGithubResolvedTask {
+                number: 42,
+                title: "Update sample settings".to_string(),
+                status: "todo".to_string(),
+                description: Some("- [ ] Add a sample setting".to_string()),
+            }),
+        },
+    )]
+    fn parses_github_resolve_response(
+        #[case] json: &str,
+        #[case] expected: crate::infra::tq::TqGithubResolve,
+    ) {
+        assert_eq!(
+            serde_json::from_str::<crate::infra::tq::TqGithubResolve>(json).unwrap(),
+            expected
+        );
+    }
 
     #[test]
     fn builds_checklist_link_update_args() {
