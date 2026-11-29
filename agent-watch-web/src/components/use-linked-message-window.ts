@@ -1,6 +1,7 @@
 import type { Result } from 'neverthrow'
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 
+import { shiftMessageImageSources } from '#components/conversation-pane-data-helpers'
 import { isConversationResponse } from '#components/conversation-pane-response'
 import { requestJson } from '#components/conversation-requests'
 import { useLinkedMessageWindowPagination } from '#components/use-linked-message-window-pagination'
@@ -414,7 +415,10 @@ export function useLinkedMessageWindow({
     loadingNewer,
     loadingWindowOlder,
     newerMessages,
-    newerMessageImageSources: newerMessageImageSourcesRef.current,
+    newerMessageImageSources: shiftMessageImageSources(
+      newerMessageImageSourcesRef.current,
+      linkedWindowDisplayOffsetRef.current,
+    ),
     newerStart,
     latestStart,
     shiftLatestStart,

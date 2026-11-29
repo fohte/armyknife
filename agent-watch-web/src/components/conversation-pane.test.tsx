@@ -378,6 +378,7 @@ function messagesResponse(
     stableDigest?: string
     hasUnansweredProposal?: boolean
     activeQuestionIndex?: number | null
+    messageImageSources?: Record<string, Record<string, string | null>>
   } = { start: 0, total: messages.length },
 ) {
   const activeQuestionIndex = messages.findLastIndex(
@@ -404,6 +405,9 @@ function messagesResponse(
     ...(metadata.stableDigest === undefined
       ? {}
       : { stableDigest: metadata.stableDigest }),
+    ...(metadata.messageImageSources === undefined
+      ? {}
+      : { messageImageSources: metadata.messageImageSources }),
     hasUnansweredProposal:
       metadata.hasUnansweredProposal ??
       messages.some(
@@ -2049,6 +2053,8 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
     text: `Tail message ${String(index)}.`,
   }))
   let setSecondLink: (() => void) | undefined
+  let clearSecondLink: (() => void) | undefined
+  let reopenSecondLink: (() => void) | undefined
   let refreshLatestAgain: (() => void) | undefined
   const latestRefreshRequests: string[] = []
   const fetcher = vi.fn<typeof fetch>((input) => {
@@ -2117,13 +2123,21 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
   vi.stubGlobal('fetch', fetcher)
 
   function LinkedLookupHarness() {
-    const [linkedMessageId, setLinkedMessageId] = useState(
+    const [linkedMessageId, setLinkedMessageId] = useState<string | null>(
       'fixture-first-linked-message',
     )
     const [refreshKey, setRefreshKey] = useState(0)
     setSecondLink = () => {
       setLinkedMessageId('fixture-second-linked-message')
       setRefreshKey(1)
+    }
+    clearSecondLink = () => {
+      setLinkedMessageId(null)
+      setRefreshKey(3)
+    }
+    reopenSecondLink = () => {
+      setLinkedMessageId('fixture-second-linked-message')
+      setRefreshKey(4)
     }
     refreshLatestAgain = () => {
       setRefreshKey(2)
@@ -2133,10 +2147,11 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
         session={session}
         refreshKey={refreshKey}
         sessionTreeRefreshKey={0}
-        linkedMessage={{
-          id: linkedMessageId,
-          onConsumed: () => {},
-        }}
+        linkedMessage={
+          linkedMessageId === null
+            ? null
+            : { id: linkedMessageId, onConsumed: () => {} }
+        }
         onSelectSession={() => {}}
       />
     )
@@ -2179,6 +2194,21 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
     refreshLatestAgain?.()
   })
   await waitForState(() => latestRefreshRequests.length === 2)
+  act(() => {
+    clearSecondLink?.()
+  })
+  await waitForState(() => latestRefreshRequests.length === 3)
+  act(() => {
+    reopenSecondLink?.()
+  })
+  await waitForState(
+    () =>
+      fetcher.mock.calls.filter(([input]) =>
+        requestUrl(input).endsWith(
+          '/messages?around=fixture-second-linked-message',
+        ),
+      ).length === 2 && latestRefreshRequests.length === 4,
+  )
 
   const snapshot = () => ({
     backToLatest: container.querySelector('.conversation-back-to-latest'),
@@ -2210,8 +2240,8 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
       first: 'Tail message 0.',
       last: 'Tail message 99.',
     },
-    lookupFailures: 1,
-    latestRefreshCount: 2,
+    lookupFailures: 2,
+    latestRefreshCount: 4,
   })
 })
 
@@ -2625,6 +2655,345 @@ it('bounds both linked message blocks while filling a long history gap', async (
     messageIds: expectedMessageIds,
     gapVisible: false,
     olderControlVisible: false,
+  })
+})
+
+it('keeps gap image sources aligned after an older page changes epoch', async () => {
+  const aroundEpoch = 'fixture-gap-image-around-epoch'
+  const imagePath = '/fixture/gap-image.png'
+  const servedImagePath =
+    '/api/sessions/sample-session/answer-images/fixture-gap-image'
+  const targetId = 'fixture-gap-image-linked-message'
+  const aroundMessages = Array.from({ length: 41 }, (_, offset) => {
+    const index = 100 + offset
+    return {
+      type: 'assistant' as const,
+      id:
+        index === 110 ? targetId : `fixture-gap-image-message-${String(index)}`,
+      text: `Around message ${String(index)}.`,
+    }
+  })
+  const latestMessages = Array.from({ length: 100 }, (_, offset) => {
+    const index = 300 + offset
+    return {
+      type: 'assistant' as const,
+      id: `fixture-gap-image-message-${String(index)}`,
+      text: `Latest message ${String(index)}.`,
+    }
+  })
+  const olderMessages = Array.from({ length: 100 }, (_, index) => ({
+    type: 'assistant' as const,
+    id: `fixture-gap-image-older-${String(index)}`,
+    text: `Older message ${String(index)}.`,
+  }))
+  const gapMessages = Array.from({ length: 159 }, (_, offset) => {
+    const index = 141 + offset
+    return {
+      type: 'assistant' as const,
+      id: `fixture-gap-image-message-${String(index)}`,
+      text:
+        index === 141
+          ? `![fixture](${imagePath})`
+          : `Gap message ${String(index)}.`,
+    }
+  })
+  const messageRequestPaths: string[] = []
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) messageRequestPaths.push(url)
+    if (url.endsWith(`messages?around=${targetId}`)) {
+      return Promise.resolve(
+        jsonResponse({
+          ...messagesResponse(aroundMessages, [], {
+            start: 100,
+            total: 400,
+            epoch: aroundEpoch,
+            olderCursor: 'fixture-gap-image-older-cursor',
+          }),
+          newerCount: 259,
+        }),
+      )
+    }
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(latestMessages, [], {
+            start: 300,
+            total: 400,
+            epoch: aroundEpoch,
+            stableStart: 300,
+            stableEnd: 400,
+            stableDigest: 'fixture-gap-image-latest-digest',
+          }),
+        ),
+      )
+    }
+    if (url.includes('olderCursor=fixture-gap-image-older-cursor')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(olderMessages, [], {
+            start: 0,
+            total: 400,
+            epoch: 'fixture-gap-image-older-epoch',
+          }),
+        ),
+      )
+    }
+    if (url.includes(`from=141&limit=100&epoch=${aroundEpoch}`)) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(gapMessages, [], {
+            start: 141,
+            total: 400,
+            epoch: aroundEpoch,
+            messageImageSources: {
+              '141': { [imagePath]: servedImagePath },
+            },
+          }),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  vi.stubGlobal('IntersectionObserver', undefined)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        linkedMessage={{ id: targetId, onConsumed: () => undefined }}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-load-older') !== null &&
+      container.querySelector(`[data-message-id="${targetId}"]`) !== null &&
+      container.querySelector(
+        '[data-message-id="fixture-gap-image-message-399"]',
+      ) !== null,
+  )
+  act(() => {
+    container
+      .querySelector<HTMLButtonElement>('.conversation-load-older')
+      ?.click()
+  })
+  await waitForState(
+    () =>
+      container.querySelector(
+        '[data-message-id="fixture-gap-image-older-0"]',
+      ) !== null,
+  )
+  scrollMessageGapIntoView()
+  await waitForState(
+    () =>
+      container
+        .querySelector<HTMLImageElement>('.conversation-scroll img')
+        ?.getAttribute('src') === servedImagePath,
+  )
+
+  const snapshot = () => ({
+    messageRequestPaths,
+    targetVisible:
+      container.querySelector(`[data-message-id="${targetId}"]`) !== null,
+    gapVisible: container.querySelector('.conversation-message-gap') !== null,
+    imageSource: container
+      .querySelector<HTMLImageElement>('.conversation-scroll img')
+      ?.getAttribute('src'),
+  })
+  expect(snapshot()).toEqual({
+    messageRequestPaths: [
+      `/api/sessions/sample-session/messages?around=${targetId}`,
+      '/api/sessions/sample-session/messages?limit=100',
+      `/api/sessions/sample-session/messages?before=100&limit=100&epoch=${aroundEpoch}&olderCursor=fixture-gap-image-older-cursor`,
+      `/api/sessions/sample-session/messages?from=141&limit=100&epoch=${aroundEpoch}`,
+    ],
+    targetVisible: true,
+    gapVisible: false,
+    imageSource: servedImagePath,
+  })
+})
+
+it('ignores an older page that finishes after gap messages fill the linked window', async () => {
+  const aroundEpoch = 'fixture-racing-around-epoch'
+  const targetId = 'fixture-racing-linked-message-320'
+  const aroundMessages = Array.from({ length: 41 }, (_, offset) => {
+    const index = 300 + offset
+    return {
+      type: 'assistant' as const,
+      id: index === 320 ? targetId : `fixture-racing-message-${String(index)}`,
+      text: `Around message ${String(index)}.`,
+    }
+  })
+  const latestMessages = Array.from({ length: 100 }, (_, offset) => {
+    const index = 900 + offset
+    return {
+      type: 'assistant' as const,
+      id: `fixture-racing-message-${String(index)}`,
+      text: `Latest message ${String(index)}.`,
+    }
+  })
+  let finishOlderPage: ((response: Response) => void) | undefined
+  const messageRequestPaths: string[] = []
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) messageRequestPaths.push(url)
+    if (url.endsWith(`messages?around=${targetId}`)) {
+      return Promise.resolve(
+        jsonResponse({
+          ...messagesResponse(aroundMessages, [], {
+            start: 300,
+            total: 1000,
+            epoch: aroundEpoch,
+            olderCursor: 'fixture-racing-older-cursor',
+          }),
+          newerCount: 659,
+        }),
+      )
+    }
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(latestMessages, [], {
+            start: 900,
+            total: 1000,
+            epoch: aroundEpoch,
+            stableStart: 900,
+            stableEnd: 1000,
+            stableDigest: 'fixture-racing-latest-digest',
+          }),
+        ),
+      )
+    }
+    if (url.includes('olderCursor=fixture-racing-older-cursor')) {
+      return new Promise<Response>((resolve) => {
+        finishOlderPage = resolve
+      })
+    }
+    const from = Number(url.match(/from=(\d+)&/)?.[1])
+    if (Number.isInteger(from) && from >= 341 && from < 900) {
+      const count = Math.min(100, 900 - from)
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(
+            Array.from({ length: count }, (_, offset) => {
+              const index = from + offset
+              return {
+                type: 'assistant' as const,
+                id: `fixture-racing-message-${String(index)}`,
+                text: `Gap message ${String(index)}.`,
+              }
+            }),
+            [],
+            { start: from, total: 1000, epoch: aroundEpoch },
+          ),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  vi.stubGlobal('IntersectionObserver', undefined)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        linkedMessage={{ id: targetId, onConsumed: () => undefined }}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-load-older') !== null &&
+      container.querySelector(
+        '[data-message-id="fixture-racing-message-999"]',
+      ) !== null,
+  )
+  act(() => {
+    container
+      .querySelector<HTMLButtonElement>('.conversation-load-older')
+      ?.click()
+  })
+  await waitForState(() => finishOlderPage !== undefined)
+
+  for (const [pageIndex, from] of [341, 441, 541, 641, 741, 841].entries()) {
+    scrollMessageGapIntoView()
+    const lastIndex = Math.min(899, from + 99)
+    await waitForState(
+      () =>
+        messageRequestPaths.filter((url) => url.includes('from=')).length ===
+          pageIndex + 1 &&
+        container.querySelector(
+          `[data-message-id="fixture-racing-message-${String(lastIndex)}"]`,
+        ) !== null,
+    )
+  }
+  const staleOlderMessages = Array.from({ length: 100 }, (_, offset) => {
+    const index = 200 + offset
+    return {
+      type: 'assistant' as const,
+      id: `fixture-racing-message-${String(index)}`,
+      text: `Stale older message ${String(index)}.`,
+    }
+  })
+  await act(async () => {
+    finishOlderPage?.(
+      jsonResponse(
+        messagesResponse(staleOlderMessages, [], {
+          start: 200,
+          total: 1000,
+          epoch: 'fixture-racing-older-epoch',
+        }),
+      ),
+    )
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+  })
+
+  const expectedMessageIds = Array.from(
+    { length: 700 },
+    (_, offset) => `fixture-racing-message-${String(300 + offset)}`,
+  )
+  const snapshot = () => ({
+    olderPageRequests: messageRequestPaths.filter((url) =>
+      url.includes('olderCursor=fixture-racing-older-cursor'),
+    ),
+    gapPageRequests: messageRequestPaths.filter((url) => url.includes('from=')),
+    messageIds: Array.from(
+      container.querySelectorAll<HTMLElement>(
+        '[data-message-id^="fixture-racing-message-"]',
+      ),
+      (element) => element.dataset['messageId'],
+    ),
+    gapVisible: container.querySelector('.conversation-message-gap') !== null,
+    olderControlVisible:
+      container.querySelector('.conversation-load-older') !== null,
+    linkedTargetVisible:
+      container.querySelector(`[data-message-id="${targetId}"]`) !== null,
+  })
+  expect(snapshot()).toEqual({
+    olderPageRequests: [
+      `/api/sessions/sample-session/messages?before=300&limit=100&epoch=${aroundEpoch}&olderCursor=fixture-racing-older-cursor`,
+    ],
+    gapPageRequests: [
+      ...[341, 441, 541, 641, 741, 841].map(
+        (from) =>
+          `/api/sessions/sample-session/messages?from=${String(from)}&limit=100&epoch=${aroundEpoch}`,
+      ),
+    ],
+    messageIds: expectedMessageIds,
+    gapVisible: false,
+    olderControlVisible: false,
+    linkedTargetVisible: true,
   })
 })
 

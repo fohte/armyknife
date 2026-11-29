@@ -166,6 +166,11 @@ export function useLinkedMessageWindowPagination({
             droppedCount > 0 ||
             nextWindow.messages.length >= MAX_LINKED_MESSAGE_PAGE_SIZE
           ) {
+            if (loadingWindowOlderRef.current) {
+              olderRequestGeneration.current += 1
+              loadingWindowOlderRef.current = false
+              setLoadingWindowOlder(false)
+            }
             delete nextWindow.olderCursor
             linkedWindowOlderCursorRef.current = undefined
           }
@@ -255,9 +260,15 @@ export function useLinkedMessageWindowPagination({
           exitLinkedWindow()
           return
         }
+        const latest = windowConversationRef.current
+        if (latest === null || linkedWindowOlderCursorRef.current !== cursor) {
+          loadingWindowOlderRef.current = false
+          setLoadingWindowOlder(false)
+          return
+        }
         if (response.messages.length === 0) {
           linkedWindowOlderCursorRef.current = response.olderCursor
-          const next = { ...current }
+          const next = { ...latest }
           if (response.olderCursor === undefined) delete next.olderCursor
           setWindow(next)
           clearErrors()
@@ -265,15 +276,15 @@ export function useLinkedMessageWindowPagination({
           setLoadingWindowOlder(false)
           return
         }
-        const epochChanged = response.epoch !== current.epoch
+        const epochChanged = response.epoch !== latest.epoch
         const messageImageSources = mergeMessageImageSources(
           response.messageImageSources,
           shiftMessageImageSources(
-            current.messageImageSources,
+            latest.messageImageSources,
             response.messages.length,
           ),
         )
-        const nextMessages = [...response.messages, ...current.messages]
+        const nextMessages = [...response.messages, ...latest.messages]
         const droppedCount = Math.max(
           0,
           nextMessages.length - MAX_LINKED_MESSAGE_PAGE_SIZE,
