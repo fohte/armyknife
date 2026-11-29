@@ -176,8 +176,8 @@ export const IPhoneShowsSelectedChips: Story = {
     isMobile: true,
     selectedCandidates: [relatedPullRequest, permissionsTask],
   },
-  decorators: IPhoneShowsTheWaitPicker.decorators,
-  parameters: IPhoneShowsTheWaitPicker.parameters,
+  decorators: IPhoneShowsTheWaitPicker.decorators ?? [],
+  parameters: IPhoneShowsTheWaitPicker.parameters ?? {},
 }
 
 export const IPhoneShowsSingleSelection: Story = {
@@ -187,8 +187,8 @@ export const IPhoneShowsSingleSelection: Story = {
     selectionMode: 'single',
     selectedCandidates: [relatedTask],
   },
-  decorators: IPhoneShowsTheWaitPicker.decorators,
-  parameters: IPhoneShowsTheWaitPicker.parameters,
+  decorators: IPhoneShowsTheWaitPicker.decorators ?? [],
+  parameters: IPhoneShowsTheWaitPicker.parameters ?? {},
 }
 
 export const IPhoneShowsNoTaskActions: Story = {
@@ -200,6 +200,6 @@ export const IPhoneShowsNoTaskActions: Story = {
     relatedCandidates: [],
     recentCandidates: [],
   },
-  decorators: IPhoneShowsTheWaitPicker.decorators,
-  parameters: IPhoneShowsTheWaitPicker.parameters,
+  decorators: IPhoneShowsTheWaitPicker.decorators ?? [],
+  parameters: IPhoneShowsTheWaitPicker.parameters ?? {},
 }
