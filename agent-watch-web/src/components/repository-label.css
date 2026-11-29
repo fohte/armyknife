@@ -1,0 +1,64 @@
+.session-repo {
+  position: relative;
+  display: flex;
+  min-width: 10ch;
+  flex: 0 1 auto;
+  align-items: center;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.session-repo.is-owner-shortened {
+  min-width: 12ch;
+}
+
+.session-repo-label {
+  display: flex;
+  min-width: 10ch;
+  max-width: 100%;
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+.session-repo-owner,
+.session-repo-owner-separator {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.session-repo.is-owner-shortened .session-repo-owner,
+.session-repo.is-owner-shortened .session-repo-owner-separator {
+  flex: 0 0 auto;
+}
+
+.session-repo-name {
+  min-width: 10ch;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-repo.is-placeholder,
+.session-repo.is-placeholder .session-repo-label,
+.session-repo.is-placeholder .session-repo-name {
+  min-width: 0;
+}
+
+.session-repo-measure {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: max-content;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.session-branch {
+  overflow: hidden;
+  min-width: 7ch;
+  flex: 1 1 0;
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
