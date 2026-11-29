@@ -7,6 +7,12 @@ export type ReviewDocumentPreviousEdit = {
   value: string
 }
 
+export type ReviewDocumentFieldChange = {
+  field: string
+  before: string
+  after: string
+}
+
 export function keepReviewDocumentEditsOnLatest(
   state: ReviewDocumentState,
 ): ReviewDocumentState {
@@ -42,15 +48,54 @@ export function reviewDocumentPreviousEdits(
   base: ReviewDocumentResponse,
   edited: ReviewDocumentResponse,
 ): ReviewDocumentPreviousEdit[] {
-  const edits = flattenReviewDocumentEdits(
+  const edits = reviewDocumentFieldChanges(
     base.frontmatter,
     edited.frontmatter,
     'frontmatter',
-  )
+  ).map(({ field, after }) => ({ field, value: after }))
   if (base.body !== edited.body) {
     edits.push({ field: 'body', value: edited.body })
   }
   return edits
+}
+
+export function reviewDocumentFieldChanges(
+  before: JsonValue,
+  after: JsonValue,
+  path: string,
+): ReviewDocumentFieldChange[] {
+  if (JSON.stringify(before) === JSON.stringify(after)) return []
+  if (isRecord(before) && isRecord(after)) {
+    const keys = new Set([...Object.keys(before), ...Object.keys(after)])
+    return [...keys].flatMap((key) => {
+      const hasBefore = Object.hasOwn(before, key)
+      const hasAfter = Object.hasOwn(after, key)
+      const beforeValue = before[key]
+      const afterValue = after[key]
+      if (!hasBefore || !hasAfter) {
+        return [
+          {
+            field: `${path}.${key}`,
+            before:
+              hasBefore && beforeValue !== undefined
+                ? formatJson(beforeValue)
+                : '(removed)',
+            after:
+              hasAfter && afterValue !== undefined
+                ? formatJson(afterValue)
+                : '(removed)',
+          },
+        ]
+      }
+      if (beforeValue === undefined || afterValue === undefined) return []
+      return reviewDocumentFieldChanges(
+        beforeValue,
+        afterValue,
+        `${path}.${key}`,
+      )
+    })
+  }
+  return [{ field: path, before: formatJson(before), after: formatJson(after) }]
 }
 
 function mergeEditedJson(
@@ -74,6 +119,16 @@ function mergeEditedJson(
     const editedValue = edited[key]
     const latestValue = latest[key]
     if (!hasEdited && hasBase) continue
+    if (hasBase && hasEdited && !hasLatest) {
+      if (
+        baseValue !== undefined &&
+        editedValue !== undefined &&
+        JSON.stringify(baseValue) !== JSON.stringify(editedValue)
+      ) {
+        merged[key] = editedValue
+      }
+      continue
+    }
     if (!hasEdited && hasLatest && latestValue !== undefined) {
       merged[key] = latestValue
       continue
@@ -98,40 +153,7 @@ function mergeEditedJson(
   return merged
 }
 
-function flattenReviewDocumentEdits(
-  base: JsonValue,
-  edited: JsonValue,
-  path: string,
-): ReviewDocumentPreviousEdit[] {
-  if (JSON.stringify(base) === JSON.stringify(edited)) return []
-  if (isRecord(base) && isRecord(edited)) {
-    const keys = new Set([...Object.keys(base), ...Object.keys(edited)])
-    return [...keys].flatMap((key) => {
-      const hasBase = Object.hasOwn(base, key)
-      const hasEdited = Object.hasOwn(edited, key)
-      const baseValue = base[key]
-      const editedValue = edited[key]
-      if (!hasEdited) return [{ field: `${path}.${key}`, value: '(removed)' }]
-      if (!hasBase && editedValue !== undefined) {
-        return [
-          {
-            field: `${path}.${key}`,
-            value: formatPreviousEdit(editedValue),
-          },
-        ]
-      }
-      if (baseValue === undefined || editedValue === undefined) return []
-      return flattenReviewDocumentEdits(
-        baseValue,
-        editedValue,
-        `${path}.${key}`,
-      )
-    })
-  }
-  return [{ field: path, value: formatPreviousEdit(edited) }]
-}
-
-function formatPreviousEdit(value: JsonValue) {
+function formatJson(value: JsonValue) {
   return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
 }
 

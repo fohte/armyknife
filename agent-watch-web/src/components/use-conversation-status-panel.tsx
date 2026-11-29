@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
 import { getPendingCritReviewUrl } from '#components/conversation-crit-url'
@@ -36,6 +36,7 @@ type UseConversationStatusPanelOptions = {
   onSessionTreeViewStateChange?: (state: SessionTreeViewState) => void
   onSelectSession?: (id: string) => void
   statusPanelOpen?: boolean
+  onOpenStatusPanel?: () => void
   isMobile?: boolean
   hostname?: string
   onAction: (
@@ -56,6 +57,7 @@ export function useConversationStatusPanel({
   onSessionTreeViewStateChange,
   onSelectSession = () => undefined,
   statusPanelOpen = false,
+  onOpenStatusPanel,
   isMobile = false,
   hostname,
   onAction,
@@ -63,6 +65,8 @@ export function useConversationStatusPanel({
   reviewDocumentSummaries = null,
   onRetryReviewDocumentSummaries,
 }: UseConversationStatusPanelOptions) {
+  const statusPanelOpenRef = useRef(statusPanelOpen)
+  statusPanelOpenRef.current = statusPanelOpen
   const { run } = useSessionOperations()
   const actionFeedback = useOptionalAsyncActionFeedback()
   const [activePanelTabId, setActivePanelTabId] = useState<string | null>(null)
@@ -308,6 +312,7 @@ export function useConversationStatusPanel({
                   onSelectDocument={setSelectedReviewDocumentId}
                   onOpenConflict={() => {
                     setActivePanelTabId('review-document')
+                    if (!statusPanelOpenRef.current) onOpenStatusPanel?.()
                   }}
                   onOpenFocus={() => {
                     if (!isMobile) setReviewFocusOpen(true)

@@ -813,6 +813,57 @@ export const PhoneLatestDraftKeepsPreviousEditsAvailable: Story = {
   decorators: [phoneViewport],
 }
 
+export const RewriteDuringReeditShowsTheConflictBand: Story = {
+  name: 'A second rewrite shows the conflict band while keeping previous edits.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    frontmatter: {
+      ...latestConflictDocument.frontmatter,
+      title: 'My updated retry limit draft',
+    },
+    body: `${latestConflictDocument.body}\n\nI edited the latest draft.`,
+    conflict: 'reedit',
+    newerVersionAvailable: true,
+    latestDocument: {
+      ...latestConflictDocument,
+      revision: 'fixture-second-agent-revision',
+      frontmatter: {
+        ...latestConflictDocument.frontmatter,
+        title: 'The agent updated the retry limit again',
+      },
+    },
+    previousEdits: previousConflictEdits,
+  },
+  decorators: [desktopViewport],
+}
+
+export const PhoneRewriteDuringReeditShowsTheConflictBand: Story = {
+  name: 'The phone panel shows a second rewrite and keeps previous edits.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    frontmatter: {
+      ...latestConflictDocument.frontmatter,
+      title: 'My updated retry limit draft',
+    },
+    body: `${latestConflictDocument.body}\n\nI edited the latest draft.`,
+    conflict: 'reedit',
+    newerVersionAvailable: true,
+    latestDocument: {
+      ...latestConflictDocument,
+      revision: 'fixture-second-agent-revision',
+      frontmatter: {
+        ...latestConflictDocument.frontmatter,
+        title: 'The agent updated the retry limit again',
+      },
+    },
+    previousEdits: previousConflictEdits,
+    isMobile: true,
+  },
+  decorators: [phoneViewport],
+}
+
 export const SavingChanges: Story = {
   name: 'The edited review document is being saved',
   args: { status: 'saving' },

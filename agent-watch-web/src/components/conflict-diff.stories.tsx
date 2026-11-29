@@ -16,6 +16,7 @@ const meta = {
     body: 'My draft body.',
     latestDocument,
     onBackToEditing: () => undefined,
+    onRetryLatest: () => undefined,
     onKeepMyVersion: () => undefined,
     onUseLatestAndReedit: () => undefined,
   },
@@ -31,4 +32,12 @@ export const ShowsEachChangedField: Story = {
 export const WaitsForTheLatestDraft: Story = {
   name: 'The comparison waits while the latest draft loads.',
   args: { latestDocument: null },
+}
+
+export const RetriesAFailedLatestDraftRequest: Story = {
+  name: 'The comparison offers a retry when loading the latest draft fails.',
+  args: {
+    latestDocument: null,
+    refreshError: 'The server could not be reached.',
+  },
 }

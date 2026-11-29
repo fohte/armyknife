@@ -1,4 +1,4 @@
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
@@ -54,24 +54,30 @@ let container: HTMLDivElement
 let root: Root | null = null
 
 function ConflictHarness() {
+  const [statusPanelOpen, setStatusPanelOpen] = useState(true)
   const panel = useConversationStatusPanel({
     session,
     reviewDocumentSummaries: { status: 'ready', summaries: [summary] },
     backgroundTasks: [],
-    statusPanelOpen: true,
+    statusPanelOpen,
+    onOpenStatusPanel: () => {
+      setStatusPanelOpen(true)
+    },
     onAction: () => Promise.resolve(true),
     onCloseStatusPanel: () => undefined,
   })
-  return (
+  return statusPanelOpen ? (
     <SessionStatusPanel
       tabs={panel.tabs}
       activeTabId={panel.activeTabId}
       onTabChange={panel.onTabChange}
-      onClose={() => undefined}
+      onClose={() => {
+        setStatusPanelOpen(false)
+      }}
       showCollapseControl={false}
       size="desktop"
     />
-  )
+  ) : null
 }
 
 function renderPanel(withFeedback = false) {
@@ -249,6 +255,108 @@ it('keeps edited fields on the latest revision and saves them when Keep my versi
   ])
 })
 
+it('combines nested user and agent frontmatter edits when Keep my version is chosen', async () => {
+  let documentRequests = 0
+  const requests: Array<{ url: string; body: unknown }> = []
+  const nestedBaseDocument = {
+    ...baseDocument,
+    frontmatter: {
+      title: 'Original title',
+      plan: {
+        summary: 'Original summary',
+        target: 'Original target',
+        retired: 'Remove when unchanged',
+        userRemoved: 'Original value',
+      },
+    },
+  }
+  const nestedLatestDocument = {
+    ...latestDocument,
+    frontmatter: {
+      title: 'Agent title',
+      plan: { summary: 'Original summary', target: 'Agent target' },
+    },
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>((input, init) => {
+      const url = requestUrl(input)
+      const body =
+        typeof init?.body === 'string'
+          ? (JSON.parse(init.body) as unknown)
+          : null
+      requests.push({ url, body })
+      if (url.endsWith('/review-document/save')) {
+        return Promise.resolve(
+          Response.json({ success: true, revision: 'fixture-revision-c' }),
+        )
+      }
+      documentRequests += 1
+      return Promise.resolve(
+        Response.json(
+          documentRequests === 1 ? nestedBaseDocument : nestedLatestDocument,
+        ),
+      )
+    }),
+  )
+  renderPanel()
+  await waitForState(() => documentRequests === 1)
+  await waitForState(
+    () =>
+      container.querySelector<HTMLInputElement>('[aria-label="summary"]')
+        ?.value === 'Original summary',
+  )
+  await act(async () => {
+    await page.getByRole('textbox', { name: 'summary' }).fill('My summary')
+    await page.getByRole('textbox', { name: 'userRemoved' }).fill('My value')
+  })
+  act(() => {
+    window.dispatchEvent(new Event('review-documents-changed'))
+  })
+  await waitForState(
+    () => container.querySelector('.review-document-conflict-band') !== null,
+  )
+  await act(async () => {
+    await page.getByRole('button', { name: 'Compare' }).click()
+  })
+  await act(async () => {
+    await page.getByRole('button', { name: 'Keep my version' }).click()
+  })
+  await waitForState(
+    () =>
+      container
+        .querySelector('.review-document-panel')
+        ?.getAttribute('data-status') === 'saved',
+  )
+
+  expect(requests).toEqual([
+    {
+      url: '/api/sessions/fixture-session/review-documents/fixture-draft',
+      body: null,
+    },
+    {
+      url: '/api/sessions/fixture-session/review-documents/fixture-draft',
+      body: null,
+    },
+    {
+      url: '/api/sessions/fixture-session/review-document/save',
+      body: {
+        id: 'fixture-draft',
+        revision: 'fixture-revision-b',
+        frontmatter: {
+          title: 'Agent title',
+          plan: {
+            summary: 'My summary',
+            target: 'Agent target',
+            userRemoved: 'My value',
+          },
+        },
+        body: 'Latest draft body.',
+      },
+    },
+  ])
+})
+
 it('loads the latest draft and keeps the prior edits available after Use latest and re-edit', async () => {
   let documentRequests = 0
   vi.stubGlobal(
@@ -301,6 +409,78 @@ it('loads the latest draft and keeps the prior edits available after Use latest 
   })
 })
 
+it('keeps edits from each re-edit available after another rewrite', async () => {
+  let documentRequests = 0
+  const secondLatestDocument = {
+    ...latestDocument,
+    revision: 'fixture-revision-c',
+    frontmatter: { title: 'Another agent title', unchanged: 'Another value' },
+    body: 'Another latest draft body.',
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() => {
+      documentRequests += 1
+      const document =
+        documentRequests === 1
+          ? baseDocument
+          : documentRequests === 2
+            ? latestDocument
+            : secondLatestDocument
+      return Promise.resolve(Response.json(document))
+    }),
+  )
+  renderPanel()
+  await waitForState(() => documentRequests === 1)
+  await waitForState(
+    () =>
+      container.querySelector<HTMLInputElement>('[aria-label="title"]')
+        ?.value === 'Original title',
+  )
+  await editDraft('My title', 'My draft body.')
+  act(() => {
+    window.dispatchEvent(new Event('review-documents-changed'))
+  })
+  await waitForState(
+    () => container.querySelector('.review-document-conflict-band') !== null,
+  )
+  await act(async () => {
+    await page.getByRole('button', { name: 'Compare' }).click()
+    await page.getByRole('button', { name: 'Use latest and re-edit' }).click()
+  })
+  await editDraft('Second title', 'Second draft body.')
+  act(() => {
+    window.dispatchEvent(new Event('review-documents-changed'))
+  })
+  await waitForState(
+    () => container.querySelector('.review-document-conflict-band') !== null,
+  )
+  await act(async () => {
+    await page.getByRole('button', { name: 'Compare' }).click()
+    await page.getByRole('button', { name: 'Use latest and re-edit' }).click()
+  })
+
+  const snapshot = () => ({
+    title: container.querySelector<HTMLInputElement>('[aria-label="title"]')
+      ?.value,
+    body: container.querySelector('.review-document-body')?.textContent,
+    previousEdits: Array.from(
+      container.querySelectorAll('.review-document-previous-edits li'),
+      (edit) => edit.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    title: 'Another agent title',
+    body: 'Another latest draft body.',
+    previousEdits: [
+      'frontmatter.titleMy titleCopy',
+      'bodyMy draft body.Copy',
+      'frontmatter.titleSecond titleCopy',
+      'bodySecond draft body.Copy',
+    ],
+  })
+})
+
 it('shows a PR conflict toast whose Compare button opens the draft comparison', async () => {
   let documentRequests = 0
   let actionRequested = false
@@ -347,6 +527,14 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
   await waitForState(
     () => container.querySelector('.review-document-conflict-band') !== null,
   )
+  await act(async () => {
+    await page
+      .getByRole('button', { name: 'Close session status panel' })
+      .click()
+  })
+  await waitForState(
+    () => container.querySelector('.session-status-panel') === null,
+  )
   const compareButton = container.querySelector<HTMLButtonElement>(
     '.async-action-item--toast button',
   )
@@ -358,6 +546,9 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
 
   const snapshot = () => ({
     toast: container.querySelector('.async-action-item--toast strong')
+      ?.textContent,
+    panelOpen: container.querySelector('.session-status-panel') !== null,
+    activeTab: container.querySelector('[role="tab"][aria-selected="true"]')
       ?.textContent,
     comparison: {
       title: container.querySelector('.review-document-conflict h2')
@@ -376,6 +567,8 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
   })
   expect(snapshot()).toEqual({
     toast: 'Did not create PR · draft was rewritten',
+    panelOpen: true,
+    activeTab: 'Review1',
     comparison: {
       title: 'Draft was rewritten',
       rows: [

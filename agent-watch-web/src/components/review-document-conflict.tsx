@@ -2,7 +2,10 @@ import '#components/review-document-conflict.css'
 
 import { CodeBlockCopyButton } from '#components/code-block-copy-button'
 import type { ReviewDocumentResponse } from '#components/conversation-pane-response'
-import type { ReviewDocumentPreviousEdit } from '#components/review-document-conflict-model'
+import {
+  reviewDocumentFieldChanges,
+  type ReviewDocumentPreviousEdit,
+} from '#components/review-document-conflict-model'
 import { useCopyToClipboard } from '#components/use-copy-to-clipboard'
 import type { JsonValue } from '#types'
 
@@ -10,18 +13,20 @@ type ConflictDiffProps = {
   frontmatter: JsonValue
   body: string
   latestDocument: ReviewDocumentResponse | null
+  refreshError?: string | null
   onBackToEditing: () => void
+  onRetryLatest: () => void
   onKeepMyVersion: () => void
   onUseLatestAndReedit: () => void
 }
-
-type DiffRow = { field: string; mine: string; latest: string }
 
 export function ConflictDiff({
   frontmatter,
   body,
   latestDocument,
+  refreshError = null,
   onBackToEditing,
+  onRetryLatest,
   onKeepMyVersion,
   onUseLatestAndReedit,
 }: ConflictDiffProps) {
@@ -31,18 +36,31 @@ export function ConflictDiff({
         className="review-document-conflict"
         aria-label="Draft comparison"
       >
-        <p role="status">Loading the agent's latest draft…</p>
+        <p role="status">
+          {refreshError === null
+            ? "Loading the agent's latest draft…"
+            : `Could not load the agent's latest draft: ${refreshError}`}
+        </p>
+        {refreshError === null ? null : (
+          <button type="button" onClick={onRetryLatest}>
+            Retry latest draft
+          </button>
+        )}
         <button type="button" onClick={onBackToEditing}>
           Back to editing
         </button>
       </section>
     )
   }
-  const rows = diffJsonValues(
+  const rows = reviewDocumentFieldChanges(
     frontmatter,
     latestDocument.frontmatter,
     'frontmatter',
-  )
+  ).map(({ field, before, after }) => ({
+    field,
+    mine: before,
+    latest: after,
+  }))
   if (body !== latestDocument.body) {
     rows.push({ field: 'body', mine: body, latest: latestDocument.body })
   }
@@ -120,47 +138,4 @@ function PreviousEdit({ edit }: { edit: ReviewDocumentPreviousEdit }) {
       <CodeBlockCopyButton status={status} onCopy={copy} />
     </li>
   )
-}
-
-function diffJsonValues(
-  mine: JsonValue,
-  latest: JsonValue,
-  path: string,
-): DiffRow[] {
-  if (JSON.stringify(mine) === JSON.stringify(latest)) return []
-  if (isRecord(mine) && isRecord(latest)) {
-    const keys = new Set([...Object.keys(mine), ...Object.keys(latest)])
-    return [...keys].flatMap((key) => {
-      const mineHasKey = Object.hasOwn(mine, key)
-      const latestHasKey = Object.hasOwn(latest, key)
-      const mineValue = mine[key]
-      const latestValue = latest[key]
-      if (!mineHasKey || !latestHasKey) {
-        return [
-          {
-            field: `${path}.${key}`,
-            mine:
-              mineHasKey && mineValue !== undefined
-                ? formatJson(mineValue)
-                : '(removed)',
-            latest:
-              latestHasKey && latestValue !== undefined
-                ? formatJson(latestValue)
-                : '(removed)',
-          },
-        ]
-      }
-      if (mineValue === undefined || latestValue === undefined) return []
-      return diffJsonValues(mineValue, latestValue, `${path}.${key}`)
-    })
-  }
-  return [{ field: path, mine: formatJson(mine), latest: formatJson(latest) }]
-}
-
-function isRecord(value: JsonValue): value is { [key: string]: JsonValue } {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function formatJson(value: JsonValue) {
-  return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
 }

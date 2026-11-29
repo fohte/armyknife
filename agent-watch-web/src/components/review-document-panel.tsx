@@ -58,6 +58,7 @@ type ReviewDocumentPanelProps = {
   onSubmit?: (action: ReviewDocumentAction) => void
   onCompare?: () => void
   onBackToEditing?: () => void
+  onRetryLatest?: () => void
   onKeepMyVersion?: () => void
   onUseLatestAndReedit?: () => void
 }
@@ -244,6 +245,7 @@ export function ReviewDocumentPanel({
   onSubmit = () => undefined,
   onCompare = () => undefined,
   onBackToEditing = () => undefined,
+  onRetryLatest = () => undefined,
   onKeepMyVersion = () => undefined,
   onUseLatestAndReedit = () => undefined,
 }: ReviewDocumentPanelProps) {
@@ -303,7 +305,8 @@ export function ReviewDocumentPanel({
             Updated to the agent's latest · {formatConflictTime(syncedAt)}
           </p>
         ) : null}
-        {conflict === 'band' ? (
+        {conflict === 'band' ||
+        (conflict === 'reedit' && newerVersionAvailable) ? (
           <div className="review-document-conflict-band" role="status">
             <span>
               Updated by the agent
@@ -317,7 +320,7 @@ export function ReviewDocumentPanel({
             </button>
           </div>
         ) : null}
-        {refreshError === null ? null : (
+        {refreshError === null || conflict === 'compare' ? null : (
           <p className="review-document-refresh-error" role="status">
             Could not check for a newer draft: {refreshError}
           </p>
@@ -327,13 +330,15 @@ export function ReviewDocumentPanel({
             frontmatter={frontmatter}
             body={body}
             latestDocument={latestDocument}
+            refreshError={refreshError}
             onBackToEditing={onBackToEditing}
+            onRetryLatest={onRetryLatest}
             onKeepMyVersion={onKeepMyVersion}
             onUseLatestAndReedit={onUseLatestAndReedit}
           />
         ) : (
           <>
-            {conflict === 'reedit' ? (
+            {conflict !== 'compare' && previousEdits.length > 0 ? (
               <PreviousReviewDocumentEdits edits={previousEdits} />
             ) : null}
             {isIssueDocument && (!isIssueDraft || showIssueDraftEditor) ? (

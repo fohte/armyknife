@@ -2551,3 +2551,75 @@ it('disables frontmatter and Markdown editing while a request is in progress', a
     finishDisabled: true,
   })
 })
+
+it('shows a new rewrite band while keeping previous edits in re-edit mode', () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={{
+          id: 'fixture-pr-draft',
+          kind: 'pr_draft',
+          target: { repository: 'sample-owner/sample-repository' },
+          isEditor: true,
+          canSave: true,
+          canFinish: true,
+        }}
+        frontmatter={{ title: 'My updated draft' }}
+        body="My updated body"
+        conflict="reedit"
+        newerVersionAvailable
+        previousEdits={[{ field: 'frontmatter.title', value: 'My first edit' }]}
+      />,
+    ),
+  )
+
+  const snapshot = () => ({
+    band: container.querySelector('.review-document-conflict-band')
+      ?.textContent,
+    previousEdits: Array.from(
+      container.querySelectorAll('.review-document-previous-edits li'),
+      (edit) => edit.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    band: 'Updated by the agent · your edits are keptCompare',
+    previousEdits: ['frontmatter.titleMy first editCopy'],
+  })
+})
+
+it('offers a retry when the latest draft cannot be loaded for comparison', async () => {
+  let retryCount = 0
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        frontmatter={{ title: 'My draft' }}
+        body="My body"
+        conflict="compare"
+        refreshError="The server could not be reached."
+        onRetryLatest={() => {
+          retryCount += 1
+        }}
+      />,
+    ),
+  )
+  await act(async () => {
+    await page.getByRole('button', { name: 'Retry latest draft' }).click()
+  })
+
+  const snapshot = () => ({
+    status: container.querySelector('.review-document-conflict [role="status"]')
+      ?.textContent,
+    retryCount,
+    backButton: container.querySelector(
+      '.review-document-conflict button:last-child',
+    )?.textContent,
+  })
+  expect(snapshot()).toEqual({
+    status:
+      "Could not load the agent's latest draft: The server could not be reached.",
+    retryCount: 1,
+    backButton: 'Back to editing',
+  })
+})

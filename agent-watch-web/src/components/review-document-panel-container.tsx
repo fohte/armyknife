@@ -127,6 +127,7 @@ export function ReviewDocumentPanelContainer({
       onBackToEditing={() => {
         updateState((current) => ({ ...current, conflictView: 'band' }))
       }}
+      onRetryLatest={refreshDocument}
       onKeepMyVersion={() => {
         const keptState = keepReviewDocumentEditsOnLatest(state)
         const keptDocument = keptState.document
@@ -162,10 +163,13 @@ export function ReviewDocumentPanelContainer({
             prConflictPending: false,
             newerVersionAvailable: false,
             conflictView: 'reedit',
-            previousEdits: reviewDocumentPreviousEdits(
-              current.loadedDocument,
-              current.document,
-            ),
+            previousEdits: [
+              ...(current.previousEdits ?? []),
+              ...reviewDocumentPreviousEdits(
+                current.loadedDocument,
+                current.document,
+              ),
+            ],
             syncedAt: null,
           }
         })
