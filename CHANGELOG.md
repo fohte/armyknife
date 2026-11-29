@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1051](https://github.com/fohte/armyknife/compare/v0.1.1050...v0.1.1051) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** allow sessions to wait ([#2540](https://github.com/fohte/armyknife/issues/2540)) ([821846a](https://github.com/fohte/armyknife/commit/821846a1c06a48abb2d6ece070b1685ff5e5505e))
+
 ## [0.1.1050](https://github.com/fohte/armyknife/compare/v0.1.1049...v0.1.1050) (2026-11-29)
 
 
