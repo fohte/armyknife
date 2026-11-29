@@ -258,24 +258,26 @@ export function UserWithContent({
                 </svg>
               )}
             </span>
-            <span>
-              <strong>
+            <div className="chat-undelivered-description-copy">
+              <div>
+                <strong>
+                  {undeliveredState === 'resending'
+                    ? 'Resending…'
+                    : undeliveredCount > 1
+                      ? `${String(undeliveredCount)} messages were not delivered.`
+                      : 'Not delivered.'}
+                </strong>{' '}
                 {undeliveredState === 'resending'
-                  ? 'Resending…'
-                  : undeliveredCount > 1
-                    ? `${String(undeliveredCount)} messages were not delivered.`
-                    : 'Not delivered.'}
-              </strong>{' '}
-              {undeliveredState === 'resending'
-                ? 'It is sent once the session is running.'
-                : `The session exited before it read ${undeliveredCount > 1 ? 'them.' : 'this message.'}`}
-            </span>
+                  ? 'It is sent once the session is running.'
+                  : `The session exited before it read ${undeliveredCount > 1 ? 'them.' : 'this message.'}`}
+              </div>
+              {undeliveredError === undefined ? null : (
+                <p className="chat-undelivered-error" role="alert">
+                  {undeliveredError}
+                </p>
+              )}
+            </div>
           </div>
-          {undeliveredError === undefined ? null : (
-            <p className="chat-undelivered-error" role="alert">
-              {undeliveredError}
-            </p>
-          )}
           {undeliveredMessageIds.length === 0 ||
           undeliveredState === 'resending' ? null : (
             <div className="chat-undelivered-actions">

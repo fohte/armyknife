@@ -462,6 +462,28 @@ it('reports a single-message resend failure in the band and toast', async () => 
   })
 })
 
+it('does not apply a single resend failure position to a later group', async () => {
+  const fetchMock = vi.fn<typeof fetch>(() =>
+    Promise.resolve(
+      Response.json({ error: 'attachment unavailable' }, { status: 409 }),
+    ),
+  )
+  const { onRefresh, reached } = refreshSignal()
+  vi.stubGlobal('fetch', fetchMock)
+  renderHarness({ messageIds: [firstMessageId], onRefresh })
+
+  await act(async () => {
+    await userEvent.click(getButton('resend'))
+    await reached
+  })
+
+  renderHarness({ messageIds: [firstMessageId, secondMessageId], onRefresh })
+
+  expect(container.querySelector('[data-testid="error"]')?.textContent).toEqual(
+    '1 of 2 messages failed: attachment unavailable',
+  )
+})
+
 it('continues discarding later messages after one discard fails', async () => {
   const fetchMock = vi.fn<typeof fetch>((input) => {
     return Promise.resolve(
@@ -579,11 +601,11 @@ it('reports every message unsent when the first resend fails', async () => {
     ],
     busy: 'idle',
     error:
-      'Resend stopped after 1 of 3 messages; 3 messages were not sent: attachment unavailable',
+      'Resend stopped at message 1 of 3; 3 messages were not sent: attachment unavailable',
     toast: {
       title: 'Undelivered message action failed',
       error:
-        'Resend stopped after 1 of 3 messages; 3 messages were not sent: attachment unavailable',
+        'Resend stopped at message 1 of 3; 3 messages were not sent: attachment unavailable',
     },
     refreshes: 1,
   })
@@ -628,11 +650,11 @@ it('reports failed and unattempted messages when a resend stops mid-group', asyn
     ],
     busy: 'idle',
     error:
-      'Resend stopped after 2 of 3 messages; 2 messages were not sent: attachment unavailable',
+      'Resend stopped at message 2 of 3; 2 messages were not sent: attachment unavailable',
     toast: {
       title: 'Undelivered message action failed',
       error:
-        'Resend stopped after 2 of 3 messages; 2 messages were not sent: attachment unavailable',
+        'Resend stopped at message 2 of 3; 2 messages were not sent: attachment unavailable',
     },
     refreshes: 1,
   })

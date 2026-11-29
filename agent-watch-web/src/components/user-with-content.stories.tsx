@@ -302,7 +302,7 @@ export const UndeliveredGroupResendStopped: Story = {
         'fixture-last-message-id',
       ],
       error:
-        'Resend stopped after 2 of 3 messages; 2 messages were not sent: The attachment is unavailable.',
+        'Resend stopped at message 2 of 3; 2 messages were not sent: The attachment is unavailable.',
       onResend: () => undefined,
       onDiscard: () => undefined,
     },

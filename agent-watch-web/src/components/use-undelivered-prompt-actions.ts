@@ -10,7 +10,7 @@ type UndeliveredPromptAction = BusyAction
 type PromptActionError = {
   message: string
   resendStop?: {
-    attemptedCount: number
+    failedMessagePosition: number
     totalCount: number
     unsentCount: number
   }
@@ -19,12 +19,12 @@ const actionPollTimeoutMs = 5_000
 const resumeActionTimeoutMs = 35_000
 
 function formatResendStop(
-  attemptedCount: number,
+  failedMessagePosition: number,
   totalCount: number,
   unsentCount: number,
   reason: string,
 ) {
-  return `Resend stopped after ${String(attemptedCount)} of ${String(totalCount)} messages; ${String(unsentCount)} ${unsentCount === 1 ? 'message was' : 'messages were'} not sent: ${reason}`
+  return `Resend stopped at message ${String(failedMessagePosition)} of ${String(totalCount)}; ${String(unsentCount)} ${unsentCount === 1 ? 'message was' : 'messages were'} not sent: ${reason}`
 }
 
 function isAborted(signal: AbortSignal) {
@@ -280,10 +280,10 @@ export function useUndeliveredPromptActions({
           if (result.isErr()) {
             nextErrors[messageId] = {
               message: result.error.message,
-              ...(action === 'resend'
+              ...(action === 'resend' && uniqueMessageIds.length > 1
                 ? {
                     resendStop: {
-                      attemptedCount: attemptedResendCount,
+                      failedMessagePosition: attemptedResendCount,
                       totalCount: uniqueMessageIds.length,
                       unsentCount:
                         uniqueMessageIds.length - successfulResendCount,
@@ -387,7 +387,7 @@ export function useUndeliveredPromptActions({
       if (resendError?.resendStop !== undefined) {
         const resendStop = resendError.resendStop
         return formatResendStop(
-          resendStop.attemptedCount,
+          resendStop.failedMessagePosition,
           resendStop.totalCount,
           resendStop.unsentCount,
           resendError.message,
