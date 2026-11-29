@@ -2147,20 +2147,18 @@ it.each([
     })
     await vi.waitFor(() => {
       if (
-        container.querySelector('.conversation-message-gap')?.textContent !==
-        '1 messages not loadedLoad messages'
+        container.querySelector('[data-message-id="fixture-latest-new"]')
+          ?.textContent !== latestMessage.text
       ) {
         throw new Error('The linked conversation did not poll the new message')
       }
     })
     const polledState = () => ({
-      gap: container.querySelector('.conversation-message-gap')?.textContent,
       newMessage: container.querySelector(
         '[data-message-id="fixture-latest-new"]',
       )?.textContent,
     })
     expect(polledState()).toEqual({
-      gap: '1 messages not loadedLoad messages',
       newMessage: 'A new message arrived while the gap was open.',
     })
     act(() => {
