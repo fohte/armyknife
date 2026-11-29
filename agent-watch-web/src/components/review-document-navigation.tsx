@@ -9,6 +9,7 @@ type ReviewDocumentNavigationProps = {
   summary?: ReviewDocumentSummary
   summaries?: readonly ReviewDocumentSummary[]
   title?: string
+  hideTitle?: boolean
   notices?: ReactNode
   canSave?: boolean
   busy?: boolean
@@ -144,6 +145,7 @@ export function ReviewDocumentNavigation({
   summary,
   summaries = [],
   title = '',
+  hideTitle = false,
   notices,
   canSave = true,
   busy = false,
@@ -194,51 +196,53 @@ export function ReviewDocumentNavigation({
       ) : null}
       {summary === undefined ? null : (
         <header className="review-document-header">
-          <div className="review-document-heading">
-            <div className="review-document-heading-context">
-              <span className="review-document-kind">
-                {kindLabel(summary.kind)}
-              </span>
-              <span className="review-document-target">
-                {targetLabel(summary)}
-              </span>
-              <span className="review-document-editor-status">
-                <span
-                  aria-hidden="true"
-                  className={`review-document-dot${summary.isEditor ? ' review-document-dot--editor' : ''}`}
-                />
-                <EditorStatus summary={summary} />
-              </span>
-            </div>
-            {notices == null ? null : (
-              <div className="review-document-navigation-notices">
-                {notices}
-              </div>
-            )}
-            {summary.kind === 'pr_draft' ? (
-              <label className="review-document-title-field">
-                <span className="review-document-title-label">
-                  PR title <code>title</code>
-                </span>
-                <input
-                  aria-label="Draft title"
-                  className="review-document-title-input"
-                  disabled={!canSave || busy}
-                  value={title}
-                  onChange={(event) => {
-                    onTitleChange?.(event.currentTarget.value)
-                  }}
-                />
-              </label>
-            ) : (
-              <h2 className="review-document-title">
-                {documentTitle(summary, title)}
-              </h2>
-            )}
-            {description === null ? null : (
-              <p className="review-document-description">{description}</p>
-            )}
+          <div className="review-document-heading-context">
+            <span className="review-document-kind">
+              {kindLabel(summary.kind)}
+            </span>
+            <span className="review-document-target">
+              {targetLabel(summary)}
+            </span>
+            <span className="review-document-editor-status">
+              <span
+                aria-hidden="true"
+                className={`review-document-dot${summary.isEditor ? ' review-document-dot--editor' : ''}`}
+              />
+              <EditorStatus summary={summary} />
+            </span>
           </div>
+          {notices == null ? null : (
+            <div className="review-document-navigation-notices">{notices}</div>
+          )}
+          {hideTitle && description === null ? null : (
+            <div className="review-document-heading">
+              {summary.kind === 'pr_draft' ? (
+                hideTitle ? null : (
+                  <label className="review-document-title-field">
+                    <span className="review-document-title-label">
+                      PR title <code>title</code>
+                    </span>
+                    <input
+                      aria-label="Draft title"
+                      className="review-document-title-input"
+                      disabled={!canSave || busy}
+                      value={title}
+                      onChange={(event) => {
+                        onTitleChange?.(event.currentTarget.value)
+                      }}
+                    />
+                  </label>
+                )
+              ) : (
+                <h2 className="review-document-title">
+                  {documentTitle(summary, title)}
+                </h2>
+              )}
+              {description === null ? null : (
+                <p className="review-document-description">{description}</p>
+              )}
+            </div>
+          )}
         </header>
       )}
     </>

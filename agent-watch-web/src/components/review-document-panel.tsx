@@ -302,6 +302,7 @@ export function ReviewDocumentPanel({
             ? frontmatter['title']
             : ''
         }
+        hideTitle={conflict === 'compare'}
         canSave={canSave}
         busy={busy}
         notices={

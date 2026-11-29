@@ -1982,6 +1982,131 @@ it('omits the frontmatter section when a PR draft has only its title', () => {
   })
 })
 
+it('starts the comparison below the draft status row without the title input', () => {
+  const summary = {
+    id: 'fixture-pr-draft',
+    kind: 'pr_draft' as const,
+    target: { repository: 'example/service', branch: 'retry-policy' },
+    isEditor: true,
+    canSave: true,
+    canFinish: true,
+  }
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={summary}
+        summaries={[summary]}
+        frontmatter={{ title: 'My draft' }}
+        body="## Why\nMy reason."
+        conflict="compare"
+        baseDocument={{
+          id: summary.id,
+          revision: 'fixture-opened-revision',
+          frontmatter: { title: 'My draft' },
+          body: '## Why\nMy reason.',
+        }}
+        latestDocument={{
+          id: summary.id,
+          revision: 'fixture-latest-revision',
+          frontmatter: { title: 'Agent draft' },
+          body: '## Why\nAgent reason.',
+        }}
+      />,
+    ),
+  )
+
+  const snapshot = () => {
+    const statusRow = container.querySelector(
+      '.review-document-heading-context',
+    )
+    const comparison = container.querySelector('.review-document-conflict')
+    return {
+      draftTitle: container.querySelector('input[aria-label="Draft title"]'),
+      comparisonFollowsStatusRow:
+        statusRow !== null &&
+        comparison !== null &&
+        (statusRow.compareDocumentPosition(comparison) &
+          Node.DOCUMENT_POSITION_FOLLOWING) !==
+          0,
+    }
+  }
+  expect(snapshot()).toEqual({
+    draftTitle: null,
+    comparisonFollowsStatusRow: true,
+  })
+})
+
+it('marks nested conflict rows from the version Keep my version will retain', () => {
+  const summary = {
+    id: 'fixture-pr-draft',
+    kind: 'pr_draft' as const,
+    target: { repository: 'example/service', branch: 'retry-policy' },
+    isEditor: true,
+    canSave: true,
+    canFinish: true,
+  }
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={summary}
+        frontmatter={{ x: { a: 1 } }}
+        body=""
+        conflict="compare"
+        baseDocument={{
+          id: summary.id,
+          revision: 'fixture-opened-revision',
+          frontmatter: {},
+          body: '',
+        }}
+        latestDocument={{
+          id: summary.id,
+          revision: 'fixture-latest-revision',
+          frontmatter: { x: { b: 2 } },
+          body: '',
+        }}
+      />,
+    ),
+  )
+
+  const snapshot = () =>
+    Array.from(
+      container.querySelectorAll('.review-document-conflict-row'),
+      (row) => ({
+        field: row.querySelector('header strong')?.textContent,
+        actor: row.querySelector('.review-document-conflict-actor')
+          ?.textContent,
+        actorClass: row.querySelector('.review-document-conflict-actor')
+          ?.className,
+        values: Array.from(
+          row.querySelectorAll('.review-document-conflict-value'),
+          (value) =>
+            value.querySelector('pre')?.textContent ??
+            value.querySelector('.review-document-conflict-missing')
+              ?.textContent ??
+            null,
+        ),
+      }),
+    )
+  expect(snapshot()).toEqual([
+    {
+      field: 'x.a',
+      actor: 'You changed this',
+      actorClass:
+        'review-document-conflict-actor review-document-conflict-actor--yours',
+      values: ['1', '(removed in the latest)'],
+    },
+    {
+      field: 'x.b',
+      actor: 'You changed this',
+      actorClass:
+        'review-document-conflict-actor review-document-conflict-actor--yours',
+      values: ['(not in your version)', '2'],
+    },
+  ])
+})
+
 it('keeps a queued draft readable while disabling editing and review actions', async () => {
   await page.viewport(390, 844)
   const summary = {
@@ -2669,7 +2794,7 @@ it('dismisses the loaded latest notice and keeps the previous edits', async () =
     sectionOrder: 'Your section order: ## What → ## Why → ## New',
     previousEdits: [
       'PR titleMy titleCopy',
-      '## NewYour section order: ## What → ## Why → ## New+ Novel.Copy',
+      '## NewYour section order: ## What → ## Why → ## NewNovel.Copy',
     ],
     dismissCount: 1,
   })

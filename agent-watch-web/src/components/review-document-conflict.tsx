@@ -114,14 +114,13 @@ export function ConflictDiff({
   )
 }
 function ConflictFieldCard({ row }: { row: ReviewDocumentConflictField }) {
-  const who = row.latestChanged
-    ? row.latest === null
-      ? 'The agent removed this'
-      : row.yoursChanged
-        ? 'You changed this'
+  const source = row.keepSource
+  const who =
+    source === 'yours'
+      ? 'You changed this'
+      : row.latest === null
+        ? 'The agent removed this'
         : 'The agent changed this'
-    : 'You changed this'
-  const source = who === 'You changed this' ? 'yours' : 'latest'
 
   return (
     <article className="review-document-conflict-row">
@@ -134,18 +133,8 @@ function ConflictFieldCard({ row }: { row: ReviewDocumentConflictField }) {
           {who}
         </span>
       </header>
-      <ConflictValue
-        base={row.base}
-        value={row.yours}
-        source="yours"
-        kept={row.keepSource === 'yours'}
-      />
-      <ConflictValue
-        base={row.base}
-        value={row.latest}
-        source="latest"
-        kept={row.keepSource === 'latest'}
-      />
+      <ConflictValue base={row.base} value={row.yours} source="yours" />
+      <ConflictValue base={row.base} value={row.latest} source="latest" />
     </article>
   )
 }
@@ -154,22 +143,24 @@ function ConflictValue({
   base,
   value,
   source,
-  kept,
 }: {
   base: string | null
   value: string | null
   source: 'yours' | 'latest'
-  kept: boolean
 }) {
-  const lines = useMemo(
-    () => (value === null ? [] : diffReviewDocumentLines(base ?? '', value)),
+  const changedLines = useMemo(
+    () =>
+      value === null
+        ? []
+        : diffReviewDocumentLines(base ?? '', value).filter(
+            (line) => line.kind === 'added',
+          ),
     [base, value],
   )
 
   return (
     <div
-      className={`review-document-conflict-value review-document-conflict-value--${source}${kept ? '' : ' review-document-conflict-value--not-kept'}`}
-      data-kept={kept}
+      className={`review-document-conflict-value review-document-conflict-value--${source}`}
     >
       <strong>{source === 'yours' ? 'Yours' : 'Latest'}</strong>
       {value === null ? (
@@ -182,22 +173,9 @@ function ConflictValue({
         <span className="review-document-conflict-missing">(empty)</span>
       ) : (
         <pre>
-          {lines.map((line, index) => (
-            <span
-              className="review-document-conflict-line"
-              data-diff-kind={line.kind}
-              key={`${line.kind}:${String(index)}`}
-            >
-              <span className="review-document-conflict-line-prefix">
-                {line.kind === 'added'
-                  ? '+'
-                  : line.kind === 'removed'
-                    ? '−'
-                    : ' '}
-              </span>
-              <span className="review-document-conflict-line-content">
-                {line.text.length === 0 ? '\u00a0' : line.text}
-              </span>
+          {changedLines.map((line, index) => (
+            <span className="review-document-conflict-line" key={String(index)}>
+              {line.text.length === 0 ? '\u00a0' : line.text}
             </span>
           ))}
         </pre>
@@ -287,16 +265,14 @@ function PreviousEdit({
     () =>
       edit.isBodySection === true
         ? diffReviewDocumentLines(edit.before ?? '', edit.value).filter(
-            (line) => line.kind !== 'context',
+            (line) => line.kind === 'added',
           )
         : [],
     [edit.before, edit.isBodySection, edit.value],
   )
   const copyValue =
     edit.isBodySection === true
-      ? changedLines
-          .map((line) => `${line.kind === 'added' ? '+' : '−'} ${line.text}`)
-          .join('\n')
+      ? changedLines.map((line) => line.text).join('\n')
       : edit.value
   const { status, copy } = useCopyToClipboard(copyValue)
   return (
@@ -311,14 +287,8 @@ function PreviousEdit({
         {edit.isBodySection === true ? (
           <pre>
             {changedLines.map((line, index) => (
-              <span
-                data-diff-kind={line.kind}
-                key={`${line.kind}:${String(index)}`}
-              >
-                <span aria-hidden="true">
-                  {line.kind === 'added' ? '+' : '−'}{' '}
-                </span>
-                {line.text}
+              <span key={String(index)}>
+                {line.text.length === 0 ? '\u00a0' : line.text}
               </span>
             ))}
           </pre>

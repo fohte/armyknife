@@ -471,7 +471,7 @@ it('loads the latest draft and keeps the prior edits available after Use latest 
       container.querySelector<HTMLInputElement>('[aria-label="Draft title"]')
         ?.value === 'Original title',
   )
-  await editDraft('My title', 'My draft body.')
+  await editDraft('My title', '- My draft body.')
   act(() => {
     window.dispatchEvent(new Event('review-documents-changed'))
   })
@@ -503,7 +503,7 @@ it('loads the latest draft and keeps the prior edits available after Use latest 
     previousEdits: [
       { text: 'PR titleMy titleCopy', copy: 'Copy' },
       {
-        text: 'Body− Original draft body.+ My draft body.Copy',
+        text: 'Body- My draft body.Copy',
         copy: 'Copy',
       },
     ],
@@ -538,7 +538,7 @@ it('keeps edits from each re-edit available after another rewrite', async () => 
       container.querySelector<HTMLInputElement>('[aria-label="Draft title"]')
         ?.value === 'Original title',
   )
-  await editDraft('My title', 'My draft body.')
+  await editDraft('My title', '- My draft body.')
   act(() => {
     window.dispatchEvent(new Event('review-documents-changed'))
   })
@@ -578,9 +578,9 @@ it('keeps edits from each re-edit available after another rewrite', async () => 
     body: 'Another latest draft body.',
     previousEdits: [
       'PR titleMy titleCopy',
-      'Body− Original draft body.+ My draft body.Copy',
+      'Body- My draft body.Copy',
       'PR titleSecond titleCopy',
-      'Body− Latest draft body.+ Second draft body.Copy',
+      'BodySecond draft body.Copy',
     ],
   })
 })
@@ -690,15 +690,9 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
             row.querySelectorAll('.review-document-conflict-value'),
             (value) => ({
               label: value.querySelector('strong')?.textContent,
-              kept: value.getAttribute('data-kept') === 'true',
               lines: Array.from(
-                value.querySelectorAll('[data-diff-kind]'),
-                (line) => ({
-                  kind: line.getAttribute('data-diff-kind'),
-                  text: line.querySelector(
-                    '.review-document-conflict-line-content',
-                  )?.textContent,
-                }),
+                value.querySelectorAll('.review-document-conflict-line'),
+                (line) => line.textContent,
               ),
             }),
           ),
@@ -730,67 +724,24 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
           field: 'title',
           actor: 'You changed this',
           values: [
-            {
-              label: 'Yours',
-              kept: true,
-              lines: [
-                { kind: 'removed', text: 'Original title' },
-                { kind: 'added', text: 'My title' },
-              ],
-            },
-            {
-              label: 'Latest',
-              kept: false,
-              lines: [
-                { kind: 'removed', text: 'Original title' },
-                { kind: 'added', text: 'Agent title' },
-              ],
-            },
+            { label: 'Yours', lines: ['My title'] },
+            { label: 'Latest', lines: ['Agent title'] },
           ],
         },
         {
           field: 'unchanged',
           actor: 'The agent changed this',
           values: [
-            {
-              label: 'Yours',
-              kept: false,
-              lines: [{ kind: 'context', text: 'Original value' }],
-            },
-            {
-              label: 'Latest',
-              kept: true,
-              lines: [
-                { kind: 'removed', text: 'Original value' },
-                { kind: 'added', text: 'Agent value' },
-              ],
-            },
+            { label: 'Yours', lines: [] },
+            { label: 'Latest', lines: ['Agent value'] },
           ],
         },
         {
           field: 'Body',
           actor: 'You changed this',
           values: [
-            {
-              label: 'Yours',
-              kept: true,
-              lines: [
-                { kind: 'context', text: 'Opening line.' },
-                { kind: 'removed', text: 'Original middle line.' },
-                { kind: 'added', text: 'My middle line.' },
-                { kind: 'context', text: 'Closing line.' },
-              ],
-            },
-            {
-              label: 'Latest',
-              kept: false,
-              lines: [
-                { kind: 'context', text: 'Opening line.' },
-                { kind: 'removed', text: 'Original middle line.' },
-                { kind: 'added', text: 'Latest middle line.' },
-                { kind: 'context', text: 'Closing line.' },
-              ],
-            },
+            { label: 'Yours', lines: ['My middle line.'] },
+            { label: 'Latest', lines: ['Latest middle line.'] },
           ],
         },
       ],

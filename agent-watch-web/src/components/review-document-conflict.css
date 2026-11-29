@@ -10,6 +10,7 @@
 .review-document-conflict-band {
   box-sizing: border-box;
   display: flex;
+  width: 100%;
   min-height: 40px;
   flex: 0 0 auto;
   align-items: center;
@@ -17,7 +18,7 @@
   gap: 12px;
   border-bottom: 1px solid #3a2f0b;
   padding: 8px 18px;
-  color: #fafafa;
+  color: #fef3c7;
   background: #1c1708;
   font-size: 12px;
 }
@@ -32,7 +33,7 @@
   min-height: 30px;
   flex: 0 0 auto;
   border: 1px solid #3f3f46;
-  border-radius: 5px;
+  border-radius: 0;
   padding: 3px 10px;
   color: #18181b;
   background: #fafafa;
@@ -79,6 +80,7 @@
   margin: 0;
   color: #fafafa;
   font-size: 14px;
+  font-weight: 700;
 }
 
 .review-document-conflict-heading p {
@@ -107,8 +109,8 @@
 .review-document-previous-edits button {
   min-height: 30px;
   flex: 0 0 auto;
-  border: 1px solid #52525b;
-  border-radius: 5px;
+  border: 1px solid #3f3f46;
+  border-radius: 0;
   padding: 4px 9px;
   color: #e4e4e7;
   background: transparent;
@@ -118,9 +120,9 @@
 }
 
 .review-document-conflict-heading button {
-  border: 0;
-  padding: 0;
-  color: #d4d4d8;
+  min-height: 30px;
+  padding: 4px 9px;
+  color: #e4e4e7;
   white-space: nowrap;
 }
 
@@ -197,10 +199,6 @@
   background: #2a2108;
 }
 
-.review-document-conflict-value--not-kept {
-  opacity: 0.46;
-}
-
 .review-document-conflict-value > strong {
   color: #93c5fd;
   font-size: 11px;
@@ -224,23 +222,6 @@
 .review-document-conflict-line {
   display: block;
   min-height: 1.6em;
-}
-
-.review-document-conflict-line[data-diff-kind='removed'] {
-  color: #a1a1aa;
-  text-decoration: line-through;
-}
-
-.review-document-conflict-line-prefix {
-  display: inline-block;
-  width: 1.25em;
-  color: #71717a;
-  font-weight: 700;
-}
-
-.review-document-conflict-line[data-diff-kind='added']
-  .review-document-conflict-line-prefix {
-  color: #d4d4d8;
 }
 
 .review-document-conflict-missing {
@@ -270,19 +251,20 @@
 .review-document-conflict-actions button {
   height: 30px;
   min-height: 30px;
-  border: 1px solid #52525b;
+  border: 1px solid #fafafa;
   border-radius: 0;
   padding: 0 12px;
   color: #fafafa;
   background: transparent;
   font-size: 12px;
+  font-weight: 700;
 }
 
 .review-document-conflict-actions p {
   margin: 0;
   color: #8b8b94;
   font-size: 11.5px;
-  text-align: right;
+  text-align: left;
 }
 
 .review-document-conflict-actions[data-mobile='true'] > div {
@@ -296,14 +278,17 @@
 }
 
 .review-document-previous-edits {
+  box-sizing: border-box;
   display: flex;
+  width: 100%;
   min-width: 0;
   flex: 0 0 auto;
   flex-direction: column;
   gap: 10px;
-  margin: 8px 14px;
-  border: 1px solid #1e3a5f;
-  padding: 10px;
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid #1e3a5f;
+  padding: 10px 18px;
   color: #dbeafe;
   background: #0c1626;
 }
@@ -325,7 +310,7 @@
   min-height: auto;
   border: 0;
   padding: 0;
-  color: #93c5fd;
+  color: #a1a1aa;
   background: transparent;
   font: inherit;
   cursor: pointer;
@@ -343,10 +328,10 @@
 .review-document-previous-edits li {
   display: flex;
   min-width: 0;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
   border: 1px solid #1e3a5f;
-  padding: 8px;
+  padding: 6px 6px 6px 10px;
   background: #0a0a0a;
 }
 
@@ -369,22 +354,15 @@
 .review-document-previous-edits pre {
   color: #dbeafe;
   font-size: 12px;
-}
-
-.review-document-previous-edits pre [data-diff-kind='removed'] {
-  display: block;
-  color: #a1a1aa;
-  text-decoration: line-through;
-}
-
-.review-document-previous-edits pre [data-diff-kind='added'] {
-  display: block;
-  color: #dbeafe;
+  font-family: inherit;
 }
 
 .review-document-previous-edit-copy {
   min-width: 54px;
-  color: #93c5fd !important;
+  align-self: center;
+  border: 1px solid #3f3f46 !important;
+  color: #fafafa !important;
+  background: #0f0f0f !important;
 }
 
 @media (max-width: 480px) {
@@ -456,16 +434,11 @@
   }
 
   .review-document-previous-edits {
-    margin: 8px 10px;
-    padding: 10px;
+    padding: 8px 16px;
   }
 
   .review-document-reedit-heading {
     align-items: flex-start;
-  }
-
-  .review-document-previous-edits li {
-    align-items: center;
   }
 
   .review-document-previous-edit-copy {
