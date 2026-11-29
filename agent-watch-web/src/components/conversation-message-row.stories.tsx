@@ -47,6 +47,7 @@ export const AssistantMessage: Story = {
 export const AssistantMessageActionsAreVisible: Story = {
   name: 'The assistant message toolbar offers link and text copying',
   args: {
+    sessionId: 'session-fixture',
     message: {
       type: 'assistant',
       id: 'message-fixture',

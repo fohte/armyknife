@@ -1,7 +1,7 @@
 import '#components/message-actions.css'
 
 import { Button } from '@fohte/ui/button'
-import { Copy, Link2 } from 'lucide-react'
+import { Copy, Link } from 'lucide-react'
 import type {
   FocusEvent as ReactFocusEvent,
   PointerEvent as ReactPointerEvent,
@@ -231,7 +231,7 @@ export function MessageActions({
               type="button"
               onClick={copyMessageLink}
             >
-              <Link2 aria-hidden="true" size={13} />
+              <Link aria-hidden="true" size={13} />
               Copy link
             </button>
           ) : null}
@@ -275,7 +275,7 @@ export function MessageActions({
                 role="menuitem"
                 onClick={copyMessageLink}
               >
-                <Link2 aria-hidden="true" size={18} />
+                <Link aria-hidden="true" size={18} />
                 Copy link
               </Button>
             ) : null}

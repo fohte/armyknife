@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
+import { MessageActions } from '#components/message-actions'
 import { MessageActionsFeedback } from '#components/message-actions-feedback'
 
 const meta = {
@@ -7,6 +8,22 @@ const meta = {
   args: {
     message: 'Message text copied',
   },
+  decorators: [
+    (Story) => (
+      <div style={{ paddingTop: 56 }}>
+        <MessageActions
+          messageId="message-fixture"
+          menuOpen
+          sessionId="session-fixture"
+          text="Message preview"
+          isMobile={false}
+        >
+          <p>Message preview</p>
+          <Story />
+        </MessageActions>
+      </div>
+    ),
+  ],
 } satisfies Meta<typeof MessageActionsFeedback>
 
 export default meta
