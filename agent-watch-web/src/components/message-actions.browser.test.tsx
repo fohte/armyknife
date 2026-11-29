@@ -103,6 +103,7 @@ it.each([
       configurable: true,
       value: { writeText },
     })
+    if (isMobile) container.style.paddingTop = '60px'
     render({ isMobile, menuOpen: isMobile })
     if (!isMobile) await hoverMessage()
 

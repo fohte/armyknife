@@ -27,7 +27,7 @@ export const PhoneMenuIsVisible: Story = {
     isMobile: true,
   },
   render: (args) => (
-    <div style={{ padding: 10 }}>
+    <div style={{ padding: '54px 10px 10px' }}>
       <MessageActions {...args} />
     </div>
   ),

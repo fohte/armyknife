@@ -208,12 +208,12 @@ it('keeps desktop toolbars clear of long first lines and previous messages', () 
       marginTop: '14px',
     },
     {
-      toolbarVisible: false,
+      toolbarVisible: true,
       firstLineFillsColumn: true,
       toolbarOverlapsFirstLine: false,
       toolbarOverlapsPreviousMessage: false,
-      paddingTop: '0px',
-      marginTop: '0px',
+      paddingTop: '8px',
+      marginTop: '-8px',
     },
   ])
 })

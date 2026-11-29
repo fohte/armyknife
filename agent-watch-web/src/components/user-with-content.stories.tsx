@@ -99,6 +99,11 @@ export const PhoneUserMessageActionsAreVisible: Story = {
     messageActionsOpen: true,
     messageActionsIndex: 0,
   },
+  render: (args) => (
+    <div style={{ padding: '54px 10px 10px' }}>
+      <UserWithContent {...args} />
+    </div>
+  ),
 }
 
 export const NavigationTargetIsHighlighted: Story = {
