@@ -229,8 +229,55 @@ fn run_tq_output(args: &[String]) -> Result<std::process::Output> {
 #[cfg(test)]
 mod tests {
     use indoc::indoc;
+    use rstest::rstest;
 
     use super::*;
+
+    #[rstest]
+    #[case::pull_request_url(
+        "https://github.com/example/project/pull/17",
+        vec![
+            "github".to_string(),
+            "resolve".to_string(),
+            "https://github.com/example/project/pull/17".to_string(),
+        ],
+    )]
+    fn builds_github_resolve_args(#[case] url: &str, #[case] expected: Vec<String>) {
+        assert_eq!(build_github_resolve_args(url), expected);
+    }
+
+    #[rstest]
+    #[case::linked_with_description(
+        indoc! {r#"
+            {
+              "linked": true,
+              "task": {
+                "number": 42,
+                "title": "Update sample settings",
+                "status": "in_progress",
+                "description": "- [ ] Add a sample setting"
+              }
+            }
+        "#},
+        crate::infra::tq::TqGithubResolve {
+            linked: true,
+            task: Some(crate::infra::tq::TqGithubResolvedTask {
+                number: 42,
+                title: "Update sample settings".to_string(),
+                status: "in_progress".to_string(),
+                description: Some("- [ ] Add a sample setting".to_string()),
+            }),
+        },
+    )]
+    fn parses_github_resolve_response(
+        #[case] json: &str,
+        #[case] expected: crate::infra::tq::TqGithubResolve,
+    ) {
+        assert_eq!(
+            serde_json::from_str::<crate::infra::tq::TqGithubResolve>(json).unwrap(),
+            expected
+        );
+    }
 
     #[test]
     fn builds_checklist_link_update_args() {

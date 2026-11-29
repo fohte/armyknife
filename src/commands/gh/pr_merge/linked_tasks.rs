@@ -42,12 +42,28 @@ fn render_lookup_result(pr_url: &str, result: Result<TqGithubResolve, String>) -
 }
 
 fn render_task(task: &TqGithubResolvedTask) -> String {
-    let mut output = format!("tq task #{} [{}]: {}", task.number, task.status, task.title);
+    let mut output = format!(
+        "tq task #{} [{}]: {}",
+        task.number,
+        escape_terminal_controls(&task.status),
+        escape_terminal_controls(&task.title),
+    );
     for line in unchecked_criteria(task.description.as_deref()) {
         output.push('\n');
-        output.push_str(line);
+        output.push_str(&escape_terminal_controls(line));
     }
     output
+}
+
+fn escape_terminal_controls(value: &str) -> String {
+    value.chars().fold(String::new(), |mut escaped, character| {
+        if character.is_control() {
+            escaped.extend(character.escape_debug());
+        } else {
+            escaped.push(character);
+        }
+        escaped
+    })
 }
 
 fn unchecked_criteria(description: Option<&str>) -> impl Iterator<Item = &str> {
@@ -118,6 +134,20 @@ mod tests {
             }),
         }),
         LinkedTaskOutput::Task("tq task #42 [todo]: Update sample settings".to_string()),
+    )]
+    #[case::terminal_controls_are_escaped(
+        Ok(TqGithubResolve {
+            linked: true,
+            task: Some(TqGithubResolvedTask {
+                number: 42,
+                title: "\u{1b}[31mUpdate sample settings\u{1b}[0m".to_string(),
+                status: "todo".to_string(),
+                description: Some("- [ ] \u{1b}]8;;https://example.invalid\u{7}Details".to_string()),
+            }),
+        }),
+        LinkedTaskOutput::Task(
+            "tq task #42 [todo]: \\u{1b}[31mUpdate sample settings\\u{1b}[0m\n- [ ] \\u{1b}]8;;https://example.invalid\\u{7}Details".to_string()
+        ),
     )]
     #[case::tq_error(
         Err("tq github resolve failed".to_string()),
