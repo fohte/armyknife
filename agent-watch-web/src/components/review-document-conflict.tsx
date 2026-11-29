@@ -316,21 +316,23 @@ function PreviousEdit({
           <pre>{edit.value}</pre>
         )}
       </div>
-      <button
-        className="review-document-previous-edit-copy"
-        type="button"
-        aria-label={
-          status === 'copied'
-            ? `Copied ${edit.field} edit ${String(editNumber)}`
-            : status === 'failed'
-              ? `Could not copy ${edit.field} edit ${String(editNumber)}`
-              : `Copy ${edit.field} edit ${String(editNumber)}`
-        }
-        title={`Copy ${edit.field}`}
-        onClick={copy}
-      >
-        Copy
-      </button>
+      {copyValue.length === 0 ? null : (
+        <button
+          className="review-document-previous-edit-copy"
+          type="button"
+          aria-label={
+            status === 'copied'
+              ? `Copied ${edit.field} edit ${String(editNumber)}`
+              : status === 'failed'
+                ? `Could not copy ${edit.field} edit ${String(editNumber)}`
+                : `Copy ${edit.field} edit ${String(editNumber)}`
+          }
+          title={`Copy ${edit.field}`}
+          onClick={copy}
+        >
+          Copy
+        </button>
+      )}
       {status === 'idle' ? null : (
         <span className="sr-only" role="status">
           {status === 'copied'

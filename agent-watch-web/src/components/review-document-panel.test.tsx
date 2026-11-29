@@ -2176,7 +2176,7 @@ it('summarizes deleted body lines without showing the base value in comparison',
   ])
 })
 
-it('keeps deleted body lines available in previous edits without diff markers', () => {
+it('does not offer Copy for a deleted-only previous body edit', () => {
   root = createRoot(container)
   act(() =>
     root?.render(
@@ -2216,7 +2216,7 @@ it('keeps deleted body lines available in previous edits without diff markers', 
           edit.querySelectorAll('.review-document-previous-edit-line--removed'),
           (line) => line.textContent,
         ),
-        copy: edit.querySelector('button')?.textContent,
+        copy: edit.querySelector('button')?.textContent ?? null,
       }),
     ),
   })
@@ -2227,7 +2227,7 @@ it('keeps deleted body lines available in previous edits without diff markers', 
         field: '## Why',
         value: 'remove',
         removedLines: ['remove'],
-        copy: 'Copy',
+        copy: null,
       },
     ],
   })
