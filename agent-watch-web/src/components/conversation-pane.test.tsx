@@ -6575,6 +6575,7 @@ it('shrinks task and branch labels while preserving task ID and session title', 
       title: 'Coordinate delivery across dependent services and workflows',
     },
     branch: 'feature/preserve-task-reference-before-branch-tail',
+    worktreePath: '/workspace/example/service/.worktrees/retry-flow',
   })
 
   const taskId = requireElement(
