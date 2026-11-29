@@ -138,6 +138,21 @@ export const RestoredDraftWhileWriting: Story = {
   },
 }
 
+export const SkillSuggestionsWhileWriting: Story = {
+  name: 'Typing / under a chosen directory lists matching skills below the input',
+  args: {
+    ...paletteArgs,
+    state: createNewSessionStoryState({
+      selectedDirectory: selectedDirectory ?? null,
+      initialMessage: '/de',
+      skillSuggestions: [
+        { name: 'deploy', description: 'Prepare a deployment.' },
+        { name: 'describe', description: 'Summarize a project.' },
+      ],
+    }),
+  },
+}
+
 export const RestoredDraftWhileChoosing: Story = {
   name: 'The restored draft notice appears under the input while choosing a directory',
   args: {

@@ -2,12 +2,18 @@ import '#components/new-session-panel.css'
 import '#components/new-session.css'
 
 import { Folder } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 
 import { Composer } from '#components/composer'
 import { NewSessionOptionList } from '#components/new-session-option-list'
 import { NewSessionRestoredNotice } from '#components/new-session-restored-notice'
 import { SessionDirectoryList } from '#components/session-directory-list'
+import {
+  skillCompletionTextareaAttributes,
+  SkillSuggestionList,
+  useSkillCompletion,
+} from '#components/skill-completion'
+import { useDismissableLayer } from '#components/use-dismissable-layer'
 import { useNewSessionPanelKeys } from '#components/use-new-session-panel-keys'
 import type { LaunchSessionRequest } from '#new-session-api'
 import type { NewSessionRow } from '#new-session-rows'
@@ -45,7 +51,6 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
     onStart,
   } = props
   const panelId = useId()
-  const inputRef = useRef<HTMLTextAreaElement>(null)
   const [activeRow, setActiveRow] = useState<NewSessionRow>(defaultRow)
   const [activeDirectoryIndex, setActiveDirectoryIndex] = useState(0)
   const choosingDirectory = state.selectedDirectory === null
@@ -75,6 +80,30 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
     onOpenForm,
     onStart,
   })
+  const skillCompletion = useSkillCompletion({
+    draft: inputValue,
+    engine: choosingDirectory ? undefined : state.engine,
+    skills: state.skillSuggestions,
+    onDraftChange: state.setInitialMessage,
+    onKeyDown: handleKeyDown,
+  })
+  const inputRef = skillCompletion.textareaRef
+  useDismissableLayer(skillCompletion.isOpen, skillCompletion.dismiss, [
+    skillCompletion.textareaRef,
+    skillCompletion.suggestionsRef,
+  ])
+  const textareaAttributes = skillCompletion.isOpen
+    ? skillCompletionTextareaAttributes({
+        isOpen: true,
+        id: skillCompletion.suggestionsId,
+        selectedIndex: skillCompletion.selectedSkillIndex,
+      })
+    : {
+        'aria-controls': listId,
+        ...(activeDescendant === undefined
+          ? {}
+          : { 'aria-activedescendant': activeDescendant }),
+      }
 
   useEffect(() => {
     if (!choosingDirectory) setActiveDirectoryIndex(0)
@@ -164,10 +193,7 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
             <textarea
               ref={inputRef}
               aria-label={inputLabel}
-              aria-controls={listId}
-              {...(activeDescendant === undefined
-                ? {}
-                : { 'aria-activedescendant': activeDescendant })}
+              {...textareaAttributes}
               autoComplete="off"
               autoFocus={place === 'palette' && !isMobile}
               className="new-session-panel-input"
@@ -178,10 +204,11 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
                   state.setDirectoryQuery(event.currentTarget.value)
                   setActiveDirectoryIndex(0)
                 } else {
-                  state.setInitialMessage(event.currentTarget.value)
+                  skillCompletion.handleChange(event)
                 }
               }}
-              onKeyDown={handleKeyDown}
+              onSelect={skillCompletion.handleSelect}
+              onKeyDown={skillCompletion.handleKeyDown}
               placeholder={
                 choosingDirectory
                   ? 'Search directories or enter a path'
@@ -190,6 +217,16 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
               rows={1}
               value={inputValue}
             />
+            {skillCompletion.isOpen ? (
+              <SkillSuggestionList
+                ref={skillCompletion.suggestionsRef}
+                id={skillCompletion.suggestionsId}
+                completion={skillCompletion.completion}
+                skills={skillCompletion.matchingSkills}
+                selectedIndex={skillCompletion.selectedSkillIndex}
+                onSelect={skillCompletion.selectSkill}
+              />
+            ) : null}
           </div>
         </Composer>
       </form>

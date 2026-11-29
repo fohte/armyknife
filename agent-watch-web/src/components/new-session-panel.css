@@ -120,6 +120,11 @@
   background: #141414;
 }
 
+.new-session-panel .composer-skill-suggestions {
+  top: calc(100% + 4px);
+  bottom: auto;
+}
+
 .new-session-panel .composer-input-slot {
   display: block;
   order: -1;
