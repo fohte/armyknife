@@ -100,6 +100,10 @@
   gap: 6px;
 }
 
+.conversation-repo-line .session-repo-name {
+  min-width: var(--session-repo-name-min-width);
+}
+
 .mobile-conversation-context .conversation-repo-line[data-has-branch='false'] {
   flex: 0 1 max-content;
   gap: 0;

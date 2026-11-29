@@ -486,6 +486,21 @@ function requireElement<T extends Element>(element: T | null): T {
   return element
 }
 
+function repositoryNameMinimumMatchesTextLimit(repositoryName: HTMLElement) {
+  const text = repositoryName.firstChild
+  if (!(text instanceof Text)) return false
+
+  const measuredText = document.createRange()
+  measuredText.setStart(text, 0)
+  measuredText.setEnd(text, Math.min(text.length, 10))
+  const expectedWidth = measuredText.getBoundingClientRect().width
+  const actualWidth = Number.parseFloat(
+    window.getComputedStyle(repositoryName).minWidth,
+  )
+
+  return Math.abs(actualWidth - expectedWidth) < 1
+}
+
 function stubResizeObserver() {
   const observers: Array<{
     callback: ResizeObserverCallback
@@ -6513,6 +6528,11 @@ it('shows the task and repository label without shortening a fitting owner', () 
   const repo = container.querySelector<HTMLElement>(
     '.mobile-conversation-context .session-repo-label',
   )
+  const repoName = requireElement(
+    container.querySelector<HTMLElement>(
+      '.mobile-conversation-context .session-repo-name',
+    ),
+  )
   const snapshot = () => ({
     taskId: taskId?.textContent,
     taskTitle: taskTitle?.textContent,
@@ -6525,6 +6545,8 @@ it('shows the task and repository label without shortening a fitting owner', () 
         : window.getComputedStyle(taskTitle).textOverflow,
     repoFlexShrink:
       repo === null ? null : window.getComputedStyle(repo).flexShrink,
+    repositoryNameMinimumMatchesTextLimit:
+      repositoryNameMinimumMatchesTextLimit(repoName),
     contextOrder:
       context === null
         ? null
@@ -6547,6 +6569,7 @@ it('shows the task and repository label without shortening a fitting owner', () 
     disclosure: undefined,
     taskTextOverflow: 'ellipsis',
     repoFlexShrink: '1',
+    repositoryNameMinimumMatchesTextLimit: true,
     contextOrder: [
       'conversation-repo-line session-repo-line',
       '·',
@@ -6618,6 +6641,11 @@ it('shrinks task and branch labels while preserving task ID and session title', 
       '.conversation-context-line .session-repo-owner',
     ),
   )
+  const repositoryName = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .session-repo-name',
+    ),
+  )
   const parentTitle = requireElement(
     container.querySelector<HTMLElement>(
       '.conversation-desktop-title > .conversation-parent > span:first-child',
@@ -6646,6 +6674,8 @@ it('shrinks task and branch labels while preserving task ID and session title', 
     taskTitleIsShortened: taskTitle.scrollWidth > taskTitle.clientWidth,
     branchTailIsShortened: branch.scrollWidth > branch.clientWidth,
     repositoryOwner: repositoryOwner.textContent,
+    repositoryNameMinimumMatchesTextLimit:
+      repositoryNameMinimumMatchesTextLimit(repositoryName),
     taskNameShrinksBeforeBranchTail:
       Number.parseFloat(window.getComputedStyle(taskLink).flexShrink) >
       Number.parseFloat(window.getComputedStyle(repositoryLine).flexShrink),
@@ -6668,6 +6698,7 @@ it('shrinks task and branch labels while preserving task ID and session title', 
     taskTitleIsShortened: true,
     branchTailIsShortened: true,
     repositoryOwner: 'example',
+    repositoryNameMinimumMatchesTextLimit: true,
     taskNameShrinksBeforeBranchTail: true,
     branchTailShrinksBeforeRepository: true,
     parentTitleIsShortened: true,
