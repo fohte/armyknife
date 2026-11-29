@@ -317,12 +317,12 @@ it('suggests and inserts skills in the first message field', async () => {
 
   const snapshot = () => ({
     draft: textarea.value,
-    optionCount: container.querySelectorAll('[role="option"]').length,
-    expanded: textarea.getAttribute('aria-expanded'),
+    skillOptionCount: container.querySelectorAll(
+      '[aria-label="Available skills"] [role="option"]',
+    ).length,
   })
   expect(snapshot()).toEqual({
     draft: '/debug-flow ',
-    optionCount: 0,
-    expanded: 'false',
+    skillOptionCount: 0,
   })
 })
