@@ -126,7 +126,6 @@ export function useConversationPaneData({
     loadWindowOlder,
     loadingWindowOlder,
     latestStart,
-    reconcileLatestEpoch,
     shiftLatestStart,
     loadNewer,
     loadingNewer,
@@ -310,7 +309,6 @@ export function useConversationPaneData({
         conversationSessionId.current = sessionId
         markMessagesLoaded()
         updateConversation(refreshedConversation)
-        reconcileLatestEpoch(messagesResult.value.epoch)
       }
       if (
         linkedRefresh.kind === 'lookup' &&
@@ -333,6 +331,13 @@ export function useConversationPaneData({
         ) {
           alignLatestStart(latestConversation)
         }
+      }
+      if (
+        messagesResult.isOk() &&
+        messagesResult.value.epochReset === true &&
+        linkedRefresh.kind === 'unchanged'
+      ) {
+        dropLinkedWindow()
       }
       messagesError.current = messagesResult.isErr()
         ? messagesResult.error.message
@@ -359,7 +364,6 @@ export function useConversationPaneData({
     refreshActions,
     refreshLinkedMessageWindow,
     linkedMessageId,
-    reconcileLatestEpoch,
     sessionId,
     updateConversation,
   ])

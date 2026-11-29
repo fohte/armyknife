@@ -2211,7 +2211,7 @@ it('refreshes an existing latest message while a linked window is open', async (
               {
                 start: 9,
                 total: 110,
-                epoch: 'fixture-refresh-epoch',
+                epoch: 'fixture-refresh-around-epoch',
               },
             ),
           ),
@@ -2303,7 +2303,7 @@ it('refreshes an existing latest message while a linked window is open', async (
   })
 })
 
-it('drops a linked window when the normal latest poll changes epoch', async () => {
+it('drops a linked window when the normal latest poll resets its epoch', async () => {
   const linkedMessage: ChatItem = {
     type: 'assistant',
     id: 'fixture-epoch-poll-linked-message',
@@ -2339,6 +2339,7 @@ it('drops a linked window when the normal latest poll changes epoch', async () =
             start: 1,
             total: 2,
             epoch,
+            epochReset: latestEpochChanged,
             stableStart: 1,
             stableEnd: 2,
             stableDigest: 'fixture-poll-latest-digest',
@@ -2583,6 +2584,134 @@ it('updates latest-side status and proposal state while a linked window is open'
     vibeMode: 'Vibe on',
     proposalPlaceholder: 'Choose an option above, or message the session',
     unansweredQuestionCount: 1,
+  })
+})
+
+it('keeps the loaded latest range ahead of the gap as it grows', async () => {
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-growing-linked-message',
+    text: 'The linked message.',
+  }
+  const initialLatestMessages: ChatItem[] = Array.from(
+    { length: 100 },
+    (_, index) => ({
+      type: 'assistant',
+      id: `fixture-growing-latest-${String(index)}`,
+      text: `Latest message ${String(index)}.`,
+    }),
+  )
+  const refreshedLatestMessages: ChatItem[] = [
+    ...initialLatestMessages,
+    {
+      type: 'assistant',
+      id: 'fixture-growing-latest-100',
+      text: 'Latest message 100.',
+    },
+  ]
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      if (url.includes('around=fixture-growing-linked-message')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse([linkedMessage], [], {
+              start: 0,
+              total: 300,
+              epoch: 'fixture-growing-around-epoch',
+            }),
+          ),
+        )
+      }
+      if (url.endsWith('/messages?limit=100')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(initialLatestMessages, [], {
+              start: 0,
+              total: 100,
+              epoch: 'fixture-growing-latest-epoch',
+              stableStart: 0,
+              stableEnd: 100,
+              stableDigest: 'fixture-growing-digest-before',
+            }),
+          ),
+        )
+      }
+      if (url.includes('stableDigest=fixture-growing-digest-before')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(refreshedLatestMessages, [], {
+              start: 0,
+              total: 101,
+              epoch: 'fixture-growing-latest-epoch',
+              stableStart: 0,
+              stableEnd: 101,
+              stableDigest: 'fixture-growing-digest-after',
+            }),
+          ),
+        )
+      }
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  const renderConversation = (refreshKey: number) => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={refreshKey}
+        sessionTreeRefreshKey={0}
+        linkedMessage={{
+          id: 'fixture-growing-linked-message',
+          onConsumed: () => {},
+        }}
+        onSelectSession={() => {}}
+      />,
+    )
+  }
+  act(() => {
+    renderConversation(0)
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-message-gap') !== null &&
+      container.querySelector(
+        '[data-message-id="fixture-growing-latest-99"]',
+      ) !== null,
+  )
+
+  act(() => {
+    renderConversation(1)
+  })
+  await waitForState(
+    () =>
+      container.querySelector(
+        '[data-message-id="fixture-growing-latest-100"]',
+      ) !== null,
+  )
+
+  const snapshot = () => ({
+    backToLatestVisible:
+      container.querySelector('.conversation-back-to-latest') !== null,
+    gapVisible: container.querySelector('.conversation-message-gap') !== null,
+    firstLatestCount: container.querySelectorAll(
+      '[data-message-id="fixture-growing-latest-0"]',
+    ).length,
+    lastLatestCount: container.querySelectorAll(
+      '[data-message-id="fixture-growing-latest-100"]',
+    ).length,
+    latestMessageCount: container.querySelectorAll(
+      '[data-message-id^="fixture-growing-latest-"]',
+    ).length,
+  })
+  expect(snapshot()).toEqual({
+    backToLatestVisible: true,
+    gapVisible: true,
+    firstLatestCount: 1,
+    lastLatestCount: 1,
+    latestMessageCount: 101,
   })
 })
 
@@ -2956,6 +3085,132 @@ it('drops the linked window when loading its gap resets the epoch', async () => 
     linkedAnchorVisible: false,
     latestMessageVisible: true,
     backToLatestVisible: false,
+  })
+})
+
+it('loads older linked-window messages with the positive start cursor', async () => {
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-positive-start-linked-message',
+    text: 'The linked message.',
+  }
+  const olderMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-positive-start-older-message',
+    text: 'An older linked-window message.',
+  }
+  const latestMessages: ChatItem[] = Array.from(
+    { length: 100 },
+    (_, index) => ({
+      type: 'assistant',
+      id: `fixture-positive-start-latest-${String(index)}`,
+      text: `Latest message ${String(index)}.`,
+    }),
+  )
+  const messageRequestPaths: string[] = []
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      messageRequestPaths.push(url)
+      if (url.includes('around=fixture-positive-start-linked-message')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse([linkedMessage], [], {
+              start: 10,
+              total: 250,
+              epoch: 'fixture-positive-start-around-epoch',
+              olderCursor: 'fixture-positive-start-around-cursor',
+            }),
+          ),
+        )
+      }
+      if (url.endsWith('/messages?limit=100')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(latestMessages, [], {
+              start: 150,
+              total: 250,
+              epoch: 'fixture-positive-start-latest-epoch',
+            }),
+          ),
+        )
+      }
+      if (
+        url.endsWith(
+          '/messages?before=10&limit=100&epoch=fixture-positive-start-around-epoch&olderCursor=fixture-positive-start-around-cursor',
+        )
+      ) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse([olderMessage], [], {
+              start: 0,
+              total: 11,
+              epoch: 'fixture-positive-start-older-page-epoch',
+              olderCursor: 'fixture-positive-start-next-cursor',
+            }),
+          ),
+        )
+      }
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        linkedMessage={{
+          id: 'fixture-positive-start-linked-message',
+          onConsumed: () => {},
+        }}
+        onSelectSession={() => {}}
+      />,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-back-to-latest') !== null &&
+      container.querySelector(
+        '[data-message-id="fixture-positive-start-linked-message"]',
+      ) !== null,
+  )
+  act(() => {
+    container
+      .querySelector<HTMLButtonElement>('.conversation-load-older')
+      ?.click()
+  })
+  await waitForState(
+    () =>
+      container.querySelector(
+        '[data-message-id="fixture-positive-start-older-message"]',
+      ) !== null,
+  )
+
+  const snapshot = () => ({
+    messageRequestPaths,
+    linkedMessages: [
+      container.querySelector(
+        '[data-message-id="fixture-positive-start-older-message"]',
+      )?.textContent,
+      container.querySelector(
+        '[data-message-id="fixture-positive-start-linked-message"]',
+      )?.textContent,
+    ],
+    backToLatestVisible:
+      container.querySelector('.conversation-back-to-latest') !== null,
+  })
+  expect(snapshot()).toEqual({
+    messageRequestPaths: [
+      '/api/sessions/sample-session/messages?around=fixture-positive-start-linked-message',
+      '/api/sessions/sample-session/messages?limit=100',
+      '/api/sessions/sample-session/messages?before=10&limit=100&epoch=fixture-positive-start-around-epoch&olderCursor=fixture-positive-start-around-cursor',
+    ],
+    linkedMessages: ['An older linked-window message.', 'The linked message.'],
+    backToLatestVisible: true,
   })
 })
 

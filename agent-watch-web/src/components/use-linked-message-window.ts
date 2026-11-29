@@ -36,6 +36,21 @@ type LinkedMessageWindowRefresh =
       aroundMessageId: string
     }
 
+type ConversationMessage = ConversationResponse['messages'][number]
+
+function firstSharedMessageIndex(
+  messages: readonly ConversationMessage[],
+  otherMessages: readonly ConversationMessage[],
+): number | undefined {
+  const otherIds = new Set(
+    otherMessages.flatMap((message) => ('id' in message ? [message.id] : [])),
+  )
+  const index = messages.findIndex(
+    (message) => 'id' in message && otherIds.has(message.id),
+  )
+  return index === -1 ? undefined : index
+}
+
 export function useLinkedMessageWindow({
   sessionId,
   conversationSessionId,
@@ -71,6 +86,7 @@ export function useLinkedMessageWindow({
   const linkedWindowEpochRef = useRef<string | undefined>(undefined)
   const linkedWindowOlderEpochRef = useRef<string | undefined>(undefined)
   const linkedWindowOlderCursorRef = useRef<string | undefined>(undefined)
+  const latestBoundaryNeedsAlignmentRef = useRef(false)
   const newerRequestGeneration = useRef(0)
   const olderRequestGeneration = useRef(0)
 
@@ -100,6 +116,7 @@ export function useLinkedMessageWindow({
     setNewerStart(0)
     newerCursorStartRef.current = 0
     latestCursorStartRef.current = 0
+    latestBoundaryNeedsAlignmentRef.current = false
     latestStartRef.current = 0
     setLatestStart(0)
     linkedWindowDisplayOffsetRef.current = 0
@@ -127,46 +144,41 @@ export function useLinkedMessageWindow({
     (latestConversation: ConversationResponse) => {
       if (!linkedWindowRef.current) return
       const current = windowConversationRef.current
-      const latestConversationStart = latestConversation.start
-      if (
-        current !== null &&
-        latestConversationStart < current.start + current.messages.length
-      ) {
-        const retainedWindowMessageCount = Math.max(
-          0,
-          latestConversationStart - current.start,
-        )
+      if (current === null || latestConversation.messages.length === 0) return
+      const overlappingIndex = firstSharedMessageIndex(
+        current.messages,
+        latestConversation.messages,
+      )
+      const latestConversationStart =
+        overlappingIndex === undefined
+          ? latestBoundaryNeedsAlignmentRef.current
+            ? Math.max(0, current.total - latestConversation.messages.length)
+            : latestCursorStartRef.current
+          : current.start + overlappingIndex
+      const windowMessages =
+        overlappingIndex === undefined
+          ? current.messages
+          : current.messages.slice(0, overlappingIndex)
+      if (windowMessages.length !== current.messages.length) {
         setWindow({
           ...current,
-          messages: current.messages.slice(0, retainedWindowMessageCount),
+          messages: windowMessages,
         })
-        newerCursorStartRef.current = latestConversationStart
-        newerStartRef.current =
-          latestConversationStart + linkedWindowDisplayOffsetRef.current
-        setNewerStart(newerStartRef.current)
       }
-      const cursorStart = Math.max(
-        newerCursorStartRef.current,
+      const cursorStart = current.start + windowMessages.length
+      newerCursorStartRef.current = cursorStart
+      newerStartRef.current = cursorStart + linkedWindowDisplayOffsetRef.current
+      setNewerStart(newerStartRef.current)
+      latestCursorStartRef.current = Math.max(
+        cursorStart,
         latestConversationStart,
       )
-      latestCursorStartRef.current = cursorStart
+      latestBoundaryNeedsAlignmentRef.current = false
       latestStartRef.current =
-        cursorStart + linkedWindowDisplayOffsetRef.current
+        latestCursorStartRef.current + linkedWindowDisplayOffsetRef.current
       setLatestStart(latestStartRef.current)
     },
     [setWindow],
-  )
-
-  const reconcileLatestEpoch = useCallback(
-    (latestEpoch: string | undefined) => {
-      if (
-        linkedWindowRef.current &&
-        linkedWindowEpochRef.current !== latestEpoch
-      ) {
-        exitLinkedWindow()
-      }
-    },
-    [exitLinkedWindow],
   )
 
   const shiftLatestStart = useCallback((count: number) => {
@@ -230,32 +242,39 @@ export function useLinkedMessageWindow({
         messageResult.error.message === 'message_not_found'
       if (messageResult.isOk()) {
         const response = messageResult.value
+        const latestSideStartEstimate =
+          response.total - (loadedConversation?.messages.length ?? pageLimit)
+        const overlappingIndex =
+          loadedConversation === null
+            ? undefined
+            : firstSharedMessageIndex(
+                response.messages,
+                loadedConversation.messages,
+              )
         const latestSideStart =
-          loadedConversation?.epoch === response.epoch
-            ? loadedConversation.start
-            : null
+          overlappingIndex === undefined
+            ? latestSideStartEstimate
+            : response.start + overlappingIndex
         const windowMessages =
-          latestSideStart === null
-            ? response.messages
-            : response.messages.slice(
+          latestSideStart < response.start + response.messages.length
+            ? response.messages.slice(
                 0,
                 Math.max(0, latestSideStart - response.start),
               )
+            : response.messages
         linkedWindowRef.current = true
         linkedWindowMessageIdRef.current = aroundMessageId
         linkedWindowEpochRef.current = response.epoch
         linkedWindowOlderEpochRef.current = response.epoch
         linkedWindowOlderCursorRef.current = response.olderCursor
+        latestBoundaryNeedsAlignmentRef.current = loadedConversation === null
         setWindow({ ...response, messages: windowMessages })
         const cursorStart = response.start + windowMessages.length
         newerCursorStartRef.current = cursorStart
         newerStartRef.current =
           cursorStart + linkedWindowDisplayOffsetRef.current
         setNewerStart(newerStartRef.current)
-        latestCursorStartRef.current = Math.max(
-          cursorStart,
-          latestSideStart ?? response.total - pageLimit,
-        )
+        latestCursorStartRef.current = Math.max(cursorStart, latestSideStart)
         latestStartRef.current =
           latestCursorStartRef.current + linkedWindowDisplayOffsetRef.current
         setLatestStart(latestStartRef.current)
@@ -454,7 +473,6 @@ export function useLinkedMessageWindow({
     linkedWindowMessageImageSources: windowConversation?.messageImageSources,
     linkedWindowOlderCursor: windowConversation?.olderCursor,
     linkedWindowStart: windowConversation?.start ?? 0,
-    reconcileLatestEpoch,
     loadNewer,
     loadWindowOlder,
     loadingNewer,
