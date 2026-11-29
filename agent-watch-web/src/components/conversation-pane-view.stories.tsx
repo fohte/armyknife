@@ -1003,11 +1003,12 @@ const latestMessageWindow: ChatItem[] = [
 ]
 
 const linkWindowArgs = {
-  messages: linkedMessageWindow,
+  messages: latestMessageWindow,
   newerMessages: [],
   newerStart: linkedMessageWindow.length,
-  latestMessages: latestMessageWindow,
   latestStart: 100,
+  linkedWindowMessages: linkedMessageWindow,
+  linkedWindowStart: 0,
   linkedWindow: true,
   linkedMessage: {
     id: 'fixture-linked-message',

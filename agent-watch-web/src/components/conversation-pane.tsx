@@ -131,12 +131,18 @@ export function ConversationPane({
     error,
     loadOlder,
     loadNewer,
+    loadWindowOlder,
     newerMessages,
     newerStart,
-    latestMessages,
     latestStart,
     loadingNewer,
     linkedWindow,
+    linkedWindowEpoch,
+    linkedWindowMessages,
+    linkedWindowMessageImageSources,
+    linkedWindowOlderCursor,
+    linkedWindowStart,
+    loadingWindowOlder,
     linkedMessageLookupFailed,
     returnToLatest,
     loading,
@@ -407,8 +413,12 @@ export function ConversationPane({
       messages={messages}
       newerMessages={newerMessages}
       newerStart={newerStart}
-      latestMessages={latestMessages}
       latestStart={latestStart}
+      linkedWindowMessages={linkedWindowMessages}
+      linkedWindowStart={linkedWindowStart}
+      linkedWindowEpoch={linkedWindowEpoch}
+      linkedWindowOlderCursor={linkedWindowOlderCursor}
+      linkedWindowMessageImageSources={linkedWindowMessageImageSources}
       gapLoading={loadingNewer}
       onLoadNewer={loadNewer}
       linkedWindow={linkedWindow}
@@ -420,8 +430,8 @@ export function ConversationPane({
       epoch={conversation.epoch}
       olderCursor={conversation.olderCursor}
       hasUnansweredProposal={displayedConversation.hasUnansweredProposal}
-      loadingOlder={loadingOlder}
-      onLoadOlder={loadOlder}
+      loadingOlder={linkedWindow ? loadingWindowOlder : loadingOlder}
+      onLoadOlder={linkedWindow ? loadWindowOlder : loadOlder}
       onPruneOldMessages={pruneOldMessages}
       backgroundTasks={backgroundTasks}
       skills={conversation.skills ?? []}

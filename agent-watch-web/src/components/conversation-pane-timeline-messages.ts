@@ -49,36 +49,51 @@ export function mergeConversationTimelineMessages(
 export function createConversationTimelineGroups({
   conversation,
   newer,
-  latest,
+  linkedWindow,
+  conversationStart,
+  linkedWindowActive,
   newerStart,
   newerCount,
   latestStart,
-  linkedWindow,
 }: {
   conversation: ConversationMessageElements
   newer: ConversationMessageElements
-  latest: ConversationMessageElements
+  linkedWindow: ConversationMessageElements
+  conversationStart: number
+  linkedWindowActive: boolean
   newerStart: number
   newerCount: number
   latestStart: number
-  linkedWindow: boolean
 }) {
+  const latestTimelineMessages = createConversationTimelineMessages(
+    conversation.elements,
+    conversation.conversationMessageIndices,
+  )
+  const shiftedLatestMessages = latestTimelineMessages.map((message) => ({
+    ...message,
+    ...(message.index === undefined
+      ? {}
+      : { index: latestStart + message.index - conversationStart }),
+  }))
+  const linkedWindowTimelineMessages = createConversationTimelineMessages(
+    linkedWindow.elements,
+    linkedWindow.conversationMessageIndices,
+  )
+  const gapTimelineMessages = createConversationTimelineMessages(
+    newer.elements,
+    newer.conversationMessageIndices,
+  )
   return {
-    conversation: createConversationTimelineMessages(
-      conversation.elements,
-      conversation.conversationMessageIndices,
-    ),
-    newer: mergeConversationTimelineMessages(
-      createConversationTimelineMessages(
-        newer.elements,
-        newer.conversationMessageIndices,
-      ),
-      createConversationTimelineMessages(
-        latest.elements,
-        latest.conversationMessageIndices,
-      ),
-    ),
-    gapCount: linkedWindow
+    conversation: linkedWindowActive
+      ? linkedWindowTimelineMessages
+      : latestTimelineMessages,
+    newer: linkedWindowActive
+      ? mergeConversationTimelineMessages(
+          gapTimelineMessages,
+          shiftedLatestMessages,
+        )
+      : [],
+    gapCount: linkedWindowActive
       ? Math.max(0, latestStart - (newerStart + newerCount))
       : 0,
   }

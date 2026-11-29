@@ -51,7 +51,6 @@ export function useConversationPaneData({
     initialCachedConversation?.conversation ?? EMPTY_CONVERSATION,
   )
   const conversationRef = useRef(conversation)
-  const latestConversationRef = useRef<ConversationResponse | null>(null)
   const conversationSessionId = useRef<string | null>(
     initialCachedConversation === undefined ? null : sessionId,
   )
@@ -94,7 +93,6 @@ export function useConversationPaneData({
     sessionId,
     currentSessionId,
     conversationRef,
-    latestConversationRef,
     pendingOperations,
     messageError: messagesError,
     confirm,
@@ -107,11 +105,7 @@ export function useConversationPaneData({
   }, [actionsError])
   const linkedMessageWindow = useLinkedMessageWindow({
     sessionId,
-    linkedMessageId,
     conversationSessionId,
-    latestConversationRef,
-    requestGeneration,
-    refreshRef,
     setLoading,
     setError,
     clearErrors,
@@ -121,17 +115,24 @@ export function useConversationPaneData({
     pageLimit: INITIAL_MESSAGE_LIMIT,
   })
   const {
-    forceLatestRequestRef,
-    latestMessages,
+    alignLatestStart,
+    dropLinkedWindow,
+    linkedWindow,
+    linkedWindowEpoch,
+    linkedWindowMessages,
+    linkedWindowMessageImageSources,
+    linkedWindowOlderCursor,
+    linkedWindowStart,
+    loadWindowOlder,
+    loadingWindowOlder,
     latestStart,
-    linkedMessageIdRef,
-    linkedWindowRef,
+    reconcileLatestEpoch,
+    shiftLatestStart,
     loadNewer,
     loadingNewer,
     newerMessages,
     newerStart,
     returnToLatest,
-    shiftDisplayOffset,
     refreshLinkedMessageWindow,
   } = linkedMessageWindow
 
@@ -159,16 +160,11 @@ export function useConversationPaneData({
     messagesLoadedAtRef.current = loadedAt
     setMessagesLoadedAt(loadedAt)
   }, [])
-  const onOlderPagePrepended = useCallback(
-    (count: number) => {
-      if (linkedWindowRef.current) shiftDisplayOffset(count)
-    },
-    [shiftDisplayOffset],
-  )
   const pruneOldMessages = useCallback(() => {
     const current = conversationRef.current
     if (current.messages.length <= MAX_LOADED_MESSAGES) return
     const dropCount = current.messages.length - RETAINED_MESSAGE_COUNT
+    shiftLatestStart(dropCount)
     updateConversation({
       ...current,
       start: current.start + dropCount,
@@ -177,7 +173,7 @@ export function useConversationPaneData({
       stableDigest: undefined,
       messages: current.messages.slice(dropCount),
     })
-  }, [updateConversation])
+  }, [shiftLatestStart, updateConversation])
   const { loadOlder, loadingOlder } = useConversationPaneHistory({
     sessionId,
     pageLimit: INITIAL_MESSAGE_LIMIT,
@@ -185,7 +181,6 @@ export function useConversationPaneData({
     conversationSessionId,
     updateConversation,
     markMessagesLoaded,
-    onOlderPagePrepended,
     clearErrors,
     setError,
   })
@@ -234,86 +229,41 @@ export function useConversationPaneData({
       pendingPromptIds.size === 0
         ? ''
         : `&pendingPromptIds=${encodeURIComponent([...pendingPromptIds].join(','))}`
-    const forceLatestRequest = forceLatestRequestRef.current
-    forceLatestRequestRef.current = false
-    const requestedLinkedMessageId = linkedMessageIdRef.current
-    const linkedMessageIsLoaded =
-      requestedLinkedMessageId === null ||
-      (loadedConversation !== null &&
-        loadedConversation.messages.some(
-          (message) =>
-            'id' in message && message.id === requestedLinkedMessageId,
-        ))
-    const shouldRefreshLinkedWindow =
-      linkedWindowRef.current ||
-      (requestedLinkedMessageId !== null && !linkedMessageIsLoaded)
     const normalMessagesUrl =
-      forceLatestRequest || loadedConversation === null
+      loadedConversation === null
         ? `${sessionPath}/messages?limit=${String(INITIAL_MESSAGE_LIMIT)}${pendingPromptIdsQuery}`
         : `${sessionPath}/messages?from=${String(loadedConversation.start)}${epochQuery}${stableDigestQuery}${pendingPromptIdsQuery}`
     try {
       const linkedRefreshRequest = refreshLinkedMessageWindow({
         sessionPath,
-        requestedLinkedMessageId,
+        requestedLinkedMessageId: linkedMessageId,
         loadedConversation,
         pendingPromptIdsQuery,
         isCurrent: () =>
           requestGeneration.current === generation &&
           currentSessionId.current === sessionId,
       })
-      const normalMessagesRequest = shouldRefreshLinkedWindow
-        ? null
-        : requestJson(normalMessagesUrl, isConversationResponse)
+      const normalMessagesRequest = (async () =>
+        await requestJson(normalMessagesUrl, isConversationResponse))()
       void refreshActions()
-      const linkedRefresh = await linkedRefreshRequest
+      const [linkedRefresh, messagesResult] = await Promise.all([
+        linkedRefreshRequest,
+        normalMessagesRequest,
+      ])
       if (
         requestGeneration.current !== generation ||
         currentSessionId.current !== sessionId
       ) {
-        return
-      }
-      if (linkedRefresh.kind === 'poll') {
-        messagesError.current = linkedRefresh.error
-        if (linkedRefresh.error === null) {
-          markMessagesLoaded()
-          const latestConversation = latestConversationRef.current
-          const current = conversationRef.current
-          if (
-            latestConversation !== null &&
-            latestConversation.total !== current.total
-          ) {
-            updateConversation({ ...current, total: latestConversation.total })
-          }
-        }
-        setError(messagesError.current ?? actionsError.current)
-        confirmPendingOperations(conversationRef.current, actionsRef.current)
-        setLoading(false)
         return
       }
       if (linkedRefresh.kind === 'lookup') {
         const { messageResult, aroundFailure, aroundMessageId } = linkedRefresh
         setFailedLinkedMessageId(
-          messageResult.isErr() &&
-            !aroundFailure.messageNotFound &&
-            aroundMessageId !== null
+          messageResult.isErr() && !aroundFailure.messageNotFound
             ? aroundMessageId
             : null,
         )
       }
-      const messagesRequest =
-        linkedRefresh.kind === 'lookup'
-          ? linkedRefresh.messageResult
-          : (normalMessagesRequest ??
-            requestJson(normalMessagesUrl, isConversationResponse))
-      const messagesResult = await messagesRequest
-      if (
-        requestGeneration.current !== generation ||
-        currentSessionId.current !== sessionId
-      ) {
-        return
-      }
-      const linkedTailError =
-        linkedRefresh.kind === 'lookup' ? linkedRefresh.tailError : null
       let refreshedConversation: ConversationResponse | null = null
       if (messagesResult.isOk()) {
         const alreadyLoaded = conversationSessionId.current === sessionId
@@ -322,7 +272,6 @@ export function useConversationPaneData({
           : EMPTY_CONVERSATION
         const sameEpoch = previous.epoch === messagesResult.value.epoch
         const preserveLoadedPrefix =
-          !forceLatestRequest &&
           alreadyLoaded &&
           sameEpoch &&
           previous.start < messagesResult.value.start
@@ -361,10 +310,33 @@ export function useConversationPaneData({
         conversationSessionId.current = sessionId
         markMessagesLoaded()
         updateConversation(refreshedConversation)
+        reconcileLatestEpoch(messagesResult.value.epoch)
+      }
+      if (
+        linkedRefresh.kind === 'lookup' &&
+        linkedRefresh.messageResult.isOk()
+      ) {
+        const latestConversation =
+          refreshedConversation ??
+          (conversationSessionId.current === sessionId
+            ? conversationRef.current
+            : EMPTY_CONVERSATION)
+        const linkedMessageIsLoaded = latestConversation.messages.some(
+          (message) =>
+            'id' in message && message.id === linkedRefresh.aroundMessageId,
+        )
+        if (linkedMessageIsLoaded) {
+          dropLinkedWindow()
+        } else if (
+          refreshedConversation !== null ||
+          conversationSessionId.current === sessionId
+        ) {
+          alignLatestStart(latestConversation)
+        }
       }
       messagesError.current = messagesResult.isErr()
         ? messagesResult.error.message
-        : linkedTailError
+        : null
       setError(messagesError.current ?? actionsError.current)
       confirmPendingOperations(
         refreshedConversation ?? conversationRef.current,
@@ -380,10 +352,14 @@ export function useConversationPaneData({
       refreshWaiters.current.resolve(refreshWaitersForRequest)
     }
   }, [
+    alignLatestStart,
     confirmPendingOperations,
+    dropLinkedWindow,
     markMessagesLoaded,
     refreshActions,
     refreshLinkedMessageWindow,
+    linkedMessageId,
+    reconcileLatestEpoch,
     sessionId,
     updateConversation,
   ])
@@ -399,23 +375,16 @@ export function useConversationPaneData({
         pendingPromptIdsForNextRefresh.current.add(operation.queuedPromptId)
       }
       await refresh()
-      const isConfirmed = [
+      const isConfirmed = isConversationOperationConfirmed(
         conversationRef.current,
-        latestConversationRef.current,
-      ].some(
-        (candidate) =>
-          candidate !== null &&
-          isConversationOperationConfirmed(
-            candidate,
-            operation,
-            actionsRef.current,
-          ),
+        operation,
+        actionsRef.current,
       )
       if (isConfirmed) {
         confirm(operation)
       }
     },
-    [confirm, latestConversationRef, refresh],
+    [confirm, refresh],
   )
 
   useEffect(() => {
@@ -454,14 +423,20 @@ export function useConversationPaneData({
     error,
     loadOlder,
     loadNewer,
+    loadWindowOlder,
     newerMessages,
     newerStart,
-    latestMessages,
     latestStart,
+    linkedWindow,
+    linkedWindowEpoch,
+    linkedWindowMessages,
+    linkedWindowMessageImageSources,
+    linkedWindowOlderCursor,
+    linkedWindowStart,
     loadingNewer,
+    loadingWindowOlder,
     linkedMessageLookupFailed:
       linkedMessageId !== null && failedLinkedMessageId === linkedMessageId,
-    linkedWindow: linkedWindowRef.current,
     returnToLatest,
     loading,
     loadingOlder,

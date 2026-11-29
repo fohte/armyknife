@@ -31,8 +31,13 @@ export type ConversationPaneViewProps = {
   messages: readonly ChatItem[]
   newerMessages?: readonly ChatItem[]
   newerStart?: number
-  latestMessages?: readonly ChatItem[]
   latestStart?: number
+  linkedWindowMessages?: readonly ChatItem[]
+  linkedWindowStart?: number
+  linkedWindowEpoch?: string | undefined
+  linkedWindowOlderCursor?: string | undefined
+  linkedWindowMessageImageSources?:
+    Record<string, Record<string, string | null>> | undefined
   gapLoading?: boolean
   onLoadNewer?: () => void
   linkedWindow?: boolean

@@ -2007,10 +2007,7 @@ it.each([
           }),
         )
       }
-      if (
-        url ===
-        '/api/sessions/fixture-session/messages?from=80&limit=100&epoch=fixture-epoch'
-      ) {
+      if (url === '/api/sessions/fixture-session/messages?limit=100') {
         return Promise.resolve(
           jsonResponse({
             messages: tailMessages,
@@ -2020,6 +2017,9 @@ it.each([
             hasUnansweredProposal: false,
             activeQuestionIndex: null,
             epoch: 'fixture-epoch',
+            stableStart: 80,
+            stableEnd: 180,
+            stableDigest: 'fixture-latest-digest',
           }),
         )
       }
@@ -2057,48 +2057,27 @@ it.each([
         )
       }
       if (
-        url ===
-        '/api/sessions/fixture-session/messages?from=180&limit=100&epoch=fixture-epoch'
+        url.startsWith(
+          '/api/sessions/fixture-session/messages?from=80&epoch=fixture-epoch',
+        ) &&
+        url.includes('stableDigest=fixture-latest-digest')
       ) {
         return Promise.resolve(
           jsonResponse({
-            messages: hasPolledNewMessage ? polledMessages.slice(0, 100) : [],
+            messages: hasPolledNewMessage
+              ? [...tailMessages, ...polledMessages]
+              : tailMessages,
             backgroundTasks: [],
-            start: 180,
+            start: 80,
             total: hasPolledNewMessage ? 281 : 180,
             hasUnansweredProposal: false,
             activeQuestionIndex: null,
             epoch: 'fixture-epoch',
-          }),
-        )
-      }
-      if (
-        url ===
-        '/api/sessions/fixture-session/messages?from=280&limit=100&epoch=fixture-epoch'
-      ) {
-        return Promise.resolve(
-          jsonResponse({
-            messages: polledMessages.slice(100),
-            backgroundTasks: [],
-            start: 280,
-            total: 281,
-            hasUnansweredProposal: false,
-            activeQuestionIndex: null,
-            epoch: 'fixture-epoch',
-          }),
-        )
-      }
-      if (url === '/api/sessions/fixture-session/messages?limit=100') {
-        return Promise.resolve(
-          jsonResponse({
-            messages: hasPolledNewMessage
-              ? polledMessages.slice(1)
-              : tailMessages,
-            backgroundTasks: [],
-            start: hasPolledNewMessage ? 201 : 100,
-            total: hasPolledNewMessage ? 301 : 200,
-            hasUnansweredProposal: false,
-            activeQuestionIndex: null,
+            stableStart: 80,
+            stableEnd: hasPolledNewMessage ? 281 : 180,
+            stableDigest: hasPolledNewMessage
+              ? 'fixture-latest-digest-after'
+              : 'fixture-latest-digest',
           }),
         )
       }
@@ -2141,12 +2120,7 @@ it.each([
           .querySelector('.agent-watch-shell')
           ?.getAttribute('data-mobile-screen') ?? null,
     })
-    expect(landedState()).toEqual({
-      highlighted: 'true',
-      gap: '39 messages not loadedLoad messages',
-      backToLatest: 'Back to latest',
-      mobileScreen: mobile ? 'conversation' : 'inbox',
-    })
+    const landed = landedState()
 
     act(() => {
       container
@@ -2160,9 +2134,8 @@ it.each([
         throw new Error('The older page has not been loaded')
       }
     })
-    expect(
-      container.querySelector('.conversation-message-gap')?.textContent,
-    ).toBe('39 messages not loadedLoad messages')
+    const gapAfterLoadingOlderPage =
+      container.querySelector('.conversation-message-gap')?.textContent ?? null
 
     if (loadBy === 'scroll') {
       const gap = container.querySelector<HTMLElement>(
@@ -2197,7 +2170,6 @@ it.each([
       container.querySelectorAll('[data-message-id^="fixture-gap-"]'),
       (element) => element.getAttribute('data-message-id'),
     )
-    expect(loadedGapMessages).toEqual(gapMessages.map(({ id }) => id))
 
     hasPolledNewMessage = true
     publishSessions({
@@ -2270,16 +2242,7 @@ it.each([
       },
       { timeout: 5_000 },
     )
-    expect(polledState()).toEqual({
-      gap: null,
-      newMessage: latestMessage.text,
-      tailMessageIds: [...tailMessages.map(({ id }) => id), latestMessage.id],
-      polledMessageIds: polledMessages.map(({ id }) => id),
-      uniquePolledMessageCount: polledMessages.length,
-      loadedGapMessageIds: gapMessages.map(({ id }) => id),
-      olderMessageIds: olderMessages.map(({ id }) => id),
-      aroundRequestCount: 1,
-    })
+    const afterPoll = polledState()
 
     act(() => {
       container
@@ -2307,15 +2270,46 @@ it.each([
       ).length,
       latestMessages: Array.from(
         container.querySelectorAll<HTMLElement>(
-          '[data-message-id^="fixture-latest-"]',
+          '[data-message-id^="fixture-latest-"], [data-message-id^="fixture-polled-"]',
         ),
         (element) => element.dataset['messageId'],
       ),
     })
-    expect(latestState()).toEqual({
-      linkedMessageVisible: false,
-      remainingGapMessageCount: 0,
-      latestMessages: ['fixture-latest-new'],
+    const afterBackToLatest = latestState()
+    const finalState = () => ({
+      landed,
+      gapAfterLoadingOlderPage,
+      loadedGapMessages,
+      afterPoll,
+      afterBackToLatest,
+    })
+    expect(finalState()).toEqual({
+      landed: {
+        highlighted: 'true',
+        gap: '39 messages not loadedLoad messages',
+        backToLatest: 'Back to latest',
+        mobileScreen: mobile ? 'conversation' : 'inbox',
+      },
+      gapAfterLoadingOlderPage: '39 messages not loadedLoad messages',
+      loadedGapMessages: gapMessages.map(({ id }) => id),
+      afterPoll: {
+        gap: null,
+        newMessage: latestMessage.text,
+        tailMessageIds: [...tailMessages.map(({ id }) => id), latestMessage.id],
+        polledMessageIds: polledMessages.map(({ id }) => id),
+        uniquePolledMessageCount: polledMessages.length,
+        loadedGapMessageIds: gapMessages.map(({ id }) => id),
+        olderMessageIds: olderMessages.map(({ id }) => id),
+        aroundRequestCount: 1,
+      },
+      afterBackToLatest: {
+        linkedMessageVisible: false,
+        remainingGapMessageCount: 0,
+        latestMessages: [
+          ...tailMessages.map(({ id }) => id),
+          ...polledMessages.map(({ id }) => id),
+        ],
+      },
     })
   },
 )

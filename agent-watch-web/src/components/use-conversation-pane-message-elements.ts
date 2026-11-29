@@ -16,22 +16,22 @@ type UseConversationPaneMessageElementsOptions = Omit<
 
 type MessagePage = Pick<
   UseConversationPaneMessageElementsOptions,
-  'messages' | 'start'
+  'messages' | 'start' | 'messageImageSources'
 >
 
 type UseConversationPaneMessagePagesOptions = Omit<
   UseConversationPaneMessageElementsOptions,
-  'messages' | 'start'
+  'messages' | 'start' | 'messageImageSources'
 > & {
   conversation: MessagePage
   newer: MessagePage
-  latest: MessagePage
+  linkedWindow: MessagePage
 }
 
 export function useConversationPaneMessagePages({
   conversation,
   newer,
-  latest,
+  linkedWindow,
   sessionId,
   sessionTitle,
   onResume,
@@ -57,13 +57,13 @@ export function useConversationPaneMessagePages({
     ...messageElementOptions,
     ...newer,
   })
-  const latestElements = useConversationMessageElements({
+  const linkedWindowElements = useConversationMessageElements({
     ...messageElementOptions,
-    ...latest,
+    ...linkedWindow,
   })
   return {
     conversation: conversationElements,
     newer: newerElements,
-    latest: latestElements,
+    linkedWindow: linkedWindowElements,
   }
 }

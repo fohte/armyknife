@@ -15,8 +15,10 @@ type UseConversationPaneScrollingOptions = {
   messages: readonly ChatItem[]
   newerMessages: readonly ChatItem[]
   newerStart: number
-  latestMessages: readonly ChatItem[]
+  linkedWindowMessages: readonly ChatItem[]
+  linkedWindowStart: number
   latestStart: number
+  linkedWindow: boolean
   loading: boolean
   linkedMessageLookupFailed: boolean
   linkedMessage: LinkedConversationMessage | null
@@ -34,8 +36,10 @@ export function useConversationPaneScrolling({
   messages,
   newerMessages,
   newerStart,
-  latestMessages,
+  linkedWindowMessages,
+  linkedWindowStart,
   latestStart,
+  linkedWindow,
   loading,
   linkedMessageLookupFailed,
   linkedMessage,
@@ -51,11 +55,26 @@ export function useConversationPaneScrolling({
   const scrollMessages = useMemo(
     () =>
       mergeConversationMessageRanges(
-        { messages, start },
-        { messages: newerMessages, start: newerStart },
-        { messages: latestMessages, start: latestStart },
+        {
+          messages: linkedWindow ? linkedWindowMessages : [],
+          start: linkedWindowStart,
+        },
+        {
+          messages: linkedWindow ? newerMessages : [],
+          start: newerStart,
+        },
+        { messages, start: linkedWindow ? latestStart : start },
       ),
-    [latestMessages, latestStart, messages, newerMessages, newerStart, start],
+    [
+      latestStart,
+      linkedWindow,
+      linkedWindowMessages,
+      linkedWindowStart,
+      messages,
+      newerMessages,
+      newerStart,
+      start,
+    ],
   )
   const conversationScroll = useConversationScroll({
     messages: scrollMessages,

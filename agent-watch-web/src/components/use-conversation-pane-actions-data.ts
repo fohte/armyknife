@@ -11,7 +11,6 @@ type UseConversationPaneActionsDataOptions = {
   sessionId: string
   currentSessionId: RefObject<string>
   conversationRef: RefObject<ConversationResponse>
-  latestConversationRef: RefObject<ConversationResponse | null>
   pendingOperations: ReturnType<
     typeof useSessionOperations
   >['pendingOperations']
@@ -24,7 +23,6 @@ export function useConversationPaneActionsData({
   sessionId,
   currentSessionId,
   conversationRef,
-  latestConversationRef,
   pendingOperations,
   messageError,
   confirm,
@@ -45,17 +43,10 @@ export function useConversationPaneActionsData({
       confirmedActions: SessionActions | null,
     ) => {
       for (const pending of pendingOperationsRef.current) {
-        const isConfirmed = [
+        const isConfirmed = isConversationOperationConfirmed(
           confirmedConversation,
-          latestConversationRef.current,
-        ].some(
-          (candidate) =>
-            candidate !== null &&
-            isConversationOperationConfirmed(
-              candidate,
-              pending.operation,
-              confirmedActions,
-            ),
+          pending.operation,
+          confirmedActions,
         )
         if (
           pending.status === 'sent' &&
@@ -66,7 +57,7 @@ export function useConversationPaneActionsData({
         }
       }
     },
-    [confirm, latestConversationRef, sessionId],
+    [confirm, sessionId],
   )
 
   const refreshActions = useCallback(async () => {
