@@ -3067,7 +3067,7 @@ it('ignores an older page that finishes after gap messages fill the linked windo
         messageRequestPaths.some((url) =>
           url.includes(`from=${String(from)}&limit=100&epoch=${aroundEpoch}`),
         ),
-      `fixture-racing-message-${String(from + 99)}`,
+      `fixture-racing-message-${String(Math.min(from + 99, 899))}`,
     )
   }
   const staleOlderMessages = Array.from({ length: 100 }, (_, offset) => {
