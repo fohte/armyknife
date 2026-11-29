@@ -16,10 +16,12 @@ export type ReviewDocumentFieldChange = {
 
 export type ReviewDocumentConflictField = {
   field: string
+  base: string
   yours: string
   latest: string
   yoursChanged: boolean
   latestChanged: boolean
+  keepSource: 'yours' | 'latest'
 }
 
 export function keepReviewDocumentEditsOnLatest(
@@ -123,10 +125,12 @@ export function reviewDocumentConflictFields(
   if (base.body !== yours.body || base.body !== latest.body) {
     rows.push({
       field: 'body',
+      base: base.body,
       yours: yours.body,
       latest: latest.body,
       yoursChanged: base.body !== yours.body,
       latestChanged: base.body !== latest.body,
+      keepSource: base.body === yours.body ? 'latest' : 'yours',
     })
   }
   return rows
@@ -164,10 +168,12 @@ function appendConflictFields(
   if (!yoursChanged && !latestChanged) return
   rows.push({
     field: path,
+    base: formatConflictValue(base),
     yours: formatConflictValue(yours),
     latest: formatConflictValue(latest),
     yoursChanged,
     latestChanged,
+    keepSource: yoursChanged ? 'yours' : 'latest',
   })
 }
 

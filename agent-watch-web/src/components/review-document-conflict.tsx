@@ -1,6 +1,7 @@
 import '#components/review-document-conflict.css'
 
 import type { ReviewDocumentResponse } from '#components/conversation-pane-response'
+import { diffReviewDocumentLines } from '#components/review-document-conflict-line-diff'
 import {
   reviewDocumentConflictFields,
   type ReviewDocumentPreviousEdit,
@@ -33,25 +34,40 @@ export function ConflictDiff({
   onKeepMyVersion,
   onUseLatestAndReedit,
 }: ConflictDiffProps) {
-  if (baseDocument === null || latestDocument === null) {
+  if (
+    refreshError !== null ||
+    baseDocument === null ||
+    latestDocument === null
+  ) {
+    const failed = refreshError !== null
     return (
       <section
         className="review-document-conflict"
         aria-label="Draft comparison"
       >
+        <header className="review-document-conflict-heading">
+          <div>
+            <h2>Compare with the latest</h2>
+            <p>
+              {failed
+                ? 'The latest draft is unavailable.'
+                : 'The comparison will appear when the latest draft finishes loading.'}
+            </p>
+          </div>
+          <button type="button" onClick={onBackToEditing}>
+            Back to editing
+          </button>
+        </header>
         <p role="status">
-          {refreshError === null
-            ? 'Loading the comparison…'
-            : `Could not load the agent's latest draft: ${refreshError}`}
+          {failed
+            ? `Could not load the agent's latest draft: ${refreshError}`
+            : "Loading the agent's latest draft…"}
         </p>
-        {refreshError === null ? null : (
+        {failed ? (
           <button type="button" onClick={onRetryLatest}>
             Retry latest draft
           </button>
-        )}
-        <button type="button" onClick={onBackToEditing}>
-          Back to editing
-        </button>
+        ) : null}
       </section>
     )
   }
@@ -108,28 +124,20 @@ export function ConflictDiff({
           rows.map((row) => (
             <article className="review-document-conflict-row" key={row.field}>
               <strong>{row.field}</strong>
-              <div className="review-document-conflict-value">
-                {row.yoursChanged ? (
-                  <span
-                    className="review-document-conflict-dot review-document-conflict-dot--yours"
-                    aria-label="Changed by you"
-                    role="img"
-                    title="Changed by you"
-                  />
-                ) : null}
-                <pre>{row.yours}</pre>
-              </div>
-              <div className="review-document-conflict-value">
-                {row.latestChanged ? (
-                  <span
-                    className="review-document-conflict-dot review-document-conflict-dot--latest"
-                    aria-label="Changed by the agent"
-                    role="img"
-                    title="Changed by the agent"
-                  />
-                ) : null}
-                <pre>{row.latest}</pre>
-              </div>
+              <ConflictValue
+                base={row.base}
+                value={row.yours}
+                source="yours"
+                keepSource={row.keepSource}
+                changed={row.yoursChanged}
+              />
+              <ConflictValue
+                base={row.base}
+                value={row.latest}
+                source="latest"
+                keepSource={row.keepSource}
+                changed={row.latestChanged}
+              />
             </article>
           ))
         )}
@@ -143,6 +151,68 @@ export function ConflictDiff({
         </button>
       </div>
     </section>
+  )
+}
+
+function ConflictValue({
+  base,
+  value,
+  source,
+  keepSource,
+  changed,
+}: {
+  base: string
+  value: string
+  source: 'yours' | 'latest'
+  keepSource: 'yours' | 'latest'
+  changed: boolean
+}) {
+  const isKept = source === keepSource
+  const lines = diffReviewDocumentLines(base, value)
+  return (
+    <div
+      className={`review-document-conflict-value${isKept ? '' : ' review-document-conflict-value--not-kept'}`}
+      data-source={source}
+      data-kept={isKept}
+    >
+      {changed ? (
+        <span
+          className={`review-document-conflict-dot review-document-conflict-dot--${source}`}
+          aria-label={
+            source === 'yours' ? 'Changed by you' : 'Changed by the agent'
+          }
+          role="img"
+          title={source === 'yours' ? 'Changed by you' : 'Changed by the agent'}
+        />
+      ) : null}
+      {isKept ? (
+        <span className="review-document-conflict-kept">Kept</span>
+      ) : null}
+      <pre>
+        {lines.map((line, index) => (
+          <span
+            className="review-document-conflict-line"
+            data-diff-kind={line.kind}
+            data-source={source}
+            key={`${line.kind}:${String(index)}`}
+          >
+            <span
+              className="review-document-conflict-line-prefix"
+              aria-hidden="true"
+            >
+              {line.kind === 'added'
+                ? '+'
+                : line.kind === 'removed'
+                  ? '−'
+                  : ' '}
+            </span>
+            <span className="review-document-conflict-line-content">
+              {line.text.length === 0 ? '\u00a0' : line.text}
+            </span>
+          </span>
+        ))}
+      </pre>
+    </div>
   )
 }
 

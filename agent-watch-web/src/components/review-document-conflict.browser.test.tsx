@@ -659,8 +659,22 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
         (row) => ({
           field: row.querySelector('strong')?.textContent,
           values: Array.from(
-            row.querySelectorAll('pre'),
-            (value) => value.textContent,
+            row.querySelectorAll('.review-document-conflict-value'),
+            (value) => ({
+              kept: value.getAttribute('data-kept'),
+              dimmed: value.classList.contains(
+                'review-document-conflict-value--not-kept',
+              ),
+              lines: Array.from(
+                value.querySelectorAll('[data-diff-kind]'),
+                (line) => ({
+                  kind: line.getAttribute('data-diff-kind'),
+                  text: line.querySelector(
+                    '.review-document-conflict-line-content',
+                  )?.textContent,
+                }),
+              ),
+            }),
           ),
           sources: Array.from(
             row.querySelectorAll('.review-document-conflict-value'),
@@ -682,20 +696,156 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
       rows: [
         {
           field: 'frontmatter.title',
-          values: ['My title', 'Agent title'],
+          values: [
+            {
+              kept: 'true',
+              dimmed: false,
+              lines: [
+                { kind: 'removed', text: 'Original title' },
+                { kind: 'added', text: 'My title' },
+              ],
+            },
+            {
+              kept: 'false',
+              dimmed: true,
+              lines: [
+                { kind: 'removed', text: 'Original title' },
+                { kind: 'added', text: 'Agent title' },
+              ],
+            },
+          ],
           sources: ['Changed by you', 'Changed by the agent'],
         },
         {
           field: 'frontmatter.unchanged',
-          values: ['Original value', 'Agent value'],
+          values: [
+            {
+              kept: 'false',
+              dimmed: true,
+              lines: [{ kind: 'context', text: 'Original value' }],
+            },
+            {
+              kept: 'true',
+              dimmed: false,
+              lines: [
+                { kind: 'removed', text: 'Original value' },
+                { kind: 'added', text: 'Agent value' },
+              ],
+            },
+          ],
           sources: [null, 'Changed by the agent'],
         },
         {
           field: 'body',
-          values: ['My draft body.', 'Latest draft body.'],
+          values: [
+            {
+              kept: 'true',
+              dimmed: false,
+              lines: [
+                { kind: 'removed', text: 'Original draft body.' },
+                { kind: 'added', text: 'My draft body.' },
+              ],
+            },
+            {
+              kept: 'false',
+              dimmed: true,
+              lines: [
+                { kind: 'removed', text: 'Original draft body.' },
+                { kind: 'added', text: 'Latest draft body.' },
+              ],
+            },
+          ],
           sources: ['Changed by you', 'Changed by the agent'],
         },
       ],
+    },
+  })
+})
+
+it('shows the latest draft refresh failure after Create PR reports a conflict', async () => {
+  let documentRequests = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>((_input, init) => {
+      if (init?.method === 'POST') {
+        return Promise.resolve(
+          Response.json(
+            {
+              code: 'review_document_changed',
+              error: 'The draft changed after it was opened.',
+            },
+            { status: 409 },
+          ),
+        )
+      }
+      documentRequests += 1
+      return Promise.resolve(
+        documentRequests === 1
+          ? Response.json(baseDocument)
+          : Response.json(
+              { error: 'The latest draft request failed.' },
+              { status: 503 },
+            ),
+      )
+    }),
+  )
+  renderPanel(true)
+  await waitForState(() => documentRequests === 1)
+  await waitForState(
+    () =>
+      container.querySelector<HTMLInputElement>('[aria-label="Draft title"]')
+        ?.value === 'Original title',
+  )
+  await editDraft('My title', 'My draft body.')
+  await act(async () => {
+    await page.getByRole('button', { name: 'Create PR' }).click()
+  })
+  await waitForState(() => documentRequests === 2)
+  await waitForState(
+    () =>
+      container.querySelector('.review-document-refresh-error')?.textContent ===
+      'Could not check for a newer draft: The latest draft request failed.',
+  )
+  const conflictBandText = normalizeBannerText(
+    container.querySelector('.review-document-conflict-band')?.textContent ??
+      '',
+  )
+  const bandCompareButton = container.querySelector<HTMLButtonElement>(
+    '.review-document-conflict-band button',
+  )
+  if (bandCompareButton === null) {
+    throw new Error('Expected the conflict band Compare button')
+  }
+  act(() => {
+    bandCompareButton.click()
+  })
+
+  const snapshot = () => ({
+    band: conflictBandText,
+    comparison: {
+      title: container.querySelector('.review-document-conflict h2')
+        ?.textContent,
+      subtitle: container.querySelector('.review-document-conflict-heading p')
+        ?.textContent,
+      status: container.querySelector(
+        '.review-document-conflict [role="status"]',
+      )?.textContent,
+      actions: Array.from(
+        container.querySelectorAll('.review-document-conflict button'),
+        (button) => button.textContent,
+      ),
+      rows: container.querySelectorAll('.review-document-conflict-row').length,
+    },
+  })
+  expect(snapshot()).toEqual({
+    band: 'Updated by the agent at <time> · your edits are keptCompare',
+    comparison: {
+      title: 'Compare with the latest',
+      subtitle: 'The latest draft is unavailable.',
+      status:
+        "Could not load the agent's latest draft: The latest draft request failed.",
+      actions: ['Back to editing', 'Retry latest draft'],
+      rows: 0,
     },
   })
 })

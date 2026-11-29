@@ -189,6 +189,7 @@ export function requestReviewDocumentAction(
   }
   const onError = (error: Error) => {
     const isDraftConflict = isReviewDocumentRevisionConflict(error)
+    const conflictDetectedAt = new Date().toISOString()
     setState((current) => {
       const state = current[document.id]
       return state === undefined || state.sessionId !== sessionId
@@ -213,9 +214,12 @@ export function requestReviewDocumentAction(
               ...(isDraftConflict
                 ? {
                     newerVersionAvailable: true,
+                    latestDocument: null,
+                    latestUpdatedAt: conflictDetectedAt,
                     prConflictPending: true,
                     conflictView: 'none',
                     reeditBannerDismissed: false,
+                    refreshError: null,
                   }
                 : {}),
               ...(isDraftConflict ? { refreshAfterAction: false } : {}),

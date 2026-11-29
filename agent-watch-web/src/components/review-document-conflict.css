@@ -171,8 +171,23 @@
 .review-document-conflict-value {
   display: flex;
   min-width: 0;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 6px;
+}
+
+.review-document-conflict-value--not-kept {
+  opacity: 0.46;
+}
+
+.review-document-conflict-kept {
+  flex: 0 0 auto;
+  border: 1px solid #52525b;
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: #d4d4d8;
+  font-size: 10px;
+  line-height: 1.4;
 }
 
 .review-document-conflict-value .review-document-conflict-dot {
@@ -202,6 +217,64 @@
 
 .review-document-conflict-value pre {
   flex: 1 1 auto;
+  width: 100%;
+}
+
+.review-document-conflict-line {
+  display: block;
+  min-height: 1.5em;
+  border-left: 2px solid transparent;
+  padding-left: 4px;
+}
+
+.review-document-conflict-line-prefix {
+  display: inline-block;
+  width: 1.25em;
+  color: #71717a;
+  font-weight: 700;
+}
+
+.review-document-conflict-line[data-diff-kind='added'][data-source='yours'] {
+  border-left-color: #60a5fa;
+  background: #17263b;
+}
+
+.review-document-conflict-line[data-diff-kind='removed'][data-source='yours'] {
+  border-left-color: #60a5fa;
+  color: #a1a1aa;
+  background: #141d2b;
+  text-decoration: line-through;
+}
+
+.review-document-conflict-line[data-diff-kind='added'][data-source='latest'] {
+  border-left-color: #fbbf24;
+  background: #2b240f;
+}
+
+.review-document-conflict-line[data-diff-kind='removed'][data-source='latest'] {
+  border-left-color: #fbbf24;
+  color: #a1a1aa;
+  background: #211c0d;
+  text-decoration: line-through;
+}
+
+.review-document-conflict-line[data-diff-kind='added']
+  .review-document-conflict-line-prefix {
+  color: #d4d4d8;
+}
+
+.review-document-conflict-line[data-source='yours'][data-diff-kind='added']
+  .review-document-conflict-line-prefix,
+.review-document-conflict-line[data-source='yours'][data-diff-kind='removed']
+  .review-document-conflict-line-prefix {
+  color: #60a5fa;
+}
+
+.review-document-conflict-line[data-source='latest'][data-diff-kind='added']
+  .review-document-conflict-line-prefix,
+.review-document-conflict-line[data-source='latest'][data-diff-kind='removed']
+  .review-document-conflict-line-prefix {
+  color: #fbbf24;
 }
 
 .review-document-conflict-actions {
