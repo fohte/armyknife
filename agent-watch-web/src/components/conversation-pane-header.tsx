@@ -13,6 +13,7 @@ import { type SubmitEvent, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { ConversationHeaderContext } from '#components/conversation-header-context'
+import { ConversationParentLink } from '#components/conversation-parent-link'
 import { DesktopConversationActionsMenu } from '#components/desktop-conversation-actions-menu'
 import { MergeBand } from '#components/merge-band'
 import { MobileConversationActionsMenu } from '#components/mobile-conversation-actions-menu'
@@ -21,7 +22,6 @@ import { PullRequestMergeConfirmation } from '#components/pull-request-merge-con
 import { SessionHeading } from '#components/session-heading'
 import { getSessionPullRequests } from '#components/session-pull-request-utils'
 import {
-  pullRequestMergeReason,
   SessionPullRequests,
   SessionPullRequestStatusBadge,
   sessionPullRequestStatusLabel,
@@ -52,6 +52,7 @@ type ConversationPaneHeaderProps = {
   mobileActionsMenuOpen?: boolean
   pullRequestsOpen?: boolean
   pullRequestListTarget?: HTMLElement | null
+  worktreePathTooltipOpen?: boolean | undefined
   activityFailed?: boolean
   mobileNavOpen?: boolean
   mergeBandTarget?: HTMLElement | null
@@ -84,6 +85,7 @@ export function ConversationPaneHeader({
   mobileActionsMenuOpen,
   pullRequestsOpen,
   pullRequestListTarget = null,
+  worktreePathTooltipOpen,
   activityFailed = false,
   mobileNavOpen = false,
   mergeBandTarget = null,
@@ -110,40 +112,18 @@ export function ConversationPaneHeader({
   }
   const [mobileVibeOpen, setMobileVibeOpen] = useState(false)
   const pullRequests = getSessionPullRequests(session)
-  const contextProps = { session, onOpenTasks, onSelectSession }
+  const contextProps = {
+    session,
+    onOpenTasks,
+    worktreePathTooltipOpen,
+  }
   const merge = useConversationPaneHeaderMerge({
     session,
     pullRequests,
     ...(timelineIndex === undefined ? {} : { timelineIndex }),
     setPullRequestListOpen,
   })
-  const mergeRows = merge.mergeablePullRequests.flatMap((target) => {
-    const status = merge.mergeStatusFor(target)
-    if (status === 'merged' || status === 'alreadyMerged') return []
-    const canRetry = status === 'mergeFailed' && merge.isMergeable(target)
-    const error =
-      status === 'mergeFailed'
-        ? canRetry
-          ? merge.mergeActionFor(target)?.error
-          : pullRequestMergeReason(target)
-        : undefined
-    return [
-      {
-        pullRequest: target,
-        status:
-          status === null
-            ? ('ready' as const)
-            : status === 'mergeFailed'
-              ? ('mergeFailed' as const)
-              : status,
-        ...(status === 'mergeFailed' ? { canRetry } : {}),
-        ...(error === undefined ? {} : { error }),
-      },
-    ]
-  })
-  const hasMergeFailure = mergeRows.some(
-    ({ status }) => status === 'mergeFailed',
-  )
+  const { mergeRows, hasMergeFailure } = merge
   const mergeStatusFor = (target: (typeof pullRequests)[number]) =>
     merge.mergeStatusFor(target)
   const pullRequestStatusLabel = sessionPullRequestStatusLabel(
@@ -303,18 +283,25 @@ export function ConversationPaneHeader({
             </button>
           </div>
           <div className="mobile-conversation-title">
-            {isToday ? (
-              <Star
-                aria-label="Starred"
-                className="mobile-conversation-starred"
-                role="img"
-                size={13}
-              />
-            ) : null}
-            {titleHeading}
-            {vibeMode === undefined ? null : (
-              <VibeIndicator mode={vibeMode} size={13} />
-            )}
+            <ConversationParentLink
+              parent={session.parent}
+              isMobile
+              onSelectSession={onSelectSession}
+            />
+            <div className="mobile-conversation-title-row">
+              {isToday ? (
+                <Star
+                  aria-label="Starred"
+                  className="mobile-conversation-starred"
+                  role="img"
+                  size={13}
+                />
+              ) : null}
+              {titleHeading}
+              {vibeMode === undefined ? null : (
+                <VibeIndicator mode={vibeMode} size={13} />
+              )}
+            </div>
           </div>
           <div className="mobile-conversation-header-actions">
             <Button
@@ -457,7 +444,13 @@ export function ConversationPaneHeader({
                 </div>
               }
             />
-            {titleHeading}
+            <div className="conversation-desktop-title">
+              <ConversationParentLink
+                parent={session.parent}
+                onSelectSession={onSelectSession}
+              />
+              {titleHeading}
+            </div>
           </div>
         </>
       )}
