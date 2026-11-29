@@ -2490,6 +2490,7 @@ it('bounds older pages in the linked message window', async () => {
       next: 'fixture-retained-cursor-3',
     },
   ]
+  const oldestPageCursor = olderPageSpecs[0]?.cursor
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
     if (url.includes('around=fixture-retained-message-320')) {
@@ -2499,7 +2500,9 @@ it('bounds older pages in the linked message window', async () => {
             start: 300,
             total: 1000,
             epoch,
-            olderCursor: olderPageSpecs[0]?.cursor,
+            ...(oldestPageCursor === undefined
+              ? {}
+              : { olderCursor: oldestPageCursor }),
           }),
           newerCount: 659,
         }),

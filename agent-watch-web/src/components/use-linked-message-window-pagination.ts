@@ -159,8 +159,11 @@ export function useLinkedMessageWindowPagination({
             start: nextStart,
             messages: unboundedWindowMessages.slice(droppedCount),
             ...(nextMessageImageSources === undefined
-              ? { messageImageSources: undefined }
+              ? {}
               : { messageImageSources: nextMessageImageSources }),
+          }
+          if (nextMessageImageSources === undefined) {
+            delete nextWindow.messageImageSources
           }
           if (
             droppedCount > 0 ||
@@ -297,10 +300,13 @@ export function useLinkedMessageWindowPagination({
         const nextWindow: ConversationResponse = {
           ...response,
           ...(nextMessageImageSources === undefined
-            ? { messageImageSources: undefined }
+            ? {}
             : { messageImageSources: nextMessageImageSources }),
           start: nextStart,
           messages: nextMessages.slice(droppedCount),
+        }
+        if (nextMessageImageSources === undefined) {
+          delete nextWindow.messageImageSources
         }
         if (
           droppedCount > 0 ||
