@@ -7,6 +7,7 @@ import { userEvent } from 'vitest/browser'
 
 import { formatMessageTime } from '#components/message-time'
 import { PeerMessage } from '#components/peer-message'
+import { longPeerSessionTitle } from '#components/peer-message-fixtures'
 import { getImageLightboxState } from '#image-lightbox-state.test'
 import type { ChatItem, SessionLinkTarget } from '#types'
 
@@ -69,11 +70,9 @@ it('shows the send time in the peer card header', () => {
   })
 })
 
-const longSessionName =
-  'Review the fictional mobile session title truncation before checking the generated interface preview'
 const linkedLongSession: SessionLinkTarget = {
   id: 'fixture-linked-peer-session',
-  title: longSessionName,
+  title: longPeerSessionTitle,
   task: null,
   repo: 'example/project',
 }
@@ -85,15 +84,15 @@ it.each([
     sessionId: linkedLongSession.id,
     sessions: [linkedLongSession],
     sessionTitle: undefined,
-    expectedTitle: longSessionName,
+    expectedTitle: longPeerSessionTitle,
   },
   {
     name: 'untracked destination',
     direction: 'to',
     sessionId: 'fixture-untracked-peer-session',
     sessions: [],
-    sessionTitle: longSessionName,
-    expectedTitle: longSessionName,
+    sessionTitle: longPeerSessionTitle,
+    expectedTitle: longPeerSessionTitle,
   },
   {
     name: 'incoming source',
@@ -101,7 +100,7 @@ it.each([
     sessionId: linkedLongSession.id,
     sessions: [linkedLongSession],
     sessionTitle: undefined,
-    expectedTitle: longSessionName,
+    expectedTitle: longPeerSessionTitle,
   },
 ] as const)(
   'keeps a long peer session name on one line for a $name at 390px',

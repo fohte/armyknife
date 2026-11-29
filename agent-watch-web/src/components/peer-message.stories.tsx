@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { PeerMessage } from '#components/peer-message'
+import { longPeerSessionTitle } from '#components/peer-message-fixtures'
 import type { ChatItem, SessionLinkTarget } from '#types'
 
 const target: SessionLinkTarget = {
@@ -9,9 +10,6 @@ const target: SessionLinkTarget = {
   task: null,
   repo: 'example/project',
 }
-
-const longSessionTitle =
-  'Review the fictional mobile session title truncation before checking the generated interface preview'
 
 const meta = {
   component: PeerMessage,
@@ -152,7 +150,7 @@ export const PeerMessageLongDestinationName: Story = {
         { type: 'text', text: 'Please inspect the fictional preview.' },
       ],
     },
-    sessions: [{ ...target, title: longSessionTitle }],
+    sessions: [{ ...target, title: longPeerSessionTitle }],
   },
 }
 
