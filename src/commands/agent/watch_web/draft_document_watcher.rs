@@ -1,13 +1,9 @@
-use std::path::{Path, PathBuf};
-#[cfg(not(test))]
-use std::sync::Weak;
-#[cfg(not(test))]
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-
-use notify::RecommendedWatcher;
 #[cfg(not(test))]
 use notify::{RecursiveMode, Watcher};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use notify::RecommendedWatcher;
 use tokio::sync::watch;
 
 #[cfg(not(test))]
@@ -15,7 +11,7 @@ use crate::commands::ai::pr_draft::draft_dir;
 
 pub(super) struct DraftDocumentWatcher {
     updates: watch::Sender<u64>,
-    _watcher: Arc<Mutex<Option<RecommendedWatcher>>>,
+    _watcher: Option<RecommendedWatcher>,
 }
 
 fn notify_draft_change(updates: &watch::Sender<u64>, paths: &[PathBuf], draft_dir: &Path) {
@@ -34,7 +30,7 @@ impl DraftDocumentWatcher {
                 let (updates, _) = watch::channel(0_u64);
                 Arc::new(Self {
                     updates,
-                    _watcher: Arc::new(Mutex::new(None)),
+                    _watcher: None,
                 })
             }
         }
@@ -45,42 +41,21 @@ impl DraftDocumentWatcher {
         let (updates, _) = watch::channel(0_u64);
         Arc::new(Self {
             updates,
-            _watcher: Arc::new(Mutex::new(None)),
+            _watcher: None,
         })
     }
 
     #[cfg(not(test))]
-    fn start() -> notify::Result<Self> {
+    fn start() -> anyhow::Result<Self> {
         let draft_dir = draft_dir();
-        let parent_dir = draft_dir
-            .parent()
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
+        std::fs::create_dir_all(&draft_dir)?;
+        let draft_dir = std::fs::canonicalize(draft_dir)?;
         let (updates, _) = watch::channel(0_u64);
-        let watched_draft_dir = Arc::new(AtomicBool::new(false));
-        let watcher_holder = Arc::new(Mutex::new(None));
-        let watcher_ref: Weak<Mutex<Option<RecommendedWatcher>>> = Arc::downgrade(&watcher_holder);
         let event_sender = updates.clone();
-        let callback_watched_dir = Arc::clone(&watched_draft_dir);
         let callback_draft_dir = draft_dir.clone();
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| match event {
                 Ok(event) => {
-                    if !callback_watched_dir.load(Ordering::Relaxed)
-                        && callback_draft_dir.exists()
-                        && let Some(watcher_holder) = watcher_ref.upgrade()
-                        && let Ok(mut watcher_holder) = watcher_holder.lock()
-                        && let Some(watcher) = watcher_holder.as_mut()
-                    {
-                        match watcher.watch(&callback_draft_dir, RecursiveMode::Recursive) {
-                            Ok(()) => callback_watched_dir.store(true, Ordering::Relaxed),
-                            Err(error) => tracing::warn!(
-                                %error,
-                                path = %callback_draft_dir.display(),
-                                "failed to watch PR draft directory"
-                            ),
-                        }
-                    }
                     notify_draft_change(&event_sender, &event.paths, &callback_draft_dir);
                 }
                 Err(error) => {
@@ -88,21 +63,11 @@ impl DraftDocumentWatcher {
                     event_sender.send_modify(|revision| *revision = (*revision).saturating_add(1));
                 }
             })?;
-
-        if draft_dir.exists() {
-            watcher.watch(&draft_dir, RecursiveMode::Recursive)?;
-            watched_draft_dir.store(true, Ordering::Relaxed);
-        } else {
-            watcher.watch(&parent_dir, RecursiveMode::NonRecursive)?;
-        }
-        *watcher_holder
-            .lock()
-            .map_err(|_| notify::Error::generic("PR draft watcher lock was poisoned"))? =
-            Some(watcher);
+        watcher.watch(&draft_dir, RecursiveMode::Recursive)?;
 
         Ok(Self {
             updates,
-            _watcher: watcher_holder,
+            _watcher: Some(watcher),
         })
     }
 
@@ -115,27 +80,32 @@ impl DraftDocumentWatcher {
 mod tests {
     use std::path::PathBuf;
 
+    use rstest::rstest;
     use tokio::sync::watch;
 
     use super::notify_draft_change;
 
-    #[test]
-    fn only_draft_directory_changes_trigger_refreshes() {
-        let draft_dir = PathBuf::from("/tmp/sample-draft-root");
+    #[rstest]
+    #[case::draft_child(
+        "/tmp/sample-draft-root",
+        "/tmp/sample-draft-root/fixture-owner/fixture-repository/topic.md",
+        1
+    )]
+    #[case::private_var_fsevents_path(
+        "/private/var/folders/fixture/T/pr-body-draft",
+        "/private/var/folders/fixture/T/pr-body-draft/fixture-owner/fixture-repository/topic.md",
+        1
+    )]
+    #[case::outside_draft("/tmp/sample-draft-root", "/tmp/unrelated-document.md", 0)]
+    fn notifies_only_for_paths_under_the_canonical_draft_directory(
+        #[case] draft_dir: &str,
+        #[case] event_path: &str,
+        #[case] expected_revision: u64,
+    ) {
+        let draft_dir = PathBuf::from(draft_dir);
         let (updates, mut receiver) = watch::channel(0_u64);
-        notify_draft_change(
-            &updates,
-            &[draft_dir.join("fixture-owner/fixture-repository/topic.md")],
-            &draft_dir,
-        );
-        let after_draft_change = *receiver.borrow_and_update();
-        notify_draft_change(
-            &updates,
-            &[PathBuf::from("/tmp/unrelated-document.md")],
-            &draft_dir,
-        );
-        let after_unrelated_change = *receiver.borrow();
+        notify_draft_change(&updates, &[PathBuf::from(event_path)], &draft_dir);
 
-        assert_eq!((after_draft_change, after_unrelated_change), (1, 1));
+        assert_eq!(*receiver.borrow_and_update(), expected_revision);
     }
 }

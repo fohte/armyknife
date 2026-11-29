@@ -113,7 +113,13 @@ export function useReviewDocumentLoader({
             currentState?.sessionId === sessionId &&
             currentState.document !== null
           ) {
-            if (hasUnsavedReviewDocumentChanges(currentState)) {
+            const actionInProgress =
+              currentState.saveStatus === 'saving' ||
+              currentState.saveStatus === 'finishing' ||
+              currentState.saveStatus === 'submitting'
+            if (actionInProgress) {
+              nextState = { ...currentState, error: null, loading: false }
+            } else if (hasUnsavedReviewDocumentChanges(currentState)) {
               nextState = {
                 ...currentState,
                 error: null,
@@ -163,7 +169,7 @@ export function useReviewDocumentLoader({
             [selectedDocumentId]:
               currentState?.sessionId === sessionId &&
               currentState.document !== null
-                ? { ...currentState, loading: false, saveError: error.message }
+                ? { ...currentState, loading: false }
                 : {
                     sessionId,
                     reviewDocumentId: selectedDocumentId,

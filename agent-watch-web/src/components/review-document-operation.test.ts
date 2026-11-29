@@ -1,10 +1,13 @@
 import { ok } from 'neverthrow'
+import type { Dispatch, SetStateAction } from 'react'
 import { expect, it } from 'vitest'
 
 import { reviewDocumentActionLabel } from '#components/review-document-action-label'
 import {
   frontmatterForReviewFinish,
+  hasUnsavedReviewDocumentChanges,
   requestReviewDocumentAction,
+  type ReviewDocumentStates,
 } from '#components/review-document-operation'
 import type { useSessionOperations } from '#session-operation-context'
 
@@ -129,4 +132,91 @@ it.each([
   expect(
     frontmatterForReviewFinish(frontmatter, translate, preserveSubmit),
   ).toEqual(expected)
+})
+
+it('keeps the approved frontmatter in sync with the loaded snapshot', async () => {
+  const document = {
+    id: 'fixture-review',
+    revision: 'fixture-revision',
+    frontmatter: {
+      submit: true,
+      steps: { 'ready-for-translation': false, submit: true },
+    },
+    body: 'Fixture body',
+  }
+  const reviewState = {
+    sessionId: 'fixture-session',
+    reviewDocumentId: document.id,
+    document,
+    loadedDocument: document,
+    error: null,
+    loading: false,
+    saveStatus: 'idle' as const,
+    saveError: null,
+    newerVersionAvailable: false,
+    view: 'preview' as const,
+  }
+  let states: ReviewDocumentStates = { [document.id]: reviewState }
+  let markSaved: () => void = () => {}
+  const saved = new Promise<void>((resolve) => {
+    markSaved = resolve
+  })
+  const setState: Dispatch<SetStateAction<ReviewDocumentStates>> = (update) => {
+    states = typeof update === 'function' ? update(states) : update
+    if (states[document.id]?.saveStatus === 'saved') markSaved()
+  }
+  const run: ReturnType<typeof useSessionOperations>['run'] = () =>
+    Promise.resolve(ok({ success: true, revision: 'next-fixture-revision' }))
+  const finishedFrontmatter = frontmatterForReviewFinish(
+    document.frontmatter,
+    true,
+  )
+
+  requestReviewDocumentAction(
+    'fixture-session',
+    document,
+    {
+      id: document.id,
+      kind: 'pr_draft',
+      target: {
+        repository: 'sample-owner/sample-repo',
+        branch: 'feature/example',
+      },
+      isEditor: true,
+      canSave: true,
+      canFinish: true,
+    },
+    'finish',
+    setState,
+    run,
+    'Fixture session',
+    null,
+    { frontmatter: finishedFrontmatter },
+  )
+  await saved
+
+  const snapshot = () => {
+    const state = states[document.id]
+    return {
+      documentFrontmatter: state?.document?.frontmatter ?? null,
+      documentRevision: state?.document?.revision ?? null,
+      loadedFrontmatter: state?.loadedDocument?.frontmatter ?? null,
+      loadedRevision: state?.loadedDocument?.revision ?? null,
+      unsavedChanges:
+        state === undefined ? null : hasUnsavedReviewDocumentChanges(state),
+    }
+  }
+  expect(snapshot()).toEqual({
+    documentFrontmatter: {
+      submit: false,
+      steps: { 'ready-for-translation': true, submit: false },
+    },
+    documentRevision: 'next-fixture-revision',
+    loadedFrontmatter: {
+      submit: false,
+      steps: { 'ready-for-translation': true, submit: false },
+    },
+    loadedRevision: 'next-fixture-revision',
+    unsavedChanges: false,
+  })
 })

@@ -106,6 +106,7 @@ export function requestReviewDocumentAction(
 
   const onSuccess = (result: unknown) => {
     const revision = savedRevision(result)
+    const nextRevision = revision ?? document.revision
     invalidateReads?.(document.id)
     setState((current) => {
       const state = current[document.id]
@@ -114,16 +115,18 @@ export function requestReviewDocumentAction(
         ...current,
         [document.id]: {
           ...state,
-          ...(state.document === null || revision === null
-            ? {}
-            : { document: { ...state.document, revision } }),
           ...(state.document === null
             ? {}
             : {
+                document: {
+                  ...state.document,
+                  frontmatter,
+                  revision: nextRevision,
+                },
                 loadedDocument: {
                   ...document,
                   frontmatter,
-                  revision: revision ?? document.revision,
+                  revision: nextRevision,
                 },
               }),
           saveStatus: 'saved',

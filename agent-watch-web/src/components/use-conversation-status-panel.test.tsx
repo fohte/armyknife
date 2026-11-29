@@ -1383,6 +1383,140 @@ it('creates a PR using the revision from an external rewrite', async () => {
   })
 })
 
+it('keeps a PR action pending while a draft refresh completes', async () => {
+  let documentRequestCount = 0
+  let resolveRefresh: (response: Response) => void = () => undefined
+  const refreshResponse = new Promise<Response>((resolve) => {
+    resolveRefresh = resolve
+  })
+  let resolveAction: (response: Response) => void = () => undefined
+  const actionResponse = new Promise<Response>((resolve) => {
+    resolveAction = resolve
+  })
+  let markRefreshParsed: () => void = () => {}
+  const refreshParsed = new Promise<void>((resolve) => {
+    markRefreshParsed = resolve
+  })
+  let markActionParsed: () => void = () => {}
+  const actionParsed = new Promise<void>((resolve) => {
+    markActionParsed = resolve
+  })
+  const fetcher = vi.fn<typeof fetch>((_input, init) => {
+    const method = init?.method ?? 'GET'
+    if (method !== 'GET') return actionResponse
+    documentRequestCount += 1
+    if (documentRequestCount > 1) return refreshResponse
+    return Promise.resolve(
+      Response.json({
+        id: 'fixture-review-a',
+        revision: 'fixture-revision-a',
+        frontmatter: { title: 'Original title' },
+        body: 'Original draft body',
+      }),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  act(() => {
+    root?.render(
+      <StatusPanelHarness
+        currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+        reviewDocumentSummaries={[
+          {
+            id: 'fixture-review-a',
+            kind: 'pr_draft',
+            target: {
+              repository: 'sample-owner/sample-repo',
+              branch: 'feature/example',
+            },
+            isEditor: true,
+            canSave: true,
+            canFinish: true,
+          },
+        ]}
+        statusPanelOpen
+      />,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.review-document-body')?.textContent ===
+      'Original draft body',
+  )
+  await act(async () => {
+    await page.getByRole('button', { name: 'Create PR' }).click()
+  })
+  await waitForState(
+    () =>
+      container
+        .querySelector('.review-document-panel')
+        ?.getAttribute('data-status') === 'submitting',
+  )
+  act(() => {
+    window.dispatchEvent(new Event('review-documents-changed'))
+  })
+  await waitForState(() => documentRequestCount === 2)
+
+  const refreshedDocument = Response.json({
+    id: 'fixture-review-a',
+    revision: 'fixture-revision-b',
+    frontmatter: { title: 'Updated title' },
+    body: 'Updated draft body',
+  })
+  const parseRefreshedDocument = refreshedDocument.json.bind(refreshedDocument)
+  refreshedDocument.json = async () => {
+    const result: unknown = await parseRefreshedDocument()
+    markRefreshParsed()
+    return result
+  }
+  await act(async () => {
+    resolveRefresh(refreshedDocument)
+    await refreshParsed
+    await Promise.resolve()
+  })
+
+  const observations: unknown[] = []
+  observations.push({
+    body: container.querySelector('.review-document-body')?.textContent,
+    status: container
+      .querySelector('.review-document-panel')
+      ?.getAttribute('data-status'),
+    actionDisabled: container.querySelector<HTMLButtonElement>(
+      '.review-document-finish',
+    )?.disabled,
+  })
+
+  const completedAction = Response.json({
+    success: true,
+    revision: 'fixture-revision-c',
+  })
+  const parseCompletedAction = completedAction.json.bind(completedAction)
+  completedAction.json = async () => {
+    const result: unknown = await parseCompletedAction()
+    markActionParsed()
+    return result
+  }
+  await act(async () => {
+    resolveAction(completedAction)
+    await actionParsed
+    await Promise.resolve()
+  })
+  await waitForState(
+    () =>
+      container
+        .querySelector('.review-document-panel')
+        ?.getAttribute('data-status') === 'saved',
+  )
+
+  expect(observations).toEqual([
+    {
+      body: 'Original draft body',
+      status: 'submitting',
+      actionDisabled: true,
+    },
+  ])
+})
+
 it('ignores an in-flight refresh that completes after a PR action succeeds', async () => {
   let documentRequestCount = 0
   let resolveStaleRefresh: (response: Response) => void = () => undefined
