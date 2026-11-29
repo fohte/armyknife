@@ -53,7 +53,8 @@ export function MessageActions({
   )
   const hasLink = sessionId !== undefined && messageId !== undefined
   const hasText = text.trim() !== ''
-  const isPhoneMenuOpen = hasText && (touchMenuOpen || (isMobile && menuOpen))
+  const isActionsSheetOpen =
+    hasText && (touchMenuOpen || (isMobile && menuOpen))
   const showDesktopActions =
     hasText && !isMobile && (menuOpen || desktopActionsReady)
   const lastCopiedStatus =
@@ -190,7 +191,7 @@ export function MessageActions({
       {statusMessage === '' ? null : (
         <MessageActionsFeedback message={statusMessage} />
       )}
-      {isPhoneMenuOpen ? (
+      {isActionsSheetOpen ? (
         <MobileSheet
           className="message-actions-sheet"
           label="Message actions"
