@@ -254,13 +254,16 @@ function pollingCancellationSnapshot(
 }
 
 function actionsResponse(startup?: 'pending') {
-  return Response.json({
+  const body = {
     message: true,
     answerQuestion: true,
     ...(startup === undefined ? {} : { startup }),
     interrupt: true,
     openInTerminal: true,
     rewind: true,
+  }
+  return Object.assign(new Response(null), {
+    json: () => Promise.resolve(body),
   })
 }
 
