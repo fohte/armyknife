@@ -248,6 +248,7 @@ it.each([
     expectedLabel: 'Save draft',
     expectedStatus: 'draftConflict',
     expectedTitle: 'Did not save draft · draft was rewritten',
+    expectedNextStep: 'continue',
   },
   {
     name: 'translation approval',
@@ -263,6 +264,7 @@ it.each([
     expectedLabel: 'Approve for translation',
     expectedStatus: 'draftConflict',
     expectedTitle: 'Did not approve for translation · draft was rewritten',
+    expectedNextStep: 'continue',
   },
   {
     name: 'send back',
@@ -279,6 +281,7 @@ it.each([
     expectedLabel: 'Send back',
     expectedStatus: 'draftConflict',
     expectedTitle: 'Did not send back · draft was rewritten',
+    expectedNextStep: 'continue',
   },
   {
     name: 'issue draft approval',
@@ -294,6 +297,7 @@ it.each([
     expectedLabel: 'Approve draft',
     expectedStatus: 'draftConflict',
     expectedTitle: 'Did not approve draft · draft was rewritten',
+    expectedNextStep: 'continue',
   },
   {
     name: 'issue comment',
@@ -309,6 +313,7 @@ it.each([
     expectedLabel: 'Post comment',
     expectedStatus: 'draftConflict',
     expectedTitle: 'Did not post comment · draft was rewritten',
+    expectedNextStep: 'continue',
   },
   {
     name: 'new PR submission',
@@ -324,6 +329,7 @@ it.each([
     expectedLabel: 'Create PR',
     expectedStatus: 'prConflict',
     expectedTitle: 'Did not create PR · draft was rewritten',
+    expectedNextStep: 'create the PR',
   },
   {
     name: 'existing PR update',
@@ -339,6 +345,7 @@ it.each([
     expectedLabel: 'Update PR #73',
     expectedStatus: 'prConflict',
     expectedTitle: 'Did not update PR #73 · draft was rewritten',
+    expectedNextStep: 'update the PR',
   },
   {
     name: 'PR submission with unavailable target lookup',
@@ -354,6 +361,7 @@ it.each([
     expectedLabel: 'Submit PR',
     expectedStatus: 'prConflict',
     expectedTitle: 'Did not submit PR · draft was rewritten',
+    expectedNextStep: 'submit the PR',
   },
   {
     name: 'review replies',
@@ -369,6 +377,7 @@ it.each([
     expectedLabel: 'Post replies',
     expectedStatus: 'draftConflict',
     expectedTitle: 'Did not post replies · draft was rewritten',
+    expectedNextStep: 'continue',
   },
   {
     name: 'issue update',
@@ -384,6 +393,7 @@ it.each([
     expectedLabel: 'Update issue',
     expectedStatus: 'draftConflict',
     expectedTitle: 'Did not update issue · draft was rewritten',
+    expectedNextStep: 'continue',
   },
 ] satisfies {
   name: string
@@ -393,6 +403,7 @@ it.each([
   expectedLabel: string
   expectedStatus: 'prConflict' | 'draftConflict'
   expectedTitle: string
+  expectedNextStep: string
 }[])(
   '$name refreshes and preserves edits after a revision conflict',
   async ({
@@ -402,6 +413,7 @@ it.each([
     expectedLabel,
     expectedStatus,
     expectedTitle,
+    expectedNextStep,
   }) => {
     const baseDocument = {
       id: 'fixture-review',
@@ -556,6 +568,7 @@ it.each([
       toast: {
         label: toastOptions?.reviewDocumentAction ?? null,
         status: outcome.status,
+        message: normalizeConflictMessage(outcome.message ?? ''),
         hasCompareCallback:
           toastOptions?.onOpenDraftConflict === conflictOpener,
         timelineIndex: toastOptions?.timelineIndex ?? null,
@@ -580,6 +593,7 @@ it.each([
       toast: {
         label: expectedLabel,
         status: expectedStatus,
+        message: `The agent rewrote this draft at <time>, after you opened it. Your edits are still in the panel. Compare them with the latest, pick one, then ${expectedNextStep}.`,
         hasCompareCallback: true,
         timelineIndex: 2,
         copy: {
@@ -591,3 +605,9 @@ it.each([
     })
   },
 )
+
+function normalizeConflictMessage(value: unknown) {
+  return typeof value === 'string'
+    ? value.replace(/at \d{2}:\d{2}/u, 'at <time>')
+    : ''
+}
