@@ -669,12 +669,12 @@ async function waitForState(condition: () => boolean) {
 }
 
 async function waitForMessagePage(
-  requestStarted: () => boolean,
+  prerequisiteMet: () => boolean,
   messageId: string,
 ) {
   const pageLoaded = await waitForState(
     () =>
-      requestStarted() &&
+      prerequisiteMet() &&
       container.querySelector(`[data-message-id="${messageId}"]`) !== null,
   )
   if (!pageLoaded) throw new Error(`Message page did not load: ${messageId}`)
