@@ -2202,6 +2202,7 @@ mod tests {
         );
         let (status, content_type, mut response) =
             message_response_with_query(&router, "?around=fixture-user-25").await;
+        let epoch_token = response["epoch"].as_str().unwrap().to_owned();
         let epoch = response["epoch"].as_str().map(|_| "epoch");
         let older_cursor = response["olderCursor"].as_str().map(|_| "epoch");
         let stable_digest = response["stableDigest"].as_str().map(|_| "digest");
@@ -2250,6 +2251,57 @@ mod tests {
                 }),
             ),
         );
+
+        let (newer_status, newer_content_type, mut newer_response) =
+            message_response_with_query(&router, &format!("?from=41&limit=10&epoch={epoch_token}"))
+                .await;
+        let newer_epoch = newer_response["epoch"].as_str().map(|_| "epoch");
+        let newer_older_cursor = newer_response["olderCursor"].as_str().map(|_| "epoch");
+        let newer_stable_digest = newer_response["stableDigest"].as_str().map(|_| "digest");
+        newer_response["epoch"] = json!(newer_epoch);
+        newer_response["olderCursor"] = json!(newer_older_cursor);
+        newer_response["stableDigest"] = json!(newer_stable_digest);
+        let newer_messages = (71_usize..81)
+            .map(|index| {
+                let turn = index / 2;
+                if index.is_multiple_of(2) {
+                    let id = format!("fixture-user-{turn}");
+                    json!({
+                        "type": "user",
+                        "id": id,
+                        "rewindId": id,
+                        "text": format!("Fixture user message {turn}"),
+                    })
+                } else {
+                    json!({
+                        "type": "assistant",
+                        "id": format!("fixture-assistant-{turn}"),
+                        "text": format!("Fixture assistant message {turn}"),
+                    })
+                }
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            (newer_status, newer_content_type, newer_response),
+            (
+                StatusCode::OK,
+                Some("application/json".to_owned()),
+                json!({
+                    "messages": newer_messages,
+                    "backgroundTasks": [],
+                    "start": 41,
+                    "total": 220,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                    "stableStart": 41,
+                    "stableEnd": 200,
+                    "stableDigest": "digest",
+                    "epoch": "epoch",
+                    "olderCursor": "epoch",
+                }),
+            ),
+        );
     }
 
     #[rstest]
@@ -2267,6 +2319,13 @@ mod tests {
     #[case::around_rejects_range_parameters(
         "/sessions/fixture-session/messages?around=fixture-message&limit=20"
     )]
+    #[case::around_rejects_from_epoch(
+        "/sessions/fixture-session/messages?around=fixture-message&from=2&epoch=fixture-epoch"
+    )]
+    #[case::around_rejects_epoch_older_cursor(
+        "/sessions/fixture-session/messages?around=fixture-message&limit=20&epoch=fixture-epoch&olderCursor=fixture-epoch"
+    )]
+    #[case::around_rejects_empty_id("/sessions/fixture-session/messages?around=")]
     #[tokio::test]
     async fn messages_route_rejects_incompatible_range_parameters(#[case] uri: &str) {
         let session = stored_session();

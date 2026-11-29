@@ -3,6 +3,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
+use super::FileAttachmentOrigin;
 use super::range::MessageEpochCursor;
 use super::{ChatItem, ConversationResponse};
 
@@ -18,10 +19,13 @@ pub(super) fn apply(conversation: &mut ConversationResponse, message_id: &str) -
     };
 
     let source_total = conversation.total;
-    let start = index.saturating_sub(AROUND_MESSAGE_RADIUS);
+    let mut start = index.saturating_sub(AROUND_MESSAGE_RADIUS);
     let end = index
         .saturating_add(AROUND_MESSAGE_RADIUS + 1)
         .min(conversation.messages.len());
+    while start < end && is_stored_attachment(&conversation.messages[start]) {
+        start += 1;
+    }
     let messages = conversation.messages[start..end].to_vec();
     let active_question_index = conversation.messages[start..]
         .iter()
@@ -30,8 +34,12 @@ pub(super) fn apply(conversation: &mut ConversationResponse, message_id: &str) -
 
     let epoch = MessageEpochCursor::from_messages(&messages).and_then(|cursor| cursor.encode());
     conversation.messages = messages;
-    conversation.start = 0;
-    conversation.total = source_total.saturating_sub(start);
+    conversation.start = if epoch.is_some() { 0 } else { start };
+    conversation.total = if epoch.is_some() {
+        source_total.saturating_sub(start)
+    } else {
+        source_total
+    };
     conversation.newer_count = Some(source_total.saturating_sub(end));
     conversation.epoch = epoch.clone();
     conversation.older_cursor = (start > 0).then_some(epoch).flatten();
@@ -66,6 +74,16 @@ fn item_id(item: &ChatItem) -> Option<&str> {
         | ChatItem::Assistant { id, .. } => id.as_deref(),
         _ => None,
     }
+}
+
+fn is_stored_attachment(item: &ChatItem) -> bool {
+    matches!(
+        item,
+        ChatItem::FileAttachment {
+            origin: FileAttachmentOrigin::Stored,
+            ..
+        }
+    )
 }
 
 #[cfg(test)]
@@ -106,10 +124,10 @@ mod tests {
         }
     }
 
-    fn conversation_with_attachment_at_window_start() -> ConversationResponse {
+    fn conversation_with_stored_attachment_at(index: usize) -> ConversationResponse {
         let mut conversation = conversation();
         conversation.messages.insert(
-            21,
+            index,
             ChatItem::FileAttachment {
                 files: Vec::new(),
                 caption: None,
@@ -121,54 +139,115 @@ mod tests {
         conversation
     }
 
+    fn response_snapshot(conversation: &ConversationResponse) -> serde_json::Value {
+        let mut value = serde_json::to_value(conversation).unwrap();
+        for (field, placeholder) in [
+            ("epoch", "epoch"),
+            ("olderCursor", "epoch"),
+            ("stableDigest", "digest"),
+        ] {
+            if value.get(field).is_some() {
+                value[field] = serde_json::json!(placeholder);
+            }
+        }
+        value
+    }
+
+    struct WindowExpectation {
+        message_start: usize,
+        message_end: usize,
+        response_start: usize,
+        total: usize,
+        newer_count: Option<usize>,
+        has_epoch: bool,
+        has_older_cursor: bool,
+        found: bool,
+    }
+
     #[rstest]
-    #[case::middle(Some(40), (20, 61, 0, 80, Some(39), true, true, true))]
-    #[case::start(Some(0), (0, 21, 0, 100, Some(79), true, false, true))]
-    #[case::end(Some(99), (79, 100, 0, 21, Some(0), true, true, true))]
-    #[case::unknown(None, (0, 100, 0, 100, None, false, false, false))]
+    #[case::middle(Some(40), WindowExpectation {
+        message_start: 20,
+        message_end: 61,
+        response_start: 0,
+        total: 80,
+        newer_count: Some(39),
+        has_epoch: true,
+        has_older_cursor: true,
+        found: true,
+    })]
+    #[case::start(Some(0), WindowExpectation {
+        message_start: 0,
+        message_end: 21,
+        response_start: 0,
+        total: 100,
+        newer_count: Some(79),
+        has_epoch: true,
+        has_older_cursor: false,
+        found: true,
+    })]
+    #[case::end(Some(99), WindowExpectation {
+        message_start: 79,
+        message_end: 100,
+        response_start: 0,
+        total: 21,
+        newer_count: Some(0),
+        has_epoch: true,
+        has_older_cursor: true,
+        found: true,
+    })]
+    #[case::unknown(None, WindowExpectation {
+        message_start: 0,
+        message_end: 100,
+        response_start: 0,
+        total: 100,
+        newer_count: None,
+        has_epoch: false,
+        has_older_cursor: false,
+        found: false,
+    })]
     fn applies_window_around_message_id(
         #[case] target_index: Option<usize>,
-        #[case] expected: (usize, usize, usize, usize, Option<usize>, bool, bool, bool),
+        #[case] expected: WindowExpectation,
     ) {
-        let (
-            expected_start,
-            expected_end,
-            expected_response_start,
-            expected_total,
-            expected_newer_count,
-            expected_epoch,
-            expected_older_cursor,
-            expected_found,
-        ) = expected;
         let mut conversation = conversation();
         let message_id = target_index
             .map(|index| format!("message-{index}"))
             .unwrap_or_else(|| "missing-message".to_owned());
         let found = apply(&mut conversation, &message_id);
-        let actual_messages = conversation.messages.clone();
-        let expected_messages = (expected_start..expected_end)
-            .map(message)
+        let messages = (expected.message_start..expected.message_end)
+            .map(|index| serde_json::to_value(message(index)).unwrap())
             .collect::<Vec<_>>();
+        let mut expected_response = serde_json::json!({
+            "messages": messages,
+            "backgroundTasks": [],
+            "start": expected.response_start,
+            "total": expected.total,
+            "hasUnansweredProposal": false,
+            "activeQuestionIndex": null,
+        });
+        if expected.has_epoch {
+            expected_response["epoch"] = serde_json::json!("epoch");
+            expected_response["stableStart"] = serde_json::json!(0);
+            expected_response["stableEnd"] =
+                serde_json::json!(expected.message_end - expected.message_start - 20);
+            expected_response["stableDigest"] = serde_json::json!("digest");
+        }
+        if expected.has_older_cursor {
+            expected_response["olderCursor"] = serde_json::json!("epoch");
+        }
+        if let Some(newer_count) = expected.newer_count {
+            expected_response["newerCount"] = serde_json::json!(newer_count);
+        }
 
         assert_eq!(
-            (
-                found,
-                actual_messages,
-                conversation.start,
-                conversation.total,
-                conversation.newer_count,
-                conversation.epoch.is_some(),
-                conversation.older_cursor.is_some(),
-            ),
-            (
-                expected_found,
-                expected_messages,
-                expected_response_start,
-                expected_total,
-                expected_newer_count,
-                expected_epoch,
-                expected_older_cursor,
-            ),
+            serde_json::json!({
+                "found": found,
+                "response": response_snapshot(&conversation),
+            }),
+            serde_json::json!({
+                "found": expected.found,
+                "response": expected_response,
+            }),
         );
     }
 
@@ -233,14 +312,14 @@ mod tests {
     }
 
     #[test]
-    fn stored_attachment_at_window_start_preserves_newer_pagination() {
-        let mut around = conversation_with_attachment_at_window_start();
+    fn stored_attachment_count_changes_before_an_epoch_anchor_without_shifting_pages() {
+        let mut around = conversation_with_stored_attachment_at(21);
         let found = apply(&mut around, "message-40");
         let epoch = around.epoch.clone().unwrap();
 
-        let mut newer = conversation_with_attachment_at_window_start();
+        let mut newer = conversation();
         newer.apply_range(MessageRange {
-            from: Some(41),
+            from: Some(around.messages.len()),
             epoch: Some(epoch),
             ..MessageRange::default()
         });
@@ -248,24 +327,67 @@ mod tests {
         assert_eq!(
             (
                 found,
-                around.messages.first().cloned(),
-                around.total,
-                around.newer_count,
+                around.messages,
                 newer.start,
-                newer.messages,
+                newer.total,
+                newer.messages
             ),
             (
                 true,
-                Some(ChatItem::FileAttachment {
-                    files: Vec::new(),
-                    caption: None,
-                    origin: FileAttachmentOrigin::Stored,
-                    timestamp: None,
-                }),
-                80,
-                Some(39),
-                41,
+                (21..61).map(message).collect::<Vec<_>>(),
+                40,
+                79,
                 (61..100).map(message).collect::<Vec<_>>(),
+            ),
+        );
+    }
+
+    #[test]
+    fn stored_attachment_without_an_epoch_uses_absolute_range_coordinates() {
+        let mut source = conversation_with_stored_attachment_at(80);
+        let found = apply(&mut source, "message-99");
+        let mut older = conversation_with_stored_attachment_at(80);
+        older.apply_range(MessageRange {
+            before: Some(source.start),
+            limit: Some(100),
+            ..MessageRange::default()
+        });
+        let mut tail = conversation_with_stored_attachment_at(80);
+        tail.apply_range(MessageRange {
+            from: Some(source.start),
+            ..MessageRange::default()
+        });
+
+        assert_eq!(
+            (
+                found,
+                source.start,
+                source.total,
+                source.messages,
+                source.epoch,
+                source.older_cursor,
+                older.messages,
+                tail.start,
+                tail.messages,
+            ),
+            (
+                true,
+                81,
+                101,
+                (80..100).map(message).collect::<Vec<_>>(),
+                None,
+                None,
+                (0..80)
+                    .map(message)
+                    .chain(std::iter::once(ChatItem::FileAttachment {
+                        files: Vec::new(),
+                        caption: None,
+                        origin: FileAttachmentOrigin::Stored,
+                        timestamp: None,
+                    }))
+                    .collect::<Vec<_>>(),
+                81,
+                (80..100).map(message).collect::<Vec<_>>(),
             ),
         );
     }

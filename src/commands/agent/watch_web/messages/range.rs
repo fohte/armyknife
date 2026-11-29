@@ -8,7 +8,7 @@ use super::{ChatItem, ConversationResponse, UserContentPart};
 const RECENT_TAIL_MESSAGE_COUNT: usize = 20;
 pub(super) const INITIAL_EPOCH_MESSAGE_COUNT: usize = 100;
 const MAX_EPOCH_TOKEN_BYTES: usize = 4096;
-const EPOCH_CURSOR_VERSION: u8 = 4;
+const EPOCH_CURSOR_VERSION: u8 = 3;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct MessageRange {
@@ -29,10 +29,7 @@ impl MessageRange {
 
     pub(super) fn requires_full_history(&self) -> bool {
         self.initial_tail_window_limit().is_none()
-            && !(self.epoch.is_some()
-                && self.from.is_some()
-                && self.limit.is_none()
-                && self.before.is_none())
+            && !(self.epoch.is_some() && self.from.is_some() && self.before.is_none())
             && !(self.epoch.is_some()
                 && self.older_cursor.is_some()
                 && self.limit.is_some()
@@ -87,6 +84,7 @@ impl MessageRange {
                 self.older_cursor.is_some(),
             ) {
                 (None, None, Some(_), _) => stable_range_is_valid,
+                (Some(_), None, Some(_), _) => stable_range_is_valid,
                 (Some(_), Some(_), None, _) => {
                     self.stable_start.is_none()
                         && self.stable_end.is_none()
@@ -129,8 +127,6 @@ pub(super) struct MessageEpochCursor {
     version: u8,
     anchor_count: usize,
     anchor_digests: Vec<String>,
-    #[serde(default)]
-    anchor_offset: usize,
 }
 
 impl MessageEpochCursor {
@@ -150,7 +146,6 @@ impl MessageEpochCursor {
                 .iter()
                 .map(|(_, digest)| digest.clone())
                 .collect(),
-            anchor_offset: anchor_messages.first()?.0,
         })
     }
 
@@ -161,7 +156,7 @@ impl MessageEpochCursor {
     fn decode(value: &str) -> Option<Self> {
         let decoded = URL_SAFE_NO_PAD.decode(value).ok()?;
         let cursor = serde_json::from_slice::<Self>(&decoded).ok()?;
-        (matches!(cursor.version, 2 | 3 | EPOCH_CURSOR_VERSION)
+        (matches!(cursor.version, 2 | EPOCH_CURSOR_VERSION)
             && cursor.anchor_count > 0
             && cursor.anchor_count <= RECENT_TAIL_MESSAGE_COUNT
             && cursor.anchor_count == cursor.anchor_digests.len()
@@ -194,10 +189,7 @@ impl MessageEpochCursor {
             {
                 continue;
             }
-            let Some(resolved_start) = message_digests[start].0.checked_sub(self.anchor_offset)
-            else {
-                continue;
-            };
+            let resolved_start = message_digests[start].0;
             if matched_start.replace(resolved_start).is_some() {
                 return None;
             }
@@ -399,14 +391,15 @@ impl ConversationResponse {
             let end = before.min(self.total);
             (end.saturating_sub(range.limit.unwrap_or_default()), end)
         } else if let Some(from) = range.from {
-            (
-                if digest_matches {
-                    range.stable_end.unwrap_or(from).min(self.total)
-                } else {
-                    from.min(self.total)
-                },
-                self.total,
-            )
+            let start = if digest_matches {
+                range.stable_end.unwrap_or(from).min(self.total)
+            } else {
+                from.min(self.total)
+            };
+            let end = range.limit.map_or(self.total, |limit| {
+                start.saturating_add(limit).min(self.total)
+            });
+            (start, end)
         } else if let Some(limit) = range.limit {
             (self.total.saturating_sub(limit), self.total)
         } else {
@@ -518,7 +511,6 @@ mod tests {
             version: 3,
             anchor_count: 1,
             anchor_digests: vec!["a".repeat(64)],
-            anchor_offset: 0,
         }
         .encode()
         .unwrap();
@@ -553,6 +545,15 @@ mod tests {
         MessageRange { from: Some(0), epoch: Some("fixture-epoch".to_owned()), ..MessageRange::default() },
         false,
     )]
+    #[case::bounded_epoch_refresh(
+        MessageRange {
+            from: Some(0),
+            limit: Some(20),
+            epoch: Some("fixture-epoch".to_owned()),
+            ..MessageRange::default()
+        },
+        false,
+    )]
     #[case::older_epoch_page(
         MessageRange {
             limit: Some(100),
@@ -572,6 +573,106 @@ mod tests {
         #[case] expected: bool,
     ) {
         assert_eq!(range.requires_full_history(), expected);
+    }
+
+    #[rstest]
+    #[case::bounded_epoch_refresh(MessageRange {
+        from: Some(20),
+        limit: Some(10),
+        epoch: Some("fixture-epoch".to_owned()),
+        ..MessageRange::default()
+    }, true)]
+    #[case::unbounded_epoch_refresh(MessageRange {
+        from: Some(20),
+        epoch: Some("fixture-epoch".to_owned()),
+        ..MessageRange::default()
+    }, true)]
+    #[case::numeric_from_limit(MessageRange {
+        from: Some(20),
+        limit: Some(10),
+        ..MessageRange::default()
+    }, false)]
+    fn validates_epoch_refresh_page_parameters(
+        #[case] range: MessageRange,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(range.is_valid(), expected);
+    }
+
+    #[test]
+    fn bounded_epoch_refresh_returns_only_the_requested_newer_page() {
+        let messages = (0..120)
+            .map(|index| ChatItem::Assistant {
+                id: None,
+                text: format!("Fixture message {index}."),
+            })
+            .collect::<Vec<_>>();
+        let page = messages[80..].to_vec();
+        let epoch = MessageEpochCursor::from_messages(&page)
+            .and_then(|cursor| cursor.encode())
+            .unwrap();
+        let mut actual = ConversationResponse {
+            messages,
+            ..ConversationResponse::default()
+        };
+        actual.update_metadata();
+
+        actual.apply_range(MessageRange {
+            from: Some(20),
+            limit: Some(10),
+            epoch: Some(epoch.clone()),
+            ..MessageRange::default()
+        });
+
+        assert_eq!(
+            actual,
+            ConversationResponse {
+                start: 20,
+                total: 40,
+                messages: (100..110)
+                    .map(|index| ChatItem::Assistant {
+                        id: None,
+                        text: format!("Fixture message {index}."),
+                    })
+                    .collect(),
+                epoch: Some(epoch),
+                ..ConversationResponse::default()
+            },
+        );
+    }
+
+    #[test]
+    fn unbounded_from_range_keeps_the_existing_tail_poll_behavior() {
+        let mut actual = ConversationResponse {
+            messages: (0..120)
+                .map(|index| ChatItem::Assistant {
+                    id: None,
+                    text: format!("Fixture message {index}."),
+                })
+                .collect(),
+            ..ConversationResponse::default()
+        };
+        actual.update_metadata();
+
+        actual.apply_range(MessageRange {
+            from: Some(100),
+            ..MessageRange::default()
+        });
+
+        assert_eq!(
+            actual,
+            ConversationResponse {
+                start: 100,
+                total: 120,
+                messages: (100..120)
+                    .map(|index| ChatItem::Assistant {
+                        id: None,
+                        text: format!("Fixture message {index}."),
+                    })
+                    .collect(),
+                ..ConversationResponse::default()
+            },
+        );
     }
 
     #[test]
@@ -881,7 +982,6 @@ mod tests {
             version: 2,
             anchor_count: 10,
             anchor_digests: message_digests(&messages[..10]).unwrap(),
-            anchor_offset: 0,
         };
         let decoded = cursor
             .encode()
