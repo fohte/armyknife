@@ -139,17 +139,7 @@ async fn launch_session(
         .map(|attachment| attachment.path.clone())
         .collect::<Vec<_>>();
     let launch_session_id = store::watch_web_launch_session_id(&launch_id);
-    let queued_attachments = saved_attachments
-        .iter()
-        .map(|attachment| match &attachment.image_source {
-            Some(source) => store::WatchWebQueuedAttachment::Image {
-                source: source.clone(),
-            },
-            None => store::WatchWebQueuedAttachment::File {
-                name: attachment.name.clone(),
-            },
-        })
-        .collect::<Vec<_>>();
+    let queued_attachments = attachments::queued_attachments(&saved_attachments);
     let queued_prompt_id = if let Some(sessions_dir) = sessions_dir.as_ref() {
         let sessions_dir = sessions_dir.clone();
         let launch_session_id = launch_session_id.clone();
@@ -491,8 +481,10 @@ mod tests {
                     action_event_kind: None,
                     attachments: vec![store::WatchWebQueuedAttachment::Image {
                         source: format!("/api/images/{image_name}"),
+                        path: Some(saved_path.to_string_lossy().into_owned()),
                     }],
                     resolved: false,
+                    receiver_pid: None,
                     sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).single().unwrap(),
                 }],
             ),

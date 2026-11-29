@@ -150,6 +150,7 @@ mod tests {
                 title: Some("Sample blocker".to_string()),
             }],
             github_links: Vec::new(),
+            subtasks: Vec::new(),
         };
 
         assert_eq!(
@@ -182,6 +183,7 @@ mod tests {
             blocked_by_github_refs: Vec::new(),
             github_blockers: Vec::new(),
             github_links: Vec::new(),
+            subtasks: Vec::new(),
         };
 
         assert_eq!(

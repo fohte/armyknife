@@ -27,6 +27,7 @@ mod proposals;
 mod question_preview;
 mod questions;
 pub(in crate::commands::agent::watch_web) mod queued_prompt;
+pub(in crate::commands::agent::watch_web) mod queued_prompt_delivery;
 mod range;
 mod routes;
 mod skill_suggestions;
@@ -2177,6 +2178,7 @@ mod tests {
             action_event_kind: None,
             attachments: vec![],
             resolved: false,
+            receiver_pid: None,
             sent_at: chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
                 .unwrap()
                 .with_timezone(&chrono::Utc),

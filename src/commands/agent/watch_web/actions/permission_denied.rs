@@ -101,6 +101,7 @@ pub(super) async fn retry_permission_denied(
         message_content: queue_content,
         queued_attachments: Vec::new(),
         attachment_paths: Vec::new(),
+        cleanup_attachments_on_failure: true,
     })
     .await;
     if let Err(error) = delivery {

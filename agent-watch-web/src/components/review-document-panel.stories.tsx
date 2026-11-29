@@ -639,6 +639,24 @@ export const UnsavedChangesAreVisible: Story = {
   decorators: [desktopViewport],
 }
 
+export const NewerDraftVersionIsAvailable: Story = {
+  name: 'The panel keeps edits when a newer draft version is available',
+  args: { summary: prDraft, newerVersionAvailable: true },
+  decorators: [desktopViewport],
+}
+
+export const DraftRefreshFails: Story = {
+  name: 'The panel keeps the draft when checking for updates fails',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    frontmatter: { title: 'Make the retry limit configurable' },
+    body: englishPrDraftBody,
+    refreshError: 'The server could not be reached.',
+  },
+  decorators: [desktopViewport],
+}
+
 export const MobileEditing: Story = {
   name: 'The mobile review document shows its editor',
   args: {

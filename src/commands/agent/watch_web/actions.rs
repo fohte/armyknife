@@ -18,6 +18,7 @@ use super::messages::RouteLoaders;
 use crate::infra::process::SHELL_COMMANDS;
 use crate::shared::config::{self, Config};
 
+mod action_events;
 mod answer_question;
 mod api_error;
 mod bang_commands;
@@ -33,6 +34,7 @@ mod permission_denied;
 mod permission_denied_locks;
 mod proposal_answer_locks;
 mod proposals;
+mod queued_prompts;
 mod request_fields;
 mod resume;
 mod rewind;
@@ -69,6 +71,11 @@ pub(super) fn router(
         interrupt_locks: InterruptLocks::default(),
         resume_locks: KeyedMutexRegistry::default(),
         resume_pending: resume::PendingSessionResumes::new(resume_updates),
+        process_is_alive: Arc::new(crate::infra::process::is_process_alive),
+        current_peer_pid: Arc::new(|session_id| {
+            crate::commands::agent::claude_registry::load_peer_connection(session_id)
+                .map(|connection| connection.pid)
+        }),
         message_loaders,
         close_checks_inspector: Arc::new(|session, stop_and_close| {
             Box::pin(
@@ -89,6 +96,14 @@ fn router_with_state(state: ActionState) -> Router {
             "/sessions/{id}/messages",
             post(messages::send_message)
                 .layer(DefaultBodyLimit::max(messages::MAX_MESSAGE_BODY_BYTES)),
+        )
+        .route(
+            "/sessions/{id}/queued-prompts/{message_id}/discard",
+            post(queued_prompts::discard),
+        )
+        .route(
+            "/sessions/{id}/queued-prompts/{message_id}/resend",
+            post(queued_prompts::resend),
         )
         .route("/sessions/{id}/rewind", post(rewind::rewind))
         .route(
@@ -157,7 +172,12 @@ struct ActionState {
     interrupt_locks: InterruptLocks,
     resume_locks: KeyedMutexRegistry<String>,
     resume_pending: resume::PendingSessionResumes,
+    process_is_alive: ProcessLiveness,
+    current_peer_pid: CurrentPeerPidResolver,
 }
+
+type ProcessLiveness = Arc<dyn Fn(u32) -> bool + Send + Sync>;
+type CurrentPeerPidResolver = Arc<dyn Fn(&str) -> Option<u32> + Send + Sync>;
 
 type RepoIdentityResolver = Arc<dyn Fn(&Path) -> Option<(String, String)> + Send + Sync>;
 type VibeConfigLoader = Arc<dyn Fn() -> Config + Send + Sync>;
@@ -182,7 +202,7 @@ trait ActionRuntime: Send + Sync {
         session: &Session,
         check_generation: &mut dyn FnMut() -> std::result::Result<bool, resume::RetryResumeError>,
     ) -> std::result::Result<resume::RetryResumeOutcome, resume::RetryResumeError>;
-    fn send_message(&self, session: &Session, content: &str) -> Result<()>;
+    fn send_message(&self, session: &Session, content: &str) -> Result<Option<u32>>;
     fn execute_command(&self, cwd: &std::path::Path, command: &str) -> Result<CommandResult>;
     fn rewind_session(
         &self,
@@ -547,6 +567,9 @@ mod tests {
     #[path = "send_message.rs"]
     mod send_message;
 
+    #[path = "queued_prompts.rs"]
+    mod queued_prompts;
+
     #[path = "vibe.rs"]
     mod vibe;
 
@@ -687,7 +710,7 @@ mod tests {
             Ok(super::resume::RetryResumeOutcome::Retried)
         }
 
-        fn send_message(&self, session: &Session, content: &str) -> Result<()> {
+        fn send_message(&self, session: &Session, content: &str) -> Result<Option<u32>> {
             self.calls.lock().unwrap().push(json!({
                 "kind": "message",
                 "sessionId": session.session_id,
@@ -703,7 +726,7 @@ mod tests {
             if let Some(message) = self.message_error.lock().unwrap().clone() {
                 return Err(anyhow::anyhow!(message));
             }
-            Ok(())
+            Ok((session.engine == Engine::Claude).then_some(4242))
         }
 
         fn execute_command(&self, cwd: &std::path::Path, command: &str) -> Result<CommandResult> {
@@ -917,9 +940,20 @@ mod tests {
         temp_dir: TempDir,
         runtime: Arc<FakeRuntime>,
         resume_updates: super::super::EnrichmentUpdates,
+        process_is_alive: Arc<Mutex<bool>>,
+        current_peer_pid: Arc<Mutex<Option<u32>>>,
     }
 
     impl ActionContext {
+        fn process_resolvers(&self) -> (ProcessLiveness, CurrentPeerPidResolver) {
+            let is_alive = self.process_is_alive.clone();
+            let current_peer_pid = self.current_peer_pid.clone();
+            (
+                Arc::new(move |_| *is_alive.lock().unwrap()),
+                Arc::new(move |_| *current_peer_pid.lock().unwrap()),
+            )
+        }
+
         fn router(&self) -> Router {
             self.router_with_proposal_answer_locks().0
         }
@@ -942,6 +976,7 @@ mod tests {
             vibe_config: impl Fn() -> Config + Send + Sync + 'static,
             repo_identity: impl Fn(&Path) -> Option<(String, String)> + Send + Sync + 'static,
         ) -> Router {
+            let (process_is_alive, current_peer_pid) = self.process_resolvers();
             router_with_state(ActionState {
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
@@ -957,12 +992,15 @@ mod tests {
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
+                process_is_alive,
+                current_peer_pid,
                 message_loaders: empty_message_loaders(),
             })
         }
 
         fn router_with_permission_denied_locks(&self) -> (Router, PermissionDeniedLocks) {
             let permission_denied_locks = PermissionDeniedLocks::default();
+            let (process_is_alive, current_peer_pid) = self.process_resolvers();
             let router = router_with_state(ActionState {
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
@@ -978,6 +1016,8 @@ mod tests {
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
+                process_is_alive,
+                current_peer_pid,
                 message_loaders: empty_message_loaders(),
             });
             (router, permission_denied_locks)
@@ -988,6 +1028,7 @@ mod tests {
             message_loaders: super::super::messages::RouteLoaders,
         ) -> (Router, ProposalAnswerLocks) {
             let proposal_answer_locks = ProposalAnswerLocks::default();
+            let (process_is_alive, current_peer_pid) = self.process_resolvers();
             let router = router_with_state(ActionState {
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
@@ -1003,6 +1044,8 @@ mod tests {
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
+                process_is_alive,
+                current_peer_pid,
                 message_loaders,
             });
             (router, proposal_answer_locks)
@@ -1160,6 +1203,8 @@ mod tests {
             temp_dir,
             runtime,
             resume_updates: super::super::EnrichmentUpdates::new(),
+            process_is_alive: Arc::new(Mutex::new(false)),
+            current_peer_pid: Arc::new(Mutex::new(None)),
         }
     }
 

@@ -19,16 +19,76 @@ export type ReviewDocumentState = {
   sessionId: string
   reviewDocumentId: string
   document: ReviewDocumentResponse | null
+  loadedDocument: ReviewDocumentResponse | null
   error: string | null
   loading: boolean
+  refreshError: string | null
+  refreshAfterAction: boolean
   saveStatus: 'idle' | 'saving' | 'saved' | 'error' | 'finishing' | 'submitting'
   saveError: string | null
   pendingAction?: ReviewDocumentAction | undefined
-  unsavedChanges: boolean
+  newerVersionAvailable: boolean
   view: 'edit' | 'preview'
 }
 
 export type ReviewDocumentStates = Record<string, ReviewDocumentState>
+
+export function updateReviewDocumentFrontmatter(
+  state: ReviewDocumentState,
+  frontmatter: JsonValue,
+): ReviewDocumentState {
+  if (
+    state.document === null ||
+    JSON.stringify(state.document.frontmatter) === JSON.stringify(frontmatter)
+  ) {
+    return state
+  }
+  return {
+    ...state,
+    document: { ...state.document, frontmatter },
+    saveStatus: 'idle',
+    saveError: null,
+  }
+}
+
+export function updateReviewDocumentBody(
+  state: ReviewDocumentState,
+  body: string,
+): ReviewDocumentState {
+  if (state.document === null || state.document.body === body) return state
+  return {
+    ...state,
+    document: { ...state.document, body },
+    saveStatus: 'idle',
+    saveError: null,
+  }
+}
+
+export function hasUnsavedReviewDocumentChanges(
+  state: Pick<ReviewDocumentState, 'document' | 'loadedDocument'>,
+) {
+  if (state.document === null || state.loadedDocument === null) return false
+  return (
+    state.document.body !== state.loadedDocument.body ||
+    JSON.stringify(state.document.frontmatter) !==
+      JSON.stringify(state.loadedDocument.frontmatter)
+  )
+}
+
+export function reviewDocumentBodyForSession(
+  state: ReviewDocumentState | null,
+  sessionId: string,
+) {
+  if (
+    state === null ||
+    state.sessionId !== sessionId ||
+    state.error !== null ||
+    state.document === null
+  ) {
+    return null
+  }
+  return state.document.body
+}
 
 export function requestReviewDocumentAction(
   sessionId: string,
@@ -42,7 +102,12 @@ export function requestReviewDocumentAction(
   {
     frontmatter = document.frontmatter,
     timelineIndex,
-  }: { frontmatter?: JsonValue; timelineIndex?: number | undefined } = {},
+    invalidateReads,
+  }: {
+    frontmatter?: JsonValue
+    timelineIndex?: number | undefined
+    invalidateReads?: ((documentId: string) => void) | undefined
+  } = {},
 ) {
   const savedRevision = (value: unknown) =>
     typeof value === 'object' &&
@@ -74,6 +139,8 @@ export function requestReviewDocumentAction(
 
   const onSuccess = (result: unknown) => {
     const revision = savedRevision(result)
+    const nextRevision = revision ?? document.revision
+    invalidateReads?.(document.id)
     setState((current) => {
       const state = current[document.id]
       if (state === undefined || state.sessionId !== sessionId) return current
@@ -81,12 +148,23 @@ export function requestReviewDocumentAction(
         ...current,
         [document.id]: {
           ...state,
-          ...(state.document === null || revision === null
+          ...(state.document === null
             ? {}
-            : { document: { ...state.document, revision } }),
+            : {
+                document: {
+                  ...state.document,
+                  frontmatter,
+                  revision: nextRevision,
+                },
+                loadedDocument: {
+                  ...document,
+                  frontmatter,
+                  revision: nextRevision,
+                },
+              }),
           saveStatus: 'saved',
           saveError: null,
-          unsavedChanges: false,
+          newerVersionAvailable: false,
         },
       }
     })

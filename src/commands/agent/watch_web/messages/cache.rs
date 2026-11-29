@@ -42,6 +42,7 @@ pub(super) struct MessageCacheKey {
     pub(super) current_tool_name: Option<String>,
     pub(super) user_marker: Option<String>,
     pub(super) queued_prompts: Vec<WatchWebQueuedPrompt>,
+    pub(super) undelivered_queued_prompt_ids: Vec<i64>,
     pub(super) peer_out_messages: Vec<WatchWebPeerOutMessage>,
     pub(super) proposals: Vec<AgentProposal>,
     pub(super) todos: Vec<AgentTodo>,
@@ -55,6 +56,7 @@ impl MessageCacheKey {
         parent: Option<ParentSession>,
         user_marker: Option<String>,
         queued_prompts: Vec<WatchWebQueuedPrompt>,
+        undelivered_queued_prompt_ids: Vec<i64>,
         peer_out_messages: Vec<WatchWebPeerOutMessage>,
         records: MessageCacheRecords,
     ) -> anyhow::Result<Self> {
@@ -93,6 +95,7 @@ impl MessageCacheKey {
             current_tool_name: session.current_tool_name.clone(),
             user_marker,
             queued_prompts,
+            undelivered_queued_prompt_ids,
             peer_out_messages,
             proposals: records.proposals,
             todos: records.todos,
@@ -334,6 +337,7 @@ where
 #[cfg(test)]
 mod tests {
     use indoc::indoc;
+    use rstest::rstest;
     use serde_json::json;
     use std::sync::Arc;
 
@@ -357,6 +361,7 @@ mod tests {
             &session,
             None,
             None,
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             MessageCacheRecords::default(),
@@ -449,6 +454,7 @@ mod tests {
             None,
             Vec::new(),
             Vec::new(),
+            Vec::new(),
             MessageCacheRecords::default(),
         )
         .unwrap();
@@ -457,6 +463,7 @@ mod tests {
             &session,
             None,
             None,
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             MessageCacheRecords::default(),
@@ -488,6 +495,7 @@ mod tests {
             None,
             Vec::new(),
             Vec::new(),
+            Vec::new(),
             MessageCacheRecords::default(),
         )
         .unwrap();
@@ -501,11 +509,55 @@ mod tests {
             None,
             Vec::new(),
             Vec::new(),
+            Vec::new(),
             MessageCacheRecords::default(),
         )
         .unwrap();
 
         assert!(first_key != next_key);
+    }
+
+    #[rstest]
+    fn message_cache_key_changes_when_undelivered_prompt_ids_change() {
+        let session: Session = serde_json::from_value(json!({
+            "session_id": "fixture-session",
+            "cwd": "/fixture/project",
+            "status": "ended",
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+        }))
+        .unwrap();
+        let queued_prompts = Vec::new();
+        let peer_out_messages = Vec::new();
+        let first_key = MessageCacheKey::new(
+            &session,
+            None,
+            None,
+            queued_prompts.clone(),
+            Vec::new(),
+            peer_out_messages.clone(),
+            MessageCacheRecords::default(),
+        )
+        .unwrap();
+        let next_key = MessageCacheKey::new(
+            &session,
+            None,
+            None,
+            queued_prompts,
+            vec![12],
+            peer_out_messages,
+            MessageCacheRecords::default(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            (
+                first_key == next_key,
+                first_key.undelivered_queued_prompt_ids,
+                next_key.undelivered_queued_prompt_ids,
+            ),
+            (false, Vec::new(), vec![12]),
+        );
     }
 
     #[test]
@@ -541,6 +593,7 @@ mod tests {
             None,
             Vec::new(),
             Vec::new(),
+            Vec::new(),
             MessageCacheRecords::default(),
         )
         .unwrap();
@@ -556,6 +609,7 @@ mod tests {
             &session,
             None,
             None,
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             MessageCacheRecords::default(),
@@ -582,6 +636,7 @@ mod tests {
             None,
             Vec::new(),
             Vec::new(),
+            Vec::new(),
             MessageCacheRecords::default(),
         )
         .unwrap();
@@ -590,6 +645,7 @@ mod tests {
             &session,
             None,
             None,
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             MessageCacheRecords::default(),

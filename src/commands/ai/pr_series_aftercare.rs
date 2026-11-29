@@ -371,6 +371,7 @@ mod tests {
                 blocked_by: Vec::new(),
                 blocked_by_github_refs: Vec::new(),
                 github_blockers: Vec::new(),
+                subtasks: Vec::new(),
                 github_links: vec![TqGithubLink {
                     id: "link-schema".to_string(),
                     kind: Some("pull_request".to_string()),

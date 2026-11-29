@@ -102,6 +102,30 @@ pub struct TqTaskDetails {
     pub github_blockers: Vec<TqGithubBlocker>,
     #[serde(default)]
     pub github_links: Vec<TqGithubLink>,
+    #[serde(default)]
+    pub subtasks: Vec<TqSubtask>,
+}
+
+/// A nested task summary returned with `tq task get`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TqSubtask {
+    pub id: String,
+    pub number: u32,
+    pub title: String,
+    #[serde(default)]
+    pub status: String,
+}
+
+/// A task returned by `tq task search`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TqTaskSearchResult {
+    pub id: String,
+    pub number: u32,
+    pub title: String,
+    #[serde(default)]
+    pub status: String,
 }
 
 /// A task returned when resolving a GitHub URL through tq.
@@ -131,6 +155,8 @@ pub struct TqTaskSummary {
     pub id: String,
     pub number: u32,
     pub title: String,
+    #[serde(default)]
+    pub status: Option<String>,
     #[serde(default)]
     pub updated_at: Option<DateTime<Utc>>,
     #[serde(default)]
@@ -204,6 +230,23 @@ impl TqClient {
             Err(e) => Err(TqError::command_failed(
                 &args,
                 format!("task panicked: {e}"),
+                None,
+            )),
+        }
+    }
+
+    /// Searches tasks across contexts and statuses for watch-web wait candidates.
+    pub async fn search_tasks(&self, query: &str) -> Result<Vec<TqTaskSearchResult>> {
+        let query = query.to_string();
+        let args = task_query::build_task_search_args(&query);
+        let command_args = args.clone();
+        let join_result =
+            tokio::task::spawn_blocking(move || task_query::run_task_search(&command_args)).await;
+        match join_result {
+            Ok(result) => result,
+            Err(error) => Err(TqError::command_failed(
+                &args,
+                format!("task panicked: {error}"),
                 None,
             )),
         }
@@ -411,7 +454,7 @@ mod tests {
     fn parses_task_priorities_without_requiring_tq_process() {
         let json = indoc! {r#"
             [
-              { "id": "task-one", "number": 1, "title": "First task", "updatedAt": "2026-10-01T00:00:00Z", "priority": 0, "projectId": "project-one", "githubLinks": [{ "id": "link-one", "kind": "pull_request", "owner": "example-owner", "repo": "example-repository", "number": 29 }] },
+              { "id": "task-one", "number": 1, "title": "First task", "status": "in_progress", "updatedAt": "2026-10-01T00:00:00Z", "priority": 0, "projectId": "project-one", "githubLinks": [{ "id": "link-one", "kind": "pull_request", "owner": "example-owner", "repo": "example-repository", "number": 29 }] },
               { "id": "task-two", "number": 2, "title": "Second task" }
             ]
         "#};
@@ -423,6 +466,7 @@ mod tests {
                     id: "task-one".to_string(),
                     number: 1,
                     title: "First task".to_string(),
+                    status: Some("in_progress".to_string()),
                     updated_at: Some(
                         DateTime::parse_from_rfc3339("2026-10-01T00:00:00Z")
                             .expect("valid timestamp")
@@ -445,6 +489,7 @@ mod tests {
                     id: "task-two".to_string(),
                     number: 2,
                     title: "Second task".to_string(),
+                    status: None,
                     updated_at: None,
                     priority: None,
                     project_id: None,

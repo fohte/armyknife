@@ -1168,6 +1168,51 @@ it('returns a direct review action failure with its updated revision', async () 
   })
 })
 
+it.each([
+  {
+    code: 'review_document_changed',
+    responseError:
+      'This draft changed after it was opened. Refresh the draft and try the action again.',
+    expected:
+      'This draft changed after it was opened. Refresh the draft and try the action again.',
+  },
+  {
+    code: 'review_action_conflict',
+    responseError:
+      'This review action conflicts with the current action state. Wait for it to finish, then retry.',
+    expected:
+      'This review action conflicts with the current action state. Wait for it to finish, then retry.',
+  },
+])('explains a review document action conflict ($code)', async (testCase) => {
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        Response.json(
+          { code: testCase.code, error: testCase.responseError },
+          { status: 409 },
+        ),
+      ),
+  )
+
+  const result = await submitSessionOperation({
+    type: 'review_document_action',
+    sessionId: session.id,
+    id: 'fixture-review-document',
+    revision: 'fixture-original-revision',
+    frontmatter: { submit: true },
+    body: 'Example pull request',
+    action: 'create_pr',
+  })
+  const actual = result.match(
+    () => ({ type: 'success' as const }),
+    (error) => ({ type: 'error' as const, message: error.message }),
+  )
+
+  expect(actual).toEqual({ type: 'error', message: testCase.expected })
+})
+
 it('marks a stale PR target failure as non-retryable', async () => {
   vi.stubGlobal(
     'fetch',

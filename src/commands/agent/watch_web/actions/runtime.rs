@@ -59,7 +59,7 @@ impl ActionRuntime for LiveActionRuntime {
         super::bang_commands::execute_command(cwd, command)
     }
 
-    fn send_message(&self, session: &Session, content: &str) -> Result<()> {
+    fn send_message(&self, session: &Session, content: &str) -> Result<Option<u32>> {
         super::messages::send_live_message(session, content)
     }
 

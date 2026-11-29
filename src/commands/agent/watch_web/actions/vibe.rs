@@ -112,6 +112,7 @@ pub(super) async fn set_vibe(
         message_content: event_message,
         queued_attachments: Vec::<store::WatchWebQueuedAttachment>::new(),
         attachment_paths: Vec::new(),
+        cleanup_attachments_on_failure: true,
     })
     .await;
     let queued_prompt_id = match delivery {

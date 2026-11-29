@@ -213,6 +213,7 @@ mod tests {
                     },
                 ],
                 github_links: Vec::new(),
+                subtasks: Vec::new(),
             },
         );
     }
@@ -296,6 +297,7 @@ mod tests {
             blocked_by_github_refs: Vec::new(),
             github_blockers: Vec::new(),
             github_links: Vec::new(),
+            subtasks: Vec::new(),
         };
 
         assert_eq!(

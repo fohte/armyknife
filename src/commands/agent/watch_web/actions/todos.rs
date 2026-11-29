@@ -149,25 +149,15 @@ pub(super) async fn resolve_todo(
         let content = attachments::append_paths_to_message(content, &attachment_paths);
         let event_text =
             super::super::messages::action_event::event_text_for_kind(action_event_kind, &body);
-        let queued_attachments = saved_attachments
-            .iter()
-            .map(|attachment| match &attachment.image_source {
-                Some(source) => store::WatchWebQueuedAttachment::Image {
-                    source: source.clone(),
-                },
-                None => store::WatchWebQueuedAttachment::File {
-                    name: attachment.name.clone(),
-                },
-            })
-            .collect::<Vec<_>>();
+        let queued_attachments = attachments::queued_attachments(&saved_attachments);
         let runtime = state.runtime;
         let send_session = session.clone();
         let send_sessions_dir = sessions_dir.clone();
         if let Err(error) = run_blocking(move || {
-            super::messages::send_action_event_message(
+            super::action_events::send_action_event_message(
                 &send_sessions_dir,
                 &send_session,
-                super::messages::ActionEventMessage {
+                super::action_events::ActionEventMessage {
                     marker: marker.as_deref(),
                     message_content: &content,
                     event_text: &event_text,

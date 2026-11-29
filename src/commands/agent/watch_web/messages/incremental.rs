@@ -542,8 +542,10 @@ mod tests {
                 action_event_kind: None,
                 attachments: vec![WatchWebQueuedAttachment::File {
                     name: (*filename).to_owned(),
+                    path: None,
                 }],
                 resolved: false,
+                receiver_pid: None,
                 sent_at,
             })
             .collect::<Vec<_>>();

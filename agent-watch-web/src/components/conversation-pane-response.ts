@@ -132,6 +132,9 @@ function isChatItem(value: unknown): value is ChatItem {
       return (
         Array.isArray(value['content']) &&
         value['content'].every(isUserContentPart) &&
+        (value['type'] !== 'queued_user' ||
+          value['undelivered'] === undefined ||
+          typeof value['undelivered'] === 'boolean') &&
         (value['type'] !== 'user_with_content' ||
           value['rewindId'] === undefined ||
           typeof value['rewindId'] === 'string') &&
