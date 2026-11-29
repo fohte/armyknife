@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1037](https://github.com/fohte/armyknife/compare/v0.1.1036...v0.1.1037) (2026-11-29)
+
+
+### Bug Fixes
+
+* **gh/pr-merge:** block merge with open lower PRs ([#2512](https://github.com/fohte/armyknife/issues/2512)) ([921d136](https://github.com/fohte/armyknife/commit/921d1367e77402b7f89ef9d892d542a6e957de95))
+
 ## [0.1.1036](https://github.com/fohte/armyknife/compare/v0.1.1035...v0.1.1036) (2026-11-29)
 
 
