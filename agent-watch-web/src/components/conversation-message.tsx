@@ -157,7 +157,10 @@ export function renderConversationMessage({
         ? 'chat-assistant-message chat-narration-message'
         : 'chat-assistant-message'
     return (
-      <article className={className}>
+      <article
+        className={className}
+        data-message-id={message.type === 'assistant' ? message.id : undefined}
+      >
         <MessageActions
           isMobile={isMobile}
           messageId={message.type === 'assistant' ? message.id : undefined}

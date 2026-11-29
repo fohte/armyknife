@@ -50,6 +50,7 @@ mod side_effects;
 mod stop;
 mod title_generation;
 mod tmux_cleanup_hooks;
+mod transcript_path;
 mod unreported_stop;
 mod vibe;
 mod watch_web;
@@ -349,7 +350,12 @@ fn new_session_record(
         web_uis: Vec::new(),
         pending_human_review_ids: Default::default(),
         cwd: input.cwd.clone(),
-        transcript_path: input.transcript_path.clone(),
+        transcript_path: transcript_path::for_hook(
+            input.engine,
+            input.agent_id.as_deref(),
+            input.transcript_path.as_deref(),
+            None,
+        ),
         tty: None,
         tmux_info,
         status,
@@ -633,12 +639,14 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
                 |cwd| {
                     let mut model = None;
                     let mut effort = None;
-                    let metadata_update = session_metadata::collect(
-                        event,
-                        &input,
-                        None,
+                    let transcript_path = transcript_path::for_hook(
+                        input.engine,
+                        input.agent_id.as_deref(),
                         input.transcript_path.as_deref(),
+                        None,
                     );
+                    let metadata_update =
+                        session_metadata::collect(event, &input, None, transcript_path.as_deref());
                     if !metadata_update.apply(&mut model, &mut effort) && !is_watch_web_launch {
                         return None;
                     }
@@ -661,15 +669,17 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
             )?;
             let session_lock = initialized.lock;
             if let Some(mut existing_session) = initialized.existing_session {
-                let transcript_path = input
-                    .transcript_path
-                    .as_deref()
-                    .or(existing_session.transcript_path.as_deref());
+                let transcript_path = transcript_path::for_hook(
+                    input.engine,
+                    input.agent_id.as_deref(),
+                    input.transcript_path.as_deref(),
+                    existing_session.transcript_path.as_deref(),
+                );
                 let metadata_update = session_metadata::collect(
                     event,
                     &input,
                     existing_session.model.as_deref(),
-                    transcript_path,
+                    transcript_path.as_deref(),
                 );
                 let metadata_changed = metadata_update
                     .apply(&mut existing_session.model, &mut existing_session.effort);
@@ -763,12 +773,16 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
     let current_model = stored_session
         .as_ref()
         .and_then(|session| session.model.as_deref());
-    let transcript_path = input.transcript_path.as_deref().or_else(|| {
+    let transcript_path = transcript_path::for_hook(
+        input.engine,
+        input.agent_id.as_deref(),
+        input.transcript_path.as_deref(),
         stored_session
             .as_ref()
-            .and_then(|session| session.transcript_path.as_deref())
-    });
-    let metadata_update = session_metadata::collect(event, &input, current_model, transcript_path);
+            .and_then(|session| session.transcript_path.as_deref()),
+    );
+    let metadata_update =
+        session_metadata::collect(event, &input, current_model, transcript_path.as_deref());
     let initialized =
         session_init::load_or_capture(sessions_dir, &input.session_id, &input.cwd, |cwd| {
             let pr_context = side_effects
@@ -1020,9 +1034,12 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
     if tmux_info.is_some() {
         session.tmux_info = tmux_info;
     }
-    if input.transcript_path.is_some() {
-        session.transcript_path.clone_from(&input.transcript_path);
-    }
+    session.transcript_path = transcript_path::for_hook(
+        input.engine,
+        input.agent_id.as_deref(),
+        input.transcript_path.as_deref(),
+        session.transcript_path.as_deref(),
+    );
     metadata_update.apply(&mut session.model, &mut session.effort);
 
     let preserve_main_permission_tool = input.agent_id.is_some()
@@ -1928,6 +1945,66 @@ mod tests {
         side_effects: &SideEffects,
     ) -> Result<ProcessResult> {
         process_hook_event_impl_with_instruction(event, input, sessions_dir, side_effects, None)
+    }
+
+    #[rstest]
+    #[case::parent_then_two_subagents(
+        vec![
+            (None, "/fixture/parent.jsonl"),
+            (Some("fixture-agent-a"), "/fixture/child-a.jsonl"),
+            (Some("fixture-agent-b"), "/fixture/child-b.jsonl"),
+            (None, "/fixture/parent.jsonl"),
+        ],
+        vec![
+            Some("/fixture/parent.jsonl"),
+            Some("/fixture/parent.jsonl"),
+            Some("/fixture/parent.jsonl"),
+            Some("/fixture/parent.jsonl"),
+        ]
+    )]
+    #[case::subagent_first_does_not_set_path(
+        vec![(Some("fixture-agent-a"), "/fixture/child-a.jsonl")],
+        vec![None]
+    )]
+    fn codex_subagent_hooks_do_not_change_stored_transcript_path(
+        #[case] steps: Vec<(Option<&str>, &str)>,
+        #[case] expected_paths: Vec<Option<&str>>,
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("session directory should be created");
+        let sessions_dir = temp_dir.path();
+        let mut stored_paths = Vec::new();
+
+        for (agent_id, transcript_path) in steps {
+            let mut input = create_test_input(None);
+            input.engine = Engine::Codex;
+            input.agent_id = agent_id.map(str::to_owned);
+            input.transcript_path = Some(PathBuf::from(transcript_path));
+
+            process_hook_event_impl(
+                HookEvent::UserPromptSubmit,
+                input,
+                sessions_dir,
+                &SideEffects::none(),
+            )
+            .expect("hook should save the session");
+
+            let session = store::load_session_from(sessions_dir, "test-123")
+                .expect("session should load")
+                .expect("session should exist");
+            stored_paths.push(
+                session
+                    .transcript_path
+                    .map(|path| path.to_string_lossy().into_owned()),
+            );
+        }
+
+        assert_eq!(
+            stored_paths,
+            expected_paths
+                .into_iter()
+                .map(|path| path.map(str::to_owned))
+                .collect::<Vec<_>>(),
+        );
     }
 
     #[rstest]

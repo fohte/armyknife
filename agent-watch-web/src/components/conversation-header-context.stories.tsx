@@ -36,6 +36,8 @@ const desktopSession: Session = {
   project: 'queue-console',
   parent: { id: 'story-parent-session', title: 'Coordinate queue maintenance' },
   ancestorSessionIds: ['story-parent-session'],
+  branch: 'feature/queue-recovery',
+  worktreePath: '/workspace/sample/queue-console/.worktrees/queue-recovery',
   pullRequest: null,
 }
 
@@ -51,7 +53,6 @@ const meta = {
   args: {
     session: desktopSession,
     onOpenTasks: () => undefined,
-    onSelectSession: () => undefined,
   },
   decorators: [
     (Story, context) => (
@@ -69,12 +70,12 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const DesktopContextShowsTheParent: Story = {
-  name: 'The desktop context shows the task, repository, and parent',
+export const DesktopContextShowsTheBranch: Story = {
+  name: 'The desktop context shows the task, repository, and branch',
 }
 
 export const MobileContextShowsTheTaskCount: Story = {
-  name: 'The mobile context shows the task count and short repository name',
+  name: 'The mobile context shows the task count and full repository label',
   args: {
     isMobile: true,
     session: mobileSession,

@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.1.1042](https://github.com/fohte/armyknife/compare/v0.1.1041...v0.1.1042) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** open linked messages ([#2522](https://github.com/fohte/armyknife/issues/2522)) ([e7f6a55](https://github.com/fohte/armyknife/commit/e7f6a5566cb9b38fe75189f2dfa12f3e0898c93f))
+
+## [0.1.1041](https://github.com/fohte/armyknife/compare/v0.1.1040...v0.1.1041) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** show session context ([#2520](https://github.com/fohte/armyknife/issues/2520)) ([b80389a](https://github.com/fohte/armyknife/commit/b80389a902e5413870ad05d80e6e49ba15289371))
+
+## [0.1.1040](https://github.com/fohte/armyknife/compare/v0.1.1039...v0.1.1040) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent:** keep Codex parent transcript path ([#2517](https://github.com/fohte/armyknife/issues/2517)) ([66d0452](https://github.com/fohte/armyknife/commit/66d0452bfb4a747b224a234364524ea1aa88941b))
+
+## [0.1.1039](https://github.com/fohte/armyknife/compare/v0.1.1038...v0.1.1039) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent:** ignore Codex dialog rows as drafts ([#2516](https://github.com/fohte/armyknife/issues/2516)) ([09c475f](https://github.com/fohte/armyknife/commit/09c475fb68c8a529dc6857bf89c66072acfae109))
+
 ## [0.1.1038](https://github.com/fohte/armyknife/compare/v0.1.1037...v0.1.1038) (2026-11-29)
 
 

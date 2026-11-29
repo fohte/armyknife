@@ -32,6 +32,7 @@ it('requests composer focus through shared session-opening actions', () => {
   const expandedStates: boolean[] = []
   const initialState: SessionHistoryState = {
     selectedId: null,
+    messageId: null,
     view: 'inbox',
     conversationOpen: false,
     newSessionMode: null,
@@ -68,6 +69,7 @@ it('requests composer focus through shared session-opening actions', () => {
       {
         state: {
           selectedId: 'sample-conversation-session',
+          messageId: null,
           view: 'inbox',
           conversationOpen: true,
           newSessionMode: null,
@@ -77,6 +79,7 @@ it('requests composer focus through shared session-opening actions', () => {
       {
         state: {
           selectedId: 'sample-linked-session',
+          messageId: null,
           view: 'inbox',
           conversationOpen: false,
           newSessionMode: null,
@@ -86,6 +89,7 @@ it('requests composer focus through shared session-opening actions', () => {
       {
         state: {
           selectedId: 'sample-inbox-session',
+          messageId: null,
           view: 'inbox',
           conversationOpen: true,
           newSessionMode: null,
@@ -95,6 +99,7 @@ it('requests composer focus through shared session-opening actions', () => {
       {
         state: {
           selectedId: 'sample-later-session',
+          messageId: null,
           view: 'inbox',
           conversationOpen: true,
           newSessionMode: null,

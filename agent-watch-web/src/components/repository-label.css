@@ -56,7 +56,7 @@
 
 .session-branch {
   overflow: hidden;
-  min-width: 7ch;
+  min-width: 5ch;
   flex: 1 1 0;
   font-family: var(--font-mono);
   text-overflow: ellipsis;
