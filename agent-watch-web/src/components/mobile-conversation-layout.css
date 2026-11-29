@@ -3,7 +3,7 @@
   min-height: calc(74px + max(6px, env(safe-area-inset-top)));
   flex: 0 0 calc(74px + max(6px, env(safe-area-inset-top)));
   grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-rows: 44px 24px;
+  grid-template-rows: 24px 44px;
   align-items: center;
   column-gap: 6px;
   row-gap: 0;
@@ -22,7 +22,7 @@
 
 .mobile-conversation-navigation {
   grid-column: 1;
-  grid-row: 1;
+  grid-row: 2;
   display: flex;
   width: 88px;
   align-items: center;
@@ -126,7 +126,7 @@
 
 .mobile-conversation-header-actions {
   grid-column: 3;
-  grid-row: 1;
+  grid-row: 2;
   position: relative;
   display: flex;
   flex: 0 0 auto;
@@ -250,7 +250,15 @@
 
 .mobile-conversation-title {
   grid-column: 2;
-  grid-row: 1;
+  grid-row: 2;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+}
+
+.mobile-conversation-title-row {
   display: flex;
   min-width: 0;
   align-items: center;
@@ -292,12 +300,43 @@
   overflow-wrap: anywhere;
 }
 
+.conversation-pane[data-mobile='true']
+  .mobile-conversation-title.has-parent
+  h1 {
+  display: block;
+  white-space: nowrap;
+  -webkit-line-clamp: unset;
+}
+
+.mobile-conversation-parent {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  color: var(--aw-text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 12px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.mobile-conversation-parent > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mobile-conversation-parent > span:last-child {
+  flex: 0 0 auto;
+}
+
 .mobile-conversation-context {
   display: flex;
   min-width: 0;
   min-height: 24px;
   grid-column: 1 / -1;
-  grid-row: 2;
+  grid-row: 1;
   align-items: center;
   gap: 6px;
   overflow: hidden;
@@ -308,8 +347,22 @@
   white-space: nowrap;
 }
 
-.mobile-conversation-repo {
-  flex: 0 0 auto;
+.mobile-conversation-context .conversation-repo-line {
+  flex: 1 1 auto;
+}
+
+.mobile-conversation-context .conversation-repo-link,
+.mobile-conversation-context .session-repo {
+  color: var(--aw-text-muted);
+  font-size: 11.5px;
+}
+
+.mobile-conversation-context .session-task-title {
+  font-weight: 400;
+}
+
+.mobile-conversation-context .session-task-link-id {
+  font-weight: 400;
 }
 
 .conversation-pane[data-mobile='true'] .conversation-scroll {

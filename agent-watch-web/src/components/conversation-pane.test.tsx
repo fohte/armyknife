@@ -4109,22 +4109,69 @@ it('does not use question shortcuts while typing', () => {
   expect(actual).toBe(expected)
 })
 
-it('selects the parent session from its link', () => {
-  const onAction = vi.fn(() => Promise.resolve(true))
-  const onSelectSession = vi.fn<(id: string) => void>()
-  renderView(
-    onAction,
-    { ...session, parent: { id: 'parent-session', title: 'Parent session' } },
-    onSelectSession,
-  )
+it.each([
+  { layout: 'desktop', isMobile: false },
+  { layout: 'iPhone', isMobile: true },
+])(
+  'selects the parent session from the $layout header link',
+  ({ isMobile }) => {
+    const onAction = vi.fn(() => Promise.resolve(true))
+    const onSelectSession = vi.fn<(id: string) => void>()
+    renderView(
+      onAction,
+      { ...session, parent: { id: 'parent-session', title: 'Parent session' } },
+      onSelectSession,
+      [],
+      actions,
+      isMobile,
+    )
 
-  act(() => {
-    requireElement(
-      container.querySelector<HTMLAnchorElement>('.conversation-parent'),
-    ).click()
+    act(() => {
+      requireElement(
+        container.querySelector<HTMLAnchorElement>(
+          '.conversation-parent, .mobile-conversation-parent',
+        ),
+      ).click()
+    })
+
+    expect(onSelectSession.mock.calls).toEqual([['parent-session']])
+  },
+)
+
+it.each([
+  { layout: 'desktop', isMobile: false },
+  { layout: 'iPhone', isMobile: true },
+])(
+  'does not render a parent link without a parent on $layout',
+  ({ isMobile }) => {
+    renderView(
+      vi.fn().mockResolvedValue(true),
+      session,
+      undefined,
+      [],
+      actions,
+      isMobile,
+    )
+
+    const snapshot = () =>
+      container.querySelector(
+        '.conversation-parent, .mobile-conversation-parent',
+      )
+
+    expect(snapshot()).toBeNull()
+  },
+)
+
+it('uses the session row title for an untitled parent', () => {
+  renderView(vi.fn().mockResolvedValue(true), {
+    ...session,
+    parent: { id: 'parent-session', title: null },
   })
 
-  expect(onSelectSession.mock.calls).toEqual([['parent-session']])
+  const parentTitle = container.querySelector(
+    '.conversation-parent > span:first-child',
+  )
+  expect(parentTitle?.textContent ?? null).toBe('Untitled session')
 })
 
 it('links known session IDs in user, rich user, and assistant messages', () => {
@@ -6092,7 +6139,102 @@ it('omits the paused badge from the mobile conversation header', () => {
   })
 })
 
-it('shows only the task and short repository name in the mobile context row', () => {
+it.each([
+  {
+    description: 'desktop has a worktree branch',
+    isMobile: false,
+    branch: 'feature/queue-recovery',
+    expectedBranch: 'feature/queue-recovery',
+  },
+  {
+    description: 'desktop has no branch',
+    isMobile: false,
+    branch: null,
+    expectedBranch: null,
+  },
+  {
+    description: 'iPhone has a worktree branch',
+    isMobile: true,
+    branch: 'feature/queue-recovery',
+    expectedBranch: 'feature/queue-recovery',
+  },
+  {
+    description: 'iPhone has no branch',
+    isMobile: true,
+    branch: null,
+    expectedBranch: null,
+  },
+])(
+  'shows the branch only when $description',
+  ({ branch, expectedBranch, isMobile }) => {
+    renderView(
+      vi.fn().mockResolvedValue(true),
+      { ...session, branch },
+      undefined,
+      [],
+      actions,
+      isMobile,
+    )
+
+    const snapshot = () =>
+      container.querySelector(
+        `${isMobile ? '.mobile-conversation-context' : '.conversation-context-line'} .session-branch`,
+      )?.textContent ?? null
+    expect(snapshot()).toBe(expectedBranch)
+  },
+)
+
+it.each([
+  {
+    description: 'a worktree path is available',
+    worktreePath: '/workspace/sample/project/.worktrees/queue-recovery',
+    expectedPath: '/workspace/sample/project/.worktrees/queue-recovery',
+  },
+  {
+    description: 'the session predates worktree path tracking',
+    worktreePath: null,
+    expectedPath: null,
+  },
+])(
+  'opens the path popup after a touch long press when $description',
+  ({ worktreePath, expectedPath }) => {
+    vi.useFakeTimers()
+    renderView(
+      vi.fn().mockResolvedValue(true),
+      {
+        ...session,
+        branch: 'feature/queue-recovery',
+        worktreePath,
+      },
+      undefined,
+      [],
+      actions,
+      true,
+    )
+
+    const trigger = requireElement(
+      container.querySelector<HTMLElement>(
+        '.conversation-worktree-path-trigger, .session-branch',
+      ),
+    )
+    act(() => {
+      trigger.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          pointerType: 'touch',
+        }),
+      )
+      vi.advanceTimersByTime(500)
+    })
+
+    const snapshot = () =>
+      document.body.querySelector('.conversation-worktree-path-popup')
+        ?.textContent ?? null
+    expect(snapshot()).toBe(expectedPath)
+  },
+)
+
+it('shows only the task and full repository label in the mobile context row', () => {
   const task = {
     id: 'example-open-task',
     number: 2048,
@@ -6114,18 +6256,35 @@ it('shows only the task and short repository name in the mobile context row', ()
   )
 
   const taskLink = container.querySelector<HTMLElement>(
-    '.mobile-conversation-context a',
+    '.mobile-conversation-context .session-task-line a',
   )
-  const repo = container.querySelector<HTMLElement>('.mobile-conversation-repo')
+  const taskId = taskLink?.querySelector<HTMLElement>('.session-task-link-id')
+  const taskTitle = taskLink?.querySelector<HTMLElement>('.session-task-title')
+  const context = container.querySelector<HTMLElement>(
+    '.mobile-conversation-context',
+  )
+  const repo = container.querySelector<HTMLElement>(
+    '.mobile-conversation-context .session-repo',
+  )
   const snapshot = () => ({
-    task: taskLink?.textContent,
+    taskId: taskId?.textContent,
+    taskTitle: taskTitle?.textContent,
     repo: repo?.textContent,
     disclosure: container.querySelector('.mobile-conversation-context summary')
       ?.textContent,
     taskTextOverflow:
-      taskLink === null ? null : window.getComputedStyle(taskLink).textOverflow,
+      taskTitle === null || taskTitle === undefined
+        ? null
+        : window.getComputedStyle(taskTitle).textOverflow,
     repoFlexShrink:
       repo === null ? null : window.getComputedStyle(repo).flexShrink,
+    contextOrder:
+      context === null
+        ? null
+        : Array.from(context.children, (child) => {
+            if (!(child instanceof HTMLElement)) return child.textContent
+            return child.className || child.textContent
+          }),
     separators: Array.from(
       container.querySelectorAll(
         '.mobile-conversation-context > span[aria-hidden="true"]',
@@ -6135,12 +6294,54 @@ it('shows only the task and short repository name in the mobile context row', ()
   })
 
   expect(snapshot()).toEqual({
-    task: 'P1 #2048 Improve request reliability across several delivery paths',
-    repo: 'long-running-service-name',
+    taskId: '#2048',
+    taskTitle: 'Improve request reliability across several delivery paths',
+    repo: '…/long-running-service-name',
     disclosure: undefined,
     taskTextOverflow: 'ellipsis',
-    repoFlexShrink: '0',
+    repoFlexShrink: '1',
+    contextOrder: [
+      'conversation-repo-line session-repo-line',
+      '·',
+      'session-task-line',
+    ],
     separators: ['·'],
+  })
+})
+
+it('keeps the priority and task number when a desktop task title is shortened', () => {
+  container.style.width = '480px'
+  const task = {
+    id: 'example-open-task',
+    number: 2048,
+    title: 'Improve request reliability across several delivery paths',
+    priority: 1,
+  }
+  renderView(vi.fn().mockResolvedValue(true), {
+    ...session,
+    task,
+    tasks: [task],
+    repo: 'example/queue-recovery-console',
+    branch: 'feature/preserve-task-reference-and-truncate-branch-tail',
+  })
+
+  const taskId = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .session-task-link-id',
+    ),
+  )
+  const taskTitle = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .session-task-title',
+    ),
+  )
+  const snapshot = () => ({
+    taskId: taskId.textContent,
+    taskTitleIsShortened: taskTitle.scrollWidth > taskTitle.clientWidth,
+  })
+  expect(snapshot()).toEqual({
+    taskId: 'P1 #2048',
+    taskTitleIsShortened: true,
   })
 })
 

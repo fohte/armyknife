@@ -33,14 +33,20 @@ export function RepositoryLabel({ repository }: { repository: string }) {
     let active = true
     const update = () => {
       if (!active) return
-      const parentElement = repositoryElement.parentElement
+      const parentElement = repositoryElement.closest<HTMLElement>(
+        '.session-repo-line, .session-meta-line',
+      )
       const branchElement =
         parentElement?.classList.contains('session-repo-line') === true
           ? parentElement.querySelector<HTMLElement>('.session-branch')
           : null
+      const branchContainer =
+        branchElement?.closest<HTMLElement>(
+          '.conversation-worktree-path-trigger',
+        ) ?? branchElement
       const separatorElement =
-        branchElement?.previousElementSibling instanceof HTMLElement
-          ? branchElement.previousElementSibling
+        branchContainer?.previousElementSibling instanceof HTMLElement
+          ? branchContainer.previousElementSibling
           : null
       const columnGap =
         parentElement === null
@@ -66,10 +72,16 @@ export function RepositoryLabel({ repository }: { repository: string }) {
           ownerElement.scrollWidth > ownerElement.clientWidth) ||
         (ownerSeparatorElement !== null &&
           ownerSeparatorElement.scrollWidth > ownerSeparatorElement.clientWidth)
+      const repositoryLineItem =
+        parentElement === null
+          ? null
+          : Array.from(parentElement.children).find((child) =>
+              child.contains(repositoryElement),
+            )
       const metaSiblings = isMetaLine
         ? Array.from(parentElement.children).filter(
             (child): child is HTMLElement =>
-              child instanceof HTMLElement && child !== repositoryElement,
+              child instanceof HTMLElement && child !== repositoryLineItem,
           )
         : []
       const metaSiblingWidth = metaSiblings.reduce((width, sibling) => {
@@ -130,11 +142,16 @@ export function RepositoryLabel({ repository }: { repository: string }) {
     update()
     const observer = new ResizeObserver(update)
     observer.observe(repositoryElement)
-    const lineElement = repositoryElement.parentElement
+    const lineElement = repositoryElement.closest<HTMLElement>(
+      '.session-repo-line, .session-meta-line',
+    )
     if (lineElement !== null) {
       observer.observe(lineElement)
       for (const sibling of lineElement.children) {
-        if (sibling instanceof HTMLElement && sibling !== repositoryElement) {
+        if (
+          sibling instanceof HTMLElement &&
+          !sibling.contains(repositoryElement)
+        ) {
           observer.observe(sibling)
         }
       }
@@ -185,9 +202,15 @@ export function RepositoryLabel({ repository }: { repository: string }) {
   )
 }
 
-export function BranchLabel({ branch }: { branch: string }) {
+export function BranchLabel({
+  branch,
+  title = branch,
+}: {
+  branch: string
+  title?: string | undefined
+}) {
   return (
-    <span className="session-branch" title={branch}>
+    <span className="session-branch" title={title}>
       {branch}
     </span>
   )

@@ -7,13 +7,25 @@
 }
 
 .session-task-line .conversation-task-link {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
   color: var(--aw-text-body);
   font-size: 12px;
 }
 
 .session-task-link-id {
+  flex: 0 0 auto;
   font-family: var(--font-mono);
   font-weight: 700;
+  white-space: nowrap;
+}
+
+.session-task-title {
+  min-width: 0;
+  overflow: hidden;
+  flex: 0 1 auto;
+  text-overflow: ellipsis;
 }
 
 .session-task-links {

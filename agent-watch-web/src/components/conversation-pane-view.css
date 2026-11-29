@@ -77,6 +77,48 @@
   font-size: 12px;
 }
 
+.conversation-desktop-title {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.conversation-desktop-title > .conversation-parent {
+  flex: 0 1 auto;
+}
+
+.conversation-desktop-title > .session-title-heading {
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.conversation-repo-line {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 7px;
+}
+
+.conversation-repo-link {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  color: var(--aw-text-secondary);
+  text-decoration: none;
+}
+
+.conversation-repo-line .session-branch-separator {
+  flex: 0 0 auto;
+  color: var(--aw-text-secondary);
+}
+
+.conversation-repo-line .conversation-worktree-path-trigger {
+  min-width: 0;
+  flex: 1 1 0;
+}
+
 .conversation-pane[data-mobile='true'] .mobile-conversation-context {
   color: var(--aw-text-muted);
 }
@@ -123,6 +165,22 @@
   text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.conversation-parent {
+  display: inline-flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.conversation-parent > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.conversation-parent > span:last-child {
+  flex: 0 0 auto;
 }
 
 .conversation-repo,

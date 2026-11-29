@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react'
 
+import { BranchLabel, RepositoryLabel } from '#components/repository-label'
 import { SessionTaskLinks } from '#components/session-task-links'
+import { WorktreePathTooltip } from '#components/worktree-path-tooltip'
 import { getSessionTasks } from '#session-task-utils'
 import type { Session } from '#types'
 
@@ -8,63 +10,69 @@ type ConversationHeaderContextProps = {
   session: Session
   isMobile?: boolean
   onOpenTasks?: () => void
-  onSelectSession?: (id: string) => void
   desktopActions?: ReactNode
+  worktreePathTooltipOpen?: boolean | undefined
 }
 
 export function ConversationHeaderContext({
   session,
   isMobile = false,
   onOpenTasks = () => undefined,
-  onSelectSession = () => undefined,
   desktopActions,
+  worktreePathTooltipOpen,
 }: ConversationHeaderContextProps) {
   const linkedTasks = getSessionTasks(session)
-  const parent = session.parent
+  const branch = session.branch?.trim() ?? ''
+  const repoLine = (
+    <div className="conversation-repo-line session-repo-line">
+      <a
+        className="conversation-repo-link"
+        href={`https://github.com/${session.repo}`}
+        target="_blank"
+        rel="noreferrer"
+      >
+        <RepositoryLabel repository={session.repo} />
+      </a>
+      {branch.length > 0 ? (
+        <>
+          <span className="session-branch-separator" aria-hidden="true">
+            ⑂
+          </span>
+          <WorktreePathTooltip
+            path={session.worktreePath}
+            open={worktreePathTooltipOpen}
+          >
+            <BranchLabel branch={branch} title={undefined} />
+          </WorktreePathTooltip>
+        </>
+      ) : null}
+    </div>
+  )
 
   if (isMobile) {
-    const mobileRepoName = session.repo.split('/').at(-1) ?? session.repo
-
     return (
       <div className="mobile-conversation-context">
+        {repoLine}
+        {session.task ? <span aria-hidden="true">·</span> : null}
         <SessionTaskLinks
           task={session.task}
           tasks={linkedTasks}
           onOpenTasks={onOpenTasks}
+          showPriority={false}
         />
-        {session.task ? <span aria-hidden="true">·</span> : null}
-        <span className="mobile-conversation-repo">{mobileRepoName}</span>
       </div>
     )
   }
 
   return (
     <div className="conversation-context-line">
+      {repoLine}
+      {session.task ? <span aria-hidden="true">·</span> : null}
       <SessionTaskLinks
         task={session.task}
         tasks={linkedTasks}
         onOpenTasks={onOpenTasks}
       />
-      <a
-        className="conversation-repo"
-        href={`https://github.com/${session.repo}`}
-        target="_blank"
-        rel="noreferrer"
-      >
-        {session.repo}
-      </a>
-      {parent != null ? (
-        <a
-          className="conversation-parent"
-          href={`#${encodeURIComponent(parent.id)}`}
-          onClick={(event) => {
-            event.preventDefault()
-            onSelectSession(parent.id)
-          }}
-        >
-          ↑ Parent: {parent.title ?? 'session'}
-        </a>
-      ) : null}
       {desktopActions}
     </div>
   )
