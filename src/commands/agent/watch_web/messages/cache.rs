@@ -56,6 +56,7 @@ impl MessageCacheKey {
         parent: Option<ParentSession>,
         user_marker: Option<String>,
         queued_prompts: Vec<WatchWebQueuedPrompt>,
+        undelivered_queued_prompt_ids: Vec<i64>,
         peer_out_messages: Vec<WatchWebPeerOutMessage>,
         records: MessageCacheRecords,
     ) -> anyhow::Result<Self> {
@@ -94,7 +95,7 @@ impl MessageCacheKey {
             current_tool_name: session.current_tool_name.clone(),
             user_marker,
             queued_prompts,
-            undelivered_queued_prompt_ids: Vec::new(),
+            undelivered_queued_prompt_ids,
             peer_out_messages,
             proposals: records.proposals,
             todos: records.todos,
@@ -361,6 +362,7 @@ mod tests {
             None,
             Vec::new(),
             Vec::new(),
+            Vec::new(),
             MessageCacheRecords::default(),
         )
         .unwrap()
@@ -451,6 +453,7 @@ mod tests {
             None,
             Vec::new(),
             Vec::new(),
+            Vec::new(),
             MessageCacheRecords::default(),
         )
         .unwrap();
@@ -459,6 +462,7 @@ mod tests {
             &session,
             None,
             None,
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             MessageCacheRecords::default(),
@@ -490,6 +494,7 @@ mod tests {
             None,
             Vec::new(),
             Vec::new(),
+            Vec::new(),
             MessageCacheRecords::default(),
         )
         .unwrap();
@@ -501,6 +506,7 @@ mod tests {
             &session,
             None,
             None,
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             MessageCacheRecords::default(),
@@ -543,6 +549,7 @@ mod tests {
             None,
             Vec::new(),
             Vec::new(),
+            Vec::new(),
             MessageCacheRecords::default(),
         )
         .unwrap();
@@ -558,6 +565,7 @@ mod tests {
             &session,
             None,
             None,
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             MessageCacheRecords::default(),
@@ -584,6 +592,7 @@ mod tests {
             None,
             Vec::new(),
             Vec::new(),
+            Vec::new(),
             MessageCacheRecords::default(),
         )
         .unwrap();
@@ -592,6 +601,7 @@ mod tests {
             &session,
             None,
             None,
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             MessageCacheRecords::default(),

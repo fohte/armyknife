@@ -37,14 +37,6 @@ pub(super) async fn discard(
     } else {
         None
     };
-    if replacement
-        .as_ref()
-        .is_some_and(|prompt| !prompt.resolved && prompt.receiver_pid.is_none())
-    {
-        return Err(ApiError::conflict(
-            "previous resend has no confirmed delivery; refusing to discard its attachments",
-        ));
-    }
     let session_id = session.session_id.clone();
     run_blocking(move || {
         store::delete_watch_web_queued_prompts_from(&sessions_dir, &session_id, &[prompt.id])
@@ -104,14 +96,10 @@ pub(super) async fn resend(
             message_id
         }
     };
-    if let Some(replacement) =
-        load_prompt_by_message_id(&sessions_dir, &session_id, &resend_message_id).await?
+    if load_prompt_by_message_id(&sessions_dir, &session_id, &resend_message_id)
+        .await?
+        .is_some()
     {
-        if !replacement.resolved && replacement.receiver_pid.is_none() {
-            return Err(ApiError::conflict(
-                "previous resend has no confirmed delivery; refusing to send it again",
-            ));
-        }
         delete_source_prompt(&sessions_dir, &session_id, prompt_id).await?;
         return Ok(Json(ResendSuccess {
             ok: true,

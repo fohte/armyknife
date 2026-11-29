@@ -34,6 +34,28 @@ fn insert_undelivered_prompt(
     prompt_id
 }
 
+fn insert_unconfirmed_replacement(context: &ActionContext, source_prompt_id: i64) {
+    let sessions_dir = context.temp_dir.path().join("sessions");
+    let replacement_message_id = "22222222-2222-4222-8222-222222222222";
+    store::set_watch_web_queued_prompt_resend_message_id_from(
+        &sessions_dir,
+        "sample-session",
+        source_prompt_id,
+        replacement_message_id,
+    )
+    .unwrap();
+    store::insert_watch_web_queued_prompt_from(
+        &sessions_dir,
+        "sample-session",
+        replacement_message_id,
+        "Retry the fixture request.",
+        &[],
+        None,
+        Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+    )
+    .unwrap();
+}
+
 #[rstest]
 #[tokio::test]
 async fn discard_removes_an_undelivered_prompt(action_context: ActionContext) {
@@ -67,6 +89,45 @@ async fn discard_removes_an_undelivered_prompt(action_context: ActionContext) {
     assert_eq!(
         (response.status(), prompts, attachment_path.exists()),
         (StatusCode::OK, Vec::new(), false),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn discard_removes_source_when_replacement_has_no_receiver_pid(
+    action_context: ActionContext,
+) {
+    action_context.save_session(&session("sample-session"));
+    let source_prompt_id = insert_undelivered_prompt(&action_context, &[]);
+    insert_unconfirmed_replacement(&action_context, source_prompt_id);
+    let response = action_context
+        .router()
+        .oneshot(post_empty(
+            "/sessions/sample-session/queued-prompts/11111111-1111-4111-8111-111111111111/discard",
+        ))
+        .await
+        .unwrap();
+    let prompts = store::watch_web_queued_prompts_from(
+        &action_context.temp_dir.path().join("sessions"),
+        "sample-session",
+    )
+    .unwrap();
+
+    assert_eq!(
+        (response.status(), prompts),
+        (
+            StatusCode::OK,
+            vec![store::WatchWebQueuedPrompt {
+                id: 2,
+                message_id: Some("22222222-2222-4222-8222-222222222222".to_owned()),
+                content: "Retry the fixture request.".to_owned(),
+                action_event_kind: None,
+                attachments: Vec::new(),
+                resolved: false,
+                receiver_pid: None,
+                sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+            }],
+        ),
     );
 }
 
@@ -178,6 +239,51 @@ async fn resend_delivers_an_undelivered_prompt_under_a_new_id(action_context: Ac
                     <!-- armyknife-queued-prompt-id:<new-message> -->
                 "},
             })],
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn resend_cleans_up_source_when_replacement_has_no_receiver_pid(
+    action_context: ActionContext,
+) {
+    action_context.save_session(&session("sample-session"));
+    let source_prompt_id = insert_undelivered_prompt(&action_context, &[]);
+    insert_unconfirmed_replacement(&action_context, source_prompt_id);
+    let response = action_context
+        .router()
+        .oneshot(post(
+            "/sessions/sample-session/queued-prompts/11111111-1111-4111-8111-111111111111/resend",
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    let response = response_snapshot(response, &action_context).await;
+    let prompts = store::watch_web_queued_prompts_from(
+        &action_context.temp_dir.path().join("sessions"),
+        "sample-session",
+    )
+    .unwrap();
+
+    assert_eq!(
+        (response, prompts),
+        (
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true, "queuedPromptId": "<message-id>" },
+                "calls": [],
+            }),
+            vec![store::WatchWebQueuedPrompt {
+                id: 2,
+                message_id: Some("22222222-2222-4222-8222-222222222222".to_owned()),
+                content: "Retry the fixture request.".to_owned(),
+                action_event_kind: None,
+                attachments: Vec::new(),
+                resolved: false,
+                receiver_pid: None,
+                sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+            }],
         ),
     );
 }

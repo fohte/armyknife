@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use chrono::Utc;
+use chrono::{TimeZone, Utc};
 use rstest::rstest;
 use serde_json::json;
 use tokio::time::{Duration, advance};
@@ -40,21 +40,32 @@ async fn send_message_records_the_receiving_pid(action_context: ActionContext) {
         ))
         .await
         .unwrap();
-    let prompts = store::watch_web_queued_prompts_from(
+    let mut prompts = store::watch_web_queued_prompts_from(
         &action_context.temp_dir.path().join("sessions"),
         "sample-session",
     )
     .unwrap();
+    for prompt in &mut prompts {
+        prompt.id = 0;
+        prompt.message_id = Some("fixture-message-id".to_owned());
+        prompt.sent_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+    }
 
     assert_eq!(
+        (response.status(), prompts),
         (
-            response.status(),
-            prompts
-                .iter()
-                .map(|prompt| prompt.receiver_pid)
-                .collect::<Vec<_>>()
+            StatusCode::OK,
+            vec![store::WatchWebQueuedPrompt {
+                id: 0,
+                message_id: Some("fixture-message-id".to_owned()),
+                content: "Continue the fixture task.".to_owned(),
+                action_event_kind: None,
+                attachments: Vec::new(),
+                resolved: false,
+                receiver_pid: Some(4242),
+                sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+            }],
         ),
-        (StatusCode::OK, vec![Some(4242)]),
     );
 }
 
