@@ -15171,7 +15171,7 @@ it.each([
         ),
         (element) => {
           if (element.classList.contains('chat-assistant-message')) {
-            return `assistant:${element.textContent.trim()}`
+            return `assistant:${element.querySelector('.markdown-message')?.textContent.trim() ?? ''}`
           }
           if (element.classList.contains('chat-question-card')) {
             return `question:${element.querySelector('.chat-question-text')?.textContent ?? ''}`

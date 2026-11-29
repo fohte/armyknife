@@ -26,6 +26,11 @@ export const PhoneMenuIsVisible: Story = {
   args: {
     isMobile: true,
   },
+  render: (args) => (
+    <div style={{ padding: 10 }}>
+      <MessageActions {...args} />
+    </div>
+  ),
 }
 
 export const MessageWithoutIdCanCopyOnlyText: Story = {
