@@ -3,6 +3,7 @@ mod assets;
 mod attachments;
 mod codex_model_catalog;
 mod directories;
+mod draft_document_watcher;
 mod events;
 pub(super) mod file_attachments;
 mod freeze_profiler;

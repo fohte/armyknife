@@ -1160,6 +1160,234 @@ it('refetches the review document when its active ID changes', async () => {
   })
 })
 
+it('follows an external draft rewrite while the panel is clean', async () => {
+  let documentRequestCount = 0
+  const fetcher = vi.fn<typeof fetch>(() => {
+    documentRequestCount += 1
+    const isUpdated = documentRequestCount > 1
+    return Promise.resolve(
+      Response.json({
+        id: 'fixture-review-a',
+        revision: isUpdated ? 'fixture-revision-b' : 'fixture-revision-a',
+        frontmatter: { title: isUpdated ? 'Updated title' : 'Original title' },
+        body: isUpdated ? 'Updated draft body' : 'Original draft body',
+      }),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  act(() => {
+    root?.render(
+      <StatusPanelHarness
+        currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+        statusPanelOpen
+      />,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.review-document-body')?.textContent ===
+      'Original draft body',
+  )
+  act(() => {
+    window.dispatchEvent(new Event('focus'))
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.review-document-body')?.textContent ===
+      'Updated draft body',
+  )
+
+  const snapshot = () => ({
+    requests: fetcher.mock.calls.map(([input]) => requestUrl(input)),
+    title: container.querySelector<HTMLInputElement>(
+      '.review-document-frontmatter input',
+    )?.value,
+    body: container.querySelector('.review-document-body')?.textContent,
+  })
+  expect(snapshot()).toEqual({
+    requests: [
+      '/api/sessions/fixture-session/review-documents/fixture-review-a',
+      '/api/sessions/fixture-session/review-documents/fixture-review-a',
+    ],
+    title: 'Updated title',
+    body: 'Updated draft body',
+  })
+})
+
+it('keeps local edits and shows a newer draft notice after an external rewrite', async () => {
+  let documentRequestCount = 0
+  const fetcher = vi.fn<typeof fetch>(() => {
+    documentRequestCount += 1
+    const isUpdated = documentRequestCount > 1
+    return Promise.resolve(
+      Response.json({
+        id: 'fixture-review-a',
+        revision: isUpdated ? 'fixture-revision-b' : 'fixture-revision-a',
+        frontmatter: { title: isUpdated ? 'Updated title' : 'Original title' },
+        body: isUpdated ? 'Updated draft body' : 'Original draft body',
+      }),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  act(() => {
+    root?.render(
+      <StatusPanelHarness
+        currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+        statusPanelOpen
+      />,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.review-document-body')?.textContent ===
+      'Original draft body',
+  )
+  await act(async () => {
+    await page.getByRole('textbox', { name: 'title' }).fill('Edited title')
+    await page.getByRole('button', { name: 'Edit' }).click()
+    await page
+      .getByRole('textbox', { name: 'Markdown body' })
+      .fill('Edited draft body')
+  })
+  act(() => {
+    window.dispatchEvent(new Event('review-documents-changed'))
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.review-document-newer-version')?.textContent ===
+      'A newer draft version is available. Your edits are still here.',
+  )
+
+  const snapshot = () => ({
+    requests: fetcher.mock.calls.map(([input]) => requestUrl(input)),
+    title: container.querySelector<HTMLInputElement>(
+      '.review-document-frontmatter input',
+    )?.value,
+    body: container.querySelector('.review-document-editor .cm-content')
+      ?.textContent,
+    notice: container.querySelector('.review-document-newer-version')
+      ?.textContent,
+  })
+  expect(snapshot()).toEqual({
+    requests: [
+      '/api/sessions/fixture-session/review-documents/fixture-review-a',
+      '/api/sessions/fixture-session/review-documents/fixture-review-a',
+    ],
+    title: 'Edited title',
+    body: 'Edited draft body',
+    notice: 'A newer draft version is available. Your edits are still here.',
+  })
+})
+
+it('creates a PR using the revision from an external rewrite', async () => {
+  let documentRequestCount = 0
+  const requests: Array<{
+    url: string
+    method: string
+    body: unknown
+  }> = []
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    const body =
+      typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : null
+    requests.push({ url, method, body })
+    if (method !== 'GET') {
+      return Promise.resolve(Response.json({ success: true }))
+    }
+    documentRequestCount += 1
+    const isUpdated = documentRequestCount > 1
+    return Promise.resolve(
+      Response.json({
+        id: 'fixture-review-a',
+        revision: isUpdated ? 'fixture-revision-b' : 'fixture-revision-a',
+        frontmatter: { title: isUpdated ? 'Updated title' : 'Original title' },
+        body: isUpdated ? 'Updated pull request body' : 'Original draft body',
+      }),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  act(() => {
+    root?.render(
+      <StatusPanelHarness
+        currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+        reviewDocumentSummaries={[
+          {
+            id: 'fixture-review-a',
+            kind: 'pr_draft',
+            target: {
+              repository: 'sample-owner/sample-repo',
+              branch: 'feature/example',
+            },
+            isEditor: true,
+            canSave: true,
+            canFinish: true,
+          },
+        ]}
+        statusPanelOpen
+      />,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.review-document-body')?.textContent ===
+      'Original draft body',
+  )
+  act(() => {
+    window.dispatchEvent(new Event('review-documents-changed'))
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.review-document-body')?.textContent ===
+      'Updated pull request body',
+  )
+  await act(async () => {
+    await page.getByRole('button', { name: 'Create PR' }).click()
+  })
+  await waitForState(() => requests.some(({ method }) => method === 'POST'))
+
+  const snapshot = () => ({
+    requests,
+    title: container.querySelector<HTMLInputElement>(
+      '.review-document-frontmatter input',
+    )?.value,
+    body: container.querySelector('.review-document-body')?.textContent,
+    alert: container.querySelector('[role="alert"]')?.textContent ?? null,
+  })
+  expect(snapshot()).toEqual({
+    requests: [
+      {
+        url: '/api/sessions/fixture-session/review-documents/fixture-review-a',
+        method: 'GET',
+        body: null,
+      },
+      {
+        url: '/api/sessions/fixture-session/review-documents/fixture-review-a',
+        method: 'GET',
+        body: null,
+      },
+      {
+        url: '/api/sessions/fixture-session/review-document/action',
+        method: 'POST',
+        body: {
+          id: 'fixture-review-a',
+          revision: 'fixture-revision-b',
+          frontmatter: { title: 'Updated title' },
+          body: 'Updated pull request body',
+          action: 'create_pr',
+          expectedPullRequestTarget: { kind: 'new' },
+        },
+      },
+    ],
+    title: 'Updated title',
+    body: 'Updated pull request body',
+    alert: null,
+  })
+})
+
 it('retries loading a draft after the request fails', async () => {
   const fetcher = vi
     .fn<typeof fetch>()

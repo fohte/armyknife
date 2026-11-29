@@ -19,16 +19,28 @@ export type ReviewDocumentState = {
   sessionId: string
   reviewDocumentId: string
   document: ReviewDocumentResponse | null
+  loadedDocument: ReviewDocumentResponse | null
   error: string | null
   loading: boolean
   saveStatus: 'idle' | 'saving' | 'saved' | 'error' | 'finishing' | 'submitting'
   saveError: string | null
   pendingAction?: ReviewDocumentAction | undefined
-  unsavedChanges: boolean
+  newerVersionAvailable: boolean
   view: 'edit' | 'preview'
 }
 
 export type ReviewDocumentStates = Record<string, ReviewDocumentState>
+
+export function hasUnsavedReviewDocumentChanges(
+  state: Pick<ReviewDocumentState, 'document' | 'loadedDocument'>,
+) {
+  if (state.document === null || state.loadedDocument === null) return false
+  return (
+    state.document.body !== state.loadedDocument.body ||
+    JSON.stringify(state.document.frontmatter) !==
+      JSON.stringify(state.loadedDocument.frontmatter)
+  )
+}
 
 export function requestReviewDocumentAction(
   sessionId: string,
@@ -84,9 +96,18 @@ export function requestReviewDocumentAction(
           ...(state.document === null || revision === null
             ? {}
             : { document: { ...state.document, revision } }),
+          ...(state.document === null
+            ? {}
+            : {
+                loadedDocument: {
+                  ...document,
+                  frontmatter,
+                  revision: revision ?? document.revision,
+                },
+              }),
           saveStatus: 'saved',
           saveError: null,
-          unsavedChanges: false,
+          newerVersionAvailable: false,
         },
       }
     })

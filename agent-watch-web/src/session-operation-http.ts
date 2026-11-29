@@ -560,6 +560,16 @@ export function submitSessionOperation(operation: SessionOperation) {
       if (!response.ok) {
         if (
           response.status === 409 &&
+          operation.type === 'review_document_action'
+        ) {
+          return err<unknown, SessionOperationError>(
+            new Error(
+              'This draft changed after it was opened. Refresh the draft and try the action again.',
+            ),
+          )
+        }
+        if (
+          response.status === 409 &&
           (operation.type === 'review_document_save' ||
             operation.type === 'review_document_finish')
         ) {

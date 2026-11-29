@@ -1,0 +1,209 @@
+import { useEffect, useRef, useState } from 'react'
+
+import { isReviewDocumentResponse } from '#components/conversation-pane-response'
+import { requestJson } from '#components/conversation-requests'
+import {
+  hasUnsavedReviewDocumentChanges,
+  type ReviewDocumentState,
+  type ReviewDocumentStates,
+} from '#components/review-document-operation'
+
+type UseReviewDocumentLoaderOptions = {
+  sessionId: string
+  sessionUpdatedAt?: string | null
+  sessionRefreshRevision: number
+  selectedDocumentId: string | null
+  active: boolean
+}
+
+export function useReviewDocumentLoader({
+  sessionId,
+  sessionUpdatedAt,
+  sessionRefreshRevision,
+  selectedDocumentId,
+  active,
+}: UseReviewDocumentLoaderOptions) {
+  const [states, setStates] = useState<ReviewDocumentStates>({})
+  const [retryCounts, setRetryCounts] = useState<Record<string, number>>({})
+  const [refreshCounts, setRefreshCounts] = useState<Record<string, number>>({})
+  const requestedDocuments = useRef(new Map<string, string>())
+  const requestIds = useRef(new Map<string, number>())
+  const retryCount =
+    selectedDocumentId === null ? 0 : (retryCounts[selectedDocumentId] ?? 0)
+  const refreshCount =
+    selectedDocumentId === null ? 0 : (refreshCounts[selectedDocumentId] ?? 0)
+  const state =
+    selectedDocumentId === null ? null : (states[selectedDocumentId] ?? null)
+
+  const updateSelectedDocument = (
+    update: (state: ReviewDocumentState) => ReviewDocumentState,
+  ) => {
+    if (selectedDocumentId === null) return
+    setStates((current) => {
+      const state = current[selectedDocumentId]
+      return state === undefined
+        ? current
+        : { ...current, [selectedDocumentId]: update(state) }
+    })
+  }
+
+  useEffect(() => {
+    if (selectedDocumentId === null) return
+    const refreshDocument = () => {
+      setRefreshCounts((counts) => ({
+        ...counts,
+        [selectedDocumentId]: (counts[selectedDocumentId] ?? 0) + 1,
+      }))
+    }
+    window.addEventListener('focus', refreshDocument)
+    window.addEventListener('review-documents-changed', refreshDocument)
+    return () => {
+      window.removeEventListener('focus', refreshDocument)
+      window.removeEventListener('review-documents-changed', refreshDocument)
+    }
+  }, [selectedDocumentId])
+
+  useEffect(() => {
+    if (selectedDocumentId === null || !active) return
+    const requestKey = `${sessionId}:${selectedDocumentId}:${String(sessionRefreshRevision)}:${sessionUpdatedAt ?? ''}:${String(retryCount)}:${String(refreshCount)}`
+    if (requestedDocuments.current.get(selectedDocumentId) === requestKey)
+      return
+    requestedDocuments.current.set(selectedDocumentId, requestKey)
+    const requestId = (requestIds.current.get(selectedDocumentId) ?? 0) + 1
+    requestIds.current.set(selectedDocumentId, requestId)
+    setStates((current) => {
+      const state = current[selectedDocumentId]
+      return {
+        ...current,
+        [selectedDocumentId]:
+          state?.sessionId === sessionId
+            ? { ...state, error: null, loading: true }
+            : {
+                sessionId,
+                reviewDocumentId: selectedDocumentId,
+                document: null,
+                loadedDocument: null,
+                error: null,
+                loading: true,
+                saveStatus: 'idle',
+                saveError: null,
+                newerVersionAvailable: false,
+                view: 'preview',
+              },
+      }
+    })
+    void requestJson(
+      `/api/sessions/${encodeURIComponent(sessionId)}/review-documents/${encodeURIComponent(selectedDocumentId)}`,
+      isReviewDocumentResponse,
+    ).match(
+      (document) => {
+        setStates((current) => {
+          if (requestIds.current.get(selectedDocumentId) !== requestId) {
+            return current
+          }
+          const currentState = current[document.id]
+          let nextState: ReviewDocumentState
+          if (
+            currentState?.sessionId === sessionId &&
+            currentState.document !== null
+          ) {
+            if (hasUnsavedReviewDocumentChanges(currentState)) {
+              nextState = {
+                ...currentState,
+                error: null,
+                loading: false,
+                newerVersionAvailable:
+                  currentState.loadedDocument?.revision !== document.revision,
+              }
+            } else {
+              nextState = {
+                ...currentState,
+                reviewDocumentId: document.id,
+                document,
+                loadedDocument: document,
+                error: null,
+                loading: false,
+                saveStatus: 'idle',
+                saveError: null,
+                pendingAction: undefined,
+                newerVersionAvailable: false,
+              }
+            }
+          } else {
+            nextState = {
+              sessionId,
+              reviewDocumentId: document.id,
+              document,
+              loadedDocument: document,
+              error: null,
+              loading: false,
+              saveStatus: 'idle',
+              saveError: null,
+              newerVersionAvailable: false,
+              view: 'preview',
+            }
+          }
+          return { ...current, [document.id]: nextState }
+        })
+      },
+      (error) => {
+        setStates((current) => {
+          if (requestIds.current.get(selectedDocumentId) !== requestId) {
+            return current
+          }
+          const currentState = current[selectedDocumentId]
+          return {
+            ...current,
+            [selectedDocumentId]:
+              currentState?.sessionId === sessionId &&
+              currentState.document !== null
+                ? { ...currentState, loading: false, saveError: error.message }
+                : {
+                    sessionId,
+                    reviewDocumentId: selectedDocumentId,
+                    document: null,
+                    loadedDocument: null,
+                    error: error.message,
+                    loading: false,
+                    saveStatus: 'idle',
+                    saveError: null,
+                    newerVersionAvailable: false,
+                    view: 'preview',
+                  },
+          }
+        })
+      },
+    )
+  }, [
+    active,
+    sessionId,
+    sessionRefreshRevision,
+    sessionUpdatedAt,
+    selectedDocumentId,
+    retryCount,
+    refreshCount,
+  ])
+
+  const retry = () => {
+    if (selectedDocumentId === null) return
+    setStates((current) => {
+      const currentState = current[selectedDocumentId]
+      return currentState === undefined
+        ? current
+        : {
+            ...current,
+            [selectedDocumentId]: {
+              ...currentState,
+              error: null,
+              loading: true,
+            },
+          }
+    })
+    setRetryCounts((counts) => ({
+      ...counts,
+      [selectedDocumentId]: (counts[selectedDocumentId] ?? 0) + 1,
+    }))
+  }
+
+  return { state, states, setStates, updateSelectedDocument, retry }
+}

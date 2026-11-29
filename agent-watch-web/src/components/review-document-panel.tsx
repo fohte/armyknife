@@ -33,6 +33,7 @@ type ReviewDocumentPanelProps = {
   status?: 'idle' | 'saving' | 'saved' | 'error' | 'finishing' | 'submitting'
   pendingAction?: ReviewDocumentAction | undefined
   unsavedChanges?: boolean
+  newerVersionAvailable?: boolean
   error?: string | null
   view?: 'edit' | 'preview'
   onFrontmatterChange?: (value: JsonValue) => void
@@ -311,6 +312,7 @@ export function ReviewDocumentPanel({
   status = 'idle',
   pendingAction,
   unsavedChanges = false,
+  newerVersionAvailable = false,
   error = null,
   view = 'preview',
   onFrontmatterChange = () => undefined,
@@ -372,6 +374,11 @@ export function ReviewDocumentPanel({
         onSelectDocument={onSelectDocument}
       />
       <div className="review-document-content">
+        {newerVersionAvailable ? (
+          <p className="review-document-newer-version" role="status">
+            A newer draft version is available. Your edits are still here.
+          </p>
+        ) : null}
         {isIssueDocument && (!isIssueDraft || showIssueDraftEditor) ? (
           <ReviewDocumentPreview
             mode="frontmatter"
