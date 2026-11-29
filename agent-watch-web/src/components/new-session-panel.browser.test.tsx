@@ -52,6 +52,8 @@ type PanelCase = {
     inputValue: string | null
     selectedOption: string | null
     checkedValues: string[]
+    skillOptions?: string[]
+    activeSkill?: string
   }
 }
 
@@ -60,6 +62,13 @@ let root: Root | null = null
 let currentState: NewSessionState | null = null
 let directoryRequestCount = 0
 let lastDirectoryQuery: string | null = null
+const skillSuggestionsByEngine = {
+  claude: [
+    { name: 'deploy', description: 'Prepare a deployment.' },
+    { name: 'describe', description: 'Summarize a project.' },
+  ],
+  codex: [{ name: 'develop', description: 'Implement a change.' }],
+}
 
 function createStartMock() {
   return vi.fn<(request: LaunchSessionRequest) => void>()
@@ -168,6 +177,9 @@ async function renderPanel(
       expect(requireRadio('Orbit').textContent.trim()).toBe('Orbit')
       expect(directoryRequestCount).toBeGreaterThan(0)
       expect(currentState?.isLoadingDirectories).toBe(false)
+      if ((currentState?.skillSuggestions.length ?? 0) === 0) {
+        throw new Error('Expected skill suggestions to load')
+      }
     }
   })
 }
@@ -179,11 +191,20 @@ function requireInput() {
 }
 
 function snapshot() {
-  const selected = container.querySelector<HTMLElement>(
+  const selected = Array.from(
+    container.querySelectorAll<HTMLElement>(
+      '[role="option"][aria-selected="true"]',
+    ),
+  ).find((option) => option.closest('[aria-label="Available skills"]') === null)
+  const skillList = container.querySelector('[aria-label="Available skills"]')
+  const skillOptions = Array.from(
+    skillList?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? [],
+  )
+  const activeSkill = skillList?.querySelector<HTMLButtonElement>(
     '[role="option"][aria-selected="true"]',
   )
   const selectedOption =
-    selected === null
+    selected === undefined
       ? null
       : (selected.getAttribute('aria-label') ??
         selected.id.split('-').slice(-2).join('-'))
@@ -201,6 +222,19 @@ function snapshot() {
         '[role="radio"][aria-checked="true"]',
       ),
     ).map((radio) => radio.textContent.trim()),
+    ...(skillOptions.length === 0
+      ? {}
+      : {
+          skillOptions: skillOptions.map(
+            (option) => option.querySelector('span')?.textContent ?? '',
+          ),
+          ...(activeSkill === null || activeSkill === undefined
+            ? {}
+            : {
+                activeSkill:
+                  activeSkill.querySelector('span')?.textContent ?? '',
+              }),
+        }),
   }
 }
 
@@ -262,7 +296,16 @@ function mockApi() {
           }
         : url.pathname === '/api/model-options'
           ? modelOptionsResponse
-          : { skills: [] }
+          : url.pathname === '/api/skill-suggestions'
+            ? {
+                skills:
+                  skillSuggestionsByEngine[
+                    url.searchParams.get('engine') === 'codex'
+                      ? 'codex'
+                      : 'claude'
+                  ],
+              }
+            : { skills: [] }
     return Promise.resolve(
       new Response(JSON.stringify(body), {
         status: 200,
@@ -310,11 +353,12 @@ it('announces a launch error through the status line', async () => {
 
 const startRequest = (
   engine: SessionEngine = 'claude',
+  initialMessage = '',
 ): LaunchSessionRequest => ({
   directory: selectedDirectory?.path ?? '',
   engine,
   worktree: false,
-  initialMessage: '',
+  initialMessage,
 })
 
 const keyCases: PanelCase[] = [
@@ -458,6 +502,110 @@ const keyCases: PanelCase[] = [
       inputLabel: 'Directory',
       inputValue: '',
       selectedOption: 'Select directory /Users/example/work/service',
+      checkedValues: [],
+    },
+  },
+  {
+    name: 'ArrowDown selects the next skill instead of moving panel rows',
+    initial: { selectedDirectory },
+    action: async () => {
+      await userEvent.type(requireInput(), '/de')
+      await key('{ArrowDown}')
+    },
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '/de',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium'],
+      skillOptions: ['/deploy', '/describe'],
+      activeSkill: '/describe',
+    },
+  },
+  {
+    name: 'Enter inserts the highlighted skill instead of starting a session',
+    initial: { selectedDirectory },
+    action: async () => {
+      await userEvent.type(requireInput(), '/de')
+      await key('{ArrowDown}{Enter}')
+    },
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '/describe ',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium'],
+    },
+  },
+  {
+    name: 'Tab inserts the highlighted skill',
+    initial: { selectedDirectory, initialMessage: '/de' },
+    action: () => key('{Tab}'),
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '/deploy ',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium'],
+    },
+  },
+  {
+    name: 'Escape dismisses skill suggestions without closing the panel',
+    initial: { selectedDirectory, initialMessage: '/de' },
+    action: () => key('{Escape}'),
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '/de',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium'],
+    },
+  },
+  {
+    name: 'Codex suggestions appear for a dollar query when Codex is highlighted',
+    initial: {
+      selectedDirectory,
+      engine: 'codex',
+    },
+    action: async () => {
+      await userEvent.type(requireInput(), '$de')
+      await key('{ArrowDown}')
+    },
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '$de',
+      selectedOption: 'codex-engine',
+      checkedValues: ['off', 'Orbit', 'medium'],
+      skillOptions: ['$develop'],
+      activeSkill: '$develop',
+    },
+  },
+  {
+    name: 'Slash stays as a directory query while choosing a directory',
+    action: async () => {
+      await userEvent.type(requireInput(), '/de')
+      await vi.waitFor(() => {
+        expect(lastDirectoryQuery).toBe('/de')
+      })
+    },
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'Directory',
+      inputValue: '/de',
+      selectedOption: null,
       checkedValues: [],
     },
   },
@@ -898,6 +1046,20 @@ const clickCases: PanelCase[] = [
       inputValue: '',
       selectedOption: 'Select directory /Users/example/work/service',
       checkedValues: [],
+    },
+  },
+  {
+    name: 'Clicking outside closes skill suggestions',
+    initial: { selectedDirectory, initialMessage: '/de' },
+    action: () => userEvent.click(document.body),
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '/de',
+      selectedOption: 'claude-engine',
+      checkedValues: ['off', 'Orbit', 'medium'],
     },
   },
 ]
