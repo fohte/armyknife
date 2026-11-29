@@ -392,6 +392,7 @@ mod tests {
         assert_eq!(
             conversation.messages,
             vec![ChatItem::Assistant {
+                id: None,
                 text: "Recovered conversation.".to_string(),
             }],
         );

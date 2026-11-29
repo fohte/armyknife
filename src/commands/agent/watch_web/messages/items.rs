@@ -20,6 +20,8 @@ pub(super) enum FileAttachmentOrigin {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(super) enum ChatItem {
     User {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         text: String,
         #[serde(rename = "rewindId", skip_serializing_if = "Option::is_none")]
         rewind_id: Option<String>,
@@ -41,6 +43,8 @@ pub(super) enum ChatItem {
     },
     UserWithContent {
         content: Vec<UserContentPart>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         #[serde(rename = "rewindId", skip_serializing_if = "Option::is_none")]
         rewind_id: Option<String>,
         #[serde(rename = "queuedPromptId", skip_serializing_if = "Option::is_none")]
@@ -84,6 +88,8 @@ pub(super) enum ChatItem {
         timestamp: Option<String>,
     },
     Assistant {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         text: String,
     },
     Narration {

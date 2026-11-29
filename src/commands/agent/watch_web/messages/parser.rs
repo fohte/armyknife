@@ -27,24 +27,7 @@ pub(super) fn record_timestamp(record: &Value) -> Option<DateTime<Utc>> {
         .map(|timestamp| timestamp.with_timezone(&Utc))
 }
 
-pub(super) fn append_text(
-    items: &mut Vec<ChatItem>,
-    text: String,
-    is_user: bool,
-    parent: Option<&ParentSession>,
-    timestamp: Option<DateTime<Utc>>,
-) {
-    let image_directory = super::super::image_attachments::storage_directory().ok();
-    append_text_with_image_directory(
-        items,
-        text,
-        is_user,
-        parent,
-        image_directory.as_deref(),
-        timestamp,
-    );
-}
-
+#[cfg(test)]
 fn append_text_with_image_directory(
     items: &mut Vec<ChatItem>,
     text: String,
@@ -67,7 +50,20 @@ fn append_text_with_image_directory(
             timestamp,
         );
     } else {
-        items.push(ChatItem::Assistant { text });
+        items.push(ChatItem::Assistant { id: None, text });
+    }
+}
+
+pub(super) fn append_assistant_text_with_id(
+    items: &mut Vec<ChatItem>,
+    text: String,
+    id: Option<String>,
+) -> bool {
+    if !text.trim().is_empty() {
+        items.push(ChatItem::Assistant { id, text });
+        true
+    } else {
+        false
     }
 }
 
@@ -89,7 +85,7 @@ fn append_text_with_user_marker_and_image_directory(
         image_directory,
         parent,
         timestamp,
-        None,
+        TextMessageIds::default(),
     );
 }
 
@@ -99,10 +95,11 @@ pub(in crate::commands::agent::watch_web::messages::parser) fn append_user_text_
     is_initial_user_message: bool,
     parent: Option<&ParentSession>,
     timestamp: Option<DateTime<Utc>>,
+    id: Option<String>,
     rewind_id: Option<String>,
-) {
+) -> bool {
     if text.trim().is_empty() {
-        return;
+        return false;
     }
     let context_free_user_text = if is_initial_user_message
         && crate::commands::agent::peer_message::extract_peer_message(&text, None).is_none()
@@ -126,19 +123,19 @@ pub(in crate::commands::agent::watch_web::messages::parser) fn append_user_text_
         None,
         parent,
         timestamp,
-        rewind_id,
-    );
+        TextMessageIds::new(id, rewind_id),
+    )
 }
 
-fn append_classification(
+pub(in crate::commands::agent::watch_web::messages::parser) fn append_classification(
     items: &mut Vec<ChatItem>,
     classification: classifier::MessageKind,
     images: Vec<UserContentPart>,
     image_directory: Option<&Path>,
     parent: Option<&ParentSession>,
     timestamp: Option<DateTime<Utc>>,
-    rewind_id: Option<String>,
-) {
+    ids: TextMessageIds,
+) -> bool {
     match classification {
         classifier::MessageKind::User { text } if !text.trim().is_empty() || !images.is_empty() => {
             items.push(user_item_with_image_directory(
@@ -147,8 +144,10 @@ fn append_classification(
                 images,
                 image_directory,
                 timestamp,
-                rewind_id,
+                ids.id,
+                ids.rewind_id,
             ));
+            true
         }
         classifier::MessageKind::PeerIn { session_id, text }
             if !text.trim().is_empty() || !images.is_empty() =>
@@ -165,6 +164,7 @@ fn append_classification(
                 image_directory,
                 timestamp,
             ));
+            false
         }
         classifier::MessageKind::SubagentReport {
             agent_id,
@@ -177,6 +177,7 @@ fn append_classification(
                 description: None,
                 text,
             });
+            false
         }
         classifier::MessageKind::Event { kind, text, failed } => {
             if !text.trim().is_empty() {
@@ -197,32 +198,25 @@ fn append_classification(
                     },
                 });
             }
+            false
         }
         classifier::MessageKind::User { .. }
         | classifier::MessageKind::PeerIn { .. }
         | classifier::MessageKind::SubagentReport { .. }
-        | classifier::MessageKind::Hidden => {}
+        | classifier::MessageKind::Hidden => false,
     }
 }
 
-pub(in crate::commands::agent::watch_web::messages::parser) fn append_classification_with_rewind_id(
-    items: &mut Vec<ChatItem>,
-    classification: classifier::MessageKind,
-    images: Vec<UserContentPart>,
-    image_directory: Option<&Path>,
-    parent: Option<&ParentSession>,
-    timestamp: Option<DateTime<Utc>>,
+#[derive(Default)]
+pub(super) struct TextMessageIds {
+    id: Option<String>,
     rewind_id: Option<String>,
-) {
-    append_classification(
-        items,
-        classification,
-        images,
-        image_directory,
-        parent,
-        timestamp,
-        rewind_id,
-    );
+}
+
+impl TextMessageIds {
+    pub(super) fn new(id: Option<String>, rewind_id: Option<String>) -> Self {
+        Self { id, rewind_id }
+    }
 }
 
 fn peer_item(
@@ -252,18 +246,21 @@ fn user_item_with_image_directory(
     images: Vec<UserContentPart>,
     image_directory: Option<&Path>,
     timestamp: Option<DateTime<Utc>>,
+    id: Option<String>,
     rewind_id: Option<String>,
 ) -> ChatItem {
     let (text, content) = user_content_parts_with_image_directory(text, images, image_directory);
     match content {
         Some(content) => ChatItem::UserWithContent {
             content,
+            id,
             rewind_id,
             from,
             timestamp: timestamp.map(|timestamp| timestamp.to_rfc3339()),
             queued_prompt_id: None,
         },
         None => ChatItem::User {
+            id,
             text,
             rewind_id,
             from,
@@ -348,6 +345,7 @@ mod tests {
         assert_eq!(
             items,
             vec![ChatItem::User {
+                id: None,
                 rewind_id: None,
                 text,
                 from: None,
@@ -372,6 +370,7 @@ mod tests {
         assert_eq!(
             items,
             vec![ChatItem::User {
+                id: None,
                 rewind_id: None,
                 text,
                 from: None,

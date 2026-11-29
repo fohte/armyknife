@@ -113,7 +113,7 @@ fn attach_unavailable_images(conversation: &mut super::ConversationResponse) {
 
 fn markdown_image_texts(message: &super::ChatItem) -> Vec<&str> {
     match message {
-        super::ChatItem::Assistant { text } => vec![text],
+        super::ChatItem::Assistant { text, .. } => vec![text],
         super::ChatItem::Todo {
             detail, comment, ..
         } => detail
@@ -144,7 +144,7 @@ fn markdown_image_texts(message: &super::ChatItem) -> Vec<&str> {
 
 fn image_key(session_id: &str, message: &super::ChatItem, path: &str) -> Option<String> {
     match message {
-        super::ChatItem::Assistant { text } => Some(legacy_image_key(session_id, text, path)),
+        super::ChatItem::Assistant { text, .. } => Some(legacy_image_key(session_id, text, path)),
         super::ChatItem::Todo { seq, .. } => Some(card_image_key(session_id, b"todo", *seq, path)),
         super::ChatItem::Proposal { seq, .. } => {
             Some(card_image_key(session_id, b"proposal", *seq, path))
@@ -515,7 +515,7 @@ mod tests {
     }
 
     fn assistant(text: String) -> ChatItem {
-        ChatItem::Assistant { text }
+        ChatItem::Assistant { id: None, text }
     }
 
     fn todo(seq: i64, detail: Option<String>, comment: Option<String>) -> ChatItem {

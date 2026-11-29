@@ -613,6 +613,7 @@ mod tests {
                 ConversationResponse {
                     messages: vec![
                         ChatItem::Assistant {
+                            id: None,
                             text: "Before".to_string(),
                         },
                         proposals[1].item.clone(),
@@ -628,6 +629,7 @@ mod tests {
                             comment: None,
                         },
                         ChatItem::Assistant {
+                            id: None,
                             text: "After".to_string(),
                         },
                         proposals[2].item.clone(),

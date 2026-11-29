@@ -49,6 +49,10 @@ impl ClaudeParserState {
                             images,
                             use_user_marker: true,
                             simplify_slash_command: false,
+                            id: record
+                                .get("uuid")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned),
                             rewind_id: record
                                 .get("uuid")
                                 .and_then(Value::as_str)
@@ -119,6 +123,10 @@ impl ClaudeParserState {
                             images,
                             use_user_marker: true,
                             simplify_slash_command: true,
+                            id: record
+                                .get("uuid")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned),
                             rewind_id: record
                                 .get("uuid")
                                 .and_then(Value::as_str)
@@ -135,6 +143,7 @@ impl ClaudeParserState {
                     images: Vec::new(),
                     use_user_marker: false,
                     simplify_slash_command: false,
+                    id: None,
                     rewind_id: None,
                 });
             }
@@ -172,6 +181,10 @@ impl ClaudeParserState {
                                 if let Some(text) = block.get("text").and_then(Value::as_str) {
                                     effects.push(ClaudeEffect::FlushTools);
                                     effects.push(ClaudeEffect::AssistantText {
+                                        id: record
+                                            .get("uuid")
+                                            .and_then(Value::as_str)
+                                            .map(str::to_owned),
                                         text: text.to_owned(),
                                     });
                                 }

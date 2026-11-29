@@ -120,6 +120,7 @@ export type SessionLinkTarget = Pick<Session, 'id' | 'repo'> & {
 export type ChatItem =
   | {
       type: 'user'
+      id?: string
       text: string
       rewindId?: string
       queuedPromptId?: string
@@ -135,6 +136,7 @@ export type ChatItem =
     }
   | {
       type: 'user_with_content'
+      id?: string
       content: UserContentPart[]
       rewindId?: string
       queuedPromptId?: string
@@ -185,7 +187,7 @@ export type ChatItem =
       caption: string | null
       timestamp?: string
     }
-  | { type: 'assistant'; text: string }
+  | { type: 'assistant'; id?: string; text: string }
   | { type: 'narration'; text: string; thinkingDurationMs?: number }
   | { type: 'thinking'; text: string; thinkingDurationMs?: number }
   | {

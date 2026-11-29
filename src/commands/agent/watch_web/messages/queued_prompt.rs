@@ -128,8 +128,16 @@ pub(super) fn resolve_transcript_messages(
             && prompt.action_event_kind.is_some()
         {
             let timestamp = match message {
-                ChatItem::User { timestamp, .. }
-                | ChatItem::UserWithContent { timestamp, .. }
+                ChatItem::User {
+                    id: None,
+                    timestamp,
+                    ..
+                }
+                | ChatItem::UserWithContent {
+                    id: None,
+                    timestamp,
+                    ..
+                }
                 | ChatItem::Event { timestamp, .. } => timestamp.clone(),
                 _ => None,
             };
@@ -155,6 +163,7 @@ pub(super) fn resolve_transcript_messages(
         }
         let (timestamp, from, rewind_id) = match message {
             ChatItem::User {
+                id: None,
                 timestamp,
                 from,
                 rewind_id,
@@ -171,6 +180,7 @@ pub(super) fn resolve_transcript_messages(
         let content = user_content(prompt);
         *message = if prompt.attachments.is_empty() {
             ChatItem::User {
+                id: None,
                 text: prompt.content.clone(),
                 from,
                 timestamp,
@@ -179,6 +189,7 @@ pub(super) fn resolve_transcript_messages(
             }
         } else {
             ChatItem::UserWithContent {
+                id: None,
                 content,
                 from,
                 timestamp,
@@ -330,6 +341,7 @@ mod tests {
     fn action_tag_without_a_queue_row_stays_a_user_message() {
         let timestamp = Some("2026-06-01T12:05:00+00:00".to_owned());
         let mut messages = [ChatItem::User {
+            id: None,
             text: add_id_marker(
                 "<armyknife-vibe-mode-on>watch-web からユーザーが vibe mode を on にしました。</armyknife-vibe-mode-on>",
                 "armyknife-action:fixture-message-lilac",
@@ -346,6 +358,7 @@ mod tests {
             (messages, resolved),
             (
                 [ChatItem::User {
+                    id: None,
                     text: "<armyknife-vibe-mode-on>watch-web からユーザーが vibe mode を on にしました。</armyknife-vibe-mode-on>".to_owned(),
                     from: None,
                     timestamp,
@@ -362,6 +375,7 @@ mod tests {
         let message_id = "armyknife-action:fixture-message-violet";
         let content = "<armyknife-todo-completed>A recorded request.</armyknife-todo-completed>";
         let mut messages = [ChatItem::User {
+            id: None,
             text: add_id_marker(content, message_id),
             from: None,
             timestamp: Some("2026-06-01T12:05:00+00:00".to_owned()),
@@ -386,6 +400,7 @@ mod tests {
             (
                 vec![13],
                 [ChatItem::User {
+                    id: None,
                     text: content.to_owned(),
                     from: None,
                     timestamp: Some("2026-06-01T12:05:00+00:00".to_owned()),
@@ -400,6 +415,7 @@ mod tests {
     fn transcript_attachments_are_replaced_with_the_saved_attachment_list() {
         let message_id = "fixture-message-lilac";
         let mut messages = [ChatItem::User {
+            id: None,
             text: add_id_marker(
                 indoc::indoc! {"
                     User request.
@@ -439,6 +455,7 @@ mod tests {
             (
                 vec![12],
                 [ChatItem::UserWithContent {
+                    id: None,
                     content: vec![
                         UserContentPart::Text {
                             text: "User request.".to_owned(),

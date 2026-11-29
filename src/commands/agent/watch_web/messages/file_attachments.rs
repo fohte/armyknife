@@ -71,9 +71,17 @@ pub(super) fn merge_stored_files(
 
 fn chat_item_timestamp(message: &ChatItem) -> Option<DateTime<FixedOffset>> {
     let timestamp = match message {
-        ChatItem::User { timestamp, .. }
+        ChatItem::User {
+            id: None,
+            timestamp,
+            ..
+        }
         | ChatItem::QueuedUser { timestamp, .. }
-        | ChatItem::UserWithContent { timestamp, .. }
+        | ChatItem::UserWithContent {
+            id: None,
+            timestamp,
+            ..
+        }
         | ChatItem::Peer { timestamp, .. }
         | ChatItem::Event { timestamp, .. }
         | ChatItem::FileAttachment { timestamp, .. } => timestamp.as_deref(),

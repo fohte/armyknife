@@ -638,6 +638,7 @@ mod tests {
             .expect("Codex transcript should render");
         let expected = vec![
             ChatItem::Assistant {
+                id: None,
                 text: "before".to_string(),
             },
             proposals[0].item.clone(),
@@ -664,6 +665,7 @@ mod tests {
             },
             additional_cards[0].item.clone(),
             ChatItem::Assistant {
+                id: None,
                 text: "after".to_string(),
             },
             proposals[1].item.clone(),

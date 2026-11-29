@@ -525,6 +525,7 @@ mod tests {
         assert_eq!(
             conversation.messages,
             vec![ChatItem::UserWithContent {
+                id: None,
                 content: vec![
                     UserContentPart::Text {
                         text: "Inspect this image.".to_string(),

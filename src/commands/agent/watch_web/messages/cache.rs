@@ -128,7 +128,9 @@ fn refresh_image_availability_with(
     for message in &mut conversation.messages {
         let content = match message {
             ChatItem::QueuedUser { content, .. }
-            | ChatItem::UserWithContent { content, .. }
+            | ChatItem::UserWithContent {
+                id: None, content, ..
+            }
             | ChatItem::Peer { content, .. } => content,
             _ => continue,
         };
@@ -603,6 +605,7 @@ mod tests {
     fn refreshes_external_image_status_but_keeps_inline_images_available() {
         let mut conversation = ConversationResponse {
             messages: vec![ChatItem::UserWithContent {
+                id: None,
                 rewind_id: None,
                 content: vec![
                     UserContentPart::Image {
@@ -628,6 +631,7 @@ mod tests {
             conversation,
             ConversationResponse {
                 messages: vec![ChatItem::UserWithContent {
+                    id: None,
                     rewind_id: None,
                     content: vec![
                         UserContentPart::Image {

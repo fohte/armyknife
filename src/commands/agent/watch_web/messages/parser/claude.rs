@@ -310,6 +310,45 @@ mod tests {
         UserContentPart,
     };
 
+    #[rstest]
+    #[case::user_record(
+        json!({
+            "type": "user",
+            "uuid": "fixture-user-record",
+            "parentUuid": null,
+            "message": {"content": "A fictional request."},
+        }),
+        json!([{
+            "type": "user",
+            "id": "fixture-user-record",
+            "text": "A fictional request.",
+            "rewindId": "fixture-user-record",
+        }]),
+    )]
+    #[case::assistant_record(
+        json!({
+            "type": "assistant",
+            "uuid": "fixture-assistant-record",
+            "parentUuid": "fixture-user-record",
+            "message": {"content": [{"type": "text", "text": "A fictional response."}]},
+        }),
+        json!([{
+            "type": "assistant",
+            "id": "fixture-assistant-record",
+            "text": "A fictional response.",
+        }]),
+    )]
+    fn text_items_use_their_claude_record_uuid(
+        #[case] record: serde_json::Value,
+        #[case] expected: serde_json::Value,
+    ) {
+        assert_eq!(
+            serde_json::to_value(parse(Cursor::new(record.to_string()), None, None, None).unwrap())
+                .unwrap(),
+            expected,
+        );
+    }
+
     fn signature_with_block_kind(block_kind: &str) -> String {
         fn length_delimited_field(field_number: u8, value: &[u8]) -> Vec<u8> {
             let mut field = vec![(field_number << 3) | 2, value.len() as u8];
@@ -728,7 +767,8 @@ mod tests {
         assert_eq!(
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![ChatItem::User {
-                rewind_id: Some("fixture-user-message".to_string()),
+                id: Some("fixture-user-message".to_owned()),
+                rewind_id: Some("fixture-user-message".to_owned()),
                 text: "Selected request.".to_string(),
                 timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
                 from: None,
@@ -794,19 +834,23 @@ mod tests {
         let expected = if is_completed {
             vec![
                 ChatItem::Assistant {
+                    id: Some("fixture-before".to_owned()),
                     text: "before".to_string(),
                 },
                 todo_item,
                 ChatItem::Assistant {
+                    id: Some("fixture-after".to_owned()),
                     text: "after".to_string(),
                 },
             ]
         } else {
             vec![
                 ChatItem::Assistant {
+                    id: Some("fixture-before".to_owned()),
                     text: "before".to_string(),
                 },
                 ChatItem::Assistant {
+                    id: Some("fixture-after".to_owned()),
                     text: "after".to_string(),
                 },
                 todo_item,
@@ -989,6 +1033,7 @@ mod tests {
             (
                 vec![
                     ChatItem::Assistant {
+                        id: Some("fixture-assistant-before".to_owned()),
                         text: "before".to_string(),
                     },
                     ChatItem::ToolSummary {
@@ -1001,6 +1046,7 @@ mod tests {
                     },
                     proposal,
                     ChatItem::Assistant {
+                        id: Some("fixture-assistant-after".to_owned()),
                         text: "after".to_string(),
                     },
                 ],
@@ -1133,9 +1179,11 @@ mod tests {
             (
                 vec![
                     ChatItem::Assistant {
+                        id: Some("fixture-assistant-before".to_owned()),
                         text: "before".to_string(),
                     },
                     ChatItem::Assistant {
+                        id: Some("fixture-assistant-middle".to_owned()),
                         text: "middle".to_string(),
                     },
                     ChatItem::ToolSummary {
@@ -1147,6 +1195,7 @@ mod tests {
                         }],
                     },
                     ChatItem::Assistant {
+                        id: Some("fixture-assistant-after".to_owned()),
                         text: "after".to_string(),
                     },
                     unplaced_proposal,
@@ -1211,6 +1260,7 @@ mod tests {
             (
                 vec![
                     ChatItem::Assistant {
+                        id: Some("fixture-before".to_owned()),
                         text: "before".to_string(),
                     },
                     question_group(vec![super::super::super::QuestionPrompt {
@@ -1229,6 +1279,7 @@ mod tests {
                         }],
                     },
                     ChatItem::Assistant {
+                        id: Some("fixture-after".to_owned()),
                         text: "after".to_string(),
                     },
                     proposal,
@@ -1252,6 +1303,7 @@ mod tests {
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Human request.".to_string(),
                     from: None,
@@ -1275,6 +1327,7 @@ mod tests {
                     timestamp: Some("2026-11-11T10:02:00+00:00".to_string()),
                 },
                 ChatItem::Assistant {
+                    id: None,
                     text: "Assistant response.".to_string(),
                 },
             ],
@@ -1402,6 +1455,7 @@ mod tests {
             (messages, background_tasks, resolved_ids),
             (
                 vec![ChatItem::User {
+                    id: Some("fixture-user-message".to_owned()),
                     rewind_id: Some("fixture-user-message".to_owned()),
                     text: queued_content.to_owned(),
                     timestamp: Some("2026-06-01T12:05:00+00:00".to_owned()),
@@ -1481,6 +1535,7 @@ mod tests {
             parse_with_image_directory(Cursor::new(transcript), None, None, Some(marker), None)
                 .unwrap(),
             vec![ChatItem::User {
+                id: None,
                 rewind_id: None,
                 text: attachment_text.to_owned(),
                 timestamp: None,
@@ -1839,6 +1894,7 @@ mod tests {
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Before the queued prompt.".to_string(),
                     timestamp: None,
@@ -1850,6 +1906,7 @@ mod tests {
                     operations: vec![operation("Read", None)],
                 },
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: queued_text.to_string(),
                     timestamp: None,
@@ -1857,6 +1914,7 @@ mod tests {
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "After the queued prompt.".to_string(),
                     timestamp: None,
@@ -1904,6 +1962,7 @@ mod tests {
             parse(Cursor::new(transcript), None, None, Some(marker)).unwrap(),
             vec![
                 ChatItem::UserWithContent {
+                    id: None,
                     rewind_id: None,
                     content: vec![
                         UserContentPart::Text {
@@ -1922,6 +1981,7 @@ mod tests {
                     queued_prompt_id: None,
                 },
                 ChatItem::UserWithContent {
+                    id: None,
                     rewind_id: None,
                     content: vec![
                         UserContentPart::Text {
@@ -1966,6 +2026,7 @@ mod tests {
             parse(Cursor::new(transcript), Some(&parent), None, None).unwrap(),
             vec![
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Review the notification flow.".to_string(),
                     timestamp: None,
@@ -1973,6 +2034,7 @@ mod tests {
                     queued_prompt_id: None,
                 },
                 ChatItem::Assistant {
+                    id: None,
                     text: "I will inspect the event handler.".to_string(),
                 },
                 ChatItem::ToolSummary {
@@ -2248,6 +2310,7 @@ mod tests {
         assert_eq!(
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![ChatItem::User {
+                id: None,
                 rewind_id: None,
                 text: "Visible user message.".to_string(),
                 timestamp: None,
@@ -2288,6 +2351,7 @@ mod tests {
                     failed: false,
                 },
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "/inspect fixture-argument".to_string(),
                     timestamp: None,
@@ -2299,6 +2363,7 @@ mod tests {
                     operations: vec![operation("Edit", Some("fixture/notes.txt"))],
                 },
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "A visible user message.".to_string(),
                     timestamp: None,
@@ -2385,13 +2450,15 @@ mod tests {
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![
                 ChatItem::User {
-                    rewind_id: Some("fixture-root-id".to_string()),
+                    id: Some("fixture-root-id".to_owned()),
+                    rewind_id: Some("fixture-root-id".to_owned()),
                     text: "Keep this earlier message.".to_string(),
                     timestamp: None,
                     from: None,
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Show this queued text.".to_string(),
                     timestamp: None,
@@ -2399,7 +2466,8 @@ mod tests {
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
-                    rewind_id: Some("fixture-active-id".to_string()),
+                    id: Some("fixture-active-id".to_owned()),
+                    rewind_id: Some("fixture-active-id".to_owned()),
                     text: "Keep this replacement message.".to_string(),
                     timestamp: None,
                     from: None,
@@ -2423,7 +2491,8 @@ mod tests {
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![
                 ChatItem::User {
-                    rewind_id: Some("fixture-root-id".to_string()),
+                    id: Some("fixture-root-id".to_owned()),
+                    rewind_id: Some("fixture-root-id".to_owned()),
                     text: "Update the fixture.".to_string(),
                     timestamp: None,
                     from: None,
@@ -2437,6 +2506,7 @@ mod tests {
                     ],
                 },
                 ChatItem::Assistant {
+                    id: Some("fixture-current-id".to_owned()),
                     text: "The fixture is updated.".to_string(),
                 },
             ]
@@ -2457,23 +2527,27 @@ mod tests {
         "#},
         vec![
             ChatItem::User {
-                rewind_id: Some("fixture-root-id".to_string()),
+                id: Some("fixture-root-id".to_owned()),
+                rewind_id: Some("fixture-root-id".to_owned()),
                 text: "Keep the root request.".to_string(),
                 timestamp: None,
                 from: None,
                 queued_prompt_id: None,
             },
             ChatItem::Assistant {
+                    id: Some("fixture-active-assistant-id".to_owned()),
                 text: "Keep the shared response.".to_string(),
             },
             ChatItem::User {
-                rewind_id: Some("fixture-replacement-user-id".to_string()),
+                id: Some("fixture-replacement-user-id".to_owned()),
+                rewind_id: Some("fixture-replacement-user-id".to_owned()),
                 text: "Keep the replacement request.".to_string(),
                 timestamp: None,
                 from: None,
                 queued_prompt_id: None,
             },
             ChatItem::Assistant {
+                    id: Some("fixture-replacement-assistant-id".to_owned()),
                 text: "Keep the replacement response.".to_string(),
             },
         ],
@@ -2491,23 +2565,27 @@ mod tests {
         "#},
         vec![
             ChatItem::User {
-                rewind_id: Some("fixture-root-id".to_string()),
+                id: Some("fixture-root-id".to_owned()),
+                rewind_id: Some("fixture-root-id".to_owned()),
                 text: "Keep the root request.".to_string(),
                 timestamp: None,
                 from: None,
                 queued_prompt_id: None,
             },
             ChatItem::Assistant {
+                    id: Some("fixture-active-assistant-id".to_owned()),
                 text: "Keep the shared response.".to_string(),
             },
             ChatItem::User {
-                rewind_id: Some("fixture-replacement-user-id".to_string()),
+                id: Some("fixture-replacement-user-id".to_owned()),
+                rewind_id: Some("fixture-replacement-user-id".to_owned()),
                 text: "Keep the replacement request.".to_string(),
                 timestamp: None,
                 from: None,
                 queued_prompt_id: None,
             },
             ChatItem::Assistant {
+                    id: Some("fixture-replacement-assistant-id".to_owned()),
                 text: "Keep the replacement response.".to_string(),
             },
         ],
@@ -2534,23 +2612,27 @@ mod tests {
         "#},
         vec![
             ChatItem::User {
-                rewind_id: Some("fixture-root-id".to_string()),
+                id: Some("fixture-root-id".to_owned()),
+                rewind_id: Some("fixture-root-id".to_owned()),
                 text: "Keep the root request.".to_string(),
                 timestamp: None,
                 from: None,
                 queued_prompt_id: None,
             },
             ChatItem::Assistant {
+                    id: Some("fixture-active-assistant-id".to_owned()),
                 text: "Keep the shared response.".to_string(),
             },
             ChatItem::User {
-                rewind_id: Some("fixture-replacement-user-id".to_string()),
+                id: Some("fixture-replacement-user-id".to_owned()),
+                rewind_id: Some("fixture-replacement-user-id".to_owned()),
                 text: "Keep the replacement request.".to_string(),
                 timestamp: None,
                 from: None,
                 queued_prompt_id: None,
             },
             ChatItem::Assistant {
+                    id: Some("fixture-replacement-assistant-id".to_owned()),
                 text: "Keep the replacement response.".to_string(),
             },
         ],
@@ -2566,17 +2648,20 @@ mod tests {
         "#},
         vec![
             ChatItem::User {
-                rewind_id: Some("fixture-root-id".to_string()),
+                id: Some("fixture-root-id".to_owned()),
+                rewind_id: Some("fixture-root-id".to_owned()),
                 text: "Keep the root request.".to_string(),
                 timestamp: None,
                 from: None,
                 queued_prompt_id: None,
             },
             ChatItem::Assistant {
+                    id: Some("fixture-active-assistant-id".to_owned()),
                 text: "Keep the shared response.".to_string(),
             },
             ChatItem::User {
-                rewind_id: Some("fixture-replacement-user-id".to_string()),
+                id: Some("fixture-replacement-user-id".to_owned()),
+                rewind_id: Some("fixture-replacement-user-id".to_owned()),
                 text: "Keep the replacement request.".to_string(),
                 timestamp: None,
                 from: None,
@@ -2606,7 +2691,8 @@ mod tests {
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![
                 ChatItem::User {
-                    rewind_id: Some("fixture-before-compact-id".to_string()),
+                    id: Some("fixture-before-compact-id".to_owned()),
+                    rewind_id: Some("fixture-before-compact-id".to_owned()),
                     text: "Keep this pre-compact message.".to_string(),
                     timestamp: None,
                     from: None,
@@ -2619,7 +2705,8 @@ mod tests {
                     failed: false,
                 },
                 ChatItem::User {
-                    rewind_id: Some("fixture-after-compact-id".to_string()),
+                    id: Some("fixture-after-compact-id".to_owned()),
+                    rewind_id: Some("fixture-after-compact-id".to_owned()),
                     text: "Keep this post-compact message.".to_string(),
                     timestamp: None,
                     from: None,
@@ -2643,7 +2730,8 @@ mod tests {
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![
                 ChatItem::User {
-                    rewind_id: Some("fixture-earlier-history-id".to_string()),
+                    id: Some("fixture-earlier-history-id".to_owned()),
+                    rewind_id: Some("fixture-earlier-history-id".to_owned()),
                     text: "Keep the earlier history.".to_string(),
                     timestamp: None,
                     from: None,
@@ -2656,14 +2744,16 @@ mod tests {
                     failed: false,
                 },
                 ChatItem::User {
-                    rewind_id: Some("fixture-post-compact-context-id".to_string()),
+                    id: Some("fixture-post-compact-context-id".to_owned()),
+                    rewind_id: Some("fixture-post-compact-context-id".to_owned()),
                     text: "Keep the post-compact context.".to_string(),
                     timestamp: None,
                     from: None,
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
-                    rewind_id: Some("fixture-current-id".to_string()),
+                    id: Some("fixture-current-id".to_owned()),
+                    rewind_id: Some("fixture-current-id".to_owned()),
                     text: "Keep this replacement message.".to_string(),
                     timestamp: None,
                     from: None,
@@ -2694,14 +2784,16 @@ mod tests {
             parse(reader, None, None, None).unwrap(),
             vec![
                 ChatItem::User {
-                    rewind_id: Some("fixture-root-id".to_string()),
+                    id: Some("fixture-root-id".to_owned()),
+                    rewind_id: Some("fixture-root-id".to_owned()),
                     text: "Keep this earlier message.".to_string(),
                     timestamp: None,
                     from: None,
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
-                    rewind_id: Some("fixture-current-id".to_string()),
+                    id: Some("fixture-current-id".to_owned()),
+                    rewind_id: Some("fixture-current-id".to_owned()),
                     text: "Keep this current message.".to_string(),
                     timestamp: None,
                     from: None,
@@ -2732,7 +2824,8 @@ mod tests {
             parse(reader, None, None, None).unwrap(),
             vec![
                 ChatItem::User {
-                    rewind_id: Some("fixture-root-id".to_string()),
+                    id: Some("fixture-root-id".to_owned()),
+                    rewind_id: Some("fixture-root-id".to_owned()),
                     text: "Read the plan.".to_string(),
                     timestamp: None,
                     from: None,
@@ -2757,6 +2850,7 @@ mod tests {
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Keep the first legacy message.".to_string(),
                     timestamp: None,
@@ -2764,6 +2858,7 @@ mod tests {
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Keep the second legacy message.".to_string(),
                     timestamp: None,
@@ -2787,21 +2882,24 @@ mod tests {
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![
                 ChatItem::User {
-                    rewind_id: Some("fixture-root-id".to_string()),
+                    id: Some("fixture-root-id".to_owned()),
+                    rewind_id: Some("fixture-root-id".to_owned()),
                     text: "Keep the first legacy message.".to_string(),
                     timestamp: None,
                     from: None,
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
-                    rewind_id: Some("fixture-unreachable-id".to_string()),
+                    id: Some("fixture-unreachable-id".to_owned()),
+                    rewind_id: Some("fixture-unreachable-id".to_owned()),
                     text: "Keep the second legacy message.".to_string(),
                     timestamp: None,
                     from: None,
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
-                    rewind_id: Some("fixture-active-id".to_string()),
+                    id: Some("fixture-active-id".to_owned()),
+                    rewind_id: Some("fixture-active-id".to_owned()),
                     text: "Keep this current message.".to_string(),
                     timestamp: None,
                     from: None,
@@ -2835,6 +2933,7 @@ mod tests {
             parse(Cursor::new(transcript), Some(&parent), None, Some(marker)).unwrap(),
             vec![
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Direct user request.".to_string(),
                     timestamp: None,
@@ -2842,6 +2941,7 @@ mod tests {
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Queued user request.".to_string(),
                     timestamp: None,
@@ -2870,6 +2970,7 @@ mod tests {
                     }],
                 },
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Direct user request.".to_string(),
                     timestamp: None,
@@ -2877,6 +2978,7 @@ mod tests {
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Queued user request.".to_string(),
                     timestamp: None,
