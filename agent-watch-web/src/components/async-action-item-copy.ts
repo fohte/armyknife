@@ -115,6 +115,20 @@ export function copyAsyncAction(action: AsyncAction) {
               line: 'Session resume retry failed',
             }
           : { title: '', line: '' }
+      case 'undeliveredMessageActionRunning':
+        return action.kind === 'undelivered_message'
+          ? {
+              title: 'Updating undelivered message',
+              line: 'Updating undelivered message…',
+            }
+          : { title: '', line: '' }
+      case 'undeliveredMessageActionFailed':
+        return action.kind === 'undelivered_message'
+          ? {
+              title: 'Undelivered message action failed',
+              line: 'Undelivered message action failed',
+            }
+          : { title: '', line: '' }
       case 'runningCommand':
         return { title: 'Running command', line: 'Running command…' }
       case 'ranCommand':
@@ -160,6 +174,7 @@ export function copyAsyncAction(action: AsyncAction) {
     action.status === 'deleting' ||
     action.status === 'rewinding' ||
     action.status === 'retryingResume' ||
+    action.status === 'undeliveredMessageActionRunning' ||
     action.status === 'runningCommand' ||
     action.status === 'reviewDocumentActionRunning' ||
     action.status === 'launching'

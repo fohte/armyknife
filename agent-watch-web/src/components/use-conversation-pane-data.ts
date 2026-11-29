@@ -6,6 +6,12 @@ import {
   shareUnchangedMessages,
 } from '#components/conversation-message-sharing'
 import {
+  EMPTY_CONVERSATION,
+  mergeMessageImageSources,
+  shiftMessageImageSources,
+} from '#components/conversation-pane-data-helpers'
+import { ConversationPaneRefreshWaiters } from '#components/conversation-pane-refresh-waiters'
+import {
   isConversationResponse,
   isSessionActions,
 } from '#components/conversation-pane-response'
@@ -18,46 +24,9 @@ import {
 } from '#session-operations'
 import type { ConversationResponse, SessionActions } from '#types'
 
-const EMPTY_CONVERSATION: ConversationResponse = {
-  messages: [],
-  backgroundTasks: [],
-  skills: [],
-  start: 0,
-  total: 0,
-  hasUnansweredProposal: false,
-  activeQuestionIndex: null,
-}
 const INITIAL_MESSAGE_LIMIT = 100
 const MAX_LOADED_MESSAGES = 300
 const RETAINED_MESSAGE_COUNT = 200
-
-function mergeMessageImageSources(
-  ...maps: readonly (
-    Record<string, Record<string, string | null>> | undefined
-  )[]
-): Record<string, Record<string, string | null>> | undefined {
-  const merged: Record<string, Record<string, string | null>> = {}
-  for (const map of maps) {
-    if (map === undefined) continue
-    for (const [index, sources] of Object.entries(map)) {
-      merged[index] = sources
-    }
-  }
-  return Object.keys(merged).length === 0 ? undefined : merged
-}
-
-function shiftMessageImageSources(
-  sources: Record<string, Record<string, string | null>> | undefined,
-  offset: number,
-): Record<string, Record<string, string | null>> | undefined {
-  if (sources === undefined || offset === 0) return sources
-  return Object.fromEntries(
-    Object.entries(sources).map(([index, source]) => [
-      String(Number(index) + offset),
-      source,
-    ]),
-  )
-}
 
 type UseConversationPaneDataOptions = {
   sessionId: string
@@ -107,6 +76,7 @@ export function useConversationPaneData({
   const requestGeneration = useRef(0)
   const messagesRequestInFlight = useRef(false)
   const refreshQueued = useRef(false)
+  const refreshWaiters = useRef(new ConversationPaneRefreshWaiters())
   const pendingPromptIdsForNextRefresh = useRef(new Set<string>())
   const refreshRef = useRef<(() => Promise<void>) | null>(null)
   const actionsRequestGeneration = useRef(0)
@@ -212,8 +182,10 @@ export function useConversationPaneData({
     if (messagesRequestInFlight.current) {
       void refreshActions()
       refreshQueued.current = true
-      return
+      return refreshWaiters.current.waitForNextRefresh(sessionId)
     }
+    const refreshWaitersForRequest =
+      refreshWaiters.current.claimForRefresh(sessionId)
     messagesRequestInFlight.current = true
     const generation = requestGeneration.current
     const sessionPath = `/api/sessions/${encodeURIComponent(sessionId)}`
@@ -327,6 +299,7 @@ export function useConversationPaneData({
         refreshQueued.current = false
         void refreshRef.current?.()
       }
+      refreshWaiters.current.resolve(refreshWaitersForRequest)
     }
   }, [
     confirmPendingOperations,
@@ -487,6 +460,7 @@ export function useConversationPaneData({
       if (currentSessionId.current === sessionId) {
         refreshQueued.current = false
       }
+      refreshWaiters.current.cancelSession(sessionId)
       pendingPromptIdsForNextRefresh.current.clear()
     }
   }, [sessionId])

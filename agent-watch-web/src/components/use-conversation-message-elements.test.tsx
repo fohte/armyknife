@@ -21,7 +21,26 @@ const messages: ChatItem[] = [
   },
 ]
 
-function MessageImageSourceProbe() {
+const undeliveredMessages: ChatItem[] = [
+  {
+    type: 'queued_user',
+    queuedPromptId: 'fixture-first-message-id',
+    undelivered: true,
+    content: [{ type: 'text', text: 'First message.' }],
+  },
+  {
+    type: 'queued_user',
+    queuedPromptId: 'fixture-second-message-id',
+    undelivered: true,
+    content: [{ type: 'text', text: 'Second message.' }],
+  },
+]
+
+function MessageImageSourceProbe({
+  onSnapshot,
+}: {
+  onSnapshot: (value: unknown) => void
+}) {
   const conversation = useConversationMessageElements({
     messages,
     messageImageSources: {
@@ -35,6 +54,7 @@ function MessageImageSourceProbe() {
     actions: null,
     actionsReady: true,
     isMobile: false,
+    isSessionResuming: false,
     onAction: () => Promise.resolve(true),
     onOpenInTerminal: () => undefined,
     openInTerminalStatus: null,
@@ -42,22 +62,186 @@ function MessageImageSourceProbe() {
     pendingActions: {},
     sessions: [],
     now: new Date('2030-01-02T03:04:05.000Z'),
+    isSessionEnded: false,
+    undeliveredPromptActions: {
+      resend: () => {},
+      discard: () => {},
+      getBusyAction: () => null,
+      getError: () => undefined,
+    },
   })
 
-  return (
-    <pre>
-      {JSON.stringify({
-        indices: conversation.conversationMessageIndices,
-        imageSources: conversation.elements.map(
-          (element) => element.props.imageSources ?? null,
-        ),
-      })}
-    </pre>
+  onSnapshot({
+    indices: conversation.conversationMessageIndices,
+    imageSources: conversation.elements.map(
+      (element) => element.props.imageSources ?? null,
+    ),
+  })
+  return null
+}
+
+function UndeliveredMessageGroupingProbe({
+  onSnapshot,
+  actionsReady = true,
+  isSessionEnded = true,
+  isSessionResuming = false,
+  startup,
+}: {
+  onSnapshot: (value: unknown) => void
+  actionsReady?: boolean
+  isSessionEnded?: boolean
+  isSessionResuming?: boolean
+  startup?: 'pending' | 'stuck'
+}) {
+  const conversation = useConversationMessageElements({
+    messages: undeliveredMessages,
+    start: 0,
+    sessionCategory: 'in_progress',
+    sessionId: 'fixture-session',
+    isCompacting: false,
+    sessionEngine: 'claude',
+    actions: {
+      message: false,
+      answerQuestion: false,
+      resume: true,
+      ...(startup === undefined ? {} : { startup }),
+      interrupt: false,
+      openInTerminal: false,
+      rewind: false,
+    },
+    actionsReady,
+    isMobile: false,
+    isSessionResuming,
+    onAction: () => Promise.resolve(true),
+    onOpenInTerminal: () => undefined,
+    openInTerminalStatus: null,
+    onSelectSession: () => undefined,
+    pendingActions: {},
+    sessions: [],
+    now: new Date('2030-01-02T03:04:05.000Z'),
+    isSessionEnded,
+    undeliveredPromptActions: {
+      resend: () => {},
+      discard: () => {},
+      getBusyAction: () => null,
+      getError: () => undefined,
+    },
+  })
+
+  onSnapshot(
+    conversation.elements.map((element) => ({
+      state: element.props.undelivered?.state ?? 'no',
+      count: element.props.undelivered?.count ?? null,
+      messageIds: element.props.undelivered?.messageIds ?? [],
+      actionsReady: element.props.undelivered?.actionsReady ?? null,
+      canResume: element.props.undelivered?.canResume ?? null,
+    })),
   )
+  return null
 }
 
 it('routes a card image map from its absolute conversation index', () => {
-  expect(renderToStaticMarkup(<MessageImageSourceProbe />)).toBe(
-    '<pre>{&quot;indices&quot;:[17,18],&quot;imageSources&quot;:[null,{&quot;/Users/guest/screenshot.png&quot;:&quot;/api/sessions/fixture-session/answer-images/fixture-image&quot;}]}</pre>',
+  let snapshot: unknown
+  renderToStaticMarkup(
+    <MessageImageSourceProbe
+      onSnapshot={(value) => {
+        snapshot = value
+      }}
+    />,
   )
+  expect(snapshot).toEqual({
+    indices: [17, 18],
+    imageSources: [
+      null,
+      {
+        [localImagePath]: servedImageSource,
+      },
+    ],
+  })
+})
+
+it('groups consecutive undelivered messages under the final message', () => {
+  let snapshot: unknown
+  renderToStaticMarkup(
+    <UndeliveredMessageGroupingProbe
+      onSnapshot={(value) => {
+        snapshot = value
+      }}
+    />,
+  )
+  expect(snapshot).toEqual([
+    {
+      state: 'grouped',
+      count: 2,
+      messageIds: [],
+      actionsReady: true,
+      canResume: true,
+    },
+    {
+      state: 'resumeResend',
+      count: 2,
+      messageIds: ['fixture-first-message-id', 'fixture-second-message-id'],
+      actionsReady: true,
+      canResume: true,
+    },
+  ])
+})
+
+it('disables resend while an ended session is resuming', () => {
+  let snapshot: unknown
+  renderToStaticMarkup(
+    <UndeliveredMessageGroupingProbe
+      isSessionEnded={false}
+      isSessionResuming
+      onSnapshot={(value) => {
+        snapshot = value
+      }}
+    />,
+  )
+
+  expect(snapshot).toEqual([
+    {
+      state: 'grouped',
+      count: 2,
+      messageIds: [],
+      actionsReady: false,
+      canResume: true,
+    },
+    {
+      state: 'resend',
+      count: 2,
+      messageIds: ['fixture-first-message-id', 'fixture-second-message-id'],
+      actionsReady: false,
+      canResume: true,
+    },
+  ])
+})
+
+it('keeps a stuck resume from starting another undelivered resume', () => {
+  let snapshot: unknown
+  renderToStaticMarkup(
+    <UndeliveredMessageGroupingProbe
+      startup="stuck"
+      onSnapshot={(value) => {
+        snapshot = value
+      }}
+    />,
+  )
+
+  expect(snapshot).toEqual([
+    {
+      state: 'grouped',
+      count: 2,
+      messageIds: [],
+      actionsReady: true,
+      canResume: false,
+    },
+    {
+      state: 'resumeResend',
+      count: 2,
+      messageIds: ['fixture-first-message-id', 'fixture-second-message-id'],
+      actionsReady: true,
+      canResume: false,
+    },
+  ])
 })
