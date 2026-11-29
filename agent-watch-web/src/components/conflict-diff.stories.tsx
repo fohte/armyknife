@@ -37,8 +37,6 @@ const meta = {
     latestUpdatedAt: '2026-11-29T09:35:00.000Z',
     onBackToEditing: () => undefined,
     onRetryLatest: () => undefined,
-    onKeepMyVersion: () => undefined,
-    onUseLatestAndReedit: () => undefined,
   },
 } satisfies Meta<typeof ConflictDiff>
 
@@ -60,7 +58,7 @@ export const ShowsLineByLineChanges: Story = {
 }
 
 export const ShowsWhichVersionKeepPreserves: Story = {
-  name: 'The comparison marks the latest value that Keep my version preserves.',
+  name: 'The comparison dims values that Keep my version replaces.',
   args: {
     frontmatter: openedDocument.frontmatter,
     body: openedDocument.body,
@@ -78,5 +76,30 @@ export const RetriesAFailedLatestDraftRequest: Story = {
     latestDocument: null,
     latestUpdatedAt: '2026-11-29T09:35:00.000Z',
     refreshError: 'The server could not be reached.',
+  },
+}
+
+export const ShowsTheKnownLatestAfterARefreshFailure: Story = {
+  name: 'The comparison keeps showing the latest draft after refresh fails.',
+  args: {
+    refreshError: 'The server could not be reached.',
+  },
+}
+
+export const KeepsTheUsersNewNestedObject: Story = {
+  name: 'The comparison dims an agent value that Keep will replace.',
+  args: {
+    baseDocument: {
+      ...openedDocument,
+      frontmatter: {},
+      body: '',
+    },
+    frontmatter: { x: { a: 1 } },
+    body: '',
+    latestDocument: {
+      ...latestDocument,
+      frontmatter: { x: { b: 2 } },
+      body: '',
+    },
   },
 }

@@ -1,8 +1,11 @@
 import '#components/review-document-conflict.css'
 
+import { useMemo } from 'react'
+
 import type { ReviewDocumentResponse } from '#components/conversation-pane-response'
 import { diffReviewDocumentLines } from '#components/review-document-conflict-line-diff'
 import {
+  type ReviewDocumentConflictField,
   reviewDocumentConflictFields,
   type ReviewDocumentPreviousEdit,
 } from '#components/review-document-conflict-model'
@@ -18,8 +21,6 @@ type ConflictDiffProps = {
   refreshError?: string | null
   onBackToEditing: () => void
   onRetryLatest: () => void
-  onKeepMyVersion: () => void
-  onUseLatestAndReedit: () => void
 }
 
 export function ConflictDiff({
@@ -31,15 +32,9 @@ export function ConflictDiff({
   refreshError = null,
   onBackToEditing,
   onRetryLatest,
-  onKeepMyVersion,
-  onUseLatestAndReedit,
 }: ConflictDiffProps) {
-  if (
-    refreshError !== null ||
-    baseDocument === null ||
-    latestDocument === null
-  ) {
-    const failed = refreshError !== null
+  if (baseDocument === null || latestDocument === null) {
+    const failed = latestDocument === null && refreshError !== null
     return (
       <section
         className="review-document-conflict"
@@ -83,74 +78,69 @@ export function ConflictDiff({
         <div>
           <h2>Compare with the latest</h2>
           <p>
+            <span className="review-document-conflict-version-label--yours">
+              Yours
+            </span>{' '}
+            is what you have in this panel.{' '}
+            <span className="review-document-conflict-version-label--latest">
+              Latest
+            </span>{' '}
+            is the file the agent saved at{' '}
             {latestUpdatedAt === null
-              ? 'The draft changed since it was opened.'
-              : `Updated by the agent at ${formatConflictTime(latestUpdatedAt)}`}
+              ? 'an unknown time'
+              : formatConflictTime(latestUpdatedAt)}
+            .
           </p>
         </div>
         <button type="button" onClick={onBackToEditing}>
           Back to editing
         </button>
       </header>
-      <div
-        className="review-document-conflict-legend"
-        role="group"
-        aria-label="Change sources"
-      >
-        <span>
-          <i
-            className="review-document-conflict-dot review-document-conflict-dot--yours"
-            aria-hidden="true"
-          />
-          Yours
-        </span>
-        <span>
-          <i
-            className="review-document-conflict-dot review-document-conflict-dot--latest"
-            aria-hidden="true"
-          />
-          Latest
-        </span>
-      </div>
       <div className="review-document-conflict-table">
-        <div className="review-document-conflict-columns" aria-hidden="true">
-          <span>Field</span>
-          <span>Yours</span>
-          <span>Latest</span>
-        </div>
         {rows.length === 0 ? (
           <p>No field differences were found.</p>
         ) : (
-          rows.map((row) => (
-            <article className="review-document-conflict-row" key={row.field}>
-              <strong>{row.field}</strong>
-              <ConflictValue
-                base={row.base}
-                value={row.yours}
-                source="yours"
-                keepSource={row.keepSource}
-                changed={row.yoursChanged}
-              />
-              <ConflictValue
-                base={row.base}
-                value={row.latest}
-                source="latest"
-                keepSource={row.keepSource}
-                changed={row.latestChanged}
-              />
-            </article>
-          ))
+          rows.map((row) => <ConflictFieldCard key={row.id} row={row} />)
         )}
       </div>
-      <div className="review-document-conflict-actions">
-        <button type="button" onClick={onUseLatestAndReedit}>
-          Use latest and re-edit
-        </button>
-        <button type="button" onClick={onKeepMyVersion}>
-          Keep my version
-        </button>
-      </div>
     </section>
+  )
+}
+
+function ConflictFieldCard({ row }: { row: ReviewDocumentConflictField }) {
+  const who = row.latestChanged
+    ? row.latest === null
+      ? 'The agent removed this'
+      : row.yoursChanged
+        ? 'You changed this'
+        : 'The agent changed this'
+    : 'You changed this'
+  const source = who === 'You changed this' ? 'yours' : 'latest'
+
+  return (
+    <article className="review-document-conflict-row">
+      <header>
+        <strong>{row.field}</strong>
+        <span
+          className={`review-document-conflict-actor review-document-conflict-actor--${source}`}
+        >
+          <i aria-hidden="true" />
+          {who}
+        </span>
+      </header>
+      <ConflictValue
+        base={row.base}
+        value={row.yours}
+        source="yours"
+        kept={row.keepSource === 'yours'}
+      />
+      <ConflictValue
+        base={row.base}
+        value={row.latest}
+        source="latest"
+        kept={row.keepSource === 'latest'}
+      />
+    </article>
   )
 }
 
@@ -158,61 +148,83 @@ function ConflictValue({
   base,
   value,
   source,
-  keepSource,
-  changed,
+  kept,
 }: {
-  base: string
-  value: string
+  base: string | null
+  value: string | null
   source: 'yours' | 'latest'
-  keepSource: 'yours' | 'latest'
-  changed: boolean
+  kept: boolean
 }) {
-  const isKept = source === keepSource
-  const lines = diffReviewDocumentLines(base, value)
+  const lines = useMemo(
+    () => (value === null ? [] : diffReviewDocumentLines(base ?? '', value)),
+    [base, value],
+  )
+
   return (
     <div
-      className={`review-document-conflict-value${isKept ? '' : ' review-document-conflict-value--not-kept'}`}
-      data-source={source}
-      data-kept={isKept}
+      className={`review-document-conflict-value review-document-conflict-value--${source}${kept ? '' : ' review-document-conflict-value--not-kept'}`}
+      data-kept={kept}
     >
-      {changed ? (
-        <span
-          className={`review-document-conflict-dot review-document-conflict-dot--${source}`}
-          aria-label={
-            source === 'yours' ? 'Changed by you' : 'Changed by the agent'
-          }
-          role="img"
-          title={source === 'yours' ? 'Changed by you' : 'Changed by the agent'}
-        />
-      ) : null}
-      {isKept ? (
-        <span className="review-document-conflict-kept">Kept</span>
-      ) : null}
-      <pre>
-        {lines.map((line, index) => (
-          <span
-            className="review-document-conflict-line"
-            data-diff-kind={line.kind}
-            data-source={source}
-            key={`${line.kind}:${String(index)}`}
-          >
+      <strong>{source === 'yours' ? 'Yours' : 'Latest'}</strong>
+      {value === null ? (
+        <span className="review-document-conflict-missing">
+          {source === 'yours'
+            ? '(not in your version)'
+            : '(removed in the latest)'}
+        </span>
+      ) : value.length === 0 ? (
+        <span className="review-document-conflict-missing">(empty)</span>
+      ) : (
+        <pre>
+          {lines.map((line, index) => (
             <span
-              className="review-document-conflict-line-prefix"
-              aria-hidden="true"
+              className="review-document-conflict-line"
+              data-diff-kind={line.kind}
+              key={`${line.kind}:${String(index)}`}
             >
-              {line.kind === 'added'
-                ? '+'
-                : line.kind === 'removed'
-                  ? '−'
-                  : ' '}
+              <span className="review-document-conflict-line-prefix">
+                {line.kind === 'added'
+                  ? '+'
+                  : line.kind === 'removed'
+                    ? '−'
+                    : ' '}
+              </span>
+              <span className="review-document-conflict-line-content">
+                {line.text.length === 0 ? '\u00a0' : line.text}
+              </span>
             </span>
-            <span className="review-document-conflict-line-content">
-              {line.text.length === 0 ? '\u00a0' : line.text}
-            </span>
-          </span>
-        ))}
-      </pre>
+          ))}
+        </pre>
+      )}
     </div>
+  )
+}
+
+export function ConflictDiffActions({
+  isMobile,
+  onKeepMyVersion,
+  onUseLatestAndReedit,
+}: {
+  isMobile: boolean
+  onKeepMyVersion: () => void
+  onUseLatestAndReedit: () => void
+}) {
+  return (
+    <footer className="review-document-conflict-actions" data-mobile={isMobile}>
+      <div>
+        <button type="button" onClick={onUseLatestAndReedit}>
+          Use latest and re-edit
+        </button>
+        <button type="button" onClick={onKeepMyVersion}>
+          Keep my version
+        </button>
+      </div>
+      <p>
+        Keep my version saves yours over the agent&apos;s changes. Use latest
+        and re-edit loads the agent&apos;s file and keeps your edits to copy
+        from.
+      </p>
+    </footer>
   )
 }
 
@@ -229,36 +241,32 @@ export function PreviousReviewDocumentEdits({
 }) {
   if (edits.length === 0) return null
   return (
-    <>
+    <section
+      className="review-document-previous-edits"
+      aria-label="Your previous edits"
+    >
       {dismissed ? null : (
-        <div className="review-document-reedit-band" role="status">
+        <header className="review-document-reedit-heading" role="status">
           <span>
-            <i className="review-document-reedit-dot" aria-hidden="true" />
             {loadedAt === null
-              ? 'Loaded the latest'
-              : `Loaded the latest at ${formatConflictTime(loadedAt)}`}
+              ? 'Loaded the latest. Your edits from before:'
+              : `Loaded the latest at ${formatConflictTime(loadedAt)}. Your edits from before:`}
           </span>
           <button type="button" onClick={onDismiss}>
             Dismiss
           </button>
-        </div>
+        </header>
       )}
-      <section
-        className="review-document-previous-edits"
-        aria-label="Your previous edits"
-      >
-        <h2>Your previous edits</h2>
-        <ul>
-          {edits.map((edit, index) => (
-            <PreviousEdit
-              key={`${edit.field}:${String(index)}`}
-              edit={edit}
-              editNumber={index + 1}
-            />
-          ))}
-        </ul>
-      </section>
-    </>
+      <ul>
+        {edits.map((edit, index) => (
+          <PreviousEdit
+            key={`${edit.field}:${String(index)}`}
+            edit={edit}
+            editNumber={index + 1}
+          />
+        ))}
+      </ul>
+    </section>
   )
 }
 
@@ -269,12 +277,43 @@ function PreviousEdit({
   edit: ReviewDocumentPreviousEdit
   editNumber: number
 }) {
-  const { status, copy } = useCopyToClipboard(edit.value)
+  const changedLines = useMemo(
+    () =>
+      edit.isBodySection === true
+        ? diffReviewDocumentLines(edit.before ?? '', edit.value).filter(
+            (line) => line.kind !== 'context',
+          )
+        : [],
+    [edit.before, edit.isBodySection, edit.value],
+  )
+  const copyValue =
+    edit.isBodySection === true
+      ? changedLines
+          .map((line) => `${line.kind === 'added' ? '+' : '−'} ${line.text}`)
+          .join('\n')
+      : edit.value
+  const { status, copy } = useCopyToClipboard(copyValue)
   return (
     <li>
       <div>
         <strong>{edit.field}</strong>
-        <pre>{edit.value}</pre>
+        {edit.isBodySection === true ? (
+          <pre>
+            {changedLines.map((line, index) => (
+              <span
+                data-diff-kind={line.kind}
+                key={`${line.kind}:${String(index)}`}
+              >
+                <span aria-hidden="true">
+                  {line.kind === 'added' ? '+' : '−'}{' '}
+                </span>
+                {line.text}
+              </span>
+            ))}
+          </pre>
+        ) : (
+          <pre>{edit.value}</pre>
+        )}
       </div>
       <button
         className="review-document-previous-edit-copy"
@@ -306,5 +345,9 @@ function formatConflictTime(value: string) {
   const date = new Date(value)
   return Number.isNaN(date.getTime())
     ? value
-    : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : date.toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      })
 }

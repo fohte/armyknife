@@ -68,7 +68,7 @@ function DismissibleReeditPanel({ onDismiss }: { onDismiss: () => void }) {
       conflict="reedit"
       reeditLoadedAt="2026-11-29T09:35:00.000Z"
       reeditBannerDismissed={dismissed}
-      previousEdits={[{ field: 'frontmatter.title', value: 'My title' }]}
+      previousEdits={[{ field: 'PR title', value: 'My title' }]}
       onDismissReeditBanner={() => {
         setDismissed(true)
         onDismiss()
@@ -2587,7 +2587,7 @@ it('shows a new rewrite band while keeping previous edits in re-edit mode', () =
         body="My updated body"
         conflict="reedit"
         newerVersionAvailable
-        previousEdits={[{ field: 'frontmatter.title', value: 'My first edit' }]}
+        previousEdits={[{ field: 'PR title', value: 'My first edit' }]}
       />,
     ),
   )
@@ -2602,7 +2602,7 @@ it('shows a new rewrite band while keeping previous edits in re-edit mode', () =
   })
   expect(snapshot()).toEqual({
     band: 'Updated by the agent · your edits are keptCompare',
-    previousEdits: ['frontmatter.titleMy first editCopy'],
+    previousEdits: ['PR titleMy first editCopy'],
   })
 })
 
@@ -2623,7 +2623,7 @@ it('dismisses the loaded latest notice and keeps the previous edits', async () =
   })
 
   const snapshot = () => ({
-    band: container.querySelector('.review-document-reedit-band') !== null,
+    band: container.querySelector('.review-document-reedit-heading') !== null,
     previousEdits: Array.from(
       container.querySelectorAll('.review-document-previous-edits li'),
       (edit) => edit.textContent,
@@ -2632,7 +2632,7 @@ it('dismisses the loaded latest notice and keeps the previous edits', async () =
   })
   expect(snapshot()).toEqual({
     band: false,
-    previousEdits: ['frontmatter.titleMy titleCopy'],
+    previousEdits: ['PR titleMy titleCopy'],
     dismissCount: 1,
   })
 })

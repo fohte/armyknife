@@ -7,6 +7,7 @@ import type { ReviewDocumentResponse } from '#components/conversation-pane-respo
 import { MarkdownEditor } from '#components/markdown-editor'
 import {
   ConflictDiff,
+  ConflictDiffActions,
   PreviousReviewDocumentEdits,
 } from '#components/review-document-conflict'
 import type { ReviewDocumentPreviousEdit } from '#components/review-document-conflict-model'
@@ -17,6 +18,7 @@ import {
   type JsonPathPart,
   updateAtPath,
 } from '#components/review-document-panel/json'
+import { ReviewDocumentPanelConflictStatus } from '#components/review-document-panel-conflict-status'
 import { getReviewDocumentFrontmatterEntries } from '#components/review-document-panel-frontmatter'
 import { ReviewDocumentPreview } from '#components/review-document-preview'
 import {
@@ -308,35 +310,14 @@ export function ReviewDocumentPanel({
         onSelectDocument={onSelectDocument}
       />
       <div className="review-document-content">
-        {conflict === 'synced' && syncedAt !== null ? (
-          <p className="review-document-synced" role="status">
-            Updated to the agent's latest · {formatConflictTime(syncedAt)}
-          </p>
-        ) : null}
-        {conflict === 'band' ||
-        (conflict === 'reedit' && newerVersionAvailable) ? (
-          <div className="review-document-conflict-band" role="status">
-            <span>
-              <i
-                className="review-document-conflict-dot review-document-conflict-dot--latest"
-                aria-hidden="true"
-              />
-              Updated by the agent
-              {conflictUpdatedAt === null
-                ? ''
-                : ` at ${formatConflictTime(conflictUpdatedAt)}`}{' '}
-              · your edits are kept
-            </span>
-            <button type="button" onClick={onCompare}>
-              Compare
-            </button>
-          </div>
-        ) : null}
-        {refreshError === null || conflict === 'compare' ? null : (
-          <p className="review-document-refresh-error" role="status">
-            Could not check for a newer draft: {refreshError}
-          </p>
-        )}
+        <ReviewDocumentPanelConflictStatus
+          conflict={conflict}
+          syncedAt={syncedAt}
+          conflictUpdatedAt={conflictUpdatedAt}
+          newerVersionAvailable={newerVersionAvailable}
+          refreshError={refreshError}
+          onCompare={onCompare}
+        />
         {conflict === 'compare' ? (
           <ConflictDiff
             baseDocument={baseDocument}
@@ -347,8 +328,6 @@ export function ReviewDocumentPanel({
             refreshError={refreshError}
             onBackToEditing={onBackToEditing}
             onRetryLatest={onRetryLatest}
-            onKeepMyVersion={onKeepMyVersion}
-            onUseLatestAndReedit={onUseLatestAndReedit}
           />
         ) : (
           <>
@@ -469,7 +448,15 @@ export function ReviewDocumentPanel({
         )}
       </div>
 
-      {conflict === 'compare' ? null : (
+      {conflict === 'compare' ? (
+        baseDocument === null || latestDocument === null ? null : (
+          <ConflictDiffActions
+            isMobile={isMobile}
+            onKeepMyVersion={onKeepMyVersion}
+            onUseLatestAndReedit={onUseLatestAndReedit}
+          />
+        )
+      ) : (
         <ReviewDocumentActions
           summary={summary}
           isMobile={isMobile}
@@ -490,11 +477,4 @@ export function ReviewDocumentPanel({
       )}
     </article>
   )
-}
-
-function formatConflictTime(value: string) {
-  const date = new Date(value)
-  return Number.isNaN(date.getTime())
-    ? value
-    : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }

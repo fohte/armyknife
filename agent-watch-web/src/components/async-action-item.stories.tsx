@@ -1125,7 +1125,7 @@ export const PrDraftConflictShowsCompare: Story = {
       sessionTitle: 'Review the example draft',
       status: 'prConflict',
       message:
-        'The agent rewrote the draft. Your edits are still in the panel.',
+        'The agent rewrote this draft at 14:20, after you opened it. Your edits are still in the panel. Compare them with the latest, pick one, then create the PR.',
       createdAt: 1_800_000_000_000,
     },
     form: 'toast',

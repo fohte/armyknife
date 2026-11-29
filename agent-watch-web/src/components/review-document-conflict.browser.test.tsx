@@ -501,8 +501,11 @@ it('loads the latest draft and keeps the prior edits available after Use latest 
     title: 'Agent title',
     body: 'Latest draft body.',
     previousEdits: [
-      { text: 'frontmatter.titleMy titleCopy', copy: 'Copy' },
-      { text: 'bodyMy draft body.Copy', copy: 'Copy' },
+      { text: 'PR titleMy titleCopy', copy: 'Copy' },
+      {
+        text: 'Body− Original draft body.+ My draft body.Copy',
+        copy: 'Copy',
+      },
     ],
   })
 })
@@ -574,10 +577,10 @@ it('keeps edits from each re-edit available after another rewrite', async () => 
     title: 'Another agent title',
     body: 'Another latest draft body.',
     previousEdits: [
-      'frontmatter.titleMy titleCopy',
-      'bodyMy draft body.Copy',
-      'frontmatter.titleSecond titleCopy',
-      'bodySecond draft body.Copy',
+      'PR titleMy titleCopy',
+      'Body− Original draft body.+ My draft body.Copy',
+      'PR titleSecond titleCopy',
+      'Body− Latest draft body.+ Second draft body.Copy',
     ],
   })
 })
@@ -658,25 +661,36 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
   }
 
   const snapshot = () => ({
-    toast: container.querySelector('.async-action-item--toast strong')
-      ?.textContent,
+    toast: {
+      title: container.querySelector('.async-action-item--toast strong')
+        ?.textContent,
+      message: normalizeToastMessage(
+        container.querySelector(
+          '.async-action-item--toast .async-action-item-content > span:not(.async-action-session)',
+        )?.textContent ?? '',
+      ),
+    },
     panelOpen: container.querySelector('.session-status-panel') !== null,
     activeTab: container.querySelector('[role="tab"][aria-selected="true"]')
       ?.textContent,
     comparison: {
       title: container.querySelector('.review-document-conflict h2')
         ?.textContent,
+      subtitle: normalizeToastMessage(
+        container.querySelector('.review-document-conflict-heading p')
+          ?.textContent ?? '',
+      ),
       rows: Array.from(
         container.querySelectorAll('.review-document-conflict-row'),
         (row) => ({
-          field: row.querySelector('strong')?.textContent,
+          field: row.querySelector('header strong')?.textContent,
+          actor: row.querySelector('.review-document-conflict-actor')
+            ?.textContent,
           values: Array.from(
             row.querySelectorAll('.review-document-conflict-value'),
             (value) => ({
-              kept: value.getAttribute('data-kept'),
-              dimmed: value.classList.contains(
-                'review-document-conflict-value--not-kept',
-              ),
+              label: value.querySelector('strong')?.textContent,
+              kept: value.getAttribute('data-kept') === 'true',
               lines: Array.from(
                 value.querySelectorAll('[data-diff-kind]'),
                 (line) => ({
@@ -688,71 +702,78 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
               ),
             }),
           ),
-          sources: Array.from(
-            row.querySelectorAll('.review-document-conflict-value'),
-            (value) =>
-              value
-                .querySelector('.review-document-conflict-dot')
-                ?.getAttribute('aria-label') ?? null,
-          ),
         }),
       ),
+      actions: Array.from(
+        container.querySelectorAll('.review-document-conflict-actions button'),
+        (button) => button.textContent,
+      ),
+      explanation: container.querySelector(
+        '.review-document-conflict-actions p',
+      )?.textContent,
     },
   })
   expect(snapshot()).toEqual({
-    toast: 'Did not create PR · draft was rewritten',
+    toast: {
+      title: 'Did not create PR · draft was rewritten',
+      message:
+        'The agent rewrote this draft at <time>, after you opened it. Your edits are still in the panel. Compare them with the latest, pick one, then create the PR.',
+    },
     panelOpen: true,
     activeTab: 'Review1',
     comparison: {
       title: 'Compare with the latest',
+      subtitle:
+        'Yours is what you have in this panel. Latest is the file the agent saved at <time>.',
       rows: [
         {
-          field: 'frontmatter.title',
+          field: 'title',
+          actor: 'You changed this',
           values: [
             {
-              kept: 'true',
-              dimmed: false,
+              label: 'Yours',
+              kept: true,
               lines: [
                 { kind: 'removed', text: 'Original title' },
                 { kind: 'added', text: 'My title' },
               ],
             },
             {
-              kept: 'false',
-              dimmed: true,
+              label: 'Latest',
+              kept: false,
               lines: [
                 { kind: 'removed', text: 'Original title' },
                 { kind: 'added', text: 'Agent title' },
               ],
             },
           ],
-          sources: ['Changed by you', 'Changed by the agent'],
         },
         {
-          field: 'frontmatter.unchanged',
+          field: 'unchanged',
+          actor: 'The agent changed this',
           values: [
             {
-              kept: 'false',
-              dimmed: true,
+              label: 'Yours',
+              kept: false,
               lines: [{ kind: 'context', text: 'Original value' }],
             },
             {
-              kept: 'true',
-              dimmed: false,
+              label: 'Latest',
+              kept: true,
               lines: [
                 { kind: 'removed', text: 'Original value' },
                 { kind: 'added', text: 'Agent value' },
               ],
             },
           ],
-          sources: [null, 'Changed by the agent'],
         },
         {
-          field: 'body',
+          field: 'Body',
+          actor: 'You changed this',
           values: [
             {
-              kept: 'true',
-              dimmed: false,
+              label: 'Yours',
+              kept: true,
               lines: [
                 { kind: 'context', text: 'Opening line.' },
                 { kind: 'removed', text: 'Original middle line.' },
@@ -761,8 +782,8 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
               ],
             },
             {
-              kept: 'false',
-              dimmed: true,
+              label: 'Latest',
+              kept: false,
               lines: [
                 { kind: 'context', text: 'Opening line.' },
                 { kind: 'removed', text: 'Original middle line.' },
@@ -771,9 +792,11 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
               ],
             },
           ],
-          sources: ['Changed by you', 'Changed by the agent'],
         },
       ],
+      actions: ['Use latest and re-edit', 'Keep my version'],
+      explanation:
+        "Keep my version saves yours over the agent's changes. Use latest and re-edit loads the agent's file and keeps your edits to copy from.",
     },
   })
 })
@@ -866,6 +889,83 @@ it('shows the latest draft refresh failure after Create PR reports a conflict', 
   })
 })
 
+it('keeps a loaded comparison visible when a focus refresh fails', async () => {
+  let documentRequests = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() => {
+      documentRequests += 1
+      if (documentRequests === 1)
+        return Promise.resolve(Response.json(baseDocument))
+      if (documentRequests === 2) {
+        return Promise.resolve(Response.json(latestDocument))
+      }
+      return Promise.resolve(
+        Response.json(
+          { error: 'The latest draft request failed.' },
+          { status: 503 },
+        ),
+      )
+    }),
+  )
+  renderPanel()
+  await waitForState(() => documentRequests === 1)
+  await waitForState(
+    () =>
+      container.querySelector<HTMLInputElement>('[aria-label="Draft title"]')
+        ?.value === 'Original title',
+  )
+  await editDraft('My title', 'My draft body.')
+  act(() => {
+    window.dispatchEvent(new Event('review-documents-changed'))
+  })
+  await waitForState(() => documentRequests === 2)
+  await waitForState(
+    () => container.querySelector('.review-document-conflict-band') !== null,
+  )
+  await act(async () => {
+    await page.getByRole('button', { name: 'Compare' }).click()
+    window.dispatchEvent(new Event('focus'))
+    await new Promise((resolve) => window.setTimeout(resolve, 10))
+  })
+  await waitForState(() => documentRequests === 3)
+
+  const snapshot = () => ({
+    title: container.querySelector('.review-document-conflict h2')?.textContent,
+    subtitle: normalizeToastMessage(
+      container.querySelector('.review-document-conflict-heading p')
+        ?.textContent ?? '',
+    ),
+    rows: Array.from(
+      container.querySelectorAll('.review-document-conflict-row'),
+      (row) => row.querySelector('header strong')?.textContent,
+    ),
+    status:
+      container.querySelector('.review-document-conflict [role="status"]')
+        ?.textContent ?? null,
+    refreshError:
+      container.querySelector('.review-document-refresh-error')?.textContent ??
+      null,
+    actions: Array.from(
+      container.querySelectorAll('.review-document-conflict-actions button'),
+      (button) => button.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    title: 'Compare with the latest',
+    subtitle:
+      'Yours is what you have in this panel. Latest is the file the agent saved at <time>.',
+    rows: ['title', 'unchanged', 'Body'],
+    status: null,
+    refreshError: null,
+    actions: ['Use latest and re-edit', 'Keep my version'],
+  })
+})
+
 function normalizeBannerText(value: string) {
   return value.replace(/ at [^·]+ ·/u, ' at <time> ·')
+}
+
+function normalizeToastMessage(value: string) {
+  return value.replace(/ at \d{2}:\d{2}/u, ' at <time>')
 }

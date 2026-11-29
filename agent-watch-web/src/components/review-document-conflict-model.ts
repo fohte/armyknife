@@ -6,6 +6,8 @@ import type { JsonValue } from '#types'
 export type ReviewDocumentPreviousEdit = {
   field: string
   value: string
+  before?: string
+  isBodySection?: boolean
 }
 
 export type ReviewDocumentFieldChange = {
@@ -15,10 +17,11 @@ export type ReviewDocumentFieldChange = {
 }
 
 export type ReviewDocumentConflictField = {
+  id: string
   field: string
-  base: string
-  yours: string
-  latest: string
+  base: string | null
+  yours: string | null
+  latest: string | null
   yoursChanged: boolean
   latestChanged: boolean
   keepSource: 'yours' | 'latest'
@@ -63,9 +66,30 @@ export function reviewDocumentPreviousEdits(
     base.frontmatter,
     edited.frontmatter,
     'frontmatter',
-  ).map(({ field, after }) => ({ field, value: after }))
+  ).flatMap(({ field, after }) => {
+    const displayField = displayPreviousEditField(field)
+    return displayField === null ? [] : [{ field: displayField, value: after }]
+  })
   if (base.body !== edited.body) {
-    edits.push({ field: 'body', value: edited.body })
+    const beforeSections = splitBodySections(base.body)
+    const afterSections = splitBodySections(edited.body)
+    const sectionIds = new Set([
+      ...beforeSections.map(({ id }) => id),
+      ...afterSections.map(({ id }) => id),
+    ])
+    for (const id of sectionIds) {
+      const before = beforeSections.find((section) => section.id === id)
+      const after = afterSections.find((section) => section.id === id)
+      if (before?.content === after?.content) continue
+      const section = after ?? before
+      if (section === undefined) continue
+      edits.push({
+        field: section.field,
+        value: after?.content ?? '',
+        before: before?.content ?? '',
+        isBodySection: true,
+      })
+    }
   }
   return edits
 }
@@ -115,22 +139,53 @@ export function reviewDocumentConflictFields(
   latest: ReviewDocumentResponse,
 ): ReviewDocumentConflictField[] {
   const rows: ReviewDocumentConflictField[] = []
+  const mergedFrontmatter = mergeEditedJson(
+    base.frontmatter,
+    yours.frontmatter,
+    latest.frontmatter,
+  )
   appendConflictFields(
     base.frontmatter,
     yours.frontmatter,
     latest.frontmatter,
+    mergedFrontmatter,
     'frontmatter',
     rows,
   )
-  if (base.body !== yours.body || base.body !== latest.body) {
+  const baseSections = splitBodySections(base.body)
+  const yoursSections = splitBodySections(yours.body)
+  const latestSections = splitBodySections(latest.body)
+  const mergedBody = base.body === yours.body ? latest.body : yours.body
+  const mergedSections = splitBodySections(mergedBody)
+  const sectionIds = new Set([
+    ...baseSections.map(({ id }) => id),
+    ...yoursSections.map(({ id }) => id),
+    ...latestSections.map(({ id }) => id),
+    ...mergedSections.map(({ id }) => id),
+  ])
+  for (const id of sectionIds) {
+    const baseSection = baseSections.find((section) => section.id === id)
+    const yoursSection = yoursSections.find((section) => section.id === id)
+    const latestSection = latestSections.find((section) => section.id === id)
+    const mergedSection = mergedSections.find((section) => section.id === id)
+    const baseValue = baseSection?.content
+    const yoursValue = yoursSection?.content
+    const latestValue = latestSection?.content
+    const yoursChanged = baseValue !== yoursValue
+    const latestChanged = baseValue !== latestValue
+    if (!yoursChanged && !latestChanged) continue
+    if (yoursValue === latestValue) continue
+    const section = yoursSection ?? latestSection ?? baseSection
+    if (section === undefined) continue
     rows.push({
-      field: 'body',
-      base: base.body,
-      yours: yours.body,
-      latest: latest.body,
-      yoursChanged: base.body !== yours.body,
-      latestChanged: base.body !== latest.body,
-      keepSource: base.body === yours.body ? 'latest' : 'yours',
+      id: section.id,
+      field: section.field,
+      base: baseValue ?? null,
+      yours: yoursValue ?? null,
+      latest: latestValue ?? null,
+      yoursChanged,
+      latestChanged,
+      keepSource: mergedSection?.content === yoursValue ? 'yours' : 'latest',
     })
   }
   return rows
@@ -140,10 +195,11 @@ function appendConflictFields(
   base: JsonValue | undefined,
   yours: JsonValue | undefined,
   latest: JsonValue | undefined,
+  merged: JsonValue | undefined,
   path: string,
   rows: ReviewDocumentConflictField[],
 ) {
-  const values = [base, yours, latest]
+  const values = [base, yours, latest, merged]
   const canRecurse = values.every(
     (value) => value === undefined || isRecord(value),
   )
@@ -156,6 +212,7 @@ function appendConflictFields(
         isRecord(base) ? base[key] : undefined,
         isRecord(yours) ? yours[key] : undefined,
         isRecord(latest) ? latest[key] : undefined,
+        isRecord(merged) ? merged[key] : undefined,
         `${path}.${key}`,
         rows,
       )
@@ -166,19 +223,66 @@ function appendConflictFields(
   const yoursChanged = !areJsonValuesEqual(base, yours)
   const latestChanged = !areJsonValuesEqual(base, latest)
   if (!yoursChanged && !latestChanged) return
+  if (areJsonValuesEqual(yours, latest)) return
+  const field = displayFrontmatterField(path)
+  if (field === null) return
   rows.push({
-    field: path,
+    id: path,
+    field,
     base: formatConflictValue(base),
     yours: formatConflictValue(yours),
     latest: formatConflictValue(latest),
     yoursChanged,
     latestChanged,
-    keepSource: yoursChanged ? 'yours' : 'latest',
+    keepSource: areJsonValuesEqual(merged, yours) ? 'yours' : 'latest',
   })
 }
 
-function formatConflictValue(value: JsonValue | undefined) {
-  return value === undefined ? '(removed)' : formatJson(value)
+function formatConflictValue(value: JsonValue | undefined): string | null {
+  return value === undefined ? null : formatJson(value)
+}
+
+function displayFrontmatterField(path: string): string | null {
+  if (path === 'frontmatter.steps' || path.startsWith('frontmatter.steps.')) {
+    return null
+  }
+  return path.startsWith('frontmatter.')
+    ? path.slice('frontmatter.'.length)
+    : path
+}
+
+function displayPreviousEditField(path: string): string | null {
+  return path === 'frontmatter.title'
+    ? 'PR title'
+    : displayFrontmatterField(path)
+}
+
+function splitBodySections(body: string) {
+  const sections: Array<{ id: string; field: string; content: string }> = []
+  let field = 'Body'
+  let id = 'body'
+  let lines: string[] = []
+  let hasHeading = false
+  const headingCounts = new Map<string, number>()
+  const saveSection = () => {
+    sections.push({ id, field, content: lines.join('\n') })
+  }
+
+  for (const line of body.split('\n')) {
+    if (line.startsWith('## ') && line.slice(3).trim().length > 0) {
+      if (hasHeading || lines.length > 0) saveSection()
+      field = `## ${line.slice(3).trim()}`
+      const count = (headingCounts.get(field) ?? 0) + 1
+      headingCounts.set(field, count)
+      id = `body:${field}:${String(count)}`
+      lines = []
+      hasHeading = true
+    } else {
+      lines.push(line)
+    }
+  }
+  if (hasHeading || lines.length > 0) saveSection()
+  return sections
 }
 
 function mergeEditedJson(

@@ -187,7 +187,7 @@ export function requestReviewDocumentAction(
       }
     })
   }
-  const onError = (error: Error) => {
+  const onError = (error: Error): string | null => {
     const isDraftConflict = isReviewDocumentRevisionConflict(error)
     const conflictDetectedAt = new Date().toISOString()
     setState((current) => {
@@ -231,6 +231,7 @@ export function requestReviewDocumentAction(
       invalidateReads?.(document.id)
       refreshDocument?.()
     }
+    return isDraftConflict ? conflictDetectedAt : null
   }
   const operationName =
     action === 'save' || action === 'finish' ? action : 'action'
@@ -265,9 +266,13 @@ export function requestReviewDocumentAction(
                 resolve({ status: 'reviewDocumentActionSucceeded' })
               },
               (error) => {
-                onError(error)
-                if (isReviewDocumentRevisionConflict(error)) {
-                  const outcome = conflictOutcome(action)
+                const conflictDetectedAt = onError(error)
+                if (conflictDetectedAt !== null) {
+                  const outcome = conflictOutcome(
+                    action,
+                    conflictDetectedAt,
+                    summary,
+                  )
                   if (action === 'save' || action === 'finish') {
                     startDirectConflictToast(outcome, conflictActionLabel)
                   }
@@ -353,12 +358,33 @@ function isReviewDocumentRevisionConflict(error: Error) {
 
 function conflictOutcome(
   action: 'save' | 'finish' | ReviewDocumentAction,
+  updatedAt: string,
+  summary: ReviewDocumentSummary,
 ): AsyncActionOutcome {
-  const message =
-    'The agent rewrote the draft. Your edits are still in the panel.'
+  const time = formatConflictTime(updatedAt)
+  const nextStep =
+    action !== 'create_pr'
+      ? 'continue'
+      : summary.target.pullRequestNumber !== undefined
+        ? 'update the PR'
+        : summary.target.pullRequestLookupUnavailable === true
+          ? 'submit the PR'
+          : 'create the PR'
+  const message = `The agent rewrote this draft at ${time}, after you opened it. Your edits are still in the panel. Compare them with the latest, pick one, then ${nextStep === 'continue' ? 'continue.' : `${nextStep}.`}`
   return action === 'create_pr'
     ? { status: 'prConflict', message }
     : { status: 'draftConflict', message }
+}
+
+function formatConflictTime(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      })
 }
 
 function actionFeedbackLabel(

@@ -7,8 +7,13 @@ const meta = {
   args: {
     loadedAt: '2026-11-29T09:35:00.000Z',
     edits: [
-      { field: 'frontmatter.title', value: 'My title' },
-      { field: 'body', value: 'My draft body.' },
+      { field: 'PR title', value: 'My title' },
+      {
+        field: '## What',
+        value: 'My draft body.\nUnchanged line.',
+        before: 'Original draft body.\nUnchanged line.',
+        isBodySection: true,
+      },
     ],
   },
 } satisfies Meta<typeof PreviousReviewDocumentEdits>
