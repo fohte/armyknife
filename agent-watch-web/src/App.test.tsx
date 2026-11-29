@@ -1775,6 +1775,11 @@ it.each([
     }
     const fetcher = vi.fn<typeof fetch>((input) => {
       const url = requestUrl(input)
+      if (
+        url === `/api/sessions/fixture-session/messages?around=${message.id}`
+      ) {
+        return Promise.resolve(jsonResponse(initialResponse))
+      }
       if (url === '/api/sessions/fixture-session/messages?limit=100') {
         return Promise.resolve(jsonResponse(initialResponse))
       }
@@ -2133,9 +2138,7 @@ it.each([
       container.querySelectorAll('[data-message-id^="fixture-gap-"]'),
       (element) => element.getAttribute('data-message-id'),
     )
-    expect(loadedGapMessages).toEqual(
-      gapMessages.map(({ id }) => id).toSorted(),
-    )
+    expect(loadedGapMessages).toEqual(gapMessages.map(({ id }) => id))
 
     hasPolledNewMessage = true
     publishSessions({
@@ -2175,7 +2178,7 @@ it.each([
         container.querySelectorAll('[data-message-id^="fixture-gap-"]'),
         (element) => element.getAttribute('data-message-id'),
       ),
-    ).toEqual([...gapMessages, gapContinuation].map(({ id }) => id).toSorted())
+    ).toEqual([...gapMessages, gapContinuation].map(({ id }) => id))
 
     act(() => {
       container
