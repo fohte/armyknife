@@ -1171,7 +1171,8 @@ it('returns a direct review action failure with its updated revision', async () 
 it.each([
   {
     code: 'review_document_changed',
-    responseError: 'This draft changed after it was opened.',
+    responseError:
+      'This draft changed after it was opened. Refresh the draft and try the action again.',
     expected:
       'This draft changed after it was opened. Refresh the draft and try the action again.',
   },

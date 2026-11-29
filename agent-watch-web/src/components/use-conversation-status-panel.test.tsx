@@ -1619,7 +1619,7 @@ it('keeps a PR action pending while a draft refresh completes', async () => {
   ])
 })
 
-it('ignores an in-flight refresh that completes after a PR action succeeds', async () => {
+it('refreshes after an in-flight read is invalidated by a PR action', async () => {
   let documentRequestCount = 0
   let resolveStaleRefresh: (response: Response) => void = () => undefined
   const staleRefreshResponse = new Promise<Response>((resolve) => {
@@ -1632,6 +1632,10 @@ it('ignores an in-flight refresh that completes after a PR action succeeds', asy
   let markStaleRefreshParsed: () => void = () => {}
   const staleRefreshParsed = new Promise<void>((resolve) => {
     markStaleRefreshParsed = resolve
+  })
+  let markLatestRefreshParsed: () => void = () => {}
+  const latestRefreshParsed = new Promise<void>((resolve) => {
+    markLatestRefreshParsed = resolve
   })
   const requests: Array<{ method: string; body: unknown }> = []
   const fetcher = vi.fn<typeof fetch>((input, init) => {
@@ -1653,7 +1657,22 @@ it('ignores an in-flight refresh that completes after a PR action succeeds', asy
       return Promise.resolve(response)
     }
     documentRequestCount += 1
-    if (documentRequestCount > 1) return staleRefreshResponse
+    if (documentRequestCount === 2) return staleRefreshResponse
+    if (documentRequestCount === 3) {
+      const response = Response.json({
+        id: 'fixture-review-a',
+        revision: 'fixture-revision-c',
+        frontmatter: { title: 'Latest title' },
+        body: 'Latest draft body',
+      })
+      const parseJson = response.json.bind(response)
+      response.json = async () => {
+        const result: unknown = await parseJson()
+        markLatestRefreshParsed()
+        return result
+      }
+      return Promise.resolve(response)
+    }
     return Promise.resolve(
       Response.json({
         id: 'fixture-review-a',
@@ -1708,6 +1727,11 @@ it('ignores an in-flight refresh that completes after a PR action succeeds', asy
     await actionResponseParsed
     await Promise.resolve()
   })
+  await waitForState(() => documentRequestCount === 3)
+  await act(async () => {
+    await latestRefreshParsed
+    await Promise.resolve()
+  })
 
   const staleResponse = Response.json({
     id: 'fixture-review-a',
@@ -1749,9 +1773,10 @@ it('ignores an in-flight refresh that completes after a PR action succeeds', asy
           expectedPullRequestTarget: { kind: 'new' },
         },
       },
+      { method: 'GET', body: null },
     ],
-    body: 'Original draft body',
-    status: 'saved',
+    body: 'Latest draft body',
+    status: 'idle',
   })
 })
 

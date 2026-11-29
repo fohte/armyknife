@@ -28,6 +28,7 @@ export function useReviewDocumentLoader({
   const [refreshCounts, setRefreshCounts] = useState<Record<string, number>>({})
   const requestedDocuments = useRef(new Map<string, string>())
   const requestIds = useRef(new Map<string, number>())
+  const inFlightReads = useRef(new Map<string, Set<number>>())
   const retryCount =
     selectedDocumentId === null ? 0 : (retryCounts[selectedDocumentId] ?? 0)
   const refreshCount =
@@ -55,6 +56,25 @@ export function useReviewDocumentLoader({
       documentId,
       (requestIds.current.get(documentId) ?? 0) + 1,
     )
+    inFlightReads.current.delete(documentId)
+  }
+  const preservePendingReads = (documentId: string) => {
+    if ((inFlightReads.current.get(documentId)?.size ?? 0) === 0) return
+    setStates((current) => {
+      const state = current[documentId]
+      return state === undefined || state.sessionId !== sessionId
+        ? current
+        : {
+            ...current,
+            [documentId]: { ...state, refreshAfterAction: true },
+          }
+    })
+  }
+  const finishRead = (documentId: string, requestId: number) => {
+    const requests = inFlightReads.current.get(documentId)
+    if (requests === undefined) return
+    requests.delete(requestId)
+    if (requests.size === 0) inFlightReads.current.delete(documentId)
   }
 
   useEffect(() => {
@@ -81,13 +101,22 @@ export function useReviewDocumentLoader({
     requestedDocuments.current.set(selectedDocumentId, requestKey)
     const requestId = (requestIds.current.get(selectedDocumentId) ?? 0) + 1
     requestIds.current.set(selectedDocumentId, requestId)
+    const requests = inFlightReads.current.get(selectedDocumentId) ?? new Set()
+    requests.add(requestId)
+    inFlightReads.current.set(selectedDocumentId, requests)
     setStates((current) => {
       const state = current[selectedDocumentId]
       return {
         ...current,
         [selectedDocumentId]:
           state?.sessionId === sessionId
-            ? { ...state, error: null, loading: true, refreshError: null }
+            ? {
+                ...state,
+                error: null,
+                loading: true,
+                refreshError: null,
+                ...(actionInProgress ? { refreshAfterAction: true } : {}),
+              }
             : {
                 sessionId,
                 reviewDocumentId: selectedDocumentId,
@@ -109,6 +138,7 @@ export function useReviewDocumentLoader({
       isReviewDocumentResponse,
     ).match(
       (document) => {
+        finishRead(selectedDocumentId, requestId)
         setStates((current) => {
           if (requestIds.current.get(selectedDocumentId) !== requestId) {
             return current
@@ -181,6 +211,7 @@ export function useReviewDocumentLoader({
         })
       },
       (error) => {
+        finishRead(selectedDocumentId, requestId)
         setStates((current) => {
           if (requestIds.current.get(selectedDocumentId) !== requestId) {
             return current
@@ -272,5 +303,12 @@ export function useReviewDocumentLoader({
     }))
   }
 
-  return { state, setStates, updateSelectedDocument, invalidateReads, retry }
+  return {
+    state,
+    setStates,
+    updateSelectedDocument,
+    preservePendingReads,
+    invalidateReads,
+    retry,
+  }
 }

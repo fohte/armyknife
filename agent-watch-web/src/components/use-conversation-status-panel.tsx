@@ -151,6 +151,7 @@ export function useConversationStatusPanel({
     state: reviewDocumentState,
     setStates: setReviewDocumentStates,
     updateSelectedDocument: updateSelectedReviewDocument,
+    preservePendingReads: preservePendingReviewDocumentReads,
     invalidateReads: invalidateReviewDocumentReads,
     retry: retrySelectedReviewDocument,
   } = useReviewDocumentLoader({
@@ -363,6 +364,8 @@ export function useConversationStatusPanel({
                         actionFeedback,
                         {
                           timelineIndex: actionTimelineIndex,
+                          preservePendingReads:
+                            preservePendingReviewDocumentReads,
                           invalidateReads: invalidateReviewDocumentReads,
                         },
                       )
@@ -387,6 +390,8 @@ export function useConversationStatusPanel({
                               selectedSummary.target.repository !== undefined,
                           ),
                           timelineIndex: actionTimelineIndex,
+                          preservePendingReads:
+                            preservePendingReviewDocumentReads,
                           invalidateReads: invalidateReviewDocumentReads,
                         },
                       )
@@ -409,6 +414,8 @@ export function useConversationStatusPanel({
                             true,
                           ),
                           timelineIndex: actionTimelineIndex,
+                          preservePendingReads:
+                            preservePendingReviewDocumentReads,
                           invalidateReads: invalidateReviewDocumentReads,
                         },
                       )
@@ -427,6 +434,8 @@ export function useConversationStatusPanel({
                         actionFeedback,
                         {
                           timelineIndex: actionTimelineIndex,
+                          preservePendingReads:
+                            preservePendingReviewDocumentReads,
                           invalidateReads: invalidateReviewDocumentReads,
                         },
                       )
