@@ -305,8 +305,26 @@ it('does not open the mobile actions sheet for a mouse press', () => {
   expect(document.body.querySelector('[role="dialog"]') !== null).toEqual(false)
 })
 
-it('does not restart long press from the portal sheet', async () => {
-  render({ isMobile: true, menuOpen: true })
+it('portals the sheet and stops its pointer events from reaching its message', async () => {
+  const onPointerDown = vi.fn()
+  root ??= createRoot(container)
+  act(() => {
+    root?.render(
+      <div onPointerDown={onPointerDown}>
+        <MessageActions
+          isMobile={true}
+          messageId="message-fixture"
+          sessionId="session-fixture"
+          text="Retries now stop after the configured limit."
+          menuOpen={true}
+        >
+          <p>Retries now stop after the configured limit.</p>
+        </MessageActions>
+      </div>,
+    )
+  })
+  const dialog = document.body.querySelector('[role="dialog"]')
+  const isPortaled = dialog !== null && !container.contains(dialog)
   const cancel = document.body.querySelector<HTMLButtonElement>(
     '.message-actions-cancel',
   )
@@ -325,7 +343,13 @@ it('does not restart long press from the portal sheet', async () => {
     await new Promise((resolve) => setTimeout(resolve, 550))
   })
 
-  expect(document.body.querySelector('[role="dialog"]') !== null).toEqual(false)
+  const actual = [
+    String(isPortaled),
+    String(onPointerDown.mock.calls.length),
+    String(document.body.querySelector('[role="dialog"]') !== null),
+  ].join('\n')
+  const expected = 'true\n0\nfalse'
+  expect(actual).toEqual(expected)
 })
 
 it.each([
@@ -338,8 +362,15 @@ it.each([
   })
   const message = container.querySelector('.message-actions')
   const target = message?.querySelector('a, code')
+  if (target === null || target === undefined) {
+    throw new Error('Expected a markdown link or code target')
+  }
+  const contextMenu = new MouseEvent('contextmenu', {
+    bubbles: true,
+    cancelable: true,
+  })
   act(() => {
-    target?.dispatchEvent(
+    target.dispatchEvent(
       new PointerEvent('pointerdown', {
         bubbles: true,
         pointerId: 9,
@@ -347,10 +378,15 @@ it.each([
         button: 0,
       }),
     )
+    target.dispatchEvent(contextMenu)
   })
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 550))
   })
 
-  expect(document.body.querySelector('[role="dialog"]') !== null).toEqual(false)
+  const actual = `${String(contextMenu.defaultPrevented)}\n${String(
+    document.body.querySelector('[role="dialog"]') !== null,
+  )}`
+  const expected = 'false\nfalse'
+  expect(actual).toEqual(expected)
 })

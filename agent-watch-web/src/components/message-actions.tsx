@@ -58,7 +58,7 @@ export function MessageActions({
     y: number
     timeout: ReturnType<typeof setTimeout>
   } | null>(null)
-  const { status: copyStatus, copy } = useCopyToClipboard()
+  const { status: copyStatus, copyText } = useCopyToClipboard()
   const hasLink = sessionId !== undefined && messageId !== undefined
   const hasText = text.trim() !== ''
   const isActionsSheetOpen =
@@ -134,7 +134,7 @@ export function MessageActions({
 
   function copyMessageText() {
     setLastCopiedAction('text')
-    copy(text)
+    copyText(text)
     setTouchMenuOpen(false)
     setPreventNativeSelection(false)
   }
@@ -142,7 +142,7 @@ export function MessageActions({
   function copyMessageLink() {
     if (sessionId === undefined || messageId === undefined) return
     setLastCopiedAction('link')
-    copy(getMessageLink(sessionId, messageId))
+    copyText(getMessageLink(sessionId, messageId))
     setTouchMenuOpen(false)
     setPreventNativeSelection(false)
   }

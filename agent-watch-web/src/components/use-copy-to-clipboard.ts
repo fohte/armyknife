@@ -56,9 +56,11 @@ function copyTextToClipboard(text: string): Promise<boolean> {
 export function useCopyToClipboard(defaultText = '') {
   const [status, setStatus] = useState<CopyStatus>('idle')
   const resetTimeoutRef = useRef<number | null>(null)
+  const requestIdRef = useRef(0)
 
   useEffect(
     () => () => {
+      requestIdRef.current += 1
       if (resetTimeoutRef.current !== null) {
         window.clearTimeout(resetTimeoutRef.current)
       }
@@ -66,13 +68,17 @@ export function useCopyToClipboard(defaultText = '') {
     [],
   )
 
-  const copy = (text = defaultText) => {
+  const copyText = (text: string) => {
+    requestIdRef.current += 1
+    const requestId = requestIdRef.current
+    if (resetTimeoutRef.current !== null) {
+      window.clearTimeout(resetTimeoutRef.current)
+      resetTimeoutRef.current = null
+    }
     setStatus('idle')
     void copyTextToClipboard(text).then((copied) => {
+      if (requestIdRef.current !== requestId) return
       setStatus(copied ? 'copied' : 'failed')
-      if (resetTimeoutRef.current !== null) {
-        window.clearTimeout(resetTimeoutRef.current)
-      }
       resetTimeoutRef.current = window.setTimeout(() => {
         setStatus('idle')
         resetTimeoutRef.current = null
@@ -80,5 +86,9 @@ export function useCopyToClipboard(defaultText = '') {
     })
   }
 
-  return { status, copy }
+  const copy = () => {
+    copyText(defaultText)
+  }
+
+  return { status, copy, copyText }
 }
