@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { PeerMessage } from '#components/peer-message'
-import { longPeerSessionTitle } from '#components/peer-message-fixtures'
+import { longPeerSessionTitle } from '#components/peer-message-fixtures.test'
 import type { ChatItem, SessionLinkTarget } from '#types'
 
 const target: SessionLinkTarget = {

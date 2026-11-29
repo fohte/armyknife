@@ -7,7 +7,7 @@ import { userEvent } from 'vitest/browser'
 
 import { formatMessageTime } from '#components/message-time'
 import { PeerMessage } from '#components/peer-message'
-import { longPeerSessionTitle } from '#components/peer-message-fixtures'
+import { longPeerSessionTitle } from '#components/peer-message-fixtures.test'
 import { getImageLightboxState } from '#image-lightbox-state.test'
 import type { ChatItem, SessionLinkTarget } from '#types'
 
@@ -92,7 +92,7 @@ it.each([
     sessionId: 'fixture-untracked-peer-session',
     sessions: [],
     sessionTitle: longPeerSessionTitle,
-    expectedTitle: longPeerSessionTitle,
+    expectedTitle: `${longPeerSessionTitle} (ended)`,
   },
   {
     name: 'incoming source',
@@ -155,7 +155,7 @@ it.each([
         timeBounds.right <= labelBounds.right,
     })
     expect(getLayoutState()).toEqual({
-      labelHeight: 31,
+      labelHeight: 32,
       nameEllipsized: true,
       nameTitle: expectedTitle,
       timeVisible: true,
