@@ -75,6 +75,7 @@ mod tests {
     use rstest::rstest;
 
     use super::{apply, not_found_response};
+    use crate::commands::agent::watch_web::messages::items::FileAttachmentOrigin;
     use crate::commands::agent::watch_web::messages::range::MessageRange;
     use crate::commands::agent::watch_web::messages::{ChatItem, ConversationResponse};
 
@@ -103,6 +104,21 @@ mod tests {
             messages,
             ..ConversationResponse::default()
         }
+    }
+
+    fn conversation_with_attachment_at_window_start() -> ConversationResponse {
+        let mut conversation = conversation();
+        conversation.messages.insert(
+            21,
+            ChatItem::FileAttachment {
+                files: Vec::new(),
+                caption: None,
+                origin: FileAttachmentOrigin::Stored,
+                timestamp: None,
+            },
+        );
+        conversation.total = conversation.messages.len();
+        conversation
     }
 
     #[rstest]
@@ -195,12 +211,13 @@ mod tests {
         let mut around = conversation();
         let found = apply(&mut around, "message-40");
         let epoch = around.epoch.clone().unwrap();
+        let older_cursor = around.older_cursor.clone().unwrap();
 
         let mut older = conversation();
         older.apply_range(MessageRange {
             limit: Some(20),
-            epoch: Some(epoch.clone()),
-            older_cursor: Some(epoch),
+            epoch: Some(epoch),
+            older_cursor: Some(older_cursor),
             ..MessageRange::default()
         });
 
@@ -212,6 +229,44 @@ mod tests {
                 older.messages
             ),
             (true, 0, true, (0..20).map(message).collect::<Vec<_>>()),
+        );
+    }
+
+    #[test]
+    fn stored_attachment_at_window_start_preserves_newer_pagination() {
+        let mut around = conversation_with_attachment_at_window_start();
+        let found = apply(&mut around, "message-40");
+        let epoch = around.epoch.clone().unwrap();
+
+        let mut newer = conversation_with_attachment_at_window_start();
+        newer.apply_range(MessageRange {
+            from: Some(41),
+            epoch: Some(epoch),
+            ..MessageRange::default()
+        });
+
+        assert_eq!(
+            (
+                found,
+                around.messages.first().cloned(),
+                around.total,
+                around.newer_count,
+                newer.start,
+                newer.messages,
+            ),
+            (
+                true,
+                Some(ChatItem::FileAttachment {
+                    files: Vec::new(),
+                    caption: None,
+                    origin: FileAttachmentOrigin::Stored,
+                    timestamp: None,
+                }),
+                80,
+                Some(39),
+                41,
+                (61..100).map(message).collect::<Vec<_>>(),
+            ),
         );
     }
 

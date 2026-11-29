@@ -22,6 +22,7 @@ mod command_source;
 mod conversation;
 mod incremental;
 mod items;
+mod messages_api;
 mod parser;
 mod pending_permissions;
 mod proposals;
@@ -2155,6 +2156,100 @@ mod tests {
     ) -> (StatusCode, Option<String>, serde_json::Value) {
         let (status, content_type, body) = response_snapshot(response).await;
         (status, content_type, serde_json::from_str(&body).unwrap())
+    }
+
+    #[tokio::test]
+    async fn messages_route_returns_around_window_for_message_outside_initial_tail() {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = directory.path().join("fixture.jsonl");
+        let mut previous_id = None;
+        let mut records = Vec::new();
+        for turn in 0..125 {
+            let user_id = format!("fixture-user-{turn}");
+            records.push(
+                json!({
+                    "type": "user",
+                    "uuid": user_id,
+                    "parentUuid": previous_id,
+                    "origin": {"kind": "human"},
+                    "message": {"content": format!("Fixture user message {turn}")},
+                })
+                .to_string(),
+            );
+            let assistant_id = format!("fixture-assistant-{turn}");
+            records.push(
+                json!({
+                    "type": "assistant",
+                    "uuid": assistant_id,
+                    "parentUuid": user_id,
+                    "message": {"content": [{"type": "text", "text": format!("Fixture assistant message {turn}")}]},
+                })
+                .to_string(),
+            );
+            previous_id = Some(assistant_id);
+        }
+        std::fs::write(&transcript_path, records.join("\n")).unwrap();
+
+        let mut session = stored_session();
+        session.engine = Engine::Claude;
+        session.transcript_path = Some(transcript_path);
+        let router = routes_with_queued_prompts_and_peer_out_messages(
+            move |id| Ok((id == "fixture-session").then(|| session.clone())),
+            |_| Ok(None),
+            |_| Ok(Vec::new()),
+            |_| Ok(Vec::new()),
+            |_, _| Ok(()),
+        );
+        let (status, content_type, mut response) =
+            message_response_with_query(&router, "?around=fixture-user-25").await;
+        let epoch = response["epoch"].as_str().map(|_| "epoch");
+        let older_cursor = response["olderCursor"].as_str().map(|_| "epoch");
+        let stable_digest = response["stableDigest"].as_str().map(|_| "digest");
+        response["epoch"] = json!(epoch);
+        response["olderCursor"] = json!(older_cursor);
+        response["stableDigest"] = json!(stable_digest);
+        let expected_messages = (30_usize..71)
+            .map(|index| {
+                let turn = index / 2;
+                if index.is_multiple_of(2) {
+                    let id = format!("fixture-user-{turn}");
+                    json!({
+                        "type": "user",
+                        "id": id,
+                        "rewindId": id,
+                        "text": format!("Fixture user message {turn}"),
+                    })
+                } else {
+                    json!({
+                        "type": "assistant",
+                        "id": format!("fixture-assistant-{turn}"),
+                        "text": format!("Fixture assistant message {turn}"),
+                    })
+                }
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            (status, content_type, response),
+            (
+                StatusCode::OK,
+                Some("application/json".to_owned()),
+                json!({
+                    "messages": expected_messages,
+                    "backgroundTasks": [],
+                    "start": 0,
+                    "total": 220,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                    "stableStart": 0,
+                    "stableEnd": 21,
+                    "stableDigest": "digest",
+                    "epoch": "epoch",
+                    "olderCursor": "epoch",
+                    "newerCount": 179,
+                }),
+            ),
+        );
     }
 
     #[rstest]
