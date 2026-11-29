@@ -337,7 +337,7 @@ it('keeps a phone user message in place when its copy menu opens', () => {
   const messageActions =
     container.querySelector<HTMLElement>('.message-actions')
   const actual = JSON.stringify([
-    messageActions?.dataset.menuOpen ?? null,
+    messageActions?.dataset['menuOpen'] ?? null,
     bodyAfter.top - bodyBefore.top,
     bodyAfter.width - bodyBefore.width,
     bodyAfter.height - bodyBefore.height,
