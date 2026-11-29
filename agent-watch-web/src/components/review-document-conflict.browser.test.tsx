@@ -531,7 +531,7 @@ it('loads the latest draft and keeps the prior edits available after Use latest 
     previousEdits: [
       { text: 'PR titleMy titleCopy', lines: [], copy: 'Copy' },
       {
-        text: 'BodyOriginal draft body.- My draft body.Copy',
+        text: 'BodyOriginal draft body.- My draft body.CopyBody copied',
         lines: [
           {
             text: 'Original draft body.',
