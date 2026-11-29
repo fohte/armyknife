@@ -245,8 +245,12 @@ export function useConversationPaneData({
             'id' in message && message.id === requestedLinkedMessageId,
         ))
     const shouldRefreshLinkedWindow =
-      requestedLinkedMessageId !== null &&
-      (linkedWindowRef.current || !linkedMessageIsLoaded)
+      linkedWindowRef.current ||
+      (requestedLinkedMessageId !== null && !linkedMessageIsLoaded)
+    const normalMessagesUrl =
+      forceLatestRequest || loadedConversation === null
+        ? `${sessionPath}/messages?limit=${String(INITIAL_MESSAGE_LIMIT)}${pendingPromptIdsQuery}`
+        : `${sessionPath}/messages?from=${String(loadedConversation.start)}${epochQuery}${stableDigestQuery}${pendingPromptIdsQuery}`
     try {
       const linkedRefreshRequest = refreshLinkedMessageWindow({
         sessionPath,
@@ -259,12 +263,7 @@ export function useConversationPaneData({
       })
       const normalMessagesRequest = shouldRefreshLinkedWindow
         ? null
-        : requestJson(
-            forceLatestRequest || loadedConversation === null
-              ? `${sessionPath}/messages?limit=${String(INITIAL_MESSAGE_LIMIT)}${pendingPromptIdsQuery}`
-              : `${sessionPath}/messages?from=${String(loadedConversation.start)}${epochQuery}${stableDigestQuery}${pendingPromptIdsQuery}`,
-            isConversationResponse,
-          )
+        : requestJson(normalMessagesUrl, isConversationResponse)
       void refreshActions()
       const linkedRefresh = await linkedRefreshRequest
       if (
@@ -305,12 +304,7 @@ export function useConversationPaneData({
         linkedRefresh.kind === 'lookup'
           ? linkedRefresh.messageResult
           : (normalMessagesRequest ??
-            requestJson(
-              forceLatestRequest || loadedConversation === null
-                ? `${sessionPath}/messages?limit=${String(INITIAL_MESSAGE_LIMIT)}${pendingPromptIdsQuery}`
-                : `${sessionPath}/messages?from=${String(loadedConversation.start)}${epochQuery}${stableDigestQuery}${pendingPromptIdsQuery}`,
-              isConversationResponse,
-            ))
+            requestJson(normalMessagesUrl, isConversationResponse))
       const messagesResult = await messagesRequest
       if (
         requestGeneration.current !== generation ||

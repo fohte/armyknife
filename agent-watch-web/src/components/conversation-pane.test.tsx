@@ -2299,6 +2299,133 @@ it('reloads the latest range when linked polling resets its epoch', async () => 
   })
 })
 
+it('keeps polling the linked window after the message link is consumed', async () => {
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-consumed-linked-message',
+    text: 'The linked message.',
+  }
+  const tailMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-consumed-tail-message',
+    text: 'A latest message.',
+  }
+  const messageRequestPaths: string[] = []
+  const consumedLinkedMessageIds: string[] = []
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      messageRequestPaths.push(url)
+      if (
+        url ===
+        '/api/sessions/sample-session/messages?around=fixture-consumed-linked-message'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: [linkedMessage],
+            backgroundTasks: [],
+            start: 0,
+            total: 2,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-consumed-epoch',
+          }),
+        )
+      }
+      if (
+        url ===
+        '/api/sessions/sample-session/messages?from=1&limit=100&epoch=fixture-consumed-epoch'
+      ) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse([tailMessage], [], {
+              start: 1,
+              total: 2,
+              epoch: 'fixture-consumed-epoch',
+            }),
+          ),
+        )
+      }
+      if (
+        url ===
+        '/api/sessions/sample-session/messages?from=2&limit=100&epoch=fixture-consumed-epoch'
+      ) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse([], [], {
+              start: 2,
+              total: 2,
+              epoch: 'fixture-consumed-epoch',
+            }),
+          ),
+        )
+      }
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  function ConsumedMessageHarness() {
+    const [linkedMessageId, setLinkedMessageId] = useState<string | null>(
+      'fixture-consumed-linked-message',
+    )
+    const [refreshKey, setRefreshKey] = useState(0)
+    return (
+      <ConversationPane
+        session={session}
+        refreshKey={refreshKey}
+        sessionTreeRefreshKey={0}
+        linkedMessage={
+          linkedMessageId === null
+            ? null
+            : {
+                id: linkedMessageId,
+                onConsumed: () => {
+                  consumedLinkedMessageIds.push(linkedMessageId)
+                  setLinkedMessageId(null)
+                  setRefreshKey((current) => current + 1)
+                },
+              }
+        }
+        onSelectSession={() => undefined}
+      />
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <ConsumedMessageHarness />
+      </SessionOperationProvider>,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector(
+        '[data-message-id="fixture-consumed-tail-message"]',
+      ) !== null &&
+      messageRequestPaths.some((url) => url.includes('from=2&limit=100')),
+  )
+
+  const snapshot = () => ({
+    messageRequestPaths,
+    consumedLinkedMessageIds,
+    backToLatestVisible:
+      container.querySelector('.conversation-back-to-latest') !== null,
+  })
+  expect(snapshot()).toEqual({
+    messageRequestPaths: [
+      '/api/sessions/sample-session/messages?around=fixture-consumed-linked-message',
+      '/api/sessions/sample-session/messages?from=1&limit=100&epoch=fixture-consumed-epoch',
+      '/api/sessions/sample-session/messages?from=2&limit=100&epoch=fixture-consumed-epoch',
+    ],
+    consumedLinkedMessageIds: ['fixture-consumed-linked-message'],
+    backToLatestVisible: true,
+  })
+})
+
 it('confirms a linked-window message from the initial tail response', async () => {
   const queuedPromptId = 'fixture-queued-prompt'
   const linkedMessage: ChatItem = {
