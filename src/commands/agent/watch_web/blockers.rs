@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::infra::tq::{TqGithubBlocker, TqTaskDetails};
+use crate::infra::tq::{TqGithubBlocker, TqTaskDetails, TqTaskStatus};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -42,7 +42,7 @@ pub(super) fn blockers_from_task_details(details: &TqTaskDetails) -> Vec<Session
             kind: SessionBlockerKind::TqTask,
             title: blocker.title.clone(),
             url: None,
-            state: if blocker.status == "completed" {
+            state: if blocker.status == TqTaskStatus::Completed {
                 SessionBlockerState::Resolved
             } else {
                 SessionBlockerState::Waiting
@@ -165,10 +165,11 @@ mod tests {
     }
 
     #[rstest]
-    #[case::open_tq_task("todo", SessionBlockerState::Waiting)]
-    #[case::completed_tq_task("completed", SessionBlockerState::Resolved)]
+    #[case::open_tq_task(TqTaskStatus::Todo, SessionBlockerState::Waiting)]
+    #[case::completed_tq_task(TqTaskStatus::Completed, SessionBlockerState::Resolved)]
+    #[case::unknown_tq_task(TqTaskStatus::Other, SessionBlockerState::Waiting)]
     fn maps_tq_task_blocker_state(
-        #[case] status: &str,
+        #[case] status: TqTaskStatus,
         #[case] expected_state: SessionBlockerState,
     ) {
         let details = TqTaskDetails {
@@ -178,7 +179,7 @@ mod tests {
                 id: "task-blocker".to_string(),
                 number: 51,
                 title: "Sample prerequisite".to_string(),
-                status: status.to_string(),
+                status,
             }],
             blocked_by_github_refs: Vec::new(),
             github_blockers: Vec::new(),

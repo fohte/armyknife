@@ -12,6 +12,7 @@ pub(crate) struct WatchWebSessionState {
     pub(crate) later_until: Option<DateTime<Utc>>,
     pub(crate) activity_snapshot: Option<DateTime<Utc>>,
     pub(crate) until_activity: bool,
+    pub(crate) blocker_later_disabled: bool,
     pub(crate) is_today: bool,
     pub(crate) is_compacting: bool,
     pub(crate) primary_task_id: Option<String>,
@@ -26,7 +27,7 @@ pub(in crate::commands::agent::store) fn watch_web_session_states(
     let connection = open_connection(sessions_dir)?;
     let mut statement = connection.prepare(
         "SELECT session_id, later_until, activity_snapshot, until_activity, is_today, is_compacting,
-                primary_task_id
+                primary_task_id, blocker_later_disabled
          FROM watch_web_session_state",
     )?;
     let rows = statement.query_map([], |row| {
@@ -40,6 +41,7 @@ pub(in crate::commands::agent::store) fn watch_web_session_states(
             row.get::<_, bool>(4)?,
             row.get::<_, Option<bool>>(5)?.unwrap_or(false),
             row.get::<_, Option<String>>(6)?,
+            row.get::<_, bool>(7)?,
         ))
     })?;
     rows.map(|row| {
@@ -51,12 +53,14 @@ pub(in crate::commands::agent::store) fn watch_web_session_states(
             is_today,
             is_compacting,
             primary_task_id,
+            blocker_later_disabled,
         ) = row?;
         Ok(WatchWebSessionState {
             session_id,
             later_until: parse_timestamp(later_until)?,
             activity_snapshot: parse_timestamp(activity_snapshot)?,
             until_activity,
+            blocker_later_disabled,
             is_today,
             is_compacting,
             primary_task_id,
@@ -189,20 +193,55 @@ pub(in crate::commands::agent::store) fn set_watch_web_later(
     activity_snapshot: DateTime<Utc>,
     until_activity: bool,
 ) -> Result<bool> {
+    set_watch_web_later_with_blocker_override(
+        sessions_dir,
+        session_id,
+        later_until,
+        activity_snapshot,
+        until_activity,
+        false,
+    )
+}
+
+pub(in crate::commands::agent::store) fn set_watch_web_later_after_until_done(
+    sessions_dir: &Path,
+    session_id: &str,
+    activity_snapshot: DateTime<Utc>,
+) -> Result<bool> {
+    set_watch_web_later_with_blocker_override(
+        sessions_dir,
+        session_id,
+        None,
+        activity_snapshot,
+        false,
+        true,
+    )
+}
+
+fn set_watch_web_later_with_blocker_override(
+    sessions_dir: &Path,
+    session_id: &str,
+    later_until: Option<DateTime<Utc>>,
+    activity_snapshot: DateTime<Utc>,
+    until_activity: bool,
+    clear_blocker_later_disabled: bool,
+) -> Result<bool> {
     update_session_state(sessions_dir, session_id, |transaction| {
         transaction.execute(
             "INSERT INTO watch_web_session_state
-                (session_id, later_until, activity_snapshot, until_activity)
-             VALUES (?1, ?2, ?3, ?4)
+                (session_id, later_until, activity_snapshot, until_activity, blocker_later_disabled)
+             VALUES (?1, ?2, ?3, ?4, 0)
              ON CONFLICT(session_id) DO UPDATE SET
                 later_until = excluded.later_until,
                 activity_snapshot = excluded.activity_snapshot,
-                until_activity = excluded.until_activity",
+                until_activity = excluded.until_activity,
+                blocker_later_disabled = CASE WHEN ?5 THEN 0 ELSE watch_web_session_state.blocker_later_disabled END",
             params![
                 session_id,
                 later_until.map(|value| value.to_rfc3339()),
                 activity_snapshot.to_rfc3339(),
                 until_activity,
+                clear_blocker_later_disabled,
             ],
         )?;
         Ok(())
@@ -213,16 +252,32 @@ pub(in crate::commands::agent::store) fn clear_watch_web_later(
     sessions_dir: &Path,
     session_id: &str,
 ) -> Result<bool> {
+    clear_watch_web_later_with_blocker_override(sessions_dir, session_id, false)
+}
+
+pub(in crate::commands::agent::store) fn clear_watch_web_later_after_back_now(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<bool> {
+    clear_watch_web_later_with_blocker_override(sessions_dir, session_id, true)
+}
+
+fn clear_watch_web_later_with_blocker_override(
+    sessions_dir: &Path,
+    session_id: &str,
+    disable_blocker_later: bool,
+) -> Result<bool> {
     update_session_state(sessions_dir, session_id, |transaction| {
         transaction.execute(
             "INSERT INTO watch_web_session_state
-                (session_id, later_until, activity_snapshot, until_activity)
-             VALUES (?1, NULL, NULL, 0)
+                (session_id, later_until, activity_snapshot, until_activity, blocker_later_disabled)
+             VALUES (?1, NULL, NULL, 0, ?2)
              ON CONFLICT(session_id) DO UPDATE SET
                 later_until = NULL,
                 activity_snapshot = NULL,
-                until_activity = 0",
-            [session_id],
+                until_activity = 0,
+                blocker_later_disabled = CASE WHEN ?2 THEN 1 ELSE watch_web_session_state.blocker_later_disabled END",
+            params![session_id, disable_blocker_later],
         )?;
         Ok(())
     })
@@ -394,6 +449,47 @@ mod tests {
                     later_until: None,
                     activity_snapshot: Some(session.updated_at),
                     until_activity: true,
+                    blocker_later_disabled: false,
+                    is_today: false,
+                    is_compacting: false,
+                    primary_task_id: None,
+                }],
+            ),
+        );
+    }
+
+    #[rstest]
+    fn regular_later_updates_preserve_blocker_suppression(
+        saved_session_dir: TempDir,
+        session: crate::commands::agent::types::Session,
+    ) {
+        let dir = saved_session_dir.path();
+        clear_watch_web_later_after_back_now(dir, &session.session_id)
+            .expect("back now should suppress blocker later");
+        set_watch_web_later(
+            dir,
+            &session.session_id,
+            Some(session.updated_at + chrono::Duration::hours(1)),
+            session.updated_at,
+            false,
+        )
+        .expect("a timed later preset should preserve blocker suppression");
+        let changed = clear_watch_web_later(dir, &session.session_id)
+            .expect("clearing a later deadline should preserve suppression");
+
+        assert_eq!(
+            (
+                changed,
+                watch_web_session_states(dir).expect("state should load"),
+            ),
+            (
+                true,
+                vec![WatchWebSessionState {
+                    session_id: session.session_id,
+                    later_until: None,
+                    activity_snapshot: None,
+                    until_activity: false,
+                    blocker_later_disabled: true,
                     is_today: false,
                     is_compacting: false,
                     primary_task_id: None,

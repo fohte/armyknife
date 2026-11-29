@@ -1,8 +1,126 @@
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
+use std::sync::Arc;
+use std::time::Duration;
 
-use super::{PullRequestKey, SessionTaskMetadata};
+use super::{
+    CacheOperations, PullRequestKey, RefreshingCache, SessionEnrichmentCache, SessionTaskMetadata,
+};
 use crate::commands::agent::tq_session_tasks::order_tasks_by_priority;
+use crate::commands::agent::watch_web::blockers::{SessionBlockerView, blockers_from_task_details};
 use crate::infra::github::PrProgressInfo;
+use futures_util::stream::{self, StreamExt};
+
+use super::EnrichmentUpdates;
+
+pub(super) const BLOCKER_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) type BlockerMetadata = HashMap<String, Vec<SessionBlockerView>>;
+pub(super) type BlockerFetcher = Arc<
+    dyn Fn(HashSet<String>, BlockerMetadata) -> super::FetchFuture<BlockerMetadata> + Send + Sync,
+>;
+
+impl SessionEnrichmentCache {
+    pub(super) async fn task_blockers(&self, task_ids: HashSet<String>) -> BlockerMetadata {
+        let fetcher = Arc::clone(&self.blocker_fetcher);
+        self.blockers
+            .get_or_refresh(
+                "tq task blockers",
+                task_ids,
+                Some(BLOCKER_FETCH_TIMEOUT),
+                move |previous, task_ids| fetcher(task_ids, previous),
+                CacheOperations {
+                    merge: merge_blocker_results,
+                    prune: prune_blocker_results,
+                    can_refresh: |_, _| true,
+                    fetched_keys: |_, expired| expired.clone(),
+                },
+            )
+            .await
+    }
+
+    pub(in crate::commands::agent::watch_web) async fn invalidate_blockers_for_task(
+        &self,
+        task_id: &str,
+    ) {
+        self.blockers
+            .invalidate_key(&task_id.to_string(), remove_blocker_result)
+            .await;
+        self.blockers.updates.notify();
+    }
+}
+
+pub(super) async fn fetch_task_blockers(
+    task_ids: HashSet<String>,
+    mut previous: BlockerMetadata,
+) -> Result<BlockerMetadata, String> {
+    let Some(client) = super::detected_tq_client().await? else {
+        return Ok(previous);
+    };
+    let mut detail_results = stream::iter(task_ids.into_iter().map(|task_id| {
+        let client = &client;
+        async move { (task_id.clone(), client.task_details(&task_id).await) }
+    }))
+    .buffer_unordered(8);
+    while let Some((task_id, result)) = detail_results.next().await {
+        match result {
+            Ok(details) => {
+                previous.insert(task_id, blockers_from_task_details(&details));
+            }
+            Err(error) => {
+                tracing::warn!(%error, task_id, "Failed to fetch agent watch tq task blockers");
+            }
+        }
+    }
+    Ok(previous)
+}
+
+fn remove_blocker_result(cached: &mut BlockerMetadata, task_id: &String) {
+    cached.remove(task_id);
+}
+
+impl<T, K> RefreshingCache<T, K>
+where
+    T: Default,
+    K: Eq + Hash,
+{
+    pub(super) fn new(
+        updates: EnrichmentUpdates,
+        fetch_timeout: Duration,
+        cache_ttl: Duration,
+    ) -> Self {
+        Self {
+            state: tokio::sync::Mutex::new(super::CacheState {
+                value: T::default(),
+                attempted_at: HashMap::new(),
+                failed_at: HashMap::new(),
+                last_requested: HashMap::new(),
+                refresh_in_flight: false,
+                cache_ttl: Some(cache_ttl),
+                generation: 0,
+            }),
+            updates,
+            fetch_timeout,
+        }
+    }
+
+    pub(super) async fn invalidate(&self, stop_ttl: bool) {
+        let mut state = self.state.lock().await;
+        state.attempted_at.clear();
+        state.failed_at.clear();
+        state.generation = state.generation.wrapping_add(1);
+        if stop_ttl {
+            state.cache_ttl = None;
+        }
+    }
+
+    async fn invalidate_key(&self, key: &K, remove: fn(&mut T, &K)) {
+        let mut state = self.state.lock().await;
+        state.attempted_at.remove(key);
+        state.failed_at.remove(key);
+        remove(&mut state.value, key);
+        state.generation = state.generation.wrapping_add(1);
+    }
+}
 
 pub(super) fn merge_pull_request_results(
     cached: &mut HashMap<PullRequestKey, Option<PrProgressInfo>>,
@@ -21,6 +139,25 @@ pub(super) fn prune_pull_request_results(
     stale_keys: &HashSet<PullRequestKey>,
 ) {
     cached.retain(|key, _| !stale_keys.contains(key));
+}
+
+pub(super) fn merge_blocker_results(
+    cached: &mut BlockerMetadata,
+    refreshed: BlockerMetadata,
+    requested_task_ids: &HashSet<String>,
+) {
+    for task_id in requested_task_ids {
+        if let Some(blockers) = refreshed.get(task_id) {
+            cached.insert(task_id.clone(), blockers.clone());
+        }
+    }
+}
+
+pub(super) fn prune_blocker_results(
+    cached: &mut BlockerMetadata,
+    stale_task_ids: &HashSet<String>,
+) {
+    cached.retain(|task_id, _| !stale_task_ids.contains(task_id));
 }
 
 pub(super) fn merge_session_task_metadata(
@@ -79,7 +216,6 @@ fn prune_unlinked_task_metadata(
         cached.priority_order.remove(task_id);
         cached.task_projects.remove(task_id);
         cached.github_links.remove(task_id);
-        cached.blockers.remove(task_id);
     }
 }
 
@@ -127,11 +263,6 @@ fn merge_refreshed_task_metadata(
                 .insert(task_id.clone(), github_links.clone());
         } else {
             cached.github_links.remove(task_id);
-        }
-        if let Some(blockers) = refreshed.blockers.get(task_id) {
-            cached.blockers.insert(task_id.clone(), blockers.clone());
-        } else {
-            cached.blockers.remove(task_id);
         }
     }
 

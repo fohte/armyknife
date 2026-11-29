@@ -2494,6 +2494,7 @@ mod tests {
                     later_until: None,
                     activity_snapshot: None,
                     until_activity: false,
+                    blocker_later_disabled: false,
                     is_today: false,
                     is_compacting: false,
                     primary_task_id: Some("sample-task".to_string()),

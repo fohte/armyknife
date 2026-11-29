@@ -36,8 +36,10 @@ mod category;
 mod question_preview;
 use self::category::{
     SessionCategory, SessionKind, TodoLaterCategoryContext, categories_for_with_todo_later,
-    category_with_waiting_blockers, kind_for_with_todo,
+    categories_with_blockers, kind_for_with_todo,
 };
+mod blocker_summary;
+use self::blocker_summary::summarize_task_blockers;
 mod sorting;
 use self::sorting::sort_session_views;
 use super::blockers::SessionBlockerView;
@@ -58,7 +60,7 @@ use self::feed::{
     SessionSnapshotCache, SessionsFeedResponse, SessionsQuery, session_feed_response,
 };
 use self::question_preview::question_previews;
-use self::task_selection::primary_task_id;
+pub(super) use self::task_selection::primary_task_id;
 mod todo_summary;
 use self::todo_summary::{FoldedTodoSummary, summarize as summarize_todos};
 
@@ -609,17 +611,11 @@ async fn list_sessions<S: SessionSource>(
             let todo_title = unanswered_todo_titles.get(&session.session_id);
             let folded_todo_summary = snapshot.folded_todo_summaries.get(&session.session_id);
             let needs_action = interrupted || proposal_title.is_some() || todo_title.is_some();
-            let blockers = task
-                .as_ref()
-                .and_then(|task| task_metadata.blockers.get(&task.id))
-                .cloned()
-                .unwrap_or_default();
-            let waiting_for_blocker_count = (!blockers.is_empty()).then(|| {
-                blockers
-                    .iter()
-                    .filter(|blocker| blocker.is_waiting())
-                    .count()
-            });
+            let blocker_summary = summarize_task_blockers(
+                task.as_ref().map(|task| task.id.as_str()),
+                &task_metadata.blockers,
+            );
+            let waiting_for_blocker_count = blocker_summary.waiting_count;
             let (category, category_when_not_later) = categories_for_with_todo_later(
                 session,
                 TodoLaterCategoryContext {
@@ -633,15 +629,18 @@ async fn list_sessions<S: SessionSource>(
                     now,
                 },
             );
-            let category = category_with_waiting_blockers(
+            let blocker_needs_action = needs_action
+                || turn.is_some_and(|kind| {
+                    kind != UserTurnKind::AgentStatus
+                        || agent_status_state == Some(config::AgentStatusState::User)
+                })
+                || session.is_current_tool_named("ExitPlanMode");
+            let (category, category_when_not_later) = categories_with_blockers(
                 category,
-                waiting_for_blocker_count.unwrap_or_default(),
-                needs_action
-                    || turn.is_some_and(|kind| {
-                        kind != UserTurnKind::AgentStatus
-                            || agent_status_state == Some(config::AgentStatusState::User)
-                    })
-                    || session.is_current_tool_named("ExitPlanMode"),
+                category_when_not_later,
+                &blocker_summary,
+                blocker_needs_action,
+                state.is_some_and(|state| state.blocker_later_disabled),
             );
             let waiting = agent_is_waiting && category_when_not_later == SessionCategory::Waiting;
             let crit_url = session.crit_urls.last().cloned();
@@ -760,7 +759,7 @@ async fn list_sessions<S: SessionSource>(
                 is_waiting_for_crit_review,
                 web_uis,
                 later_until: state.and_then(|state| state.later_until),
-                blockers,
+                blockers: blocker_summary.blockers,
                 waiting_for_blocker_count,
                 is_today: state.is_some_and(|state| state.is_today),
                 is_compacting: state.is_some_and(|state| state.is_compacting),
@@ -1258,6 +1257,7 @@ mod tests {
                 later_until: Some(Utc.timestamp_opt(4_700, 0).unwrap()),
                 activity_snapshot: Some(Utc.timestamp_opt(1_000, 0).unwrap()),
                 until_activity: false,
+                blocker_later_disabled: false,
                 is_today: true,
                 is_compacting: false,
                 primary_task_id: None,

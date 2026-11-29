@@ -59,16 +59,59 @@ pub(super) fn category_for_with_later(
     }
 }
 
-pub(super) fn category_with_waiting_blockers(
+pub(super) fn category_with_blockers(
     category: SessionCategory,
     waiting_blocker_count: usize,
+    failed_blocker_count: usize,
     needs_action: bool,
+    blocker_later_disabled: bool,
 ) -> SessionCategory {
-    if waiting_blocker_count > 0 && !needs_action {
+    let category_with_failure =
+        category_with_failed_blockers(category, waiting_blocker_count, failed_blocker_count);
+    if category_with_failure != category {
+        return category_with_failure;
+    }
+    if waiting_blocker_count > 0 && !needs_action && !blocker_later_disabled {
         SessionCategory::Later
     } else {
         category
     }
+}
+
+pub(super) fn category_with_failed_blockers(
+    category: SessionCategory,
+    waiting_blocker_count: usize,
+    failed_blocker_count: usize,
+) -> SessionCategory {
+    if waiting_blocker_count == 0 && failed_blocker_count > 0 {
+        SessionCategory::NeedsAction
+    } else {
+        category
+    }
+}
+
+pub(super) fn categories_with_blockers(
+    category: SessionCategory,
+    category_when_not_later: SessionCategory,
+    blocker_summary: &super::blocker_summary::SessionBlockerSummary,
+    needs_action: bool,
+    blocker_later_disabled: bool,
+) -> (SessionCategory, SessionCategory) {
+    let waiting_count = blocker_summary.waiting_count.unwrap_or_default();
+    (
+        category_with_blockers(
+            category,
+            waiting_count,
+            blocker_summary.failed_count,
+            needs_action,
+            blocker_later_disabled,
+        ),
+        category_with_failed_blockers(
+            category_when_not_later,
+            waiting_count,
+            blocker_summary.failed_count,
+        ),
+    )
 }
 
 pub(super) struct TodoLaterCategoryContext<'a> {
@@ -567,6 +610,7 @@ mod tests {
             later_until: Some(Utc.timestamp_opt(3_000, 0).unwrap()),
             activity_snapshot: None,
             until_activity: false,
+            blocker_later_disabled: false,
             is_today: false,
             is_compacting: false,
             primary_task_id: None,
@@ -587,14 +631,48 @@ mod tests {
     }
 
     #[rstest]
-    fn waiting_blockers_keep_a_session_in_later_after_activity() {
+    #[case::waiting_blockers_keep_later_after_activity(
+        1,
+        0,
+        false,
+        false,
+        true,
+        SessionCategory::Later
+    )]
+    #[case::waiting_blockers_do_not_hide_needs_action(
+        1,
+        0,
+        true,
+        false,
+        true,
+        SessionCategory::NeedsAction
+    )]
+    #[case::back_now_disables_blocker_later(1, 0, false, true, false, SessionCategory::InProgress)]
+    #[case::failed_blocker_needs_action_after_waiting_ends(
+        0,
+        1,
+        false,
+        false,
+        true,
+        SessionCategory::NeedsAction
+    )]
+    #[case::resolved_blockers_release_later(0, 0, false, false, true, SessionCategory::InProgress)]
+    fn blocker_state_updates_the_session_category(
+        #[case] waiting_blocker_count: usize,
+        #[case] failed_blocker_count: usize,
+        #[case] needs_action: bool,
+        #[case] blocker_later_disabled: bool,
+        #[case] had_activity_later: bool,
+        #[case] expected: SessionCategory,
+    ) {
         let mut session = session(SessionStatus::Running);
         session.updated_at = Utc.timestamp_opt(2_000, 0).unwrap();
         let state = store::WatchWebSessionState {
             session_id: session.session_id.clone(),
             later_until: None,
-            activity_snapshot: Some(Utc.timestamp_opt(1_000, 0).unwrap()),
-            until_activity: true,
+            activity_snapshot: had_activity_later.then(|| Utc.timestamp_opt(1_000, 0).unwrap()),
+            until_activity: had_activity_later,
+            blocker_later_disabled,
             is_today: false,
             is_compacting: false,
             primary_task_id: None,
@@ -603,7 +681,7 @@ mod tests {
         let category = category_for_with_later(
             &session,
             None,
-            false,
+            needs_action,
             false,
             None,
             Some(&state),
@@ -611,16 +689,14 @@ mod tests {
         );
 
         assert_eq!(
-            category_with_waiting_blockers(category, 1, false),
-            SessionCategory::Later,
-        );
-    }
-
-    #[rstest]
-    fn waiting_blockers_do_not_hide_a_session_that_needs_action() {
-        assert_eq!(
-            category_with_waiting_blockers(SessionCategory::NeedsAction, 1, true),
-            SessionCategory::NeedsAction,
+            category_with_blockers(
+                category,
+                waiting_blocker_count,
+                failed_blocker_count,
+                needs_action,
+                state.blocker_later_disabled,
+            ),
+            expected,
         );
     }
 }

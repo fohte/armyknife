@@ -15,17 +15,19 @@ use crate::infra::github::{PrNumberQuery, PrProgressInfo, PrState};
 use crate::infra::tq::{
     TqChangeEvent, TqChangeResource, TqClient, TqEvent, TqGithubLink, TqTaskSummary,
 };
-use futures_util::stream::{self, StreamExt};
 use tokio::time::Instant;
 
 mod cache;
 mod task_projects;
 mod task_pull_requests;
-use super::blockers::{SessionBlockerView, blockers_from_task_details};
+use super::blockers::SessionBlockerView;
 #[cfg(test)]
 mod test_support;
 
-use cache::{merge_session_task_metadata, prune_session_task_metadata};
+use cache::{
+    BLOCKER_FETCH_TIMEOUT, BlockerFetcher, BlockerMetadata, fetch_task_blockers,
+    merge_session_task_metadata, prune_session_task_metadata,
+};
 use task_projects::fetch_task_projects;
 
 const CACHE_TTL: Duration = Duration::from_secs(30);
@@ -62,9 +64,11 @@ pub(super) struct SessionPullRequestInfo {
 #[derive(Clone)]
 pub(super) struct SessionEnrichmentCache {
     tq: Arc<RefreshingCache<SessionTaskMetadata, String>>,
+    blockers: Arc<RefreshingCache<BlockerMetadata, String>>,
     pull_requests:
         Arc<RefreshingCache<HashMap<PullRequestKey, Option<PrProgressInfo>>, PullRequestKey>>,
     task_fetcher: TaskMetadataFetcher,
+    blocker_fetcher: BlockerFetcher,
     pull_request_fetcher: PullRequestFetcher,
 }
 
@@ -75,6 +79,10 @@ impl SessionEnrichmentCache {
                 Box::pin(fetch_task_metadata(session_ids, previous))
             },
         );
+        let blocker_fetcher: BlockerFetcher =
+            Arc::new(|task_ids, previous| -> FetchFuture<BlockerMetadata> {
+                Box::pin(fetch_task_blockers(task_ids, previous))
+            });
         let pull_request_fetcher: PullRequestFetcher = Arc::new(
             |sessions,
              number_queries|
@@ -84,13 +92,38 @@ impl SessionEnrichmentCache {
                 })
             },
         );
-        Self::with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher)
+        Self::with_blocker_fetcher(
+            updates,
+            FETCH_TIMEOUT,
+            task_fetcher,
+            blocker_fetcher,
+            pull_request_fetcher,
+        )
     }
 
+    #[cfg(test)]
     fn with_fetchers(
         updates: EnrichmentUpdates,
         fetch_timeout: Duration,
         task_fetcher: TaskMetadataFetcher,
+        pull_request_fetcher: PullRequestFetcher,
+    ) -> Self {
+        let blocker_fetcher: BlockerFetcher =
+            Arc::new(|_, _| Box::pin(std::future::pending::<Result<BlockerMetadata, String>>()));
+        Self::with_blocker_fetcher(
+            updates,
+            fetch_timeout,
+            task_fetcher,
+            blocker_fetcher,
+            pull_request_fetcher,
+        )
+    }
+
+    fn with_blocker_fetcher(
+        updates: EnrichmentUpdates,
+        fetch_timeout: Duration,
+        task_fetcher: TaskMetadataFetcher,
+        blocker_fetcher: BlockerFetcher,
         pull_request_fetcher: PullRequestFetcher,
     ) -> Self {
         Self {
@@ -99,12 +132,18 @@ impl SessionEnrichmentCache {
                 fetch_timeout,
                 CACHE_TTL,
             )),
+            blockers: Arc::new(RefreshingCache::new(
+                updates.clone(),
+                BLOCKER_FETCH_TIMEOUT,
+                CACHE_TTL,
+            )),
             pull_requests: Arc::new(RefreshingCache::new(
                 updates.clone(),
                 fetch_timeout,
                 CACHE_TTL,
             )),
             task_fetcher,
+            blocker_fetcher,
             pull_request_fetcher,
         }
     }
@@ -123,7 +162,8 @@ impl SessionEnrichmentCache {
             .collect::<HashSet<_>>();
         let fetch_session_ids = session_ids.clone();
         let fetcher = Arc::clone(&self.task_fetcher);
-        self.tq
+        let mut metadata = self
+            .tq
             .get_or_refresh(
                 "tq",
                 session_ids,
@@ -136,22 +176,39 @@ impl SessionEnrichmentCache {
                     fetched_keys: |requested, _| requested.clone(),
                 },
             )
-            .await
+            .await;
+        let task_ids = metadata
+            .links
+            .values()
+            .flatten()
+            .map(|task| task.task_id.clone())
+            .collect::<HashSet<_>>();
+        if task_ids.is_empty() {
+            metadata.blockers.clear();
+            return metadata;
+        }
+        metadata.blockers = self.task_blockers(task_ids).await;
+        metadata
     }
 
     pub(super) async fn apply_tq_event(&self, event: &TqEvent) {
         match event {
             TqEvent::Connected => {
                 self.tq.invalidate(true).await;
+                self.blockers.invalidate(true).await;
                 self.tq.updates.notify();
             }
             TqEvent::Change(TqChangeEvent {
                 resource:
-                    TqChangeResource::Task
-                    | TqChangeResource::Project
-                    | TqChangeResource::AgentSession
-                    | TqChangeResource::Github
-                    | TqChangeResource::Unknown,
+                    TqChangeResource::Task | TqChangeResource::Github | TqChangeResource::Unknown,
+                ..
+            }) => {
+                self.tq.invalidate(false).await;
+                self.blockers.invalidate(false).await;
+                self.tq.updates.notify();
+            }
+            TqEvent::Change(TqChangeEvent {
+                resource: TqChangeResource::Project | TqChangeResource::AgentSession,
                 ..
             }) => {
                 self.tq.invalidate(false).await;
@@ -196,38 +253,6 @@ struct CacheState<T, K> {
     refresh_in_flight: bool,
     cache_ttl: Option<Duration>,
     generation: u64,
-}
-
-impl<T, K> RefreshingCache<T, K>
-where
-    T: Default,
-    K: Eq + Hash,
-{
-    fn new(updates: EnrichmentUpdates, fetch_timeout: Duration, cache_ttl: Duration) -> Self {
-        Self {
-            state: tokio::sync::Mutex::new(CacheState {
-                value: T::default(),
-                attempted_at: HashMap::new(),
-                failed_at: HashMap::new(),
-                last_requested: HashMap::new(),
-                refresh_in_flight: false,
-                cache_ttl: Some(cache_ttl),
-                generation: 0,
-            }),
-            updates,
-            fetch_timeout,
-        }
-    }
-
-    async fn invalidate(&self, stop_ttl: bool) {
-        let mut state = self.state.lock().await;
-        state.attempted_at.clear();
-        state.failed_at.clear();
-        state.generation = state.generation.wrapping_add(1);
-        if stop_ttl {
-            state.cache_ttl = None;
-        }
-    }
 }
 
 impl<T, K> RefreshingCache<T, K>
@@ -301,7 +326,8 @@ where
                     Err(_) => Err(format!("lookup exceeded {fetch_timeout:?}")),
                 };
                 let mut state = cache.state.lock().await;
-                if state.generation == generation {
+                let generation_matches = state.generation == generation;
+                if generation_matches {
                     let attempted_at = Instant::now();
                     for key in &fetched_keys {
                         state.attempted_at.insert(key.clone(), attempted_at);
@@ -313,9 +339,10 @@ where
                     }
                 }
                 match result {
-                    Ok(value) => {
+                    Ok(value) if generation_matches => {
                         (operations.merge)(&mut state.value, value, &fetched_keys);
                     }
+                    Ok(_) => {}
                     Err(error) => {
                         tracing::warn!(%error, resource, "Failed to refresh agent watch metadata; keeping cached values");
                     }
@@ -353,7 +380,7 @@ async fn fetch_task_metadata(
             task_projects: previous.task_projects,
             project_names: previous.project_names,
             github_links: previous.github_links,
-            blockers: previous.blockers,
+            blockers: HashMap::new(),
         });
     }
 
@@ -367,26 +394,6 @@ async fn fetch_task_metadata(
 
     let updated_at = task_update_timestamps(&tasks);
     let github_links = task_github_links(&tasks);
-    let mut blockers = HashMap::new();
-    let mut detail_results = stream::iter(task_ids.iter().cloned().map(|task_id| {
-        let client = &client;
-        async move { (task_id.clone(), client.task_details(&task_id).await) }
-    }))
-    .buffer_unordered(8);
-    while let Some((task_id, result)) = detail_results.next().await {
-        match result {
-            Ok(details) => {
-                blockers.insert(task_id, blockers_from_task_details(&details));
-            }
-            Err(error) => {
-                tracing::warn!(%error, task_id, "Failed to fetch agent watch tq task blockers");
-                if let Some(cached) = previous.blockers.get(&task_id) {
-                    blockers.insert(task_id, cached.clone());
-                }
-            }
-        }
-    }
-
     let (priorities, priority_order) = task_priority_metadata(tasks.clone());
     order_tasks_by_priority(&mut links, &priority_order);
     let (task_projects, project_names) = fetch_task_projects(
@@ -410,7 +417,7 @@ async fn fetch_task_metadata(
         task_projects,
         project_names,
         github_links,
-        blockers,
+        blockers: HashMap::new(),
     })
 }
 
@@ -547,6 +554,59 @@ mod tests {
             parent_task_id: None,
             is_closed: false,
         }
+    }
+
+    #[tokio::test]
+    async fn pending_blocker_refresh_does_not_block_task_metadata() {
+        let updates = EnrichmentUpdates::new();
+        let mut receiver = updates.subscribe();
+        let task_fetcher: TaskMetadataFetcher =
+            Arc::new(|session_ids, _| Box::pin(async move { Ok(metadata(session_ids)) }));
+        let blocker_fetcher: BlockerFetcher =
+            Arc::new(|_, _| Box::pin(std::future::pending::<Result<BlockerMetadata, String>>()));
+        let pull_request_fetcher: PullRequestFetcher =
+            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
+        let cache = SessionEnrichmentCache::with_blocker_fetcher(
+            updates,
+            FETCH_TIMEOUT,
+            task_fetcher,
+            blocker_fetcher,
+            pull_request_fetcher,
+        );
+        let session = session("session-a", None);
+
+        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
+        wait_for_refresh(&mut receiver).await;
+        let actual = cache.task_metadata(std::slice::from_ref(&session)).await;
+        let expected = metadata(HashSet::from([session.session_id]));
+
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn invalidating_a_task_removes_its_cached_blockers() {
+        let updates = EnrichmentUpdates::new();
+        let task_fetcher: TaskMetadataFetcher =
+            Arc::new(|_, previous| Box::pin(async move { Ok(previous) }));
+        let pull_request_fetcher: PullRequestFetcher =
+            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
+        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        cache.blockers.state.lock().await.value.insert(
+            "task-primary".to_string(),
+            vec![SessionBlockerView {
+                kind: crate::commands::agent::watch_web::blockers::SessionBlockerKind::TqTask,
+                title: "Complete a prerequisite".to_string(),
+                url: None,
+                state: crate::commands::agent::watch_web::blockers::SessionBlockerState::Waiting,
+            }],
+        );
+
+        cache.invalidate_blockers_for_task("task-primary").await;
+
+        assert_eq!(
+            cache.blockers.state.lock().await.value.clone(),
+            HashMap::new(),
+        );
     }
 
     #[rstest]

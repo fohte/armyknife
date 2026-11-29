@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
-use super::{Result, TqClient, TqError, TqTaskDetails, run_tq_command};
+use super::{Result, TqClient, TqError, TqTaskDetails, TqTaskStatus, run_tq_command};
 
 // `--blocked-by` replaces the full list, so serialize read-merge-write updates.
 static TASK_BLOCKER_UPDATE_LOCK: Mutex<()> = Mutex::const_new(());
@@ -13,7 +13,8 @@ pub struct TqTaskBlocker {
     pub id: String,
     pub number: u32,
     pub title: String,
-    pub status: String,
+    #[serde(default)]
+    pub status: TqTaskStatus,
 }
 
 /// A GitHub issue or pull request that blocks a tq task.
@@ -190,7 +191,7 @@ mod tests {
                     id: "task-prerequisite".to_string(),
                     number: 42,
                     title: "Prepare a component".to_string(),
-                    status: "todo".to_string(),
+                    status: TqTaskStatus::Todo,
                 }],
                 blocked_by_github_refs: vec![TqGithubBlockerRef {
                     owner: "example".to_string(),
@@ -292,7 +293,7 @@ mod tests {
                 id: "task-existing".to_string(),
                 number: 51,
                 title: "Sample prerequisite".to_string(),
-                status: "todo".to_string(),
+                status: TqTaskStatus::Todo,
             }],
             blocked_by_github_refs: Vec::new(),
             github_blockers: Vec::new(),
