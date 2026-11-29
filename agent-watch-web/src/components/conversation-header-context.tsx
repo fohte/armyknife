@@ -9,7 +9,7 @@ type ConversationHeaderContextProps = {
   isMobile?: boolean
   onOpenTasks?: () => void
   onSelectSession?: (id: string) => void
-  children?: ReactNode
+  desktopActions?: ReactNode
 }
 
 export function ConversationHeaderContext({
@@ -17,7 +17,7 @@ export function ConversationHeaderContext({
   isMobile = false,
   onOpenTasks = () => undefined,
   onSelectSession = () => undefined,
-  children,
+  desktopActions,
 }: ConversationHeaderContextProps) {
   const linkedTasks = getSessionTasks(session)
   const parent = session.parent
@@ -65,7 +65,7 @@ export function ConversationHeaderContext({
           ↑ Parent: {parent.title ?? 'session'}
         </a>
       ) : null}
-      {children}
+      {desktopActions}
     </div>
   )
 }
