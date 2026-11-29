@@ -145,6 +145,71 @@ export function useLinkedMessageWindow({
     [latestConversationRef],
   )
 
+  const exitLinkedWindow = useCallback(() => {
+    linkedWindowRef.current = false
+    linkedWindowMessageIdRef.current = null
+    linkedWindowEpochRef.current = undefined
+    resetPages(0)
+  }, [resetPages])
+
+  const pollLinkedWindow = useCallback(
+    async ({
+      sessionPath,
+      pendingPromptIdsQuery,
+      isCurrent,
+    }: RefreshLinkedMessageWindowOptions): Promise<LinkedMessageWindowRefresh> => {
+      let cursor =
+        latestCursorStartRef.current + latestMessagesRef.current.length
+      const confirmedQueuedPromptIds = new Set(
+        latestConversationRef.current?.confirmedQueuedPromptIds ?? [],
+      )
+      for (;;) {
+        const epochQuery =
+          linkedWindowEpochRef.current === undefined
+            ? ''
+            : `&epoch=${encodeURIComponent(linkedWindowEpochRef.current)}`
+        const result = await requestJson(
+          `${sessionPath}/messages?from=${String(cursor)}&limit=${String(pageLimit)}${epochQuery}${pendingPromptIdsQuery}`,
+          isConversationResponse,
+        )
+        if (!isCurrent()) return { kind: 'poll', error: null }
+        if (result.isErr()) return { kind: 'poll', error: result.error.message }
+        const response = result.value
+        if (
+          response.epochReset === true ||
+          response.start !== cursor ||
+          response.epoch !== linkedWindowEpochRef.current
+        ) {
+          exitLinkedWindow()
+          return { kind: 'normal' }
+        }
+        // Preserve loaded ranges so polling never moves seen messages back into the gap.
+        const nextMessages = [
+          ...latestMessagesRef.current,
+          ...response.messages,
+        ]
+        latestMessagesRef.current = nextMessages
+        setLatestMessages(nextMessages)
+        for (const queuedPromptId of response.confirmedQueuedPromptIds ?? []) {
+          confirmedQueuedPromptIds.add(queuedPromptId)
+        }
+        latestConversationRef.current = {
+          ...response,
+          start: latestStartRef.current,
+          total: response.total + linkedWindowDisplayOffsetRef.current,
+          messages: nextMessages,
+          ...(confirmedQueuedPromptIds.size === 0
+            ? {}
+            : { confirmedQueuedPromptIds: [...confirmedQueuedPromptIds] }),
+        }
+        cursor += response.messages.length
+        if (cursor >= response.total || response.messages.length === 0) break
+      }
+      return { kind: 'poll', error: null }
+    },
+    [exitLinkedWindow, latestConversationRef, pageLimit],
+  )
+
   const loadNewer = useCallback(() => {
     if (!linkedWindowRef.current || loadingNewerRef.current) return
     const requestedEpoch = linkedWindowEpochRef.current
@@ -214,7 +279,7 @@ export function useLinkedMessageWindow({
     setError,
   ])
 
-  const refreshLinkedMessageWindow = useCallback(
+  const lookupLinkedMessage = useCallback(
     async ({
       sessionPath,
       requestedLinkedMessageId,
@@ -222,72 +287,6 @@ export function useLinkedMessageWindow({
       pendingPromptIdsQuery,
       isCurrent,
     }: RefreshLinkedMessageWindowOptions): Promise<LinkedMessageWindowRefresh> => {
-      if (
-        linkedWindowRef.current &&
-        requestedLinkedMessageId !== null &&
-        requestedLinkedMessageId !== linkedWindowMessageIdRef.current
-      ) {
-        linkedWindowRef.current = false
-        linkedWindowMessageIdRef.current = null
-        linkedWindowEpochRef.current = undefined
-        resetPages(0)
-      }
-
-      if (linkedWindowRef.current) {
-        let cursor =
-          latestCursorStartRef.current + latestMessagesRef.current.length
-        const confirmedQueuedPromptIds = new Set(
-          latestConversationRef.current?.confirmedQueuedPromptIds ?? [],
-        )
-        for (;;) {
-          const epochQuery =
-            linkedWindowEpochRef.current === undefined
-              ? ''
-              : `&epoch=${encodeURIComponent(linkedWindowEpochRef.current)}`
-          const result = await requestJson(
-            `${sessionPath}/messages?from=${String(cursor)}&limit=${String(pageLimit)}${epochQuery}${pendingPromptIdsQuery}`,
-            isConversationResponse,
-          )
-          if (!isCurrent()) return { kind: 'poll', error: null }
-          if (result.isErr())
-            return { kind: 'poll', error: result.error.message }
-          const response = result.value
-          if (
-            response.start !== cursor ||
-            response.epoch !== linkedWindowEpochRef.current
-          ) {
-            return {
-              kind: 'poll',
-              error: 'The linked conversation window changed while loading.',
-            }
-          }
-          const nextMessages = [
-            ...latestMessagesRef.current,
-            ...response.messages,
-          ]
-          latestMessagesRef.current = nextMessages
-          setLatestMessages(nextMessages)
-          for (const queuedPromptId of response.confirmedQueuedPromptIds ??
-            []) {
-            confirmedQueuedPromptIds.add(queuedPromptId)
-          }
-          latestConversationRef.current = {
-            ...response,
-            start: latestStartRef.current,
-            total: response.total + linkedWindowDisplayOffsetRef.current,
-            messages: nextMessages,
-            ...(confirmedQueuedPromptIds.size === 0
-              ? {}
-              : { confirmedQueuedPromptIds: [...confirmedQueuedPromptIds] }),
-          }
-          cursor += response.messages.length
-          if (cursor >= response.total || response.messages.length === 0) {
-            break
-          }
-        }
-        return { kind: 'poll', error: null }
-      }
-
       if (requestedLinkedMessageId === null) return { kind: 'normal' }
       const shouldLookupLinkedMessage =
         loadedConversation === null ||
@@ -369,10 +368,7 @@ export function useLinkedMessageWindow({
           setLatestPage(tailStart, [], null)
         }
       } else {
-        linkedWindowRef.current = false
-        linkedWindowMessageIdRef.current = null
-        linkedWindowEpochRef.current = undefined
-        resetPages(0)
+        exitLinkedWindow()
         if (
           aroundFailure.messageNotFound &&
           resolvedMissingMessageIdRef.current !== aroundMessageId
@@ -390,7 +386,7 @@ export function useLinkedMessageWindow({
       }
     },
     [
-      latestConversationRef,
+      exitLinkedWindow,
       onMessageMissingRef,
       pageLimit,
       resetPages,
@@ -400,26 +396,36 @@ export function useLinkedMessageWindow({
     ],
   )
 
+  const refreshLinkedMessageWindow = useCallback(
+    (options: RefreshLinkedMessageWindowOptions) => {
+      if (
+        linkedWindowRef.current &&
+        options.requestedLinkedMessageId !== null &&
+        options.requestedLinkedMessageId !== linkedWindowMessageIdRef.current
+      ) {
+        exitLinkedWindow()
+      }
+
+      if (linkedWindowRef.current) return pollLinkedWindow(options)
+      return lookupLinkedMessage(options)
+    },
+    [exitLinkedWindow, lookupLinkedMessage, pollLinkedWindow],
+  )
+
   const returnToLatest = useCallback(() => {
     requestGeneration.current += 1
-    linkedWindowRef.current = false
-    linkedWindowMessageIdRef.current = null
-    linkedWindowEpochRef.current = undefined
+    exitLinkedWindow()
     forceLatestRequestRef.current = true
-    resetPages(0)
     void refreshRef.current?.()
-  }, [refreshRef, requestGeneration, resetPages])
+  }, [exitLinkedWindow, refreshRef, requestGeneration])
 
   useEffect(() => {
-    linkedWindowRef.current = false
-    linkedWindowMessageIdRef.current = null
-    linkedWindowEpochRef.current = undefined
-    resetPages(0)
+    exitLinkedWindow()
     return () => {
       newerRequestGeneration.current += 1
       loadingNewerRef.current = false
     }
-  }, [resetPages, sessionId])
+  }, [exitLinkedWindow, sessionId])
 
   return {
     forceLatestRequestRef,

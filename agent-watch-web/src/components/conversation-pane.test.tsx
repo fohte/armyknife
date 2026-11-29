@@ -2104,6 +2104,159 @@ it('clears linked pages when a replacement message lookup fails', async () => {
   })
 })
 
+it('reloads the latest range when linked polling resets its epoch', async () => {
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-epoch-linked-message',
+    text: 'The linked message.',
+  }
+  const tailMessages: ChatItem[] = [
+    { type: 'assistant', id: 'fixture-epoch-tail-1', text: 'Tail one.' },
+    { type: 'assistant', id: 'fixture-epoch-tail-2', text: 'Tail two.' },
+  ]
+  const latestMessages: ChatItem[] = [
+    { type: 'assistant', id: 'fixture-rebased-latest', text: 'Latest view.' },
+  ]
+  const messageRequestPaths: string[] = []
+  let refreshConversation = () => {
+    throw new Error('The linked conversation refresh was not set')
+  }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      messageRequestPaths.push(url)
+      if (
+        url ===
+        '/api/sessions/sample-session/messages?around=fixture-epoch-linked-message'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: [linkedMessage],
+            backgroundTasks: [],
+            start: 0,
+            total: 3,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-old-epoch',
+            olderCursor: 'fixture-old-epoch',
+          }),
+        )
+      }
+      if (
+        url ===
+        '/api/sessions/sample-session/messages?from=1&limit=100&epoch=fixture-old-epoch'
+      ) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(tailMessages, [], {
+              start: 1,
+              total: 3,
+              epoch: 'fixture-old-epoch',
+            }),
+          ),
+        )
+      }
+      if (
+        url ===
+        '/api/sessions/sample-session/messages?from=3&limit=100&epoch=fixture-old-epoch'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: latestMessages,
+            backgroundTasks: [],
+            start: 0,
+            total: 3,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-new-epoch',
+            epochReset: true,
+          }),
+        )
+      }
+      if (
+        url ===
+        '/api/sessions/sample-session/messages?from=0&epoch=fixture-old-epoch&olderCursor=fixture-old-epoch'
+      ) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(latestMessages, [], {
+              start: 0,
+              total: 1,
+              epoch: 'fixture-new-epoch',
+              epochReset: true,
+            }),
+          ),
+        )
+      }
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  function LinkedEpochHarness() {
+    const [refreshKey, setRefreshKey] = useState(0)
+    refreshConversation = () => {
+      setRefreshKey(1)
+    }
+    return (
+      <ConversationPane
+        session={session}
+        refreshKey={refreshKey}
+        sessionTreeRefreshKey={0}
+        linkedMessage={{
+          id: 'fixture-epoch-linked-message',
+          onConsumed: () => undefined,
+        }}
+        onSelectSession={() => undefined}
+      />
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <LinkedEpochHarness />
+      </SessionOperationProvider>,
+    )
+  })
+  await waitForState(
+    () => container.querySelector('.conversation-back-to-latest') !== null,
+  )
+  act(() => refreshConversation())
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-back-to-latest') === null &&
+      container.querySelector('[data-message-id="fixture-rebased-latest"]') !==
+        null,
+  )
+
+  const snapshot = () => ({
+    messageRequestPaths,
+    linkedAnchorVisible:
+      container.querySelector(
+        '[data-message-id="fixture-epoch-linked-message"]',
+      ) !== null,
+    latestMessageVisible:
+      container.querySelector('[data-message-id="fixture-rebased-latest"]') !==
+      null,
+    backToLatestVisible:
+      container.querySelector('.conversation-back-to-latest') !== null,
+  })
+  expect(snapshot()).toEqual({
+    messageRequestPaths: [
+      '/api/sessions/sample-session/messages?around=fixture-epoch-linked-message',
+      '/api/sessions/sample-session/messages?from=1&limit=100&epoch=fixture-old-epoch',
+      '/api/sessions/sample-session/messages?from=3&limit=100&epoch=fixture-old-epoch',
+      '/api/sessions/sample-session/messages?from=0&epoch=fixture-old-epoch&olderCursor=fixture-old-epoch',
+    ],
+    linkedAnchorVisible: false,
+    latestMessageVisible: true,
+    backToLatestVisible: false,
+  })
+})
+
 it('confirms a linked-window message from the initial tail response', async () => {
   const queuedPromptId = 'fixture-queued-prompt'
   const linkedMessage: ChatItem = {
@@ -2387,11 +2540,10 @@ it('confirms a message sent in a linked window from tail polling', async () => {
     pendingOperations: container.querySelector(
       '[data-testid="pending-window-operations"]',
     )?.textContent,
-    queuedMessageVisible:
-      container
-        .querySelector('.conversation-scroll')
-        ?.textContent.includes('A prompt sent from the linked window.') ??
-      false,
+    queuedMessageTexts: Array.from(
+      container.querySelectorAll('.chat-user-group .chat-user-message'),
+      (element) => element.textContent,
+    ),
   })
   expect(snapshot()).toEqual({
     requestPaths: [
@@ -2401,7 +2553,7 @@ it('confirms a message sent in a linked window from tail polling', async () => {
     ],
     pollRequest: `/api/sessions/sample-session/messages?from=101&limit=100&epoch=fixture-linked-epoch&pendingPromptIds=${queuedPromptId}`,
     pendingOperations: '',
-    queuedMessageVisible: true,
+    queuedMessageTexts: ['A prompt sent from the linked window.'],
   })
 })
 
