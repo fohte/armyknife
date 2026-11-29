@@ -2595,6 +2595,19 @@ it('shows a new rewrite band while keeping previous edits in re-edit mode', () =
   const snapshot = () => ({
     band: container.querySelector('.review-document-conflict-band')
       ?.textContent,
+    noticesBeforeTitle: (() => {
+      const notices = container.querySelector(
+        '.review-document-navigation-notices',
+      )
+      const title = container.querySelector('.review-document-title-field')
+      return (
+        notices !== null &&
+        title !== null &&
+        (notices.compareDocumentPosition(title) &
+          Node.DOCUMENT_POSITION_FOLLOWING) !==
+          0
+      )
+    })(),
     previousEdits: Array.from(
       container.querySelectorAll('.review-document-previous-edits li'),
       (edit) => edit.textContent,
@@ -2602,6 +2615,7 @@ it('shows a new rewrite band while keeping previous edits in re-edit mode', () =
   })
   expect(snapshot()).toEqual({
     band: 'Updated by the agent · your edits are keptCompare',
+    noticesBeforeTitle: true,
     previousEdits: ['PR titleMy first editCopy'],
   })
 })

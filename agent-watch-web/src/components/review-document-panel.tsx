@@ -285,6 +285,8 @@ export function ReviewDocumentPanel({
         visibleFrontmatterEntries !== null &&
         visibleFrontmatterEntries.length > 0
       : frontmatter !== null && showFrontmatterEntries
+  const showConflictBand =
+    conflict === 'band' || (conflict === 'reedit' && newerVersionAvailable)
 
   return (
     <article
@@ -302,6 +304,30 @@ export function ReviewDocumentPanel({
         }
         canSave={canSave}
         busy={busy}
+        notices={
+          showConflictBand || previousEdits.length > 0 ? (
+            <>
+              {showConflictBand ? (
+                <ReviewDocumentPanelConflictStatus
+                  conflict={conflict}
+                  syncedAt={null}
+                  conflictUpdatedAt={conflictUpdatedAt}
+                  newerVersionAvailable={newerVersionAvailable}
+                  refreshError={null}
+                  onCompare={onCompare}
+                />
+              ) : null}
+              {previousEdits.length > 0 ? (
+                <PreviousReviewDocumentEdits
+                  edits={previousEdits}
+                  loadedAt={reeditLoadedAt}
+                  dismissed={reeditBannerDismissed}
+                  onDismiss={onDismissReeditBanner}
+                />
+              ) : null}
+            </>
+          ) : null
+        }
         onTitleChange={(title) => {
           if (isJsonObject(frontmatter)) {
             onFrontmatterChange({ ...frontmatter, title })
@@ -311,7 +337,7 @@ export function ReviewDocumentPanel({
       />
       <div className="review-document-content">
         <ReviewDocumentPanelConflictStatus
-          conflict={conflict}
+          conflict={showConflictBand ? 'none' : conflict}
           syncedAt={syncedAt}
           conflictUpdatedAt={conflictUpdatedAt}
           newerVersionAvailable={newerVersionAvailable}
@@ -331,14 +357,6 @@ export function ReviewDocumentPanel({
           />
         ) : (
           <>
-            {previousEdits.length > 0 ? (
-              <PreviousReviewDocumentEdits
-                edits={previousEdits}
-                loadedAt={reeditLoadedAt}
-                dismissed={reeditBannerDismissed}
-                onDismiss={onDismissReeditBanner}
-              />
-            ) : null}
             {isIssueDocument && (!isIssueDraft || showIssueDraftEditor) ? (
               <ReviewDocumentPreview
                 mode="frontmatter"

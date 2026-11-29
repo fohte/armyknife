@@ -23,6 +23,12 @@
   font-size: 12px;
 }
 
+.review-document-navigation-notices {
+  display: flex;
+  flex-direction: column;
+  margin-inline: -18px;
+}
+
 .review-document-kind {
   flex: 0 0 auto;
   border: 1px solid #3f3f46;

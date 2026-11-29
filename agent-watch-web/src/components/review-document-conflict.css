@@ -308,6 +308,10 @@
   background: #0c1626;
 }
 
+.review-document-navigation-notices .review-document-previous-edits {
+  margin-top: 0;
+}
+
 .review-document-reedit-heading {
   display: flex;
   align-items: center;
@@ -383,6 +387,10 @@
     align-items: stretch;
     flex-direction: column;
     padding: 8px 16px;
+  }
+
+  .review-document-navigation-notices {
+    margin-inline: -16px;
   }
 
   .review-document-conflict-band > span {

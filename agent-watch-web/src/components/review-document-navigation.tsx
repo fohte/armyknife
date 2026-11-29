@@ -1,5 +1,7 @@
 import '#components/review-document-navigation.css'
 
+import type { ReactNode } from 'react'
+
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
 import { usePageClockTime } from '#use-page-clock-time'
 
@@ -7,6 +9,7 @@ type ReviewDocumentNavigationProps = {
   summary?: ReviewDocumentSummary
   summaries?: readonly ReviewDocumentSummary[]
   title?: string
+  notices?: ReactNode
   canSave?: boolean
   busy?: boolean
   onTitleChange?: (title: string) => void
@@ -141,6 +144,7 @@ export function ReviewDocumentNavigation({
   summary,
   summaries = [],
   title = '',
+  notices,
   canSave = true,
   busy = false,
   onTitleChange,
@@ -206,6 +210,11 @@ export function ReviewDocumentNavigation({
                 <EditorStatus summary={summary} />
               </span>
             </div>
+            {notices == null ? null : (
+              <div className="review-document-navigation-notices">
+                {notices}
+              </div>
+            )}
             {summary.kind === 'pr_draft' ? (
               <label className="review-document-title-field">
                 <span className="review-document-title-label">
