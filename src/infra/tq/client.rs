@@ -16,9 +16,11 @@ use super::events::TqEventSubscription;
 use crate::infra::external_tool::ExternalTool;
 use crate::infra::process;
 
+mod blockers;
 mod checklist;
 mod task_query;
 
+pub use blockers::{TqGithubBlocker, TqTaskBlocker};
 pub use checklist::{TqChecklist, TqChecklistItem, TqGithubLink};
 
 const PROJECT_LIST_ARGS: &[&str] = &["project", "list", "--context", "all", "--status", "all"];
@@ -92,6 +94,12 @@ pub struct SessionTasks {
 pub struct TqTaskDetails {
     pub id: String,
     pub number: u32,
+    #[serde(default)]
+    pub blocked_by: Vec<TqTaskBlocker>,
+    #[serde(default)]
+    pub blocked_by_github_refs: Vec<String>,
+    #[serde(default)]
+    pub github_blockers: Vec<TqGithubBlocker>,
     #[serde(default)]
     pub github_links: Vec<TqGithubLink>,
 }
