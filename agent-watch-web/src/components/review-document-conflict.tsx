@@ -303,6 +303,11 @@ function PreviousEdit({
     <li>
       <div>
         <strong>{edit.field}</strong>
+        {edit.sectionOrder === undefined ? null : (
+          <span className="review-document-previous-edit-order">
+            Your section order: {edit.sectionOrder.join(' → ')}
+          </span>
+        )}
         {edit.isBodySection === true ? (
           <pre>
             {changedLines.map((line, index) => (

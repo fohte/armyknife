@@ -68,7 +68,16 @@ function DismissibleReeditPanel({ onDismiss }: { onDismiss: () => void }) {
       conflict="reedit"
       reeditLoadedAt="2026-11-29T09:35:00.000Z"
       reeditBannerDismissed={dismissed}
-      previousEdits={[{ field: 'PR title', value: 'My title' }]}
+      previousEdits={[
+        { field: 'PR title', value: 'My title' },
+        {
+          field: '## New',
+          before: '',
+          value: 'Novel.',
+          isBodySection: true,
+          sectionOrder: ['## What', '## Why', '## New'],
+        },
+      ]}
       onDismissReeditBanner={() => {
         setDismissed(true)
         onDismiss()
@@ -2638,6 +2647,9 @@ it('dismisses the loaded latest notice and keeps the previous edits', async () =
 
   const snapshot = () => ({
     band: container.querySelector('.review-document-reedit-heading') !== null,
+    sectionOrder:
+      container.querySelector('.review-document-previous-edit-order')
+        ?.textContent ?? null,
     previousEdits: Array.from(
       container.querySelectorAll('.review-document-previous-edits li'),
       (edit) => edit.textContent,
@@ -2646,7 +2658,11 @@ it('dismisses the loaded latest notice and keeps the previous edits', async () =
   })
   expect(snapshot()).toEqual({
     band: false,
-    previousEdits: ['PR titleMy titleCopy'],
+    sectionOrder: 'Your section order: ## What → ## Why → ## New',
+    previousEdits: [
+      'PR titleMy titleCopy',
+      '## NewYour section order: ## What → ## Why → ## New+ Novel.Copy',
+    ],
     dismissCount: 1,
   })
 })

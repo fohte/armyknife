@@ -263,6 +263,77 @@ it.each([
   },
 )
 
+it('keeps a mixed section reorder available without reporting a Body order card', () => {
+  const base: ReviewDocumentResponse = {
+    id: 'fixture-draft',
+    revision: 'fixture-opened-revision',
+    frontmatter: {},
+    body: bodyWithTwoSections,
+  }
+  const yours: ReviewDocumentResponse = {
+    ...base,
+    body: `${bodyWithReorderedSections}\n\n## New\nNovel.`,
+  }
+  const latest: ReviewDocumentResponse = {
+    ...base,
+    revision: 'fixture-latest-revision',
+  }
+
+  const snapshot = () => ({
+    comparison: reviewDocumentConflictFields(base, yours, latest).map(
+      ({ field }) => field,
+    ),
+    previousEdits: reviewDocumentPreviousEdits(base, yours).map(
+      ({ field, sectionOrder }) => ({
+        field,
+        sectionOrder: sectionOrder ?? null,
+      }),
+    ),
+  })
+  expect(snapshot()).toEqual({
+    comparison: ['## New'],
+    previousEdits: [
+      { field: '## New', sectionOrder: ['## What', '## Why', '## New'] },
+    ],
+  })
+})
+
+it('keeps a reordered section list available when another section was removed', () => {
+  const base: ReviewDocumentResponse = {
+    id: 'fixture-draft',
+    revision: 'fixture-opened-revision',
+    frontmatter: {},
+    body: `${bodyWithTwoSections}\n\n## When\nTrigger.`,
+  }
+  const yours: ReviewDocumentResponse = {
+    ...base,
+    body: bodyWithReorderedSections,
+  }
+  const latest: ReviewDocumentResponse = {
+    ...base,
+    revision: 'fixture-latest-revision',
+  }
+
+  const snapshot = () => ({
+    comparison: reviewDocumentConflictFields(base, yours, latest).map(
+      ({ field }) => field,
+    ),
+    previousEdits: reviewDocumentPreviousEdits(base, yours).map(
+      ({ field, value, sectionOrder }) => ({
+        field,
+        value,
+        sectionOrder: sectionOrder ?? null,
+      }),
+    ),
+  })
+  expect(snapshot()).toEqual({
+    comparison: ['## When'],
+    previousEdits: [
+      { field: '## When', value: '', sectionOrder: ['## What', '## Why'] },
+    ],
+  })
+})
+
 it.each([
   {
     name: 'the user leaves the body unchanged',

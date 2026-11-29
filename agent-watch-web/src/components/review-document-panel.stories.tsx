@@ -832,6 +832,37 @@ export const PhoneLatestDraftKeepsPreviousEditsAvailable: Story = {
   decorators: [phoneViewport],
 }
 
+export const ReorderedSectionsRemainVisibleWhenASectionWasAdded: Story = {
+  name: 'The re-edit card records section order when you also add a section.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    frontmatter: latestConflictDocument.frontmatter,
+    body: latestConflictDocument.body,
+    conflict: 'reedit',
+    previousEdits: [
+      {
+        field: '## New',
+        before: '',
+        value: 'Novel.',
+        isBodySection: true,
+        sectionOrder: ['## What', '## Why', '## New'],
+      },
+    ],
+    reeditLoadedAt: '2026-11-29T05:21:00.000Z',
+  },
+  decorators: [desktopViewport],
+}
+
+export const PhoneReorderedSectionsRemainVisibleWhenASectionWasAdded: Story = {
+  name: 'The phone re-edit card records section order after a section was added.',
+  args: {
+    ...ReorderedSectionsRemainVisibleWhenASectionWasAdded.args,
+    isMobile: true,
+  },
+  decorators: [phoneViewport],
+}
+
 export const RewriteDuringReeditShowsTheConflictBand: Story = {
   name: 'A second rewrite shows the conflict band while keeping previous edits.',
   args: {

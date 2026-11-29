@@ -8,6 +8,7 @@ export type ReviewDocumentPreviousEdit = {
   value: string
   before?: string
   isBodySection?: boolean
+  sectionOrder?: readonly string[]
 }
 
 export type ReviewDocumentFieldChange = {
@@ -81,6 +82,10 @@ export function reviewDocumentPreviousEdits(
     const orderChanged =
       sectionSequenceChanged &&
       hasSameSectionMembership(beforeSections, afterSections)
+    const sharedSectionOrderChanged = hasSharedSectionOrderChanged(
+      beforeSections,
+      afterSections,
+    )
     const sectionIds = new Set([
       ...beforeSections.map(({ id }) => id),
       ...afterSections.map(({ id }) => id),
@@ -113,6 +118,16 @@ export function reviewDocumentPreviousEdits(
         before: beforeOrder,
         isBodySection: true,
       })
+    } else if (sharedSectionOrderChanged) {
+      const bodyEditIndex = edits.findIndex(
+        ({ isBodySection }) => isBodySection === true,
+      )
+      if (bodyEditIndex !== -1) {
+        edits[bodyEditIndex] = {
+          ...edits[bodyEditIndex],
+          sectionOrder: afterSections.map(({ field }) => field),
+        }
+      }
     }
   }
   return edits
@@ -276,6 +291,21 @@ function hasSameSectionMembership(
   const leftFields = left.map(({ field }) => field).sort()
   const rightFields = right.map(({ field }) => field).sort()
   return leftFields.every((field, index) => field === rightFields[index])
+}
+
+function hasSharedSectionOrderChanged(
+  before: ReturnType<typeof splitBodySections>,
+  after: ReturnType<typeof splitBodySections>,
+) {
+  const afterIds = new Set(after.map(({ id }) => id))
+  const beforeIds = new Set(before.map(({ id }) => id))
+  const beforeSharedOrder = before
+    .filter(({ id }) => afterIds.has(id))
+    .map(({ id }) => id)
+  const afterSharedOrder = after
+    .filter(({ id }) => beforeIds.has(id))
+    .map(({ id }) => id)
+  return beforeSharedOrder.some((id, index) => id !== afterSharedOrder[index])
 }
 
 function normalizeSectionContent(value: string, sequenceChanged: boolean) {

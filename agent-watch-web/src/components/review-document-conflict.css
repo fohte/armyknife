@@ -361,6 +361,11 @@
   color: #93c5fd;
 }
 
+.review-document-previous-edit-order {
+  color: #93c5fd;
+  font-size: 11px;
+}
+
 .review-document-previous-edits pre {
   color: #dbeafe;
   font-size: 12px;
