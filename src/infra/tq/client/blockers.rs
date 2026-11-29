@@ -197,6 +197,7 @@ mod tests {
                     },
                 ],
                 github_links: Vec::new(),
+                subtasks: Vec::new(),
             },
         );
     }

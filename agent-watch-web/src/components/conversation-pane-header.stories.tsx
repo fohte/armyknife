@@ -128,7 +128,86 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const SessionContextAndActionsAreVisible: Story = {
-  name: 'The header shows session context and actions',
+  name: 'The desktop header has no parent or worktree branch',
+}
+
+export const DesktopHeaderShowsParentAndBranch: Story = {
+  name: 'The desktop header shows its parent and worktree branch',
+  args: {
+    session: {
+      ...session,
+      task: {
+        id: 'story-desktop-task',
+        number: 2048,
+        title: 'Improve request reliability across delivery paths',
+        priority: 1,
+      },
+      tasks: [
+        {
+          id: 'story-desktop-task',
+          number: 2048,
+          title: 'Improve request reliability across delivery paths',
+          priority: 1,
+        },
+      ],
+      parent: {
+        id: 'story-parent-session',
+        title: 'Coordinate queue maintenance',
+      },
+      branch: 'feature/queue-recovery',
+      worktreePath: '/workspace/sample/project/.worktrees/queue-recovery',
+    },
+  },
+}
+
+export const DesktopHeaderAt480Pixels: Story = {
+  name: 'The desktop header truncates labels but preserves the task reference',
+  args: {
+    actions: { ...actions, openInTerminal: false },
+    session: {
+      ...session,
+      title: 'Review the retry flow',
+      task: {
+        id: 'story-narrow-task',
+        number: 2048,
+        title: 'Keep retry handling clear across every delivery path',
+        priority: 1,
+      },
+      tasks: [
+        {
+          id: 'story-narrow-task',
+          number: 2048,
+          title: 'Keep retry handling clear across every delivery path',
+          priority: 1,
+        },
+      ],
+      repo: 'example/service',
+      parent: {
+        id: 'story-long-parent',
+        title: 'Coordinate delivery across dependent services and workflows',
+      },
+      branch: 'feature/preserve-task-reference-before-branch-tail',
+    },
+  },
+  decorators: [
+    (Story) => (
+      <div className="conversation-pane" style={{ width: 480, height: 96 }}>
+        <Story />
+      </div>
+    ),
+  ],
+}
+
+export const DesktopHeaderShowsTheWorktreePath: Story = {
+  name: 'The desktop header shows the worktree path tooltip',
+  args: {
+    worktreePathTooltipOpen: true,
+    session: {
+      ...session,
+      branch: 'feature/queue-recovery',
+      worktreePath: '/workspace/sample/project/.worktrees/queue-recovery',
+    },
+  },
 }
 
 export const EditingTheSessionTitle: Story = {
@@ -148,7 +227,7 @@ export const EditingTheSessionTitleOnMobile: Story = {
 }
 
 export const MobileHeaderShowsTaskAndRepository: Story = {
-  name: 'The mobile header keeps the task and repository on its second row',
+  name: 'The mobile header shows repository and task without a parent',
   args: {
     isMobile: true,
     session: {
@@ -187,6 +266,65 @@ export const MobileHeaderShowsTaskAndRepository: Story = {
     ],
     onLater: () => undefined,
     onClose: () => undefined,
+  },
+}
+
+export const MobileHeaderShowsParent: Story = {
+  name: 'The mobile header shows its parent above the session title',
+  args: {
+    isMobile: true,
+    session: {
+      ...session,
+      parent: {
+        id: 'story-parent-session',
+        title: 'Coordinate queue maintenance',
+      },
+      branch: 'feature/queue-recovery',
+      worktreePath: '/workspace/sample/project/.worktrees/queue-recovery',
+    },
+  },
+}
+
+export const MobileHeaderClampsLongTitleWithParent: Story = {
+  name: 'The mobile header clamps a long title to two lines below its parent',
+  args: {
+    isMobile: true,
+    session: {
+      ...session,
+      title:
+        'Review recurring delivery failures across multiple retry stages and keep requests ordered',
+      parent: {
+        id: 'story-parent-session',
+        title: 'Coordinate recovery work',
+      },
+    },
+  },
+}
+
+export const MobileHeaderShowsAnUntitledParent: Story = {
+  name: 'The mobile header labels an untitled parent as an untitled session',
+  args: {
+    isMobile: true,
+    session: {
+      ...session,
+      parent: {
+        id: 'story-parent-session',
+        title: null,
+      },
+    },
+  },
+}
+
+export const MobileHeaderShowsWorktreePath: Story = {
+  name: 'The mobile header shows the worktree path after a long press',
+  args: {
+    isMobile: true,
+    worktreePathTooltipOpen: true,
+    session: {
+      ...session,
+      branch: 'feature/queue-recovery',
+      worktreePath: '/workspace/sample/project/.worktrees/queue-recovery',
+    },
   },
 }
 

@@ -1,5 +1,66 @@
 # Changelog
 
+## [0.1.1042](https://github.com/fohte/armyknife/compare/v0.1.1041...v0.1.1042) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** open linked messages ([#2522](https://github.com/fohte/armyknife/issues/2522)) ([e7f6a55](https://github.com/fohte/armyknife/commit/e7f6a5566cb9b38fe75189f2dfa12f3e0898c93f))
+
+## [0.1.1041](https://github.com/fohte/armyknife/compare/v0.1.1040...v0.1.1041) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** show session context ([#2520](https://github.com/fohte/armyknife/issues/2520)) ([b80389a](https://github.com/fohte/armyknife/commit/b80389a902e5413870ad05d80e6e49ba15289371))
+
+## [0.1.1040](https://github.com/fohte/armyknife/compare/v0.1.1039...v0.1.1040) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent:** keep Codex parent transcript path ([#2517](https://github.com/fohte/armyknife/issues/2517)) ([66d0452](https://github.com/fohte/armyknife/commit/66d0452bfb4a747b224a234364524ea1aa88941b))
+
+## [0.1.1039](https://github.com/fohte/armyknife/compare/v0.1.1038...v0.1.1039) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent:** ignore Codex dialog rows as drafts ([#2516](https://github.com/fohte/armyknife/issues/2516)) ([09c475f](https://github.com/fohte/armyknife/commit/09c475fb68c8a529dc6857bf89c66072acfae109))
+
+## [0.1.1038](https://github.com/fohte/armyknife/compare/v0.1.1037...v0.1.1038) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** add stable message IDs ([#2514](https://github.com/fohte/armyknife/issues/2514)) ([f382ae2](https://github.com/fohte/armyknife/commit/f382ae22883a31202c0ee7d9bc82bd6429d2f9a7))
+
+## [0.1.1037](https://github.com/fohte/armyknife/compare/v0.1.1036...v0.1.1037) (2026-11-29)
+
+
+### Bug Fixes
+
+* **gh/pr-merge:** block merge with open lower PRs ([#2512](https://github.com/fohte/armyknife/issues/2512)) ([921d136](https://github.com/fohte/armyknife/commit/921d1367e77402b7f89ef9d892d542a6e957de95))
+
+## [0.1.1036](https://github.com/fohte/armyknife/compare/v0.1.1035...v0.1.1036) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** add Later wait candidates ([#2511](https://github.com/fohte/armyknife/issues/2511)) ([76a5ad1](https://github.com/fohte/armyknife/commit/76a5ad1243d3679d52fc1b4a1a627ecc2cbf7586))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** follow draft updates ([#2509](https://github.com/fohte/armyknife/issues/2509)) ([db486c9](https://github.com/fohte/armyknife/commit/db486c94a13d2653b2d9b0c186c1f0ab783f0b69))
+
+## [0.1.1035](https://github.com/fohte/armyknife/compare/v0.1.1034...v0.1.1035) (2026-11-29)
+
+
+### Bug Fixes
+
+* **gh/pr-merge:** merge upper PR with lower PRs ([#2507](https://github.com/fohte/armyknife/issues/2507)) ([2d2a06d](https://github.com/fohte/armyknife/commit/2d2a06d85efad798408890b3a71d8551fb68498e))
+
 ## [0.1.1034](https://github.com/fohte/armyknife/compare/v0.1.1033...v0.1.1034) (2026-11-29)
 
 

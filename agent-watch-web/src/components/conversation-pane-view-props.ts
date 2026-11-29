@@ -9,6 +9,7 @@ import type {
   PendingPermissionActions,
   PermissionRequestIdentity,
 } from '#components/permission-card'
+import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
 import type {
   BackgroundTask,
   ChatItem,
@@ -28,6 +29,7 @@ export type ConversationPaneViewProps = {
   sessions?: readonly Session[]
   sessionLinkTargets?: readonly SessionLinkTarget[]
   messages: readonly ChatItem[]
+  linkedMessage?: LinkedConversationMessage | null
   messageImageSources?: Record<string, Record<string, string | null>>
   start?: number
   epoch?: string | undefined

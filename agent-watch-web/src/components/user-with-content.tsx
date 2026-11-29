@@ -126,6 +126,7 @@ export function UserWithContent({
     <article
       className="chat-user-group"
       data-conversation-index={conversationIndex}
+      data-message-id={'id' in message ? message.id : undefined}
       data-command-result={isCommandResultMessage ? 'true' : undefined}
       data-command-output-highlighted={
         commandOutputHighlighted ? 'true' : undefined

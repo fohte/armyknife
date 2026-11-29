@@ -589,6 +589,7 @@ mod tests {
         let mut conversation = ConversationResponse {
             messages: (0..4)
                 .map(|index| ChatItem::Assistant {
+                    id: None,
                     text: format!("Fixture message {index}."),
                 })
                 .collect(),
@@ -616,9 +617,11 @@ mod tests {
                 2,
                 vec![
                     ChatItem::Assistant {
+                        id: None,
                         text: "Fixture message 2.".to_owned(),
                     },
                     ChatItem::Assistant {
+                        id: None,
                         text: "Fixture message 3.".to_owned(),
                     },
                 ],
@@ -638,6 +641,7 @@ mod tests {
         let mut conversation = ConversationResponse {
             messages: (0..120)
                 .map(|index| ChatItem::Assistant {
+                    id: None,
                     text: format!("Fixture message {index}."),
                 })
                 .collect(),
@@ -669,6 +673,7 @@ mod tests {
     fn epoch_range_rebases_image_sources_after_earlier_messages_are_removed() {
         let messages = (0..120)
             .map(|index| ChatItem::Assistant {
+                id: None,
                 text: format!("Fixture message {index}."),
             })
             .collect::<Vec<_>>();
@@ -703,6 +708,7 @@ mod tests {
                 0,
                 (80..120)
                     .map(|index| ChatItem::Assistant {
+                        id: None,
                         text: format!("Fixture message {index}."),
                     })
                     .collect::<Vec<_>>(),
@@ -715,6 +721,7 @@ mod tests {
     fn full_initial_page_without_history_has_no_older_cursor() {
         let messages = (0..50)
             .map(|index| ChatItem::Assistant {
+                id: None,
                 text: format!("Fixture message {index}."),
             })
             .collect::<Vec<_>>();
@@ -780,6 +787,7 @@ mod tests {
         }];
         transcript_messages.insert(0, transcript_attachment);
         transcript_messages.extend((0..30).map(|index| ChatItem::Assistant {
+            id: None,
             text: format!("Fixture message {index}."),
         }));
         let mut enriched_messages = transcript_messages.clone();
@@ -821,6 +829,7 @@ mod tests {
     #[test]
     fn epoch_anchor_matches_images_after_availability_changes() {
         let mut messages = vec![ChatItem::UserWithContent {
+            id: None,
             content: vec![
                 crate::commands::agent::watch_web::messages::UserContentPart::Image {
                     source: "/api/images/fixture-image".to_owned(),
@@ -833,11 +842,14 @@ mod tests {
             from: None,
         }];
         messages.extend((0..30).map(|index| ChatItem::Assistant {
+            id: None,
             text: format!("Fixture message {index}."),
         }));
         let cursor = MessageEpochCursor::from_messages(&messages).unwrap();
 
-        if let ChatItem::UserWithContent { content, .. } = &mut messages[0]
+        if let ChatItem::UserWithContent {
+            id: None, content, ..
+        } = &mut messages[0]
             && let crate::commands::agent::watch_web::messages::UserContentPart::Image {
                 available,
                 ..
@@ -853,6 +865,7 @@ mod tests {
     fn version_two_epoch_cursors_keep_exact_matching() {
         let messages = (0..30)
             .map(|index| ChatItem::Assistant {
+                id: None,
                 text: format!("Fixture message {index}."),
             })
             .collect::<Vec<_>>();
@@ -873,6 +886,7 @@ mod tests {
     fn epoch_refresh_keeps_anchor_when_tail_changes_and_messages_append() {
         let mut messages = (0..220)
             .map(|index| ChatItem::Assistant {
+                id: None,
                 text: format!("Fixture message {index}."),
             })
             .collect::<Vec<_>>();
@@ -884,9 +898,11 @@ mod tests {
         let (initial_stable_start, initial_stable_end, initial_stable_digest) =
             ConversationResponse::stable_range(0, &initial_page);
         messages[219] = ChatItem::Assistant {
+            id: None,
             text: "Updated fixture tail message.".to_owned(),
         };
         messages.push(ChatItem::Assistant {
+            id: None,
             text: "Appended fixture message.".to_owned(),
         });
 

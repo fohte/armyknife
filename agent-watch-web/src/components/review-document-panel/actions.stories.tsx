@@ -67,6 +67,7 @@ const meta = {
     body: 'The fourth delivery is not sent when the destination is slow.',
     status: 'idle',
     unsavedChanges: false,
+    newerVersionAvailable: false,
     error: null,
     onSave: () => undefined,
     onFinish: () => undefined,
@@ -136,6 +137,14 @@ export const CommentIsPosting: Story = {
   args: {
     status: 'submitting',
     pendingAction: 'post_comment',
+  },
+}
+
+export const NewerDraftVersionIsAvailable: Story = {
+  name: 'The action area notes that a newer draft version is available',
+  args: {
+    summary: prDraft,
+    newerVersionAvailable: true,
   },
 }
 

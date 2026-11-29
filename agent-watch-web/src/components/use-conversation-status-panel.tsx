@@ -1,14 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
 import { getPendingCritReviewUrl } from '#components/conversation-crit-url'
-import { isReviewDocumentResponse } from '#components/conversation-pane-response'
-import { requestJson } from '#components/conversation-requests'
 import {
   frontmatterForReviewFinish,
+  hasUnsavedReviewDocumentChanges,
   requestReviewDocumentAction,
-  type ReviewDocumentState,
-  type ReviewDocumentStates,
+  reviewDocumentBodyForSession,
+  updateReviewDocumentBody,
+  updateReviewDocumentFrontmatter,
 } from '#components/review-document-operation'
 import { ReviewDocumentPanel } from '#components/review-document-panel'
 import type { ReviewDocumentSummariesState } from '#components/review-document-summary'
@@ -17,6 +17,7 @@ import { getSessionPullRequests } from '#components/session-pull-request-utils'
 import type { SessionStatusPanelTab } from '#components/session-status-panel'
 import { SessionTasksPanel } from '#components/session-tasks-panel'
 import { SessionTreePanel } from '#components/session-tree-panel'
+import { useReviewDocumentLoader } from '#components/use-review-document-loader'
 import { useWebUiFullscreen } from '#components/use-web-ui-fullscreen'
 import { WebUiPane } from '#components/web-ui-pane'
 import { webUiTabId } from '#components/web-ui-tab-id'
@@ -31,6 +32,7 @@ import type { BackgroundTask, Session, SessionTreeNode } from '#types'
 
 type UseConversationStatusPanelOptions = {
   session: Session
+  sessionRefreshRevision?: number
   actionTimelineIndex?: number | undefined
   reviewDocumentSummaries?: ReviewDocumentSummariesState | null
   onRetryReviewDocumentSummaries?: () => void
@@ -52,6 +54,7 @@ type UseConversationStatusPanelOptions = {
 
 export function useConversationStatusPanel({
   session,
+  sessionRefreshRevision = 0,
   actionTimelineIndex,
   backgroundTasks,
   sessionTree = null,
@@ -72,12 +75,6 @@ export function useConversationStatusPanel({
   const [activePanelTabId, setActivePanelTabId] = useState<string | null>(null)
   const [pullRequestListTarget, setPullRequestListTarget] =
     useState<HTMLDivElement | null>(null)
-  const [reviewDocumentStates, setReviewDocumentStates] =
-    useState<ReviewDocumentStates>({})
-  const [reviewDocumentRetryCounts, setReviewDocumentRetryCounts] = useState<
-    Record<string, number>
-  >({})
-  const requestedReviewDocuments = useRef(new Set<string>())
   const [selectedReviewDocumentId, setSelectedReviewDocumentId] = useState<
     string | null
   >(null)
@@ -99,14 +96,6 @@ export function useConversationStatusPanel({
     session.reviewDocumentCount ?? Number(reviewDocumentId != null),
     reviewDocuments.length,
   )
-  const reviewDocumentState =
-    selectedDocumentId === null
-      ? null
-      : (reviewDocumentStates[selectedDocumentId] ?? null)
-  const reviewDocumentRetryCount =
-    selectedDocumentId === null
-      ? 0
-      : (reviewDocumentRetryCounts[selectedDocumentId] ?? 0)
   const pendingCritReviewUrl = getPendingCritReviewUrl(session)
   const registeredWebUis = (session.webUis ?? []).filter(
     (webUi) => webUi.name !== 'crit' || webUi.url.trim() !== '',
@@ -160,107 +149,22 @@ export function useConversationStatusPanel({
     activePanelTabId !== null && availableTabIds.includes(activePanelTabId)
       ? activePanelTabId
       : defaultPanelTabId
+  const {
+    state: reviewDocumentState,
+    setStates: setReviewDocumentStates,
+    updateSelectedDocument: updateSelectedReviewDocument,
+    invalidateReads: invalidateReviewDocumentReads,
+    retry: retrySelectedReviewDocument,
+  } = useReviewDocumentLoader({
+    sessionId: session.id,
+    sessionUpdatedAt: session.updatedAt,
+    sessionRefreshRevision,
+    selectedDocumentId,
+    active: statusPanelOpen && activeTabId === 'review-document',
+  })
   useEffect(() => {
     if (!statusPanelOpen || isMobile) setReviewFocusOpen(false)
   }, [isMobile, statusPanelOpen])
-  useEffect(() => {
-    if (selectedDocumentId === null) {
-      return
-    }
-    if (!statusPanelOpen || activeTabId !== 'review-document') {
-      return
-    }
-    const requestKey = `${session.id}:${selectedDocumentId}:${String(reviewDocumentRetryCount)}`
-    if (requestedReviewDocuments.current.has(requestKey)) {
-      return
-    }
-    requestedReviewDocuments.current.add(requestKey)
-    setReviewDocumentStates((states) => ({
-      ...states,
-      [selectedDocumentId]: {
-        sessionId: session.id,
-        reviewDocumentId: selectedDocumentId,
-        document: null,
-        error: null,
-        loading: true,
-        saveStatus: 'idle',
-        saveError: null,
-        unsavedChanges: false,
-        view: 'preview',
-      },
-    }))
-    void requestJson(
-      `/api/sessions/${encodeURIComponent(session.id)}/review-documents/${encodeURIComponent(selectedDocumentId)}`,
-      isReviewDocumentResponse,
-    ).match(
-      (document) => {
-        const nextState: ReviewDocumentState = {
-          sessionId: session.id,
-          reviewDocumentId: document.id,
-          document,
-          error: null,
-          loading: false,
-          saveStatus: 'idle',
-          saveError: null,
-          unsavedChanges: false,
-          view: 'preview',
-        }
-        setReviewDocumentStates((states) => ({
-          ...states,
-          [document.id]: nextState,
-        }))
-      },
-      (error) => {
-        setReviewDocumentStates((states) => ({
-          ...states,
-          [selectedDocumentId]: {
-            sessionId: session.id,
-            reviewDocumentId: selectedDocumentId,
-            document: null,
-            error: error.message,
-            loading: false,
-            saveStatus: 'idle',
-            saveError: null,
-            unsavedChanges: false,
-            view: 'preview',
-          },
-        }))
-      },
-    )
-  }, [
-    activeTabId,
-    session.id,
-    selectedDocumentId,
-    statusPanelOpen,
-    reviewDocumentRetryCount,
-  ])
-  const retrySelectedReviewDocument = () => {
-    if (selectedDocumentId === null) return
-    setReviewDocumentStates((states) => {
-      const state = states[selectedDocumentId]
-      return state === undefined
-        ? states
-        : {
-            ...states,
-            [selectedDocumentId]: { ...state, error: null, loading: true },
-          }
-    })
-    setReviewDocumentRetryCounts((counts) => ({
-      ...counts,
-      [selectedDocumentId]: (counts[selectedDocumentId] ?? 0) + 1,
-    }))
-  }
-  const updateSelectedReviewDocument = (
-    update: (state: ReviewDocumentState) => ReviewDocumentState,
-  ) => {
-    if (selectedDocumentId === null) return
-    setReviewDocumentStates((states) => {
-      const state = states[selectedDocumentId]
-      return state === undefined
-        ? states
-        : { ...states, [selectedDocumentId]: update(state) }
-    })
-  }
   const tabs: readonly SessionStatusPanelTab[] = [
     ...(availableTabIds.includes('running')
       ? [
@@ -379,11 +283,13 @@ export function useConversationStatusPanel({
                 )
               ) : reviewDocumentState === null ||
                 reviewDocumentState.sessionId !== session.id ||
-                reviewDocumentState.loading ? (
+                (reviewDocumentState.loading &&
+                  reviewDocumentState.document === null) ? (
                 <div className="session-tree-feedback" role="status">
                   Loading draft…
                 </div>
-              ) : reviewDocumentState.error !== null ? (
+              ) : reviewDocumentState.error !== null &&
+                reviewDocumentState.document === null ? (
                 <div className="session-tree-feedback" role="alert">
                   Could not load the draft: {reviewDocumentState.error}
                   <button type="button" onClick={retrySelectedReviewDocument}>
@@ -404,7 +310,13 @@ export function useConversationStatusPanel({
                   body={reviewDocumentState.document.body}
                   status={reviewDocumentState.saveStatus}
                   pendingAction={reviewDocumentState.pendingAction}
-                  unsavedChanges={reviewDocumentState.unsavedChanges}
+                  refreshError={reviewDocumentState.refreshError}
+                  unsavedChanges={hasUnsavedReviewDocumentChanges(
+                    reviewDocumentState,
+                  )}
+                  newerVersionAvailable={
+                    reviewDocumentState.newerVersionAvailable
+                  }
                   error={reviewDocumentState.saveError}
                   view={reviewDocumentState.view}
                   onSelectDocument={setSelectedReviewDocumentId}
@@ -412,28 +324,14 @@ export function useConversationStatusPanel({
                     if (!isMobile) setReviewFocusOpen(true)
                   }}
                   onFrontmatterChange={(frontmatter) => {
-                    updateSelectedReviewDocument((current) => ({
-                      ...current,
-                      document:
-                        current.document === null
-                          ? null
-                          : { ...current.document, frontmatter },
-                      saveStatus: 'idle',
-                      saveError: null,
-                      unsavedChanges: true,
-                    }))
+                    updateSelectedReviewDocument((current) =>
+                      updateReviewDocumentFrontmatter(current, frontmatter),
+                    )
                   }}
                   onBodyChange={(body) => {
-                    updateSelectedReviewDocument((current) => ({
-                      ...current,
-                      document:
-                        current.document === null
-                          ? null
-                          : { ...current.document, body },
-                      saveStatus: 'idle',
-                      saveError: null,
-                      unsavedChanges: true,
-                    }))
+                    updateSelectedReviewDocument((current) =>
+                      updateReviewDocumentBody(current, body),
+                    )
                   }}
                   onViewChange={(view) => {
                     updateSelectedReviewDocument((current) => ({
@@ -453,7 +351,10 @@ export function useConversationStatusPanel({
                         run,
                         session.title,
                         actionFeedback,
-                        { timelineIndex: actionTimelineIndex },
+                        {
+                          timelineIndex: actionTimelineIndex,
+                          invalidateReads: invalidateReviewDocumentReads,
+                        },
                       )
                   }}
                   onFinish={() => {
@@ -476,6 +377,7 @@ export function useConversationStatusPanel({
                               selectedSummary.target.repository !== undefined,
                           ),
                           timelineIndex: actionTimelineIndex,
+                          invalidateReads: invalidateReviewDocumentReads,
                         },
                       )
                   }}
@@ -497,6 +399,7 @@ export function useConversationStatusPanel({
                             true,
                           ),
                           timelineIndex: actionTimelineIndex,
+                          invalidateReads: invalidateReviewDocumentReads,
                         },
                       )
                   }}
@@ -512,7 +415,10 @@ export function useConversationStatusPanel({
                         run,
                         session.title,
                         actionFeedback,
-                        { timelineIndex: actionTimelineIndex },
+                        {
+                          timelineIndex: actionTimelineIndex,
+                          invalidateReads: invalidateReviewDocumentReads,
+                        },
                       )
                   }}
                 />
@@ -570,14 +476,10 @@ export function useConversationStatusPanel({
     fullscreenWebUi,
     mobileWebUi,
     isReviewFocusOpen,
-    reviewFocusBody:
-      reviewDocumentState === null ||
-      reviewDocumentState.sessionId !== session.id ||
-      reviewDocumentState.loading ||
-      reviewDocumentState.error !== null ||
-      reviewDocumentState.document === null
-        ? null
-        : reviewDocumentState.document.body,
+    reviewFocusBody: reviewDocumentBodyForSession(
+      reviewDocumentState,
+      session.id,
+    ),
     onCloseReviewFocus: () => {
       setReviewFocusOpen(false)
     },

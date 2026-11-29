@@ -414,6 +414,21 @@ export function submitSessionOperation(operation: SessionOperation) {
       if (!response.ok) {
         if (
           response.status === 409 &&
+          operation.type === 'review_document_action'
+        ) {
+          return errorFromResponse(response).andThen((error) =>
+            err<unknown, SessionOperationError>(
+              error.code === 'review_document_changed' ||
+                error.code === 'review_action_conflict'
+                ? error
+                : new Error(
+                    'This review action conflicts with the current state. Reload the draft and try again.',
+                  ),
+            ),
+          )
+        }
+        if (
+          response.status === 409 &&
           (operation.type === 'review_document_save' ||
             operation.type === 'review_document_finish')
         ) {

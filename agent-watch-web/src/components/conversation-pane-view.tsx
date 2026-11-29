@@ -22,6 +22,7 @@ import { SessionLinkElapsedSecondsContext } from '#components/session-link-elaps
 import { SessionUsageRow } from '#components/session-usage-row'
 import { useConversationCommandOutputHighlight } from '#components/use-conversation-command-output-highlight'
 import { useConversationLifecycleBand } from '#components/use-conversation-lifecycle-band'
+import { useConversationMessageHighlight } from '#components/use-conversation-message-highlight'
 import { useConversationPaneComposer } from '#components/use-conversation-pane-composer'
 import { useConversationPaneInput } from '#components/use-conversation-pane-input'
 import { useConversationPaneMessageElements } from '#components/use-conversation-pane-message-elements'
@@ -37,6 +38,7 @@ export function ConversationPaneView({
   sessions = [],
   sessionLinkTargets: providedSessionLinkTargets,
   messages,
+  linkedMessage = null,
   messageImageSources,
   start = 0,
   epoch,
@@ -169,6 +171,12 @@ export function ConversationPaneView({
     epoch,
     olderCursor,
     isMobile,
+  })
+  useConversationMessageHighlight({
+    loading,
+    linkedMessage,
+    messages,
+    scrollRef: conversationScrollRef,
   })
   useConversationCommandOutputHighlight({
     loading,

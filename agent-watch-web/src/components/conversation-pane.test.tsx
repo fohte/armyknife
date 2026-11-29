@@ -1,4 +1,4 @@
-import { act, type ReactNode, useState } from 'react'
+import { act, type ReactNode, StrictMode, useRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -22,8 +22,10 @@ import { InboxConversationPanes } from '#components/inbox-conversation-panes'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { formatMessageTime } from '#components/message-time'
 import { SessionConversationCacheProvider } from '#components/session-conversation-cache'
+import { UNTITLED_SESSION_TITLE } from '#components/session-heading'
 import { SessionStatusPanel } from '#components/session-status-panel'
 import { clearSessionAttachments } from '#components/use-composer-message'
+import { useConversationMessageHighlight } from '#components/use-conversation-message-highlight'
 import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
 import { useSessionLinkTargets } from '#session-link-targets'
@@ -485,6 +487,65 @@ function requireElement<T extends Element>(element: T | null): T {
   return element
 }
 
+function LinkedMessageHighlightHarness({
+  messages,
+  onConsumed,
+}: {
+  messages: readonly ChatItem[]
+  onConsumed: () => void
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null)
+  useConversationMessageHighlight({
+    loading: false,
+    linkedMessage: {
+      id: 'fixture-linked-message',
+      onConsumed,
+    },
+    messages,
+    scrollRef,
+  })
+  return (
+    <div ref={scrollRef}>
+      {messages.map((message) =>
+        'id' in message ? (
+          <article key={message.id} data-message-id={message.id} />
+        ) : null,
+      )}
+    </div>
+  )
+}
+
+function renderLinkedMessageHighlight(
+  messages: readonly ChatItem[],
+  onConsumed: () => void,
+  strictMode = false,
+) {
+  root ??= createRoot(container)
+  act(() => {
+    const harness = (
+      <LinkedMessageHighlightHarness
+        messages={messages}
+        onConsumed={onConsumed}
+      />
+    )
+    root?.render(strictMode ? <StrictMode>{harness}</StrictMode> : harness)
+  })
+}
+
+function repositoryNameMinimumMatchesTextLimit(repositoryName: HTMLElement) {
+  const text = repositoryName.firstChild
+  if (!(text instanceof Text)) return false
+
+  const expectedMinimum = document.createElement('span')
+  expectedMinimum.style.font = window.getComputedStyle(repositoryName).font
+  expectedMinimum.style.minWidth = `${String(Math.min(text.length, 10))}ch`
+  document.body.append(expectedMinimum)
+  const expectedWidth = window.getComputedStyle(expectedMinimum).minWidth
+  expectedMinimum.remove()
+
+  return window.getComputedStyle(repositoryName).minWidth === expectedWidth
+}
+
 function stubResizeObserver() {
   const observers: Array<{
     callback: ResizeObserverCallback
@@ -675,6 +736,29 @@ function renderView(
       </SessionLinkContextHarness>,
     )
   })
+}
+
+function renderHeaderWithWorktreePath(
+  worktreePath: string | null,
+  isMobile = true,
+) {
+  renderView(
+    vi.fn().mockResolvedValue(true),
+    {
+      ...session,
+      branch: 'feature/queue-recovery',
+      worktreePath,
+    },
+    undefined,
+    [],
+    actions,
+    isMobile,
+  )
+  return requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-worktree-path-trigger, .session-branch',
+    ),
+  )
 }
 
 function getCompactingStatusSnapshot() {
@@ -3727,6 +3811,118 @@ it('removes the navigation highlight after one and a half seconds', async () => 
   })
 })
 
+it.each([{ source: 'poll' }, { source: 'older load' }])(
+  'does not jump when the linked message arrives from a later $source',
+  ({ source }) => {
+    const onConsumed = vi.fn()
+    const scrollIntoView = vi
+      .spyOn(HTMLElement.prototype, 'scrollIntoView')
+      .mockImplementation(() => undefined)
+    const currentMessage: ChatItem = {
+      type: 'assistant',
+      id: 'fixture-current-message',
+      text: 'The current message.',
+    }
+    const linkedMessage: ChatItem = {
+      type: 'assistant',
+      id: 'fixture-linked-message',
+      text: 'A linked message loaded later.',
+    }
+    renderLinkedMessageHighlight([currentMessage], onConsumed)
+    const messagesAfterArrival =
+      source === 'poll'
+        ? [currentMessage, linkedMessage]
+        : [linkedMessage, currentMessage]
+    renderLinkedMessageHighlight(messagesAfterArrival, onConsumed)
+
+    const target = requireElement(
+      container.querySelector<HTMLElement>(
+        '[data-message-id="fixture-linked-message"]',
+      ),
+    )
+    const snapshot = () => ({
+      highlighted:
+        target.getAttribute('data-conversation-message-highlighted') ?? null,
+      scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
+      consumedCalls: onConsumed.mock.calls,
+    })
+
+    expect(snapshot()).toEqual({
+      highlighted: null,
+      scrollOptions: [],
+      consumedCalls: [[]],
+    })
+  },
+)
+
+it('keeps the linked message highlight through StrictMode effect replay', () => {
+  const onConsumed = vi.fn()
+  const scrollIntoView = vi
+    .spyOn(HTMLElement.prototype, 'scrollIntoView')
+    .mockImplementation(() => undefined)
+  const message: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-linked-message',
+    text: 'A linked message.',
+  }
+  renderLinkedMessageHighlight([message], onConsumed, true)
+  const target = requireElement(
+    container.querySelector<HTMLElement>(
+      '[data-message-id="fixture-linked-message"]',
+    ),
+  )
+
+  const snapshot = () => ({
+    highlighted:
+      target.getAttribute('data-conversation-message-highlighted') ?? null,
+    scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
+    consumedCalls: onConsumed.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    highlighted: 'true',
+    scrollOptions: [{ block: 'center', behavior: 'instant' }],
+    consumedCalls: [[]],
+  })
+})
+
+it('removes the linked message highlight after one and a half seconds', async () => {
+  vi.useFakeTimers()
+  const onConsumed = vi.fn()
+  const scrollIntoView = vi
+    .spyOn(HTMLElement.prototype, 'scrollIntoView')
+    .mockImplementation(() => undefined)
+  const message: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-linked-message',
+    text: 'A linked message.',
+  }
+  renderLinkedMessageHighlight([message], onConsumed)
+  const target = requireElement(
+    container.querySelector<HTMLElement>(
+      '[data-message-id="fixture-linked-message"]',
+    ),
+  )
+  const highlightedBeforeTimeout =
+    target.getAttribute('data-conversation-message-highlighted') === 'true'
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1_500)
+  })
+
+  const snapshot = () => ({
+    highlightedBeforeTimeout,
+    highlightedAfterTimeout:
+      target.getAttribute('data-conversation-message-highlighted') === 'true',
+    scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
+    consumedCalls: onConsumed.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    highlightedBeforeTimeout: true,
+    highlightedAfterTimeout: false,
+    scrollOptions: [{ block: 'center', behavior: 'instant' }],
+    consumedCalls: [[]],
+  })
+})
+
 it('keeps the latest navigation highlight when an earlier timer expires', async () => {
   vi.useFakeTimers()
   const onAction = vi.fn(() => Promise.resolve(true))
@@ -4109,22 +4305,88 @@ it('does not use question shortcuts while typing', () => {
   expect(actual).toBe(expected)
 })
 
-it('selects the parent session from its link', () => {
-  const onAction = vi.fn(() => Promise.resolve(true))
-  const onSelectSession = vi.fn<(id: string) => void>()
-  renderView(
-    onAction,
-    { ...session, parent: { id: 'parent-session', title: 'Parent session' } },
-    onSelectSession,
-  )
+it.each([
+  { layout: 'desktop', isMobile: false },
+  { layout: 'iPhone', isMobile: true },
+])(
+  'selects the parent session from the $layout header link',
+  ({ isMobile }) => {
+    const onAction = vi.fn(() => Promise.resolve(true))
+    const onSelectSession = vi.fn<(id: string) => void>()
+    renderView(
+      onAction,
+      { ...session, parent: { id: 'parent-session', title: 'Parent session' } },
+      onSelectSession,
+      [],
+      actions,
+      isMobile,
+    )
 
-  act(() => {
-    requireElement(
-      container.querySelector<HTMLAnchorElement>('.conversation-parent'),
-    ).click()
+    const parentLink = requireElement(
+      container.querySelector<HTMLAnchorElement>(
+        '.conversation-parent, .mobile-conversation-parent',
+      ),
+    )
+    act(() => {
+      parentLink.click()
+    })
+
+    const snapshot = () => ({
+      selectedSessions: onSelectSession.mock.calls,
+      title: parentLink.getAttribute('title'),
+      ariaLabel: parentLink.getAttribute('aria-label'),
+    })
+    expect(snapshot()).toEqual({
+      selectedSessions: [['parent-session']],
+      title: 'Parent session',
+      ariaLabel: 'Parent session: Parent session',
+    })
+  },
+)
+
+it.each([
+  { layout: 'desktop', isMobile: false },
+  { layout: 'iPhone', isMobile: true },
+])(
+  'does not render a parent link without a parent on $layout',
+  ({ isMobile }) => {
+    renderView(
+      vi.fn().mockResolvedValue(true),
+      session,
+      undefined,
+      [],
+      actions,
+      isMobile,
+    )
+
+    const snapshot = () =>
+      container.querySelector(
+        '.conversation-parent, .mobile-conversation-parent',
+      )
+
+    expect(snapshot()).toBeNull()
+  },
+)
+
+it('uses the session heading fallback for an untitled parent', () => {
+  renderView(vi.fn().mockResolvedValue(true), {
+    ...session,
+    parent: { id: 'parent-session', title: null },
   })
 
-  expect(onSelectSession.mock.calls).toEqual([['parent-session']])
+  const parentLink = requireElement(
+    container.querySelector<HTMLAnchorElement>('.conversation-parent'),
+  )
+  const snapshot = () => ({
+    text: parentLink.querySelector('span:first-child')?.textContent ?? null,
+    title: parentLink.getAttribute('title'),
+    ariaLabel: parentLink.getAttribute('aria-label'),
+  })
+  expect(snapshot()).toEqual({
+    text: UNTITLED_SESSION_TITLE,
+    title: UNTITLED_SESSION_TITLE,
+    ariaLabel: `Parent session: ${UNTITLED_SESSION_TITLE}`,
+  })
 })
 
 it('links known session IDs in user, rich user, and assistant messages', () => {
@@ -6095,7 +6357,306 @@ it('omits the paused badge from the mobile conversation header', () => {
   })
 })
 
-it('shows only the task and short repository name in the mobile context row', () => {
+it.each([
+  {
+    description: 'desktop has a worktree branch',
+    isMobile: false,
+    branch: 'feature/queue-recovery',
+    expectedBranch: 'feature/queue-recovery',
+  },
+  {
+    description: 'desktop has no branch',
+    isMobile: false,
+    branch: null,
+    expectedBranch: null,
+  },
+  {
+    description: 'iPhone has a worktree branch',
+    isMobile: true,
+    branch: 'feature/queue-recovery',
+    expectedBranch: 'feature/queue-recovery',
+  },
+  {
+    description: 'iPhone has no branch',
+    isMobile: true,
+    branch: null,
+    expectedBranch: null,
+  },
+])(
+  'shows the branch only when $description',
+  ({ branch, expectedBranch, isMobile }) => {
+    renderView(
+      vi.fn().mockResolvedValue(true),
+      { ...session, branch },
+      undefined,
+      [],
+      actions,
+      isMobile,
+    )
+
+    const snapshot = () =>
+      container.querySelector(
+        `${isMobile ? '.mobile-conversation-context' : '.conversation-context-line'} .session-branch`,
+      )?.textContent ?? null
+    expect(snapshot()).toBe(expectedBranch)
+  },
+)
+
+it('opens the worktree path after a touch long press and release', () => {
+  vi.useFakeTimers()
+  const trigger = renderHeaderWithWorktreePath(
+    '/workspace/sample/project/.worktrees/queue-recovery',
+  )
+
+  act(() => {
+    trigger.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerType: 'touch',
+      }),
+    )
+    vi.advanceTimersByTime(500)
+    trigger.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        pointerType: 'touch',
+      }),
+    )
+    trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+
+  const snapshot = () => ({
+    lines: Array.from(
+      document.body.querySelector('.conversation-worktree-path-popup')
+        ?.children ?? [],
+      (line) => line.textContent,
+    ),
+    branchTitle:
+      trigger.querySelector('.session-branch')?.getAttribute('title') ?? null,
+  })
+  expect(snapshot()).toEqual({
+    lines: [
+      'example/service · feature/queue-recovery',
+      '/workspace/sample/project/.worktrees/queue-recovery',
+    ],
+    branchTitle: null,
+  })
+})
+
+it('cancels the worktree path popup when touch ends before a long press', () => {
+  vi.useFakeTimers()
+  const trigger = renderHeaderWithWorktreePath(
+    '/workspace/sample/project/.worktrees/queue-recovery',
+  )
+
+  act(() => {
+    trigger.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerType: 'touch',
+      }),
+    )
+    vi.advanceTimersByTime(300)
+    trigger.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        pointerType: 'touch',
+      }),
+    )
+    vi.advanceTimersByTime(200)
+    trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+
+  const snapshot = () =>
+    document.body.querySelector('.conversation-worktree-path-popup')
+      ?.textContent ?? null
+  expect(snapshot()).toBeNull()
+})
+
+it.each([
+  { input: 'touch tap', pointerType: 'touch', isMobile: true },
+  { input: 'PC mouse click', pointerType: 'mouse', isMobile: false },
+])(
+  'does not open the worktree path popup on a short $input',
+  ({ pointerType, isMobile }) => {
+    const trigger = renderHeaderWithWorktreePath(
+      '/workspace/sample/project/.worktrees/queue-recovery',
+      isMobile,
+    )
+
+    act(() => {
+      trigger.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          pointerType,
+        }),
+      )
+      trigger.focus()
+      trigger.dispatchEvent(
+        new PointerEvent('pointerup', {
+          bubbles: true,
+          pointerType,
+        }),
+      )
+      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    const snapshot = () => ({
+      focused: document.activeElement === trigger,
+      popup: document.body.querySelector('.conversation-worktree-path-popup'),
+    })
+    expect(snapshot()).toEqual({ focused: true, popup: null })
+  },
+)
+
+it('cancels the worktree path popup when touch moves before a long press', () => {
+  vi.useFakeTimers()
+  const trigger = renderHeaderWithWorktreePath(
+    '/workspace/sample/project/.worktrees/queue-recovery',
+  )
+
+  act(() => {
+    trigger.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 1,
+        pointerType: 'touch',
+        clientX: 0,
+        clientY: 0,
+      }),
+    )
+    trigger.dispatchEvent(
+      new PointerEvent('pointermove', {
+        bubbles: true,
+        pointerId: 1,
+        pointerType: 'touch',
+        clientX: 11,
+        clientY: 0,
+      }),
+    )
+    vi.advanceTimersByTime(500)
+    trigger.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        pointerId: 1,
+        pointerType: 'touch',
+      }),
+    )
+  })
+
+  const snapshot = () =>
+    document.body.querySelector('.conversation-worktree-path-popup')
+      ?.textContent ?? null
+  expect(snapshot()).toBeNull()
+})
+
+it('prevents the context menu only for touch input', () => {
+  const trigger = renderHeaderWithWorktreePath(
+    '/workspace/sample/project/.worktrees/queue-recovery',
+  )
+  const touchMenu = new MouseEvent('contextmenu', {
+    bubbles: true,
+    cancelable: true,
+  })
+  const mouseMenu = new MouseEvent('contextmenu', {
+    bubbles: true,
+    cancelable: true,
+  })
+
+  act(() => {
+    trigger.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerType: 'touch',
+      }),
+    )
+    trigger.dispatchEvent(touchMenu)
+    trigger.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        pointerType: 'touch',
+      }),
+    )
+    trigger.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerType: 'mouse',
+        button: 2,
+      }),
+    )
+    trigger.dispatchEvent(mouseMenu)
+    trigger.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        pointerType: 'mouse',
+        button: 2,
+      }),
+    )
+  })
+
+  const snapshot = () => ({
+    touchPrevented: touchMenu.defaultPrevented,
+    mousePrevented: mouseMenu.defaultPrevented,
+  })
+  expect(snapshot()).toEqual({ touchPrevented: true, mousePrevented: false })
+})
+
+it('does not render a worktree path popup when its path is null', () => {
+  const trigger = renderHeaderWithWorktreePath(null)
+
+  const snapshot = () => ({
+    triggerTabIndex: trigger.tabIndex,
+    branchTitle: trigger.title,
+    popup: document.body.querySelector('.conversation-worktree-path-popup'),
+  })
+  expect(snapshot()).toEqual({
+    triggerTabIndex: -1,
+    branchTitle: 'feature/queue-recovery',
+    popup: null,
+  })
+})
+
+it('opens the worktree path popup when its branch receives keyboard focus', async () => {
+  const trigger = renderHeaderWithWorktreePath(
+    '/workspace/sample/project/.worktrees/queue-recovery',
+  )
+  const sentinel = document.createElement('button')
+  sentinel.type = 'button'
+  document.body.insertBefore(sentinel, container)
+  for (const element of container.querySelectorAll<HTMLElement>(
+    'button, a, input, select, textarea, [tabindex]',
+  )) {
+    if (element !== trigger) element.tabIndex = -1
+  }
+  try {
+    sentinel.focus()
+    await act(async () => userEvent.tab())
+
+    const snapshot = () => ({
+      tabIndex: trigger.tabIndex,
+      focused: document.activeElement === trigger,
+      focusVisible: trigger.matches(':focus-visible'),
+      popupLines: Array.from(
+        document.body.querySelector('.conversation-worktree-path-popup')
+          ?.children ?? [],
+        (line) => line.textContent,
+      ),
+    })
+    expect(snapshot()).toEqual({
+      tabIndex: 0,
+      focused: true,
+      focusVisible: true,
+      popupLines: [
+        'example/service · feature/queue-recovery',
+        '/workspace/sample/project/.worktrees/queue-recovery',
+      ],
+    })
+  } finally {
+    sentinel.remove()
+  }
+})
+
+it('shows the task and repository label without shortening a fitting owner', () => {
   const task = {
     id: 'example-open-task',
     number: 2048,
@@ -6117,18 +6678,42 @@ it('shows only the task and short repository name in the mobile context row', ()
   )
 
   const taskLink = container.querySelector<HTMLElement>(
-    '.mobile-conversation-context a',
+    '.mobile-conversation-context .session-task-line a',
   )
-  const repo = container.querySelector<HTMLElement>('.mobile-conversation-repo')
+  const taskId = taskLink?.querySelector<HTMLElement>('.session-task-link-id')
+  const taskTitle = taskLink?.querySelector<HTMLElement>('.session-task-title')
+  const context = container.querySelector<HTMLElement>(
+    '.mobile-conversation-context',
+  )
+  const repo = container.querySelector<HTMLElement>(
+    '.mobile-conversation-context .session-repo-label',
+  )
+  const repoName = requireElement(
+    container.querySelector<HTMLElement>(
+      '.mobile-conversation-context .session-repo-name',
+    ),
+  )
   const snapshot = () => ({
-    task: taskLink?.textContent,
+    taskId: taskId?.textContent,
+    taskTitle: taskTitle?.textContent,
     repo: repo?.textContent,
     disclosure: container.querySelector('.mobile-conversation-context summary')
       ?.textContent,
     taskTextOverflow:
-      taskLink === null ? null : window.getComputedStyle(taskLink).textOverflow,
+      taskTitle === null || taskTitle === undefined
+        ? null
+        : window.getComputedStyle(taskTitle).textOverflow,
     repoFlexShrink:
       repo === null ? null : window.getComputedStyle(repo).flexShrink,
+    repositoryNameMinimumMatchesTextLimit:
+      repositoryNameMinimumMatchesTextLimit(repoName),
+    contextOrder:
+      context === null
+        ? null
+        : Array.from(context.children, (child) => {
+            if (!(child instanceof HTMLElement)) return child.textContent
+            return child.className || child.textContent
+          }),
     separators: Array.from(
       container.querySelectorAll(
         '.mobile-conversation-context > span[aria-hidden="true"]',
@@ -6138,12 +6723,147 @@ it('shows only the task and short repository name in the mobile context row', ()
   })
 
   expect(snapshot()).toEqual({
-    task: 'P1 #2048 Improve request reliability across several delivery paths',
-    repo: 'long-running-service-name',
+    taskId: '#2048',
+    taskTitle: 'Improve request reliability across several delivery paths',
+    repo: 'example/long-running-service-name',
     disclosure: undefined,
     taskTextOverflow: 'ellipsis',
-    repoFlexShrink: '0',
+    repoFlexShrink: '1',
+    repositoryNameMinimumMatchesTextLimit: true,
+    contextOrder: [
+      'conversation-repo-line session-repo-line',
+      '·',
+      'session-task-line',
+    ],
     separators: ['·'],
+  })
+})
+
+it('shrinks task and branch labels while preserving task ID and session title', () => {
+  container.style.width = '480px'
+  const task = {
+    id: 'example-open-task',
+    number: 2048,
+    title: 'Keep retry handling clear across every delivery path',
+    priority: 1,
+  }
+  renderView(vi.fn().mockResolvedValue(true), {
+    ...session,
+    title: 'Review the retry flow',
+    task,
+    tasks: [task],
+    repo: 'example/service',
+    parent: {
+      id: 'example-parent-session',
+      title: 'Coordinate delivery across dependent services and workflows',
+    },
+    branch: 'feature/preserve-task-reference-before-branch-tail',
+    worktreePath: '/workspace/example/service/.worktrees/retry-flow',
+  })
+
+  const taskId = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .session-task-link-id',
+    ),
+  )
+  const taskTitle = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .session-task-title',
+    ),
+  )
+  const branch = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .session-branch',
+    ),
+  )
+  const taskLink = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .conversation-task-link',
+    ),
+  )
+  const repositoryLine = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .conversation-repo-line',
+    ),
+  )
+  const repositoryLink = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .conversation-repo-link',
+    ),
+  )
+  const branchTrigger = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .conversation-worktree-path-trigger',
+    ),
+  )
+  const repositoryOwner = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .session-repo-owner',
+    ),
+  )
+  const repositoryName = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .session-repo-name',
+    ),
+  )
+  const parentTitle = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-desktop-title > .conversation-parent > span:first-child',
+    ),
+  )
+  const parentLink = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-desktop-title > .conversation-parent',
+    ),
+  )
+  const sessionTitle = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-desktop-title .session-heading-title-row h1',
+    ),
+  )
+  const sessionTitleHeading = requireElement(
+    sessionTitle.closest<HTMLElement>('.session-title-heading'),
+  )
+  const context = requireElement(
+    container.querySelector<HTMLElement>('.conversation-context-line'),
+  )
+  const snapshot = () => ({
+    taskId: taskId.textContent,
+    taskIdIsVisible: taskId.scrollWidth <= taskId.clientWidth,
+    taskIdIsInsideContext: context.contains(taskId),
+    taskTitleIsShortened: taskTitle.scrollWidth > taskTitle.clientWidth,
+    branchTailIsShortened: branch.scrollWidth > branch.clientWidth,
+    repositoryOwner: repositoryOwner.textContent,
+    repositoryNameMinimumMatchesTextLimit:
+      repositoryNameMinimumMatchesTextLimit(repositoryName),
+    taskNameShrinksBeforeBranchTail:
+      Number.parseFloat(window.getComputedStyle(taskLink).flexShrink) >
+      Number.parseFloat(window.getComputedStyle(repositoryLine).flexShrink),
+    branchTailShrinksBeforeRepository:
+      Number.parseFloat(window.getComputedStyle(branchTrigger).flexShrink) >
+      Number.parseFloat(window.getComputedStyle(repositoryLink).flexShrink),
+    parentTitleIsShortened: parentTitle.scrollWidth > parentTitle.clientWidth,
+    parentShrinksBeforeSessionTitle:
+      Number.parseFloat(window.getComputedStyle(parentLink).flexShrink) >
+      Number.parseFloat(
+        window.getComputedStyle(sessionTitleHeading).flexShrink,
+      ),
+    sessionTitleIsShortened:
+      sessionTitle.scrollWidth > sessionTitle.clientWidth,
+  })
+  expect(snapshot()).toEqual({
+    taskId: 'P1 #2048',
+    taskIdIsVisible: true,
+    taskIdIsInsideContext: true,
+    taskTitleIsShortened: true,
+    branchTailIsShortened: true,
+    repositoryOwner: 'example',
+    repositoryNameMinimumMatchesTextLimit: true,
+    taskNameShrinksBeforeBranchTail: true,
+    branchTailShrinksBeforeRepository: true,
+    parentTitleIsShortened: true,
+    parentShrinksBeforeSessionTitle: true,
+    sessionTitleIsShortened: false,
   })
 })
 

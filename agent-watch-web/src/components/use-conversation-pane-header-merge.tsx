@@ -2,7 +2,10 @@ import { useEffect, useState } from 'react'
 
 import type { StartAsyncActionOptions } from '#async-action-feedback'
 import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
-import { isPullRequestMergeable } from '#components/session-pull-requests'
+import {
+  isPullRequestMergeable,
+  pullRequestMergeReason,
+} from '#components/session-pull-requests'
 import { useSessionOperations } from '#session-operation-context'
 import type { SessionOperation } from '#session-operations'
 import type { PullRequest, Session } from '#types'
@@ -139,6 +142,33 @@ export function useConversationPaneHeaderMerge({
       )
     )
   })
+  const mergeRows = mergeablePullRequests.flatMap((target) => {
+    const status = mergeStatusFor(target)
+    if (status === 'merged' || status === 'alreadyMerged') return []
+    const canRetry = status === 'mergeFailed' && isMergeable(target)
+    const error =
+      status === 'mergeFailed'
+        ? canRetry
+          ? mergeActionFor(target)?.error
+          : pullRequestMergeReason(target)
+        : undefined
+    return [
+      {
+        pullRequest: target,
+        status:
+          status === null
+            ? ('ready' as const)
+            : status === 'mergeFailed'
+              ? ('mergeFailed' as const)
+              : status,
+        ...(status === 'mergeFailed' ? { canRetry } : {}),
+        ...(error === undefined ? {} : { error }),
+      },
+    ]
+  })
+  const hasMergeFailure = mergeRows.some(
+    ({ status }) => status === 'mergeFailed',
+  )
   const openMergeConfirmation = (target: PullRequest) => {
     const operation = mergeOperationFor(target)
     if (operation === null) return
@@ -278,6 +308,8 @@ export function useConversationPaneHeaderMerge({
     mergeStatusFor,
     isMergeable,
     mergeablePullRequests,
+    mergeRows,
+    hasMergeFailure,
     retryMerge: (id: number) => actionFeedback?.retry(id),
   }
 }

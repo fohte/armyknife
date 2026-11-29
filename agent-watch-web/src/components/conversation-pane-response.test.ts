@@ -41,6 +41,48 @@ const groupedToolSummary = (items: unknown[]) => ({
 
 it.each([
   {
+    name: 'accepts an assistant without an ID',
+    message: { type: 'assistant', text: 'A fictional response.' },
+    expected: true,
+  },
+  {
+    name: 'rejects a non-string assistant ID',
+    message: { type: 'assistant', id: 42, text: 'A fictional response.' },
+    expected: false,
+  },
+  {
+    name: 'accepts a user without an ID',
+    message: { type: 'user', text: 'A fictional request.' },
+    expected: true,
+  },
+  {
+    name: 'rejects a non-string user ID',
+    message: { type: 'user', id: 42, text: 'A fictional request.' },
+    expected: false,
+  },
+  {
+    name: 'accepts a user with content without an ID',
+    message: {
+      type: 'user_with_content',
+      content: [{ type: 'text', text: 'A fictional request.' }],
+    },
+    expected: true,
+  },
+  {
+    name: 'rejects a non-string ID on a user with content',
+    message: {
+      type: 'user_with_content',
+      id: 42,
+      content: [{ type: 'text', text: 'A fictional request.' }],
+    },
+    expected: false,
+  },
+])('validates optional message IDs: $name', ({ message, expected }) => {
+  expect(isConversationResponse(response(message))).toEqual(expected)
+})
+
+it.each([
+  {
     name: 'accepts stuck startup details',
     actions: {
       message: false,

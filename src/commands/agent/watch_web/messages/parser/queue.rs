@@ -509,6 +509,7 @@ mod tests {
             parse_transcript(transcript, None, None),
             vec![
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Repeated prompt.".to_string(),
                     timestamp: None,
@@ -532,6 +533,7 @@ mod tests {
             parse_transcript(transcript, None, None),
             vec![
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Earlier delivered message.".to_string(),
                     timestamp: None,
@@ -611,7 +613,8 @@ mod tests {
             ),
             (
                 vec![ChatItem::User {
-                    rewind_id: Some("fixture-user-message".to_string()),
+                    id: Some("fixture-user-message".to_owned()),
+                    rewind_id: Some("fixture-user-message".to_owned()),
                     text: "Delivered request.".to_string(),
                     timestamp: Some("2026-01-01T00:00:01+00:00".to_string()),
                     from: None,
@@ -659,6 +662,7 @@ mod tests {
             parse_with_saved_prompts(&transcript, &[prompt], None),
             (
                 vec![ChatItem::UserWithContent {
+                    id: Some("fixture-user-message".to_owned()),
                     content: vec![
                         UserContentPart::Text {
                             text: "Inspect this image.".to_owned(),
@@ -734,6 +738,7 @@ mod tests {
             parse_with_saved_prompts(transcript, &[prompt], Some(marker)),
             (
                 vec![ChatItem::UserWithContent {
+                    id: Some("fixture-user-message".to_owned()),
                     rewind_id: Some("fixture-user-message".to_owned()),
                     content: vec![
                         UserContentPart::Text {
@@ -820,6 +825,7 @@ mod tests {
             ),
             (
                 vec![ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Delivered request.".to_string(),
                     timestamp: Some("2026-01-01T00:00:01+00:00".to_string()),
@@ -905,6 +911,7 @@ mod tests {
             ),
             (
                 vec![ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Repeated request.".to_string(),
                     timestamp: Some("2025-12-31T23:59:59+00:00".to_string()),
@@ -936,6 +943,7 @@ mod tests {
             (
                 vec![
                     ChatItem::User {
+                        id: None,
                         rewind_id: None,
                         text: "Delivered request.".to_string(),
                         timestamp: None,

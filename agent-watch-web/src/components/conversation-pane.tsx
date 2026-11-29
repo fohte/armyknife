@@ -17,6 +17,7 @@ import type { PendingPermissionActions } from '#components/permission-card'
 import { ResizableColumns } from '#components/resizable-columns'
 import { ReviewDocumentFocus } from '#components/review-document-focus'
 import { SessionStatusPanel } from '#components/session-status-panel'
+import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
 import { useConversationPaneActions } from '#components/use-conversation-pane-actions'
 import { useConversationPaneData } from '#components/use-conversation-pane-data'
 import { useConversationPaneOperation } from '#components/use-conversation-pane-operation'
@@ -52,6 +53,7 @@ type ConversationPaneProps = {
     state: SessionTreeViewState,
   ) => void
   refreshKey: number
+  linkedMessage?: LinkedConversationMessage | null
   onSelectSession: (id: string) => void
   isMobile?: boolean
   statusPanelOpen?: boolean
@@ -83,6 +85,7 @@ export function ConversationPane({
   onSessionTreeRequestFailed,
   onSessionTreeViewStateChange,
   refreshKey,
+  linkedMessage = null,
   onSelectSession,
   isMobile = false,
   statusPanelOpen = false,
@@ -347,6 +350,7 @@ export function ConversationPane({
     pullRequestListTarget,
   } = useConversationStatusPanel({
     session,
+    sessionRefreshRevision: refreshKey,
     actionTimelineIndex,
     reviewDocumentSummaries: editorReviewDocument?.summaries ?? null,
     ...(editorReviewDocument?.retrySummaries === undefined
@@ -380,6 +384,7 @@ export function ConversationPane({
   const conversationView = (
     <ConversationPaneView
       session={session}
+      linkedMessage={linkedMessage}
       actionTimelineIndex={actionTimelineIndex}
       vibeMode={conversation.vibeMode ?? session.vibeMode}
       sessions={sessions}
