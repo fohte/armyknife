@@ -28,7 +28,7 @@ export function mergeConversationMessageRanges(
     .map(({ message }) => message)
 }
 
-export function createConversationTimelineMessages(
+function createConversationTimelineMessages(
   elements: readonly ReactNode[],
   indices: readonly (number | undefined)[],
 ): ConversationTimelineMessage[] {
@@ -38,7 +38,7 @@ export function createConversationTimelineMessages(
   })
 }
 
-export function mergeConversationTimelineMessages(
+function mergeConversationTimelineMessages(
   ...groups: readonly (readonly ConversationTimelineMessage[])[]
 ): ConversationTimelineMessage[] {
   return groups

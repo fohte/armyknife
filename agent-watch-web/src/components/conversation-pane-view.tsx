@@ -350,51 +350,55 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
       />
       {isMobile ? mobileUpdateNotice : null}
 
-      <ConversationTimeline
-        actions={timelineActions}
-        hasActiveTool={activeTool != null}
-        hasOlderMessages={
-          linkedWindow
-            ? linkedWindowOlderCursor != null
-            : start > 0 || (epoch !== undefined && olderCursor != null)
-        }
-        loading={loading}
-        loadingOlder={loadingOlder}
-        isMobile={isMobile}
-        messageCount={conversationMessageCount}
-        messages={conversationTimelineMessages}
-        newerMessages={newerTimelineMessages}
-        gapCount={newerGapCount}
-        gapStart={linkedWindow ? latestStart : 0}
-        gapLoading={gapLoading}
-        onLoadNewer={onLoadNewer}
-        onLoadOlder={loadOlder}
-        onScroll={() => {
-          dismissSelectionReply()
-          onScroll()
-        }}
-        scrollRef={conversationScrollRef}
-        sessionId={session.id}
-        sessionTitle={session.title}
-        start={timelineStart}
-        trailingActions={renderConversationAsyncActionItems({
-          feedback: actionFeedback,
-          sessionId: session.id,
-        })}
-        {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
-        {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
-        {...(actionFeedback === null ? {} : { onRetry: actionFeedback.retry })}
-      />
-      {linkedWindow ? (
-        <Button
-          className="conversation-back-to-latest"
-          type="button"
-          variant="plain"
-          onClick={handleBackToLatest}
-        >
-          Back to latest
-        </Button>
-      ) : null}
+      <div className="conversation-timeline-area">
+        <ConversationTimeline
+          actions={timelineActions}
+          hasActiveTool={activeTool != null}
+          hasOlderMessages={
+            linkedWindow
+              ? linkedWindowOlderCursor != null
+              : start > 0 || (epoch !== undefined && olderCursor != null)
+          }
+          loading={loading}
+          loadingOlder={loadingOlder}
+          isMobile={isMobile}
+          messageCount={conversationMessageCount}
+          messages={conversationTimelineMessages}
+          newerMessages={newerTimelineMessages}
+          gapCount={newerGapCount}
+          gapStart={linkedWindow ? latestStart : 0}
+          gapLoading={gapLoading}
+          onLoadNewer={onLoadNewer}
+          onLoadOlder={loadOlder}
+          onScroll={() => {
+            dismissSelectionReply()
+            onScroll()
+          }}
+          scrollRef={conversationScrollRef}
+          sessionId={session.id}
+          sessionTitle={session.title}
+          start={timelineStart}
+          trailingActions={renderConversationAsyncActionItems({
+            feedback: actionFeedback,
+            sessionId: session.id,
+          })}
+          {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
+          {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
+          {...(actionFeedback === null
+            ? {}
+            : { onRetry: actionFeedback.retry })}
+        />
+        {linkedWindow ? (
+          <Button
+            className="conversation-back-to-latest"
+            type="button"
+            variant="outline"
+            onClick={handleBackToLatest}
+          >
+            Back to latest ↓
+          </Button>
+        ) : null}
+      </div>
 
       <div className="conversation-merge-band-slot" ref={setMergeBandTarget} />
       {lifecycleBand ?? (

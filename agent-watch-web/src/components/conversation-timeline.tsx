@@ -2,6 +2,7 @@ import '#components/conversation-pane.css'
 import '#components/conversation-pane-view.css'
 
 import { Button } from '@fohte/ui/button'
+import { LoaderCircle } from 'lucide-react'
 import type { ReactNode, Ref } from 'react'
 import { useEffect, useRef } from 'react'
 
@@ -151,16 +152,34 @@ export function ConversationTimeline({
       role="status"
       aria-live="polite"
     >
-      <span>
-        {gapLoading
-          ? 'Loading messages…'
-          : `${String(gapCount)} messages not loaded`}
-      </span>
-      {!gapLoading ? (
-        <Button type="button" variant="plain" onClick={onLoadNewer}>
-          Load messages
-        </Button>
-      ) : null}
+      <div className="conversation-message-gap-copy">
+        {gapLoading ? (
+          <>
+            <LoaderCircle
+              aria-hidden="true"
+              className="conversation-message-gap-spinner"
+              size={14}
+            />
+            <span>Loading {String(gapCount)} messages…</span>
+          </>
+        ) : (
+          <>
+            <span className="conversation-message-gap-count">
+              {String(gapCount)} messages not loaded
+            </span>
+            <span className="conversation-message-gap-hint">
+              {' · they load when you scroll here'}
+            </span>
+          </>
+        )}
+      </div>
+      <div className="conversation-message-gap-placeholder" aria-hidden="true">
+        <span className="conversation-message-gap-user-placeholder" />
+        <div className="conversation-message-gap-assistant-placeholder">
+          <span />
+          <span />
+        </div>
+      </div>
     </div>
   )
   let nextAction = 0

@@ -30,6 +30,8 @@ export type ConversationPaneViewProps = {
   sessionLinkTargets?: readonly SessionLinkTarget[]
   messages: readonly ChatItem[]
   newerMessages?: readonly ChatItem[]
+  newerMessageImageSources?:
+    Record<string, Record<string, string | null>> | undefined
   newerStart?: number
   latestStart?: number
   linkedWindowMessages?: readonly ChatItem[]

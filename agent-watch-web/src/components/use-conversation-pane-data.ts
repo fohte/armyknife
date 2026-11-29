@@ -116,7 +116,7 @@ export function useConversationPaneData({
   })
   const {
     alignLatestStart,
-    dropLinkedWindow,
+    exitLinkedWindow,
     linkedWindow,
     linkedWindowEpoch,
     linkedWindowMessages,
@@ -130,8 +130,8 @@ export function useConversationPaneData({
     loadNewer,
     loadingNewer,
     newerMessages,
+    newerMessageImageSources,
     newerStart,
-    returnToLatest,
     refreshLinkedMessageWindow,
   } = linkedMessageWindow
 
@@ -324,7 +324,7 @@ export function useConversationPaneData({
             'id' in message && message.id === linkedRefresh.aroundMessageId,
         )
         if (linkedMessageIsLoaded) {
-          dropLinkedWindow()
+          exitLinkedWindow()
         } else if (
           refreshedConversation !== null ||
           conversationSessionId.current === sessionId
@@ -337,7 +337,7 @@ export function useConversationPaneData({
         messagesResult.value.epochReset === true &&
         linkedRefresh.kind === 'unchanged'
       ) {
-        dropLinkedWindow()
+        exitLinkedWindow()
       }
       messagesError.current = messagesResult.isErr()
         ? messagesResult.error.message
@@ -359,7 +359,7 @@ export function useConversationPaneData({
   }, [
     alignLatestStart,
     confirmPendingOperations,
-    dropLinkedWindow,
+    exitLinkedWindow,
     markMessagesLoaded,
     refreshActions,
     refreshLinkedMessageWindow,
@@ -429,6 +429,7 @@ export function useConversationPaneData({
     loadNewer,
     loadWindowOlder,
     newerMessages,
+    newerMessageImageSources,
     newerStart,
     latestStart,
     linkedWindow,
@@ -441,7 +442,7 @@ export function useConversationPaneData({
     loadingWindowOlder,
     linkedMessageLookupFailed:
       linkedMessageId !== null && failedLinkedMessageId === linkedMessageId,
-    returnToLatest,
+    exitLinkedWindow,
     loading,
     loadingOlder,
     messagesLoadedAt,

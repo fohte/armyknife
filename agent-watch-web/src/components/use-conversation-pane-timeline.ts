@@ -36,6 +36,7 @@ export function useConversationPaneTimeline({
     session,
     messages,
     newerMessages = [],
+    newerMessageImageSources,
     newerStart = 0,
     latestStart = 0,
     linkedWindowMessages = [],
@@ -87,7 +88,13 @@ export function useConversationPaneTimeline({
       start,
       ...(messageImageSources === undefined ? {} : { messageImageSources }),
     },
-    newer: { messages: newerMessages, start: newerStart },
+    newer: {
+      messages: newerMessages,
+      start: newerStart,
+      ...(newerMessageImageSources === undefined
+        ? {}
+        : { messageImageSources: newerMessageImageSources }),
+    },
     linkedWindow: {
       messages: linkedWindowMessages,
       start: linkedWindowStart,

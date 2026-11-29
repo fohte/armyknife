@@ -635,6 +635,25 @@ function scrollToPosition(scroll: HTMLDivElement, scrollTop: number) {
   })
 }
 
+function scrollMessageGapIntoView() {
+  const gap = container.querySelector<HTMLElement>('.conversation-message-gap')
+  const scrollRoot = gap?.closest('.conversation-scroll')
+  if (gap === null || scrollRoot === null || scrollRoot === undefined) {
+    throw new Error('The conversation gap is not mounted')
+  }
+  Object.defineProperty(gap, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => new DOMRect(0, 0, 200, 40),
+  })
+  Object.defineProperty(scrollRoot, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => new DOMRect(0, 0, 200, 100),
+  })
+  act(() => {
+    scrollRoot.dispatchEvent(new Event('scroll'))
+  })
+}
+
 async function waitForState(condition: () => boolean) {
   const deadline = Date.now() + 1000
   await act(async () => {
@@ -2030,8 +2049,13 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
     text: `Tail message ${String(index)}.`,
   }))
   let setSecondLink: (() => void) | undefined
+  let refreshLatestAgain: (() => void) | undefined
+  const latestRefreshRequests: string[] = []
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
+    if (url.includes('stableDigest=fixture-latest-digest')) {
+      latestRefreshRequests.push(url)
+    }
     if (
       url.endsWith('/messages?limit=100') ||
       url.includes('stableDigest=fixture-latest-digest')
@@ -2101,6 +2125,9 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
       setLinkedMessageId('fixture-second-linked-message')
       setRefreshKey(1)
     }
+    refreshLatestAgain = () => {
+      setRefreshKey(2)
+    }
     return (
       <ConversationPane
         session={session}
@@ -2148,6 +2175,10 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
       container.querySelector('[data-message-id="fixture-window-tail-0"]') !==
         null,
   )
+  act(() => {
+    refreshLatestAgain?.()
+  })
+  await waitForState(() => latestRefreshRequests.length === 2)
 
   const snapshot = () => ({
     backToLatest: container.querySelector('.conversation-back-to-latest'),
@@ -2169,6 +2200,7 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
       .map(([input]) => requestUrl(input))
       .filter((url) => url.includes('around=fixture-second-linked-message'))
       .length,
+    latestRefreshCount: latestRefreshRequests.length,
   })
   expect(snapshot()).toEqual({
     backToLatest: null,
@@ -2179,6 +2211,420 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
       last: 'Tail message 99.',
     },
     lookupFailures: 1,
+    latestRefreshCount: 2,
+  })
+})
+
+it.each([
+  {
+    scenario: 'the latest poll has added messages since the prior refresh',
+    additionalLatestMessages: 3,
+    includesQueuedUser: false,
+  },
+  {
+    scenario: 'a queued user item sits outside transcript offsets',
+    additionalLatestMessages: 0,
+    includesQueuedUser: true,
+  },
+])(
+  'keeps the linked window and latest boundary contiguous when $scenario',
+  async ({ additionalLatestMessages, includesQueuedUser }) => {
+    const linkedMessageId = 'fixture-boundary-message-20'
+    const epoch = 'fixture-boundary-epoch'
+    const queuedUser: ChatItem = {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'A pending transcript item.' }],
+      queuedPromptId: 'fixture-boundary-queued-prompt',
+    }
+    const makeLatestMessages = (count: number) => [
+      ...Array.from({ length: count }, (_, offset) => ({
+        type: 'assistant' as const,
+        id: `fixture-boundary-message-${String(100 + offset)}`,
+        text: `Latest message ${String(100 + offset)}.`,
+      })),
+      ...(includesQueuedUser ? [queuedUser] : []),
+    ]
+    const staleLatestMessages = makeLatestMessages(100)
+    const refreshedLatestMessages = makeLatestMessages(
+      100 + additionalLatestMessages,
+    )
+    const aroundTotal = 200 + additionalLatestMessages
+    const staleTotal = 200 + (includesQueuedUser ? 1 : 0)
+    const aroundMessages = Array.from({ length: 41 }, (_, index) => ({
+      type: 'assistant' as const,
+      id: `fixture-boundary-message-${String(index)}`,
+      text: `Around message ${String(index)}.`,
+    }))
+    const gapMessages = Array.from({ length: 59 }, (_, offset) => ({
+      type: 'assistant' as const,
+      id: `fixture-boundary-message-${String(41 + offset)}`,
+      text: `Gap message ${String(41 + offset)}.`,
+    }))
+    const fetcher = vi.fn<typeof fetch>((input) => {
+      const url = requestUrl(input)
+      if (url.includes('around=fixture-boundary-message-20')) {
+        return Promise.resolve(
+          jsonResponse({
+            ...messagesResponse(aroundMessages, [], {
+              start: 0,
+              total: aroundTotal,
+              epoch,
+            }),
+            newerCount: aroundTotal - aroundMessages.length,
+          }),
+        )
+      }
+      if (url.endsWith('/messages?limit=100')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(staleLatestMessages, [], {
+              start: 100,
+              total: staleTotal,
+              epoch,
+              stableStart: 100,
+              stableEnd: staleTotal,
+              stableDigest: 'fixture-boundary-digest-before',
+            }),
+          ),
+        )
+      }
+      if (url.includes('stableDigest=fixture-boundary-digest-before')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(refreshedLatestMessages, [], {
+              start: 100,
+              total: aroundTotal + (includesQueuedUser ? 1 : 0),
+              epoch,
+              stableStart: 100,
+              stableEnd: aroundTotal + (includesQueuedUser ? 1 : 0),
+              stableDigest: 'fixture-boundary-digest-after',
+            }),
+          ),
+        )
+      }
+      if (url.includes('from=41&limit=100')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(gapMessages, [], {
+              start: 41,
+              total: aroundTotal,
+              epoch,
+            }),
+          ),
+        )
+      }
+      if (url.endsWith('/actions'))
+        return Promise.resolve(jsonResponse(actions))
+      return Promise.resolve(jsonResponse({}))
+    })
+    vi.stubGlobal('fetch', fetcher)
+    vi.stubGlobal('IntersectionObserver', undefined)
+    let openLinkedMessage: (() => void) | undefined
+
+    function LinkedBoundaryHarness() {
+      const [messageId, setMessageId] = useState<string | null>(null)
+      const [refreshKey, setRefreshKey] = useState(0)
+      openLinkedMessage = () => {
+        setMessageId(linkedMessageId)
+        setRefreshKey(1)
+      }
+      return (
+        <ConversationPane
+          session={session}
+          refreshKey={refreshKey}
+          sessionTreeRefreshKey={0}
+          linkedMessage={
+            messageId === null
+              ? null
+              : { id: messageId, onConsumed: () => undefined }
+          }
+          onSelectSession={() => undefined}
+        />
+      )
+    }
+
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <SessionOperationProvider>
+          <LinkedBoundaryHarness />
+        </SessionOperationProvider>,
+      )
+    })
+    await waitForState(
+      () =>
+        container.querySelector(
+          '[data-message-id="fixture-boundary-message-199"]',
+        ) !== null,
+    )
+    act(() => {
+      openLinkedMessage?.()
+    })
+    await waitForState(
+      () =>
+        container.querySelector('.conversation-message-gap') !== null &&
+        container.querySelector(`[data-message-id="${linkedMessageId}"]`) !==
+          null &&
+        container.querySelector(
+          `[data-message-id="fixture-boundary-message-${String(199 + additionalLatestMessages)}"]`,
+        ) !== null,
+    )
+    scrollMessageGapIntoView()
+    await waitForState(
+      () => container.querySelector('.conversation-message-gap') === null,
+    )
+
+    const expectedTranscriptCount = 200 + additionalLatestMessages
+    const expectedIds = Array.from(
+      { length: expectedTranscriptCount },
+      (_, index) => `fixture-boundary-message-${String(index)}`,
+    )
+    const snapshot = () => ({
+      gap:
+        container.querySelector('.conversation-message-gap')?.textContent ??
+        null,
+      messageIds: Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-message-id^="fixture-boundary-message-"]',
+        ),
+        (element) => element.dataset['messageId'],
+      ),
+      queuedUserCount: container.querySelectorAll('.chat-user-group').length,
+      gapRequests: fetcher.mock.calls
+        .map(([input]) => requestUrl(input))
+        .filter((url) => url.includes('from=41&limit=100')),
+    })
+    expect(snapshot()).toEqual({
+      gap: null,
+      messageIds: expectedIds,
+      queuedUserCount: includesQueuedUser ? 1 : 0,
+      gapRequests: [
+        `/api/sessions/sample-session/messages?from=41&limit=100&epoch=${epoch}`,
+      ],
+    })
+  },
+)
+
+it('bounds both linked message blocks while filling a long history gap', async () => {
+  const epoch = 'fixture-retained-window-epoch'
+  const linkedMessages = Array.from({ length: 41 }, (_, offset) => {
+    const index = 300 + offset
+    return {
+      type: 'assistant' as const,
+      id: `fixture-retained-message-${String(index)}`,
+      text: `Linked message ${String(index)}.`,
+    }
+  })
+  const latestMessages = Array.from({ length: 100 }, (_, offset) => {
+    const index = 900 + offset
+    return {
+      type: 'assistant' as const,
+      id: `fixture-retained-message-${String(index)}`,
+      text: `Latest message ${String(index)}.`,
+    }
+  })
+  const olderPageSpecs = [
+    {
+      before: 300,
+      start: 200,
+      cursor: 'fixture-retained-cursor-0',
+      next: 'fixture-retained-cursor-1',
+    },
+    {
+      before: 200,
+      start: 100,
+      cursor: 'fixture-retained-cursor-1',
+      next: 'fixture-retained-cursor-2',
+    },
+    {
+      before: 100,
+      start: 0,
+      cursor: 'fixture-retained-cursor-2',
+      next: 'fixture-retained-cursor-3',
+    },
+  ]
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('around=fixture-retained-message-320')) {
+      return Promise.resolve(
+        jsonResponse({
+          ...messagesResponse(linkedMessages, [], {
+            start: 300,
+            total: 1000,
+            epoch,
+            olderCursor: olderPageSpecs[0]?.cursor,
+          }),
+          newerCount: 659,
+        }),
+      )
+    }
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(latestMessages, [], {
+            start: 900,
+            total: 1000,
+            epoch,
+            stableStart: 900,
+            stableEnd: 1000,
+            stableDigest: 'fixture-retained-latest-digest',
+          }),
+        ),
+      )
+    }
+    const olderPage = olderPageSpecs.find(
+      ({ before, cursor }) =>
+        url.includes(`before=${String(before)}&`) &&
+        url.includes(`olderCursor=${cursor}`),
+    )
+    if (olderPage !== undefined) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(
+            Array.from({ length: 100 }, (_, offset) => {
+              const index = olderPage.start + offset
+              return {
+                type: 'assistant' as const,
+                id: `fixture-retained-message-${String(index)}`,
+                text: `Older message ${String(index)}.`,
+              }
+            }),
+            [],
+            {
+              start: olderPage.start,
+              total: 1000,
+              epoch,
+              olderCursor: olderPage.next,
+            },
+          ),
+        ),
+      )
+    }
+    const from = Number(url.match(/from=(\d+)&/)?.[1])
+    if (Number.isInteger(from) && from >= 341 && from < 900) {
+      const count = Math.min(100, 900 - from)
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(
+            Array.from({ length: count }, (_, offset) => {
+              const index = from + offset
+              return {
+                type: 'assistant' as const,
+                id: `fixture-retained-message-${String(index)}`,
+                text: `Gap message ${String(index)}.`,
+              }
+            }),
+            [],
+            { start: from, total: 1000, epoch },
+          ),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  vi.stubGlobal('IntersectionObserver', undefined)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <ConversationPane
+          session={session}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          linkedMessage={{
+            id: 'fixture-retained-message-320',
+            onConsumed: () => undefined,
+          }}
+          onSelectSession={() => undefined}
+        />
+      </SessionOperationProvider>,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-load-older') !== null &&
+      container.querySelector(
+        '[data-message-id="fixture-retained-message-999"]',
+      ) !== null,
+  )
+
+  for (const [pageIndex, lastMessageIndex] of [299, 199, 99].entries()) {
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('.conversation-load-older')
+        ?.click()
+    })
+    await waitForState(
+      () =>
+        fetcher.mock.calls.filter(([input]) =>
+          requestUrl(input).includes('before='),
+        ).length ===
+          pageIndex + 1 &&
+        container.querySelector(
+          `[data-message-id="fixture-retained-message-${String(lastMessageIndex)}"]`,
+        ) !== null,
+    )
+  }
+
+  for (const [pageIndex, from] of [341, 441, 541, 641, 741, 841].entries()) {
+    scrollMessageGapIntoView()
+    const lastMessageIndex = Math.min(899, from + 99)
+    await waitForState(
+      () =>
+        fetcher.mock.calls.filter(([input]) =>
+          requestUrl(input).includes('from='),
+        ).length ===
+          pageIndex + 1 &&
+        container.querySelector(
+          `[data-message-id="fixture-retained-message-${String(lastMessageIndex)}"]`,
+        ) !== null,
+    )
+  }
+
+  const expectedMessageIds = Array.from(
+    { length: 700 },
+    (_, offset) => `fixture-retained-message-${String(300 + offset)}`,
+  )
+  const snapshot = () => {
+    const messageIds = Array.from(
+      container.querySelectorAll<HTMLElement>(
+        '[data-message-id^="fixture-retained-message-"]',
+      ),
+      (element) => element.dataset['messageId'],
+    )
+    return {
+      backToLatestVisible:
+        container.querySelector('.conversation-back-to-latest') !== null,
+      linkedMessageVisible:
+        container.querySelector(
+          '[data-message-id="fixture-retained-message-320"]',
+        ) !== null,
+      oldestVisibleMessageId: messageIds[0],
+      latestVisibleMessageId: messageIds.at(-1),
+      linkedWindowMessageCount: messageIds.filter(
+        (id) => Number(id?.replace('fixture-retained-message-', '')) < 900,
+      ).length,
+      latestMessageCount: messageIds.filter(
+        (id) => Number(id?.replace('fixture-retained-message-', '')) >= 900,
+      ).length,
+      messageIds,
+      gapVisible: container.querySelector('.conversation-message-gap') !== null,
+      olderControlVisible:
+        container.querySelector('.conversation-load-older') !== null,
+    }
+  }
+  expect(snapshot()).toEqual({
+    backToLatestVisible: true,
+    linkedMessageVisible: true,
+    oldestVisibleMessageId: 'fixture-retained-message-300',
+    latestVisibleMessageId: 'fixture-retained-message-999',
+    linkedWindowMessageCount: 600,
+    latestMessageCount: 100,
+    messageIds: expectedMessageIds,
+    gapVisible: false,
+    olderControlVisible: false,
   })
 })
 
@@ -3061,11 +3507,7 @@ it('drops the linked window when loading its gap resets the epoch', async () => 
       container.querySelector('[data-message-id="fixture-rebased-latest"]') !==
         null,
   )
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>('.conversation-message-gap button')
-      ?.click()
-  })
+  scrollMessageGapIntoView()
   await waitForState(
     () =>
       container.querySelector('.conversation-back-to-latest') === null &&

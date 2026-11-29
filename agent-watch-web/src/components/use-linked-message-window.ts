@@ -1,12 +1,9 @@
 import type { Result } from 'neverthrow'
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 
-import {
-  mergeMessageImageSources,
-  shiftMessageImageSources,
-} from '#components/conversation-pane-data-helpers'
 import { isConversationResponse } from '#components/conversation-pane-response'
 import { requestJson } from '#components/conversation-requests'
+import { useLinkedMessageWindowPagination } from '#components/use-linked-message-window-pagination'
 import type { ConversationResponse } from '#types'
 
 type UseLinkedMessageWindowOptions = {
@@ -38,6 +35,31 @@ type LinkedMessageWindowRefresh =
 
 type ConversationMessage = ConversationResponse['messages'][number]
 
+function transcriptMessageCount(
+  messages: readonly ConversationMessage[],
+): number {
+  return messages.filter((message) => message.type !== 'queued_user').length
+}
+
+function transcriptTailCount(conversation: ConversationResponse): number {
+  return Math.max(
+    0,
+    Math.min(
+      conversation.total - conversation.start,
+      transcriptMessageCount(conversation.messages),
+    ),
+  )
+}
+
+function transcriptEnd(response: ConversationResponse): number {
+  const transcriptCount = transcriptMessageCount(response.messages)
+  return (
+    response.start +
+    transcriptCount +
+    (response.newerCount ?? response.total - response.start - transcriptCount)
+  )
+}
+
 function firstSharedMessageIndex(
   messages: readonly ConversationMessage[],
   otherMessages: readonly ConversationMessage[],
@@ -67,6 +89,9 @@ export function useLinkedMessageWindow({
     ConversationResponse['messages']
   >([])
   const newerMessagesRef = useRef(newerMessages)
+  const newerMessageImageSourcesRef = useRef<
+    Record<string, Record<string, string | null>> | undefined
+  >(undefined)
   const [newerStart, setNewerStart] = useState(0)
   const newerStartRef = useRef(newerStart)
   const newerCursorStartRef = useRef(newerStart)
@@ -81,6 +106,8 @@ export function useLinkedMessageWindow({
   const onMessageMissingRef = useRef(onMessageMissing)
   onMessageMissingRef.current = onMessageMissing
   const resolvedMissingMessageIdRef = useRef<string | null>(null)
+  const failedLinkedMessageIdRef = useRef<string | null>(null)
+  const lastRequestedLinkedMessageIdRef = useRef<string | null>(null)
   const linkedWindowRef = useRef(false)
   const linkedWindowMessageIdRef = useRef<string | null>(null)
   const linkedWindowEpochRef = useRef<string | undefined>(undefined)
@@ -112,6 +139,7 @@ export function useLinkedMessageWindow({
     setLoadingWindowOlder(false)
     setWindow(null)
     setGapMessages([])
+    newerMessageImageSourcesRef.current = undefined
     newerStartRef.current = 0
     setNewerStart(0)
     newerCursorStartRef.current = 0
@@ -152,13 +180,25 @@ export function useLinkedMessageWindow({
       const latestConversationStart =
         overlappingIndex === undefined
           ? latestBoundaryNeedsAlignmentRef.current
-            ? Math.max(0, current.total - latestConversation.messages.length)
+            ? Math.max(
+                current.start,
+                current.total - transcriptTailCount(latestConversation),
+              )
             : latestCursorStartRef.current
           : current.start + overlappingIndex
-      const windowMessages =
-        overlappingIndex === undefined
-          ? current.messages
-          : current.messages.slice(0, overlappingIndex)
+      const windowMessageEnd =
+        overlappingIndex !== undefined
+          ? current.start + overlappingIndex
+          : latestBoundaryNeedsAlignmentRef.current
+            ? Math.min(
+                current.start + current.messages.length,
+                Math.max(current.start, latestConversationStart),
+              )
+            : current.start + current.messages.length
+      const windowMessages = current.messages.slice(
+        0,
+        windowMessageEnd - current.start,
+      )
       if (windowMessages.length !== current.messages.length) {
         setWindow({
           ...current,
@@ -200,6 +240,12 @@ export function useLinkedMessageWindow({
         isCurrent,
       } = options
       if (
+        requestedLinkedMessageId !== lastRequestedLinkedMessageIdRef.current
+      ) {
+        lastRequestedLinkedMessageIdRef.current = requestedLinkedMessageId
+        failedLinkedMessageIdRef.current = null
+      }
+      if (
         linkedWindowRef.current &&
         (requestedLinkedMessageId === null ||
           requestedLinkedMessageId === linkedWindowMessageIdRef.current)
@@ -208,6 +254,9 @@ export function useLinkedMessageWindow({
       }
       if (linkedWindowRef.current) exitLinkedWindow()
       if (requestedLinkedMessageId === null) return { kind: 'unchanged' }
+      if (failedLinkedMessageIdRef.current === requestedLinkedMessageId) {
+        return { kind: 'unchanged' }
+      }
 
       const shouldLookupLinkedMessage =
         loadedConversation === null ||
@@ -242,8 +291,13 @@ export function useLinkedMessageWindow({
         messageResult.error.message === 'message_not_found'
       if (messageResult.isOk()) {
         const response = messageResult.value
-        const latestSideStartEstimate =
-          response.total - (loadedConversation?.messages.length ?? pageLimit)
+        const latestSideStartEstimate = Math.max(
+          response.start,
+          transcriptEnd(response) -
+            (loadedConversation === null
+              ? pageLimit
+              : transcriptTailCount(loadedConversation)),
+        )
         const overlappingIndex =
           loadedConversation === null
             ? undefined
@@ -281,6 +335,9 @@ export function useLinkedMessageWindow({
         setLatestStart(latestStartRef.current)
       } else {
         exitLinkedWindow()
+        if (!messageNotFound) {
+          failedLinkedMessageIdRef.current = aroundMessageId
+        }
         if (
           messageNotFound &&
           resolvedMissingMessageIdRef.current !== aroundMessageId
@@ -303,157 +360,35 @@ export function useLinkedMessageWindow({
     [exitLinkedWindow, pageLimit, setLoading, setWindow],
   )
 
-  const loadNewer = useCallback(() => {
-    if (!linkedWindowRef.current || loadingNewerRef.current) return
-    const requestedEpoch = linkedWindowEpochRef.current
-    const from = newerCursorStartRef.current + newerMessagesRef.current.length
-    if (from >= latestCursorStartRef.current) return
-    loadingNewerRef.current = true
-    setLoadingNewer(true)
-    const generation = newerRequestGeneration.current + 1
-    newerRequestGeneration.current = generation
-    const epochQuery =
-      requestedEpoch === undefined
-        ? ''
-        : `&epoch=${encodeURIComponent(requestedEpoch)}`
-    void requestJson(
-      `/api/sessions/${encodeURIComponent(sessionId)}/messages?from=${String(from)}&limit=${String(pageLimit)}${epochQuery}`,
-      isConversationResponse,
-    ).match(
-      (response) => {
-        if (newerRequestGeneration.current !== generation) return
-        if (conversationSessionId.current !== sessionId) return
-        if (!linkedWindowRef.current) return
-        if (
-          response.epochReset === true ||
-          response.start !== from ||
-          response.epoch !== requestedEpoch ||
-          (response.messages.length === 0 &&
-            from < latestCursorStartRef.current)
-        ) {
-          exitLinkedWindow()
-          return
-        }
-        const uniqueCount = Math.max(0, latestCursorStartRef.current - from)
-        const nextMessages = [
-          ...newerMessagesRef.current,
-          ...response.messages.slice(0, uniqueCount),
-        ]
-        setGapMessages(nextMessages)
-        newerStartRef.current =
-          newerCursorStartRef.current + linkedWindowDisplayOffsetRef.current
-        setNewerStart(newerStartRef.current)
-        clearErrors()
-        loadingNewerRef.current = false
-        setLoadingNewer(false)
-      },
-      (requestError) => {
-        if (newerRequestGeneration.current !== generation) return
-        setError(requestError.message)
-        loadingNewerRef.current = false
-        setLoadingNewer(false)
-      },
-    )
-  }, [
-    clearErrors,
-    conversationSessionId,
-    exitLinkedWindow,
-    pageLimit,
+  const { loadNewer, loadWindowOlder } = useLinkedMessageWindowPagination({
     sessionId,
-    setError,
-    setGapMessages,
-  ])
-
-  const loadWindowOlder = useCallback(() => {
-    const current = windowConversationRef.current
-    const epoch = linkedWindowOlderEpochRef.current
-    const cursor = linkedWindowOlderCursorRef.current
-    if (
-      current === null ||
-      epoch === undefined ||
-      cursor === undefined ||
-      loadingWindowOlderRef.current
-    ) {
-      return
-    }
-    loadingWindowOlderRef.current = true
-    setLoadingWindowOlder(true)
-    const generation = olderRequestGeneration.current + 1
-    olderRequestGeneration.current = generation
-    const paginationQuery =
-      current.start > 0
-        ? `before=${String(current.start)}&limit=${String(pageLimit)}&epoch=${encodeURIComponent(epoch)}&olderCursor=${encodeURIComponent(cursor)}`
-        : `olderCursor=${encodeURIComponent(cursor)}&limit=${String(pageLimit)}&epoch=${encodeURIComponent(epoch)}`
-    void requestJson(
-      `/api/sessions/${encodeURIComponent(sessionId)}/messages?${paginationQuery}`,
-      isConversationResponse,
-    ).match(
-      (response) => {
-        if (olderRequestGeneration.current !== generation) return
-        if (conversationSessionId.current !== sessionId) return
-        if (!linkedWindowRef.current) return
-        if (response.epochReset === true) {
-          exitLinkedWindow()
-          return
-        }
-        if (response.messages.length === 0) {
-          linkedWindowOlderCursorRef.current = response.olderCursor
-          const next = { ...current }
-          if (response.olderCursor === undefined) delete next.olderCursor
-          setWindow(next)
-          clearErrors()
-          loadingWindowOlderRef.current = false
-          setLoadingWindowOlder(false)
-          return
-        }
-        const epochChanged = response.epoch !== current.epoch
-        const messageImageSources = mergeMessageImageSources(
-          response.messageImageSources,
-          shiftMessageImageSources(
-            current.messageImageSources,
-            response.messages.length,
-          ),
-        )
-        const nextMessages = [...response.messages, ...current.messages]
-        const nextWindow: ConversationResponse = {
-          ...response,
-          ...(messageImageSources === undefined ? {} : { messageImageSources }),
-          start: epochChanged ? 0 : response.start,
-          messages: nextMessages,
-        }
-        setWindow(nextWindow)
-        linkedWindowOlderEpochRef.current = response.epoch
-        linkedWindowOlderCursorRef.current = response.olderCursor
-        if (epochChanged) shiftDisplayOffset(response.messages.length)
-        clearErrors()
-        loadingWindowOlderRef.current = false
-        setLoadingWindowOlder(false)
-      },
-      (requestError) => {
-        if (olderRequestGeneration.current !== generation) return
-        setError(requestError.message)
-        loadingWindowOlderRef.current = false
-        setLoadingWindowOlder(false)
-      },
-    )
-  }, [
-    clearErrors,
-    conversationSessionId,
-    exitLinkedWindow,
     pageLimit,
-    sessionId,
-    setError,
+    conversationSessionId,
+    windowConversationRef,
+    newerMessagesRef,
+    newerMessageImageSourcesRef,
+    newerStartRef,
+    newerCursorStartRef,
+    latestCursorStartRef,
+    linkedWindowDisplayOffsetRef,
+    linkedWindowRef,
+    linkedWindowEpochRef,
+    linkedWindowOlderEpochRef,
+    linkedWindowOlderCursorRef,
+    newerRequestGeneration,
+    olderRequestGeneration,
+    loadingNewerRef,
+    loadingWindowOlderRef,
+    setLoadingNewer,
+    setLoadingWindowOlder,
+    setNewerStart,
     setWindow,
+    setGapMessages,
+    clearErrors,
+    setError,
+    exitLinkedWindow,
     shiftDisplayOffset,
-  ])
-
-  const returnToLatest = useCallback(() => {
-    exitLinkedWindow()
-  }, [exitLinkedWindow])
-
-  const dropLinkedWindow = useCallback(() => {
-    exitLinkedWindow()
-  }, [exitLinkedWindow])
+  })
 
   useEffect(() => {
     exitLinkedWindow()
@@ -467,7 +402,7 @@ export function useLinkedMessageWindow({
 
   return {
     alignLatestStart,
-    dropLinkedWindow,
+    exitLinkedWindow,
     linkedWindow: windowConversation !== null,
     linkedWindowEpoch: windowConversation?.epoch,
     linkedWindowMessages: windowConversation?.messages ?? [],
@@ -479,8 +414,8 @@ export function useLinkedMessageWindow({
     loadingNewer,
     loadingWindowOlder,
     newerMessages,
+    newerMessageImageSources: newerMessageImageSourcesRef.current,
     newerStart,
-    returnToLatest,
     latestStart,
     shiftLatestStart,
     refreshLinkedMessageWindow,

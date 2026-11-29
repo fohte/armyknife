@@ -1931,14 +1931,9 @@ it('opens the latest messages when the link target is outside the loaded page', 
   })
 })
 
-it.each([
-  { mobile: false, loadBy: 'scroll' },
-  { mobile: true, loadBy: 'scroll' },
-  { mobile: false, loadBy: 'button' },
-  { mobile: true, loadBy: 'button' },
-])(
-  'opens an older linked message, fills the gap, and returns to latest for mobile=$mobile via $loadBy',
-  async ({ mobile, loadBy }) => {
+it.each([{ mobile: false }, { mobile: true }])(
+  'opens an older linked message, fills the gap, and returns to latest for mobile=$mobile',
+  async ({ mobile }) => {
     window.history.replaceState(
       null,
       '',
@@ -2137,30 +2132,22 @@ it.each([
     const gapAfterLoadingOlderPage =
       container.querySelector('.conversation-message-gap')?.textContent ?? null
 
-    if (loadBy === 'scroll') {
-      const gap = container.querySelector<HTMLElement>(
-        '.conversation-message-gap',
-      )
-      const scrollRoot = gap?.closest('.conversation-scroll')
-      if (gap === null || scrollRoot === null || scrollRoot === undefined) {
-        throw new Error('The conversation gap is not mounted')
-      }
-      vi.spyOn(gap, 'getBoundingClientRect').mockReturnValue(
-        new DOMRect(0, 120, 20, 100),
-      )
-      vi.spyOn(scrollRoot, 'getBoundingClientRect').mockReturnValue(
-        new DOMRect(0, 0, 200, 100),
-      )
-      act(() => {
-        scrollRoot.dispatchEvent(new Event('scroll'))
-      })
-    } else {
-      act(() => {
-        container
-          .querySelector<HTMLButtonElement>('.conversation-message-gap button')
-          ?.click()
-      })
+    const gap = container.querySelector<HTMLElement>(
+      '.conversation-message-gap',
+    )
+    const scrollRoot = gap?.closest('.conversation-scroll')
+    if (gap === null || scrollRoot === null || scrollRoot === undefined) {
+      throw new Error('The conversation gap is not mounted')
     }
+    vi.spyOn(gap, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 120, 20, 100),
+    )
+    vi.spyOn(scrollRoot, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 200, 100),
+    )
+    act(() => {
+      scrollRoot.dispatchEvent(new Event('scroll'))
+    })
     await vi.waitFor(() => {
       if (container.querySelector('.conversation-message-gap') !== null) {
         throw new Error('The message gap has not been loaded')
@@ -2286,11 +2273,12 @@ it.each([
     expect(finalState()).toEqual({
       landed: {
         highlighted: 'true',
-        gap: '39 messages not loadedLoad messages',
-        backToLatest: 'Back to latest',
+        gap: '39 messages not loaded · they load when you scroll here',
+        backToLatest: 'Back to latest ↓',
         mobileScreen: mobile ? 'conversation' : 'inbox',
       },
-      gapAfterLoadingOlderPage: '39 messages not loadedLoad messages',
+      gapAfterLoadingOlderPage:
+        '39 messages not loaded · they load when you scroll here',
       loadedGapMessages: gapMessages.map(({ id }) => id),
       afterPoll: {
         gap: null,
