@@ -1,13 +1,9 @@
 import '#components/review-document-panel.css'
 
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import { markdown } from '@codemirror/lang-markdown'
-import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
-import { Compartment, EditorState } from '@codemirror/state'
-import { EditorView, keymap } from '@codemirror/view'
 import { Maximize2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 
+import { MarkdownEditor } from '#components/markdown-editor'
 import { ReviewDocumentNavigation } from '#components/review-document-navigation'
 import { ReviewDocumentActions } from '#components/review-document-panel/actions'
 import { getReviewDocumentFrontmatterEntries } from '#components/review-document-panel-frontmatter'
@@ -220,81 +216,6 @@ function FieldEditor({
       </dd>
     </div>
   )
-}
-
-function MarkdownEditor({
-  value,
-  disabled,
-  onChange,
-}: {
-  value: string
-  disabled: boolean
-  onChange: (value: string) => void
-}) {
-  const containerRef = useRef<HTMLDivElement>(null)
-  const editorRef = useRef<EditorView | null>(null)
-  const editableCompartment = useRef(new Compartment())
-  const disabledRef = useRef(disabled)
-  const onChangeRef = useRef(onChange)
-
-  disabledRef.current = disabled
-
-  useEffect(() => {
-    onChangeRef.current = onChange
-  }, [onChange])
-
-  useEffect(() => {
-    const container = containerRef.current
-    if (container === null) return
-    const editor = new EditorView({
-      state: EditorState.create({
-        doc: value,
-        extensions: [
-          markdown(),
-          editableCompartment.current.of(
-            EditorView.editable.of(!disabledRef.current),
-          ),
-          history(),
-          keymap.of([...defaultKeymap, ...historyKeymap]),
-          syntaxHighlighting(defaultHighlightStyle),
-          EditorView.lineWrapping,
-          EditorView.contentAttributes.of({
-            'aria-label': 'Markdown body',
-            autocapitalize: 'sentences',
-            spellcheck: 'true',
-          }),
-          EditorView.updateListener.of((update) => {
-            if (update.docChanged)
-              onChangeRef.current(update.state.doc.toString())
-          }),
-        ],
-      }),
-      parent: container,
-    })
-    editorRef.current = editor
-    return () => {
-      editor.destroy()
-      editorRef.current = null
-    }
-  }, [])
-
-  useEffect(() => {
-    editorRef.current?.dispatch({
-      effects: editableCompartment.current.reconfigure(
-        EditorView.editable.of(!disabled),
-      ),
-    })
-  }, [disabled])
-
-  useEffect(() => {
-    const editor = editorRef.current
-    if (editor === null || editor.state.doc.toString() === value) return
-    editor.dispatch({
-      changes: { from: 0, to: editor.state.doc.length, insert: value },
-    })
-  }, [value])
-
-  return <div className="review-document-editor" ref={containerRef} />
 }
 
 export function ReviewDocumentPanel({
