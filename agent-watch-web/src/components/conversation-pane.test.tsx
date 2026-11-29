@@ -490,15 +490,14 @@ function repositoryNameMinimumMatchesTextLimit(repositoryName: HTMLElement) {
   const text = repositoryName.firstChild
   if (!(text instanceof Text)) return false
 
-  const measuredText = document.createRange()
-  measuredText.setStart(text, 0)
-  measuredText.setEnd(text, Math.min(text.length, 10))
-  const expectedWidth = measuredText.getBoundingClientRect().width
-  const actualWidth = Number.parseFloat(
-    window.getComputedStyle(repositoryName).minWidth,
-  )
+  const expectedMinimum = document.createElement('span')
+  expectedMinimum.style.font = window.getComputedStyle(repositoryName).font
+  expectedMinimum.style.minWidth = `${String(Math.min(text.length, 10))}ch`
+  document.body.append(expectedMinimum)
+  const expectedWidth = window.getComputedStyle(expectedMinimum).minWidth
+  expectedMinimum.remove()
 
-  return Math.abs(actualWidth - expectedWidth) < 1
+  return window.getComputedStyle(repositoryName).minWidth === expectedWidth
 }
 
 function stubResizeObserver() {
