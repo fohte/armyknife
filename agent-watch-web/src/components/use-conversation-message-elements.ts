@@ -10,6 +10,7 @@ import type {
   PendingPermissionActions,
   PendingPermissionActionState,
 } from '#components/permission-card'
+import type { UndeliveredMessageState } from '#components/user-with-content'
 import type {
   ChatItem,
   OpenInTerminalStatus,
@@ -52,6 +53,15 @@ type UseConversationMessageElementsOptions = {
   pendingActions: PendingPermissionActions
   sessions: readonly SessionLinkTarget[]
   now: Date
+  isSessionEnded: boolean
+  undeliveredPromptActions: {
+    resend: (messageIds: readonly string[], resume: boolean) => void
+    discard: (messageIds: readonly string[]) => void
+    getBusyAction: (
+      messageIds: readonly string[],
+    ) => 'resend' | 'discard' | null
+    getError: (messageIds: readonly string[]) => string | undefined
+  }
 }
 
 function contentIdentity(content: readonly UserContentPart[]): string[] {
@@ -185,6 +195,8 @@ export function useConversationMessageElements({
   pendingActions,
   sessions,
   now,
+  isSessionEnded,
+  undeliveredPromptActions,
 }: UseConversationMessageElementsOptions) {
   return useMemo(() => {
     const activeTool = messages.findLast(
@@ -201,6 +213,71 @@ export function useConversationMessageElements({
         (message) => message.type === 'proposal' && isPendingProposal(message),
       )
     const keyOccurrences = new Map<string, number>()
+    const undeliveredStateByIndex = new Map<
+      number,
+      {
+        state: UndeliveredMessageState
+        count: number
+        ids: string[]
+        pending: boolean
+        error: string | undefined
+      }
+    >()
+    for (let index = 0; index < conversationMessages.length;) {
+      const entry = conversationMessages[index]
+      if (
+        entry === undefined ||
+        entry.message.type !== 'queued_user' ||
+        entry.message.undelivered !== true
+      ) {
+        index += 1
+        continue
+      }
+      const group = [entry]
+      let end = index + 1
+      while (end < conversationMessages.length) {
+        const candidate = conversationMessages[end]
+        if (
+          candidate?.message.type !== 'queued_user' ||
+          candidate.message.undelivered !== true
+        ) {
+          break
+        }
+        group.push(candidate)
+        end += 1
+      }
+      const messageIds = group.flatMap(({ message }) =>
+        message.type === 'queued_user' && message.queuedPromptId !== undefined
+          ? [message.queuedPromptId]
+          : [],
+      )
+      const busyAction = undeliveredPromptActions.getBusyAction(messageIds)
+      for (const { index: messageIndex } of group.slice(0, -1)) {
+        undeliveredStateByIndex.set(messageIndex, {
+          state: 'grouped',
+          count: group.length,
+          ids: [],
+          pending: busyAction !== null,
+          error: undefined,
+        })
+      }
+      const last = group.at(-1)
+      if (last !== undefined) {
+        undeliveredStateByIndex.set(last.index, {
+          state:
+            busyAction === 'resend'
+              ? 'resending'
+              : isSessionEnded
+                ? 'resumeResend'
+                : 'resend',
+          count: group.length,
+          ids: messageIds,
+          pending: busyAction !== null,
+          error: undeliveredPromptActions.getError(messageIds),
+        })
+      }
+      index = end
+    }
     const rows = conversationMessages.map(({ message, index }) => {
       const messagePendingAction: PendingPermissionActionState =
         message.type === 'permission' && message.requestId !== undefined
@@ -212,6 +289,7 @@ export function useConversationMessageElements({
       const identity = getConversationMessageIdentity(message)
       const occurrence = keyOccurrences.get(identity) ?? 0
       keyOccurrences.set(identity, occurrence + 1)
+      const undelivered = undeliveredStateByIndex.get(index)
 
       return {
         message,
@@ -221,6 +299,19 @@ export function useConversationMessageElements({
           actionsReady,
           isMobile,
           message,
+          ...(undelivered === undefined
+            ? {}
+            : {
+                undeliveredState: undelivered.state,
+                undeliveredCount: undelivered.count,
+                undeliveredPending: undelivered.pending,
+                ...(undelivered.error === undefined
+                  ? {}
+                  : { undeliveredError: undelivered.error }),
+                undeliveredMessageIds: undelivered.ids,
+                onUndeliveredResend: undeliveredPromptActions.resend,
+                onUndeliveredDiscard: undeliveredPromptActions.discard,
+              }),
           ...((message.type === 'assistant' ||
             message.type === 'todo' ||
             message.type === 'proposal') &&
@@ -260,6 +351,7 @@ export function useConversationMessageElements({
     actionsReady,
     isCompacting,
     isMobile,
+    isSessionEnded,
     messages,
     messageImageSources,
     start,
@@ -270,6 +362,7 @@ export function useConversationMessageElements({
     onOpenInTerminal,
     onSelectSession,
     onRewind,
+    undeliveredPromptActions,
     openInTerminalStatus,
     pendingActions,
     proposalPending,

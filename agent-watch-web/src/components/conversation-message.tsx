@@ -21,7 +21,10 @@ import { QuestionCard } from '#components/question-card'
 import { SubagentReport } from '#components/subagent-report'
 import { TodoCard } from '#components/todo-card'
 import { summarizeToolGroupItems, ToolSummary } from '#components/tool-summary'
-import { UserWithContent } from '#components/user-with-content'
+import {
+  type UndeliveredMessageState,
+  UserWithContent,
+} from '#components/user-with-content'
 import type {
   ChatItem,
   OpenInTerminalStatus,
@@ -61,6 +64,13 @@ export type ConversationMessageRowProps = {
   sessionId?: string
   sessions: readonly SessionLinkTarget[]
   now?: Date
+  undeliveredState?: UndeliveredMessageState
+  undeliveredCount?: number
+  undeliveredPending?: boolean
+  undeliveredError?: string
+  undeliveredMessageIds?: readonly string[]
+  onUndeliveredResend?: (messageIds: readonly string[], resume: boolean) => void
+  onUndeliveredDiscard?: (messageIds: readonly string[]) => void
 }
 
 export function renderConversationMessage({
@@ -82,6 +92,13 @@ export function renderConversationMessage({
   sessionId,
   sessions,
   now,
+  undeliveredState,
+  undeliveredCount,
+  undeliveredPending,
+  undeliveredError,
+  undeliveredMessageIds,
+  onUndeliveredResend,
+  onUndeliveredDiscard,
 }: ConversationMessageRowProps): ReactNode {
   if (message.type === 'file_attachment') {
     return (
@@ -102,6 +119,18 @@ export function renderConversationMessage({
         canRewind={actions?.rewind === true}
         sessionEngine={sessionEngine}
         onRewind={onRewind}
+        {...(undeliveredState === undefined ? {} : { undeliveredState })}
+        {...(undeliveredCount === undefined ? {} : { undeliveredCount })}
+        {...(undeliveredPending === undefined ? {} : { undeliveredPending })}
+        {...(undeliveredError === undefined ? {} : { undeliveredError })}
+        {...(undeliveredMessageIds === undefined
+          ? {}
+          : { undeliveredMessageIds })}
+        {...(onUndeliveredResend === undefined ? {} : { onUndeliveredResend })}
+        {...(onUndeliveredDiscard === undefined
+          ? {}
+          : { onUndeliveredDiscard })}
+        isMobile={isMobile}
         {...(conversationIndex === undefined ? {} : { conversationIndex })}
         {...(now === undefined ? {} : { now })}
       />

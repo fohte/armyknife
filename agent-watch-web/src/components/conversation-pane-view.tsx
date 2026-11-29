@@ -35,6 +35,7 @@ import { useConversationPaneComposer } from '#components/use-conversation-pane-c
 import { useConversationPaneInput } from '#components/use-conversation-pane-input'
 import { useConversationPaneScrolling } from '#components/use-conversation-pane-scrolling'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
+import { useUndeliveredPromptActions } from '#components/use-undelivered-prompt-actions'
 import { useSessionLinkTargets } from '#session-link-targets'
 import type {
   BackgroundTask,
@@ -81,6 +82,7 @@ type ConversationPaneViewProps = {
     payload?: Record<string, unknown>,
     permissionIdentity?: PermissionRequestIdentity,
   ) => Promise<boolean>
+  onRefresh?: () => Promise<void>
   onCommandExecuted?: CommandOutputRefresh
   onCommandStarted?: CommandOutputStart
   onRewind?: (
@@ -146,6 +148,7 @@ export function ConversationPaneView({
   error,
   onClearError = () => undefined,
   onAction,
+  onRefresh = () => Promise.resolve(),
   onCommandExecuted,
   onCommandStarted,
   onRewind,
@@ -283,6 +286,11 @@ export function ConversationPaneView({
       Promise.resolve(false),
     [onRewind],
   )
+  const undeliveredPromptActions = useUndeliveredPromptActions({
+    sessionId: session.id,
+    onAction: onLifecycleAction,
+    onRefresh,
+  })
   const {
     activeTool,
     conversationMessageCount,
@@ -313,6 +321,8 @@ export function ConversationPaneView({
     pendingActions: pendingPermissionActions,
     sessions: sessionLinkTargets,
     now,
+    isSessionEnded: isEnded,
+    undeliveredPromptActions,
   })
   const conversationTimelineMessages = conversationMessageElements.flatMap(
     (element, offset) => {

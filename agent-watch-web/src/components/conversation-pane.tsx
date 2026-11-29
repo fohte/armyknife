@@ -412,6 +412,7 @@ export function ConversationPane({
         clearErrors()
       }}
       onAction={onAction}
+      onRefresh={refresh}
       onRetryStuckResume={retryResume}
       retryPending={isRetryingResume}
       sessionRefreshKey={refreshKey}

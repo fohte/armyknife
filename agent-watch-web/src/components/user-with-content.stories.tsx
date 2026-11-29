@@ -155,6 +155,113 @@ export const QueuedPromptShowsItsImage: Story = {
   },
 }
 
+export const UndeliveredResend: Story = {
+  name: 'An undelivered message offers resend and discard',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-undelivered-message',
+      undelivered: true,
+    },
+    undeliveredState: 'resend',
+    undeliveredMessageIds: ['fixture-undelivered-message'],
+    onUndeliveredResend: () => undefined,
+    onUndeliveredDiscard: () => undefined,
+  },
+}
+
+export const NoUndeliveredPrompt: Story = {
+  name: 'A queued message without an undelivered marker keeps its queued label',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+    },
+    undeliveredState: 'no',
+  },
+}
+
+export const UndeliveredResumeAndResend: Story = {
+  name: 'An ended session offers resume and resend together',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-undelivered-message',
+      undelivered: true,
+    },
+    undeliveredState: 'resumeResend',
+    undeliveredMessageIds: ['fixture-undelivered-message'],
+    onUndeliveredResend: () => undefined,
+    onUndeliveredDiscard: () => undefined,
+  },
+}
+
+export const UndeliveredResending: Story = {
+  name: 'An undelivered message shows that resend is in progress',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-undelivered-message',
+      undelivered: true,
+    },
+    undeliveredState: 'resending',
+  },
+}
+
+export const EarlierUndeliveredMessageIsGrouped: Story = {
+  name: 'An earlier undelivered message leaves actions under the final message',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-undelivered-message',
+      undelivered: true,
+    },
+    undeliveredState: 'grouped',
+    undeliveredCount: 2,
+  },
+}
+
+export const UndeliveredGroupResend: Story = {
+  name: 'The final undelivered message offers actions for two messages',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-last-message-id',
+      undelivered: true,
+    },
+    undeliveredState: 'resumeResend',
+    undeliveredCount: 2,
+    undeliveredMessageIds: [
+      'fixture-first-message-id',
+      'fixture-last-message-id',
+    ],
+    onUndeliveredResend: () => undefined,
+    onUndeliveredDiscard: () => undefined,
+  },
+}
+
+export const UndeliveredPhoneActions: Story = {
+  name: 'The phone message gives resend and discard 44 pixel targets',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-undelivered-message',
+      undelivered: true,
+    },
+    isMobile: true,
+    undeliveredState: 'resumeResend',
+    undeliveredMessageIds: ['fixture-undelivered-message'],
+    onUndeliveredResend: () => undefined,
+    onUndeliveredDiscard: () => undefined,
+  },
+}
+
 export const NonImageAttachmentNameAppears: Story = {
   name: 'The user message shows the name of a document attachment',
   args: {

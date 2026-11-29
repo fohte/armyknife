@@ -25,8 +25,15 @@ function areConversationMessagePropsEqual(
       return (
         previous.conversationIndex === next.conversationIndex &&
         previous.actions?.rewind === next.actions?.rewind &&
+        previous.undeliveredState === next.undeliveredState &&
+        previous.undeliveredCount === next.undeliveredCount &&
+        previous.undeliveredPending === next.undeliveredPending &&
+        previous.undeliveredError === next.undeliveredError &&
+        previous.undeliveredMessageIds === next.undeliveredMessageIds &&
         previous.onSelectSession === next.onSelectSession &&
         previous.onRewind === next.onRewind &&
+        previous.onUndeliveredResend === next.onUndeliveredResend &&
+        previous.onUndeliveredDiscard === next.onUndeliveredDiscard &&
         previous.sessions === next.sessions
       )
     case 'peer':
