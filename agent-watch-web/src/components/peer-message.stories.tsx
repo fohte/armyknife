@@ -10,6 +10,9 @@ const target: SessionLinkTarget = {
   repo: 'example/project',
 }
 
+const longSessionTitle =
+  'Review the fictional mobile session title truncation before checking the generated interface preview'
+
 const meta = {
   component: PeerMessage,
   args: {
@@ -135,6 +138,43 @@ export const PeerMessageNamesAnUntrackedSession: Story = {
     },
     sessions: [],
   },
+}
+
+export const PeerMessageLongDestinationName: Story = {
+  name: 'A long destination name is cut to one line with an ellipsis',
+  args: {
+    message: {
+      type: 'peer',
+      direction: 'to',
+      session_id: target.id,
+      timestamp: '2026-06-01T12:00:00Z',
+      content: [
+        { type: 'text', text: 'Please inspect the fictional preview.' },
+      ],
+    },
+    sessions: [{ ...target, title: longSessionTitle }],
+  },
+}
+
+export const PeerMessageLongDestinationNameOnIPhone: Story = {
+  name: 'A long destination name stays on one line on an iPhone',
+  parameters: { viewport: { defaultViewport: 'mobile2' } },
+  args: PeerMessageLongDestinationName.args,
+  decorators: [
+    (Story) => (
+      <div
+        className="story-mobile-layout"
+        style={{
+          boxSizing: 'border-box',
+          width: '100%',
+          maxWidth: 390,
+          padding: 16,
+        }}
+      >
+        <Story />
+      </div>
+    ),
+  ],
 }
 
 export const PeerMessageNamesArmyknife: Story = {

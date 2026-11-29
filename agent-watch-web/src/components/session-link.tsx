@@ -18,6 +18,7 @@ export type SessionLinkProps = {
   onSelectSession?: ((id: string) => void) | undefined
   open?: boolean
   session: SessionLinkTarget
+  title?: string | undefined
 }
 
 function SessionLinkCard({
@@ -163,6 +164,7 @@ export function SessionLink({
   onSelectSession,
   open,
   session,
+  title,
 }: SessionLinkProps) {
   const [internalOpen, setInternalOpen] = useState(false)
   const isOpen = open ?? internalOpen
@@ -178,6 +180,7 @@ export function SessionLink({
           <a
             className="session-link-trigger"
             href={`?session=${encodeURIComponent(session.id)}`}
+            title={title}
             rel={
               onSelectSession === undefined ? undefined : 'noopener noreferrer'
             }
