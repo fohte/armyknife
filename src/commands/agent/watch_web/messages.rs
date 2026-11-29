@@ -15,6 +15,7 @@ use crate::commands::agent::types::Session;
 use axum::Router;
 
 pub(super) mod answer_images;
+mod around;
 mod background_task_outputs;
 mod background_tasks;
 mod command_source;
@@ -2167,6 +2168,9 @@ mod tests {
     )]
     #[case::stable_end_must_not_precede_start(
         "/sessions/fixture-session/messages?from=1&stableStart=1&stableEnd=0&stableDigest=fixture"
+    )]
+    #[case::around_rejects_range_parameters(
+        "/sessions/fixture-session/messages?around=fixture-message&limit=20"
     )]
     #[tokio::test]
     async fn messages_route_rejects_incompatible_range_parameters(#[case] uri: &str) {

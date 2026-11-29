@@ -266,6 +266,8 @@ pub(super) struct ConversationResponse {
     pub(super) epoch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) older_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) newer_count: Option<usize>,
     #[serde(skip_serializing_if = "is_false")]
     pub(super) epoch_reset: bool,
     #[serde(skip)]

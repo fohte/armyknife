@@ -80,6 +80,7 @@ struct SkillSuggestionsResponse {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MessagesQuery {
+    around: Option<String>,
     limit: Option<usize>,
     before: Option<usize>,
     from: Option<usize>,
@@ -365,6 +366,16 @@ async fn get_messages(
     AxumPath(session_id): AxumPath<String>,
     Query(query): Query<MessagesQuery>,
 ) -> Response {
+    let around = query.around;
+    let around_conflicts_with_range = around.is_some()
+        && (query.limit.is_some()
+            || query.before.is_some()
+            || query.from.is_some()
+            || query.stable_start.is_some()
+            || query.stable_end.is_some()
+            || query.stable_digest.is_some()
+            || query.epoch.is_some()
+            || query.older_cursor.is_some());
     let range = MessageRange {
         limit: query.limit,
         before: query.before,
@@ -375,7 +386,10 @@ async fn get_messages(
         epoch: query.epoch,
         older_cursor: query.older_cursor,
     };
-    if !range.is_valid() {
+    if !range.is_valid()
+        || around_conflicts_with_range
+        || around.as_deref().is_some_and(str::is_empty)
+    {
         return StatusCode::BAD_REQUEST.into_response();
     }
     let mut pending_prompt_ids = Vec::new();
@@ -395,7 +409,7 @@ async fn get_messages(
     let tail_window_limit = range.initial_tail_window_limit();
     let requested_epoch = range.requested_epoch().map(str::to_owned);
     let older_page_limit = range.older_page_limit();
-    let require_full_history = range.requires_full_history();
+    let require_full_history = range.requires_full_history() || around.is_some();
 
     match tokio::task::spawn_blocking(move || -> Result<Option<(
         super::ConversationResponse,
@@ -491,7 +505,13 @@ async fn get_messages(
     .await
     {
         Ok(Ok(Some((mut conversation, vibe_mode)))) => {
-            conversation.apply_range(range);
+            if let Some(message_id) = around.as_deref() {
+                if !super::around::apply(&mut conversation, message_id) {
+                    return super::around::not_found_response();
+                }
+            } else {
+                conversation.apply_range(range);
+            }
             match serde_json::to_vec(&ConversationApiResponse {
                 conversation: &conversation,
                 vibe_mode,

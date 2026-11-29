@@ -125,14 +125,14 @@ impl MessageRange {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MessageEpochCursor {
+pub(super) struct MessageEpochCursor {
     version: u8,
     anchor_count: usize,
     anchor_digests: Vec<String>,
 }
 
 impl MessageEpochCursor {
-    fn from_messages(messages: &[ChatItem]) -> Option<Self> {
+    pub(super) fn from_messages(messages: &[ChatItem]) -> Option<Self> {
         let anchor_messages = epoch_identity_digests(messages)?;
         let stable_prefix_count = anchor_messages
             .len()
@@ -151,7 +151,7 @@ impl MessageEpochCursor {
         })
     }
 
-    fn encode(&self) -> Option<String> {
+    pub(super) fn encode(&self) -> Option<String> {
         Some(URL_SAFE_NO_PAD.encode(serde_json::to_vec(self).ok()?))
     }
 
@@ -345,7 +345,7 @@ impl ConversationResponse {
         self.older_cursor = None;
     }
 
-    fn rebase_image_sources(&mut self, start: usize, end: usize) {
+    pub(super) fn rebase_image_sources(&mut self, start: usize, end: usize) {
         self.message_image_sources = std::mem::take(&mut self.message_image_sources)
             .into_iter()
             .filter_map(|(index, sources)| {
@@ -363,7 +363,7 @@ impl ConversationResponse {
         self.epoch_reset = true;
     }
 
-    fn stable_range(
+    pub(super) fn stable_range(
         stable_start: usize,
         messages: &[ChatItem],
     ) -> (Option<usize>, Option<usize>, Option<String>) {
