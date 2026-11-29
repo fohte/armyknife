@@ -28,6 +28,8 @@ function areConversationMessagePropsEqual(
         previous.undeliveredState === next.undeliveredState &&
         previous.undeliveredCount === next.undeliveredCount &&
         previous.undeliveredPending === next.undeliveredPending &&
+        previous.undeliveredActionsReady === next.undeliveredActionsReady &&
+        previous.undeliveredCanResume === next.undeliveredCanResume &&
         previous.undeliveredError === next.undeliveredError &&
         previous.undeliveredMessageIds === next.undeliveredMessageIds &&
         previous.onSelectSession === next.onSelectSession &&

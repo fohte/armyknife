@@ -198,6 +198,22 @@ export const UndeliveredResumeAndResend: Story = {
   },
 }
 
+export const UndeliveredSessionCannotResume: Story = {
+  name: 'An ended session without resume capability keeps discard available',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-undelivered-message',
+      undelivered: true,
+    },
+    undeliveredState: 'resumeResend',
+    undeliveredCanResume: false,
+    undeliveredMessageIds: ['fixture-undelivered-message'],
+    onUndeliveredDiscard: () => undefined,
+  },
+}
+
 export const UndeliveredResending: Story = {
   name: 'An undelivered message shows that resend is in progress',
   args: {

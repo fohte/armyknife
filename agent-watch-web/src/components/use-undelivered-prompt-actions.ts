@@ -1,29 +1,14 @@
-import { ResultAsync } from 'neverthrow'
 import { useCallback, useRef, useState } from 'react'
 
-import { jsonFromResponse, requestJson } from '#api-requests'
 import { isSessionActions } from '#components/conversation-pane-response'
+import {
+  postQueuedPromptAction,
+  requestSessionActions,
+} from '#queued-prompt-http'
 
 type BusyAction = 'resend' | 'discard'
 type UndeliveredPromptAction = 'resend' | 'discard'
-
-function toError(error: unknown) {
-  return error instanceof Error
-    ? error
-    : new Error('Undelivered prompt request failed', { cause: error })
-}
-
-function requestPostJson<T>(
-  url: string,
-  validate: (value: unknown) => value is T,
-) {
-  return ResultAsync.fromPromise(
-    // The queued prompt routes only accept POST requests.
-    // eslint-disable-next-line no-restricted-syntax -- This API mutation requires POST.
-    fetch(url, { method: 'POST' }),
-    toError,
-  ).andThen((response) => jsonFromResponse(response, validate))
-}
+const actionPollTimeoutMs = 5_000
 
 type UseUndeliveredPromptActionsOptions = {
   sessionId: string
@@ -61,11 +46,23 @@ function wait(milliseconds: number) {
 
 async function waitForSessionToRun(sessionId: string): Promise<string | null> {
   const deadline = Date.now() + 35_000
-  const url = `/api/sessions/${encodeURIComponent(sessionId)}/actions`
 
   while (Date.now() < deadline) {
-    const result = await requestJson(url, isSessionActions)
-    if (result.isErr()) return result.error.message
+    const controller = new AbortController()
+    const timeout = window.setTimeout(() => {
+      controller.abort()
+    }, actionPollTimeoutMs)
+    const result = await requestSessionActions(
+      sessionId,
+      controller.signal,
+      isSessionActions,
+    )
+    window.clearTimeout(timeout)
+    if (result.isErr()) {
+      return controller.signal.aborted
+        ? 'Timed out waiting for the session to resume.'
+        : result.error.message
+    }
     if (result.value.message && result.value.startup === undefined) return null
     if (result.value.startup === 'stuck') {
       return 'The session could not be resumed.'
@@ -128,11 +125,10 @@ export function useUndeliveredPromptActions({
           nextErrors[messageId] = resumeError
           continue
         }
-        const endpoint =
-          `/api/sessions/${encodeURIComponent(sessionId)}/queued-prompts/` +
-          `${encodeURIComponent(messageId)}/${action}`
-        const result = await requestPostJson(
-          endpoint,
+        const result = await postQueuedPromptAction(
+          sessionId,
+          messageId,
+          action,
           action === 'resend' ? isResendResponse : isDiscardResponse,
         )
         if (result.isErr()) nextErrors[messageId] = result.error.message

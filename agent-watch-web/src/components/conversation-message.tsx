@@ -67,6 +67,8 @@ export type ConversationMessageRowProps = {
   undeliveredState?: UndeliveredMessageState
   undeliveredCount?: number
   undeliveredPending?: boolean
+  undeliveredActionsReady?: boolean
+  undeliveredCanResume?: boolean
   undeliveredError?: string
   undeliveredMessageIds?: readonly string[]
   onUndeliveredResend?: (messageIds: readonly string[], resume: boolean) => void
@@ -95,6 +97,8 @@ export function renderConversationMessage({
   undeliveredState,
   undeliveredCount,
   undeliveredPending,
+  undeliveredActionsReady,
+  undeliveredCanResume,
   undeliveredError,
   undeliveredMessageIds,
   onUndeliveredResend,
@@ -122,6 +126,12 @@ export function renderConversationMessage({
         {...(undeliveredState === undefined ? {} : { undeliveredState })}
         {...(undeliveredCount === undefined ? {} : { undeliveredCount })}
         {...(undeliveredPending === undefined ? {} : { undeliveredPending })}
+        {...(undeliveredActionsReady === undefined
+          ? {}
+          : { undeliveredActionsReady })}
+        {...(undeliveredCanResume === undefined
+          ? {}
+          : { undeliveredCanResume })}
         {...(undeliveredError === undefined ? {} : { undeliveredError })}
         {...(undeliveredMessageIds === undefined
           ? {}

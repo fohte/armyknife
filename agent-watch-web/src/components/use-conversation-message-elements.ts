@@ -220,6 +220,8 @@ export function useConversationMessageElements({
         count: number
         ids: string[]
         pending: boolean
+        actionsReady: boolean
+        canResume: boolean
         error: string | undefined
       }
     >()
@@ -258,6 +260,8 @@ export function useConversationMessageElements({
           count: group.length,
           ids: [],
           pending: busyAction !== null,
+          actionsReady,
+          canResume: actions?.resume !== false,
           error: undefined,
         })
       }
@@ -273,6 +277,8 @@ export function useConversationMessageElements({
           count: group.length,
           ids: messageIds,
           pending: busyAction !== null,
+          actionsReady,
+          canResume: actions?.resume !== false,
           error: undeliveredPromptActions.getError(messageIds),
         })
       }
@@ -305,6 +311,8 @@ export function useConversationMessageElements({
                 undeliveredState: undelivered.state,
                 undeliveredCount: undelivered.count,
                 undeliveredPending: undelivered.pending,
+                undeliveredActionsReady: undelivered.actionsReady,
+                undeliveredCanResume: undelivered.canResume,
                 ...(undelivered.error === undefined
                   ? {}
                   : { undeliveredError: undelivered.error }),

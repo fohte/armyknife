@@ -114,6 +114,21 @@ function partialFailureSnapshot(
 ) {
   return {
     requests: requestSnapshot(fetchMock),
+    busy: container.querySelector('[data-testid="busy"]')?.textContent,
+    error: container.querySelector('[data-testid="error"]')?.textContent,
+    refreshes: onRefresh.mock.calls.length,
+  }
+}
+
+function resumeRejectionSnapshot(
+  fetchMock: ReturnType<typeof vi.fn<typeof fetch>>,
+  onRefresh: ReturnType<typeof vi.fn>,
+  onAction: ReturnType<typeof vi.fn>,
+) {
+  return {
+    actions: onAction.mock.calls,
+    requests: requestSnapshot(fetchMock),
+    busy: container.querySelector('[data-testid="busy"]')?.textContent,
     error: container.querySelector('[data-testid="error"]')?.textContent,
     refreshes: onRefresh.mock.calls.length,
   }
@@ -286,7 +301,36 @@ it('continues after one resend fails and keeps the failed message available', as
         method: 'POST',
       },
     ],
+    busy: 'idle',
     error: '1 of 2 messages failed: attachment unavailable',
+    refreshes: 1,
+  })
+})
+
+it('does not resend when the session resume action fails', async () => {
+  const fetchMock = vi.fn<typeof fetch>(() =>
+    Promise.resolve(Response.json({ ok: true })),
+  )
+  const onAction = vi.fn(() => Promise.resolve(false))
+  const { onRefresh, reached } = refreshSignal()
+  vi.stubGlobal('fetch', fetchMock)
+  renderHarness({
+    messageIds: [firstMessageId],
+    ended: true,
+    onAction,
+    onRefresh,
+  })
+
+  await act(async () => {
+    await userEvent.click(getButton('resend'))
+    await reached
+  })
+
+  expect(resumeRejectionSnapshot(fetchMock, onRefresh, onAction)).toEqual({
+    actions: [['resume']],
+    requests: [],
+    busy: 'idle',
+    error: 'The session could not be resumed.',
     refreshes: 1,
   })
 })

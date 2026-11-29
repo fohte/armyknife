@@ -25,6 +25,7 @@ export default config(
       'src/new-session-http.ts',
       'src/freeze-profiler-http.ts',
       'src/api-requests.ts',
+      'src/queued-prompt-http.ts',
       'src/session-feed.ts',
       'src/**/*.test.*',
       'src/**/*.stories.*',

@@ -60,6 +60,8 @@ export function UserWithContent({
   undeliveredState = 'no',
   undeliveredCount = 1,
   undeliveredPending = false,
+  undeliveredActionsReady = true,
+  undeliveredCanResume = true,
   undeliveredError,
   undeliveredMessageIds = [],
   onUndeliveredResend,
@@ -83,6 +85,8 @@ export function UserWithContent({
   undeliveredState?: UndeliveredMessageState
   undeliveredCount?: number
   undeliveredPending?: boolean
+  undeliveredActionsReady?: boolean
+  undeliveredCanResume?: boolean
   undeliveredError?: string
   undeliveredMessageIds?: readonly string[]
   onUndeliveredResend?: (messageIds: readonly string[], resume: boolean) => void
@@ -261,26 +265,28 @@ export function UserWithContent({
           {undeliveredMessageIds.length === 0 ||
           undeliveredState === 'resending' ? null : (
             <div className="chat-undelivered-actions">
-              <button
-                className="chat-undelivered-primary"
-                type="button"
-                disabled={undeliveredPending}
-                onClick={() =>
-                  onUndeliveredResend?.(
-                    undeliveredMessageIds,
-                    undeliveredState === 'resumeResend',
-                  )
-                }
-              >
-                {undeliveredState === 'resumeResend'
-                  ? 'Resume and resend'
-                  : 'Resend'}
-                {undeliveredCount > 1 ? ` ${String(undeliveredCount)}` : ''}
-              </button>
+              {undeliveredState !== 'resumeResend' || undeliveredCanResume ? (
+                <button
+                  className="chat-undelivered-primary"
+                  type="button"
+                  disabled={undeliveredPending || !undeliveredActionsReady}
+                  onClick={() =>
+                    onUndeliveredResend?.(
+                      undeliveredMessageIds,
+                      undeliveredState === 'resumeResend',
+                    )
+                  }
+                >
+                  {undeliveredState === 'resumeResend'
+                    ? 'Resume and resend'
+                    : 'Resend'}
+                  {undeliveredCount > 1 ? ` ${String(undeliveredCount)}` : ''}
+                </button>
+              ) : null}
               <button
                 className="chat-undelivered-discard"
                 type="button"
-                disabled={undeliveredPending}
+                disabled={undeliveredPending || !undeliveredActionsReady}
                 onClick={() => onUndeliveredDiscard?.(undeliveredMessageIds)}
               >
                 Discard
