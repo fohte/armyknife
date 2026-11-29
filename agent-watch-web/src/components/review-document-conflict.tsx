@@ -276,12 +276,20 @@ function PreviousEdit({
         : [],
     [edit.before, edit.isBodySection, edit.value],
   )
+  const addedBodyLines = changedLines
+    .filter((line) => line.kind === 'added')
+    .map((line) => line.text)
+  const bodyCopyValue =
+    addedBodyLines.length === 0
+      ? ''
+      : addedBodyLines.every((line) => line.length === 0)
+        ? '\n'.repeat(addedBodyLines.length)
+        : addedBodyLines.join('\n')
   const copyValue =
-    edit.isBodySection === true && edit.field !== 'Body order'
-      ? changedLines
-          .filter((line) => line.kind === 'added')
-          .map((line) => line.text)
-          .join('\n')
+    edit.isBodySection === true
+      ? edit.field === 'Body order'
+        ? edit.value
+        : bodyCopyValue
       : edit.value
   const { status, copy } = useCopyToClipboard(copyValue)
   return (

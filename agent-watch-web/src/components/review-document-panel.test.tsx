@@ -12,6 +12,7 @@ import type { JsonValue } from '#types'
 
 let container: HTMLDivElement
 let root: Root | null = null
+let restoreClipboard: (() => void) | null = null
 const actionSnapshots: {
   action: 'save' | 'finish'
   frontmatter: JsonValue
@@ -438,6 +439,8 @@ afterEach(() => {
   if (root !== null) act(() => root?.unmount())
   root = null
   container.remove()
+  restoreClipboard?.()
+  restoreClipboard = null
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -2230,6 +2233,85 @@ it('does not offer Copy for a deleted-only previous body edit', () => {
         copy: null,
       },
     ],
+  })
+})
+
+it('offers Copy for an added blank body line', async () => {
+  const writeText = vi.fn<(text: string) => Promise<void>>(() =>
+    Promise.resolve(),
+  )
+  const originalClipboard = Object.getOwnPropertyDescriptor(
+    navigator,
+    'clipboard',
+  )
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  })
+  restoreClipboard = () => {
+    if (originalClipboard === undefined) {
+      Reflect.deleteProperty(navigator, 'clipboard')
+    } else {
+      Object.defineProperty(navigator, 'clipboard', originalClipboard)
+    }
+  }
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={{
+          id: 'fixture-draft',
+          kind: 'draft',
+          target: { path: 'docs/retry-plan.md' },
+          isEditor: true,
+          canSave: true,
+          canFinish: true,
+        }}
+        frontmatter={{}}
+        body="Paragraph one.\nParagraph two."
+        conflict="reedit"
+        previousEdits={[
+          {
+            field: '## Why',
+            before: 'Paragraph one.\nParagraph two.',
+            value: 'Paragraph one.\n\nParagraph two.',
+            isBodySection: true,
+          },
+        ]}
+      />,
+    ),
+  )
+
+  await page.getByRole('button', { name: 'Copy ## Why edit 1' }).click()
+  await vi.waitFor(() => {
+    if (
+      container.querySelector('.sr-only[role="status"]')?.textContent !==
+      '## Why copied'
+    ) {
+      throw new Error('The blank body line was not announced as copied')
+    }
+  })
+
+  const snapshot = () => ({
+    copy: container.querySelector('.review-document-previous-edit-copy')
+      ?.textContent,
+    lines: Array.from(
+      container.querySelectorAll('.review-document-previous-edits pre > *'),
+      (line) => ({ text: line.textContent, className: line.className }),
+    ),
+    status: container.querySelector('.sr-only[role="status"]')?.textContent,
+    clipboardCalls: writeText.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    copy: 'Copy',
+    lines: [
+      {
+        text: '\u00a0',
+        className: 'review-document-previous-edit-line',
+      },
+    ],
+    status: '## Why copied',
+    clipboardCalls: [['\n']],
   })
 })
 
