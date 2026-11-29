@@ -4518,7 +4518,7 @@ it('shows the linked task count in a peer session card', async () => {
   )
   expect(card.textContent).toBe(
     `Review task linksPM · claudeReview · Check the linked task summary. · 2m` +
-      `P1 #71Review the linked task +2…/example-reposample-org/example-repo` +
+      `P1 #71Review the linked task +2sample-org/example-reposample-org/example-repo` +
       `Click to open · ${openBesideModifier}-click to open beside`,
   )
 })
