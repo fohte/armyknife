@@ -25,8 +25,8 @@ use super::blockers::SessionBlockerView;
 mod test_support;
 
 use cache::{
-    BLOCKER_FETCH_TIMEOUT, BlockerFetcher, BlockerMetadata, fetch_task_blockers,
-    merge_session_task_metadata, prune_session_task_metadata,
+    BLOCKER_FETCH_TIMEOUT, BlockerFetchResult, BlockerFetcher, BlockerMetadata,
+    fetch_task_blockers, merge_session_task_metadata, prune_session_task_metadata,
 };
 use task_projects::fetch_task_projects;
 
@@ -80,7 +80,7 @@ impl SessionEnrichmentCache {
             },
         );
         let blocker_fetcher: BlockerFetcher =
-            Arc::new(|task_ids, previous| -> FetchFuture<BlockerMetadata> {
+            Arc::new(|task_ids, previous| -> FetchFuture<BlockerFetchResult> {
                 Box::pin(fetch_task_blockers(task_ids, previous))
             });
         let pull_request_fetcher: PullRequestFetcher = Arc::new(
@@ -109,7 +109,7 @@ impl SessionEnrichmentCache {
         pull_request_fetcher: PullRequestFetcher,
     ) -> Self {
         let blocker_fetcher: BlockerFetcher =
-            Arc::new(|_, _| Box::pin(std::future::pending::<Result<BlockerMetadata, String>>()));
+            Arc::new(|_, _| Box::pin(std::future::pending::<Result<BlockerFetchResult, String>>()));
         Self::with_blocker_fetcher(
             updates,
             fetch_timeout,
@@ -254,6 +254,11 @@ struct CacheOperations<T, K> {
     fetched_keys: fn(&HashSet<K>, &HashSet<K>) -> HashSet<K>,
 }
 
+struct CacheRefresh<T, K> {
+    value: T,
+    failed_keys: HashSet<K>,
+}
+
 struct CacheState<T, K> {
     value: T,
     attempted_at: HashMap<K, Instant>,
@@ -298,6 +303,35 @@ where
     where
         F: FnOnce(T, HashSet<K>) -> Fut + Send + 'static,
         Fut: Future<Output = Result<T, String>> + Send + 'static,
+    {
+        self.get_or_refresh_with_partial_fresh_keys(
+            resource,
+            keys,
+            fetch_timeout,
+            move |previous, fetched_keys| async move {
+                fetch(previous, fetched_keys)
+                    .await
+                    .map(|value| CacheRefresh {
+                        value,
+                        failed_keys: HashSet::new(),
+                    })
+            },
+            operations,
+        )
+        .await
+    }
+
+    async fn get_or_refresh_with_partial_fresh_keys<F, Fut>(
+        self: &Arc<Self>,
+        resource: &'static str,
+        keys: HashSet<K>,
+        fetch_timeout: Option<Duration>,
+        fetch: F,
+        operations: CacheOperations<T, K>,
+    ) -> (T, HashSet<K>)
+    where
+        F: FnOnce(T, HashSet<K>) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<CacheRefresh<T, K>, String>> + Send + 'static,
     {
         let mut state = self.state.lock().await;
         let now = Instant::now();
@@ -359,7 +393,10 @@ where
                     let attempted_at = Instant::now();
                     for key in &fetched_keys {
                         state.attempted_at.insert(key.clone(), attempted_at);
-                        if result.is_ok() {
+                        if result
+                            .as_ref()
+                            .is_ok_and(|refresh| !refresh.failed_keys.contains(key))
+                        {
                             state.failed_at.remove(key);
                         } else {
                             state.failed_at.insert(key.clone(), attempted_at);
@@ -367,8 +404,12 @@ where
                     }
                 }
                 match result {
-                    Ok(value) if generation_matches => {
-                        (operations.merge)(&mut state.value, value, &fetched_keys);
+                    Ok(refresh) if generation_matches => {
+                        let successful_keys = fetched_keys
+                            .difference(&refresh.failed_keys)
+                            .cloned()
+                            .collect();
+                        (operations.merge)(&mut state.value, refresh.value, &successful_keys);
                     }
                     Ok(_) => {}
                     Err(error) => {
@@ -557,9 +598,12 @@ mod tests {
         let blocker_fetcher: BlockerFetcher = Arc::new(|task_ids, mut previous| {
             Box::pin(async move {
                 for task_id in task_ids {
-                    previous.insert(task_id, vec![blocker(SessionBlockerState::Waiting)]);
+                    previous.insert(task_id.clone(), vec![blocker(SessionBlockerState::Waiting)]);
                 }
-                Ok(previous)
+                Ok(CacheRefresh {
+                    value: previous,
+                    failed_keys: HashSet::new(),
+                })
             })
         });
         let pull_request_fetcher: PullRequestFetcher =
@@ -606,6 +650,77 @@ mod tests {
     }
 
     #[rstest]
+    #[case::one_task_details_failure_only_marks_that_key_failed("task-failed", "task-success")]
+    #[tokio::test]
+    async fn one_blocker_fetch_failure_preserves_successful_results(
+        #[case] failed_task_id: &str,
+        #[case] successful_task_id: &str,
+    ) {
+        let updates = EnrichmentUpdates::new();
+        let mut receiver = updates.subscribe();
+        let failed_task_id = failed_task_id.to_string();
+        let successful_task_id = successful_task_id.to_string();
+        let failed_task_for_fetch = failed_task_id.clone();
+        let successful_task_for_fetch = successful_task_id.clone();
+        let blocker_fetcher: BlockerFetcher = Arc::new(move |_, mut previous| {
+            let failed_task_id = failed_task_for_fetch.clone();
+            let successful_task_id = successful_task_for_fetch.clone();
+            Box::pin(async move {
+                previous.insert(
+                    successful_task_id.clone(),
+                    vec![blocker(SessionBlockerState::Waiting)],
+                );
+                Ok(CacheRefresh {
+                    value: previous,
+                    failed_keys: HashSet::from([failed_task_id]),
+                })
+            })
+        });
+        let task_fetcher: TaskMetadataFetcher =
+            Arc::new(|_, previous| Box::pin(async move { Ok(previous) }));
+        let pull_request_fetcher: PullRequestFetcher =
+            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
+        let cache = SessionEnrichmentCache::with_blocker_fetcher(
+            updates,
+            FETCH_TIMEOUT,
+            task_fetcher,
+            blocker_fetcher,
+            pull_request_fetcher,
+        );
+        let task_ids = HashSet::from([failed_task_id.clone(), successful_task_id.clone()]);
+
+        let _ = cache.task_blockers_with_fresh_keys(task_ids.clone()).await;
+        wait_for_refresh(&mut receiver).await;
+        let (actual_blockers, actual_fresh_task_ids) =
+            cache.task_blockers_with_fresh_keys(task_ids).await;
+        let actual_failed_task_ids = cache
+            .blockers
+            .state
+            .lock()
+            .await
+            .failed_at
+            .keys()
+            .cloned()
+            .collect::<HashSet<_>>();
+
+        assert_eq!(
+            (
+                actual_blockers,
+                actual_fresh_task_ids,
+                actual_failed_task_ids,
+            ),
+            (
+                HashMap::from([(
+                    successful_task_id.clone(),
+                    vec![blocker(SessionBlockerState::Waiting)],
+                )]),
+                HashSet::from([successful_task_id]),
+                HashSet::from([failed_task_id]),
+            ),
+        );
+    }
+
+    #[rstest]
     #[case::task(tq_change(TqChangeResource::Task))]
     #[case::github(tq_change(TqChangeResource::Github))]
     #[case::unknown(tq_change(TqChangeResource::Unknown))]
@@ -625,9 +740,12 @@ mod tests {
                     SessionBlockerState::Resolved
                 };
                 for task_id in task_ids {
-                    previous.insert(task_id, vec![blocker(state)]);
+                    previous.insert(task_id.clone(), vec![blocker(state)]);
                 }
-                Ok(previous)
+                Ok(CacheRefresh {
+                    value: previous,
+                    failed_keys: HashSet::new(),
+                })
             })
         });
         let task_fetcher: TaskMetadataFetcher =
@@ -743,7 +861,7 @@ mod tests {
         let task_fetcher: TaskMetadataFetcher =
             Arc::new(|session_ids, _| Box::pin(async move { Ok(metadata(session_ids)) }));
         let blocker_fetcher: BlockerFetcher =
-            Arc::new(|_, _| Box::pin(std::future::pending::<Result<BlockerMetadata, String>>()));
+            Arc::new(|_, _| Box::pin(std::future::pending::<Result<BlockerFetchResult, String>>()));
         let pull_request_fetcher: PullRequestFetcher =
             Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
         let cache = SessionEnrichmentCache::with_blocker_fetcher(

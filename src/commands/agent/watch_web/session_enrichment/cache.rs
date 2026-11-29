@@ -18,8 +18,11 @@ use super::EnrichmentUpdates;
 pub(super) const BLOCKER_FETCH_TIMEOUT: Duration = Duration::from_secs(12);
 const BLOCKER_FETCH_CONCURRENCY: usize = 8;
 pub(super) type BlockerMetadata = HashMap<String, Vec<SessionBlockerView>>;
+pub(super) type BlockerFetchResult = super::CacheRefresh<BlockerMetadata, String>;
 pub(super) type BlockerFetcher = Arc<
-    dyn Fn(HashSet<String>, BlockerMetadata) -> super::FetchFuture<BlockerMetadata> + Send + Sync,
+    dyn Fn(HashSet<String>, BlockerMetadata) -> super::FetchFuture<BlockerFetchResult>
+        + Send
+        + Sync,
 >;
 
 impl SessionEnrichmentCache {
@@ -30,7 +33,7 @@ impl SessionEnrichmentCache {
         let fetcher = Arc::clone(&self.blocker_fetcher);
         let fetch_timeout = blocker_fetch_timeout(task_ids.len());
         self.blockers
-            .get_or_refresh_with_fresh_keys(
+            .get_or_refresh_with_partial_fresh_keys(
                 "tq task blockers",
                 task_ids,
                 Some(fetch_timeout),
@@ -71,11 +74,11 @@ impl SessionEnrichmentCache {
 pub(super) async fn fetch_task_blockers(
     task_ids: HashSet<String>,
     mut previous: BlockerMetadata,
-) -> Result<BlockerMetadata, String> {
+) -> Result<BlockerFetchResult, String> {
     let Some(client) = super::detected_tq_client().await? else {
         return Err("tq CLI is unavailable".to_string());
     };
-    let mut failed = false;
+    let mut failed_task_ids = HashSet::new();
     let mut detail_results = stream::iter(task_ids.into_iter().map(|task_id| {
         let client = &client;
         async move { (task_id.clone(), client.task_details(&task_id).await) }
@@ -88,15 +91,14 @@ pub(super) async fn fetch_task_blockers(
             }
             Err(error) => {
                 tracing::warn!(%error, task_id, "Failed to fetch agent watch tq task blockers");
-                failed = true;
+                failed_task_ids.insert(task_id);
             }
         }
     }
-    if failed {
-        Err("one or more tq task blocker lookups failed".to_string())
-    } else {
-        Ok(previous)
-    }
+    Ok(super::CacheRefresh {
+        value: previous,
+        failed_keys: failed_task_ids,
+    })
 }
 
 fn blocker_fetch_timeout(task_count: usize) -> Duration {
