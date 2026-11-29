@@ -1786,7 +1786,7 @@ it('refreshes after an in-flight read is invalidated by a PR action', async () =
     markLatestRefreshParsed = resolve
   })
   const requests: Array<{ method: string; body: unknown }> = []
-  const fetcher = vi.fn<typeof fetch>((input, init) => {
+  const fetcher = vi.fn<typeof fetch>((_input, init) => {
     const method = init?.method ?? 'GET'
     const body =
       typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : null

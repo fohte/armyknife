@@ -10,7 +10,7 @@ import {
 
 type UseReviewDocumentLoaderOptions = {
   sessionId: string
-  sessionUpdatedAt?: string | null
+  sessionUpdatedAt?: string | null | undefined
   sessionRefreshRevision: number
   selectedDocumentId: string | null
   active: boolean
