@@ -26,6 +26,8 @@ pub(super) struct SessionBlockerView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) url: Option<String>,
     pub(super) state: SessionBlockerState,
+    #[serde(skip)]
+    pub(super) references: Vec<String>,
 }
 
 impl SessionBlockerView {
@@ -47,6 +49,7 @@ pub(super) fn blockers_from_task_details(details: &TqTaskDetails) -> Vec<Session
             } else {
                 SessionBlockerState::Waiting
             },
+            references: vec![blocker.id.clone(), blocker.number.to_string()],
         })
         .collect::<Vec<_>>();
     blockers.extend(details.github_blockers.iter().map(github_blocker_view));
@@ -65,6 +68,7 @@ pub(super) fn blockers_from_task_details(details: &TqTaskDetails) -> Vec<Session
                 title: reference.url.clone(),
                 url: Some(reference.url.clone()),
                 state: SessionBlockerState::Waiting,
+                references: vec![reference.url.clone()],
             }),
     );
     blockers
@@ -83,6 +87,22 @@ fn github_blocker_view(blocker: &TqGithubBlocker) -> SessionBlockerView {
         title: blocker.title.clone().unwrap_or_else(|| blocker.url.clone()),
         url: Some(blocker.url.clone()),
         state,
+        references: vec![blocker.url.clone()],
+    }
+}
+
+pub(super) fn blocker_from_target(target: &str) -> SessionBlockerView {
+    let is_github = target.starts_with("https://github.com/");
+    SessionBlockerView {
+        kind: if is_github {
+            github_kind(None, target)
+        } else {
+            SessionBlockerKind::TqTask
+        },
+        title: target.to_string(),
+        url: is_github.then(|| target.to_string()),
+        state: SessionBlockerState::Waiting,
+        references: vec![target.to_string()],
     }
 }
 
@@ -160,6 +180,7 @@ mod tests {
                 title: "Sample blocker".to_string(),
                 url: Some("https://github.com/sample-org/demo-repo/pull/18".to_string()),
                 state: expected_state,
+                references: vec!["https://github.com/sample-org/demo-repo/pull/18".to_string()],
             }],
         );
     }
@@ -194,6 +215,7 @@ mod tests {
                 title: "Sample prerequisite".to_string(),
                 url: None,
                 state: expected_state,
+                references: vec!["sample-task-id".to_string(), "7".to_string()],
             }],
         );
     }

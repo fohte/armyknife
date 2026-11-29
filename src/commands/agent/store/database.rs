@@ -1016,9 +1016,9 @@ mod tests {
         connection
             .execute(
                 "INSERT INTO watch_web_session_state
-                    (session_id, is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled)
-                 VALUES (?1, 1, ?2, ?3, 1)",
-                params![previous.session_id, "fixture-task", "fixture-marker"],
+                    (session_id, is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id)
+                 VALUES (?1, 1, ?2, ?3, 1, ?4)",
+                params![previous.session_id, "fixture-task", "fixture-marker", "fixture-task"],
             )
             .unwrap();
         drop(connection);
@@ -1044,7 +1044,7 @@ mod tests {
         let connection = open_connection(temp_dir.path()).unwrap();
         let copied_state = connection
             .query_row(
-                "SELECT is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled
+                "SELECT is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id
                  FROM watch_web_session_state WHERE session_id = ?1",
                 [&forked.session_id],
                 |row| {
@@ -1053,6 +1053,7 @@ mod tests {
                         row.get::<_, Option<String>>(1)?,
                         row.get::<_, Option<String>>(2)?,
                         row.get::<_, bool>(3)?,
+                        row.get::<_, Option<String>>(4)?,
                     ))
                 },
             )
@@ -1084,6 +1085,7 @@ mod tests {
                     Some("fixture-task".to_string()),
                     Some("fixture-marker".to_string()),
                     true,
+                    Some("fixture-task".to_string()),
                 ),
             ),
         );

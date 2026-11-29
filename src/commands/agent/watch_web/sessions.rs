@@ -527,6 +527,11 @@ async fn list_sessions<S: SessionSource>(
     let now = source.now();
     let agent_response_timestamps = snapshot.agent_response_timestamps;
     let session_revisions = snapshot.session_revisions;
+    let until_done_task_ids = snapshot
+        .web_states
+        .iter()
+        .filter_map(|state| state.until_done_task_id.clone())
+        .collect::<HashSet<_>>();
     let state_by_id = snapshot
         .web_states
         .into_iter()
@@ -640,6 +645,8 @@ async fn list_sessions<S: SessionSource>(
                 category_when_not_later,
                 &blocker_summary,
                 blocker_needs_action,
+                task.as_ref()
+                    .is_some_and(|task| until_done_task_ids.contains(&task.id)),
                 state.is_some_and(|state| state.blocker_later_disabled),
             );
             let waiting = agent_is_waiting && category_when_not_later == SessionCategory::Waiting;
@@ -1258,6 +1265,7 @@ mod tests {
                 activity_snapshot: Some(Utc.timestamp_opt(1_000, 0).unwrap()),
                 until_activity: false,
                 blocker_later_disabled: false,
+                until_done_task_id: None,
                 is_today: true,
                 is_compacting: false,
                 primary_task_id: None,
@@ -1377,6 +1385,7 @@ mod tests {
         source.web_states[0].later_until = None;
         source.web_states[0].activity_snapshot = Some(Utc.timestamp_opt(1_000, 0).unwrap());
         source.web_states[0].until_activity = true;
+        source.web_states[0].until_done_task_id = Some("task-id".to_string());
         source.task_blockers.insert(
             "task-id".to_string(),
             vec![
@@ -1385,12 +1394,14 @@ mod tests {
                     title: "Sample prerequisite".to_string(),
                     url: None,
                     state: SessionBlockerState::Waiting,
+                    references: vec!["sample-task-id".to_string()],
                 },
                 SessionBlockerView {
                     kind: SessionBlockerKind::GithubPullRequest,
                     title: "Sample change".to_string(),
                     url: Some("https://github.com/sample-org/demo-repo/pull/18".to_string()),
                     state: SessionBlockerState::Failed,
+                    references: vec!["https://github.com/sample-org/demo-repo/pull/18".to_string()],
                 },
             ],
         );

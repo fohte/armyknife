@@ -157,17 +157,18 @@ async fn set_later(
         }
         state
             .tq_blockers
-            .add_blockers(task.id.clone(), targets)
+            .add_blockers(task.id.clone(), targets.clone())
             .await
             .map_err(|error| {
                 tracing::warn!(%error, session_id = %id, "failed to add until-done blockers");
                 LaterError::new(StatusCode::BAD_GATEWAY)
             })?;
+        save_later_after_until_done(&state, &id, &task.id, session.updated_at)
+            .map_err(LaterError::from)?;
         if let Some(enrichment) = &state.enrichment {
-            enrichment.invalidate_blockers_for_task(&task.id).await;
+            enrichment.seed_blockers_for_task(&task.id, &targets).await;
         }
         tracing::debug!(task_id = %task.id, "added until-done tq task blockers");
-        save_later_after_until_done(&state, &id, session.updated_at).map_err(LaterError::from)?;
         return Ok(StatusCode::NO_CONTENT);
     }
 
@@ -301,13 +302,14 @@ fn save_later(
 fn save_later_after_until_done(
     state: &SessionStateStore,
     id: &str,
+    task_id: &str,
     activity_snapshot: DateTime<Utc>,
 ) -> Result<(), StatusCode> {
     let updated = if let Some(dir) = &state.sessions_dir {
-        store::set_watch_web_later_after_until_done_in(dir, id, activity_snapshot)
+        store::set_watch_web_later_after_until_done_in(dir, id, task_id, activity_snapshot)
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     } else {
-        store::set_watch_web_later_after_until_done(id, activity_snapshot)
+        store::set_watch_web_later_after_until_done(id, task_id, activity_snapshot)
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     };
     updated.then_some(()).ok_or(StatusCode::NOT_FOUND)
@@ -573,6 +575,7 @@ mod tests {
                     activity_snapshot: Some(session.updated_at),
                     until_activity: false,
                     blocker_later_disabled: false,
+                    until_done_task_id: Some("a625b3dc-0daa-4846-931a-3b531caa6c91".to_string()),
                     is_today: false,
                     is_compacting: false,
                     primary_task_id: None,
@@ -895,6 +898,7 @@ mod tests {
                     activity_snapshot: Some(session.updated_at),
                     until_activity: true,
                     blocker_later_disabled: false,
+                    until_done_task_id: None,
                     is_today: true,
                     is_compacting: false,
                     primary_task_id: None,
@@ -913,6 +917,13 @@ mod tests {
     ) {
         let dir = saved_session_dir.path();
         store::set_watch_web_today_in(dir, &session.session_id, true).unwrap();
+        store::set_watch_web_later_after_until_done_in(
+            dir,
+            &session.session_id,
+            "task-primary",
+            session.updated_at,
+        )
+        .unwrap();
         store::set_watch_web_later_in(
             dir,
             &session.session_id,
@@ -951,6 +962,7 @@ mod tests {
                     activity_snapshot: None,
                     until_activity: false,
                     blocker_later_disabled: true,
+                    until_done_task_id: Some("task-primary".to_string()),
                     is_today: true,
                     is_compacting: false,
                     primary_task_id: None,
@@ -1113,6 +1125,7 @@ mod tests {
                     activity_snapshot: Some(session.updated_at),
                     until_activity,
                     blocker_later_disabled: false,
+                    until_done_task_id: None,
                     is_today: false,
                     is_compacting: false,
                     primary_task_id: None,
@@ -1179,6 +1192,7 @@ mod tests {
             activity_snapshot: expected_later_until.map(|_| session.updated_at),
             until_activity: false,
             blocker_later_disabled: false,
+            until_done_task_id: None,
             is_today: false,
             is_compacting: false,
             primary_task_id: None,
@@ -1259,6 +1273,7 @@ mod tests {
                 activity_snapshot: Some(session.updated_at),
                 until_activity: true,
                 blocker_later_disabled: false,
+                until_done_task_id: None,
                 is_today: true,
                 is_compacting: false,
                 primary_task_id: None,

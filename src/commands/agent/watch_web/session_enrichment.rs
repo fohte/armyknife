@@ -477,7 +477,7 @@ mod tests {
     use super::*;
     use crate::commands::agent::tq_session_tasks::task_priority_metadata;
     use crate::commands::agent::watch_web::blockers::{
-        SessionBlockerKind, SessionBlockerState, SessionBlockerView,
+        SessionBlockerKind, SessionBlockerState, SessionBlockerView, blocker_from_target,
     };
     use crate::infra::github::{PrCiState, PrInfo, PrProgressInfo, PrState};
     use crate::infra::tq::TqGithubLink;
@@ -500,6 +500,7 @@ mod tests {
             title: "Complete a prerequisite".to_string(),
             url: None,
             state,
+            references: Vec::new(),
         }
     }
 
@@ -617,11 +618,11 @@ mod tests {
         let receiver = updates.subscribe();
         let calls = Arc::new(AtomicUsize::new(0));
         let fetch_calls = Arc::clone(&calls);
-        let task_fetcher: TaskMetadataFetcher = Arc::new(move |session_ids, _| {
+        let task_fetcher: TaskMetadataFetcher = Arc::new(move |_session_ids, _| {
             let calls = Arc::clone(&fetch_calls);
             Box::pin(async move {
                 calls.fetch_add(1, Ordering::SeqCst);
-                Ok(metadata(session_ids))
+                Ok(SessionTaskMetadata::default())
             })
         });
         let pull_request_fetcher: PullRequestFetcher =
@@ -698,29 +699,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn invalidating_a_task_removes_its_cached_blockers() {
+    async fn seeding_posted_targets_keeps_blockers_visible_before_refresh() {
         let updates = EnrichmentUpdates::new();
         let task_fetcher: TaskMetadataFetcher =
             Arc::new(|_, previous| Box::pin(async move { Ok(previous) }));
         let pull_request_fetcher: PullRequestFetcher =
             Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
         let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
-        cache.blockers.state.lock().await.value.insert(
-            "task-primary".to_string(),
-            vec![SessionBlockerView {
-                kind: crate::commands::agent::watch_web::blockers::SessionBlockerKind::TqTask,
-                title: "Complete a prerequisite".to_string(),
-                url: None,
-                state: crate::commands::agent::watch_web::blockers::SessionBlockerState::Waiting,
-            }],
-        );
-
-        cache.invalidate_blockers_for_task("task-primary").await;
-
-        assert_eq!(
-            cache.blockers.state.lock().await.value.clone(),
-            HashMap::new(),
-        );
+        let session = session("session-a", None);
+        let mut tq_cache = cache.tq.state.lock().await;
+        tq_cache.value = metadata(HashSet::from([session.session_id.clone()]));
+        tq_cache
+            .attempted_at
+            .insert(session.session_id.clone(), tokio::time::Instant::now());
+        drop(tq_cache);
+        let target = "https://github.com/sample-org/sample-repo/issues/17".to_string();
+        cache
+            .seed_blockers_for_task("task-session-a", std::slice::from_ref(&target))
+            .await;
+        let actual = cache
+            .task_metadata(std::slice::from_ref(&session))
+            .await
+            .blockers
+            .get("task-session-a")
+            .cloned();
+        assert_eq!(actual, Some(vec![blocker_from_target(&target)]),);
     }
 
     #[rstest]
@@ -1072,7 +1075,13 @@ mod tests {
         let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
         tokio::task::yield_now().await;
 
-        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(
+            (
+                calls.load(Ordering::SeqCst),
+                receiver.has_changed().is_ok_and(|changed| changed),
+            ),
+            (3, false),
+        );
     }
 
     #[tokio::test(start_paused = true)]

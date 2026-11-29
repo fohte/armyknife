@@ -7,7 +7,9 @@ use super::{
     CacheOperations, PullRequestKey, RefreshingCache, SessionEnrichmentCache, SessionTaskMetadata,
 };
 use crate::commands::agent::tq_session_tasks::order_tasks_by_priority;
-use crate::commands::agent::watch_web::blockers::{SessionBlockerView, blockers_from_task_details};
+use crate::commands::agent::watch_web::blockers::{
+    SessionBlockerView, blocker_from_target, blockers_from_task_details,
+};
 use crate::infra::github::PrProgressInfo;
 use futures_util::stream::{self, StreamExt};
 
@@ -40,13 +42,25 @@ impl SessionEnrichmentCache {
             .await
     }
 
-    pub(in crate::commands::agent::watch_web) async fn invalidate_blockers_for_task(
+    pub(in crate::commands::agent::watch_web) async fn seed_blockers_for_task(
         &self,
         task_id: &str,
+        targets: &[String],
     ) {
-        self.blockers
-            .invalidate_key(&task_id.to_string(), remove_blocker_result)
-            .await;
+        let mut state = self.blockers.state.lock().await;
+        let cached = state.value.entry(task_id.to_string()).or_default();
+        for target in targets {
+            if !cached
+                .iter()
+                .any(|blocker| blocker.references.contains(target))
+            {
+                cached.push(blocker_from_target(target));
+            }
+        }
+        state.attempted_at.remove(task_id);
+        state.failed_at.remove(task_id);
+        state.generation = state.generation.wrapping_add(1);
+        drop(state);
         self.blockers.updates.notify();
     }
 }
@@ -79,10 +93,6 @@ pub(super) async fn fetch_task_blockers(
 fn blocker_fetch_timeout(task_count: usize) -> Duration {
     let waves = task_count.div_ceil(BLOCKER_FETCH_CONCURRENCY).max(1);
     BLOCKER_FETCH_TIMEOUT.saturating_mul(waves.min(u32::MAX as usize) as u32)
-}
-
-fn remove_blocker_result(cached: &mut BlockerMetadata, task_id: &String) {
-    cached.remove(task_id);
 }
 
 impl<T, K> RefreshingCache<T, K>
@@ -118,14 +128,6 @@ where
         if stop_ttl {
             state.cache_ttl = None;
         }
-    }
-
-    async fn invalidate_key(&self, key: &K, remove: fn(&mut T, &K)) {
-        let mut state = self.state.lock().await;
-        state.attempted_at.remove(key);
-        state.failed_at.remove(key);
-        remove(&mut state.value, key);
-        state.generation = state.generation.wrapping_add(1);
     }
 }
 

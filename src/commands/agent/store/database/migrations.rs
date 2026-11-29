@@ -24,7 +24,7 @@ CREATE TRIGGER agent_file_delete_session
         DELETE FROM agent_file WHERE session_id = OLD.session_id;
     END;";
 
-static MIGRATION_ENTRIES: [M<'static>; 39] = [
+static MIGRATION_ENTRIES: [M<'static>; 40] = [
     M::up(
         "CREATE TABLE sessions (
             session_id TEXT PRIMARY KEY,
@@ -350,6 +350,10 @@ static MIGRATION_ENTRIES: [M<'static>; 39] = [
     M::up(
         "ALTER TABLE watch_web_session_state
          ADD COLUMN blocker_later_disabled INTEGER NOT NULL DEFAULT 0;",
+    ),
+    M::up(
+        "ALTER TABLE watch_web_session_state
+         ADD COLUMN until_done_task_id TEXT;",
     ),
 ];
 
