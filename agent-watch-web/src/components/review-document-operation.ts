@@ -71,12 +71,10 @@ export function requestReviewDocumentAction(
   {
     frontmatter = document.frontmatter,
     timelineIndex,
-    preservePendingReads,
     invalidateReads,
   }: {
     frontmatter?: JsonValue
     timelineIndex?: number | undefined
-    preservePendingReads?: ((documentId: string) => void) | undefined
     invalidateReads?: ((documentId: string) => void) | undefined
   } = {},
 ) {
@@ -87,7 +85,6 @@ export function requestReviewDocumentAction(
     typeof value.revision === 'string'
       ? value.revision
       : null
-  preservePendingReads?.(document.id)
   setState((current) => {
     const state = current[document.id]
     if (state === undefined || state.sessionId !== sessionId) return current

@@ -52,23 +52,22 @@ export function useReviewDocumentLoader({
     })
   }
   const invalidateReads = (documentId: string) => {
+    if ((inFlightReads.current.get(documentId)?.size ?? 0) > 0) {
+      setStates((current) => {
+        const state = current[documentId]
+        return state === undefined || state.sessionId !== sessionId
+          ? current
+          : {
+              ...current,
+              [documentId]: { ...state, refreshAfterAction: true },
+            }
+      })
+    }
     requestIds.current.set(
       documentId,
       (requestIds.current.get(documentId) ?? 0) + 1,
     )
     inFlightReads.current.delete(documentId)
-  }
-  const preservePendingReads = (documentId: string) => {
-    if ((inFlightReads.current.get(documentId)?.size ?? 0) === 0) return
-    setStates((current) => {
-      const state = current[documentId]
-      return state === undefined || state.sessionId !== sessionId
-        ? current
-        : {
-            ...current,
-            [documentId]: { ...state, refreshAfterAction: true },
-          }
-    })
   }
   const finishRead = (documentId: string, requestId: number) => {
     const requests = inFlightReads.current.get(documentId)
@@ -307,7 +306,6 @@ export function useReviewDocumentLoader({
     state,
     setStates,
     updateSelectedDocument,
-    preservePendingReads,
     invalidateReads,
     retry,
   }
