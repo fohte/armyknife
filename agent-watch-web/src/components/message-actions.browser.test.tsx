@@ -90,27 +90,33 @@ it('copies an absolute message link with the current path', async () => {
   expect(actual).toEqual(expected)
 })
 
-it('copies the original message text', async () => {
-  const writeText = vi.fn<(text: string) => Promise<void>>(() =>
-    Promise.resolve(),
-  )
-  Object.defineProperty(navigator, 'clipboard', {
-    configurable: true,
-    value: { writeText },
-  })
-  render()
-  await hoverMessage()
+it.each([
+  { device: 'desktop', isMobile: false },
+  { device: 'phone', isMobile: true },
+])(
+  'copies the original message text from the $device menu',
+  async ({ isMobile }) => {
+    const writeText = vi.fn<(text: string) => Promise<void>>(() =>
+      Promise.resolve(),
+    )
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+    render({ isMobile, menuOpen: isMobile })
+    if (!isMobile) await hoverMessage()
 
-  const button = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Copy text"]',
-  )
-  if (button !== null) await userEvent.click(button)
-  await new Promise((resolve) => setTimeout(resolve, 0))
+    const button = container.querySelector<HTMLButtonElement>(
+      '[aria-label="Copy text"]',
+    )
+    if (button !== null) await userEvent.click(button)
+    await new Promise((resolve) => setTimeout(resolve, 0))
 
-  const actual = `${JSON.stringify(writeText.mock.calls)}\n${container.querySelector('[role="status"]')?.textContent ?? ''}`
-  const expected = `${JSON.stringify([['Retries now stop after the configured limit.']])}\nMessage text copied`
-  expect(actual).toEqual(expected)
-})
+    const actual = `${JSON.stringify(writeText.mock.calls)}\n${container.querySelector('[role="status"]')?.textContent ?? ''}`
+    const expected = `${JSON.stringify([['Retries now stop after the configured limit.']])}\nMessage text copied`
+    expect(actual).toEqual(expected)
+  },
+)
 
 it('opens the phone copy menu when the message body is tapped', async () => {
   const onMobileMessageTap = vi.fn<(index: number | null) => void>()
