@@ -103,20 +103,11 @@ export function jsonFromResponse<T>(
   )
 }
 
-function requestResponse(url: string, signal?: AbortSignal) {
-  return ResultAsync.fromPromise(
-    // eslint-disable-next-line no-restricted-syntax -- Request adds only cancellation and keeps this request GET-only.
-    signal === undefined ? fetch(url) : fetch(new Request(url, { signal })),
-    toError,
-  )
-}
-
 export function requestJson<T>(
   url: string,
   validate: (value: unknown) => value is T,
-  options: { signal?: AbortSignal } = {},
 ) {
-  return requestResponse(url, options.signal).andThen((response) =>
+  return ResultAsync.fromPromise(fetch(url), toError).andThen((response) =>
     jsonFromResponse(response, validate),
   )
 }

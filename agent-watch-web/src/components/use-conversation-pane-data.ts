@@ -107,7 +107,6 @@ export function useConversationPaneData({
   const requestGeneration = useRef(0)
   const messagesRequestInFlight = useRef(false)
   const refreshQueued = useRef(false)
-  const refreshWaiters = useRef<Array<() => void>>([])
   const pendingPromptIdsForNextRefresh = useRef(new Set<string>())
   const refreshRef = useRef<(() => Promise<void>) | null>(null)
   const actionsRequestGeneration = useRef(0)
@@ -213,9 +212,7 @@ export function useConversationPaneData({
     if (messagesRequestInFlight.current) {
       void refreshActions()
       refreshQueued.current = true
-      return new Promise<void>((resolve) => {
-        refreshWaiters.current.push(resolve)
-      })
+      return
     }
     messagesRequestInFlight.current = true
     const generation = requestGeneration.current
@@ -329,8 +326,6 @@ export function useConversationPaneData({
       if (refreshQueued.current) {
         refreshQueued.current = false
         void refreshRef.current?.()
-      } else {
-        for (const resolve of refreshWaiters.current.splice(0)) resolve()
       }
     }
   }, [
@@ -489,8 +484,9 @@ export function useConversationPaneData({
     return () => {
       requestGeneration.current += 1
       actionsRequestGeneration.current += 1
-      refreshQueued.current = false
-      for (const resolve of refreshWaiters.current.splice(0)) resolve()
+      if (currentSessionId.current === sessionId) {
+        refreshQueued.current = false
+      }
       pendingPromptIdsForNextRefresh.current.clear()
     }
   }, [sessionId])

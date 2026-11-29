@@ -517,7 +517,7 @@ it('waits for a resumed session before resending', async () => {
   })
 })
 
-it('stops after one resend fails and leaves the remaining message unsent', async () => {
+it('reports every message unsent when the first resend fails', async () => {
   const fetchMock = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
     return Promise.resolve(
@@ -546,11 +546,61 @@ it('stops after one resend fails and leaves the remaining message unsent', async
       },
     ],
     busy: 'idle',
-    error: '1 of 3 messages failed: attachment unavailable',
+    error:
+      'Resend stopped after 1 of 3 messages; 3 messages were not sent: attachment unavailable',
     toast: {
       title: 'Undelivered message action failed',
       error:
-        'Resend stopped after 1 of 3 messages; 2 messages were not sent: attachment unavailable',
+        'Resend stopped after 1 of 3 messages; 3 messages were not sent: attachment unavailable',
+    },
+    refreshes: 1,
+  })
+})
+
+it('reports failed and unattempted messages when a resend stops mid-group', async () => {
+  const fetchMock = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.endsWith(`/${firstMessageId}/resend`)) {
+      return Promise.resolve(
+        Response.json({ ok: true, queuedPromptId: 'fixture-replacement-id' }),
+      )
+    }
+    return Promise.resolve(
+      url.endsWith(`/${secondMessageId}/resend`)
+        ? Response.json({ error: 'attachment unavailable' }, { status: 409 })
+        : Response.json({ ok: true, queuedPromptId: 'fixture-replacement-id' }),
+    )
+  })
+  const { onRefresh, reached } = refreshSignal()
+  vi.stubGlobal('fetch', fetchMock)
+  renderHarness({
+    messageIds: [firstMessageId, secondMessageId, thirdMessageId],
+    onRefresh,
+  })
+
+  await act(async () => {
+    await userEvent.click(getButton('resend'))
+    await reached
+  })
+
+  expect(partialFailureSnapshot(fetchMock, onRefresh)).toEqual({
+    requests: [
+      {
+        url: `/api/sessions/${sessionId}/queued-prompts/${firstMessageId}/resend`,
+        method: 'POST',
+      },
+      {
+        url: `/api/sessions/${sessionId}/queued-prompts/${secondMessageId}/resend`,
+        method: 'POST',
+      },
+    ],
+    busy: 'idle',
+    error:
+      'Resend stopped after 2 of 3 messages; 2 messages were not sent: attachment unavailable',
+    toast: {
+      title: 'Undelivered message action failed',
+      error:
+        'Resend stopped after 2 of 3 messages; 2 messages were not sent: attachment unavailable',
     },
     refreshes: 1,
   })

@@ -75,6 +75,19 @@ function postResponse(
   )
 }
 
+export function requestGetJson<T>(
+  url: string,
+  validate: (value: unknown) => value is T,
+  options: { signal?: AbortSignal } = {},
+) {
+  return ResultAsync.fromPromise(
+    fetch(url, {
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    }),
+    toError,
+  ).andThen((response) => jsonFromResponse(response, validate))
+}
+
 function postAction(
   sessionId: string,
   path: string,

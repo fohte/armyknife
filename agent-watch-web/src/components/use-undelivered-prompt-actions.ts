@@ -1,14 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { requestJson } from '#api-requests'
 import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
 import { isSessionActions } from '#components/conversation-pane-response'
 import { postQueuedPromptAction } from '#queued-prompt-http'
+import { requestGetJson } from '#session-operation-http'
 
 type BusyAction = 'resend' | 'discard'
 type UndeliveredPromptAction = BusyAction
+type PromptActionError = {
+  message: string
+  resendStop?: {
+    attemptedCount: number
+    totalCount: number
+    unsentCount: number
+  }
+}
 const actionPollTimeoutMs = 5_000
 const resumeActionTimeoutMs = 35_000
+
+function formatResendStop(
+  attemptedCount: number,
+  totalCount: number,
+  unsentCount: number,
+  reason: string,
+) {
+  return `Resend stopped after ${String(attemptedCount)} of ${String(totalCount)} messages; ${String(unsentCount)} ${unsentCount === 1 ? 'message was' : 'messages were'} not sent: ${reason}`
+}
 
 function isAborted(signal: AbortSignal) {
   return signal.aborted
@@ -119,7 +136,7 @@ async function waitForSessionToRun(
       },
       Math.min(actionPollTimeoutMs, deadline - Date.now()),
     )
-    const result = await requestJson(
+    const result = await requestGetJson(
       `/api/sessions/${encodeURIComponent(sessionId)}/actions`,
       isSessionActions,
       { signal: pollController.signal },
@@ -151,7 +168,7 @@ export function useUndeliveredPromptActions({
 }: UseUndeliveredPromptActionsOptions) {
   const actionFeedback = useOptionalAsyncActionFeedback()
   const [busyActions, setBusyActions] = useState<Record<string, BusyAction>>({})
-  const [errors, setErrors] = useState<Record<string, string>>({})
+  const [errors, setErrors] = useState<Record<string, PromptActionError>>({})
   const busyActionsRef = useRef<Record<string, BusyAction>>({})
   const sessionIdRef = useRef(sessionId)
   const mountedRef = useRef(false)
@@ -201,9 +218,10 @@ export function useUndeliveredPromptActions({
         )
       })
 
-      const nextErrors: Record<string, string> = {}
+      const nextErrors: Record<string, PromptActionError> = {}
       let resumeError: string | null = null
       let attemptedResendCount = 0
+      let successfulResendCount = 0
       const finish = () => {
         controllersRef.current.delete(controller)
         if (!mountedRef.current || sessionIdRef.current !== runSessionId) return
@@ -239,7 +257,7 @@ export function useUndeliveredPromptActions({
 
       if (resumeError !== null) {
         for (const messageId of uniqueMessageIds) {
-          nextErrors[messageId] = resumeError
+          nextErrors[messageId] = { message: resumeError }
         }
       } else {
         for (const messageId of uniqueMessageIds) {
@@ -260,8 +278,22 @@ export function useUndeliveredPromptActions({
             return
           }
           if (result.isErr()) {
-            nextErrors[messageId] = result.error.message
+            nextErrors[messageId] = {
+              message: result.error.message,
+              ...(action === 'resend'
+                ? {
+                    resendStop: {
+                      attemptedCount: attemptedResendCount,
+                      totalCount: uniqueMessageIds.length,
+                      unsentCount:
+                        uniqueMessageIds.length - successfulResendCount,
+                    },
+                  }
+                : {}),
+            }
             if (action === 'resend') break
+          } else if (action === 'resend') {
+            successfulResendCount += 1
           }
         }
       }
@@ -276,12 +308,19 @@ export function useUndeliveredPromptActions({
         return
       }
 
-      const failureDetails = [...new Set(Object.values(nextErrors))]
+      const failureDetails = [
+        ...new Set(Object.values(nextErrors).map(({ message }) => message)),
+      ]
       const failedMessageCount = Object.keys(nextErrors).length
-      const unsentMessageCount = uniqueMessageIds.length - attemptedResendCount
+      const unsentMessageCount = uniqueMessageIds.length - successfulResendCount
       const resendFailureSummary =
-        unsentMessageCount > 0
-          ? `Resend stopped after ${String(attemptedResendCount)} of ${String(uniqueMessageIds.length)} messages; ${String(unsentMessageCount)} ${unsentMessageCount === 1 ? 'message was' : 'messages were'} not sent: ${failureDetails.join('; ')}`
+        uniqueMessageIds.length > 1
+          ? formatResendStop(
+              attemptedResendCount,
+              uniqueMessageIds.length,
+              unsentMessageCount,
+              failureDetails.join('; '),
+            )
           : `Resend failed for message ${String(attemptedResendCount)} of ${String(uniqueMessageIds.length)}: ${failureDetails.join('; ')}`
       const failureSummary =
         action === 'resend' && resumeError === null
@@ -337,15 +376,25 @@ export function useUndeliveredPromptActions({
   )
   const getError = useCallback(
     (messageIds: readonly string[]) => {
-      const messages = [
-        ...new Set(messageIds.flatMap((id) => errors[id] ?? [])),
-      ]
-      if (messages.length === 0) return undefined
-      if (messageIds.length === 1) return messages[0]
-      const failedCount = messageIds.filter(
-        (id) => errors[id] !== undefined,
-      ).length
-      return `${String(failedCount)} of ${String(messageIds.length)} messages failed: ${messages.join('; ')}`
+      const messageErrors = messageIds.flatMap((id) =>
+        errors[id] === undefined ? [] : [errors[id]],
+      )
+      if (messageErrors.length === 0) return undefined
+      if (messageIds.length === 1) return messageErrors[0]?.message
+      const resendError = messageErrors.find(
+        (error) => error.resendStop !== undefined,
+      )
+      if (resendError?.resendStop !== undefined) {
+        const resendStop = resendError.resendStop
+        return formatResendStop(
+          resendStop.attemptedCount,
+          resendStop.totalCount,
+          resendStop.unsentCount,
+          resendError.message,
+        )
+      }
+      const messages = [...new Set(messageErrors.map(({ message }) => message))]
+      return `${String(messageErrors.length)} of ${String(messageIds.length)} messages failed: ${messages.join('; ')}`
     },
     [errors],
   )

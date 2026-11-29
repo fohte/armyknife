@@ -284,6 +284,31 @@ export const UndeliveredError: Story = {
   },
 }
 
+export const UndeliveredGroupResendStopped: Story = {
+  name: 'A grouped resend shows how many messages were not sent',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-last-message-id',
+      undelivered: true,
+    },
+    undelivered: {
+      state: 'resend',
+      count: 3,
+      messageIds: [
+        'fixture-first-message-id',
+        'fixture-middle-message-id',
+        'fixture-last-message-id',
+      ],
+      error:
+        'Resend stopped after 2 of 3 messages; 2 messages were not sent: The attachment is unavailable.',
+      onResend: () => undefined,
+      onDiscard: () => undefined,
+    },
+  },
+}
+
 export const UndeliveredPhoneActions: Story = {
   name: 'The phone message gives resend and discard 44 pixel targets',
   args: {
