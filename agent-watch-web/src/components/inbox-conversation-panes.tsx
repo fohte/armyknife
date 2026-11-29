@@ -75,6 +75,8 @@ type InboxConversationPanesProps = {
   inboxProps: Omit<ComponentProps<typeof InboxView>, 'isMobile'>
   sessions?: readonly Session[]
   selectedSession: Session | null | undefined
+  linkedMessageId?: string | null
+  onLinkedMessageConsumed?: () => void
   sessionRefreshRevisions: ReadonlyMap<string, number>
   isMobile: boolean
   showMobileConversation: boolean
@@ -100,6 +102,8 @@ export function InboxConversationPanes({
   inboxProps,
   sessions = [],
   selectedSession,
+  linkedMessageId,
+  onLinkedMessageConsumed,
   sessionRefreshRevisions,
   isMobile,
   showMobileConversation,
@@ -334,6 +338,10 @@ export function InboxConversationPanes({
       <ConversationPane
         key={selectedSession.id}
         session={selectedSession}
+        {...(linkedMessageId === undefined ? {} : { linkedMessageId })}
+        {...(onLinkedMessageConsumed === undefined
+          ? {}
+          : { onLinkedMessageConsumed })}
         sessions={sessions}
         initialSessionTree={selectedTreeCache?.sessions ?? null}
         initialSessionTreeError={selectedTreeCache?.refreshError ?? null}

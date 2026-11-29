@@ -52,6 +52,8 @@ type ConversationPaneProps = {
     state: SessionTreeViewState,
   ) => void
   refreshKey: number
+  linkedMessageId?: string | null
+  onLinkedMessageConsumed?: () => void
   onSelectSession: (id: string) => void
   isMobile?: boolean
   statusPanelOpen?: boolean
@@ -83,6 +85,8 @@ export function ConversationPane({
   onSessionTreeRequestFailed,
   onSessionTreeViewStateChange,
   refreshKey,
+  linkedMessageId,
+  onLinkedMessageConsumed,
   onSelectSession,
   isMobile = false,
   statusPanelOpen = false,
@@ -381,6 +385,10 @@ export function ConversationPane({
   const conversationView = (
     <ConversationPaneView
       session={session}
+      {...(linkedMessageId === undefined ? {} : { linkedMessageId })}
+      {...(onLinkedMessageConsumed === undefined
+        ? {}
+        : { onLinkedMessageConsumed })}
       actionTimelineIndex={actionTimelineIndex}
       vibeMode={conversation.vibeMode ?? session.vibeMode}
       sessions={sessions}

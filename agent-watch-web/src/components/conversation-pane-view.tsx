@@ -31,6 +31,7 @@ import { SessionUsageRow } from '#components/session-usage-row'
 import { useConversationCommandOutputHighlight } from '#components/use-conversation-command-output-highlight'
 import { useConversationLifecycleBand } from '#components/use-conversation-lifecycle-band'
 import { useConversationMessageElements } from '#components/use-conversation-message-elements'
+import { useConversationMessageHighlight } from '#components/use-conversation-message-highlight'
 import { useConversationPaneComposer } from '#components/use-conversation-pane-composer'
 import { useConversationPaneInput } from '#components/use-conversation-pane-input'
 import { useConversationPaneScrolling } from '#components/use-conversation-pane-scrolling'
@@ -55,6 +56,8 @@ type ConversationPaneViewProps = {
   sessions?: readonly Session[]
   sessionLinkTargets?: readonly SessionLinkTarget[]
   messages: readonly ChatItem[]
+  linkedMessageId?: string | null
+  onLinkedMessageConsumed?: () => void
   messageImageSources?: Record<string, Record<string, string | null>>
   start?: number
   epoch?: string | undefined
@@ -124,6 +127,8 @@ export function ConversationPaneView({
   sessions = [],
   sessionLinkTargets: providedSessionLinkTargets,
   messages,
+  linkedMessageId = null,
+  onLinkedMessageConsumed = () => undefined,
   messageImageSources,
   start = 0,
   epoch,
@@ -248,6 +253,13 @@ export function ConversationPaneView({
     epoch,
     olderCursor,
     isMobile,
+  })
+  useConversationMessageHighlight({
+    loading,
+    messageId: linkedMessageId,
+    messages,
+    onComplete: onLinkedMessageConsumed,
+    scrollRef: conversationScrollRef,
   })
   useConversationCommandOutputHighlight({
     loading,
