@@ -163,6 +163,8 @@ export const DesktopHeaderShowsParentAndBranch: Story = {
 export const DesktopHeaderAt480Pixels: Story = {
   name: 'The desktop header truncates labels but preserves the task reference',
   args: {
+    actions: { ...actions, openInTerminal: false },
+    onClose: undefined,
     session: {
       ...session,
       title: 'Review the retry flow',
