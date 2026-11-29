@@ -330,17 +330,20 @@ export function WaitPalette({
               />
             ) : null}
             {!isMobile && !noTask ? (
-              <SearchField
-                activeCandidateId={visibleActiveCandidateId}
-                controlledListIds={controlledListIds}
-                onQueryChange={onQueryChange}
-                onSearchChanged={() => {
-                  setActiveCandidateWasNavigated(false)
-                  onActiveCandidateChange?.(null)
-                }}
-                query={query}
-                searchRef={searchRef}
-              />
+              <>
+                <SearchField
+                  activeCandidateId={visibleActiveCandidateId}
+                  controlledListIds={controlledListIds}
+                  onQueryChange={onQueryChange}
+                  onSearchChanged={() => {
+                    setActiveCandidateWasNavigated(false)
+                    onActiveCandidateChange?.(null)
+                  }}
+                  query={query}
+                  searchRef={searchRef}
+                />
+                <kbd className="wait-palette-escape-hint">esc</kbd>
+              </>
             ) : null}
             {isMobile && noTask ? (
               <button
@@ -368,10 +371,19 @@ export function WaitPalette({
                   className="wait-palette-tab"
                   key={value}
                   type="button"
+                  onMouseDown={(event) => {
+                    event.preventDefault()
+                  }}
                   onClick={() => {
                     setScope(value)
                     setActiveCandidateWasNavigated(false)
                     onActiveCandidateChange?.(null)
+                    if (
+                      value !== 'tasks' &&
+                      query.trimStart().startsWith('#')
+                    ) {
+                      onQueryChange?.(query.replace(/^\s*#\s*/, ''))
+                    }
                   }}
                 >
                   {label}

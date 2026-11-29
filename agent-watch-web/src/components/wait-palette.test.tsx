@@ -107,6 +107,21 @@ function InteractivePalette({
   )
 }
 
+function TaskPrefixPalette() {
+  const [query, setQuery] = useState('#imaginary')
+  return (
+    <WaitPalette
+      sessionTitle="Prepare an imaginary announcement"
+      sessionTask={task}
+      candidates={[task, pullRequest, issue, session]}
+      query={query}
+      onQueryChange={setQuery}
+      relatedCandidates={[]}
+      recentCandidates={[]}
+    />
+  )
+}
+
 function pressKey(target: HTMLElement, key: string, isComposing = false) {
   const event = new KeyboardEvent('keydown', {
     key,
@@ -194,6 +209,52 @@ it('groups search results by candidate type', () => {
   ])
 })
 
+it('marks candidate lists as multiselectable', () => {
+  renderPalette({
+    query: 'imaginary',
+    candidates: [task, pullRequest, issue, session],
+    relatedCandidates: [],
+  })
+
+  expect(
+    Array.from(container.querySelectorAll('[role="listbox"]'), (listbox) =>
+      listbox.getAttribute('aria-multiselectable'),
+    ),
+  ).toEqual(['true', 'true', 'true'])
+})
+
+it('renders a recent session without details through the Inbox row component', () => {
+  const recentSession: WaitCandidate = {
+    id: 'session-imaginary-setup',
+    kind: 'session',
+    title: 'Review an imagined setup',
+    detail: 'paper-boat',
+  }
+  renderPalette({ relatedCandidates: [], recentCandidates: [recentSession] })
+  const row = container.querySelector<HTMLElement>(
+    `[role="option"][data-candidate-id="${recentSession.id}"]`,
+  )
+  if (row === null) throw new Error('Recent session candidate was not rendered')
+
+  const snapshot = () => ({
+    renderedWithSessionRow:
+      row.querySelector('[data-session-row-content]') !== null,
+    title: row.querySelector('.session-title')?.textContent ?? null,
+    repository: row.querySelector('.session-repo-line')?.textContent ?? null,
+    status: row.querySelector('.session-row-status')?.textContent ?? null,
+    task: row.querySelector('.session-task')?.textContent ?? null,
+    age: row.querySelector('.session-age')?.textContent ?? null,
+  })
+  expect(snapshot()).toEqual({
+    renderedWithSessionRow: true,
+    title: 'Review an imagined setup',
+    repository: 'paper-boat',
+    status: null,
+    task: null,
+    age: null,
+  })
+})
+
 it.each([
   {
     label: 'Sessions',
@@ -254,6 +315,43 @@ it.each([
     })
   },
 )
+
+it('removes the task prefix when a different scope tab is selected', async () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(<TaskPrefixPalette />)
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  const sessionsTab = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('.wait-palette-tab'),
+  ).find((tab) => tab.textContent === 'Sessions')
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  if (sessionsTab === undefined)
+    throw new Error('Sessions tab was not rendered')
+
+  await userEvent.click(sessionsTab)
+
+  const snapshot = () => ({
+    query: input.value,
+    selectedTab: sessionsTab.getAttribute('aria-pressed'),
+    groups: Array.from(
+      container.querySelectorAll('.wait-palette-group'),
+      (group) => group.getAttribute('aria-label'),
+    ),
+    candidates: Array.from(
+      container.querySelectorAll('[role="option"]'),
+      candidateName,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    query: 'imaginary',
+    selectedTab: 'true',
+    groups: ['SESSIONS'],
+    candidates: ['Review an imaginary plan'],
+  })
+})
 
 it('shows Wait and the empty state when nothing is selected', () => {
   renderPalette({ candidates: [], relatedCandidates: [], recentCandidates: [] })
@@ -496,6 +594,33 @@ it('moves Space activation to a candidate selected with the pointer', () => {
     spacePrevented: true,
   })
 })
+
+it.each([
+  {
+    description: 'candidate row',
+    selector: '[role="option"][data-candidate-id="task-imaginary-plan"]',
+  },
+  {
+    description: 'scope tab',
+    selector: '.wait-palette-tab',
+  },
+])(
+  'keeps the search field focused after pointer interaction with a $description',
+  async ({ selector }) => {
+    renderPalette()
+    const input = container.querySelector<HTMLInputElement>(
+      '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+    )
+    const target = container.querySelector<HTMLElement>(selector)
+    if (input === null) throw new Error('WaitPalette search was not rendered')
+    if (target === null) throw new Error('Pointer target was not rendered')
+    input.focus()
+
+    await userEvent.click(target)
+
+    expect(document.activeElement === input).toBe(true)
+  },
+)
 
 it('keeps spaces available for search while a candidate is active', () => {
   const onToggleCandidate = vi.fn<(candidate: WaitCandidate) => void>()

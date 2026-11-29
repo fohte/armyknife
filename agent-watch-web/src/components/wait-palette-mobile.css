@@ -140,7 +140,8 @@
 
   .wait-palette-overlay[data-mobile='true'] .wait-palette-session-side {
     min-width: 80px;
-    gap: 3px;
+    grid-template-rows: 13px 13px;
+    gap: 0;
     font-size: 9px;
   }
 

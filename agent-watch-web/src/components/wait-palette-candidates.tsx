@@ -2,7 +2,11 @@ import '#components/wait-palette.css'
 
 import { Check, CircleDot, GitPullRequest } from 'lucide-react'
 
-import { SessionAge, SessionRow } from '#components/session-row'
+import {
+  SessionAge,
+  SessionRow,
+  type SessionRowData,
+} from '#components/session-row'
 import type {
   WaitCandidate,
   WaitCandidateKind,
@@ -51,6 +55,20 @@ function candidateAccessibleName(candidate: WaitCandidate) {
   return [reference, candidate.title]
     .filter((part) => part.length > 0)
     .join(' ')
+}
+
+function sessionRowData(candidate: WaitCandidate): SessionRowData {
+  if (candidate.sessionDetails !== undefined) return candidate.sessionDetails
+  return {
+    title: candidate.title,
+    category: candidate.status?.replaceAll(' ', '_') ?? 'needs_action',
+    kind: null,
+    elapsedSeconds: 0,
+    preview: null,
+    task: null,
+    repo: candidate.detail ?? '',
+    branch: null,
+  }
 }
 
 function CandidateKindIcon({ kind }: { kind: WaitCandidateKind }) {
@@ -188,6 +206,9 @@ function CandidateRow({
     ) : active ? (
       <kbd className="wait-palette-row-space">Space</kbd>
     ) : null
+  const isSession = candidate.kind === 'session'
+  const session = isSession ? sessionRowData(candidate) : null
+  const hasSessionDetails = candidate.sessionDetails !== undefined
 
   return (
     <div
@@ -200,17 +221,24 @@ function CandidateRow({
       data-selected={selected || undefined}
       id={waitCandidateDomId(candidate.id)}
       role="option"
+      onMouseDown={(event) => {
+        event.preventDefault()
+      }}
       onClick={() => {
         if (candidate.disabled === true) return
         onActiveCandidateChange?.(candidate.id)
         onToggle?.(candidate)
       }}
     >
-      {candidate.kind === 'session' && candidate.sessionDetails ? (
+      {session !== null ? (
         <SessionRow
           density="compact"
-          session={candidate.sessionDetails}
+          session={session}
+          showEmptyRepo={hasSessionDetails}
+          showEmptyTask={hasSessionDetails}
           showAge={false}
+          showRole={hasSessionDetails}
+          showStatus={hasSessionDetails || candidate.status !== undefined}
         />
       ) : (
         <>
@@ -232,13 +260,19 @@ function CandidateRow({
           </span>
         </>
       )}
-      {candidate.kind === 'session' && candidate.sessionDetails ? (
+      {isSession &&
+      (candidate.sessionDetails !== undefined ||
+        candidate.waitsForTask !== undefined) ? (
         <span className="wait-palette-session-side">
-          <SessionAge
-            elapsedSeconds={candidate.sessionDetails.elapsedSeconds}
-          />
+          {candidate.sessionDetails === undefined ? null : (
+            <SessionAge
+              elapsedSeconds={candidate.sessionDetails.elapsedSeconds}
+            />
+          )}
           {candidate.waitsForTask === undefined ? null : (
-            <span>{candidate.waitsForTask}</span>
+            <span className="wait-palette-session-wait">
+              {candidate.waitsForTask}
+            </span>
           )}
         </span>
       ) : null}
@@ -268,6 +302,7 @@ export function WaitPaletteCandidateGroup({
     <section className="wait-palette-group" aria-label={title}>
       <h3>{title}</h3>
       <div
+        aria-multiselectable="true"
         aria-label={title}
         className="wait-palette-options"
         id={waitCandidateGroupDomId(title)}
