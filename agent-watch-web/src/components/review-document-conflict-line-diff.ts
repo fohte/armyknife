@@ -45,7 +45,7 @@ export function diffReviewDocumentLines(
     beforeMiddle.length * afterMiddle.length <= MAX_LINE_DIFF_WORK
       ? longestCommonSubsequence(beforeMiddle, afterMiddle)
       : []
-  const changes = beforeLines
+  const changes: ReviewDocumentConflictLine[] = beforeLines
     .slice(0, prefixLength)
     .map((text) => ({ kind: 'context' as const, text }))
   let beforeIndex = 0
