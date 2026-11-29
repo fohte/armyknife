@@ -1,4 +1,4 @@
-import { act, type ReactNode, useRef, useState } from 'react'
+import { act, type ReactNode, StrictMode, useRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -517,15 +517,17 @@ function LinkedMessageHighlightHarness({
 function renderLinkedMessageHighlight(
   messages: readonly ChatItem[],
   onConsumed: () => void,
+  strictMode = false,
 ) {
   root ??= createRoot(container)
   act(() => {
-    root?.render(
+    const harness = (
       <LinkedMessageHighlightHarness
         messages={messages}
         onConsumed={onConsumed}
-      />,
+      />
     )
+    root?.render(strictMode ? <StrictMode>{harness}</StrictMode> : harness)
   })
 }
 
@@ -3773,7 +3775,7 @@ it('removes the navigation highlight after one and a half seconds', async () => 
 
 it.each([{ source: 'poll' }, { source: 'older load' }])(
   'does not jump when the linked message arrives from a later $source',
-  () => {
+  ({ source }) => {
     const onConsumed = vi.fn()
     const scrollIntoView = vi
       .spyOn(HTMLElement.prototype, 'scrollIntoView')
@@ -3789,7 +3791,11 @@ it.each([{ source: 'poll' }, { source: 'older load' }])(
       text: 'A linked message loaded later.',
     }
     renderLinkedMessageHighlight([currentMessage], onConsumed)
-    renderLinkedMessageHighlight([currentMessage, linkedMessage], onConsumed)
+    const messagesAfterArrival =
+      source === 'poll'
+        ? [currentMessage, linkedMessage]
+        : [linkedMessage, currentMessage]
+    renderLinkedMessageHighlight(messagesAfterArrival, onConsumed)
 
     const target = requireElement(
       container.querySelector<HTMLElement>(
@@ -3810,6 +3816,36 @@ it.each([{ source: 'poll' }, { source: 'older load' }])(
     })
   },
 )
+
+it('keeps the linked message highlight through StrictMode effect replay', () => {
+  const onConsumed = vi.fn()
+  const scrollIntoView = vi
+    .spyOn(HTMLElement.prototype, 'scrollIntoView')
+    .mockImplementation(() => undefined)
+  const message: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-linked-message',
+    text: 'A linked message.',
+  }
+  renderLinkedMessageHighlight([message], onConsumed, true)
+  const target = requireElement(
+    container.querySelector<HTMLElement>(
+      '[data-message-id="fixture-linked-message"]',
+    ),
+  )
+
+  const snapshot = () => ({
+    highlighted:
+      target.getAttribute('data-conversation-message-highlighted') ?? null,
+    scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
+    consumedCalls: onConsumed.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    highlighted: 'true',
+    scrollOptions: [{ block: 'center', behavior: 'instant' }],
+    consumedCalls: [[]],
+  })
+})
 
 it('removes the linked message highlight after one and a half seconds', async () => {
   vi.useFakeTimers()

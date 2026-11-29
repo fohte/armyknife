@@ -29,6 +29,7 @@ export function useConversationMessageHighlight({
   useEffect(
     () => () => {
       if (timeout.current !== null) window.clearTimeout(timeout.current)
+      timeout.current = null
       highlightedMessage.current?.removeAttribute(
         'data-conversation-message-highlighted',
       )
@@ -41,7 +42,37 @@ export function useConversationMessageHighlight({
       handledMessageId.current = null
       return
     }
-    if (loading || handledMessageId.current === linkedMessage.id) return
+    if (loading) return
+
+    const activateHighlight = (target: HTMLElement, shouldScroll: boolean) => {
+      if (timeout.current !== null) window.clearTimeout(timeout.current)
+      highlightedMessage.current?.removeAttribute(
+        'data-conversation-message-highlighted',
+      )
+      if (shouldScroll) {
+        target.scrollIntoView({ block: 'center', behavior: 'instant' })
+      }
+      target.setAttribute('data-conversation-message-highlighted', 'true')
+      highlightedMessage.current = target
+      timeout.current = window.setTimeout(() => {
+        target.removeAttribute('data-conversation-message-highlighted')
+        if (highlightedMessage.current === target) {
+          highlightedMessage.current = null
+        }
+        timeout.current = null
+      }, conversationMessageHighlightDurationMs)
+    }
+
+    if (handledMessageId.current === linkedMessage.id) {
+      const target = highlightedMessage.current
+      if (
+        target !== null &&
+        !target.hasAttribute('data-conversation-message-highlighted')
+      ) {
+        activateHighlight(target, false)
+      }
+      return
+    }
     handledMessageId.current = linkedMessage.id
 
     const target = Array.from(
@@ -50,18 +81,7 @@ export function useConversationMessageHighlight({
     ).find((element) => element.dataset['messageId'] === linkedMessage.id)
 
     if (target !== undefined) {
-      if (timeout.current !== null) window.clearTimeout(timeout.current)
-      highlightedMessage.current?.removeAttribute(
-        'data-conversation-message-highlighted',
-      )
-      target.scrollIntoView({ block: 'center', behavior: 'instant' })
-      target.setAttribute('data-conversation-message-highlighted', 'true')
-      highlightedMessage.current = target
-      timeout.current = window.setTimeout(() => {
-        target.removeAttribute('data-conversation-message-highlighted')
-        highlightedMessage.current = null
-        timeout.current = null
-      }, conversationMessageHighlightDurationMs)
+      activateHighlight(target, true)
     }
 
     linkedMessage.onConsumed()

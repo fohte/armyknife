@@ -162,6 +162,7 @@ export function useSessionHistory() {
       currentState.view === 'inbox' &&
       previousNavigation?.selectedId === currentState.selectedId &&
       previousNavigation.view === 'inbox' &&
+      previousNavigation.messageId === null &&
       !previousNavigation.conversationOpen
     ) {
       window.history.back()

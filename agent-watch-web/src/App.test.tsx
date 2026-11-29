@@ -1676,7 +1676,17 @@ it('opens the session and screen encoded in a mobile URL', () => {
 
 it('clears a pending message link when returning to the mobile inbox', () => {
   window.history.replaceState(
-    null,
+    {
+      agentWatchSessionHistory: {
+        previousNavigation: {
+          selectedId: 'fixture-session',
+          messageId: 'fixture-previous-message',
+          view: 'inbox',
+          conversationOpen: false,
+          newSessionMode: null,
+        },
+      },
+    },
     '',
     '/?session=fixture-session&message=fixture-message',
   )
