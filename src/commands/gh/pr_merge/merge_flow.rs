@@ -6,7 +6,7 @@ use crate::{
 };
 
 use super::{
-    MergeOutcome, PrMergeClient, PrSnapshot, ensure_pr_is_open_and_safe, unmerged_lower_pr,
+    MergeOutcome, PrMergeClient, PrSnapshot, ensure_pr_is_in_stack, ensure_pr_is_open_and_safe,
 };
 
 #[cfg(test)]
@@ -45,10 +45,8 @@ pub(super) async fn run_merge_with_expected_head(
         let stack_pull_requests = client
             .get_pull_requests_in_stack(owner, repo, stack.number)
             .await
-            .context("Failed to inspect pull request states in the stack")?;
-        if let Some(lower_pr) = unmerged_lower_pr(&stack_pull_requests, pr_number)? {
-            bail!("PR #{pr_number} cannot be merged because lower PR #{lower_pr} is not merged.");
-        }
+            .context("Failed to inspect pull requests in the stack")?;
+        ensure_pr_is_in_stack(&stack_pull_requests, pr_number)?;
         true
     } else {
         false
