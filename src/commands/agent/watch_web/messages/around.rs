@@ -4,7 +4,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
 use super::FileAttachmentOrigin;
-use super::range::MessageEpochCursor;
+use super::epoch_cursor::MessageEpochCursor;
 use super::{ChatItem, ConversationResponse};
 
 const AROUND_MESSAGE_RADIUS: usize = 20;
@@ -30,10 +30,15 @@ pub(super) fn apply(conversation: &mut ConversationResponse, message_id: &str) -
     let relative_active_question_index = conversation.messages[start..]
         .iter()
         .rposition(|message| matches!(message, ChatItem::Question { .. }));
-    conversation.rebase_image_sources(start, end);
-
     let epoch = MessageEpochCursor::from_messages(&messages).and_then(|cursor| cursor.encode());
     let uses_epoch = epoch.is_some();
+    if uses_epoch {
+        conversation.rebase_image_sources(start, end);
+    } else {
+        conversation
+            .message_image_sources
+            .retain(|index, _| start <= *index && *index < end);
+    }
     conversation.messages = messages;
     conversation.start = if uses_epoch { 0 } else { start };
     conversation.total = if uses_epoch {
@@ -48,8 +53,10 @@ pub(super) fn apply(conversation: &mut ConversationResponse, message_id: &str) -
         relative_active_question_index.map(|index| if uses_epoch { index } else { start + index });
     let (stable_start, stable_end, stable_digest) =
         ConversationResponse::stable_range(0, &conversation.messages);
-    conversation.stable_start = stable_start;
-    conversation.stable_end = stable_end;
+    conversation.stable_start =
+        stable_start.map(|index| if uses_epoch { index } else { start + index });
+    conversation.stable_end =
+        stable_end.map(|index| if uses_epoch { index } else { start + index });
     conversation.stable_digest = stable_digest;
     true
 }
@@ -153,6 +160,15 @@ mod tests {
             }
         }
         value
+    }
+
+    fn messages_json(messages: impl IntoIterator<Item = ChatItem>) -> serde_json::Value {
+        serde_json::Value::Array(
+            messages
+                .into_iter()
+                .map(|message| serde_json::to_value(message).unwrap())
+                .collect(),
+        )
     }
 
     struct WindowExpectation {
@@ -266,24 +282,41 @@ mod tests {
             ..MessageRange::default()
         });
         assert_eq!(
-            (
-                found,
-                around.start,
-                around.total,
-                around.newer_count,
-                newer.start,
-                newer.total,
-                newer.messages,
-            ),
-            (
-                true,
-                0,
-                80,
-                Some(39),
-                41,
-                80,
-                (61..100).map(message).collect::<Vec<_>>(),
-            ),
+            serde_json::json!({
+                "found": found,
+                "around": response_snapshot(&around),
+                "newer": response_snapshot(&newer),
+            }),
+            serde_json::json!({
+                "found": true,
+                "around": {
+                    "messages": messages_json((20..61).map(message)),
+                    "backgroundTasks": [],
+                    "start": 0,
+                    "total": 80,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                    "stableStart": 0,
+                    "stableEnd": 21,
+                    "stableDigest": "digest",
+                    "epoch": "epoch",
+                    "olderCursor": "epoch",
+                    "newerCount": 39,
+                },
+                "newer": {
+                    "messages": messages_json((61..100).map(message)),
+                    "backgroundTasks": [],
+                    "start": 41,
+                    "total": 80,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                    "stableStart": 41,
+                    "stableEnd": 60,
+                    "stableDigest": "digest",
+                    "epoch": "epoch",
+                    "olderCursor": "epoch",
+                },
+            }),
         );
     }
 
@@ -303,18 +336,41 @@ mod tests {
         });
 
         assert_eq!(
-            (
-                found,
-                around.start,
-                around.older_cursor.is_some(),
-                older.messages
-            ),
-            (true, 0, true, (0..20).map(message).collect::<Vec<_>>()),
+            serde_json::json!({
+                "found": found,
+                "around": response_snapshot(&around),
+                "older": response_snapshot(&older),
+            }),
+            serde_json::json!({
+                "found": true,
+                "around": {
+                    "messages": messages_json((20..61).map(message)),
+                    "backgroundTasks": [],
+                    "start": 0,
+                    "total": 80,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                    "stableStart": 0,
+                    "stableEnd": 21,
+                    "stableDigest": "digest",
+                    "epoch": "epoch",
+                    "olderCursor": "epoch",
+                    "newerCount": 39,
+                },
+                "older": {
+                    "messages": messages_json((0..20).map(message)),
+                    "backgroundTasks": [],
+                    "start": 0,
+                    "total": 100,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                },
+            }),
         );
     }
 
     #[test]
-    fn stored_attachment_count_changes_before_an_epoch_anchor_without_shifting_pages() {
+    fn stored_attachment_outside_the_around_window_keeps_epoch_pages_aligned() {
         let mut around = conversation_with_stored_attachment_at(21);
         let found = apply(&mut around, "message-40");
         let epoch = around.epoch.clone().unwrap();
@@ -327,20 +383,41 @@ mod tests {
         });
 
         assert_eq!(
-            (
-                found,
-                around.messages,
-                newer.start,
-                newer.total,
-                newer.messages
-            ),
-            (
-                true,
-                (21..61).map(message).collect::<Vec<_>>(),
-                40,
-                79,
-                (61..100).map(message).collect::<Vec<_>>(),
-            ),
+            serde_json::json!({
+                "found": found,
+                "around": response_snapshot(&around),
+                "newer": response_snapshot(&newer),
+            }),
+            serde_json::json!({
+                "found": true,
+                "around": {
+                    "messages": messages_json((21..61).map(message)),
+                    "backgroundTasks": [],
+                    "start": 0,
+                    "total": 79,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                    "stableStart": 0,
+                    "stableEnd": 20,
+                    "stableDigest": "digest",
+                    "epoch": "epoch",
+                    "olderCursor": "epoch",
+                    "newerCount": 39,
+                },
+                "newer": {
+                    "messages": messages_json((61..100).map(message)),
+                    "backgroundTasks": [],
+                    "start": 40,
+                    "total": 79,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                    "stableStart": 40,
+                    "stableEnd": 59,
+                    "stableDigest": "digest",
+                    "epoch": "epoch",
+                    "olderCursor": "epoch",
+                },
+            }),
         );
     }
 
@@ -360,37 +437,129 @@ mod tests {
             ..MessageRange::default()
         });
 
+        let older_messages =
+            (0..80)
+                .map(message)
+                .chain(std::iter::once(ChatItem::FileAttachment {
+                    files: Vec::new(),
+                    caption: None,
+                    origin: FileAttachmentOrigin::Stored,
+                    timestamp: None,
+                }));
         assert_eq!(
-            (
-                found,
-                source.start,
-                source.total,
-                source.messages,
-                source.epoch,
-                source.older_cursor,
-                older.messages,
-                tail.start,
-                tail.messages,
-            ),
-            (
-                true,
-                81,
-                101,
-                (80..100).map(message).collect::<Vec<_>>(),
-                None,
-                None,
-                (0..80)
-                    .map(message)
-                    .chain(std::iter::once(ChatItem::FileAttachment {
-                        files: Vec::new(),
-                        caption: None,
-                        origin: FileAttachmentOrigin::Stored,
-                        timestamp: None,
-                    }))
-                    .collect::<Vec<_>>(),
-                81,
-                (80..100).map(message).collect::<Vec<_>>(),
-            ),
+            serde_json::json!({
+                "found": found,
+                "around": response_snapshot(&source),
+                "older": response_snapshot(&older),
+                "tail": response_snapshot(&tail),
+            }),
+            serde_json::json!({
+                "found": true,
+                "around": {
+                    "messages": messages_json((80..100).map(message)),
+                    "backgroundTasks": [],
+                    "start": 81,
+                    "total": 101,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                    "newerCount": 0,
+                },
+                "older": {
+                    "messages": messages_json(older_messages),
+                    "backgroundTasks": [],
+                    "start": 0,
+                    "total": 101,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                },
+                "tail": {
+                    "messages": messages_json((80..100).map(message)),
+                    "backgroundTasks": [],
+                    "start": 81,
+                    "total": 101,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                },
+            }),
+        );
+    }
+
+    #[test]
+    fn no_epoch_around_preserves_absolute_image_and_stable_indices() {
+        let image_sources = std::collections::BTreeMap::from([(
+            "/fixtures/image.png".to_owned(),
+            Some("/api/answer-images/fixture-image".to_owned()),
+        )]);
+        let mut source = conversation_with_stored_attachment_at(90);
+        source.message_image_sources = std::collections::BTreeMap::from([
+            (83, image_sources.clone()),
+            (100, image_sources.clone()),
+        ]);
+        let found = apply(&mut source, "message-99");
+        let mut tail = conversation_with_stored_attachment_at(90);
+        tail.message_image_sources =
+            std::collections::BTreeMap::from([(83, image_sources.clone()), (100, image_sources)]);
+        tail.apply_range(MessageRange {
+            from: Some(source.start),
+            ..MessageRange::default()
+        });
+
+        let attachment = ChatItem::FileAttachment {
+            files: Vec::new(),
+            caption: None,
+            origin: FileAttachmentOrigin::Stored,
+            timestamp: None,
+        };
+        assert_eq!(
+            serde_json::json!({
+                "found": found,
+                "around": response_snapshot(&source),
+                "tail": response_snapshot(&tail),
+            }),
+            serde_json::json!({
+                "found": true,
+                "around": {
+                    "messages": messages_json(
+                        (80..90)
+                            .map(message)
+                            .chain(std::iter::once(attachment.clone()))
+                            .chain((90..100).map(message)),
+                    ),
+                    "messageImageSources": {
+                        "83": {"/fixtures/image.png": "/api/answer-images/fixture-image"},
+                        "100": {"/fixtures/image.png": "/api/answer-images/fixture-image"},
+                    },
+                    "backgroundTasks": [],
+                    "start": 80,
+                    "total": 101,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                    "stableStart": 80,
+                    "stableEnd": 81,
+                    "stableDigest": "digest",
+                    "newerCount": 0,
+                },
+                "tail": {
+                    "messages": messages_json(
+                        (80..90)
+                            .map(message)
+                            .chain(std::iter::once(attachment))
+                            .chain((90..100).map(message)),
+                    ),
+                    "messageImageSources": {
+                        "83": {"/fixtures/image.png": "/api/answer-images/fixture-image"},
+                        "100": {"/fixtures/image.png": "/api/answer-images/fixture-image"},
+                    },
+                    "backgroundTasks": [],
+                    "start": 80,
+                    "total": 101,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                    "stableStart": 80,
+                    "stableEnd": 81,
+                    "stableDigest": "digest",
+                },
+            }),
         );
     }
 
@@ -408,14 +577,29 @@ mod tests {
         let found = apply(&mut source, "message-40");
 
         assert_eq!(
-            (
-                found,
-                source.messages.first().cloned(),
-                source.messages.len(),
-                source.start,
-                source.total,
-            ),
-            (true, Some(attachment), 41, 0, 80),
+            serde_json::json!({
+                "found": found,
+                "response": response_snapshot(&source),
+            }),
+            serde_json::json!({
+                "found": true,
+                "response": {
+                    "messages": messages_json(
+                        std::iter::once(attachment).chain((21..61).map(message)),
+                    ),
+                    "backgroundTasks": [],
+                    "start": 0,
+                    "total": 80,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                    "stableStart": 0,
+                    "stableEnd": 21,
+                    "stableDigest": "digest",
+                    "epoch": "epoch",
+                    "olderCursor": "epoch",
+                    "newerCount": 39,
+                },
+            }),
         );
     }
 
@@ -429,14 +613,34 @@ mod tests {
         };
         let found = apply(&mut source, "message-99");
 
+        let expected_messages = (80..100).map(|index| {
+            if index == 85 {
+                ChatItem::Question {
+                    request_id: None,
+                    cancelled: false,
+                    questions: Vec::new(),
+                }
+            } else {
+                message(index)
+            }
+        });
         assert_eq!(
-            (
-                found,
-                source.start,
-                source.total,
-                source.active_question_index,
-            ),
-            (true, 81, 101, Some(85)),
+            serde_json::json!({
+                "found": found,
+                "response": response_snapshot(&source),
+            }),
+            serde_json::json!({
+                "found": true,
+                "response": {
+                    "messages": messages_json(expected_messages),
+                    "backgroundTasks": [],
+                    "start": 81,
+                    "total": 101,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": 85,
+                    "newerCount": 0,
+                },
+            }),
         );
     }
 
@@ -447,14 +651,14 @@ mod tests {
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
 
         assert_eq!(
-            (
-                status,
-                serde_json::from_slice::<serde_json::Value>(&body).unwrap()
-            ),
-            (
-                StatusCode::NOT_FOUND,
-                serde_json::json!({"error": "message_not_found"}),
-            ),
+            serde_json::json!({
+                "status": status.as_u16(),
+                "body": serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            }),
+            serde_json::json!({
+                "status": StatusCode::NOT_FOUND.as_u16(),
+                "body": {"error": "message_not_found"},
+            }),
         );
     }
 }
