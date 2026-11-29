@@ -193,11 +193,11 @@ const firstMessageAttachmentCases: {
         wasProcessingAtStart = currentState?.isProcessingAttachments ?? false
         void currentState?.start((request) => requests.push(request))
       })
-      const pendingImage = pendingImages.at(0)
-      if (pendingImage?.onload === null || pendingImage?.onload === undefined)
+      const onload = pendingImages.at(0)?.onload
+      if (onload === null || onload === undefined)
         throw new Error('The image optimization is not waiting')
       act(() => {
-        pendingImage.onload()
+        onload()
       })
       await vi.waitFor(() => {
         if (currentState?.isProcessingAttachments !== false)
