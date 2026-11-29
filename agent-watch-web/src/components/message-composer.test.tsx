@@ -102,6 +102,9 @@ const skillSuggestions: SkillSuggestion[] = [
   { name: 'design-flow', description: 'Help shape a design.' },
   { name: 'debug-flow', description: 'Investigate and fix errors.' },
 ]
+const pluginSkillSuggestions: SkillSuggestion[] = [
+  { name: 'sample-tools:export-digest', description: 'Export a digest.' },
+]
 
 afterEach(() => {
   if (root !== null) act(() => root?.unmount())
@@ -510,6 +513,77 @@ it('shows Claude skill suggestions after a slash following whitespace', () => {
   expect(snapshot()).toEqual({
     options: ['/design-flowHelp shape a design.'],
   })
+})
+
+it.each([
+  {
+    caseName: 'from the part after its prefix',
+    query: '/export',
+  },
+  {
+    caseName: 'when typed with its prefix',
+    query: '/sample-tools:export',
+  },
+])('suggests a plugin skill $caseName', ({ query }) => {
+  renderFreshComposer({ engine: 'claude', skills: pluginSkillSuggestions })
+  setTextareaValue(
+    requireElement(container.querySelector<HTMLTextAreaElement>('textarea')),
+    query,
+  )
+
+  const snapshot = () =>
+    Array.from(container.querySelectorAll('[role="option"]')).map(
+      (option) => option.textContent,
+    )
+  expect(snapshot()).toEqual(['/sample-tools:export-digestExport a digest.'])
+})
+
+it('inserts the full plugin-prefixed name for a suffix match', () => {
+  renderFreshComposer({
+    engine: 'claude',
+    skills: pluginSkillSuggestions,
+  })
+  const textarea = requireElement(
+    container.querySelector<HTMLTextAreaElement>('textarea'),
+  )
+  setTextareaValue(textarea, '/export')
+  act(() => {
+    requireElement(
+      container.querySelector<HTMLButtonElement>('[role="option"]'),
+    ).click()
+  })
+
+  const snapshot = () => ({
+    draft: textarea.value,
+    options: container.querySelectorAll('[role="option"]').length,
+  })
+  expect(snapshot()).toEqual({
+    draft: '/sample-tools:export-digest ',
+    options: 0,
+  })
+})
+
+it('lists full-name matches before suffix matches', () => {
+  renderFreshComposer({
+    engine: 'claude',
+    skills: [
+      { name: 'reporting:alpha-digest', description: 'Suffix match.' },
+      { name: 'alpha-tools:build-digest', description: 'Full-name match.' },
+    ],
+  })
+  setTextareaValue(
+    requireElement(container.querySelector<HTMLTextAreaElement>('textarea')),
+    '/alpha',
+  )
+
+  const snapshot = () =>
+    Array.from(container.querySelectorAll('[role="option"]')).map(
+      (option) => option.textContent,
+    )
+  expect(snapshot()).toEqual([
+    '/alpha-tools:build-digestFull-name match.',
+    '/reporting:alpha-digestSuffix match.',
+  ])
 })
 
 it('inserts the selected skill while preserving surrounding text', () => {
