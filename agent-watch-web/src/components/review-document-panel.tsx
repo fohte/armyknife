@@ -6,6 +6,11 @@ import { useEffect, useState } from 'react'
 import { MarkdownEditor } from '#components/markdown-editor'
 import { ReviewDocumentNavigation } from '#components/review-document-navigation'
 import { ReviewDocumentActions } from '#components/review-document-panel/actions'
+import {
+  isJsonObject,
+  type JsonPathPart,
+  updateAtPath,
+} from '#components/review-document-panel/json'
 import { getReviewDocumentFrontmatterEntries } from '#components/review-document-panel-frontmatter'
 import { ReviewDocumentPreview } from '#components/review-document-preview'
 import {
@@ -29,6 +34,8 @@ type ReviewDocumentPanelProps = {
   status?: 'idle' | 'saving' | 'saved' | 'error' | 'finishing' | 'submitting'
   pendingAction?: ReviewDocumentAction | undefined
   unsavedChanges?: boolean
+  newerVersionAvailable?: boolean
+  refreshError?: string | null
   error?: string | null
   view?: 'edit' | 'preview'
   onFrontmatterChange?: (value: JsonValue) => void
@@ -38,34 +45,6 @@ type ReviewDocumentPanelProps = {
   onFinish?: () => void
   onApproveForTranslation?: () => void
   onSubmit?: (action: ReviewDocumentAction) => void
-}
-
-type JsonObject = { [key: string]: JsonValue }
-type JsonPathPart = string | number
-
-function isJsonObject(value: JsonValue): value is JsonObject {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function updateAtPath(
-  value: JsonValue,
-  path: readonly JsonPathPart[],
-  nextValue: JsonValue,
-): JsonValue {
-  const [part, ...remaining] = path
-  if (part === undefined) return nextValue
-  if (Array.isArray(value) && typeof part === 'number') {
-    return value.map((item, index) =>
-      index === part ? updateAtPath(item, remaining, nextValue) : item,
-    )
-  }
-  if (isJsonObject(value) && typeof part === 'string') {
-    return {
-      ...value,
-      [part]: updateAtPath(value[part] ?? null, remaining, nextValue),
-    }
-  }
-  return value
 }
 
 function NumberField({
@@ -232,6 +211,8 @@ export function ReviewDocumentPanel({
   status = 'idle',
   pendingAction,
   unsavedChanges = false,
+  newerVersionAvailable = false,
+  refreshError = null,
   error = null,
   view = 'preview',
   onFrontmatterChange = () => undefined,
@@ -293,6 +274,11 @@ export function ReviewDocumentPanel({
         onSelectDocument={onSelectDocument}
       />
       <div className="review-document-content">
+        {refreshError === null ? null : (
+          <p className="review-document-refresh-error" role="status">
+            Could not check for a newer draft: {refreshError}
+          </p>
+        )}
         {isIssueDocument && (!isIssueDraft || showIssueDraftEditor) ? (
           <ReviewDocumentPreview
             mode="frontmatter"
@@ -410,6 +396,7 @@ export function ReviewDocumentPanel({
         status={status}
         pendingAction={pendingAction}
         unsavedChanges={unsavedChanges}
+        newerVersionAvailable={newerVersionAvailable}
         error={error}
         onSave={onSave}
         onFinish={onFinish}

@@ -358,7 +358,8 @@ async fn save_review_document(
     let _edit_guard = edit_lock.lock().await;
     let revision =
         save::save_document_for_session(load_session, load_review_queue, session_id, request, None)
-            .await?;
+            .await
+            .map_err(save::ReviewDocumentSaveError::status_code)?;
     Ok(axum::Json(ReviewDocumentSaved {
         success: true,
         revision,
@@ -386,7 +387,8 @@ async fn finish_review_document(
         request,
         Some(b'0'),
     )
-    .await?;
+    .await
+    .map_err(save::ReviewDocumentSaveError::status_code)?;
     Ok(axum::Json(ReviewDocumentSaved {
         success: true,
         revision,
@@ -463,7 +465,8 @@ async fn save_review_document_for_id(
         request,
         finish_signal,
     )
-    .await?;
+    .await
+    .map_err(save::ReviewDocumentSaveError::status_code)?;
     Ok(axum::Json(ReviewDocumentSaved {
         success: true,
         revision,

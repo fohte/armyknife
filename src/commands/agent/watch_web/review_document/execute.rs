@@ -7,6 +7,7 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::{Path as RoutePath, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -76,6 +77,51 @@ pub(super) struct ReviewDocumentActionResponse {
     retryable: Option<bool>,
 }
 
+#[derive(Debug)]
+pub(super) enum ReviewDocumentActionError {
+    Status(StatusCode),
+    DraftChanged,
+}
+
+impl From<StatusCode> for ReviewDocumentActionError {
+    fn from(status: StatusCode) -> Self {
+        Self::Status(status)
+    }
+}
+
+impl From<save::ReviewDocumentSaveError> for ReviewDocumentActionError {
+    fn from(error: save::ReviewDocumentSaveError) -> Self {
+        match error {
+            save::ReviewDocumentSaveError::Status(status) => Self::Status(status),
+            save::ReviewDocumentSaveError::RevisionConflict => Self::DraftChanged,
+        }
+    }
+}
+
+impl IntoResponse for ReviewDocumentActionError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::DraftChanged => (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({
+                    "code": "review_document_changed",
+                    "error": "This draft changed after it was opened. Refresh the draft and try the action again."
+                })),
+            )
+                .into_response(),
+            Self::Status(StatusCode::CONFLICT) => (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({
+                    "code": "review_action_conflict",
+                    "error": "This review action conflicts with the current action state. Wait for it to finish, then retry."
+                })),
+            )
+                .into_response(),
+            Self::Status(status) => status.into_response(),
+        }
+    }
+}
+
 pub(super) async fn execute_review_document(
     State((load_session, load_review_queue, edit_lock, roots, actions, _, _)): State<(
         SessionLoader,
@@ -88,7 +134,7 @@ pub(super) async fn execute_review_document(
     )>,
     RoutePath(session_id): RoutePath<String>,
     Json(request): Json<ReviewDocumentActionRequest>,
-) -> Result<Json<ReviewDocumentActionResponse>, StatusCode> {
+) -> Result<Json<ReviewDocumentActionResponse>, ReviewDocumentActionError> {
     let edit_guard = edit_lock.lock().await;
     let key = (session_id.clone(), request.id.clone());
     let existing = actions.lock().await.records.get(&key).cloned();
@@ -96,7 +142,7 @@ pub(super) async fn execute_review_document(
     let (mut record, revision, retrying) = match existing {
         Some(record) => {
             if record.action != request.action {
-                return Err(StatusCode::CONFLICT);
+                return Err(StatusCode::CONFLICT.into());
             }
             let starts_new_review =
                 record.status == ActionStatus::NeedsReview && record.revision != request.revision;
@@ -114,7 +160,7 @@ pub(super) async fn execute_review_document(
             if !starts_new_review
                 && record.expected_pr_target != request.expected_pull_request_target
             {
-                return Err(StatusCode::CONFLICT);
+                return Err(StatusCode::CONFLICT.into());
             }
             if !starts_new_review && !should_run_again(record.status)? {
                 return Ok(Json(ReviewDocumentActionResponse {
@@ -562,9 +608,35 @@ mod tests {
     use crate::commands::agent::watch_web::review_document::metadata::ReviewDocumentKind;
     use crate::commands::ai::pr_draft::ExpectedPullRequestTarget;
     use axum::http::StatusCode;
+    use axum::response::IntoResponse;
     use rstest::rstest;
     use serde_json::json;
     use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn identifies_a_stale_draft_action_conflict() {
+        let error = super::ReviewDocumentActionError::from(
+            super::save::ReviewDocumentSaveError::RevisionConflict,
+        );
+        let response = error.into_response();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("the error response should have a readable body");
+        let payload = serde_json::from_slice::<serde_json::Value>(&body)
+            .expect("the error response should be JSON");
+
+        assert_eq!(
+            (status, payload),
+            (
+                StatusCode::CONFLICT,
+                json!({
+                    "code": "review_document_changed",
+                    "error": "This draft changed after it was opened. Refresh the draft and try the action again.",
+                }),
+            ),
+        );
+    }
 
     #[test]
     fn deserializes_the_expected_pull_request_target() {

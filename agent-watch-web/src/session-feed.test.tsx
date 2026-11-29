@@ -65,6 +65,31 @@ class FakeVisibilityTarget {
   }
 }
 
+it('forwards review document SSE events to the active panels', () => {
+  const source = new FakeEventSource()
+  const changes: string[] = []
+  const stop = startSessionFeed(
+    () => {},
+    () => {},
+    {
+      fetcher: vi.fn<typeof fetch>().mockResolvedValue(
+        jsonResponse({
+          mode: 'full',
+          token: 'fixture-snapshot',
+          revision: 1,
+          sessions: [],
+        }),
+      ),
+      createEventSource: () => source,
+      onReviewDocumentsChange: () => changes.push('changed'),
+    },
+  )
+  source.emit('review-documents', 'changed')
+  stop()
+
+  expect(changes).toEqual(['changed'])
+})
+
 function deferred<T>() {
   let resolve: (value: T) => void = () => {}
   const promise = new Promise<T>((promiseResolve) => {

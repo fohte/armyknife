@@ -347,6 +347,7 @@ export function ConversationPane({
     pullRequestListTarget,
   } = useConversationStatusPanel({
     session,
+    sessionRefreshRevision: refreshKey,
     actionTimelineIndex,
     reviewDocumentSummaries: editorReviewDocument?.summaries ?? null,
     ...(editorReviewDocument?.retrySummaries === undefined
