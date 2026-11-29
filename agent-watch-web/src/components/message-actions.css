@@ -139,7 +139,7 @@
 
 .message-actions-menu > button svg {
   flex: none;
-  color: var(--aw-text-secondary);
+  color: #fafafa;
 }
 
 .message-actions-menu > .message-actions-cancel {
