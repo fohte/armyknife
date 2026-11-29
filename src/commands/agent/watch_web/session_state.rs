@@ -2,17 +2,39 @@ use std::path::PathBuf;
 
 use axum::extract::{Path as RoutePath, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Datelike, Days, Local, LocalResult, NaiveTime, TimeZone, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::commands::agent::store;
+use crate::commands::agent::watch_web::session_enrichment::SessionEnrichmentCache;
+mod blockers;
+#[cfg(test)]
+use self::blockers::{LinkedTqTask, TqOperation};
+use self::blockers::{
+    LiveTqBlockerOperations, TqBlockerOperations, is_until_done_target, load_primary_task_id,
+    targets_contain_task,
+};
 
 #[derive(Clone)]
 struct SessionStateStore {
     sessions_dir: Option<PathBuf>,
     clock: SessionClock,
+    tq_blockers: std::sync::Arc<dyn TqBlockerOperations>,
+    enrichment: Option<SessionEnrichmentCache>,
+}
+
+impl Default for SessionStateStore {
+    fn default() -> Self {
+        Self {
+            sessions_dir: None,
+            clock: SessionClock::System,
+            tq_blockers: std::sync::Arc::new(LiveTqBlockerOperations),
+            enrichment: None,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -32,10 +54,10 @@ impl SessionClock {
     }
 }
 
-pub(super) fn router() -> Router {
+pub(super) fn router(enrichment: SessionEnrichmentCache) -> Router {
     router_with_store(SessionStateStore {
-        sessions_dir: None,
-        clock: SessionClock::System,
+        enrichment: Some(enrichment),
+        ..SessionStateStore::default()
     })
 }
 
@@ -56,6 +78,7 @@ enum LaterPreset {
     Tomorrow,
     NextWeek,
     UntilItChanges,
+    UntilDone,
 }
 
 #[derive(Deserialize)]
@@ -63,6 +86,8 @@ enum LaterPreset {
 struct LaterRequest {
     preset: LaterPreset,
     expected_deadline: Option<DateTime<Utc>>,
+    #[serde(default)]
+    targets: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -94,30 +119,137 @@ async fn set_later(
     State(state): State<SessionStateStore>,
     RoutePath(id): RoutePath<String>,
     Json(request): Json<LaterRequest>,
-) -> Result<StatusCode, StatusCode> {
-    let session = load_session(&state, &id)?;
+) -> Result<StatusCode, LaterError> {
+    let session = load_session(&state, &id).map_err(LaterError::from)?;
     if matches!(request.preset, LaterPreset::BackNow) {
-        clear_later(&state, &id)?;
+        clear_later(&state, &id).map_err(LaterError::from)?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
+
+    if matches!(request.preset, LaterPreset::UntilDone) {
+        if request.targets.is_empty() {
+            return Err(LaterError::with_message(
+                StatusCode::BAD_REQUEST,
+                "Until done requires at least one target.",
+            ));
+        }
+        let targets = normalize_until_done_targets(&request.targets)?;
+        let primary_task_id = load_primary_task_id(&state, &id).map_err(LaterError::from)?;
+        let task = state
+            .tq_blockers
+            .find_task_for_session(id.clone(), primary_task_id)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, session = %id, "failed to find the session's primary tq task");
+                LaterError::new(StatusCode::BAD_GATEWAY)
+            })?
+            .ok_or_else(|| {
+                LaterError::with_message(
+                    StatusCode::BAD_REQUEST,
+                    "Session is not linked to a tq task.",
+                )
+            })?;
+        if targets_contain_task(&targets, &task) {
+            return Err(LaterError::with_message(
+                StatusCode::BAD_REQUEST,
+                "A tq task cannot block itself.",
+            ));
+        }
+        state
+            .tq_blockers
+            .add_blockers(task.id.clone(), targets.clone())
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, session_id = %id, "failed to add until-done blockers");
+                LaterError::new(StatusCode::BAD_GATEWAY)
+            })?;
+        if let Some(enrichment) = &state.enrichment {
+            enrichment.seed_blockers_for_task(&task.id, &targets).await;
+        }
+        save_later_after_until_done(&state, &id, &task.id, &targets, session.updated_at)
+            .map_err(LaterError::from)?;
+        tracing::debug!(task_id = %task.id, "added until-done tq task blockers");
         return Ok(StatusCode::NO_CONTENT);
     }
 
     let now = state.clock.now();
     let until_activity = matches!(request.preset, LaterPreset::UntilItChanges);
     let later_until = if let Some(preset) = request.preset.timed() {
-        let deadline = request.expected_deadline.ok_or(StatusCode::CONFLICT)?;
+        let deadline = request
+            .expected_deadline
+            .ok_or_else(|| LaterError::new(StatusCode::CONFLICT))?;
         if deadline <= now {
-            clear_later(&state, &id)?;
+            clear_later_preserving_blocker_override(&state, &id).map_err(LaterError::from)?;
             return Ok(StatusCode::NO_CONTENT);
         }
         if deadline > now + maximum_later_window(preset) {
-            return Err(StatusCode::CONFLICT);
+            return Err(LaterError::new(StatusCode::CONFLICT));
         }
         Some(deadline)
     } else {
         None
     };
-    save_later(&state, &id, later_until, session.updated_at, until_activity)?;
+    save_later(&state, &id, later_until, session.updated_at, until_activity)
+        .map_err(LaterError::from)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize)]
+struct LaterApiError {
+    error: &'static str,
+}
+
+struct LaterError {
+    status: StatusCode,
+    message: Option<&'static str>,
+}
+
+impl LaterError {
+    fn new(status: StatusCode) -> Self {
+        Self {
+            status,
+            message: None,
+        }
+    }
+
+    fn with_message(status: StatusCode, message: &'static str) -> Self {
+        Self {
+            status,
+            message: Some(message),
+        }
+    }
+}
+
+impl From<StatusCode> for LaterError {
+    fn from(status: StatusCode) -> Self {
+        Self::new(status)
+    }
+}
+
+impl IntoResponse for LaterError {
+    fn into_response(self) -> Response {
+        match self.message {
+            Some(message) => (self.status, Json(LaterApiError { error: message })).into_response(),
+            None => self.status.into_response(),
+        }
+    }
+}
+
+fn normalize_until_done_targets(targets: &[String]) -> Result<Vec<String>, LaterError> {
+    targets
+        .iter()
+        .map(|target| {
+            let target = target.trim();
+            if is_until_done_target(target) {
+                Ok(target.to_string())
+            } else {
+                Err(LaterError::with_message(
+                    StatusCode::BAD_REQUEST,
+                    "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL.",
+                ))
+            }
+        })
+        .collect()
 }
 
 async fn set_today(
@@ -167,7 +299,38 @@ fn save_later(
     updated.then_some(()).ok_or(StatusCode::NOT_FOUND)
 }
 
+fn save_later_after_until_done(
+    state: &SessionStateStore,
+    id: &str,
+    task_id: &str,
+    targets: &[String],
+    activity_snapshot: DateTime<Utc>,
+) -> Result<(), StatusCode> {
+    let updated = if let Some(dir) = &state.sessions_dir {
+        store::set_watch_web_later_after_until_done_in(dir, id, task_id, targets, activity_snapshot)
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    } else {
+        store::set_watch_web_later_after_until_done(id, task_id, targets, activity_snapshot)
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    };
+    updated.then_some(()).ok_or(StatusCode::NOT_FOUND)
+}
+
 fn clear_later(state: &SessionStateStore, id: &str) -> Result<(), StatusCode> {
+    let updated = if let Some(dir) = &state.sessions_dir {
+        store::clear_watch_web_later_after_back_now_in(dir, id)
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    } else {
+        store::clear_watch_web_later_after_back_now(id)
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    };
+    updated.then_some(()).ok_or(StatusCode::NOT_FOUND)
+}
+
+fn clear_later_preserving_blocker_override(
+    state: &SessionStateStore,
+    id: &str,
+) -> Result<(), StatusCode> {
     let updated = if let Some(dir) = &state.sessions_dir {
         store::clear_watch_web_later_in(dir, id).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     } else {
@@ -254,7 +417,7 @@ impl LaterPreset {
             Self::ThisEvening => Some(TimedLaterPreset::ThisEvening),
             Self::Tomorrow => Some(TimedLaterPreset::Tomorrow),
             Self::NextWeek => Some(TimedLaterPreset::NextWeek),
-            Self::BackNow | Self::UntilItChanges => None,
+            Self::BackNow | Self::UntilItChanges | Self::UntilDone => None,
         }
     }
 }
@@ -300,6 +463,7 @@ mod tests {
     use super::*;
     use crate::commands::agent::store;
     use crate::commands::agent::types::{Engine, Session, SessionStatus};
+    use crate::commands::agent::watch_web::EnrichmentUpdates;
     use axum::body::{Body, to_bytes};
     use axum::http::header::{HOST, ORIGIN};
     use axum::http::{Request, StatusCode};
@@ -307,8 +471,296 @@ mod tests {
     use chrono::TimeZone;
     use rstest::{fixture, rstest};
     use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
     use tempfile::TempDir;
     use tower::ServiceExt;
+
+    type AddedBlockers = Arc<Mutex<Vec<(String, Vec<String>)>>>;
+
+    #[derive(Clone)]
+    struct RecordingTqBlockers {
+        added: AddedBlockers,
+    }
+
+    impl TqBlockerOperations for RecordingTqBlockers {
+        fn find_task_for_session(
+            &self,
+            session_id: String,
+            _primary_task_id: Option<String>,
+        ) -> TqOperation<Option<LinkedTqTask>> {
+            Box::pin(async move {
+                Ok((session_id != "session-unlinked").then(|| LinkedTqTask {
+                    id: "a625b3dc-0daa-4846-931a-3b531caa6c91".to_string(),
+                    number: 41,
+                }))
+            })
+        }
+
+        fn add_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<()> {
+            let added = Arc::clone(&self.added);
+            Box::pin(async move {
+                added
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("recording tq blocker lock was poisoned"))?
+                    .push((task_id, targets));
+                Ok(())
+            })
+        }
+    }
+
+    #[rstest]
+    #[case::tq_number_and_issue_url(
+        vec![" 42 ".to_string(), "https://github.com/example-team/sample-repo/issues/18".to_string()],
+        vec!["42".to_string(), "https://github.com/example-team/sample-repo/issues/18".to_string()],
+    )]
+    #[case::tq_id_and_pull_request_url(
+        vec!["b4a7e946-7e25-48ec-942f-799ee238e623".to_string(), "https://github.com/example-team/sample-repo/pull/23".to_string()],
+        vec!["b4a7e946-7e25-48ec-942f-799ee238e623".to_string(), "https://github.com/example-team/sample-repo/pull/23".to_string()],
+    )]
+    #[tokio::test]
+    async fn until_done_route_adds_targets_and_resets_blocker_later_suppression(
+        saved_session_dir: TempDir,
+        session: Session,
+        #[case] targets: Vec<String>,
+        #[case] expected_targets: Vec<String>,
+    ) {
+        let dir = saved_session_dir.path();
+        store::clear_watch_web_later_after_back_now_in(dir, &session.session_id).unwrap();
+        let added = Arc::new(Mutex::new(Vec::new()));
+        let tq_blockers = RecordingTqBlockers {
+            added: Arc::clone(&added),
+        };
+        let updates = EnrichmentUpdates::new();
+        let receiver = updates.subscribe();
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(dir.to_path_buf()),
+            tq_blockers: Arc::new(tq_blockers),
+            enrichment: Some(SessionEnrichmentCache::new(updates.clone())),
+            ..SessionStateStore::default()
+        });
+
+        let response = app
+            .oneshot(
+                Request::post("/sessions/test-session/later")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({"preset": "until_done", "targets": targets.clone()})
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = String::from_utf8(
+            to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            (
+                status,
+                body,
+                added.lock().unwrap().clone(),
+                store::watch_web_session_states_from(dir).unwrap(),
+                receiver.has_changed().is_ok_and(|changed| changed),
+            ),
+            (
+                StatusCode::NO_CONTENT,
+                String::new(),
+                vec![(
+                    "a625b3dc-0daa-4846-931a-3b531caa6c91".to_string(),
+                    expected_targets.clone()
+                )],
+                vec![store::WatchWebSessionState {
+                    session_id: session.session_id,
+                    later_until: None,
+                    activity_snapshot: Some(session.updated_at),
+                    until_activity: false,
+                    blocker_later_disabled: false,
+                    until_done_task_id: Some("a625b3dc-0daa-4846-931a-3b531caa6c91".to_string()),
+                    until_done_targets: Some(expected_targets.clone()),
+                    is_today: false,
+                    is_compacting: false,
+                    primary_task_id: None,
+                }],
+                true,
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn until_done_rejects_a_session_without_a_linked_task(
+        temp_dir: TempDir,
+        mut session: Session,
+    ) {
+        session.session_id = "session-unlinked".to_string();
+        store::save_session_to(temp_dir.path(), &session).unwrap();
+        let added = Arc::new(Mutex::new(Vec::new()));
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(temp_dir.path().to_path_buf()),
+            tq_blockers: Arc::new(RecordingTqBlockers {
+                added: Arc::clone(&added),
+            }),
+            ..SessionStateStore::default()
+        });
+
+        let response = app
+            .oneshot(
+                Request::post("/sessions/session-unlinked/later")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"preset":"until_done","targets":["42"]}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec();
+
+        assert_eq!(
+            (
+                status,
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                added.lock().unwrap().clone(),
+            ),
+            (
+                StatusCode::BAD_REQUEST,
+                serde_json::json!({"error": "Session is not linked to a tq task."}),
+                Vec::new(),
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn until_done_requires_targets(saved_session_dir: TempDir) {
+        let added = Arc::new(Mutex::new(Vec::new()));
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(saved_session_dir.path().to_path_buf()),
+            tq_blockers: Arc::new(RecordingTqBlockers {
+                added: Arc::clone(&added),
+            }),
+            ..SessionStateStore::default()
+        });
+        let response = app
+            .oneshot(
+                Request::post("/sessions/test-session/later")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"preset":"until_done"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec();
+
+        assert_eq!(
+            (
+                status,
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                added.lock().unwrap().clone(),
+            ),
+            (
+                StatusCode::BAD_REQUEST,
+                serde_json::json!({"error": "Until done requires at least one target."}),
+                Vec::new(),
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::blank_target(
+        "  ",
+        "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL."
+    )]
+    #[case::zero_task_number(
+        "0",
+        "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL."
+    )]
+    #[case::task_number_exceeds_supported_range(
+        "4294967296",
+        "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL."
+    )]
+    #[case::comma_delimited_targets(
+        "42,43",
+        "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL."
+    )]
+    #[case::non_uuid_task_id(
+        "task-sample",
+        "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL."
+    )]
+    #[case::github_url_with_query(
+        "https://github.com/example-team/sample-repo/issues/18?tab=comments",
+        "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL."
+    )]
+    #[case::github_url_with_noncanonical_host(
+        "https://www.github.com/example-team/sample-repo/issues/18",
+        "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL."
+    )]
+    #[case::github_url_with_leading_zero_number(
+        "https://github.com/example-team/sample-repo/issues/018",
+        "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL."
+    )]
+    #[case::own_task_number("41", "A tq task cannot block itself.")]
+    #[case::own_task_id(
+        "a625b3dc-0daa-4846-931a-3b531caa6c91",
+        "A tq task cannot block itself."
+    )]
+    #[tokio::test]
+    async fn until_done_rejects_malformed_and_self_blocking_targets(
+        saved_session_dir: TempDir,
+        #[case] target: &str,
+        #[case] expected_error: &str,
+    ) {
+        let added = Arc::new(Mutex::new(Vec::new()));
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(saved_session_dir.path().to_path_buf()),
+            tq_blockers: Arc::new(RecordingTqBlockers {
+                added: Arc::clone(&added),
+            }),
+            ..SessionStateStore::default()
+        });
+        let response = app
+            .oneshot(
+                Request::post("/sessions/test-session/later")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({"preset": "until_done", "targets": [target]})
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec();
+
+        assert_eq!(
+            (
+                status,
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                added.lock().unwrap().clone(),
+            ),
+            (
+                StatusCode::BAD_REQUEST,
+                serde_json::json!({"error": expected_error}),
+                Vec::new(),
+            ),
+        );
+    }
 
     #[fixture]
     fn temp_dir() -> TempDir {
@@ -375,6 +827,7 @@ mod tests {
                 router_with_store(SessionStateStore {
                     sessions_dir: Some(temp_dir.path().to_path_buf()),
                     clock: SessionClock::System,
+                    ..SessionStateStore::default()
                 }),
             )
             .layer(from_fn(super::super::security::validate_request));
@@ -410,6 +863,7 @@ mod tests {
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(saved_session_dir.path().to_path_buf()),
             clock: SessionClock::System,
+            ..SessionStateStore::default()
         });
 
         let later_response = app
@@ -451,6 +905,9 @@ mod tests {
                     later_until: None,
                     activity_snapshot: Some(session.updated_at),
                     until_activity: true,
+                    blocker_later_disabled: false,
+                    until_done_task_id: None,
+                    until_done_targets: None,
                     is_today: true,
                     is_compacting: false,
                     primary_task_id: None,
@@ -469,6 +926,14 @@ mod tests {
     ) {
         let dir = saved_session_dir.path();
         store::set_watch_web_today_in(dir, &session.session_id, true).unwrap();
+        store::set_watch_web_later_after_until_done_in(
+            dir,
+            &session.session_id,
+            "task-primary",
+            &["https://github.com/example-team/sample-repo/issues/18".to_string()],
+            session.updated_at,
+        )
+        .unwrap();
         store::set_watch_web_later_in(
             dir,
             &session.session_id,
@@ -481,6 +946,7 @@ mod tests {
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(dir.to_path_buf()),
             clock: SessionClock::System,
+            ..SessionStateStore::default()
         });
         let response = app
             .oneshot(
@@ -505,6 +971,9 @@ mod tests {
                     later_until: None,
                     activity_snapshot: None,
                     until_activity: false,
+                    blocker_later_disabled: true,
+                    until_done_task_id: None,
+                    until_done_targets: None,
                     is_today: true,
                     is_compacting: false,
                     primary_task_id: None,
@@ -571,6 +1040,7 @@ mod tests {
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(temp_dir.path().to_path_buf()),
             clock: SessionClock::Fixed(now),
+            ..SessionStateStore::default()
         });
         let response = app
             .oneshot(
@@ -635,6 +1105,7 @@ mod tests {
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(saved_session_dir.path().to_path_buf()),
             clock: SessionClock::Fixed(now),
+            ..SessionStateStore::default()
         });
         let response = app
             .oneshot(
@@ -664,6 +1135,9 @@ mod tests {
                     later_until: expected_later_until,
                     activity_snapshot: Some(session.updated_at),
                     until_activity,
+                    blocker_later_disabled: false,
+                    until_done_task_id: None,
+                    until_done_targets: None,
                     is_today: false,
                     is_compacting: false,
                     primary_task_id: None,
@@ -705,6 +1179,7 @@ mod tests {
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(saved_session_dir.path().to_path_buf()),
             clock: SessionClock::Fixed(now),
+            ..SessionStateStore::default()
         });
         let response = app
             .oneshot(
@@ -728,6 +1203,9 @@ mod tests {
             later_until: expected_later_until,
             activity_snapshot: expected_later_until.map(|_| session.updated_at),
             until_activity: false,
+            blocker_later_disabled: false,
+            until_done_task_id: None,
+            until_done_targets: None,
             is_today: false,
             is_compacting: false,
             primary_task_id: None,
@@ -747,6 +1225,7 @@ mod tests {
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(saved_session_dir.path().to_path_buf()),
             clock: SessionClock::Fixed(local_time_as_utc((2030, 3, 4, 15, 0))),
+            ..SessionStateStore::default()
         });
         let response = app
             .oneshot(
@@ -779,6 +1258,7 @@ mod tests {
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(saved_session_dir.path().to_path_buf()),
             clock: SessionClock::System,
+            ..SessionStateStore::default()
         });
         let response = app
             .oneshot(
@@ -805,6 +1285,9 @@ mod tests {
                 later_until: None,
                 activity_snapshot: Some(session.updated_at),
                 until_activity: true,
+                blocker_later_disabled: false,
+                until_done_task_id: None,
+                until_done_targets: None,
                 is_today: true,
                 is_compacting: false,
                 primary_task_id: None,

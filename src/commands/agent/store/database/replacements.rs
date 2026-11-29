@@ -65,13 +65,17 @@ pub(crate) fn save_rewind_sessions(
     }
 
     transaction.execute(
-        "INSERT INTO watch_web_session_state (session_id, is_today, primary_task_id, watch_web_user_marker)
-         SELECT ?2, is_today, primary_task_id, watch_web_user_marker
+        "INSERT INTO watch_web_session_state
+            (session_id, is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets)
+         SELECT ?2, is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets
          FROM watch_web_session_state WHERE session_id = ?1
          ON CONFLICT(session_id) DO UPDATE SET
              is_today = excluded.is_today,
              primary_task_id = excluded.primary_task_id,
-             watch_web_user_marker = excluded.watch_web_user_marker",
+             watch_web_user_marker = excluded.watch_web_user_marker,
+             blocker_later_disabled = excluded.blocker_later_disabled,
+             until_done_task_id = excluded.until_done_task_id,
+             until_done_targets = excluded.until_done_targets",
         params![previous.session_id, forked.session_id],
     )?;
     let forked_revision = increment_revision(&transaction)?;

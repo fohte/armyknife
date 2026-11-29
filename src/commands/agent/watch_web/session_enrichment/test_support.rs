@@ -43,6 +43,7 @@ pub(super) fn metadata(session_ids: HashSet<String>) -> SessionTaskMetadata {
         task_projects: HashMap::new(),
         project_names: HashMap::new(),
         github_links: HashMap::new(),
+        blockers: HashMap::new(),
     }
 }
 

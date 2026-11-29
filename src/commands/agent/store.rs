@@ -895,12 +895,63 @@ pub(crate) fn set_watch_web_later_in(
     )
 }
 
+pub(crate) fn set_watch_web_later_after_until_done(
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+    activity_snapshot: DateTime<Utc>,
+) -> Result<bool> {
+    database::set_watch_web_later_after_until_done(
+        &sessions_dir()?,
+        session_id,
+        task_id,
+        targets,
+        activity_snapshot,
+    )
+}
+
+pub(crate) fn set_watch_web_later_after_until_done_in(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+    activity_snapshot: DateTime<Utc>,
+) -> Result<bool> {
+    database::set_watch_web_later_after_until_done(
+        sessions_dir,
+        session_id,
+        task_id,
+        targets,
+        activity_snapshot,
+    )
+}
+
+pub(crate) fn clear_watch_web_until_done_in(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+) -> Result<bool> {
+    database::clear_watch_web_until_done(sessions_dir, session_id, task_id, targets)
+}
+
 pub(crate) fn clear_watch_web_later(session_id: &str) -> Result<bool> {
     database::clear_watch_web_later(&sessions_dir()?, session_id)
 }
 
 pub(crate) fn clear_watch_web_later_in(sessions_dir: &Path, session_id: &str) -> Result<bool> {
     database::clear_watch_web_later(sessions_dir, session_id)
+}
+
+pub(crate) fn clear_watch_web_later_after_back_now(session_id: &str) -> Result<bool> {
+    database::clear_watch_web_later_after_back_now(&sessions_dir()?, session_id)
+}
+
+pub(crate) fn clear_watch_web_later_after_back_now_in(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<bool> {
+    database::clear_watch_web_later_after_back_now(sessions_dir, session_id)
 }
 
 pub(crate) fn set_watch_web_today(session_id: &str, is_today: bool) -> Result<bool> {
