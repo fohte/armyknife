@@ -26,7 +26,6 @@
 .review-document-navigation-notices {
   display: flex;
   flex-direction: column;
-  margin-inline: -18px;
 }
 
 .review-document-kind {

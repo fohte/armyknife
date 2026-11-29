@@ -63,6 +63,14 @@ function DismissibleReeditPanel({ onDismiss }: { onDismiss: () => void }) {
   const [dismissed, setDismissed] = useState(false)
   return (
     <ReviewDocumentPanel
+      summary={{
+        id: 'fixture-pr-draft',
+        kind: 'pr_draft',
+        target: { repository: 'sample-owner/sample-repository' },
+        isEditor: true,
+        canSave: true,
+        canFinish: true,
+      }}
       frontmatter={{ title: 'Latest title' }}
       body="Latest body"
       conflict="reedit"

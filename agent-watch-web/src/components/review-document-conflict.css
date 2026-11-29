@@ -309,7 +309,7 @@
 }
 
 .review-document-navigation-notices .review-document-previous-edits {
-  margin-top: 0;
+  margin: 0;
 }
 
 .review-document-reedit-heading {
@@ -392,10 +392,6 @@
     align-items: stretch;
     flex-direction: column;
     padding: 8px 16px;
-  }
-
-  .review-document-navigation-notices {
-    margin-inline: -16px;
   }
 
   .review-document-conflict-band > span {
