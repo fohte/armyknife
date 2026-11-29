@@ -207,10 +207,10 @@ export function BranchLabel({
   title = branch,
 }: {
   branch: string
-  title?: string | undefined
+  title?: string | null | undefined
 }) {
   return (
-    <span className="session-branch" title={title}>
+    <span className="session-branch" title={title ?? undefined}>
       {branch}
     </span>
   )

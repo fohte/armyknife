@@ -14,7 +14,8 @@
   font-size: 12px;
 }
 
-.session-task-link-id {
+.conversation-task-link .session-task-link-id {
+  min-width: max-content;
   flex: 0 0 auto;
   font-family: var(--font-mono);
   font-weight: 700;

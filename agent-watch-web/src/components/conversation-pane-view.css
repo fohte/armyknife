@@ -60,12 +60,14 @@
 .session-task-line {
   display: flex;
   min-width: 0;
+  flex: 0 10000 auto;
   align-items: baseline;
   gap: 7px;
 }
 
 .session-task-line .conversation-task-link {
-  min-width: 0;
+  min-width: min-content;
+  flex: 0 10000 auto;
 }
 
 .conversation-context-line {
@@ -85,18 +87,19 @@
 }
 
 .conversation-desktop-title > .conversation-parent {
-  flex: 0 1 auto;
+  min-width: 48px;
+  flex: 0 10000 auto;
 }
 
 .conversation-desktop-title > .session-title-heading {
   min-width: 0;
-  flex: 1 1 0;
+  flex: 0 1 auto;
 }
 
 .conversation-repo-line {
   display: flex;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   align-items: center;
   gap: 7px;
 }
@@ -140,8 +143,8 @@
 .conversation-pane[data-mobile='true']
   .mobile-conversation-context
   .conversation-task-link {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-family: var(--font-sans);
+  font-size: 12px;
   font-weight: 400;
 }
 
@@ -149,12 +152,6 @@
   .mobile-conversation-context
   .session-task-link-id {
   font-weight: 400;
-}
-
-.conversation-pane[data-mobile='true']
-  .mobile-conversation-context
-  > span:last-child {
-  flex: 0 0 auto;
 }
 
 .conversation-repo,
@@ -191,8 +188,8 @@
 .conversation-repo,
 .conversation-parent {
   color: var(--aw-text-secondary);
-  font-family: var(--font-mono);
-  font-size: 12px;
+  font-family: var(--font-sans);
+  font-size: 14px;
 }
 
 .conversation-header-actions {

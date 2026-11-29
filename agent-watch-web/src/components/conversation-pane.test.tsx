@@ -22,6 +22,7 @@ import { InboxConversationPanes } from '#components/inbox-conversation-panes'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { formatMessageTime } from '#components/message-time'
 import { SessionConversationCacheProvider } from '#components/session-conversation-cache'
+import { UNTITLED_SESSION_TITLE } from '#components/session-heading'
 import { SessionStatusPanel } from '#components/session-status-panel'
 import { clearSessionAttachments } from '#components/use-composer-message'
 import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
@@ -4182,7 +4183,7 @@ it.each([
   },
 )
 
-it('uses the session row title for an untitled parent', () => {
+it('uses the session heading fallback for an untitled parent', () => {
   renderView(vi.fn().mockResolvedValue(true), {
     ...session,
     parent: { id: 'parent-session', title: null },
@@ -4191,7 +4192,7 @@ it('uses the session row title for an untitled parent', () => {
   const parentTitle = container.querySelector(
     '.conversation-parent > span:first-child',
   )
-  expect(parentTitle?.textContent ?? null).toBe('Untitled session')
+  expect(parentTitle?.textContent ?? null).toBe(UNTITLED_SESSION_TITLE)
 })
 
 it('links known session IDs in user, rich user, and assistant messages', () => {
@@ -6227,10 +6228,22 @@ it('opens the worktree path after a touch long press and release', () => {
     trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })
 
-  const snapshot = () =>
-    document.body.querySelector('.conversation-worktree-path-popup')
-      ?.textContent ?? null
-  expect(snapshot()).toBe('/workspace/sample/project/.worktrees/queue-recovery')
+  const snapshot = () => ({
+    lines: Array.from(
+      document.body.querySelector('.conversation-worktree-path-popup')
+        ?.children ?? [],
+      (line) => line.textContent,
+    ),
+    branchTitle:
+      trigger.querySelector('.session-branch')?.getAttribute('title') ?? null,
+  })
+  expect(snapshot()).toEqual({
+    lines: [
+      'example/service · feature/queue-recovery',
+      '/workspace/sample/project/.worktrees/queue-recovery',
+    ],
+    branchTitle: null,
+  })
 })
 
 it('cancels the worktree path popup when touch ends before a long press', () => {
@@ -6263,35 +6276,142 @@ it('cancels the worktree path popup when touch ends before a long press', () => 
   expect(snapshot()).toBeNull()
 })
 
+it('cancels the worktree path popup when touch moves before a long press', () => {
+  vi.useFakeTimers()
+  const trigger = renderMobileHeaderWithWorktreePath(
+    '/workspace/sample/project/.worktrees/queue-recovery',
+  )
+
+  act(() => {
+    trigger.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 1,
+        pointerType: 'touch',
+        clientX: 0,
+        clientY: 0,
+      }),
+    )
+    trigger.dispatchEvent(
+      new PointerEvent('pointermove', {
+        bubbles: true,
+        pointerId: 1,
+        pointerType: 'touch',
+        clientX: 11,
+        clientY: 0,
+      }),
+    )
+    vi.advanceTimersByTime(500)
+    trigger.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        pointerId: 1,
+        pointerType: 'touch',
+      }),
+    )
+  })
+
+  const snapshot = () =>
+    document.body.querySelector('.conversation-worktree-path-popup')
+      ?.textContent ?? null
+  expect(snapshot()).toBeNull()
+})
+
+it('prevents the context menu only for touch input', () => {
+  const trigger = renderMobileHeaderWithWorktreePath(
+    '/workspace/sample/project/.worktrees/queue-recovery',
+  )
+  const touchMenu = new MouseEvent('contextmenu', {
+    bubbles: true,
+    cancelable: true,
+  })
+  const mouseMenu = new MouseEvent('contextmenu', {
+    bubbles: true,
+    cancelable: true,
+  })
+
+  act(() => {
+    trigger.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerType: 'touch',
+      }),
+    )
+    trigger.dispatchEvent(touchMenu)
+    trigger.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        pointerType: 'touch',
+      }),
+    )
+    trigger.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerType: 'mouse',
+        button: 2,
+      }),
+    )
+    trigger.dispatchEvent(mouseMenu)
+    trigger.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        pointerType: 'mouse',
+        button: 2,
+      }),
+    )
+  })
+
+  const snapshot = () => ({
+    touchPrevented: touchMenu.defaultPrevented,
+    mousePrevented: mouseMenu.defaultPrevented,
+  })
+  expect(snapshot()).toEqual({ touchPrevented: true, mousePrevented: false })
+})
+
 it('does not render a worktree path popup when its path is null', () => {
   const trigger = renderMobileHeaderWithWorktreePath(null)
 
   const snapshot = () => ({
     triggerTabIndex: trigger.tabIndex,
+    branchTitle: trigger.title,
     popup: document.body.querySelector('.conversation-worktree-path-popup'),
   })
-  expect(snapshot()).toEqual({ triggerTabIndex: -1, popup: null })
+  expect(snapshot()).toEqual({
+    triggerTabIndex: -1,
+    branchTitle: 'feature/queue-recovery',
+    popup: null,
+  })
 })
 
-it('opens the worktree path popup when its branch receives keyboard focus', () => {
+it('opens the worktree path popup when its branch receives keyboard focus', async () => {
   const trigger = renderMobileHeaderWithWorktreePath(
     '/workspace/sample/project/.worktrees/queue-recovery',
   )
   act(() => {
     trigger.focus()
   })
+  await act(async () => {
+    await new Promise<void>((resolve) => {
+      window.setTimeout(resolve, 250)
+    })
+  })
 
   const snapshot = () => ({
     tabIndex: trigger.tabIndex,
     focused: document.activeElement === trigger,
-    popup:
+    popupLines: Array.from(
       document.body.querySelector('.conversation-worktree-path-popup')
-        ?.textContent ?? null,
+        ?.children ?? [],
+      (line) => line.textContent,
+    ),
   })
   expect(snapshot()).toEqual({
     tabIndex: 0,
     focused: true,
-    popup: '/workspace/sample/project/.worktrees/queue-recovery',
+    popupLines: [
+      'example/service · feature/queue-recovery',
+      '/workspace/sample/project/.worktrees/queue-recovery',
+    ],
   })
 })
 
@@ -6325,7 +6445,7 @@ it('shows only the task and full repository label in the mobile context row', ()
     '.mobile-conversation-context',
   )
   const repo = container.querySelector<HTMLElement>(
-    '.mobile-conversation-context .session-repo',
+    '.mobile-conversation-context .session-repo-label',
   )
   const snapshot = () => ({
     taskId: taskId?.textContent,
@@ -6382,8 +6502,8 @@ it('keeps the priority and task number when a desktop task title is shortened', 
     ...session,
     task,
     tasks: [task],
-    repo: 'example/queue-recovery-console',
-    branch: 'feature/preserve-task-reference-and-truncate-branch-tail',
+    repo: 'example/service',
+    branch: 'fix',
   })
 
   const taskId = requireElement(
@@ -6396,13 +6516,27 @@ it('keeps the priority and task number when a desktop task title is shortened', 
       '.conversation-context-line .session-task-title',
     ),
   )
+  const branch = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .session-branch',
+    ),
+  )
+  const context = requireElement(
+    container.querySelector<HTMLElement>('.conversation-context-line'),
+  )
   const snapshot = () => ({
     taskId: taskId.textContent,
+    taskIdIsVisible: taskId.scrollWidth <= taskId.clientWidth,
+    taskIdIsInsideContext: context.contains(taskId),
     taskTitleIsShortened: taskTitle.scrollWidth > taskTitle.clientWidth,
+    branchIsVisible: branch.scrollWidth <= branch.clientWidth,
   })
   expect(snapshot()).toEqual({
     taskId: 'P1 #2048',
+    taskIdIsVisible: true,
+    taskIdIsInsideContext: true,
     taskTitleIsShortened: true,
+    branchIsVisible: true,
   })
 })
 

@@ -1,9 +1,9 @@
 .conversation-pane[data-mobile='true'] .conversation-header {
   display: grid;
   min-height: calc(74px + max(6px, env(safe-area-inset-top)));
-  flex: 0 0 calc(74px + max(6px, env(safe-area-inset-top)));
+  flex: 0 0 auto;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-rows: 24px 44px;
+  grid-template-rows: 24px minmax(44px, auto);
   align-items: center;
   column-gap: 6px;
   row-gap: 0;
@@ -300,14 +300,6 @@
   overflow-wrap: anywhere;
 }
 
-.conversation-pane[data-mobile='true']
-  .mobile-conversation-title.has-parent
-  h1 {
-  display: block;
-  white-space: nowrap;
-  -webkit-line-clamp: unset;
-}
-
 .mobile-conversation-parent {
   display: flex;
   min-width: 0;
@@ -315,9 +307,9 @@
   gap: 4px;
   overflow: hidden;
   color: var(--aw-text-muted);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 12px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 22px;
   text-decoration: none;
   white-space: nowrap;
 }
@@ -348,7 +340,7 @@
 }
 
 .mobile-conversation-context .conversation-repo-line {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
 }
 
 .mobile-conversation-context .conversation-repo-link,

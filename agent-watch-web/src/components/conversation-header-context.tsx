@@ -40,9 +40,14 @@ export function ConversationHeaderContext({
           </span>
           <WorktreePathTooltip
             path={session.worktreePath}
+            repository={session.repo}
+            branch={branch}
             open={worktreePathTooltipOpen}
           >
-            <BranchLabel branch={branch} title={undefined} />
+            <BranchLabel
+              branch={branch}
+              title={session.worktreePath == null ? branch : null}
+            />
           </WorktreePathTooltip>
         </>
       ) : null}

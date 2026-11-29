@@ -9,7 +9,9 @@ const meta = {
   component: WorktreePathTooltip,
   args: {
     path: '/workspace/sample/project/.worktrees/queue-recovery',
-    children: <BranchLabel branch="feature/queue-recovery" title={undefined} />,
+    repository: 'example/project',
+    branch: 'feature/queue-recovery',
+    children: <BranchLabel branch="feature/queue-recovery" title={null} />,
   },
   decorators: [
     (Story) => (

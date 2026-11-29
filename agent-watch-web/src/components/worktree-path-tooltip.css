@@ -2,6 +2,7 @@
   display: flex;
   min-width: 0;
   flex: 1 1 0;
+  overflow: hidden;
 }
 
 .conversation-worktree-path-trigger .session-branch {
@@ -20,7 +21,10 @@
 }
 
 .conversation-worktree-path-popup {
+  display: flex;
   max-width: min(360px, calc(100vw - 24px));
+  flex-direction: column;
+  gap: 2px;
   overflow-wrap: anywhere;
   padding: 6px 8px;
   border: 1px solid var(--aw-border);
