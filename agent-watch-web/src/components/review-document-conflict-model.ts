@@ -73,13 +73,15 @@ export function reviewDocumentPreviousEdits(
   if (base.body !== edited.body) {
     const beforeSections = splitBodySections(base.body)
     const afterSections = splitBodySections(edited.body)
+    const beforeById = indexBodySections(beforeSections)
+    const afterById = indexBodySections(afterSections)
     const sectionIds = new Set([
       ...beforeSections.map(({ id }) => id),
       ...afterSections.map(({ id }) => id),
     ])
     for (const id of sectionIds) {
-      const before = beforeSections.find((section) => section.id === id)
-      const after = afterSections.find((section) => section.id === id)
+      const before = beforeById.get(id)
+      const after = afterById.get(id)
       if (before?.content === after?.content) continue
       const section = after ?? before
       if (section === undefined) continue
@@ -87,6 +89,16 @@ export function reviewDocumentPreviousEdits(
         field: section.field,
         value: after?.content ?? '',
         before: before?.content ?? '',
+        isBodySection: true,
+      })
+    }
+    const beforeOrder = sectionOrderValue(beforeSections)
+    const afterOrder = sectionOrderValue(afterSections)
+    if (beforeOrder !== afterOrder) {
+      edits.push({
+        field: 'Body order',
+        value: afterOrder,
+        before: beforeOrder,
         isBodySection: true,
       })
     }
@@ -157,6 +169,10 @@ export function reviewDocumentConflictFields(
   const latestSections = splitBodySections(latest.body)
   const mergedBody = base.body === yours.body ? latest.body : yours.body
   const mergedSections = splitBodySections(mergedBody)
+  const baseById = indexBodySections(baseSections)
+  const yoursById = indexBodySections(yoursSections)
+  const latestById = indexBodySections(latestSections)
+  const mergedById = indexBodySections(mergedSections)
   const sectionIds = new Set([
     ...baseSections.map(({ id }) => id),
     ...yoursSections.map(({ id }) => id),
@@ -164,10 +180,10 @@ export function reviewDocumentConflictFields(
     ...mergedSections.map(({ id }) => id),
   ])
   for (const id of sectionIds) {
-    const baseSection = baseSections.find((section) => section.id === id)
-    const yoursSection = yoursSections.find((section) => section.id === id)
-    const latestSection = latestSections.find((section) => section.id === id)
-    const mergedSection = mergedSections.find((section) => section.id === id)
+    const baseSection = baseById.get(id)
+    const yoursSection = yoursById.get(id)
+    const latestSection = latestById.get(id)
+    const mergedSection = mergedById.get(id)
     const baseValue = baseSection?.content
     const yoursValue = yoursSection?.content
     const latestValue = latestSection?.content
@@ -188,7 +204,35 @@ export function reviewDocumentConflictFields(
       keepSource: mergedSection?.content === yoursValue ? 'yours' : 'latest',
     })
   }
+  const baseOrder = sectionOrderValue(baseSections)
+  const yoursOrder = sectionOrderValue(yoursSections)
+  const latestOrder = sectionOrderValue(latestSections)
+  const mergedOrder = sectionOrderValue(mergedSections)
+  const yoursReordered = baseOrder !== yoursOrder
+  const latestReordered = baseOrder !== latestOrder
+  if ((yoursReordered || latestReordered) && yoursOrder !== latestOrder) {
+    rows.push({
+      id: 'body-order',
+      field: 'Body order',
+      base: baseOrder || null,
+      yours: yoursOrder || null,
+      latest: latestOrder || null,
+      yoursChanged: yoursReordered,
+      latestChanged: latestReordered,
+      keepSource: mergedOrder === yoursOrder ? 'yours' : 'latest',
+    })
+  }
   return rows
+}
+
+function indexBodySections(
+  sections: ReturnType<typeof splitBodySections>,
+): Map<string, ReturnType<typeof splitBodySections>[number]> {
+  return new Map(sections.map((section) => [section.id, section]))
+}
+
+function sectionOrderValue(sections: ReturnType<typeof splitBodySections>) {
+  return sections.map(({ field }) => field).join('\n')
 }
 
 function appendConflictFields(

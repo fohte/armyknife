@@ -113,3 +113,65 @@ it('shows readable changed sections and omits internal approval fields', () => {
     ],
   })
 })
+
+it('preserves a body section reorder in the comparison and previous edits', () => {
+  const base: ReviewDocumentResponse = {
+    id: 'fixture-draft',
+    revision: 'fixture-opened-revision',
+    frontmatter: {},
+    body: '## Why\nReason.\n\n## What\nChange.',
+  }
+  const yours: ReviewDocumentResponse = {
+    ...base,
+    body: '## What\nChange.\n\n## Why\nReason.',
+  }
+  const latest: ReviewDocumentResponse = {
+    ...base,
+    revision: 'fixture-latest-revision',
+  }
+
+  const snapshot = () => ({
+    comparison: reviewDocumentConflictFields(base, yours, latest).map(
+      ({
+        field,
+        base: before,
+        yours: yourValue,
+        latest: latestValue,
+        keepSource,
+      }) => ({
+        field,
+        before,
+        yours: yourValue,
+        latest: latestValue,
+        keepSource,
+      }),
+    ),
+    previousEdits: reviewDocumentPreviousEdits(base, yours).map(
+      ({ field, before, value, isBodySection }) => ({
+        field,
+        before,
+        value,
+        isBodySection,
+      }),
+    ),
+  })
+  expect(snapshot()).toEqual({
+    comparison: [
+      {
+        field: 'Body order',
+        before: '## Why\n## What',
+        yours: '## What\n## Why',
+        latest: '## Why\n## What',
+        keepSource: 'yours',
+      },
+    ],
+    previousEdits: [
+      {
+        field: 'Body order',
+        before: '## Why\n## What',
+        value: '## What\n## Why',
+        isBodySection: true,
+      },
+    ],
+  })
+})
