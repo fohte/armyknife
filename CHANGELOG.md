@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1050](https://github.com/fohte/armyknife/compare/v0.1.1049...v0.1.1050) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** add mobile copy actions ([#2538](https://github.com/fohte/armyknife/issues/2538)) ([f03fe12](https://github.com/fohte/armyknife/commit/f03fe12e0f8e3ca4ac9ff8583e37404e696c3745))
+
 ## [0.1.1049](https://github.com/fohte/armyknife/compare/v0.1.1048...v0.1.1049) (2026-11-29)
 
 

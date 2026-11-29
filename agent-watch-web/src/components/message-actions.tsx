@@ -1,7 +1,12 @@
 import '#components/message-actions.css'
 
 import { Copy, Link } from 'lucide-react'
-import type { FocusEvent as ReactFocusEvent, ReactNode } from 'react'
+import type {
+  FocusEvent as ReactFocusEvent,
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
+  ReactNode,
+} from 'react'
 import { useEffect, useRef, useState } from 'react'
 
 import { MessageActionsFeedback } from '#components/message-actions-feedback'
@@ -14,6 +19,8 @@ type MessageActionsProps = {
   messageId?: string | undefined
   isMobile: boolean
   menuOpen?: boolean | undefined
+  messageActionsIndex?: number | undefined
+  onMobileMessageTap?: (index: number | null) => void
 }
 
 function getMessageLink(sessionId: string, messageId: string): string {
@@ -31,6 +38,8 @@ export function MessageActions({
   messageId,
   isMobile,
   menuOpen = false,
+  messageActionsIndex,
+  onMobileMessageTap,
 }: MessageActionsProps) {
   const [keyboardActionsAvailable, setKeyboardActionsAvailable] =
     useState(false)
@@ -38,6 +47,8 @@ export function MessageActions({
     'link' | 'text' | null
   >(null)
   const pointerFocusResetTimeout = useRef<number | null>(null)
+  const selectedAtPointerDown = useRef(false)
+  const menuOpenAtPointerDown = useRef(false)
   const { status: copyStatus, copyText } = useCopyToClipboard()
   const hasLink = sessionId !== undefined && messageId !== undefined
   const hasText = text.trim() !== ''
@@ -59,13 +70,55 @@ export function MessageActions({
     [],
   )
 
-  function handlePointerDownCapture() {
+  function handlePointerDownCapture(event: ReactPointerEvent<HTMLDivElement>) {
+    const target = event.target
+    selectedAtPointerDown.current = window.getSelection()?.isCollapsed === false
+    menuOpenAtPointerDown.current =
+      menuOpen &&
+      target instanceof Element &&
+      target.closest('.message-actions-toolbar') === null
     if (pointerFocusResetTimeout.current !== null) {
       window.clearTimeout(pointerFocusResetTimeout.current)
     }
     pointerFocusResetTimeout.current = window.setTimeout(() => {
       pointerFocusResetTimeout.current = null
     }, 0)
+  }
+
+  function handleMobileMessageClick(event: ReactMouseEvent<HTMLDivElement>) {
+    if (!isMobile || messageActionsIndex === undefined) return
+    const target = event.target
+    if (
+      target instanceof Element &&
+      target.closest('.message-actions-toolbar') !== null
+    ) {
+      selectedAtPointerDown.current = false
+      menuOpenAtPointerDown.current = false
+      return
+    }
+    if (
+      selectedAtPointerDown.current ||
+      window.getSelection()?.isCollapsed === false
+    ) {
+      event.preventDefault()
+      window.getSelection()?.removeAllRanges()
+      onMobileMessageTap?.(null)
+    } else if (menuOpenAtPointerDown.current) {
+      onMobileMessageTap?.(null)
+    } else if (
+      target instanceof Element &&
+      target.closest(
+        'a, button, input, textarea, select, summary, label, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [contenteditable="true"], [tabindex]:not([tabindex="-1"])',
+      ) !== null
+    ) {
+      selectedAtPointerDown.current = false
+      menuOpenAtPointerDown.current = false
+      return
+    } else {
+      onMobileMessageTap?.(messageActionsIndex)
+    }
+    selectedAtPointerDown.current = false
+    menuOpenAtPointerDown.current = false
   }
 
   function copyMessageText() {
@@ -108,9 +161,11 @@ export function MessageActions({
       className="message-actions"
       data-mobile={isMobile ? 'true' : undefined}
       data-menu-open={menuOpen ? 'true' : undefined}
+      data-message-actions-index={messageActionsIndex}
       onBlurCapture={handleBlurCapture}
       onFocusCapture={handleFocusCapture}
       onPointerDownCapture={handlePointerDownCapture}
+      onClick={handleMobileMessageClick}
       aria-label={hasText && !isMobile ? 'Conversation message' : undefined}
       data-keyboard-actions-available={
         keyboardActionsAvailable ? 'true' : undefined
@@ -118,32 +173,41 @@ export function MessageActions({
       role={hasText && !isMobile ? 'group' : undefined}
     >
       {children}
-      {hasText && !isMobile ? (
+      {(isMobile ? hasText || hasLink : hasText) ? (
         <div
           aria-label="Message actions"
-          aria-hidden={!menuOpen && !keyboardActionsAvailable}
+          aria-hidden={
+            isMobile ? !menuOpen : !menuOpen && !keyboardActionsAvailable
+          }
           className="message-actions-toolbar"
           role="group"
         >
           {hasLink ? (
             <button
-              tabIndex={menuOpen || keyboardActionsAvailable ? 0 : -1}
+              tabIndex={
+                menuOpen || (!isMobile && keyboardActionsAvailable) ? 0 : -1
+              }
               type="button"
               onClick={copyMessageLink}
             >
-              <Link aria-hidden="true" size={13} />
-              Copy link
+              <Link aria-hidden="true" size={isMobile ? 16 : 13} />
+              <span>Copy link</span>
             </button>
           ) : null}
-          <button
-            aria-label="Copy text"
-            title="Copy text"
-            tabIndex={menuOpen || keyboardActionsAvailable ? 0 : -1}
-            type="button"
-            onClick={copyMessageText}
-          >
-            <Copy aria-hidden="true" size={13} />
-          </button>
+          {hasText ? (
+            <button
+              aria-label="Copy text"
+              title="Copy text"
+              tabIndex={
+                menuOpen || (!isMobile && keyboardActionsAvailable) ? 0 : -1
+              }
+              type="button"
+              onClick={copyMessageText}
+            >
+              <Copy aria-hidden="true" size={isMobile ? 16 : 13} />
+              {isMobile ? <span>Copy text</span> : null}
+            </button>
+          ) : null}
         </div>
       ) : null}
       {statusMessage === '' ? null : (

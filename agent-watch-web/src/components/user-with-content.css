@@ -241,6 +241,12 @@
   max-width: 92%;
 }
 
+.chat-user-group[data-mobile='true']:has(
+    > .message-actions[data-menu-open='true']
+  ) {
+  background-color: #141414;
+}
+
 .conversation-scroll
   > .chat-user-group:not([data-mobile='true']):has(> .message-actions:hover),
 .conversation-scroll
