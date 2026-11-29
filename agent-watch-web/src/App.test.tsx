@@ -1801,12 +1801,10 @@ it.each([
       revision: 1,
       sessions: [session('fixture-session', 'Linked session')],
     })
-    await act(async () => {
-      await vi.waitFor(() => {
-        if (window.location.search.includes('message=')) {
-          throw new Error('Linked message has not been consumed')
-        }
-      })
+    await vi.waitFor(() => {
+      if (window.location.search.includes('message=')) {
+        throw new Error('Linked message has not been consumed')
+      }
     })
 
     const target = container.querySelector<HTMLElement>(
@@ -1889,12 +1887,10 @@ it('opens the latest messages when the link target is outside the loaded page', 
     revision: 1,
     sessions: [session('fixture-session', 'Linked session')],
   })
-  await act(async () => {
-    await vi.waitFor(() => {
-      if (window.location.search.includes('message=')) {
-        throw new Error('Unavailable linked message has not been consumed')
-      }
-    })
+  await vi.waitFor(() => {
+    if (window.location.search.includes('message=')) {
+      throw new Error('Unavailable linked message has not been consumed')
+    }
   })
 
   const latestTarget = container.querySelector<HTMLElement>(
