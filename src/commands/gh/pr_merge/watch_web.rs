@@ -10,32 +10,6 @@ pub(crate) enum WatchWebPrMergeResult {
     Enqueued(String),
 }
 
-#[cfg(test)]
-pub(super) async fn run_merge_and_close<C, F>(
-    client: &impl PrMergeClient,
-    hook_runner: &mut impl FnMut(&[(&str, &str)]) -> anyhow::Result<()>,
-    owner: &str,
-    repo: &str,
-    pr_number: u64,
-    close_worktree: C,
-) -> anyhow::Result<()>
-where
-    C: FnOnce(PrSnapshot) -> F,
-    F: Future<Output = anyhow::Result<()>>,
-{
-    run_merge_and_close_with_expected_head(
-        client,
-        hook_runner,
-        owner,
-        repo,
-        pr_number,
-        None,
-        close_worktree,
-    )
-    .await
-    .map(|_| ())
-}
-
 pub(super) async fn run_merge_and_close_with_expected_head<C, F>(
     client: &impl PrMergeClient,
     hook_runner: &mut impl FnMut(&[(&str, &str)]) -> anyhow::Result<()>,
