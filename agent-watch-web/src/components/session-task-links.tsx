@@ -5,23 +5,28 @@ import type { SessionTask } from '#types'
 function SessionTaskId({
   priority,
   number,
-}: Pick<SessionTask, 'priority' | 'number'>) {
-  const label =
-    priority === null
-      ? `#${String(number)}`
-      : `P${String(priority)} #${String(number)}`
-
-  return <span className="session-task-link-id">{label}</span>
+  includePriority,
+}: Pick<SessionTask, 'priority' | 'number'> & { includePriority: boolean }) {
+  return (
+    <span className="session-task-link-id">
+      {priority === null || !includePriority ? null : (
+        <span className="session-task-priority">P{String(priority)}</span>
+      )}
+      {priority === null || !includePriority ? '' : ' '}#{String(number)}
+    </span>
+  )
 }
 
 export function SessionTaskLinks({
   task,
   tasks,
   onOpenTasks,
+  showPriority = true,
 }: {
   task: SessionTask | null
   tasks: readonly SessionTask[]
   onOpenTasks: () => void
+  showPriority?: boolean
 }) {
   if (task === null) return null
 
@@ -39,8 +44,12 @@ export function SessionTaskLinks({
         target="_blank"
         rel="noreferrer"
       >
-        <SessionTaskId priority={task.priority} number={task.number} />{' '}
-        {task.title}
+        <SessionTaskId
+          priority={task.priority}
+          number={task.number}
+          includePriority={showPriority}
+        />{' '}
+        <span className="session-task-title">{task.title}</span>
       </a>
       {additionalTaskCount > 0 ? (
         <button

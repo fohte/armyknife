@@ -504,7 +504,7 @@ it('places the mobile Starred marker before the session title', () => {
 
   const snapshot = () =>
     Array.from(
-      requireElement(container.querySelector('.mobile-conversation-title'))
+      requireElement(container.querySelector('.mobile-conversation-title-row'))
         .children,
       (element) =>
         element.classList.contains('mobile-conversation-starred')
