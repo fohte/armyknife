@@ -1250,10 +1250,15 @@ it('keeps a frontmatter-only edit after an external draft rewrite', async () => 
   act(() => {
     window.dispatchEvent(new Event('review-documents-changed'))
   })
+  const conflictBand = () =>
+    normalizeConflictBand(
+      container.querySelector('.review-document-conflict-band')?.textContent ??
+        '',
+    )
   await waitForState(
     () =>
-      container.querySelector('.review-document-newer-version')?.textContent ===
-      'A newer draft version is available. Your edits are still here.',
+      conflictBand() ===
+      'Updated by the agent at <time> · your edits are keptCompare',
   )
 
   const snapshot = () => ({
@@ -1262,8 +1267,7 @@ it('keeps a frontmatter-only edit after an external draft rewrite', async () => 
       '.review-document-frontmatter input',
     )?.value,
     body: container.querySelector('.review-document-body')?.textContent,
-    notice: container.querySelector('.review-document-newer-version')
-      ?.textContent,
+    notice: conflictBand(),
   })
   expect(snapshot()).toEqual({
     requests: [
@@ -1272,7 +1276,7 @@ it('keeps a frontmatter-only edit after an external draft rewrite', async () => 
     ],
     title: 'Edited title',
     body: 'Original draft body',
-    notice: 'A newer draft version is available. Your edits are still here.',
+    notice: 'Updated by the agent at <time> · your edits are keptCompare',
   })
 })
 

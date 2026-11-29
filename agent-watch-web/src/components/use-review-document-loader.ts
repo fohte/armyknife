@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { isReviewDocumentResponse } from '#components/conversation-pane-response'
 import { requestJson } from '#components/conversation-requests'
+import { latestReviewDocumentState } from '#components/review-document-latest-version'
 import {
   hasUnsavedReviewDocumentChanges,
   type ReviewDocumentState,
@@ -136,6 +137,8 @@ export function useReviewDocumentLoader({
                 syncedAt: null,
                 conflictView: 'none',
                 previousEdits: [],
+                reeditLoadedAt: null,
+                reeditBannerDismissed: false,
                 view: 'preview',
               },
       }
@@ -172,24 +175,17 @@ export function useReviewDocumentLoader({
               hasUnsavedReviewDocumentChanges(currentState) ||
               currentState.prConflictPending === true
             ) {
-              const latestDocument =
-                currentState.loadedDocument?.revision === document.revision
-                  ? (currentState.latestDocument ?? null)
-                  : document
+              const latestState = latestReviewDocumentState(
+                currentState,
+                document,
+              )
               nextState = {
                 ...currentState,
                 error: null,
                 loading: false,
                 refreshError: null,
                 refreshAfterAction: false,
-                newerVersionAvailable:
-                  currentState.loadedDocument?.revision !==
-                  latestDocument?.revision,
-                latestDocument,
-                latestUpdatedAt:
-                  currentState.loadedDocument?.revision !== document.revision
-                    ? (currentState.latestUpdatedAt ?? new Date().toISOString())
-                    : (currentState.latestUpdatedAt ?? null),
+                ...latestState,
               }
             } else {
               const documentWasUpdated =
@@ -240,6 +236,8 @@ export function useReviewDocumentLoader({
               syncedAt: null,
               conflictView: 'none',
               previousEdits: [],
+              reeditLoadedAt: null,
+              reeditBannerDismissed: false,
               view: 'preview',
             }
           }
@@ -281,6 +279,8 @@ export function useReviewDocumentLoader({
                     syncedAt: null,
                     conflictView: 'none',
                     previousEdits: [],
+                    reeditLoadedAt: null,
+                    reeditBannerDismissed: false,
                     view: 'preview',
                   },
           }

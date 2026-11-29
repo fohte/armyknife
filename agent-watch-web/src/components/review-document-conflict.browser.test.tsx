@@ -659,7 +659,7 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
     panelOpen: true,
     activeTab: 'Review1',
     comparison: {
-      title: 'Draft was rewritten',
+      title: 'Compare with the latest',
       rows: [
         { field: 'frontmatter.title', values: ['My title', 'Agent title'] },
         {

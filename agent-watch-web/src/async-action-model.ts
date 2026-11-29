@@ -6,6 +6,7 @@ export type AsyncActionStatus =
   | 'reviewDocumentActionSucceeded'
   | 'reviewDocumentActionFailed'
   | 'prConflict'
+  | 'draftConflict'
   | 'runningCommand'
   | 'ranCommand'
   | 'commandFailed'
@@ -75,6 +76,7 @@ export type AsyncActionOutcome =
       retryable?: boolean
     }
   | { status: 'prConflict'; message: string }
+  | { status: 'draftConflict'; message: string }
   | {
       status: 'ranCommand' | 'commandTimedOut'
       commandOutputIndex?: number
@@ -150,6 +152,7 @@ export function isAsyncActionFailureStatus(status: AsyncActionStatus) {
     status === 'commandTimedOut' ||
     status === 'reviewDocumentActionFailed' ||
     status === 'prConflict' ||
+    status === 'draftConflict' ||
     status === 'launchFailed'
   )
 }

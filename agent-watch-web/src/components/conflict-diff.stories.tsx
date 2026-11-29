@@ -1,20 +1,30 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
+import type { ReviewDocumentResponse } from '#components/conversation-pane-response'
 import { ConflictDiff } from '#components/review-document-conflict'
 
-const latestDocument = {
+const openedDocument: ReviewDocumentResponse = {
+  id: 'fixture-draft',
+  revision: 'fixture-opened-revision',
+  frontmatter: { title: 'Original title', summary: 'Original summary' },
+  body: 'The original draft body.',
+}
+
+const latestDocument: ReviewDocumentResponse = {
   id: 'fixture-draft',
   revision: 'fixture-latest-revision',
-  frontmatter: { title: 'Agent title', summary: 'Latest summary' },
-  body: 'The latest draft body.',
+  frontmatter: { title: 'Agent title', summary: 'Original summary' },
+  body: 'The original draft body.',
 }
 
 const meta = {
   component: ConflictDiff,
   args: {
-    frontmatter: { title: 'My title', summary: 'Previous summary' },
+    baseDocument: openedDocument,
+    frontmatter: { title: 'Original title', summary: 'Original summary' },
     body: 'My draft body.',
     latestDocument,
+    latestUpdatedAt: '2026-11-29T09:35:00.000Z',
     onBackToEditing: () => undefined,
     onRetryLatest: () => undefined,
     onKeepMyVersion: () => undefined,
@@ -26,7 +36,7 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const ShowsEachChangedField: Story = {
-  name: 'The comparison shows your changed fields beside the latest values.',
+  name: 'The comparison marks which version changed each field.',
 }
 
 export const WaitsForTheLatestDraft: Story = {

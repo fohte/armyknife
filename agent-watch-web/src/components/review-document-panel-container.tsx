@@ -60,6 +60,11 @@ export function ReviewDocumentPanelContainer({
 }: ReviewDocumentPanelContainerProps) {
   const document = state.document
   if (document === null) return null
+  const openDraftConflict = () => {
+    onSelectDocument(document.id)
+    onOpenConflict()
+    updateState((current) => ({ ...current, conflictView: 'compare' }))
+  }
   const onAction = (action: 'save' | ReviewDocumentAction) => {
     requestReviewDocumentAction(
       sessionId,
@@ -74,18 +79,7 @@ export function ReviewDocumentPanelContainer({
         timelineIndex: actionTimelineIndex,
         invalidateReads,
         refreshDocument,
-        ...(action === 'create_pr'
-          ? {
-              onOpenDraftConflict: () => {
-                onSelectDocument(document.id)
-                onOpenConflict()
-                updateState((current) => ({
-                  ...current,
-                  conflictView: 'compare',
-                }))
-              },
-            }
-          : {}),
+        onOpenDraftConflict: openDraftConflict,
       },
     )
   }
@@ -106,6 +100,7 @@ export function ReviewDocumentPanelContainer({
       canSave={summary.canSave}
       canFinish={summary.canFinish}
       relatedIssueTitles={document.relatedIssueTitles}
+      baseDocument={state.loadedDocument}
       frontmatter={document.frontmatter}
       body={document.body}
       status={state.saveStatus}
@@ -118,6 +113,8 @@ export function ReviewDocumentPanelContainer({
       conflictUpdatedAt={state.latestUpdatedAt ?? null}
       syncedAt={state.syncedAt ?? null}
       previousEdits={state.previousEdits ?? []}
+      reeditLoadedAt={state.reeditLoadedAt ?? null}
+      reeditBannerDismissed={state.reeditBannerDismissed ?? false}
       error={state.saveError}
       view={state.view}
       onSelectDocument={onSelectDocument}
@@ -125,7 +122,14 @@ export function ReviewDocumentPanelContainer({
         updateState((current) => ({ ...current, conflictView: 'compare' }))
       }}
       onBackToEditing={() => {
-        updateState((current) => ({ ...current, conflictView: 'band' }))
+        updateState((current) => ({
+          ...current,
+          conflictView:
+            (current.previousEdits?.length ?? 0) > 0 ? 'reedit' : 'none',
+        }))
+      }}
+      onDismissReeditBanner={() => {
+        updateState((current) => ({ ...current, reeditBannerDismissed: true }))
       }}
       onRetryLatest={refreshDocument}
       onKeepMyVersion={() => {
@@ -142,7 +146,11 @@ export function ReviewDocumentPanelContainer({
           run,
           sessionTitle,
           feedback,
-          { invalidateReads, refreshDocument },
+          {
+            invalidateReads,
+            refreshDocument,
+            onOpenDraftConflict: openDraftConflict,
+          },
         )
       }}
       onUseLatestAndReedit={() => {
@@ -160,6 +168,8 @@ export function ReviewDocumentPanelContainer({
             loadedDocument: current.latestDocument,
             latestDocument: null,
             latestUpdatedAt: null,
+            reeditLoadedAt: current.latestUpdatedAt ?? new Date().toISOString(),
+            reeditBannerDismissed: false,
             prConflictPending: false,
             newerVersionAvailable: false,
             conflictView: 'reedit',
@@ -209,6 +219,7 @@ export function ReviewDocumentPanelContainer({
             timelineIndex: actionTimelineIndex,
             invalidateReads,
             refreshDocument,
+            onOpenDraftConflict: openDraftConflict,
           },
         )
       }}
@@ -227,6 +238,7 @@ export function ReviewDocumentPanelContainer({
             timelineIndex: actionTimelineIndex,
             invalidateReads,
             refreshDocument,
+            onOpenDraftConflict: openDraftConflict,
           },
         )
       }}

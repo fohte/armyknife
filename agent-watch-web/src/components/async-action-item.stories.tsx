@@ -1132,3 +1132,9 @@ export const PrDraftConflictShowsCompare: Story = {
     onCompareDraftConflict: () => undefined,
   },
 }
+
+export const PrDraftConflictShowsCompareOnIPhone: Story = {
+  ...PrDraftConflictShowsCompare,
+  name: 'The iPhone toast explains the draft rewrite and offers Compare.',
+  parameters: { viewport: { defaultViewport: 'mobile2' } },
+}

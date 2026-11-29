@@ -2588,6 +2588,42 @@ it('shows a new rewrite band while keeping previous edits in re-edit mode', () =
   })
 })
 
+it('dismisses the loaded latest notice and keeps the previous edits', async () => {
+  let dismissCount = 0
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        frontmatter={{ title: 'Latest title' }}
+        body="Latest body"
+        conflict="reedit"
+        reeditLoadedAt="2026-11-29T09:35:00.000Z"
+        previousEdits={[{ field: 'frontmatter.title', value: 'My title' }]}
+        onDismissReeditBanner={() => {
+          dismissCount += 1
+        }}
+      />,
+    ),
+  )
+  await act(async () => {
+    await page.getByRole('button', { name: 'Dismiss' }).click()
+  })
+
+  const snapshot = () => ({
+    band: container.querySelector('.review-document-reedit-band') !== null,
+    previousEdits: Array.from(
+      container.querySelectorAll('.review-document-previous-edits li'),
+      (edit) => edit.textContent,
+    ),
+    dismissCount,
+  })
+  expect(snapshot()).toEqual({
+    band: false,
+    previousEdits: ['frontmatter.titleMy titleCopy'],
+    dismissCount: 1,
+  })
+})
+
 it('offers a retry when the latest draft cannot be loaded for comparison', async () => {
   let retryCount = 0
   root = createRoot(container)

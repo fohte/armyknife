@@ -35,6 +35,8 @@ export type ReviewDocumentState = {
   syncedAt?: string | null
   conflictView?: 'none' | 'compare' | 'reedit'
   previousEdits?: readonly ReviewDocumentPreviousEdit[]
+  reeditLoadedAt?: string | null
+  reeditBannerDismissed?: boolean
   view: 'edit' | 'preview'
 }
 
@@ -184,10 +186,7 @@ export function requestReviewDocumentAction(
     })
   }
   const onError = (error: Error) => {
-    const isCreatePrConflict =
-      action === 'create_pr' &&
-      'code' in error &&
-      error.code === 'review_document_changed'
+    const isDraftConflict = isReviewDocumentRevisionConflict(error)
     setState((current) => {
       const state = current[document.id]
       return state === undefined || state.sessionId !== sessionId
@@ -196,7 +195,8 @@ export function requestReviewDocumentAction(
             ...current,
             [document.id]: {
               ...state,
-              ...('revision' in error &&
+              ...(!isDraftConflict &&
+              'revision' in error &&
               typeof error.revision === 'string' &&
               state.document !== null
                 ? {
@@ -206,21 +206,22 @@ export function requestReviewDocumentAction(
                     },
                   }
                 : {}),
-              saveStatus: isCreatePrConflict ? 'idle' : 'error',
-              saveError: isCreatePrConflict ? null : error.message,
-              ...(isCreatePrConflict
+              saveStatus: isDraftConflict ? 'idle' : 'error',
+              saveError: isDraftConflict ? null : error.message,
+              ...(isDraftConflict
                 ? {
                     newerVersionAvailable: true,
-                    latestUpdatedAt: new Date().toISOString(),
                     prConflictPending: true,
-                    conflictView: 'none' as const,
+                    conflictView: 'none',
+                    reeditBannerDismissed: false,
                   }
                 : {}),
+              ...(isDraftConflict ? { refreshAfterAction: false } : {}),
               pendingAction: undefined,
             },
           }
     })
-    if (isCreatePrConflict) {
+    if (isDraftConflict) {
       invalidateReads?.(document.id)
       refreshDocument?.()
     }
@@ -259,16 +260,12 @@ export function requestReviewDocumentAction(
               },
               (error) => {
                 onError(error)
-                if (
-                  action === 'create_pr' &&
-                  'code' in error &&
-                  error.code === 'review_document_changed'
-                ) {
-                  resolve({
-                    status: 'prConflict',
-                    message:
-                      'The agent rewrote the draft. Your edits are still in the panel.',
-                  })
+                if (isReviewDocumentRevisionConflict(error)) {
+                  const outcome = conflictOutcome(action)
+                  if (action === 'save' || action === 'finish') {
+                    startDirectConflictToast(outcome)
+                  }
+                  resolve(outcome)
                 } else {
                   resolve({
                     status: 'reviewDocumentActionFailed',
@@ -323,11 +320,49 @@ export function requestReviewDocumentAction(
     sessionId,
     sessionTitle,
     ...(timelineIndex === undefined ? {} : { timelineIndex }),
-    ...(action === 'create_pr' && onOpenDraftConflict !== undefined
-      ? { onOpenDraftConflict }
-      : {}),
+    ...(onOpenDraftConflict !== undefined ? { onOpenDraftConflict } : {}),
     run: runAction,
   })
+
+  function startDirectConflictToast(outcome: AsyncActionOutcome) {
+    if (feedback === null) return
+    feedback.start({
+      kind: 'review_document',
+      reviewDocumentAction: actionFeedbackLabel(action, summary),
+      sessionId,
+      sessionTitle,
+      ...(timelineIndex === undefined ? {} : { timelineIndex }),
+      ...(onOpenDraftConflict === undefined ? {} : { onOpenDraftConflict }),
+      run: () => Promise.resolve(outcome),
+    })
+  }
+}
+
+function isReviewDocumentRevisionConflict(error: Error) {
+  return 'code' in error && error.code === 'review_document_changed'
+}
+
+function conflictOutcome(
+  action: 'save' | 'finish' | ReviewDocumentAction,
+): AsyncActionOutcome {
+  const message =
+    'The agent rewrote the draft. Your edits are still in the panel.'
+  return action === 'create_pr'
+    ? { status: 'prConflict', message }
+    : { status: 'draftConflict', message }
+}
+
+function actionFeedbackLabel(
+  action: 'save' | 'finish' | ReviewDocumentAction,
+  summary: ReviewDocumentSummary,
+) {
+  if (action === 'save') return 'Save draft'
+  if (action === 'finish') {
+    return summary.kind === 'pr_draft'
+      ? 'Approve for translation'
+      : 'Approve draft'
+  }
+  return directActionLabel(action, summary)
 }
 
 function directActionLabel(

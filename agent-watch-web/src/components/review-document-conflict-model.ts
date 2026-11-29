@@ -13,6 +13,14 @@ export type ReviewDocumentFieldChange = {
   after: string
 }
 
+export type ReviewDocumentConflictField = {
+  field: string
+  yours: string
+  latest: string
+  yoursChanged: boolean
+  latestChanged: boolean
+}
+
 export function keepReviewDocumentEditsOnLatest(
   state: ReviewDocumentState,
 ): ReviewDocumentState {
@@ -96,6 +104,97 @@ export function reviewDocumentFieldChanges(
     })
   }
   return [{ field: path, before: formatJson(before), after: formatJson(after) }]
+}
+
+export function reviewDocumentConflictFields(
+  base: ReviewDocumentResponse,
+  yours: ReviewDocumentResponse,
+  latest: ReviewDocumentResponse,
+): ReviewDocumentConflictField[] {
+  const rows: ReviewDocumentConflictField[] = []
+  appendConflictFields(
+    base.frontmatter,
+    yours.frontmatter,
+    latest.frontmatter,
+    'frontmatter',
+    rows,
+  )
+  if (base.body !== yours.body || base.body !== latest.body) {
+    rows.push({
+      field: 'body',
+      yours: yours.body,
+      latest: latest.body,
+      yoursChanged: base.body !== yours.body,
+      latestChanged: base.body !== latest.body,
+    })
+  }
+  return rows
+}
+
+function appendConflictFields(
+  base: JsonValue | undefined,
+  yours: JsonValue | undefined,
+  latest: JsonValue | undefined,
+  path: string,
+  rows: ReviewDocumentConflictField[],
+) {
+  const values = [base, yours, latest]
+  const canRecurse = values.every(
+    (value) => value === undefined || isRecord(value),
+  )
+  const keys = new Set(
+    values.flatMap((value) => (isRecord(value) ? Object.keys(value) : [])),
+  )
+  if (canRecurse && keys.size > 0) {
+    for (const key of keys) {
+      appendConflictFields(
+        isRecord(base) ? base[key] : undefined,
+        isRecord(yours) ? yours[key] : undefined,
+        isRecord(latest) ? latest[key] : undefined,
+        `${path}.${key}`,
+        rows,
+      )
+    }
+    return
+  }
+
+  const yoursChanged = jsonValuesEqual(base, yours) === false
+  const latestChanged = jsonValuesEqual(base, latest) === false
+  if (!yoursChanged && !latestChanged) return
+  rows.push({
+    field: path,
+    yours: formatConflictValue(yours),
+    latest: formatConflictValue(latest),
+    yoursChanged,
+    latestChanged,
+  })
+}
+
+function jsonValuesEqual(
+  left: JsonValue | undefined,
+  right: JsonValue | undefined,
+) {
+  if (left === undefined || right === undefined) return left === right
+  if (JSON.stringify(left) === JSON.stringify(right)) return true
+  if (!isRecord(left) || !isRecord(right)) return false
+
+  const keys = Object.keys(left)
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every((key) => {
+      const leftValue = left[key]
+      const rightValue = right[key]
+      return (
+        leftValue !== undefined &&
+        rightValue !== undefined &&
+        jsonValuesEqual(leftValue, rightValue) === true
+      )
+    })
+  )
+}
+
+function formatConflictValue(value: JsonValue | undefined) {
+  return value === undefined ? '(removed)' : formatJson(value)
 }
 
 function mergeEditedJson(

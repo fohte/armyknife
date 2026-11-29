@@ -104,6 +104,7 @@ export function AsyncActionItem({
   const canRetry =
     action.kind !== 'rewind' &&
     action.status !== 'prConflict' &&
+    action.status !== 'draftConflict' &&
     action.retryable !== false
   const canShowCommandOutput =
     action.kind === 'command' &&
@@ -179,7 +180,9 @@ export function AsyncActionItem({
             </button>
           </div>
         ) : null}
-        {action.status === 'prConflict' && form === 'toast' ? (
+        {(action.status === 'prConflict' ||
+          action.status === 'draftConflict') &&
+        form === 'toast' ? (
           <div className="async-action-controls">
             <button type="button" onClick={onCompareDraftConflict}>
               Compare

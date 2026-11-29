@@ -307,7 +307,9 @@ export function useConversationStatusPanel({
                   refreshDocument={refreshSelectedReviewDocument}
                   run={run}
                   feedback={actionFeedback}
-                  actionTimelineIndex={actionTimelineIndex}
+                  {...(actionTimelineIndex === undefined
+                    ? {}
+                    : { actionTimelineIndex })}
                   isMobile={isMobile}
                   onSelectDocument={setSelectedReviewDocumentId}
                   onOpenConflict={() => {

@@ -26,11 +26,9 @@ export function copyAsyncAction(action: AsyncAction) {
           line: `${action.reviewDocumentAction ?? 'Review action'} failed`,
         }
       case 'prConflict':
+      case 'draftConflict':
         return action.kind === 'review_document'
-          ? {
-              title: 'Did not create PR · draft was rewritten',
-              line: 'Did not create PR · draft was rewritten',
-            }
+          ? reviewDocumentConflictCopy(action.reviewDocumentAction)
           : { title: '', line: '' }
       case 'merging':
         return action.kind === 'merge'
@@ -185,4 +183,32 @@ export function copyAsyncAction(action: AsyncAction) {
             ? 'failure'
             : 'neutral'
   return { ...labels, icon }
+}
+
+function reviewDocumentConflictCopy(actionLabel: string | undefined) {
+  const title = (() => {
+    switch (actionLabel) {
+      case 'Create PR':
+        return 'Did not create PR · draft was rewritten'
+      case 'Submit PR':
+        return 'Did not submit PR · draft was rewritten'
+      case 'Post comment':
+        return 'Did not post comment · draft was rewritten'
+      case 'Post replies':
+        return 'Did not post replies · draft was rewritten'
+      case 'Update issue':
+        return 'Did not update issue · draft was rewritten'
+      case 'Save draft':
+        return 'Did not save draft · draft was rewritten'
+      case 'Approve for translation':
+        return 'Did not approve for translation · draft was rewritten'
+      case 'Approve draft':
+        return 'Did not approve draft · draft was rewritten'
+      default:
+        return actionLabel?.startsWith('Update PR #') === true
+          ? `Did not update ${actionLabel.slice('Update '.length)} · draft was rewritten`
+          : 'Review action could not proceed · draft was rewritten'
+    }
+  })()
+  return { title, line: title }
 }

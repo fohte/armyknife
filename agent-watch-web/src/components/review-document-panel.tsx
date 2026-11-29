@@ -35,6 +35,7 @@ type ReviewDocumentPanelProps = {
   canFinish?: boolean
   onSelectDocument?: (id: string) => void
   onOpenFocus?: () => void
+  baseDocument?: ReviewDocumentResponse | null
   frontmatter: JsonValue
   body: string
   status?: 'idle' | 'saving' | 'saved' | 'error' | 'finishing' | 'submitting'
@@ -46,6 +47,8 @@ type ReviewDocumentPanelProps = {
   conflictUpdatedAt?: string | null
   syncedAt?: string | null
   previousEdits?: readonly ReviewDocumentPreviousEdit[]
+  reeditLoadedAt?: string | null
+  reeditBannerDismissed?: boolean
   refreshError?: string | null
   error?: string | null
   view?: 'edit' | 'preview'
@@ -58,6 +61,7 @@ type ReviewDocumentPanelProps = {
   onSubmit?: (action: ReviewDocumentAction) => void
   onCompare?: () => void
   onBackToEditing?: () => void
+  onDismissReeditBanner?: () => void
   onRetryLatest?: () => void
   onKeepMyVersion?: () => void
   onUseLatestAndReedit?: () => void
@@ -222,6 +226,7 @@ export function ReviewDocumentPanel({
   canFinish = true,
   onSelectDocument = () => undefined,
   onOpenFocus = () => undefined,
+  baseDocument = null,
   frontmatter,
   body,
   status = 'idle',
@@ -233,6 +238,8 @@ export function ReviewDocumentPanel({
   conflictUpdatedAt = null,
   syncedAt = null,
   previousEdits = [],
+  reeditLoadedAt = null,
+  reeditBannerDismissed = false,
   refreshError = null,
   error = null,
   view = 'preview',
@@ -245,6 +252,7 @@ export function ReviewDocumentPanel({
   onSubmit = () => undefined,
   onCompare = () => undefined,
   onBackToEditing = () => undefined,
+  onDismissReeditBanner = () => undefined,
   onRetryLatest = () => undefined,
   onKeepMyVersion = () => undefined,
   onUseLatestAndReedit = () => undefined,
@@ -309,6 +317,10 @@ export function ReviewDocumentPanel({
         (conflict === 'reedit' && newerVersionAvailable) ? (
           <div className="review-document-conflict-band" role="status">
             <span>
+              <i
+                className="review-document-conflict-dot review-document-conflict-dot--latest"
+                aria-hidden="true"
+              />
               Updated by the agent
               {conflictUpdatedAt === null
                 ? ''
@@ -327,9 +339,11 @@ export function ReviewDocumentPanel({
         )}
         {conflict === 'compare' ? (
           <ConflictDiff
+            baseDocument={baseDocument}
             frontmatter={frontmatter}
             body={body}
             latestDocument={latestDocument}
+            latestUpdatedAt={conflictUpdatedAt}
             refreshError={refreshError}
             onBackToEditing={onBackToEditing}
             onRetryLatest={onRetryLatest}
@@ -338,8 +352,13 @@ export function ReviewDocumentPanel({
           />
         ) : (
           <>
-            {conflict !== 'compare' && previousEdits.length > 0 ? (
-              <PreviousReviewDocumentEdits edits={previousEdits} />
+            {previousEdits.length > 0 ? (
+              <PreviousReviewDocumentEdits
+                edits={previousEdits}
+                loadedAt={reeditLoadedAt}
+                dismissed={reeditBannerDismissed}
+                onDismiss={onDismissReeditBanner}
+              />
             ) : null}
             {isIssueDocument && (!isIssueDraft || showIssueDraftEditor) ? (
               <ReviewDocumentPreview

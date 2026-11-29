@@ -689,6 +689,16 @@ const latestConflictDocument = {
   body: `${englishPrDraftBody}\n\n- Add a configurable delay`,
 }
 
+const openedConflictDocument = {
+  id: prDraft.id,
+  revision: 'fixture-opened-revision',
+  frontmatter: {
+    title: 'Automate retry scheduling',
+    steps: { 'ready-for-translation': false, submit: false },
+  },
+  body: englishPrDraftBody,
+}
+
 const previousConflictEdits = [
   { field: 'frontmatter.title', value: 'Make the retry limit configurable' },
   {
@@ -758,28 +768,32 @@ export const PhoneAgentRewriteKeepsMyEdits: Story = {
 }
 
 export const DraftConflictShowsFieldDifferences: Story = {
-  name: 'The comparison shows your fields beside the agent’s latest values.',
+  name: 'The comparison marks whether you or the agent changed a field.',
   args: {
     summary: prDraft,
     summaries: [prDraft],
+    baseDocument: openedConflictDocument,
     frontmatter: { title: 'Make the retry limit configurable' },
     body: `${englishPrDraftBody}\n\n- Add a configurable limit`,
     conflict: 'compare',
     latestDocument: latestConflictDocument,
+    conflictUpdatedAt: '2026-11-29T09:35:00.000Z',
     unsavedChanges: true,
   },
   decorators: [desktopViewport],
 }
 
 export const PhoneDraftConflictShowsFieldDifferences: Story = {
-  name: 'The phone comparison shows your fields beside the latest values.',
+  name: 'The phone comparison marks changes from both versions.',
   args: {
     summary: prDraft,
     summaries: [prDraft],
+    baseDocument: openedConflictDocument,
     frontmatter: { title: 'Make the retry limit configurable' },
     body: `${englishPrDraftBody}\n\n- Add a configurable limit`,
     conflict: 'compare',
     latestDocument: latestConflictDocument,
+    conflictUpdatedAt: '2026-11-29T09:35:00.000Z',
     unsavedChanges: true,
     isMobile: true,
   },
@@ -795,6 +809,7 @@ export const LatestDraftKeepsPreviousEditsAvailable: Story = {
     body: latestConflictDocument.body,
     conflict: 'reedit',
     previousEdits: previousConflictEdits,
+    reeditLoadedAt: '2026-11-29T09:35:00.000Z',
   },
   decorators: [desktopViewport],
 }
@@ -808,6 +823,7 @@ export const PhoneLatestDraftKeepsPreviousEditsAvailable: Story = {
     body: latestConflictDocument.body,
     conflict: 'reedit',
     previousEdits: previousConflictEdits,
+    reeditLoadedAt: '2026-11-29T09:35:00.000Z',
     isMobile: true,
   },
   decorators: [phoneViewport],
@@ -825,6 +841,8 @@ export const RewriteDuringReeditShowsTheConflictBand: Story = {
     body: `${latestConflictDocument.body}\n\nI edited the latest draft.`,
     conflict: 'reedit',
     newerVersionAvailable: true,
+    reeditLoadedAt: '2026-11-29T09:30:00.000Z',
+    conflictUpdatedAt: '2026-11-29T09:40:00.000Z',
     latestDocument: {
       ...latestConflictDocument,
       revision: 'fixture-second-agent-revision',
@@ -850,6 +868,8 @@ export const PhoneRewriteDuringReeditShowsTheConflictBand: Story = {
     body: `${latestConflictDocument.body}\n\nI edited the latest draft.`,
     conflict: 'reedit',
     newerVersionAvailable: true,
+    reeditLoadedAt: '2026-11-29T09:30:00.000Z',
+    conflictUpdatedAt: '2026-11-29T09:40:00.000Z',
     latestDocument: {
       ...latestConflictDocument,
       revision: 'fixture-second-agent-revision',
