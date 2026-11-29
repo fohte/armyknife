@@ -27,12 +27,14 @@ export type WaitPaletteState = {
   removeCandidate: (candidate: WaitCandidate) => void
 }
 
+type WaitCandidateRecordView = WaitCandidate & { reference: string }
+
 function waitCandidateFromRecord(candidate: {
   kind: 'task' | 'issue' | 'pull_request'
   reference: string
   title: string
   state: string
-}): WaitCandidate {
+}): WaitCandidateRecordView {
   const githubNumber = /\/(?:issues|pull)\/(\d+)(?:\/|$)/.exec(
     candidate.reference,
   )?.[1]
