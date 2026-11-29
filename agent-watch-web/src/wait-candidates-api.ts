@@ -1,6 +1,6 @@
 import { requestJson } from '#api-requests'
 
-type WaitCandidateRecord = {
+export type WaitCandidateRecord = {
   kind: 'task' | 'issue' | 'pull_request'
   reference: string
   title: string

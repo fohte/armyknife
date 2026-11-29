@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { WaitCandidate, WaitPaletteScope } from '#components/wait-palette'
 import type { Session } from '#types'
-import { getWaitCandidates } from '#wait-candidates-api'
+import {
+  getWaitCandidates,
+  type WaitCandidateRecord,
+} from '#wait-candidates-api'
 
 type UseWaitPaletteOptions = {
   sessionId: string | null
@@ -29,14 +32,6 @@ export type WaitPaletteState = {
 
 type WaitCandidateRecordView = WaitCandidate & { reference: string }
 
-type WaitCandidateRecord = {
-  kind: 'task' | 'issue' | 'pull_request'
-  reference: string
-  title: string
-  state: string
-  isResolved: boolean
-}
-
 function waitCandidateFromRecord(
   candidate: WaitCandidateRecord,
 ): WaitCandidateRecordView {
@@ -59,7 +54,7 @@ function waitCandidateFromRecord(
 }
 
 function isWaitableSession(session: Session) {
-  return session.category !== 'done'
+  return session.category !== 'done' && session.task?.isClosed !== true
 }
 
 function sessionWaitCandidate(session: Session): WaitCandidate {
