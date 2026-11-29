@@ -46,6 +46,17 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
+const longDestinationArgs = {
+  message: {
+    type: 'peer',
+    direction: 'to',
+    session_id: target.id,
+    timestamp: '2026-06-01T12:00:00Z',
+    content: [{ type: 'text', text: 'Please inspect the fictional preview.' }],
+  } satisfies Extract<ChatItem, { type: 'peer' }>,
+  sessions: [{ ...target, title: longPeerSessionTitle }],
+}
+
 export const PeerMessageArrivesFromAnotherSession: Story = {
   name: 'A peer message shows its source on the left',
 }
@@ -140,24 +151,13 @@ export const PeerMessageNamesAnUntrackedSession: Story = {
 
 export const PeerMessageLongDestinationName: Story = {
   name: 'A long destination name is cut to one line with an ellipsis',
-  args: {
-    message: {
-      type: 'peer',
-      direction: 'to',
-      session_id: target.id,
-      timestamp: '2026-06-01T12:00:00Z',
-      content: [
-        { type: 'text', text: 'Please inspect the fictional preview.' },
-      ],
-    },
-    sessions: [{ ...target, title: longPeerSessionTitle }],
-  },
+  args: longDestinationArgs,
 }
 
 export const PeerMessageLongDestinationNameOnIPhone: Story = {
   name: 'A long destination name stays on one line on an iPhone',
   parameters: { viewport: { defaultViewport: 'mobile2' } },
-  args: PeerMessageLongDestinationName.args,
+  args: longDestinationArgs,
   decorators: [
     (Story) => (
       <div

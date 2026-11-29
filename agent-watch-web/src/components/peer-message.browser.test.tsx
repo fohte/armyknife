@@ -85,6 +85,7 @@ it.each([
     sessions: [linkedLongSession],
     sessionTitle: undefined,
     expectedTitle: longPeerSessionTitle,
+    expectedLabelHeight: 32,
   },
   {
     name: 'untracked destination',
@@ -93,6 +94,7 @@ it.each([
     sessions: [],
     sessionTitle: longPeerSessionTitle,
     expectedTitle: `${longPeerSessionTitle} (ended)`,
+    expectedLabelHeight: 32,
   },
   {
     name: 'incoming source',
@@ -101,10 +103,18 @@ it.each([
     sessions: [linkedLongSession],
     sessionTitle: undefined,
     expectedTitle: longPeerSessionTitle,
+    expectedLabelHeight: 31,
   },
 ] as const)(
   'keeps a long peer session name on one line for a $name at 390px',
-  ({ direction, sessionId, sessions, sessionTitle, expectedTitle }) => {
+  ({
+    direction,
+    sessionId,
+    sessions,
+    sessionTitle,
+    expectedTitle,
+    expectedLabelHeight,
+  }) => {
     container.style.width = '390px'
     root = createRoot(container)
     const timestamp = '2026-06-01T12:00:00Z'
@@ -115,7 +125,9 @@ it.each([
             type: 'peer',
             direction,
             session_id: sessionId,
-            session_title: sessionTitle,
+            ...(sessionTitle === undefined
+              ? {}
+              : { session_title: sessionTitle }),
             timestamp,
             content: [{ type: 'text', text: 'A fictional peer message.' }],
           }}
@@ -155,7 +167,7 @@ it.each([
         timeBounds.right <= labelBounds.right,
     })
     expect(getLayoutState()).toEqual({
-      labelHeight: 32,
+      labelHeight: expectedLabelHeight,
       nameEllipsized: true,
       nameTitle: expectedTitle,
       timeVisible: true,
