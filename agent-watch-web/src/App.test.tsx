@@ -2186,8 +2186,14 @@ it.each([
         ?.click()
     })
     await vi.waitFor(() => {
-      if (container.querySelector('.conversation-back-to-latest') !== null) {
-        throw new Error('The latest conversation has not opened')
+      if (
+        container.querySelector(
+          '[data-message-id="fixture-linked-message"]',
+        ) !== null ||
+        container.querySelector('[data-message-id="fixture-latest-new"]') ===
+          null
+      ) {
+        throw new Error('The latest conversation has not loaded')
       }
     })
     const latestState = () => ({

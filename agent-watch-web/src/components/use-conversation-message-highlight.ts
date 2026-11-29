@@ -75,14 +75,13 @@ export function useConversationMessageHighlight({
       }
       return
     }
-    handledMessageId.current = linkedMessage.id
-
     const target = Array.from(
       scrollRef.current?.querySelectorAll<HTMLElement>('[data-message-id]') ??
         [],
     ).find((element) => element.dataset['messageId'] === linkedMessage.id)
 
     if (target === undefined && linkedMessageLookupFailed) return
+    handledMessageId.current = linkedMessage.id
     if (target !== undefined) {
       activateHighlight(target, true)
     }
