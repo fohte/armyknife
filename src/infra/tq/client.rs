@@ -156,6 +156,8 @@ pub struct TqTaskSummary {
     pub number: u32,
     pub title: String,
     #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
     pub updated_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub priority: Option<i32>,
@@ -452,7 +454,7 @@ mod tests {
     fn parses_task_priorities_without_requiring_tq_process() {
         let json = indoc! {r#"
             [
-              { "id": "task-one", "number": 1, "title": "First task", "updatedAt": "2026-10-01T00:00:00Z", "priority": 0, "projectId": "project-one", "githubLinks": [{ "id": "link-one", "kind": "pull_request", "owner": "example-owner", "repo": "example-repository", "number": 29 }] },
+              { "id": "task-one", "number": 1, "title": "First task", "status": "in_progress", "updatedAt": "2026-10-01T00:00:00Z", "priority": 0, "projectId": "project-one", "githubLinks": [{ "id": "link-one", "kind": "pull_request", "owner": "example-owner", "repo": "example-repository", "number": 29 }] },
               { "id": "task-two", "number": 2, "title": "Second task" }
             ]
         "#};
@@ -464,6 +466,7 @@ mod tests {
                     id: "task-one".to_string(),
                     number: 1,
                     title: "First task".to_string(),
+                    status: Some("in_progress".to_string()),
                     updated_at: Some(
                         DateTime::parse_from_rfc3339("2026-10-01T00:00:00Z")
                             .expect("valid timestamp")
@@ -486,6 +489,7 @@ mod tests {
                     id: "task-two".to_string(),
                     number: 2,
                     title: "Second task".to_string(),
+                    status: None,
                     updated_at: None,
                     priority: None,
                     project_id: None,

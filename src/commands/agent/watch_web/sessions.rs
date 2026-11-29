@@ -28,7 +28,7 @@ use crate::commands::agent::types::{
 use crate::commands::agent::user_turn::{UserTurnKind, user_turns};
 use crate::commands::agent::vibe::VibeState;
 use crate::infra::github::{PrCiState, PrState};
-use crate::infra::tq::{TqClient, TqTaskDetails, TqTaskSearchResult};
+use crate::infra::tq::{TqClient, TqTaskDetails, TqTaskSearchResult, TqTaskSummary};
 use crate::shared::config::Config;
 use crate::shared::config::{self, AgentConfig};
 
@@ -339,6 +339,22 @@ trait SessionSource: Clone + Send + Sync + 'static {
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("tq CLI is unavailable"))?;
             Ok(client.search_tasks(query).await?)
+        }
+    }
+
+    fn fetch_wait_task_summaries(
+        &self,
+        task_ids: &HashSet<String>,
+    ) -> impl Future<Output = anyhow::Result<Vec<TqTaskSummary>>> + Send + '_ {
+        let task_ids = task_ids.clone();
+        async move {
+            if task_ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            let client = tokio::task::spawn_blocking(TqClient::detect)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("tq CLI is unavailable"))?;
+            Ok(client.list_tasks(&task_ids).await?)
         }
     }
 
@@ -859,6 +875,9 @@ fn session_tree_related_ids(sessions: &[Session]) -> HashSet<String> {
 mod tests {
     use super::*;
     use crate::commands::agent::types::{AgentStatus, MAIN_THREAD_AGENT_KEY, TmuxInfo};
+    use crate::infra::tq::{
+        TqGithubLink, TqSubtask, TqTaskDetails, TqTaskSearchResult, TqTaskSummary,
+    };
     use crate::shared::config::{
         AgentStatusConfig, AgentStatusState, AgentWorkTypeColor, AgentWorkTypeConfig,
         AgentWorkTypeNamedColor,
@@ -933,6 +952,10 @@ mod tests {
         task_priorities: HashMap<String, Option<i32>>,
         task_priority_order: HashMap<String, usize>,
         task_projects: HashMap<String, String>,
+        wait_task_details: HashMap<String, TqTaskDetails>,
+        wait_task_search_results: Vec<TqTaskSearchResult>,
+        wait_task_search_queries: Arc<Mutex<Vec<String>>>,
+        wait_task_summaries: Vec<TqTaskSummary>,
         pull_requests: HashMap<String, Vec<SessionPullRequestInfo>>,
         session_revisions: HashMap<String, i64>,
         session_store_dir: Option<PathBuf>,
@@ -1027,6 +1050,43 @@ mod tests {
             self.pull_requests.clone()
         }
 
+        fn fetch_wait_task_details<'a>(
+            &'a self,
+            task_id: &'a str,
+        ) -> impl Future<Output = anyhow::Result<TqTaskDetails>> + Send + 'a {
+            let details = self.wait_task_details.get(task_id).cloned();
+            async move { details.ok_or_else(|| anyhow::anyhow!("fixture task details are unavailable")) }
+        }
+
+        fn search_wait_tasks<'a>(
+            &'a self,
+            query: &'a str,
+        ) -> impl Future<Output = anyhow::Result<Vec<TqTaskSearchResult>>> + Send + 'a {
+            let query = query.to_string();
+            let queries = Arc::clone(&self.wait_task_search_queries);
+            let results = self.wait_task_search_results.clone();
+            async move {
+                queries
+                    .lock()
+                    .expect("wait search query lock should not be poisoned")
+                    .push(query);
+                Ok(results)
+            }
+        }
+
+        fn fetch_wait_task_summaries(
+            &self,
+            task_ids: &HashSet<String>,
+        ) -> impl Future<Output = anyhow::Result<Vec<TqTaskSummary>>> + Send + '_ {
+            let summaries = self
+                .wait_task_summaries
+                .iter()
+                .filter(|task| task_ids.contains(&task.id))
+                .cloned()
+                .collect::<Vec<_>>();
+            async move { Ok(summaries) }
+        }
+
         fn review_document_queue(&self, _session: &Session) -> ReviewDocumentQueue {
             self.review_document_queue_calls
                 .fetch_add(1, Ordering::Relaxed);
@@ -1094,6 +1154,27 @@ mod tests {
             self.source
                 .fetch_pull_requests(sessions, task_metadata)
                 .await
+        }
+
+        fn fetch_wait_task_details<'a>(
+            &'a self,
+            task_id: &'a str,
+        ) -> impl Future<Output = anyhow::Result<TqTaskDetails>> + Send + 'a {
+            self.source.fetch_wait_task_details(task_id)
+        }
+
+        fn search_wait_tasks<'a>(
+            &'a self,
+            query: &'a str,
+        ) -> impl Future<Output = anyhow::Result<Vec<TqTaskSearchResult>>> + Send + 'a {
+            self.source.search_wait_tasks(query)
+        }
+
+        fn fetch_wait_task_summaries(
+            &self,
+            task_ids: &HashSet<String>,
+        ) -> impl Future<Output = anyhow::Result<Vec<TqTaskSummary>>> + Send + '_ {
+            self.source.fetch_wait_task_summaries(task_ids)
         }
 
         fn now(&self) -> DateTime<Utc> {
@@ -1196,6 +1277,10 @@ mod tests {
                 ("parent-task-id".to_string(), "parent project".to_string()),
                 ("task-id".to_string(), "task project".to_string()),
             ]),
+            wait_task_details: HashMap::new(),
+            wait_task_search_results: Vec::new(),
+            wait_task_search_queries: Arc::default(),
+            wait_task_summaries: Vec::new(),
             pull_requests: HashMap::from([(
                 "child-session".to_string(),
                 vec![
@@ -1575,6 +1660,157 @@ mod tests {
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let value = serde_json::from_slice::<serde_json::Value>(&body).unwrap();
         (status, value)
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn wait_candidates_route_returns_task_details_and_child_session_tasks(
+        mut source: TestSessionSource,
+    ) {
+        let mut child_session = session(SessionStatus::Stopped);
+        child_session.session_id = "nested-session".to_string();
+        child_session.ancestor_session_ids =
+            vec!["parent-session".to_string(), "child-session".to_string()];
+        source.all_sessions.push(child_session);
+        source.task_links.insert(
+            "nested-session".to_string(),
+            vec![LinkedSessionTask {
+                task_id: "task-nested".to_string(),
+                task_number: 21,
+                task_title: "Inspect a sample result".to_string(),
+                parent_task_id: None,
+                is_closed: false,
+            }],
+        );
+        source.wait_task_details.insert(
+            "task-id".to_string(),
+            TqTaskDetails {
+                id: "task-id".to_string(),
+                number: 17,
+                blocked_by: Vec::new(),
+                blocked_by_github_refs: Vec::new(),
+                github_blockers: Vec::new(),
+                github_links: vec![TqGithubLink {
+                    id: "link-1".to_string(),
+                    kind: Some("pull_request".to_string()),
+                    owner: Some("example-owner".to_string()),
+                    repo: Some("sample-repository".to_string()),
+                    number: Some(23),
+                    title: Some("Prepare a sample change".to_string()),
+                    url: Some(
+                        "https://github.com/example-owner/sample-repository/pull/23".to_string(),
+                    ),
+                    state: Some("open".to_string()),
+                }],
+                subtasks: vec![TqSubtask {
+                    id: "task-subtask".to_string(),
+                    number: 18,
+                    title: "Complete a sample step".to_string(),
+                    status: "completed".to_string(),
+                }],
+            },
+        );
+        source.wait_task_summaries = vec![TqTaskSummary {
+            id: "task-nested".to_string(),
+            number: 21,
+            title: "Inspect a sample result".to_string(),
+            status: Some("in_progress".to_string()),
+            updated_at: None,
+            priority: None,
+            project_id: None,
+            github_links: Vec::new(),
+        }];
+        let router = Router::new().nest("/api", router_with_source(source));
+
+        assert_eq!(
+            sessions_request(&router, "/api/sessions/child-session/wait-candidates",).await,
+            (
+                StatusCode::OK,
+                serde_json::json!({
+                    "related": [
+                        {
+                            "kind": "task",
+                            "reference": "task-subtask",
+                            "title": "Complete a sample step",
+                            "state": "completed",
+                            "isResolved": true,
+                        },
+                        {
+                            "kind": "pull_request",
+                            "reference": "https://github.com/example-owner/sample-repository/pull/23",
+                            "title": "Prepare a sample change",
+                            "state": "open",
+                            "isResolved": false,
+                        },
+                        {
+                            "kind": "task",
+                            "reference": "task-nested",
+                            "title": "Inspect a sample result",
+                            "state": "in_progress",
+                            "isResolved": false,
+                        },
+                    ],
+                    "search": [],
+                }),
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn wait_candidates_route_returns_search_results_for_the_query(
+        mut source: TestSessionSource,
+    ) {
+        source.wait_task_details.insert(
+            "task-id".to_string(),
+            TqTaskDetails {
+                id: "task-id".to_string(),
+                number: 17,
+                blocked_by: Vec::new(),
+                blocked_by_github_refs: Vec::new(),
+                github_blockers: Vec::new(),
+                github_links: Vec::new(),
+                subtasks: Vec::new(),
+            },
+        );
+        source.wait_task_search_results = vec![TqTaskSearchResult {
+            id: "task-search".to_string(),
+            number: 22,
+            title: "Find a sample task".to_string(),
+            status: "todo".to_string(),
+        }];
+        let router = Router::new().nest("/api", router_with_source(source.clone()));
+
+        let response = sessions_request(
+            &router,
+            "/api/sessions/child-session/wait-candidates?q=%20sample%20",
+        )
+        .await;
+        let received_queries = source
+            .wait_task_search_queries
+            .lock()
+            .expect("wait search query lock should not be poisoned")
+            .clone();
+
+        assert_eq!(
+            (response, received_queries),
+            (
+                (
+                    StatusCode::OK,
+                    serde_json::json!({
+                        "related": [],
+                        "search": [{
+                            "kind": "task",
+                            "reference": "task-search",
+                            "title": "Find a sample task",
+                            "state": "todo",
+                            "isResolved": false,
+                        }],
+                    }),
+                ),
+                vec!["sample".to_string()],
+            ),
+        );
     }
 
     async fn session_delta(

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 
 use axum::Json;
@@ -102,7 +102,21 @@ pub(super) async fn wait_candidates<S: SessionSource>(
         .filter(|task| !current_task_ids.contains(task.task_id.as_str()))
         .cloned()
         .collect::<Vec<_>>();
-    let related = related_candidates(details.as_ref(), &child_tasks);
+    let child_task_ids = child_tasks
+        .iter()
+        .map(|task| task.task_id.clone())
+        .collect::<HashSet<_>>();
+    let child_task_states = source
+        .fetch_wait_task_summaries(&child_task_ids)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "failed to load wait candidate child task states");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .into_iter()
+        .filter_map(|task| task.status.map(|status| (task.id, status)))
+        .collect();
+    let related = related_candidates(details.as_ref(), &child_tasks, &child_task_states);
 
     let search = match query
         .q
@@ -116,7 +130,6 @@ pub(super) async fn wait_candidates<S: SessionSource>(
                 source.search_wait_tasks(&query).await
             })
             .await
-            .map(|(_, candidates)| candidates)
             .map_err(|error| {
                 tracing::warn!(%error, "failed to search wait candidate tasks");
                 StatusCode::INTERNAL_SERVER_ERROR
@@ -152,6 +165,7 @@ fn related_sessions(snapshot: &SessionSnapshot, session: &Session) -> Vec<Sessio
 fn related_candidates(
     details: Option<&TqTaskDetails>,
     child_tasks: &[SessionTask],
+    child_task_states: &HashMap<String, String>,
 ) -> Vec<WaitCandidate> {
     let mut candidates = Vec::new();
     let mut seen = HashSet::new();
@@ -165,7 +179,12 @@ fn related_candidates(
         }
     }
     for task in child_tasks {
-        let status = if task.is_closed { "completed" } else { "todo" };
+        let fallback_state = if task.is_closed { "completed" } else { "todo" };
+        let state = child_task_states
+            .get(&task.task_id)
+            .map(String::as_str)
+            .filter(|state| !state.is_empty())
+            .unwrap_or(fallback_state);
         push_candidate(
             &mut candidates,
             &mut seen,
@@ -173,8 +192,8 @@ fn related_candidates(
                 kind: WaitCandidateKind::Task,
                 reference: task.task_id.clone(),
                 title: task.task_title.clone(),
-                state: status.to_string(),
-                is_resolved: task.is_closed,
+                state: state.to_string(),
+                is_resolved: is_task_resolved(state),
             },
         );
     }
@@ -191,13 +210,13 @@ fn search_candidates(results: &[TqTaskSearchResult]) -> Vec<WaitCandidate> {
 async fn fetch_search_candidates<F, Fut>(
     query: String,
     search: F,
-) -> anyhow::Result<(String, Vec<WaitCandidate>)>
+) -> anyhow::Result<Vec<WaitCandidate>>
 where
     F: FnOnce(String) -> Fut + Send,
     Fut: Future<Output = anyhow::Result<Vec<TqTaskSearchResult>>> + Send,
 {
-    let results = search(query.clone()).await?;
-    Ok((query, search_candidates(&results)))
+    let results = search(query).await?;
+    Ok(search_candidates(&results))
 }
 
 fn push_task_candidate(
@@ -213,6 +232,7 @@ fn push_task_candidate(
 }
 
 fn task_candidate(reference: &str, title: &str, state: &str) -> WaitCandidate {
+    let state = if state.is_empty() { "unknown" } else { state };
     WaitCandidate {
         kind: WaitCandidateKind::Task,
         reference: reference.to_string(),
@@ -319,6 +339,7 @@ mod tests {
                     parent_task_id: None,
                     is_closed: true,
                 }],
+                &HashMap::new(),
             ),
             vec![
                 WaitCandidate {
@@ -344,50 +365,6 @@ mod tests {
                     is_resolved: true,
                 },
             ],
-        );
-    }
-
-    #[rstest]
-    #[tokio::test]
-    async fn search_candidates_return_task_search_results_for_the_query() {
-        let received_query = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-        let query_recorder = std::sync::Arc::clone(&received_query);
-        let (query, candidates) = fetch_search_candidates("sample query".to_string(), |query| {
-            *query_recorder
-                .lock()
-                .expect("query recorder lock should not be poisoned") = query;
-            async {
-                Ok(vec![TqTaskSearchResult {
-                    id: "task-search-result".to_string(),
-                    number: 31,
-                    title: "Find a sample issue".to_string(),
-                    status: "completed".to_string(),
-                }])
-            }
-        })
-        .await
-        .expect("search result is available");
-
-        assert_eq!(
-            (
-                query,
-                received_query
-                    .lock()
-                    .expect("query recorder lock should not be poisoned")
-                    .clone(),
-                candidates,
-            ),
-            (
-                "sample query".to_string(),
-                "sample query".to_string(),
-                vec![WaitCandidate {
-                    kind: WaitCandidateKind::Task,
-                    reference: "task-search-result".to_string(),
-                    title: "Find a sample issue".to_string(),
-                    state: "completed".to_string(),
-                    is_resolved: true,
-                }],
-            ),
         );
     }
 }
