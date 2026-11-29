@@ -225,6 +225,17 @@
   padding: 7px 0;
 }
 
+.wait-palette-message {
+  margin: 0;
+  padding: 8px 16px;
+  color: var(--aw-text-secondary);
+  font-size: 11px;
+}
+
+.wait-palette-message[role='alert'] {
+  color: var(--aw-color-error);
+}
+
 .wait-palette-group + .wait-palette-group {
   margin-top: 8px;
 }

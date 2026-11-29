@@ -6633,6 +6633,7 @@ it('opens Later with L and selects a preset with its number key', async () => {
       'TomorrowTue 9:003',
       'Next weekMon 3/114',
       'Until it changesnext activity5',
+      'Until something else is done…A tq task, issue, PR or session6',
     ],
     requests: [
       ['/api/sessions/later-options'],
@@ -6642,6 +6643,131 @@ it('opens Later with L and selects a preset with its number key', async () => {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: '{"preset":"tomorrow","expectedDeadline":"2030-03-05T09:00:00Z"}',
+        },
+      ],
+    ],
+  })
+})
+
+it('opens WaitPalette with 6 and saves selected candidate references', async () => {
+  const candidates = {
+    related: [
+      {
+        kind: 'task',
+        reference: 'fixture-target-task',
+        title: 'Complete a sample dependency',
+        state: 'in_progress',
+        isResolved: false,
+      },
+      {
+        kind: 'task',
+        reference: 'fixture-child-task',
+        title: 'Review a child session',
+        state: 'todo',
+        isResolved: false,
+      },
+    ],
+    search: [],
+  }
+  const fetchMock = vi.fn<typeof fetch>((input, init) => {
+    if (requestUrl(input) === '/api/sessions/session-a/wait-candidates') {
+      return Promise.resolve(jsonResponse(candidates))
+    }
+    if (
+      requestUrl(input) === '/api/sessions/session-a/later' &&
+      init?.method === 'POST'
+    ) {
+      return Promise.resolve(new Response(null, { status: 204 }))
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const currentSession = {
+    ...session('session-a', 'Prepare a sample feature'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare a sample feature',
+      priority: null,
+    },
+  }
+  const childSession = {
+    ...session(
+      'session-b',
+      'Review a child session',
+      'in_progress',
+      8,
+      'sample project',
+      { id: 'session-a', title: 'Prepare a sample feature' },
+    ),
+    task: {
+      id: 'fixture-child-task',
+      number: 42,
+      title: 'Review a child session',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [currentSession, childSession],
+  })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+
+  const candidateTitles = Array.from(
+    container.querySelectorAll('.wait-palette-row-title strong'),
+    (title) => title.textContent,
+  )
+  expect(candidateTitles).toEqual([
+    'Complete a sample dependency',
+    'Review a child session',
+  ])
+  const taskRow = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('.wait-palette-row'),
+  ).find((row) => row.textContent.includes('Complete a sample dependency'))
+  if (taskRow === undefined) {
+    throw new Error('The related task candidate was not rendered')
+  }
+  await act(async () => {
+    taskRow.click()
+    await flushAsyncState()
+  })
+  await act(async () => {
+    const waitButton =
+      container.querySelector<HTMLButtonElement>('.wait-palette-wait')
+    if (waitButton === null) throw new Error('Wait action was not rendered')
+    waitButton.click()
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    paletteOpen: container.querySelector('.wait-palette') !== null,
+    requests: fetchMock.mock.calls.filter(([input, init]) => {
+      const url = requestUrl(input)
+      return (
+        url.includes('/wait-candidates') ||
+        (url === '/api/sessions/session-a/later' && init?.method === 'POST')
+      )
+    }),
+  })
+  expect(snapshot()).toEqual({
+    paletteOpen: false,
+    requests: [
+      ['/api/sessions/session-a/wait-candidates'],
+      [
+        '/api/sessions/session-a/later',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{"preset":"until_done","targets":["fixture-target-task"]}',
         },
       ],
     ],
@@ -6787,7 +6913,7 @@ it('disables Back now and preset shortcuts while a Later request is pending', as
   })
 
   expect(snapshot()).toEqual({
-    menuItemsDisabled: [true, true, true, true, true, true],
+    menuItemsDisabled: [true, true, true, true, true, true, true],
     requests: [
       [
         '/api/sessions/session-later/later',
@@ -6939,7 +7065,7 @@ it('accepts a new Later preset after a failed request reloads its menu', async (
   })
   expect(menuSnapshot()).toEqual({
     isOpen: true,
-    disabledItems: [false, false, false, false, false],
+    disabledItems: [false, false, false, false, false, false],
   })
   await act(async () => {
     dispatchKey(window, '2')
@@ -7071,7 +7197,7 @@ it.each([
 
   expect(snapshot()).toEqual({
     message: 'Could not load return times.',
-    disabled: [true, true, true, true, true],
+    disabled: [true, true, true, true, true, false],
   })
 })
 

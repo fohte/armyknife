@@ -10,6 +10,9 @@ import {
   Users,
   X,
 } from 'lucide-react'
+import { useRef } from 'react'
+
+import { useFocusTrap } from '#components/use-focus-trap'
 
 export type WaitCandidateKind = 'task' | 'pull-request' | 'issue' | 'session'
 export type WaitPaletteScope =
@@ -18,6 +21,7 @@ export type WaitPaletteScope =
 export type WaitCandidate = {
   id: string
   kind: WaitCandidateKind
+  reference?: string
   title: string
   number?: number
   detail?: string
@@ -39,6 +43,9 @@ type WaitPaletteProps = {
   selectionMode?: 'multiple' | 'single'
   isMobile?: boolean
   isWaiting?: boolean
+  isLoading?: boolean
+  isSubmitting?: boolean
+  error?: string | null
   onQueryChange?: (query: string) => void
   onScopeChange?: (scope: WaitPaletteScope) => void
   onToggleCandidate?: (candidate: WaitCandidate) => void
@@ -213,6 +220,9 @@ export function WaitPalette({
   selectionMode = 'multiple',
   isMobile = false,
   isWaiting = false,
+  isLoading = false,
+  isSubmitting = false,
+  error = null,
   onQueryChange,
   onScopeChange,
   onToggleCandidate,
@@ -222,6 +232,13 @@ export function WaitPalette({
   onCreateTask,
   onLinkTask,
 }: WaitPaletteProps) {
+  const dialogRef = useRef<HTMLElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  useFocusTrap({
+    containerRef: dialogRef,
+    initialFocusRef: searchRef,
+    isActive: true,
+  })
   const selectedIds = new Set(selectedCandidates.map(({ id }) => id))
   const noTask = sessionTask === null
   const actionLabel =
@@ -253,10 +270,23 @@ export function WaitPalette({
         aria-modal="true"
         className="wait-palette"
         role="dialog"
+        ref={dialogRef}
+        tabIndex={-1}
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
             event.preventDefault()
             onCancel?.()
+            return
+          }
+          if (
+            event.key === 'Enter' &&
+            (event.metaKey || event.ctrlKey) &&
+            !noTask &&
+            !isSubmitting &&
+            selectedCandidates.length > 0
+          ) {
+            event.preventDefault()
+            onWait?.()
           }
         }}
       >
@@ -301,6 +331,7 @@ export function WaitPalette({
             <input
               aria-label="Search sessions, tasks, issues, and pull requests"
               placeholder="Search sessions, tasks, issues, and PRs…"
+              ref={searchRef}
               value={query}
               onChange={(event) => onQueryChange?.(event.currentTarget.value)}
             />
@@ -350,6 +381,16 @@ export function WaitPalette({
             </aside>
           ) : (
             <>
+              {error === null ? null : (
+                <p className="wait-palette-message" role="alert">
+                  {error}
+                </p>
+              )}
+              {isLoading ? (
+                <p className="wait-palette-message" role="status">
+                  Loading candidates…
+                </p>
+              ) : null}
               <CandidateGroup
                 activeCandidateId={activeCandidateId}
                 candidates={visibleCandidates(relatedCandidates)}
@@ -384,11 +425,17 @@ export function WaitPalette({
               ) : null}
               <button
                 className="wait-palette-wait"
-                disabled={noTask || selectedCandidates.length === 0}
+                disabled={
+                  noTask || selectedCandidates.length === 0 || isSubmitting
+                }
                 type="button"
                 onClick={onWait}
               >
-                {noTask ? 'Link a tq task to continue' : actionLabel}
+                {isSubmitting
+                  ? 'Saving…'
+                  : noTask
+                    ? 'Link a tq task to continue'
+                    : actionLabel}
               </button>
             </>
           ) : (
@@ -406,11 +453,17 @@ export function WaitPalette({
               </div>
               <button
                 className="wait-palette-wait"
-                disabled={noTask || selectedCandidates.length === 0}
+                disabled={
+                  noTask || selectedCandidates.length === 0 || isSubmitting
+                }
                 type="button"
                 onClick={onWait}
               >
-                {noTask ? 'Link a tq task to continue' : actionLabel}
+                {isSubmitting
+                  ? 'Saving…'
+                  : noTask
+                    ? 'Link a tq task to continue'
+                    : actionLabel}
                 <kbd>⌘ ↵</kbd>
               </button>
             </>

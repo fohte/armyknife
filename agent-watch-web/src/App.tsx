@@ -32,6 +32,7 @@ import { usePendingMergeRetryNavigation } from '#use-pending-merge-retry-navigat
 import { useSessionClose } from '#use-session-close'
 import { useSessionLaunch } from '#use-session-launch'
 import { useSessionRefreshRevisions } from '#use-session-refresh-revisions'
+import { useWaitPalette } from '#use-wait-palette'
 
 export function App() {
   return (
@@ -184,10 +185,14 @@ function AppContent() {
     laterTimesError,
     laterSubmissionInFlight,
     laterMutationPending,
+    waitPaletteSubmissionError,
+    waitPaletteOpen,
     openLater,
     closeLater,
+    openWaitPalette,
     submitLater,
     submitBackNow,
+    submitWaitForTargets,
   } = useLaterSessionActions({
     isMobile,
     sessions,
@@ -227,6 +232,11 @@ function AppContent() {
     conversationOpen: mobileConversationOpen,
     runOperation: runSessionOperation,
     startAsyncAction,
+  })
+  const waitPalette = useWaitPalette({
+    sessionId: waitPaletteOpen ? laterSessionId : null,
+    sessions: sessionsWithElapsedTime,
+    recentSessionIds,
   })
 
   const closeDoneSession = useCallback(
@@ -359,6 +369,7 @@ function AppContent() {
     closeLater,
     closeSession: requestCloseSession,
     submitLater,
+    openWaitPalette,
     navigableSessions: inboxSort.navigableSessions,
     openLater,
     selectedId,
@@ -500,6 +511,9 @@ function AppContent() {
           needsActionCount,
           composerFocusRequest,
           laterSession,
+          waitPaletteOpen,
+          waitPalette,
+          waitPaletteSubmissionError,
           laterTimes,
           laterTimesError,
           laterMutationPending,
@@ -555,6 +569,8 @@ function AppContent() {
           laterSubmissionInFlight,
           submitLater,
           submitBackNow,
+          openWaitPalette,
+          submitWaitForTargets,
           dispatchSessionOperation,
           selectSession,
           orderedSessions,

@@ -139,6 +139,16 @@ export const DesktopShowsExistingWaits: Story = {
   },
 }
 
+export const DesktopLoadsCandidates: Story = {
+  name: 'The desktop palette shows a loading state while candidates arrive',
+  args: { isLoading: true },
+}
+
+export const DesktopCannotLoadCandidates: Story = {
+  name: 'The desktop palette reports when candidates cannot be loaded',
+  args: { error: 'Could not load wait candidates.' },
+}
+
 export const DesktopShowsNoTaskActions: Story = {
   name: 'The desktop palette offers task creation and linking when no task is linked',
   args: {

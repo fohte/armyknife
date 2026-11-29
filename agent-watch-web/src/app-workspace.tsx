@@ -15,6 +15,7 @@ import { ResizableColumns } from '#components/resizable-columns'
 import { SessionCloseConfirmation } from '#components/session-close-confirmation'
 import { SessionDiscardConfirmation } from '#components/session-discard-confirmation'
 import { UpdateNotice } from '#components/update-notice'
+import { WaitPalette } from '#components/wait-palette'
 import type { InboxSort } from '#inbox-sort'
 import type { LaunchSessionRequest } from '#new-session-api'
 import type { useSessionHistory } from '#session-history'
@@ -25,6 +26,7 @@ import type { useNewSession } from '#use-new-session'
 import type { useSavedInboxViews } from '#use-saved-inbox-views'
 import type { SessionDiscardConfirmationState } from '#use-session-close'
 import type { PendingLaunchView } from '#use-session-launch'
+import type { WaitPaletteState } from '#use-wait-palette'
 
 type AppWorkspaceState = {
   isMobile: boolean
@@ -60,6 +62,9 @@ type AppWorkspaceState = {
   needsActionCount: number
   composerFocusRequest: { sessionId: string; requestId: number } | null
   laterSession: Session | undefined
+  waitPaletteOpen: boolean
+  waitPalette: WaitPaletteState
+  waitPaletteSubmissionError: string | null
   laterTimes: LaterPresetTimes | null
   laterTimesError: boolean
   laterMutationPending: boolean
@@ -111,6 +116,8 @@ type AppWorkspaceActions = {
   laterSubmissionInFlight: { current: boolean }
   submitLater: (id: string, preset: LaterPreset) => void
   submitBackNow: (id: string) => void
+  openWaitPalette: (id: string) => void
+  submitWaitForTargets: (targets: readonly string[]) => void
   dispatchSessionOperation: (operation: SessionOperation) => void
   selectSession: (id: string) => void
   orderedSessions: readonly Session[]
@@ -381,7 +388,7 @@ export function AppWorkspace({
               : navigation}
           </MobileNavDrawer>
         ) : null}
-        {laterSession !== undefined ? (
+        {laterSession !== undefined && !state.waitPaletteOpen ? (
           <LaterMenu
             sessionTitle={laterSession.title}
             isLater={laterSession.category === 'later'}
@@ -397,9 +404,42 @@ export function AppWorkspace({
             onBackNow={() => {
               actions.submitBackNow(laterSession.id)
             }}
+            onOpenWaitPalette={() => {
+              actions.openWaitPalette(laterSession.id)
+            }}
             onSelect={(preset) => {
               actions.submitLater(laterSession.id, preset)
             }}
+          />
+        ) : null}
+        {laterSession !== undefined && state.waitPaletteOpen ? (
+          <WaitPalette
+            sessionTitle={state.waitPalette.sessionTitle}
+            sessionTask={state.waitPalette.sessionTask}
+            candidates={state.waitPalette.candidates}
+            relatedCandidates={state.waitPalette.relatedCandidates}
+            recentCandidates={state.waitPalette.recentCandidates}
+            selectedCandidates={state.waitPalette.selectedCandidates}
+            query={state.waitPalette.query}
+            activeScope={state.waitPalette.activeScope}
+            isMobile={state.isMobile}
+            isLoading={state.waitPalette.isLoading}
+            isSubmitting={state.laterMutationPending}
+            error={state.waitPalette.error ?? state.waitPaletteSubmissionError}
+            onQueryChange={state.waitPalette.setQuery}
+            onScopeChange={state.waitPalette.setActiveScope}
+            onToggleCandidate={state.waitPalette.toggleCandidate}
+            onRemoveCandidate={state.waitPalette.removeCandidate}
+            onWait={() => {
+              actions.submitWaitForTargets(
+                state.waitPalette.selectedCandidates.flatMap((candidate) =>
+                  candidate.reference === undefined
+                    ? []
+                    : [candidate.reference],
+                ),
+              )
+            }}
+            onCancel={actions.closeLater}
           />
         ) : null}
         {state.commandPaletteOpen ? (

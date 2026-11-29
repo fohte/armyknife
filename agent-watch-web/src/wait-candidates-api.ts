@@ -1,0 +1,51 @@
+import { requestJson } from '#api-requests'
+
+type WaitCandidateRecord = {
+  kind: 'task' | 'pull_request'
+  reference: string
+  title: string
+  state: string
+  isResolved: boolean
+}
+
+type WaitCandidatesResponse = {
+  related: WaitCandidateRecord[]
+  search: WaitCandidateRecord[]
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function isWaitCandidateRecord(value: unknown): value is WaitCandidateRecord {
+  return (
+    isRecord(value) &&
+    (value['kind'] === 'task' || value['kind'] === 'pull_request') &&
+    typeof value['reference'] === 'string' &&
+    typeof value['title'] === 'string' &&
+    typeof value['state'] === 'string' &&
+    typeof value['isResolved'] === 'boolean'
+  )
+}
+
+function isWaitCandidatesResponse(
+  value: unknown,
+): value is WaitCandidatesResponse {
+  return (
+    isRecord(value) &&
+    Array.isArray(value['related']) &&
+    value['related'].every(isWaitCandidateRecord) &&
+    Array.isArray(value['search']) &&
+    value['search'].every(isWaitCandidateRecord)
+  )
+}
+
+export function getWaitCandidates(sessionId: string, query: string) {
+  const search = query.trim()
+  const queryString =
+    search === '' ? '' : `?${new URLSearchParams({ q: search }).toString()}`
+  return requestJson(
+    `/api/sessions/${encodeURIComponent(sessionId)}/wait-candidates${queryString}`,
+    isWaitCandidatesResponse,
+  )
+}
