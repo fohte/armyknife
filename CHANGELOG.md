@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1039](https://github.com/fohte/armyknife/compare/v0.1.1038...v0.1.1039) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent:** ignore Codex dialog rows as drafts ([#2516](https://github.com/fohte/armyknife/issues/2516)) ([09c475f](https://github.com/fohte/armyknife/commit/09c475fb68c8a529dc6857bf89c66072acfae109))
+
 ## [0.1.1038](https://github.com/fohte/armyknife/compare/v0.1.1037...v0.1.1038) (2026-11-29)
 
 
