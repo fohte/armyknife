@@ -505,7 +505,11 @@ it('loads the latest draft and keeps the prior edits available after Use latest 
     await page.getByRole('button', { name: 'Use latest and re-edit' }).click()
   })
   await page.getByRole('button', { name: 'Copy Body edit 2' }).click()
-  await waitForState(() => writeText.mock.calls.length === 1)
+  await waitForState(
+    () =>
+      container.querySelector('.sr-only[role="status"]')?.textContent ===
+      'Body copied',
+  )
 
   const snapshot = () => ({
     title: container.querySelector<HTMLInputElement>(
