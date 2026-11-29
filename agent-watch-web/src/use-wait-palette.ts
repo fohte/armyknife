@@ -17,7 +17,6 @@ export type WaitPaletteState = {
   sessionTitle: string
   sessionCategory: string
   sessionTask: WaitCandidate | null
-  linkedSessionCount: number
   relatedCandidates: readonly WaitCandidate[]
   candidates: readonly WaitCandidate[]
   recentCandidates: readonly WaitCandidate[]
@@ -352,14 +351,6 @@ export function useWaitPalette({
     if (sessionId === null) reset()
   }, [reset, sessionId])
 
-  const linkedSessionCount =
-    currentTask === null
-      ? 1
-      : Math.max(
-          1,
-          sessions.filter(({ task }) => task?.id === currentTask.id).length,
-        )
-
   return {
     sessionTitle: session?.title ?? '',
     sessionCategory: session?.category ?? 'needs_action',
@@ -373,7 +364,6 @@ export function useWaitPalette({
             title: currentTask.title,
             number: currentTask.number,
           },
-    linkedSessionCount,
     relatedCandidates,
     candidates: matchingCandidates,
     recentCandidates,

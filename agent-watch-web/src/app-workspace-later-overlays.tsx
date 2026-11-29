@@ -98,7 +98,6 @@ export function AppWorkspaceLaterOverlays({
       sessionCategory={waitPalette.sessionCategory}
       sessionTask={waitPalette.sessionTask}
       sessionTitle={waitPalette.sessionTitle}
-      linkedSessionCount={waitPalette.linkedSessionCount}
     />
   ) : (
     <LaterMenu

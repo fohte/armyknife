@@ -24,7 +24,6 @@ type WaitPaletteProps = {
   sessionTitle: string
   sessionCategory?: string
   sessionTask: WaitCandidate | null
-  linkedSessionCount?: number
   candidates: readonly WaitCandidate[]
   relatedCandidates?: readonly WaitCandidate[]
   recentCandidates?: readonly WaitCandidate[]
@@ -57,8 +56,12 @@ function selectedCondition(candidate: WaitCandidate) {
       return candidate.number === undefined
         ? `${candidate.title} is closed`
         : `issue #${String(candidate.number)} is closed`
-    case 'session':
-      return `session “${candidate.title}” is done`
+    case 'session': {
+      const task = candidate.sessionDetails?.task
+      return task === null || task === undefined
+        ? `the tq task for session “${candidate.title}” is closed`
+        : `tq #${String(task.number)} is closed`
+    }
   }
 }
 
@@ -68,15 +71,10 @@ function joinedConditions(candidates: readonly WaitCandidate[]) {
   return `${values.slice(0, -1).join(', ')} and ${values.at(-1) ?? ''}`
 }
 
-function sessionCountSentence(count: number, taskNumber: number) {
-  if (count === 1) {
-    return `Saved on tq #${String(taskNumber)}, so its session goes to Later.`
-  }
-  const countDescription =
-    count === 2
-      ? 'both of its sessions'
-      : `all ${String(count)} of its sessions`
-  return `Saved on tq #${String(taskNumber)}, so ${countDescription} go to Later.`
+function savedBlockersSentence(task: WaitCandidate) {
+  return task.number === undefined
+    ? 'Saved as blockers on its tq task.'
+    : `Saved as blockers on tq #${String(task.number)}.`
 }
 
 function SessionChip({ title, category }: { title: string; category: string }) {
@@ -119,7 +117,6 @@ export function WaitPalette({
   sessionTitle,
   sessionCategory = 'needs_action',
   sessionTask,
-  linkedSessionCount = 1,
   candidates,
   relatedCandidates = [],
   recentCandidates = [],
@@ -198,11 +195,6 @@ export function WaitPalette({
     : selectedCandidates.length === 0
       ? 'Wait'
       : `Wait for ${String(selectedCandidates.length)}`
-  const sessionCountSentenceText =
-    sessionTask === null
-      ? ''
-      : sessionCountSentence(linkedSessionCount, sessionTask.number ?? 0)
-
   return (
     <div
       className="wait-palette-overlay"
@@ -257,7 +249,8 @@ export function WaitPalette({
           }
           if (
             event.key === ' ' &&
-            event.target !== searchRef.current &&
+            event.target instanceof HTMLElement &&
+            event.target.matches('.wait-palette-row') &&
             !noTask &&
             !isSubmitting &&
             activeCandidateId !== null
@@ -349,8 +342,8 @@ export function WaitPalette({
             <aside className="wait-palette-no-task">
               <h2>This session has no tq task</h2>
               <p>
-                What it waits for is saved on its tq task, so every session of
-                that task waits with it. Link a tq task to this session first.
+                What it waits for is saved as blockers on its tq task. Link a tq
+                task to this session first.
               </p>
             </aside>
           ) : (
@@ -392,7 +385,7 @@ export function WaitPalette({
         {!noTask && selectedCandidates.length > 0 ? (
           <div aria-label="Wait summary" className="wait-palette-summary">
             <p>Waits until {joinedConditions(selectedCandidates)}</p>
-            <p>{sessionCountSentenceText}</p>
+            <p>{savedBlockersSentence(sessionTask)}</p>
           </div>
         ) : null}
         {noTask ? null : (

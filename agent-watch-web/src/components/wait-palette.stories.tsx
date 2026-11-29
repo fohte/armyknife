@@ -107,7 +107,6 @@ const meta = {
     sessionTitle: 'Prepare an imaginary announcement',
     sessionCategory: 'in_progress',
     sessionTask: currentTask,
-    linkedSessionCount: 2,
     candidates,
     relatedCandidates: related,
     recentCandidates: recent,

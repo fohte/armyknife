@@ -6650,7 +6650,7 @@ it('opens Later with L and selects a preset with its number key', async () => {
   })
 })
 
-it('opens WaitPalette with 6 and saves selected candidate references', async () => {
+it('renders candidate metadata and saves selected wait references', async () => {
   const candidates = {
     related: [
       {
@@ -6659,6 +6659,9 @@ it('opens WaitPalette with 6 and saves selected candidate references', async () 
         title: 'Complete a sample dependency',
         state: 'in_progress',
         isResolved: false,
+        number: 43,
+        priority: 1,
+        parentTaskNumber: 48,
       },
       {
         kind: 'task',
@@ -6730,14 +6733,25 @@ it('opens WaitPalette with 6 and saves selected candidate references', async () 
     await flushAsyncState()
   })
 
-  const candidateTitles = Array.from(
-    container.querySelectorAll('.wait-palette-row [data-wait-candidate-title]'),
-    (title) => title.textContent,
+  const candidateRows = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('.wait-palette-row'),
+    (row) => ({
+      title:
+        row.querySelector('[data-wait-candidate-title]')?.textContent ?? null,
+      detail:
+        row.querySelector('.wait-palette-row-detail')?.textContent ?? null,
+    }),
   )
-  expect(candidateTitles).toEqual([
-    'Complete a sample dependency',
-    'Track a sample concern',
-    'Review a child session',
+  expect(candidateRows).toEqual([
+    {
+      title: 'Complete a sample dependency',
+      detail: 'tq task · P1 · subtask of #48 · waits until it is closed',
+    },
+    {
+      title: 'Track a sample concern',
+      detail: 'Issue · waits until it is closed',
+    },
+    { title: 'Review a child session', detail: null },
   ])
   const taskRow = Array.from(
     container.querySelectorAll<HTMLButtonElement>('.wait-palette-row'),

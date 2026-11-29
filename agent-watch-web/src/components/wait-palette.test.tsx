@@ -67,7 +67,6 @@ function renderPalette(
         sessionTitle="Prepare an imaginary announcement"
         sessionCategory="in_progress"
         sessionTask={task}
-        linkedSessionCount={2}
         candidates={[pullRequest, issue]}
         relatedCandidates={[task, session]}
         recentCandidates={[]}
@@ -205,7 +204,7 @@ it('shows Wait and the empty state when nothing is selected', () => {
   })
 })
 
-it('shows the selected conditions and the number of linked sessions', () => {
+it('shows the selected conditions and the tq task receiving the blockers', () => {
   renderPalette({ selectedCandidates: [pullRequest, task] })
 
   const snapshot = () => ({
@@ -221,11 +220,25 @@ it('shows the selected conditions and the number of linked sessions', () => {
   expect(snapshot()).toEqual({
     summary: [
       'Waits until PR #821 is merged and tq #713 is closed',
-      'Saved on tq #713, so both of its sessions go to Later.',
+      'Saved as blockers on tq #713.',
     ],
     label: 'Wait for 2⌘ ↵',
     disabled: false,
   })
+})
+
+it('describes a selected session by its linked task', () => {
+  renderPalette({ selectedCandidates: [session] })
+
+  const snapshot = () =>
+    Array.from(
+      container.querySelectorAll('.wait-palette-summary p'),
+      (line) => line.textContent,
+    )
+  expect(snapshot()).toEqual([
+    'Waits until tq #713 is closed',
+    'Saved as blockers on tq #713.',
+  ])
 })
 
 it('moves with arrow keys and toggles the active candidate with Space', () => {
@@ -301,6 +314,33 @@ it('keeps spaces available for search while a candidate is active', () => {
   let spaceEvent: KeyboardEvent | undefined
   act(() => {
     spaceEvent = pressKey(input, ' ')
+  })
+
+  const snapshot = () => ({
+    defaultPrevented: spaceEvent?.defaultPrevented,
+    toggledCandidates: onToggleCandidate.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    defaultPrevented: false,
+    toggledCandidates: [],
+  })
+})
+
+it('leaves Space activation to a focused non-candidate button', () => {
+  const onToggleCandidate = vi.fn<(candidate: WaitCandidate) => void>()
+  renderPalette({
+    activeCandidateId: task.id,
+    onToggleCandidate,
+    selectedCandidates: [pullRequest],
+  })
+  const waitButton =
+    container.querySelector<HTMLButtonElement>('.wait-palette-wait')
+  if (waitButton === null) throw new Error('Wait button was not rendered')
+  waitButton.focus()
+
+  let spaceEvent: KeyboardEvent | undefined
+  act(() => {
+    spaceEvent = pressKey(waitButton, ' ')
   })
 
   const snapshot = () => ({
@@ -393,28 +433,14 @@ it('keeps load and submission errors with the same copy distinct', () => {
 
 it.each([false, true])(
   'shows the no-task message without search or footer on mobile=%s',
-  async (isMobile) => {
-    const onCancel = vi.fn<() => void>()
+  (isMobile) => {
     renderPalette({
       isMobile,
-      onCancel,
       sessionTask: null,
       candidates: [],
       relatedCandidates: [],
       recentCandidates: [],
     })
-    const dialog = container.querySelector<HTMLElement>('[role="dialog"]')
-    const cancel = container.querySelector<HTMLButtonElement>(
-      '.wait-palette-cancel',
-    )
-
-    if (isMobile) {
-      if (cancel === null) throw new Error('Mobile Cancel was not rendered')
-      await userEvent.click(cancel)
-    } else if (dialog !== null) {
-      dialog.focus()
-      await userEvent.keyboard('{Escape}')
-    }
 
     const snapshot = () => ({
       searchCount: container.querySelectorAll('.wait-palette-search').length,
@@ -431,7 +457,6 @@ it.each([false, true])(
       description: container.querySelector('.wait-palette-no-task p')
         ?.textContent,
       cancelCount: container.querySelectorAll('.wait-palette-cancel').length,
-      cancelCalls: onCancel.mock.calls,
     })
     expect(snapshot()).toEqual({
       searchCount: 0,
@@ -440,9 +465,33 @@ it.each([false, true])(
       chips: ['› Later until done…', 'Prepare an imaginary announcement'],
       heading: 'This session has no tq task',
       description:
-        'What it waits for is saved on its tq task, so every session of that task waits with it. Link a tq task to this session first.',
+        'What it waits for is saved as blockers on its tq task. Link a tq task to this session first.',
       cancelCount: isMobile ? 1 : 0,
-      cancelCalls: [[]],
     })
   },
 )
+
+it('closes the desktop no-task palette with Escape', async () => {
+  const onCancel = vi.fn<() => void>()
+  renderPalette({ sessionTask: null, onCancel })
+  const dialog = container.querySelector<HTMLElement>('[role="dialog"]')
+  if (dialog === null) throw new Error('WaitPalette dialog was not rendered')
+  dialog.focus()
+
+  await userEvent.keyboard('{Escape}')
+
+  expect(onCancel.mock.calls).toEqual([[]])
+})
+
+it('closes the iPhone no-task palette with Cancel', async () => {
+  const onCancel = vi.fn<() => void>()
+  renderPalette({ isMobile: true, sessionTask: null, onCancel })
+  const cancel = container.querySelector<HTMLButtonElement>(
+    '.wait-palette-cancel',
+  )
+  if (cancel === null) throw new Error('Mobile Cancel was not rendered')
+
+  await userEvent.click(cancel)
+
+  expect(onCancel.mock.calls).toEqual([[]])
+})
