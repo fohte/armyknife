@@ -8,6 +8,7 @@ import { App } from '#App'
 import { formatMessageTime } from '#components/message-time'
 import { NEW_SESSION_DRAFT_STORAGE_KEY } from '#new-session-draft'
 import { readSavedInboxViews } from '#saved-inbox-views'
+import { useSessionHistory } from '#session-history'
 import type { Session, SessionsResponse } from '#types'
 
 const capturedFeed = vi.hoisted(() => ({
@@ -114,6 +115,53 @@ function session(
   }
 }
 
+function SessionHistoryProbe() {
+  const history = useSessionHistory()
+  return (
+    <>
+      <output
+        data-history-state={JSON.stringify({
+          selectedId: history.selectedId,
+          messageId: history.messageId,
+          conversationOpen: history.conversationOpen,
+        })}
+      />
+      <button
+        data-serialize-link="true"
+        onClick={() => {
+          history.navigate(
+            (current) => ({ ...current, view: 'board' }),
+            'replace',
+          )
+        }}
+        type="button"
+      >
+        Serialize linked message
+      </button>
+      <button
+        data-switch-session="true"
+        onClick={() => {
+          history.navigate(
+            (current) => ({ ...current, selectedId: 'fixture-next-session' }),
+            'replace',
+          )
+        }}
+        type="button"
+      >
+        Switch session
+      </button>
+    </>
+  )
+}
+
+function renderSessionHistoryProbe() {
+  const appRoot = createRoot(container)
+  root = appRoot
+  act(() => {
+    appRoot.render(<SessionHistoryProbe />)
+  })
+}
+
 function projectSessions(): Session[] {
   return [
     session(
@@ -179,6 +227,64 @@ const openSessionCases = [
     activation: 'keyboard',
   },
 ] as const
+
+it('reads and serializes the linked message URL parameter', () => {
+  window.history.replaceState(
+    null,
+    '',
+    '/?session=fixture-session&message=fixture-message',
+  )
+  renderSessionHistoryProbe()
+  const parsedState = container
+    .querySelector('output')
+    ?.getAttribute('data-history-state')
+  const serializeButton = container.querySelector<HTMLButtonElement>(
+    '[data-serialize-link="true"]',
+  )
+  act(() => {
+    serializeButton?.click()
+  })
+
+  const snapshot = () => ({
+    parsedState,
+    serializedUrl: window.location.search,
+  })
+
+  expect(snapshot()).toEqual({
+    parsedState:
+      '{"selectedId":"fixture-session","messageId":"fixture-message","conversationOpen":true}',
+    serializedUrl:
+      '?session=fixture-session&message=fixture-message&view=board&screen=conversation',
+  })
+})
+
+it('clears the linked message when the selected session changes', () => {
+  window.history.replaceState(
+    null,
+    '',
+    '/?session=fixture-session&message=fixture-message',
+  )
+  renderSessionHistoryProbe()
+  const switchButton = container.querySelector<HTMLButtonElement>(
+    '[data-switch-session="true"]',
+  )
+  act(() => {
+    switchButton?.click()
+  })
+
+  const snapshot = () => ({
+    state: container
+      .querySelector('output')
+      ?.getAttribute('data-history-state'),
+    url: window.location.search,
+  })
+
+  expect(snapshot()).toEqual({
+    state:
+      '{"selectedId":"fixture-next-session","messageId":null,"conversationOpen":true}',
+    url: '?session=fixture-next-session&screen=conversation',
+  })
+})
 
 it('keeps the Board updated from the session feed while it is active', () => {
   renderApp()
@@ -1565,6 +1671,252 @@ it('opens the session and screen encoded in a mobile URL', () => {
     screen: 'conversation',
     conversationTitle: 'Second session',
     url: '?session=session-b&screen=conversation',
+  })
+})
+
+it('clears a pending message link when returning to the mobile inbox', () => {
+  window.history.replaceState(
+    {
+      agentWatchSessionHistory: {
+        previousNavigation: {
+          selectedId: 'fixture-session',
+          messageId: 'fixture-previous-message',
+          view: 'inbox',
+          conversationOpen: false,
+          newSessionMode: null,
+        },
+      },
+    },
+    '',
+    '/?session=fixture-session&message=fixture-message',
+  )
+  mobileViewportMatches = true
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('fixture-session', 'Linked session')],
+  })
+  const backButton = container.querySelector<HTMLButtonElement>(
+    '[aria-label="Back to Inbox"]',
+  )
+  act(() => {
+    backButton?.click()
+  })
+
+  const snapshot = () => ({
+    screen: container
+      .querySelector('.agent-watch-shell')
+      ?.getAttribute('data-mobile-screen'),
+    url: window.location.search,
+  })
+
+  expect(snapshot()).toEqual({
+    screen: 'inbox',
+    url: '?session=fixture-session',
+  })
+})
+
+it.each([
+  {
+    role: 'user',
+    mobile: false,
+    message: {
+      type: 'user' as const,
+      id: 'fixture-user-message',
+      text: 'A linked user message.',
+    },
+  },
+  {
+    role: 'user',
+    mobile: true,
+    message: {
+      type: 'user' as const,
+      id: 'fixture-user-message',
+      text: 'A linked user message.',
+    },
+  },
+  {
+    role: 'assistant',
+    mobile: false,
+    message: {
+      type: 'assistant' as const,
+      id: 'fixture-assistant-message',
+      text: 'A linked assistant message.',
+    },
+  },
+  {
+    role: 'assistant',
+    mobile: true,
+    message: {
+      type: 'assistant' as const,
+      id: 'fixture-assistant-message',
+      text: 'A linked assistant message.',
+    },
+  },
+])(
+  'lands on a loaded $role message for mobile=$mobile',
+  async ({ mobile, message }) => {
+    window.history.replaceState(
+      null,
+      '',
+      `/?session=fixture-session&message=${message.id}`,
+    )
+    mobileViewportMatches = mobile
+    const initialResponse = {
+      messages: [message],
+      backgroundTasks: [],
+      start: 0,
+      total: 1,
+      hasUnansweredProposal: false,
+      activeQuestionIndex: null,
+      stableStart: 0,
+      stableEnd: 1,
+      stableDigest: 'fixture-digest',
+    }
+    const fetcher = vi.fn<typeof fetch>((input) => {
+      const url = requestUrl(input)
+      if (url === '/api/sessions/fixture-session/messages?limit=100') {
+        return Promise.resolve(jsonResponse(initialResponse))
+      }
+      if (url === '/api/sessions/fixture-session/actions') {
+        return Promise.resolve(
+          jsonResponse({
+            message: true,
+            answerQuestion: true,
+            permission: { approve: true, reject: true },
+            openInTerminal: true,
+            interrupt: true,
+            rewind: false,
+          }),
+        )
+      }
+      return mockPendingResponse()
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const scrollIntoView = vi
+      .spyOn(HTMLElement.prototype, 'scrollIntoView')
+      .mockImplementation(() => undefined)
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [session('fixture-session', 'Linked session')],
+    })
+    await vi.waitFor(() => {
+      if (window.location.search.includes('message=')) {
+        throw new Error('Linked message has not been consumed')
+      }
+    })
+
+    const target = container.querySelector<HTMLElement>(
+      `[data-message-id="${message.id}"]`,
+    )
+    const scrollOptions = scrollIntoView.mock.calls.flatMap(
+      ([options], index) =>
+        scrollIntoView.mock.contexts[index] === target ? [options] : [],
+    )
+    const snapshot = () => ({
+      targetLoaded: target !== null,
+      highlighted:
+        target?.getAttribute('data-conversation-message-highlighted') ?? null,
+      scrollOptions,
+      url: window.location.search,
+      mobileScreen:
+        container
+          .querySelector('.agent-watch-shell')
+          ?.getAttribute('data-mobile-screen') ?? null,
+    })
+
+    expect(snapshot()).toEqual({
+      targetLoaded: true,
+      highlighted: 'true',
+      scrollOptions: [{ block: 'center', behavior: 'instant' }],
+      url: '?session=fixture-session&screen=conversation',
+      mobileScreen: mobile ? 'conversation' : 'inbox',
+    })
+  },
+)
+
+it('opens the latest messages when the link target is outside the loaded page', async () => {
+  window.history.replaceState(
+    null,
+    '',
+    '/?session=fixture-session&message=fixture-not-loaded',
+  )
+  const latestMessage = {
+    type: 'assistant' as const,
+    id: 'fixture-latest-message',
+    text: 'The latest loaded message.',
+  }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url === '/api/sessions/fixture-session/messages?limit=100') {
+      return Promise.resolve(
+        jsonResponse({
+          messages: [latestMessage],
+          backgroundTasks: [],
+          start: 0,
+          total: 101,
+          hasUnansweredProposal: false,
+          activeQuestionIndex: null,
+          stableStart: 0,
+          stableEnd: 1,
+          stableDigest: 'fixture-digest',
+        }),
+      )
+    }
+    if (url === '/api/sessions/fixture-session/actions') {
+      return Promise.resolve(
+        jsonResponse({
+          message: true,
+          answerQuestion: true,
+          permission: { approve: true, reject: true },
+          openInTerminal: true,
+          interrupt: true,
+          rewind: false,
+        }),
+      )
+    }
+    return mockPendingResponse()
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const scrollIntoView = vi
+    .spyOn(HTMLElement.prototype, 'scrollIntoView')
+    .mockImplementation(() => undefined)
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('fixture-session', 'Linked session')],
+  })
+  await vi.waitFor(() => {
+    if (window.location.search.includes('message=')) {
+      throw new Error('Unavailable linked message has not been consumed')
+    }
+  })
+
+  const latestTarget = container.querySelector<HTMLElement>(
+    `[data-message-id="${latestMessage.id}"]`,
+  )
+  const scrollOptions = scrollIntoView.mock.calls.flatMap(([options], index) =>
+    scrollIntoView.mock.contexts[index] === latestTarget ? [options] : [],
+  )
+  const snapshot = () => ({
+    latestMessageVisible: latestTarget?.textContent,
+    linkedMessageLoaded:
+      container.querySelector('[data-message-id="fixture-not-loaded"]') !==
+      null,
+    highlighted:
+      latestTarget?.getAttribute('data-conversation-message-highlighted') ??
+      null,
+    scrollOptions,
+    url: window.location.search,
+  })
+
+  expect(snapshot()).toEqual({
+    latestMessageVisible: 'The latest loaded message.',
+    linkedMessageLoaded: false,
+    highlighted: null,
+    scrollOptions: [],
+    url: '?session=fixture-session&screen=conversation',
   })
 })
 

@@ -30,6 +30,7 @@ type AppWorkspaceState = {
   isMobile: boolean
   view: 'inbox' | 'board'
   selectedId: string | null
+  messageId: string | null
   selectedSession: Session | undefined
   showMobileConversation: boolean
   newSessionMode: 'form' | 'palette' | null
@@ -120,6 +121,7 @@ type AppWorkspaceActions = {
     command: Extract<PaletteItem, { type: 'command' }>,
   ) => unknown
   navigate: ReturnType<typeof useSessionHistory>['navigate']
+  clearLinkedMessage: () => void
   closeMobileNav: () => void
   dismissUpdateNotice: (version: string) => void
 }
@@ -261,6 +263,8 @@ export function AppWorkspace({
           inboxProps={inboxProps}
           sessions={state.sessions}
           selectedSession={state.selectedSession}
+          linkedMessageId={state.messageId}
+          onLinkedMessageConsumed={actions.clearLinkedMessage}
           sessionRefreshRevisions={state.sessionRefreshRevisions}
           isMobile={state.isMobile}
           showMobileConversation={state.showMobileConversation}

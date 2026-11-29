@@ -97,11 +97,13 @@ function AppContent() {
   const [sessionsReceivedAt, setSessionsReceivedAt] = useState(() => Date.now())
   const {
     selectedId,
+    messageId,
     view,
     conversationOpen: mobileConversationOpen,
     newSessionMode,
     backFromNewSession,
     backToInbox,
+    clearLinkedMessage,
     navigate,
     replaceNewSessionWithSession,
   } = useSessionHistory()
@@ -468,6 +470,7 @@ function AppContent() {
           isMobile,
           view,
           selectedId,
+          messageId,
           selectedSession,
           showMobileConversation,
           newSessionMode,
@@ -560,6 +563,7 @@ function AppContent() {
           focusSession,
           runPaletteCommand,
           navigate,
+          clearLinkedMessage,
           closeMobileNav,
           dismissUpdateNotice: setDismissedVersion,
         }}
