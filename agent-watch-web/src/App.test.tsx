@@ -4285,6 +4285,14 @@ it.each([
     await act(async () => {
       await flushAsyncState()
     })
+    const selectionSnapshot = () => ({
+      selectedTitle: readSelectedTitle(),
+      selectedId: new URLSearchParams(window.location.search).get('session'),
+    })
+    expect(selectionSnapshot()).toEqual({
+      selectedTitle: 'Previous session',
+      selectedId: 'session-before',
+    })
     clickButton('.async-action-activity-button')
 
     const row = container.querySelector<HTMLElement>(
