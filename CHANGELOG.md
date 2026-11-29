@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1042](https://github.com/fohte/armyknife/compare/v0.1.1041...v0.1.1042) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** open linked messages ([#2522](https://github.com/fohte/armyknife/issues/2522)) ([e7f6a55](https://github.com/fohte/armyknife/commit/e7f6a5566cb9b38fe75189f2dfa12f3e0898c93f))
+
 ## [0.1.1041](https://github.com/fohte/armyknife/compare/v0.1.1040...v0.1.1041) (2026-11-29)
 
 
