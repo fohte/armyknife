@@ -2122,7 +2122,7 @@ it('summarizes deleted body lines without showing the base value in comparison',
       <ReviewDocumentPanel
         summary={summary}
         frontmatter={{}}
-        body="## Why\nretain"
+        body={'## Why\nretain'}
         conflict="compare"
         baseDocument={{
           id: summary.id,
