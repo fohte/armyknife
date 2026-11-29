@@ -34,7 +34,9 @@ pub enum ProposalCommands {
 
 The title and each option label are required. There must be 2 to 9 options,
 and at most one option may be recommended. Optional fields are summary,
-description, pros, cons, and recommended."#
+description, pros, cons, and recommended.
+
+The summary and option descriptions shown on the card can embed local PNG, JPEG, GIF, or WebP images using `![](<absolute path>)`."#
     )]
     Add(AddArgs),
     /// Replace one of this session's pending proposals from JSON read from stdin
