@@ -503,7 +503,7 @@ it('loads the latest draft and keeps the prior edits available after Use latest 
     previousEdits: [
       { text: 'PR titleMy titleCopy', copy: 'Copy' },
       {
-        text: 'Body- My draft body.Copy',
+        text: 'BodyRemoved: Original draft body.- My draft body.Copy',
         copy: 'Copy',
       },
     ],
@@ -578,9 +578,9 @@ it('keeps edits from each re-edit available after another rewrite', async () => 
     body: 'Another latest draft body.',
     previousEdits: [
       'PR titleMy titleCopy',
-      'Body- My draft body.Copy',
+      'BodyRemoved: Original draft body.- My draft body.Copy',
       'PR titleSecond titleCopy',
-      'BodySecond draft body.Copy',
+      'BodyRemoved: Latest draft body.Second draft body.Copy',
     ],
   })
 })
@@ -722,7 +722,7 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
       rows: [
         {
           field: 'title',
-          actor: 'You changed this',
+          actor: 'You changed this · Keep will use Yours',
           values: [
             { label: 'Yours', lines: ['My title'] },
             { label: 'Latest', lines: ['Agent title'] },
@@ -730,7 +730,7 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
         },
         {
           field: 'unchanged',
-          actor: 'The agent changed this',
+          actor: 'The agent changed this · Keep will use Latest',
           values: [
             { label: 'Yours', lines: [] },
             { label: 'Latest', lines: ['Agent value'] },
@@ -738,7 +738,7 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
         },
         {
           field: 'Body',
-          actor: 'You changed this',
+          actor: 'You changed this · Keep will use Yours',
           values: [
             { label: 'Yours', lines: ['My middle line.'] },
             { label: 'Latest', lines: ['Latest middle line.'] },

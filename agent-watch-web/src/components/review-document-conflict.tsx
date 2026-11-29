@@ -114,13 +114,15 @@ export function ConflictDiff({
   )
 }
 function ConflictFieldCard({ row }: { row: ReviewDocumentConflictField }) {
-  const source = row.keepSource
-  const who =
-    source === 'yours'
-      ? 'You changed this'
-      : row.latest === null
-        ? 'The agent removed this'
+  const who = row.latestChanged
+    ? row.latest === null
+      ? 'The agent removed this'
+      : row.yoursChanged
+        ? 'You changed this'
         : 'The agent changed this'
+    : 'You changed this'
+  const source = who === 'You changed this' ? 'yours' : 'latest'
+  const kept = row.keepSource === 'yours' ? 'Yours' : 'Latest'
 
   return (
     <article className="review-document-conflict-row">
@@ -130,11 +132,23 @@ function ConflictFieldCard({ row }: { row: ReviewDocumentConflictField }) {
           className={`review-document-conflict-actor review-document-conflict-actor--${source}`}
         >
           <i aria-hidden="true" />
-          {who}
+          <span>
+            {who} · Keep will use {kept}
+          </span>
         </span>
       </header>
-      <ConflictValue base={row.base} value={row.yours} source="yours" />
-      <ConflictValue base={row.base} value={row.latest} source="latest" />
+      <ConflictValue
+        base={row.base}
+        value={row.yours}
+        source="yours"
+        changed={row.yoursChanged}
+      />
+      <ConflictValue
+        base={row.base}
+        value={row.latest}
+        source="latest"
+        changed={row.latestChanged}
+      />
     </article>
   )
 }
@@ -143,10 +157,12 @@ function ConflictValue({
   base,
   value,
   source,
+  changed,
 }: {
   base: string | null
   value: string | null
   source: 'yours' | 'latest'
+  changed: boolean
 }) {
   const changedLines = useMemo(
     () =>
@@ -171,6 +187,10 @@ function ConflictValue({
         </span>
       ) : value.length === 0 ? (
         <span className="review-document-conflict-missing">(empty)</span>
+      ) : changed && changedLines.length === 0 ? (
+        <span className="review-document-conflict-missing">
+          (only deletions)
+        </span>
       ) : (
         <pre>
           {changedLines.map((line, index) => (
@@ -265,14 +285,18 @@ function PreviousEdit({
     () =>
       edit.isBodySection === true
         ? diffReviewDocumentLines(edit.before ?? '', edit.value).filter(
-            (line) => line.kind === 'added',
+            (line) => line.kind !== 'context',
           )
         : [],
     [edit.before, edit.isBodySection, edit.value],
   )
   const copyValue =
     edit.isBodySection === true
-      ? changedLines.map((line) => line.text).join('\n')
+      ? changedLines
+          .map((line) =>
+            line.kind === 'removed' ? `Removed: ${line.text}` : line.text,
+          )
+          .join('\n')
       : edit.value
   const { status, copy } = useCopyToClipboard(copyValue)
   return (
@@ -288,6 +312,7 @@ function PreviousEdit({
           <pre>
             {changedLines.map((line, index) => (
               <span key={String(index)}>
+                {line.kind === 'removed' ? 'Removed: ' : ''}
                 {line.text.length === 0 ? '\u00a0' : line.text}
               </span>
             ))}

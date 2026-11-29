@@ -217,22 +217,20 @@ export function ReviewDocumentNavigation({
           {hideTitle && description === null ? null : (
             <div className="review-document-heading">
               {summary.kind === 'pr_draft' ? (
-                hideTitle ? null : (
-                  <label className="review-document-title-field">
-                    <span className="review-document-title-label">
-                      PR title <code>title</code>
-                    </span>
-                    <input
-                      aria-label="Draft title"
-                      className="review-document-title-input"
-                      disabled={!canSave || busy}
-                      value={title}
-                      onChange={(event) => {
-                        onTitleChange?.(event.currentTarget.value)
-                      }}
-                    />
-                  </label>
-                )
+                <label className="review-document-title-field">
+                  <span className="review-document-title-label">
+                    PR title <code>title</code>
+                  </span>
+                  <input
+                    aria-label="Draft title"
+                    className="review-document-title-input"
+                    disabled={!canSave || busy}
+                    value={title}
+                    onChange={(event) => {
+                      onTitleChange?.(event.currentTarget.value)
+                    }}
+                  />
+                </label>
               ) : (
                 <h2 className="review-document-title">
                   {documentTitle(summary, title)}

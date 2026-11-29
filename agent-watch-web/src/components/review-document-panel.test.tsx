@@ -2092,19 +2092,124 @@ it('marks nested conflict rows from the version Keep my version will retain', ()
   expect(snapshot()).toEqual([
     {
       field: 'x.a',
-      actor: 'You changed this',
+      actor: 'You changed this · Keep will use Yours',
       actorClass:
         'review-document-conflict-actor review-document-conflict-actor--yours',
       values: ['1', '(removed in the latest)'],
     },
     {
       field: 'x.b',
-      actor: 'You changed this',
+      actor: 'The agent changed this · Keep will use Yours',
       actorClass:
-        'review-document-conflict-actor review-document-conflict-actor--yours',
+        'review-document-conflict-actor review-document-conflict-actor--latest',
       values: ['(not in your version)', '2'],
     },
   ])
+})
+
+it('summarizes deleted body lines without showing the base value in comparison', () => {
+  const summary = {
+    id: 'fixture-pr-draft',
+    kind: 'pr_draft' as const,
+    target: { repository: 'example/service', branch: 'retry-policy' },
+    isEditor: true,
+    canSave: true,
+    canFinish: true,
+  }
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={summary}
+        frontmatter={{}}
+        body="## Why\nretain"
+        conflict="compare"
+        baseDocument={{
+          id: summary.id,
+          revision: 'fixture-opened-revision',
+          frontmatter: {},
+          body: '## Why\nretain\nremove',
+        }}
+        latestDocument={{
+          id: summary.id,
+          revision: 'fixture-latest-revision',
+          frontmatter: {},
+          body: '## Why\nretain\nagent',
+        }}
+      />,
+    ),
+  )
+
+  const snapshot = () =>
+    Array.from(
+      container.querySelectorAll('.review-document-conflict-row'),
+      (row) => ({
+        field: row.querySelector('header strong')?.textContent,
+        actor: row.querySelector('.review-document-conflict-actor')
+          ?.textContent,
+        values: Array.from(
+          row.querySelectorAll('.review-document-conflict-value'),
+          (value) =>
+            value.querySelector('pre')?.textContent ??
+            value.querySelector('.review-document-conflict-missing')
+              ?.textContent ??
+            null,
+        ),
+      }),
+    )
+  expect(snapshot()).toEqual([
+    {
+      field: '## Why',
+      actor: 'You changed this · Keep will use Yours',
+      values: ['(only deletions)', 'agent'],
+    },
+  ])
+})
+
+it('keeps deleted body lines available in previous edits without diff markers', () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={{
+          id: 'fixture-draft',
+          kind: 'draft',
+          target: { path: 'docs/retry-plan.md' },
+          isEditor: true,
+          canSave: true,
+          canFinish: true,
+        }}
+        frontmatter={{}}
+        body="retain"
+        conflict="reedit"
+        previousEdits={[
+          {
+            field: '## Why',
+            before: 'retain\nremove',
+            value: 'retain',
+            isBodySection: true,
+          },
+        ]}
+      />,
+    ),
+  )
+
+  const snapshot = () => ({
+    heading: container.querySelector('.review-document-reedit-heading span')
+      ?.textContent,
+    edits: Array.from(
+      container.querySelectorAll('.review-document-previous-edits li'),
+      (edit) => ({
+        field: edit.querySelector('strong')?.textContent,
+        value: edit.querySelector('pre')?.textContent,
+        copy: edit.querySelector('button')?.textContent,
+      }),
+    ),
+  })
+  expect(snapshot()).toEqual({
+    heading: 'Loaded the latest. Your edits from before:',
+    edits: [{ field: '## Why', value: 'Removed: remove', copy: 'Copy' }],
+  })
 })
 
 it('keeps a queued draft readable while disabling editing and review actions', async () => {

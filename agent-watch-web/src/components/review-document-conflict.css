@@ -162,12 +162,19 @@
 
 .review-document-conflict-actor {
   display: inline-flex;
+  min-width: 0;
   align-items: center;
   gap: 6px;
   margin-left: auto;
   color: #a1a1aa;
   font-size: 11px;
-  white-space: nowrap;
+  text-align: right;
+  white-space: normal;
+}
+
+.review-document-conflict-actor > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .review-document-conflict-actor i {
