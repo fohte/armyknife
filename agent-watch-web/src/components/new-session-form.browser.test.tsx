@@ -59,7 +59,7 @@ function makeState(overrides: Partial<NewSessionState> = {}): NewSessionState {
     chooseEffortFor: () => undefined,
     setWorktree: () => undefined,
     setInitialMessage: () => undefined,
-    start: () => undefined,
+    start: () => Promise.resolve(),
     clearDraft: () => undefined,
     reset: () => undefined,
     ...overrides,

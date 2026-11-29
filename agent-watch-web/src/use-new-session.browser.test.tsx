@@ -63,6 +63,7 @@ afterEach(() => {
   window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
   container.remove()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 async function renderReadyNewSession() {
@@ -198,6 +199,62 @@ const firstMessageAttachmentCases: {
       attachmentError:
         'brief-17.txt exceeds the limit of 16 attachments per message',
       attachmentCount: 17,
+    },
+  },
+  {
+    name: 'does not start twice while attachment bytes are being encoded',
+    run: async () => {
+      const resolveBytes: ((bytes: ArrayBuffer) => void)[] = []
+      vi.spyOn(Blob.prototype, 'arrayBuffer').mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveBytes.push(resolve)
+          }),
+      )
+      await addFiles([textFile('brief.txt')])
+      const requests: LaunchSessionRequest[] = []
+      let firstStart: Promise<void> | undefined
+      act(() => {
+        firstStart = currentState?.start((request) => requests.push(request))
+      })
+      await vi.waitFor(() => {
+        if (currentState?.isPreparingLaunch !== true)
+          throw new Error('The launch payload is not being prepared')
+      })
+      act(() => {
+        void currentState?.start((request) => requests.push(request))
+      })
+      const resolvePendingRead = resolveBytes.at(0)
+      if (resolvePendingRead === undefined)
+        throw new Error('Expected the file read to wait')
+      resolvePendingRead(new ArrayBuffer(12))
+      if (firstStart === undefined) throw new Error('Expected the first launch')
+      await act(async () => {
+        await firstStart
+      })
+      return {
+        requests,
+        isPreparingLaunch: currentState?.isPreparingLaunch,
+      }
+    },
+    expected: {
+      requests: [
+        {
+          directory: '/fixture/project',
+          engine: 'claude',
+          worktree: false,
+          initialMessage: '',
+          attachments: [
+            {
+              name: 'brief.txt',
+              mimeType: 'text/plain',
+              size: 12,
+              data: 'AAAAAAAAAAAAAAAA',
+            },
+          ],
+        },
+      ],
+      isPreparingLaunch: false,
     },
   },
   {

@@ -4,7 +4,10 @@ import '#components/new-session.css'
 import { Folder } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 
-import { handleAttachmentPaste } from '#components/attachment-preview-list'
+import {
+  handleAttachmentFileInputChange,
+  handleAttachmentPaste,
+} from '#components/attachment-preview-list'
 import { Composer } from '#components/composer'
 import { NewSessionOptionList } from '#components/new-session-option-list'
 import { NewSessionRestoredNotice } from '#components/new-session-restored-notice'
@@ -179,8 +182,11 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
             state.isPreparingLaunch
           }
           attachments={state.attachments}
-          onRemoveAttachment={state.removeAttachment}
+          {...(state.isPreparingLaunch
+            ? {}
+            : { onRemoveAttachment: state.removeAttachment })}
           onAddAttachments={() => fileInputRef.current?.click()}
+          addDisabled={state.isPreparingLaunch}
           sendLabel="Start session"
           sendState={
             choosingDirectory
@@ -239,6 +245,11 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
               }}
               onSelect={skillCompletion.handleSelect}
               onPaste={(event) => {
+                if (state.isPreparingLaunch) {
+                  if (event.clipboardData.files.length > 0)
+                    event.preventDefault()
+                  return
+                }
                 handleAttachmentPaste(event, state.addAttachments)
               }}
               onKeyDown={skillCompletion.handleKeyDown}
@@ -267,11 +278,13 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
           type="file"
           hidden
           multiple
+          disabled={state.isPreparingLaunch}
           onChange={(event) => {
-            const files = Array.from(event.currentTarget.files ?? [])
-            if (files.length > 0) state.addAttachments(files)
-            event.currentTarget.value = ''
-            if (files.length > 0) inputRef.current?.focus()
+            handleAttachmentFileInputChange(
+              event,
+              state.addAttachments,
+              inputRef.current,
+            )
           }}
         />
       </form>

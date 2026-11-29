@@ -76,7 +76,7 @@ export function createNewSessionStoryState(
     setInitialMessage: () => undefined,
     addAttachments: () => undefined,
     removeAttachment: () => undefined,
-    start: () => undefined,
+    start: () => Promise.resolve(),
     clearDraft: () => undefined,
     reset: () => undefined,
     ...overrides,
