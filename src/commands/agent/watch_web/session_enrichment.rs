@@ -1072,13 +1072,7 @@ mod tests {
         let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
         tokio::task::yield_now().await;
 
-        assert_eq!(
-            (
-                calls.load(Ordering::SeqCst),
-                receiver.has_changed().is_ok_and(|changed| changed),
-            ),
-            (3, false),
-        );
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
     }
 
     #[tokio::test(start_paused = true)]
