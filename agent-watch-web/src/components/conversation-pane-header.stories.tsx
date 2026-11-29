@@ -90,7 +90,7 @@ const actions: SessionActions = {
   rewind: false,
 }
 
-const meta = {
+const meta: Meta<typeof ConversationPaneHeader> = {
   component: ConversationPaneHeader,
   parameters: { layout: 'fullscreen' },
   args: {
@@ -122,7 +122,7 @@ const meta = {
       </div>
     ),
   ],
-} satisfies Meta<typeof ConversationPaneHeader>
+}
 
 export default meta
 type Story = StoryObj<typeof meta>
