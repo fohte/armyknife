@@ -12764,6 +12764,147 @@ it('coalesces refresh-key changes while keeping the in-flight response', async (
   })
 })
 
+it('releases resend after its queued refresh while polling queues another', async () => {
+  const messageResponses: Array<(response: Response) => void> = []
+  let pendingMessageRequestCount = 0
+  let requestPollingRefresh: (() => void) | undefined
+  const undeliveredMessage: ChatItem = {
+    type: 'queued_user',
+    content: [{ type: 'text', text: 'Retry the fixture operation.' }],
+    queuedPromptId: 'fixture-undelivered-prompt',
+    undelivered: true,
+  }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      pendingMessageRequestCount += 1
+      return new Promise<Response>((resolve) => {
+        messageResponses.push((response) => {
+          pendingMessageRequestCount -= 1
+          resolve(response)
+        })
+      })
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    if (url.endsWith('/queued-prompts/fixture-undelivered-prompt/resend')) {
+      return Promise.resolve(
+        jsonResponse({
+          ok: true,
+          queuedPromptId: 'fixture-replacement-prompt',
+        }),
+      )
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  const resolveMessages = (index: number) => {
+    const resolve = messageResponses[index]
+    if (resolve === undefined) {
+      throw new Error('Expected a pending message request')
+    }
+    resolve(jsonResponse(messagesResponse([undeliveredMessage])))
+  }
+  const triggerPollingRefresh = () => {
+    if (requestPollingRefresh === undefined) {
+      throw new Error('Expected the conversation refresh callback')
+    }
+    requestPollingRefresh()
+  }
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+
+  function RecoveryHarness() {
+    const [refreshKey, setRefreshKey] = useState(0)
+    requestPollingRefresh = () => {
+      setRefreshKey((current) => current + 1)
+    }
+    return (
+      <AsyncActionFeedbackProvider>
+        <SessionOperationProvider>
+          <ConversationPane
+            session={session}
+            shouldSkipSessionTreeFetch
+            initialSessionTree={[]}
+            refreshKey={refreshKey}
+            sessionTreeRefreshKey={0}
+            onSelectSession={() => undefined}
+          />
+        </SessionOperationProvider>
+      </AsyncActionFeedbackProvider>
+    )
+  }
+
+  act(() => root?.render(<RecoveryHarness />))
+  await waitForState(() => messageResponses.length === 1)
+  await act(async () => {
+    resolveMessages(0)
+    await Promise.resolve()
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.chat-undelivered-primary')?.textContent ===
+      'Resend',
+  )
+  act(() => {
+    triggerPollingRefresh()
+  })
+  await waitForState(() => messageResponses.length === 2)
+  await userEvent.click(
+    requireElement(
+      container.querySelector<HTMLButtonElement>('.chat-undelivered-primary'),
+    ),
+  )
+  await waitForState(() =>
+    fetcher.mock.calls.some(([input]) =>
+      requestUrl(input).endsWith(
+        '/queued-prompts/fixture-undelivered-prompt/resend',
+      ),
+    ),
+  )
+  await waitForState(
+    () => container.querySelector('.chat-undelivered-primary') === null,
+  )
+
+  await act(async () => {
+    resolveMessages(1)
+    await Promise.resolve()
+  })
+  await waitForState(() => messageResponses.length === 3)
+  act(() => {
+    triggerPollingRefresh()
+  })
+  await act(async () => {
+    resolveMessages(2)
+    await Promise.resolve()
+  })
+  await waitForState(() => messageResponses.length === 4)
+  await waitForState(
+    () =>
+      container.querySelector('.chat-undelivered-primary')?.textContent ===
+      'Resend',
+  )
+
+  const snapshot = () => ({
+    messageRequestCount: messageResponses.length,
+    pendingMessageRequestCount,
+    resendButtonText:
+      container.querySelector<HTMLButtonElement>('.chat-undelivered-primary')
+        ?.textContent ?? null,
+    resendButtonDisabled:
+      container.querySelector<HTMLButtonElement>('.chat-undelivered-primary')
+        ?.disabled ?? null,
+  })
+  expect(snapshot()).toEqual({
+    messageRequestCount: 4,
+    pendingMessageRequestCount: 1,
+    resendButtonText: 'Resend',
+    resendButtonDisabled: false,
+  })
+  await act(async () => {
+    resolveMessages(3)
+    await Promise.resolve()
+  })
+})
+
 it('discards a message response after switching away and back to its session', async () => {
   const messageResponses: Array<(response: Response) => void> = []
   let selectedSession = session

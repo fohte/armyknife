@@ -430,6 +430,38 @@ it('discards an undelivered prompt and refreshes the conversation', async () => 
   })
 })
 
+it('reports a single-message resend failure in the band and toast', async () => {
+  const fetchMock = vi.fn<typeof fetch>(() =>
+    Promise.resolve(
+      Response.json({ error: 'attachment unavailable' }, { status: 409 }),
+    ),
+  )
+  const { onRefresh, reached } = refreshSignal()
+  vi.stubGlobal('fetch', fetchMock)
+  renderHarness({ messageIds: [firstMessageId], onRefresh })
+
+  await act(async () => {
+    await userEvent.click(getButton('resend'))
+    await reached
+  })
+
+  expect(partialFailureSnapshot(fetchMock, onRefresh)).toEqual({
+    requests: [
+      {
+        url: `/api/sessions/${sessionId}/queued-prompts/${firstMessageId}/resend`,
+        method: 'POST',
+      },
+    ],
+    busy: 'idle',
+    error: 'attachment unavailable',
+    toast: {
+      title: 'Undelivered message action failed',
+      error: 'Resend failed for message 1 of 1: attachment unavailable',
+    },
+    refreshes: 1,
+  })
+})
+
 it('continues discarding later messages after one discard fails', async () => {
   const fetchMock = vi.fn<typeof fetch>((input) => {
     return Promise.resolve(
