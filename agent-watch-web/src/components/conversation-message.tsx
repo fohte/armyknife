@@ -8,6 +8,7 @@ import type {
 } from '#components/command-result-message'
 import { FileAttachmentCard } from '#components/file-attachment-card'
 import { MarkdownMessage } from '#components/markdown-message'
+import { MessageActions } from '#components/message-actions'
 import { formatMessageTime } from '#components/message-time'
 import { PeerMessage } from '#components/peer-message'
 import {
@@ -99,6 +100,8 @@ export function renderConversationMessage({
     return (
       <UserWithContent
         message={message}
+        isMobile={isMobile}
+        {...(sessionId === undefined ? {} : { sessionId })}
         canRewind={actions?.rewind === true}
         sessionEngine={sessionEngine}
         onRewind={onRewind}
@@ -152,17 +155,24 @@ export function renderConversationMessage({
         : 'chat-assistant-message'
     return (
       <article className={className}>
-        <MarkdownMessage
-          {...(effectiveImageSources === undefined
-            ? {}
-            : { imageSources: effectiveImageSources })}
-          {...(sessionId === undefined ? {} : { sessionId })}
-          {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
-          {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
-          mobile={isMobile}
+        <MessageActions
+          isMobile={isMobile}
+          messageId={message.type === 'assistant' ? message.id : undefined}
+          sessionId={sessionId}
+          text={message.text}
         >
-          {message.text}
-        </MarkdownMessage>
+          <MarkdownMessage
+            {...(effectiveImageSources === undefined
+              ? {}
+              : { imageSources: effectiveImageSources })}
+            {...(sessionId === undefined ? {} : { sessionId })}
+            {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
+            {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
+            mobile={isMobile}
+          >
+            {message.text}
+          </MarkdownMessage>
+        </MessageActions>
       </article>
     )
   }

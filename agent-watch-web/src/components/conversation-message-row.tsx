@@ -24,6 +24,7 @@ function areConversationMessagePropsEqual(
     case 'user_with_content':
       return (
         previous.conversationIndex === next.conversationIndex &&
+        previous.sessionId === next.sessionId &&
         previous.actions?.rewind === next.actions?.rewind &&
         previous.onSelectSession === next.onSelectSession &&
         previous.onRewind === next.onRewind &&
