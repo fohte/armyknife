@@ -24,7 +24,7 @@ CREATE TRIGGER agent_file_delete_session
         DELETE FROM agent_file WHERE session_id = OLD.session_id;
     END;";
 
-static MIGRATION_ENTRIES: [M<'static>; 36] = [
+static MIGRATION_ENTRIES: [M<'static>; 38] = [
     M::up(
         "CREATE TABLE sessions (
             session_id TEXT PRIMARY KEY,
@@ -345,6 +345,8 @@ static MIGRATION_ENTRIES: [M<'static>; 36] = [
         "ALTER TABLE agent_todo ADD COLUMN withdrawal_reason TEXT;
          ALTER TABLE agent_proposal ADD COLUMN withdrawal_reason TEXT;",
     ),
+    M::up("ALTER TABLE watch_web_queued_prompt ADD COLUMN receiver_pid INTEGER;"),
+    M::up("ALTER TABLE watch_web_queued_prompt ADD COLUMN resend_message_id TEXT;"),
 ];
 
 static MIGRATIONS: LazyLock<Migrations<'static>> =
