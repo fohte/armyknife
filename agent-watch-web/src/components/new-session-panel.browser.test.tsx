@@ -494,7 +494,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -508,7 +508,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -521,7 +521,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -596,7 +596,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '/de',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
       skillOptions: ['/deploy', '/describe'],
       activeSkill: '/describe',
     },
@@ -615,7 +615,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '/describe ',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -629,7 +629,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '/deploy ',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -643,7 +643,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '/de',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -663,7 +663,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '$de',
       selectedOption: 'codex-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
       skillOptions: ['$develop'],
       activeSkill: '$develop',
     },
@@ -697,7 +697,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -711,7 +711,22 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'codex-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
+    },
+  },
+  {
+    name: 'Enter on a Codex option row starts Codex',
+    initial: { selectedDirectory, engine: 'codex' },
+    defaultRow: 'model',
+    action: () => key('{Enter}'),
+    expected: {
+      startCalls: [[startRequest('codex')]],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: 'codex-model',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -724,8 +739,8 @@ const keyCases: PanelCase[] = [
       closeCalls: [],
       inputLabel: 'First message',
       inputValue: '',
-      selectedOption: 'codex-worktree',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      selectedOption: 'claude-worktree',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -740,7 +755,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-worktree',
-      checkedValues: ['on', 'Orbit', 'medium'],
+      checkedValues: ['on', 'Orbit', 'medium', 'on', 'Orbit', 'medium'],
     },
   },
   {
@@ -755,7 +770,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-model',
-      checkedValues: ['off', 'Comet', 'high'],
+      checkedValues: ['off', 'Comet', 'high', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -776,7 +791,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-effort',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -791,7 +806,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-model',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -808,7 +823,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: 'task',
       selectedOption: 'codex-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -826,7 +841,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: 'task',
       selectedOption: 'codex-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -844,7 +859,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: 'task',
       selectedOption: 'claude-model',
-      checkedValues: ['off', 'Comet', 'high'],
+      checkedValues: ['off', 'Comet', 'high', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -868,7 +883,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: 'task',
       selectedOption: 'claude-effort',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -885,7 +900,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: 'task\n\n',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -899,7 +914,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -932,7 +947,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: 'tas',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -947,7 +962,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -964,7 +979,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -994,7 +1009,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
 ]
@@ -1003,6 +1018,16 @@ it.each(keyCases)('$name', async (testCase) => {
   await renderPanel(testCase)
   await act(async () => testCase.action())
   expect(snapshot()).toEqual(testCase.expected)
+})
+
+it('The PC option list shows options for both engines', async () => {
+  await renderPanel({ initial: { selectedDirectory } })
+  expect(
+    Array.from(
+      container.querySelectorAll('.new-session-option-list h2'),
+      (heading) => heading.textContent,
+    ),
+  ).toEqual(['START WITH', 'CLAUDE CODE OPTIONS', 'CODEX OPTIONS'])
 })
 
 it('Pane focuses the input when it opens on PC', async () => {
@@ -1027,7 +1052,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -1041,7 +1066,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-model',
-      checkedValues: ['off', 'Comet', 'high'],
+      checkedValues: ['off', 'Comet', 'high', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -1067,7 +1092,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-model',
-      checkedValues: ['off', 'Default', 'high'],
+      checkedValues: ['off', 'Default', 'high', 'off', 'Default', 'Default'],
     },
   },
   {
@@ -1095,7 +1120,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-effort',
-      checkedValues: ['off', 'Orbit', 'Default'],
+      checkedValues: ['off', 'Orbit', 'Default', 'off', 'Orbit', 'Default'],
     },
   },
   {
@@ -1113,7 +1138,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -1161,7 +1186,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '/de',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {
@@ -1182,7 +1207,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
       attachments: ['diagram.png'],
       thumbnails: ['diagram.png'],
     },
@@ -1227,7 +1252,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
       attachments: ['diagram.png'],
       thumbnails: ['diagram.png'],
     },
@@ -1266,7 +1291,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
       attachments: ['brief.txt', 'diagram.png'],
       fileChooserOpened: true,
     },
@@ -1291,7 +1316,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
       attachments: [],
       thumbnails: [],
     },
@@ -1318,7 +1343,7 @@ const clickCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
       status: {
         role: 'alert',
         text: 'brief-17.txt exceeds the limit of 16 attachments per message',

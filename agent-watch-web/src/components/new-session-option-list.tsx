@@ -31,9 +31,7 @@ export function NewSessionOptionList({
   onStart,
 }: NewSessionOptionListProps) {
   const activeOptionRef = useRef<HTMLDivElement>(null)
-  const engines: SessionEngine[] = isMobile
-    ? ['claude', 'codex']
-    : [state.engine]
+  const engines: SessionEngine[] = ['claude', 'codex']
 
   useEffect(() => {
     activeOptionRef.current?.scrollIntoView({ block: 'nearest' })

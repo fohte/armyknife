@@ -47,7 +47,7 @@ export const EngineRows: Story = {
 }
 
 export const CodexOptions: Story = {
-  name: 'The Codex option list shows Codex settings',
+  name: "Codex is selected while both engines' options are listed",
   args: {
     activeRow: 'model',
     state: createNewSessionStoryState({

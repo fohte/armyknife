@@ -10,10 +10,10 @@ it.each([
     { engine: 'codex', row: 'engine' },
   ],
   [
-    'Codex moves down to worktree',
+    'Codex moves down to Claude worktree',
     { engine: 'codex', row: 'engine' },
     'down',
-    { engine: 'codex', row: 'worktree' },
+    { engine: 'claude', row: 'worktree' },
   ],
   [
     'worktree moves up to Codex',
@@ -22,22 +22,34 @@ it.each([
     { engine: 'codex', row: 'engine' },
   ],
   [
-    'model moves down to effort',
-    { engine: 'codex', row: 'model' },
+    'Claude model moves down to effort',
+    { engine: 'claude', row: 'model' },
     'down',
+    { engine: 'claude', row: 'effort' },
+  ],
+  [
+    'down from Claude Effort reaches Codex worktree',
+    { engine: 'claude', row: 'effort' },
+    'down',
+    { engine: 'codex', row: 'worktree' },
+  ],
+  [
+    'up on Claude Code wraps to Codex Effort',
+    { engine: 'claude', row: 'engine' },
+    'up',
     { engine: 'codex', row: 'effort' },
   ],
   [
-    'effort stays at the bottom',
-    { engine: 'claude', row: 'effort' },
+    'down on Codex Effort wraps to Claude Code',
+    { engine: 'codex', row: 'effort' },
     'down',
-    { engine: 'claude', row: 'effort' },
+    { engine: 'claude', row: 'engine' },
   ],
   [
-    'Claude stays at the top',
-    { engine: 'claude', row: 'engine' },
+    'Codex worktree moves up to Claude Effort',
+    { engine: 'codex', row: 'worktree' },
     'up',
-    { engine: 'claude', row: 'engine' },
+    { engine: 'claude', row: 'effort' },
   ],
 ] as const)('%s', (_name, current, direction, expected) => {
   expect(moveNewSessionRow(current, direction)).toEqual(expected)
