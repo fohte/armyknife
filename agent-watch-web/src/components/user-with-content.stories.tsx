@@ -86,6 +86,21 @@ export const UserMessageActionsAreVisible: Story = {
   },
 }
 
+export const PhoneUserMessageActionsAreVisible: Story = {
+  name: 'The phone user message shows its copy menu after a tap',
+  args: {
+    isMobile: true,
+    message: {
+      type: 'user',
+      id: 'message-fixture',
+      text: 'Please inspect the example output.',
+    },
+    sessionId: 'session-fixture',
+    messageActionsOpen: true,
+    messageActionsIndex: 0,
+  },
+}
+
 export const NavigationTargetIsHighlighted: Story = {
   name: "The user's message is outlined after keyboard navigation",
   args: {

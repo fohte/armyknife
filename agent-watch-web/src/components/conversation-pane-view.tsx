@@ -1,7 +1,7 @@
 import '#components/conversation-pane.css'
 import '#components/conversation-pane-view.css'
 
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   isAsyncActionFailureStatus,
@@ -97,6 +97,9 @@ export function ConversationPaneView({
   const [mergeBandTarget, setMergeBandTarget] = useState<HTMLDivElement | null>(
     null,
   )
+  const [mobileMessageActionsIndex, setMobileMessageActionsIndex] = useState<
+    number | null
+  >(null)
   const sessionUsage =
     usage?.sessions.find((entry) => entry.sessionId === session.id) ?? null
   const isEnded = actions?.message === false
@@ -201,6 +204,31 @@ export function ConversationPaneView({
   const selectLinkedSession = useCallback((id: string) => {
     onSelectSessionRef.current(id)
   }, [])
+  const toggleMobileMessageActions = useCallback((index: number | null) => {
+    setMobileMessageActionsIndex((activeIndex) =>
+      index === null || activeIndex === index ? null : index,
+    )
+  }, [])
+  useEffect(() => {
+    if (!isMobile || mobileMessageActionsIndex === null) return
+    const closeOnOutsidePointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (
+        !(target instanceof Element) ||
+        target.closest('.message-actions-toolbar') === null
+      ) {
+        setMobileMessageActionsIndex(null)
+      }
+    }
+    document.addEventListener('pointerdown', closeOnOutsidePointerDown, true)
+    return () => {
+      document.removeEventListener(
+        'pointerdown',
+        closeOnOutsidePointerDown,
+        true,
+      )
+    }
+  }, [isMobile, mobileMessageActionsIndex])
   const rewindMessage = useCallback(
     (
       messageId: string,
@@ -247,6 +275,8 @@ export function ConversationPaneView({
     sessions: sessionLinkTargets,
     now,
     isSessionEnded: isEnded && !isSessionResuming,
+    messageActionsOpenAt: mobileMessageActionsIndex,
+    onMobileMessageTap: toggleMobileMessageActions,
   })
   const conversationTimelineMessages = conversationMessageElements.flatMap(
     (element, offset) => {

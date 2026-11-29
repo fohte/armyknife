@@ -51,6 +51,7 @@ beforeEach(() => {
 afterEach(() => {
   if (root !== null) act(() => root?.unmount())
   root = null
+  window.getSelection()?.removeAllRanges()
   container.remove()
   if (clipboardDescriptor === undefined) {
     Reflect.deleteProperty(navigator, 'clipboard')
@@ -109,6 +110,68 @@ it('copies the original message text', async () => {
   const actual = `${JSON.stringify(writeText.mock.calls)}\n${container.querySelector('[role="status"]')?.textContent ?? ''}`
   const expected = `${JSON.stringify([['Retries now stop after the configured limit.']])}\nMessage text copied`
   expect(actual).toEqual(expected)
+})
+
+it('opens the phone copy menu when the message body is tapped', async () => {
+  const onMobileMessageTap = vi.fn<(index: number | null) => void>()
+  render({
+    isMobile: true,
+    messageActionsIndex: 9,
+    onMobileMessageTap,
+  })
+  const message = container.querySelector<HTMLElement>('.message-actions')
+  if (message !== null) await userEvent.click(message)
+
+  expect(onMobileMessageTap.mock.calls).toEqual([[9]])
+})
+
+it('clears an active text selection without opening the phone menu', () => {
+  const onMobileMessageTap = vi.fn<(index: number | null) => void>()
+  render({
+    isMobile: true,
+    messageActionsIndex: 9,
+    onMobileMessageTap,
+  })
+  const text = container.querySelector('p')
+  const selection = window.getSelection()
+  const range = document.createRange()
+  if (text !== null && text.firstChild !== null) {
+    range.selectNodeContents(text)
+    selection?.addRange(range)
+  }
+  act(() => {
+    text?.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 4,
+        pointerType: 'touch',
+        button: 0,
+      }),
+    )
+    text?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+
+  const actual = `${selection?.toString() ?? ''}\n${JSON.stringify(onMobileMessageTap.mock.calls)}`
+  expect(actual).toEqual('\n[[null]]')
+})
+
+it('does not prevent a phone message link from opening', async () => {
+  const onMobileMessageTap = vi.fn<(index: number | null) => void>()
+  let clickDefaultPrevented: boolean | null = null
+  render({
+    children: <a href="#fixture-link">Open the linked page</a>,
+    isMobile: true,
+    messageActionsIndex: 9,
+    onMobileMessageTap,
+  })
+  const link = container.querySelector<HTMLAnchorElement>('a')
+  link?.addEventListener('click', (event) => {
+    clickDefaultPrevented = event.defaultPrevented
+  })
+  if (link !== null) await userEvent.click(link)
+
+  const actual = `${String(clickDefaultPrevented)}\n${JSON.stringify(onMobileMessageTap.mock.calls)}`
+  expect(actual).toEqual('false\n[[9]]')
 })
 
 it('restores focus after copying through the execCommand fallback', async () => {

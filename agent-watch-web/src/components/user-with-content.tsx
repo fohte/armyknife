@@ -71,6 +71,8 @@ export function UserWithContent({
   navigationHighlighted = false,
   commandOutputHighlighted = false,
   messageActionsOpen = false,
+  messageActionsIndex,
+  onMobileMessageTap,
   conversationIndex,
   undelivered,
   isMobile = false,
@@ -90,6 +92,8 @@ export function UserWithContent({
   navigationHighlighted?: boolean
   commandOutputHighlighted?: boolean
   messageActionsOpen?: boolean
+  messageActionsIndex?: number
+  onMobileMessageTap?: (index: number | null) => void
   conversationIndex?: number
   undelivered?: UndeliveredMessageProps
   isMobile?: boolean
@@ -234,6 +238,8 @@ export function UserWithContent({
         sessionId={sessionId}
         text={draftText}
         menuOpen={messageActionsOpen}
+        messageActionsIndex={messageActionsIndex}
+        {...(onMobileMessageTap === undefined ? {} : { onMobileMessageTap })}
       >
         {content.map((part, partIndex) =>
           part.type === 'text' ? (

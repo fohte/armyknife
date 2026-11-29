@@ -90,3 +90,50 @@
   background: var(--aw-bg-pressed);
   color: var(--aw-text-primary);
 }
+
+.message-actions[data-mobile='true'] .message-actions-toolbar {
+  height: 44px;
+  top: -38px;
+  border: 0;
+  outline: 1px solid #3f3f46;
+}
+
+.message-actions[data-mobile='true']:hover .message-actions-toolbar,
+.message-actions[data-mobile='true']:focus-within[data-keyboard-actions-available='true']
+  .message-actions-toolbar {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.message-actions[data-mobile='true'][data-menu-open='true']
+  .message-actions-toolbar {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.message-actions[data-mobile='true'][data-menu-open='true']:focus-within
+  .message-actions-toolbar {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.message-actions[data-mobile='true'] .message-actions-toolbar > button {
+  height: 44px;
+  gap: 8px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+
+.message-actions[data-mobile='true']
+  .message-actions-toolbar
+  > button
+  + button {
+  width: auto;
+  padding: 0 12px;
+}
+
+.message-actions[data-mobile='true'][data-menu-open='true'] {
+  margin: 0 -10px;
+  padding: 8px 10px;
+  background-color: #141414;
+}

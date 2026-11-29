@@ -57,6 +57,21 @@ export const AssistantMessageActionsAreVisible: Story = {
   },
 }
 
+export const PhoneAssistantMessageActionsAreVisible: Story = {
+  name: 'The phone assistant message shows its copy menu after a tap',
+  args: {
+    isMobile: true,
+    sessionId: 'session-fixture',
+    message: {
+      type: 'assistant',
+      id: 'message-fixture',
+      text: 'The example check is ready for review.',
+    },
+    messageActionsOpen: true,
+    messageActionsIndex: 0,
+  },
+}
+
 export const NarrationInConversation: Story = {
   name: 'Narration follows the conversation in lighter text',
   args: {
