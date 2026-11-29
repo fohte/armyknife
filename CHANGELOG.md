@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1030](https://github.com/fohte/armyknife/compare/v0.1.1029...v0.1.1030) (2026-11-29)
+
+
+### Features
+
+* **gh/pr-merge:** show linked tq task after merge ([#2497](https://github.com/fohte/armyknife/issues/2497)) ([7c33335](https://github.com/fohte/armyknife/commit/7c33335d81506f030efaeb6d9c288ad7f30fc878))
+
 ## [0.1.1029](https://github.com/fohte/armyknife/compare/v0.1.1028...v0.1.1029) (2026-11-29)
 
 
