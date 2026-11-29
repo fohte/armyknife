@@ -481,7 +481,7 @@ mod tests {
                     action_event_kind: None,
                     attachments: vec![store::WatchWebQueuedAttachment::Image {
                         source: format!("/api/images/{image_name}"),
-                        path: None,
+                        path: Some(saved_path.to_string_lossy().into_owned()),
                     }],
                     resolved: false,
                     receiver_pid: None,
