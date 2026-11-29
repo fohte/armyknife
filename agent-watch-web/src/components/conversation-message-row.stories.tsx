@@ -45,13 +45,13 @@ export const AssistantMessage: Story = {
 }
 
 export const AssistantMessageActionsAreVisible: Story = {
-  name: 'The assistant message toolbar offers link and text copying',
+  name: 'The assistant toolbar stays above a full-width first line',
   args: {
     sessionId: 'session-fixture',
     message: {
       type: 'assistant',
       id: 'message-fixture',
-      text: 'The example check is ready for review.',
+      text: 'A fictional assistant message continues across the conversation column so its first line reaches the far right edge without losing any characters.',
     },
     messageActionsOpen: true,
   },

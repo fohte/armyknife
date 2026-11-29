@@ -12,6 +12,7 @@ import type { JsonValue } from '#types'
 
 let container: HTMLDivElement
 let root: Root | null = null
+let restoreClipboard: (() => void) | null = null
 const actionSnapshots: {
   action: 'save' | 'finish'
   frontmatter: JsonValue
@@ -56,6 +57,41 @@ function ReviewDocumentHarness({
         }
       />
     </div>
+  )
+}
+
+function DismissibleReeditPanel({ onDismiss }: { onDismiss: () => void }) {
+  const [dismissed, setDismissed] = useState(false)
+  return (
+    <ReviewDocumentPanel
+      summary={{
+        id: 'fixture-pr-draft',
+        kind: 'pr_draft',
+        target: { repository: 'sample-owner/sample-repository' },
+        isEditor: true,
+        canSave: true,
+        canFinish: true,
+      }}
+      frontmatter={{ title: 'Latest title' }}
+      body="Latest body"
+      conflict="reedit"
+      reeditLoadedAt="2026-11-29T09:35:00.000Z"
+      reeditBannerDismissed={dismissed}
+      previousEdits={[
+        { field: 'PR title', value: 'My title' },
+        {
+          field: '## New',
+          before: '',
+          value: 'Novel.',
+          isBodySection: true,
+          sectionOrder: ['## What', '## Why', '## New'],
+        },
+      ]}
+      onDismissReeditBanner={() => {
+        setDismissed(true)
+        onDismiss()
+      }}
+    />
   )
 }
 
@@ -403,6 +439,8 @@ afterEach(() => {
   if (root !== null) act(() => root?.unmount())
   root = null
   container.remove()
+  restoreClipboard?.()
+  restoreClipboard = null
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -1947,6 +1985,405 @@ it('omits the frontmatter section when a PR draft has only its title', () => {
   })
 })
 
+it('starts the comparison below the draft status row without the title input', () => {
+  const summary = {
+    id: 'fixture-pr-draft',
+    kind: 'pr_draft' as const,
+    target: { repository: 'example/service', branch: 'retry-policy' },
+    isEditor: true,
+    canSave: true,
+    canFinish: true,
+  }
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={summary}
+        summaries={[summary]}
+        frontmatter={{ title: 'My draft' }}
+        body="## Why\nMy reason."
+        conflict="compare"
+        baseDocument={{
+          id: summary.id,
+          revision: 'fixture-opened-revision',
+          frontmatter: { title: 'My draft' },
+          body: '## Why\nMy reason.',
+        }}
+        latestDocument={{
+          id: summary.id,
+          revision: 'fixture-latest-revision',
+          frontmatter: { title: 'Agent draft' },
+          body: '## Why\nAgent reason.',
+        }}
+      />,
+    ),
+  )
+
+  const snapshot = () => {
+    const statusRow = container.querySelector(
+      '.review-document-heading-context',
+    )
+    const comparison = container.querySelector('.review-document-conflict')
+    return {
+      draftTitle: container.querySelector('input[aria-label="Draft title"]'),
+      comparisonFollowsStatusRow:
+        statusRow !== null &&
+        comparison !== null &&
+        (statusRow.compareDocumentPosition(comparison) &
+          Node.DOCUMENT_POSITION_FOLLOWING) !==
+          0,
+    }
+  }
+  expect(snapshot()).toEqual({
+    draftTitle: null,
+    comparisonFollowsStatusRow: true,
+  })
+})
+
+it('marks nested conflict rows from the version Keep my version will retain', () => {
+  const summary = {
+    id: 'fixture-pr-draft',
+    kind: 'pr_draft' as const,
+    target: { repository: 'example/service', branch: 'retry-policy' },
+    isEditor: true,
+    canSave: true,
+    canFinish: true,
+  }
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={summary}
+        frontmatter={{ x: { a: 1 } }}
+        body=""
+        conflict="compare"
+        baseDocument={{
+          id: summary.id,
+          revision: 'fixture-opened-revision',
+          frontmatter: {},
+          body: '',
+        }}
+        latestDocument={{
+          id: summary.id,
+          revision: 'fixture-latest-revision',
+          frontmatter: { x: { b: 2 } },
+          body: '',
+        }}
+      />,
+    ),
+  )
+
+  const snapshot = () =>
+    Array.from(
+      container.querySelectorAll('.review-document-conflict-row'),
+      (row) => ({
+        field: row.querySelector('header strong')?.textContent,
+        actor: row.querySelector('.review-document-conflict-actor')
+          ?.textContent,
+        actorClass: row.querySelector('.review-document-conflict-actor')
+          ?.className,
+        values: Array.from(
+          row.querySelectorAll('.review-document-conflict-value'),
+          (value) => {
+            const lines = Array.from(
+              value.querySelectorAll('.review-document-conflict-line'),
+              (line) => line.textContent,
+            ).join('\n')
+            return (
+              value.querySelector('.review-document-conflict-missing')
+                ?.textContent ?? lines
+            )
+          },
+        ),
+      }),
+    )
+  expect(snapshot()).toEqual([
+    {
+      field: 'x.a',
+      actor: 'You changed this · Keep will use Yours',
+      actorClass:
+        'review-document-conflict-actor review-document-conflict-actor--yours',
+      values: ['1', '(not in the latest)'],
+    },
+    {
+      field: 'x.b',
+      actor: 'The agent changed this · Keep will use Yours',
+      actorClass:
+        'review-document-conflict-actor review-document-conflict-actor--latest',
+      values: ['(not in your version)', '2'],
+    },
+  ])
+})
+
+it('summarizes deleted body lines without showing the base value in comparison', () => {
+  const summary = {
+    id: 'fixture-pr-draft',
+    kind: 'pr_draft' as const,
+    target: { repository: 'example/service', branch: 'retry-policy' },
+    isEditor: true,
+    canSave: true,
+    canFinish: true,
+  }
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={summary}
+        frontmatter={{}}
+        body={'## Why\nretain'}
+        conflict="compare"
+        baseDocument={{
+          id: summary.id,
+          revision: 'fixture-opened-revision',
+          frontmatter: {},
+          body: '## Why\nretain\nremove',
+        }}
+        latestDocument={{
+          id: summary.id,
+          revision: 'fixture-latest-revision',
+          frontmatter: {},
+          body: '## Why\nretain\nagent',
+        }}
+      />,
+    ),
+  )
+
+  const snapshot = () =>
+    Array.from(
+      container.querySelectorAll('.review-document-conflict-row'),
+      (row) => ({
+        field: row.querySelector('header strong')?.textContent,
+        actor: row.querySelector('.review-document-conflict-actor')
+          ?.textContent,
+        values: Array.from(
+          row.querySelectorAll('.review-document-conflict-value'),
+          (value) => {
+            const lines = Array.from(
+              value.querySelectorAll('.review-document-conflict-line'),
+              (line) => line.textContent,
+            ).join('\n')
+            return (
+              value.querySelector('.review-document-conflict-missing')
+                ?.textContent ?? lines
+            )
+          },
+        ),
+      }),
+    )
+  expect(snapshot()).toEqual([
+    {
+      field: '## Why',
+      actor: 'You changed this · Keep will use Yours',
+      values: ['(not in your version)', 'agent'],
+    },
+  ])
+})
+
+it('does not offer Copy for a deleted-only previous body edit', () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={{
+          id: 'fixture-draft',
+          kind: 'draft',
+          target: { path: 'docs/retry-plan.md' },
+          isEditor: true,
+          canSave: true,
+          canFinish: true,
+        }}
+        frontmatter={{}}
+        body="retain"
+        conflict="reedit"
+        previousEdits={[
+          {
+            field: '## Why',
+            before: 'retain\nremove',
+            value: 'retain',
+            isBodySection: true,
+          },
+        ]}
+      />,
+    ),
+  )
+
+  const snapshot = () => ({
+    heading: container.querySelector('.review-document-reedit-heading span')
+      ?.textContent,
+    edits: Array.from(
+      container.querySelectorAll('.review-document-previous-edits li'),
+      (edit) => ({
+        field: edit.querySelector('strong')?.textContent,
+        value: edit.querySelector('pre')?.textContent,
+        removedLines: Array.from(
+          edit.querySelectorAll('.review-document-previous-edit-line--removed'),
+          (line) => line.textContent,
+        ),
+        copy: edit.querySelector('button')?.textContent ?? null,
+      }),
+    ),
+  })
+  expect(snapshot()).toEqual({
+    heading: 'Loaded the latest. Your edits from before:',
+    edits: [
+      {
+        field: '## Why',
+        value: 'remove',
+        removedLines: ['remove'],
+        copy: null,
+      },
+    ],
+  })
+})
+
+it('offers Copy for an added blank body line', async () => {
+  const writeText = vi.fn<(text: string) => Promise<void>>(() =>
+    Promise.resolve(),
+  )
+  const originalClipboard = Object.getOwnPropertyDescriptor(
+    navigator,
+    'clipboard',
+  )
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  })
+  restoreClipboard = () => {
+    if (originalClipboard === undefined) {
+      Reflect.deleteProperty(navigator, 'clipboard')
+    } else {
+      Object.defineProperty(navigator, 'clipboard', originalClipboard)
+    }
+  }
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={{
+          id: 'fixture-draft',
+          kind: 'draft',
+          target: { path: 'docs/retry-plan.md' },
+          isEditor: true,
+          canSave: true,
+          canFinish: true,
+        }}
+        frontmatter={{}}
+        body="Paragraph one.\nParagraph two."
+        conflict="reedit"
+        previousEdits={[
+          {
+            field: '## Why',
+            before: 'Paragraph one.\nParagraph two.',
+            value: 'Paragraph one.\n\nParagraph two.',
+            isBodySection: true,
+          },
+        ]}
+      />,
+    ),
+  )
+
+  await page.getByRole('button', { name: 'Copy ## Why edit 1' }).click()
+  await vi.waitFor(() => {
+    if (
+      container.querySelector('.sr-only[role="status"]')?.textContent !==
+      '## Why copied'
+    ) {
+      throw new Error('The blank body line was not announced as copied')
+    }
+  })
+
+  const snapshot = () => ({
+    copy: container.querySelector('.review-document-previous-edit-copy')
+      ?.textContent,
+    lines: Array.from(
+      container.querySelectorAll('.review-document-previous-edits pre > *'),
+      (line) => ({ text: line.textContent, className: line.className }),
+    ),
+    status: container.querySelector('.sr-only[role="status"]')?.textContent,
+    clipboardCalls: writeText.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    copy: 'Copy',
+    lines: [
+      {
+        text: '\u00a0',
+        className: 'review-document-previous-edit-line',
+      },
+    ],
+    status: '## Why copied',
+    clipboardCalls: [['\n']],
+  })
+})
+
+it('aligns section value lines beside their labels', () => {
+  const summary = {
+    id: 'fixture-pr-draft',
+    kind: 'pr_draft' as const,
+    target: { repository: 'example/service', branch: 'retry-policy' },
+    isEditor: true,
+    canSave: true,
+    canFinish: true,
+  }
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={summary}
+        frontmatter={{}}
+        body={'## Why\nkeep\nmy first line\nmy second line'}
+        conflict="compare"
+        baseDocument={{
+          id: summary.id,
+          revision: 'fixture-opened-revision',
+          frontmatter: {},
+          body: '## Why\nkeep\nold first line\nold second line',
+        }}
+        latestDocument={{
+          id: summary.id,
+          revision: 'fixture-latest-revision',
+          frontmatter: {},
+          body: '## Why\nkeep\nagent first line\nagent second line',
+        }}
+      />,
+    ),
+  )
+
+  const snapshot = () =>
+    Array.from(
+      container.querySelectorAll('.review-document-conflict-value'),
+      (value) => {
+        const label = value.querySelector('strong')
+        const lines = Array.from(
+          value.querySelectorAll('.review-document-conflict-line'),
+        )
+        return {
+          labelAndFirstLineShareRow:
+            label !== null &&
+            lines[0] !== undefined &&
+            label.getBoundingClientRect().top ===
+              lines[0].getBoundingClientRect().top,
+          subsequentLinesAlign:
+            lines.length > 1 &&
+            lines.every(
+              (line) =>
+                line.getBoundingClientRect().left ===
+                lines[0]?.getBoundingClientRect().left,
+            ),
+        }
+      },
+    )
+  expect(snapshot()).toEqual([
+    {
+      labelAndFirstLineShareRow: true,
+      subsequentLinesAlign: true,
+    },
+    {
+      labelAndFirstLineShareRow: true,
+      subsequentLinesAlign: true,
+    },
+  ])
+})
+
 it('keeps a queued draft readable while disabling editing and review actions', async () => {
   await page.viewport(390, 844)
   const summary = {
@@ -2549,5 +2986,129 @@ it('disables frontmatter and Markdown editing while a request is in progress', a
     markdownEditable: 'false',
     saveDisabled: true,
     finishDisabled: true,
+  })
+})
+
+it('shows a new rewrite band while keeping previous edits in re-edit mode', () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={{
+          id: 'fixture-pr-draft',
+          kind: 'pr_draft',
+          target: { repository: 'sample-owner/sample-repository' },
+          isEditor: true,
+          canSave: true,
+          canFinish: true,
+        }}
+        frontmatter={{ title: 'My updated draft' }}
+        body="My updated body"
+        conflict="reedit"
+        newerVersionAvailable
+        previousEdits={[{ field: 'PR title', value: 'My first edit' }]}
+      />,
+    ),
+  )
+
+  const snapshot = () => ({
+    band: container.querySelector('.review-document-conflict-band')
+      ?.textContent,
+    noticesBeforeTitle: (() => {
+      const notices = container.querySelector(
+        '.review-document-navigation-notices',
+      )
+      const title = container.querySelector('.review-document-title-field')
+      return (
+        notices !== null &&
+        title !== null &&
+        (notices.compareDocumentPosition(title) &
+          Node.DOCUMENT_POSITION_FOLLOWING) !==
+          0
+      )
+    })(),
+    previousEdits: Array.from(
+      container.querySelectorAll('.review-document-previous-edits li'),
+      (edit) => edit.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    band: 'Updated by the agent · your edits are keptCompare',
+    noticesBeforeTitle: true,
+    previousEdits: ['PR titleMy first editCopy'],
+  })
+})
+
+it('dismisses the loaded latest notice and keeps the previous edits', async () => {
+  let dismissCount = 0
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <DismissibleReeditPanel
+        onDismiss={() => {
+          dismissCount += 1
+        }}
+      />,
+    ),
+  )
+  await act(async () => {
+    await page.getByRole('button', { name: 'Dismiss' }).click()
+  })
+
+  const snapshot = () => ({
+    band: container.querySelector('.review-document-reedit-heading') !== null,
+    sectionOrder:
+      container.querySelector('.review-document-previous-edit-order')
+        ?.textContent ?? null,
+    previousEdits: Array.from(
+      container.querySelectorAll('.review-document-previous-edits li'),
+      (edit) => edit.textContent,
+    ),
+    dismissCount,
+  })
+  expect(snapshot()).toEqual({
+    band: false,
+    sectionOrder: 'Your section order: ## What → ## Why → ## New',
+    previousEdits: [
+      'PR titleMy titleCopy',
+      '## NewYour section order: ## What → ## Why → ## NewNovel.Copy',
+    ],
+    dismissCount: 1,
+  })
+})
+
+it('offers a retry when the latest draft cannot be loaded for comparison', async () => {
+  let retryCount = 0
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        frontmatter={{ title: 'My draft' }}
+        body="My body"
+        conflict="compare"
+        refreshError="The server could not be reached."
+        onRetryLatest={() => {
+          retryCount += 1
+        }}
+      />,
+    ),
+  )
+  await act(async () => {
+    await page.getByRole('button', { name: 'Retry latest draft' }).click()
+  })
+
+  const snapshot = () => ({
+    status: container.querySelector('.review-document-conflict [role="status"]')
+      ?.textContent,
+    retryCount,
+    backButton: container.querySelector(
+      '.review-document-conflict button:last-child',
+    )?.textContent,
+  })
+  expect(snapshot()).toEqual({
+    status:
+      "Could not load the agent's latest draft: The server could not be reached.",
+    retryCount: 1,
+    backButton: 'Back to editing',
   })
 })

@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1049](https://github.com/fohte/armyknife/compare/v0.1.1048...v0.1.1049) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** prevent toolbar overlap ([#2536](https://github.com/fohte/armyknife/issues/2536)) ([3bfec6c](https://github.com/fohte/armyknife/commit/3bfec6c30dff04e0b415934471d34de2d4b4a4dd))
+
+## [0.1.1048](https://github.com/fohte/armyknife/compare/v0.1.1047...v0.1.1048) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** resolve draft conflicts ([#2534](https://github.com/fohte/armyknife/issues/2534)) ([e6fab53](https://github.com/fohte/armyknife/commit/e6fab53c49c9a1840459926772f0ec20e4add1b8))
+
 ## [0.1.1047](https://github.com/fohte/armyknife/compare/v0.1.1046...v0.1.1047) (2026-11-29)
 
 

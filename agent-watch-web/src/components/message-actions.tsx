@@ -159,9 +159,9 @@ export function MessageActions({
   return (
     <div
       className="message-actions"
+      data-mobile={isMobile ? 'true' : undefined}
       data-menu-open={menuOpen ? 'true' : undefined}
       data-message-actions-index={messageActionsIndex}
-      data-mobile={isMobile ? 'true' : undefined}
       onBlurCapture={handleBlurCapture}
       onFocusCapture={handleFocusCapture}
       onPointerDownCapture={handlePointerDownCapture}
