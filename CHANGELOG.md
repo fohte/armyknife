@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1036](https://github.com/fohte/armyknife/compare/v0.1.1035...v0.1.1036) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** add Later wait candidates ([#2511](https://github.com/fohte/armyknife/issues/2511)) ([76a5ad1](https://github.com/fohte/armyknife/commit/76a5ad1243d3679d52fc1b4a1a627ecc2cbf7586))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** follow draft updates ([#2509](https://github.com/fohte/armyknife/issues/2509)) ([db486c9](https://github.com/fohte/armyknife/commit/db486c94a13d2653b2d9b0c186c1f0ab783f0b69))
+
 ## [0.1.1035](https://github.com/fohte/armyknife/compare/v0.1.1034...v0.1.1035) (2026-11-29)
 
 
