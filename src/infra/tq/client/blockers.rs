@@ -22,6 +22,10 @@ pub struct TqTaskBlocker {
 pub struct TqGithubBlocker {
     pub url: String,
     pub state: String,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 /// A GitHub reference attached to the task as a blocker.
@@ -190,10 +194,14 @@ mod tests {
                     TqGithubBlocker {
                         url: "https://github.com/example/project/issues/17".to_string(),
                         state: "open".to_string(),
+                        kind: Some("issue".to_string()),
+                        title: Some("Resolve a sample issue".to_string()),
                     },
                     TqGithubBlocker {
                         url: "https://github.com/example/project/pull/23".to_string(),
                         state: "merged".to_string(),
+                        kind: Some("pull_request".to_string()),
+                        title: Some("Merge a sample change".to_string()),
                     },
                 ],
                 github_links: Vec::new(),

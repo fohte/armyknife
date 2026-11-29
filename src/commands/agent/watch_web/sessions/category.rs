@@ -59,6 +59,18 @@ pub(super) fn category_for_with_later(
     }
 }
 
+pub(super) fn category_with_waiting_blockers(
+    category: SessionCategory,
+    waiting_blocker_count: usize,
+    has_unanswered_todo: bool,
+) -> SessionCategory {
+    if waiting_blocker_count > 0 && !has_unanswered_todo {
+        SessionCategory::Later
+    } else {
+        category
+    }
+}
+
 pub(super) struct TodoLaterCategoryContext<'a> {
     pub(super) turn: Option<UserTurnKind>,
     pub(super) needs_action: bool,
@@ -570,6 +582,36 @@ mod tests {
                 Some(&state),
                 Utc.timestamp_opt(2_000, 0).unwrap(),
             ),
+            SessionCategory::Later,
+        );
+    }
+
+    #[rstest]
+    fn waiting_blockers_keep_a_session_in_later_after_activity() {
+        let mut session = session(SessionStatus::Running);
+        session.updated_at = Utc.timestamp_opt(2_000, 0).unwrap();
+        let state = store::WatchWebSessionState {
+            session_id: session.session_id.clone(),
+            later_until: None,
+            activity_snapshot: Some(Utc.timestamp_opt(1_000, 0).unwrap()),
+            until_activity: true,
+            is_today: false,
+            is_compacting: false,
+            primary_task_id: None,
+        };
+
+        let category = category_for_with_later(
+            &session,
+            None,
+            false,
+            false,
+            None,
+            Some(&state),
+            Utc.timestamp_opt(2_000, 0).unwrap(),
+        );
+
+        assert_eq!(
+            category_with_waiting_blockers(category, 1, false),
             SessionCategory::Later,
         );
     }

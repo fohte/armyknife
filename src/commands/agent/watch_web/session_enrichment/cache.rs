@@ -79,6 +79,7 @@ fn prune_unlinked_task_metadata(
         cached.priority_order.remove(task_id);
         cached.task_projects.remove(task_id);
         cached.github_links.remove(task_id);
+        cached.blockers.remove(task_id);
     }
 }
 
@@ -126,6 +127,11 @@ fn merge_refreshed_task_metadata(
                 .insert(task_id.clone(), github_links.clone());
         } else {
             cached.github_links.remove(task_id);
+        }
+        if let Some(blockers) = refreshed.blockers.get(task_id) {
+            cached.blockers.insert(task_id.clone(), blockers.clone());
+        } else {
+            cached.blockers.remove(task_id);
         }
     }
 
@@ -411,6 +417,7 @@ mod tests {
                     task_projects: HashMap::new(),
                     project_names: HashMap::new(),
                     github_links: HashMap::new(),
+                    blockers: HashMap::new(),
                 })
             })
         });
@@ -447,6 +454,7 @@ mod tests {
                 task_projects: HashMap::new(),
                 project_names: HashMap::new(),
                 github_links: HashMap::new(),
+                blockers: HashMap::new(),
             },
         );
     }
@@ -710,6 +718,7 @@ mod tests {
                     ("task-session-a".to_string(), Vec::new()),
                     ("task-session-b".to_string(), Vec::new()),
                 ]),
+                blockers: HashMap::new(),
             }
         );
     }

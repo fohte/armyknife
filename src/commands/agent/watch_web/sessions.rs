@@ -35,10 +35,11 @@ mod category;
 mod question_preview;
 use self::category::{
     SessionCategory, SessionKind, TodoLaterCategoryContext, categories_for_with_todo_later,
-    kind_for_with_todo,
+    category_with_waiting_blockers, kind_for_with_todo,
 };
 mod sorting;
 use self::sorting::sort_session_views;
+use super::blockers::SessionBlockerView;
 mod project;
 #[cfg(test)]
 use self::project::RepoNameCache;
@@ -206,6 +207,10 @@ struct SessionView {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     web_uis: Vec<WebUiRegistration>,
     later_until: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    blockers: Vec<SessionBlockerView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    waiting_for_blocker_count: Option<usize>,
     is_today: bool,
     is_compacting: bool,
     #[serde(skip_serializing_if = "is_zero")]
@@ -558,6 +563,17 @@ async fn list_sessions<S: SessionSource>(
             let todo_title = unanswered_todo_titles.get(&session.session_id);
             let folded_todo_summary = snapshot.folded_todo_summaries.get(&session.session_id);
             let needs_action = interrupted || proposal_title.is_some() || todo_title.is_some();
+            let blockers = task
+                .as_ref()
+                .and_then(|task| task_metadata.blockers.get(&task.id))
+                .cloned()
+                .unwrap_or_default();
+            let waiting_for_blocker_count = (!blockers.is_empty()).then(|| {
+                blockers
+                    .iter()
+                    .filter(|blocker| blocker.is_waiting())
+                    .count()
+            });
             let (category, category_when_not_later) = categories_for_with_todo_later(
                 session,
                 TodoLaterCategoryContext {
@@ -570,6 +586,11 @@ async fn list_sessions<S: SessionSource>(
                     state,
                     now,
                 },
+            );
+            let category = category_with_waiting_blockers(
+                category,
+                waiting_for_blocker_count.unwrap_or_default(),
+                todo_title.is_some(),
             );
             let waiting = agent_is_waiting && category_when_not_later == SessionCategory::Waiting;
             let crit_url = session.crit_urls.last().cloned();
@@ -688,6 +709,8 @@ async fn list_sessions<S: SessionSource>(
                 is_waiting_for_crit_review,
                 web_uis,
                 later_until: state.and_then(|state| state.later_until),
+                blockers,
+                waiting_for_blocker_count,
                 is_today: state.is_some_and(|state| state.is_today),
                 is_compacting: state.is_some_and(|state| state.is_compacting),
                 todo_later_count: snapshot
@@ -986,6 +1009,7 @@ mod tests {
                 task_projects: self.task_projects.clone(),
                 project_names: HashMap::new(),
                 github_links: HashMap::new(),
+                blockers: HashMap::new(),
             }
         }
 

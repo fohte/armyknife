@@ -15,11 +15,13 @@ use crate::infra::github::{PrNumberQuery, PrProgressInfo, PrState};
 use crate::infra::tq::{
     TqChangeEvent, TqChangeResource, TqClient, TqEvent, TqGithubLink, TqTaskSummary,
 };
+use futures_util::stream::{self, StreamExt};
 use tokio::time::Instant;
 
 mod cache;
 mod task_projects;
 mod task_pull_requests;
+use super::blockers::{SessionBlockerView, blockers_from_task_details};
 #[cfg(test)]
 mod test_support;
 
@@ -169,6 +171,7 @@ pub(super) struct SessionTaskMetadata {
     pub(super) task_projects: HashMap<String, String>,
     pub(super) project_names: HashMap<String, String>,
     pub(super) github_links: HashMap<String, Vec<TqGithubLink>>,
+    pub(super) blockers: HashMap<String, Vec<SessionBlockerView>>,
 }
 
 struct RefreshingCache<T, K> {
@@ -350,6 +353,7 @@ async fn fetch_task_metadata(
             task_projects: previous.task_projects,
             project_names: previous.project_names,
             github_links: previous.github_links,
+            blockers: previous.blockers,
         });
     }
 
@@ -363,6 +367,25 @@ async fn fetch_task_metadata(
 
     let updated_at = task_update_timestamps(&tasks);
     let github_links = task_github_links(&tasks);
+    let mut blockers = HashMap::new();
+    let mut detail_results = stream::iter(task_ids.iter().cloned().map(|task_id| {
+        let client = &client;
+        async move { (task_id.clone(), client.task_details(&task_id).await) }
+    }))
+    .buffer_unordered(8);
+    while let Some((task_id, result)) = detail_results.next().await {
+        match result {
+            Ok(details) => {
+                blockers.insert(task_id, blockers_from_task_details(&details));
+            }
+            Err(error) => {
+                tracing::warn!(%error, task_id, "Failed to fetch agent watch tq task blockers");
+                if let Some(cached) = previous.blockers.get(&task_id) {
+                    blockers.insert(task_id, cached.clone());
+                }
+            }
+        }
+    }
 
     let (priorities, priority_order) = task_priority_metadata(tasks.clone());
     order_tasks_by_priority(&mut links, &priority_order);
@@ -387,6 +410,7 @@ async fn fetch_task_metadata(
         task_projects,
         project_names,
         github_links,
+        blockers,
     })
 }
 
@@ -578,6 +602,7 @@ mod tests {
                 "higher".to_string(),
                 vec![tq_pr_link("linked-pr", 29)],
             )]),
+            blockers: HashMap::new(),
         };
         let links = HashMap::from([(
             "session-a".to_string(),

@@ -1,13 +1,70 @@
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 
 use axum::extract::{Path as RoutePath, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Datelike, Days, Local, LocalResult, NaiveTime, TimeZone, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::commands::agent::store;
+use crate::infra::tq::TqClient;
+
+type TqOperation<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'static>>;
+
+trait TqBlockerOperations: Send + Sync {
+    fn find_task_for_session(
+        &self,
+        session_id: String,
+        primary_task_id: Option<String>,
+    ) -> TqOperation<Option<String>>;
+    fn add_blocker(&self, task_id: String, target: String) -> TqOperation<()>;
+}
+
+#[derive(Clone)]
+struct LiveTqBlockerOperations;
+
+impl TqBlockerOperations for LiveTqBlockerOperations {
+    fn find_task_for_session(
+        &self,
+        session_id: String,
+        primary_task_id: Option<String>,
+    ) -> TqOperation<Option<String>> {
+        Box::pin(async move {
+            let client = TqClient::detect().ok_or_else(|| "tq CLI is unavailable".to_string())?;
+            let session_ids = std::collections::HashSet::from([session_id.clone()]);
+            let sessions =
+                crate::commands::agent::tq_session_tasks::fetch_session_tasks_with_parents(
+                    &client,
+                    &session_ids,
+                )
+                .await?;
+            let tasks = crate::commands::agent::tq_session_tasks::build_all_tasks_by_session(
+                sessions,
+                &session_ids,
+            );
+            Ok(tasks.get(&session_id).and_then(|tasks| {
+                tasks
+                    .iter()
+                    .find(|task| primary_task_id.as_deref() == Some(task.task_id.as_str()))
+                    .or_else(|| tasks.first())
+                    .map(|task| task.task_id.clone())
+            }))
+        })
+    }
+
+    fn add_blocker(&self, task_id: String, target: String) -> TqOperation<()> {
+        Box::pin(async move {
+            TqClient
+                .add_task_blocker(&task_id, &target)
+                .await
+                .map_err(|error| error.to_string())
+        })
+    }
+}
 
 #[derive(Clone)]
 struct SessionStateStore {
@@ -56,6 +113,7 @@ enum LaterPreset {
     Tomorrow,
     NextWeek,
     UntilItChanges,
+    UntilDone,
 }
 
 #[derive(Deserialize)]
@@ -63,6 +121,8 @@ enum LaterPreset {
 struct LaterRequest {
     preset: LaterPreset,
     expected_deadline: Option<DateTime<Utc>>,
+    #[serde(default)]
+    targets: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -94,30 +154,143 @@ async fn set_later(
     State(state): State<SessionStateStore>,
     RoutePath(id): RoutePath<String>,
     Json(request): Json<LaterRequest>,
-) -> Result<StatusCode, StatusCode> {
-    let session = load_session(&state, &id)?;
+) -> Result<StatusCode, LaterError> {
+    let session = load_session(&state, &id).map_err(LaterError::from)?;
     if matches!(request.preset, LaterPreset::BackNow) {
-        clear_later(&state, &id)?;
+        clear_later(&state, &id).map_err(LaterError::from)?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
+
+    if matches!(request.preset, LaterPreset::UntilDone) {
+        if request.targets.is_empty() {
+            return Err(LaterError::with_message(
+                StatusCode::BAD_REQUEST,
+                "Until done requires at least one target.",
+            ));
+        }
+        let tq_blockers = LiveTqBlockerOperations;
+        let primary_task_id = load_primary_task_id(&state, &id).map_err(LaterError::from)?;
+        let task_id =
+            add_targets_for_session(&tq_blockers, id.clone(), primary_task_id, request.targets)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, session_id = %id, "failed to add until-done blockers");
+                    LaterError::new(StatusCode::BAD_GATEWAY)
+                })?
+                .ok_or_else(|| {
+                    LaterError::with_message(
+                        StatusCode::BAD_REQUEST,
+                        "Session is not linked to a tq task.",
+                    )
+                })?;
+        tracing::debug!(%task_id, "added until-done tq task blockers");
+        clear_later(&state, &id).map_err(LaterError::from)?;
         return Ok(StatusCode::NO_CONTENT);
     }
 
     let now = state.clock.now();
     let until_activity = matches!(request.preset, LaterPreset::UntilItChanges);
     let later_until = if let Some(preset) = request.preset.timed() {
-        let deadline = request.expected_deadline.ok_or(StatusCode::CONFLICT)?;
+        let deadline = request
+            .expected_deadline
+            .ok_or_else(|| LaterError::new(StatusCode::CONFLICT))?;
         if deadline <= now {
-            clear_later(&state, &id)?;
+            clear_later(&state, &id).map_err(LaterError::from)?;
             return Ok(StatusCode::NO_CONTENT);
         }
         if deadline > now + maximum_later_window(preset) {
-            return Err(StatusCode::CONFLICT);
+            return Err(LaterError::new(StatusCode::CONFLICT));
         }
         Some(deadline)
     } else {
         None
     };
-    save_later(&state, &id, later_until, session.updated_at, until_activity)?;
+    save_later(&state, &id, later_until, session.updated_at, until_activity)
+        .map_err(LaterError::from)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize)]
+struct LaterApiError {
+    error: &'static str,
+}
+
+struct LaterError {
+    status: StatusCode,
+    message: Option<&'static str>,
+}
+
+impl LaterError {
+    fn new(status: StatusCode) -> Self {
+        Self {
+            status,
+            message: None,
+        }
+    }
+
+    fn with_message(status: StatusCode, message: &'static str) -> Self {
+        Self {
+            status,
+            message: Some(message),
+        }
+    }
+}
+
+impl From<StatusCode> for LaterError {
+    fn from(status: StatusCode) -> Self {
+        Self::new(status)
+    }
+}
+
+impl IntoResponse for LaterError {
+    fn into_response(self) -> Response {
+        match self.message {
+            Some(message) => (self.status, Json(LaterApiError { error: message })).into_response(),
+            None => self.status.into_response(),
+        }
+    }
+}
+
+async fn add_targets_to_task(
+    operations: &dyn TqBlockerOperations,
+    task_id: &str,
+    targets: Vec<String>,
+) -> Result<(), String> {
+    for target in targets {
+        operations.add_blocker(task_id.to_string(), target).await?;
+    }
+    Ok(())
+}
+
+async fn add_targets_for_session(
+    operations: &dyn TqBlockerOperations,
+    session_id: String,
+    primary_task_id: Option<String>,
+    targets: Vec<String>,
+) -> Result<Option<String>, String> {
+    let Some(task_id) = operations
+        .find_task_for_session(session_id, primary_task_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    add_targets_to_task(operations, &task_id, targets).await?;
+    Ok(Some(task_id))
+}
+
+fn load_primary_task_id(state: &SessionStateStore, id: &str) -> Result<Option<String>, StatusCode> {
+    let sessions_dir = match &state.sessions_dir {
+        Some(dir) => dir.clone(),
+        None => store::sessions_dir().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+    };
+    store::watch_web_session_states_from(&sessions_dir)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+        .map(|states| {
+            states
+                .into_iter()
+                .find(|session_state| session_state.session_id == id)
+                .and_then(|session_state| session_state.primary_task_id)
+        })
 }
 
 async fn set_today(
@@ -254,7 +427,7 @@ impl LaterPreset {
             Self::ThisEvening => Some(TimedLaterPreset::ThisEvening),
             Self::Tomorrow => Some(TimedLaterPreset::Tomorrow),
             Self::NextWeek => Some(TimedLaterPreset::NextWeek),
-            Self::BackNow | Self::UntilItChanges => None,
+            Self::BackNow | Self::UntilItChanges | Self::UntilDone => None,
         }
     }
 }
@@ -307,8 +480,70 @@ mod tests {
     use chrono::TimeZone;
     use rstest::{fixture, rstest};
     use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
     use tempfile::TempDir;
     use tower::ServiceExt;
+
+    #[derive(Clone)]
+    struct RecordingTqBlockers {
+        added: Arc<Mutex<Vec<(String, String)>>>,
+    }
+
+    impl TqBlockerOperations for RecordingTqBlockers {
+        fn find_task_for_session(
+            &self,
+            session_id: String,
+            _primary_task_id: Option<String>,
+        ) -> TqOperation<Option<String>> {
+            Box::pin(async move {
+                Ok((session_id == "session-sample").then(|| "task-sample".to_string()))
+            })
+        }
+
+        fn add_blocker(&self, task_id: String, target: String) -> TqOperation<()> {
+            let added = Arc::clone(&self.added);
+            Box::pin(async move {
+                added
+                    .lock()
+                    .map_err(|error| error.to_string())?
+                    .push((task_id, target));
+                Ok(())
+            })
+        }
+    }
+
+    #[rstest]
+    #[case::tq_and_github_targets(vec![
+        "42".to_string(),
+        "https://github.com/sample-org/demo-repo/pull/18".to_string(),
+    ])]
+    #[tokio::test]
+    async fn until_done_targets_are_added_to_the_linked_task(#[case] targets: Vec<String>) {
+        let added = Arc::new(Mutex::new(Vec::new()));
+        let operations = RecordingTqBlockers {
+            added: Arc::clone(&added),
+        };
+
+        let task_id = add_targets_for_session(
+            &operations,
+            "session-sample".to_string(),
+            Some("task-sample".to_string()),
+            targets.clone(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            (task_id, added.lock().unwrap().clone()),
+            (
+                Some("task-sample".to_string()),
+                targets
+                    .into_iter()
+                    .map(|target| ("task-sample".to_string(), target))
+                    .collect(),
+            ),
+        );
+    }
 
     #[fixture]
     fn temp_dir() -> TempDir {
