@@ -10,6 +10,11 @@ import { useEffect, useRef, useState } from 'react'
 
 import { ReviewDocumentNavigation } from '#components/review-document-navigation'
 import { ReviewDocumentActions } from '#components/review-document-panel/actions'
+import {
+  isJsonObject,
+  type JsonPathPart,
+  updateAtPath,
+} from '#components/review-document-panel/json'
 import { getReviewDocumentFrontmatterEntries } from '#components/review-document-panel-frontmatter'
 import { ReviewDocumentPreview } from '#components/review-document-preview'
 import {
@@ -43,34 +48,6 @@ type ReviewDocumentPanelProps = {
   onFinish?: () => void
   onApproveForTranslation?: () => void
   onSubmit?: (action: ReviewDocumentAction) => void
-}
-
-type JsonObject = { [key: string]: JsonValue }
-type JsonPathPart = string | number
-
-function isJsonObject(value: JsonValue): value is JsonObject {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function updateAtPath(
-  value: JsonValue,
-  path: readonly JsonPathPart[],
-  nextValue: JsonValue,
-): JsonValue {
-  const [part, ...remaining] = path
-  if (part === undefined) return nextValue
-  if (Array.isArray(value) && typeof part === 'number') {
-    return value.map((item, index) =>
-      index === part ? updateAtPath(item, remaining, nextValue) : item,
-    )
-  }
-  if (isJsonObject(value) && typeof part === 'string') {
-    return {
-      ...value,
-      [part]: updateAtPath(value[part] ?? null, remaining, nextValue),
-    }
-  }
-  return value
 }
 
 function NumberField({
@@ -374,11 +351,6 @@ export function ReviewDocumentPanel({
         onSelectDocument={onSelectDocument}
       />
       <div className="review-document-content">
-        {newerVersionAvailable ? (
-          <p className="review-document-newer-version" role="status">
-            A newer draft version is available. Your edits are still here.
-          </p>
-        ) : null}
         {isIssueDocument && (!isIssueDraft || showIssueDraftEditor) ? (
           <ReviewDocumentPreview
             mode="frontmatter"
@@ -496,6 +468,7 @@ export function ReviewDocumentPanel({
         status={status}
         pendingAction={pendingAction}
         unsavedChanges={unsavedChanges}
+        newerVersionAvailable={newerVersionAvailable}
         error={error}
         onSave={onSave}
         onFinish={onFinish}

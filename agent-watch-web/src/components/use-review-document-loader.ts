@@ -46,6 +46,12 @@ export function useReviewDocumentLoader({
         : { ...current, [selectedDocumentId]: update(state) }
     })
   }
+  const invalidateReads = (documentId: string) => {
+    requestIds.current.set(
+      documentId,
+      (requestIds.current.get(documentId) ?? 0) + 1,
+    )
+  }
 
   useEffect(() => {
     if (selectedDocumentId === null) return
@@ -205,5 +211,5 @@ export function useReviewDocumentLoader({
     }))
   }
 
-  return { state, states, setStates, updateSelectedDocument, retry }
+  return { state, setStates, updateSelectedDocument, invalidateReads, retry }
 }

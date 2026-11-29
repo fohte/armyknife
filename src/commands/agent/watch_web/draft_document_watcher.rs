@@ -1,5 +1,4 @@
-#[cfg(not(test))]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(not(test))]
 use std::sync::Weak;
 #[cfg(not(test))]
@@ -17,6 +16,12 @@ use crate::commands::ai::pr_draft::draft_dir;
 pub(super) struct DraftDocumentWatcher {
     updates: watch::Sender<u64>,
     _watcher: Arc<Mutex<Option<RecommendedWatcher>>>,
+}
+
+fn notify_draft_change(updates: &watch::Sender<u64>, paths: &[PathBuf], draft_dir: &Path) {
+    if paths.iter().any(|path| path.starts_with(draft_dir)) {
+        updates.send_modify(|revision| *revision = (*revision).saturating_add(1));
+    }
 }
 
 impl DraftDocumentWatcher {
@@ -76,14 +81,7 @@ impl DraftDocumentWatcher {
                             ),
                         }
                     }
-                    if event
-                        .paths
-                        .iter()
-                        .any(|path| path.starts_with(&callback_draft_dir))
-                    {
-                        event_sender
-                            .send_modify(|revision| *revision = (*revision).saturating_add(1));
-                    }
+                    notify_draft_change(&event_sender, &event.paths, &callback_draft_dir);
                 }
                 Err(error) => {
                     tracing::warn!(%error, "PR draft filesystem watcher reported an error");
@@ -110,5 +108,34 @@ impl DraftDocumentWatcher {
 
     pub(super) fn subscribe(&self) -> watch::Receiver<u64> {
         self.updates.subscribe()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use tokio::sync::watch;
+
+    use super::notify_draft_change;
+
+    #[test]
+    fn only_draft_directory_changes_trigger_refreshes() {
+        let draft_dir = PathBuf::from("/tmp/sample-draft-root");
+        let (updates, mut receiver) = watch::channel(0_u64);
+        notify_draft_change(
+            &updates,
+            &[draft_dir.join("fixture-owner/fixture-repository/topic.md")],
+            &draft_dir,
+        );
+        let after_draft_change = *receiver.borrow_and_update();
+        notify_draft_change(
+            &updates,
+            &[PathBuf::from("/tmp/unrelated-document.md")],
+            &draft_dir,
+        );
+        let after_unrelated_change = *receiver.borrow();
+
+        assert_eq!((after_draft_change, after_unrelated_change), (1, 1));
     }
 }

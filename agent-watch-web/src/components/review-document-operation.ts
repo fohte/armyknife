@@ -42,6 +42,21 @@ export function hasUnsavedReviewDocumentChanges(
   )
 }
 
+export function reviewDocumentBodyForSession(
+  state: ReviewDocumentState | null,
+  sessionId: string,
+) {
+  if (
+    state === null ||
+    state.sessionId !== sessionId ||
+    state.error !== null ||
+    state.document === null
+  ) {
+    return null
+  }
+  return state.document.body
+}
+
 export function requestReviewDocumentAction(
   sessionId: string,
   document: ReviewDocumentResponse,
@@ -54,7 +69,12 @@ export function requestReviewDocumentAction(
   {
     frontmatter = document.frontmatter,
     timelineIndex,
-  }: { frontmatter?: JsonValue; timelineIndex?: number | undefined } = {},
+    invalidateReads,
+  }: {
+    frontmatter?: JsonValue
+    timelineIndex?: number | undefined
+    invalidateReads?: ((documentId: string) => void) | undefined
+  } = {},
 ) {
   const savedRevision = (value: unknown) =>
     typeof value === 'object' &&
@@ -86,6 +106,7 @@ export function requestReviewDocumentAction(
 
   const onSuccess = (result: unknown) => {
     const revision = savedRevision(result)
+    invalidateReads?.(document.id)
     setState((current) => {
       const state = current[document.id]
       if (state === undefined || state.sessionId !== sessionId) return current

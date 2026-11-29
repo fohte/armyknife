@@ -562,9 +562,14 @@ export function submitSessionOperation(operation: SessionOperation) {
           response.status === 409 &&
           operation.type === 'review_document_action'
         ) {
-          return err<unknown, SessionOperationError>(
-            new Error(
-              'This draft changed after it was opened. Refresh the draft and try the action again.',
+          return errorFromResponse(response).andThen((error) =>
+            err<unknown, SessionOperationError>(
+              error.code === 'review_document_changed' ||
+                error.code === 'review_action_conflict'
+                ? error
+                : new Error(
+                    'This review action conflicts with the current state. Reload the draft and try again.',
+                  ),
             ),
           )
         }

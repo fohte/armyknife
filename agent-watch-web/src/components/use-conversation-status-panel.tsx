@@ -6,6 +6,7 @@ import {
   frontmatterForReviewFinish,
   hasUnsavedReviewDocumentChanges,
   requestReviewDocumentAction,
+  reviewDocumentBodyForSession,
 } from '#components/review-document-operation'
 import { ReviewDocumentPanel } from '#components/review-document-panel'
 import type { ReviewDocumentSummariesState } from '#components/review-document-summary'
@@ -150,6 +151,7 @@ export function useConversationStatusPanel({
     state: reviewDocumentState,
     setStates: setReviewDocumentStates,
     updateSelectedDocument: updateSelectedReviewDocument,
+    invalidateReads: invalidateReviewDocumentReads,
     retry: retrySelectedReviewDocument,
   } = useReviewDocumentLoader({
     sessionId: session.id,
@@ -279,11 +281,13 @@ export function useConversationStatusPanel({
                 )
               ) : reviewDocumentState === null ||
                 reviewDocumentState.sessionId !== session.id ||
-                reviewDocumentState.loading ? (
+                (reviewDocumentState.loading &&
+                  reviewDocumentState.document === null) ? (
                 <div className="session-tree-feedback" role="status">
                   Loading draft…
                 </div>
-              ) : reviewDocumentState.error !== null ? (
+              ) : reviewDocumentState.error !== null &&
+                reviewDocumentState.document === null ? (
                 <div className="session-tree-feedback" role="alert">
                   Could not load the draft: {reviewDocumentState.error}
                   <button type="button" onClick={retrySelectedReviewDocument}>
@@ -356,7 +360,10 @@ export function useConversationStatusPanel({
                         run,
                         session.title,
                         actionFeedback,
-                        { timelineIndex: actionTimelineIndex },
+                        {
+                          timelineIndex: actionTimelineIndex,
+                          invalidateReads: invalidateReviewDocumentReads,
+                        },
                       )
                   }}
                   onFinish={() => {
@@ -379,6 +386,7 @@ export function useConversationStatusPanel({
                               selectedSummary.target.repository !== undefined,
                           ),
                           timelineIndex: actionTimelineIndex,
+                          invalidateReads: invalidateReviewDocumentReads,
                         },
                       )
                   }}
@@ -400,6 +408,7 @@ export function useConversationStatusPanel({
                             true,
                           ),
                           timelineIndex: actionTimelineIndex,
+                          invalidateReads: invalidateReviewDocumentReads,
                         },
                       )
                   }}
@@ -415,7 +424,10 @@ export function useConversationStatusPanel({
                         run,
                         session.title,
                         actionFeedback,
-                        { timelineIndex: actionTimelineIndex },
+                        {
+                          timelineIndex: actionTimelineIndex,
+                          invalidateReads: invalidateReviewDocumentReads,
+                        },
                       )
                   }}
                 />
@@ -473,14 +485,10 @@ export function useConversationStatusPanel({
     fullscreenWebUi,
     mobileWebUi,
     isReviewFocusOpen,
-    reviewFocusBody:
-      reviewDocumentState === null ||
-      reviewDocumentState.sessionId !== session.id ||
-      reviewDocumentState.loading ||
-      reviewDocumentState.error !== null ||
-      reviewDocumentState.document === null
-        ? null
-        : reviewDocumentState.document.body,
+    reviewFocusBody: reviewDocumentBodyForSession(
+      reviewDocumentState,
+      session.id,
+    ),
     onCloseReviewFocus: () => {
       setReviewFocusOpen(false)
     },

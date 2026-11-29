@@ -7,7 +7,6 @@ import {
   requestReviewDocumentAction,
 } from '#components/review-document-operation'
 import type { useSessionOperations } from '#session-operation-context'
-import type { SessionOperation } from '#session-operation-types'
 
 it('uses the existing PR number in the direct action label', () => {
   const labels = () => ({
@@ -37,10 +36,10 @@ it.each([
     target: { pullRequestLookupUnavailable: true },
     expectedPullRequestTarget: { kind: 'unknown' },
   },
-])('$name', ({ target, expectedPullRequestTarget }) => {
-  const operations: SessionOperation[] = []
+])('$name', async ({ target, expectedPullRequestTarget }) => {
+  const calls: unknown[] = []
   const run: ReturnType<typeof useSessionOperations>['run'] = (operation) => {
-    operations.push(operation)
+    calls.push(operation)
     return Promise.resolve(
       ok({ success: true, revision: 'next-fixture-revision' }),
     )
@@ -67,9 +66,14 @@ it.each([
     run,
     'Fixture session',
     null,
+    {
+      invalidateReads: (documentId) =>
+        calls.push({ type: 'invalidated_read', documentId }),
+    },
   )
+  await Promise.resolve()
 
-  expect(operations).toEqual([
+  expect(calls).toEqual([
     {
       type: 'review_document_action',
       sessionId: 'fixture-session',
@@ -79,6 +83,10 @@ it.each([
       body: 'Fixture body',
       action: 'create_pr',
       expectedPullRequestTarget,
+    },
+    {
+      type: 'invalidated_read',
+      documentId: 'fixture-review',
     },
   ])
 })
