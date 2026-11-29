@@ -37,7 +37,7 @@
 
   .wait-palette-overlay[data-mobile='true'] .wait-palette-toolbar {
     min-height: 52px;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 6px;
     padding: 8px 16px;
   }
@@ -59,8 +59,9 @@
   }
 
   .wait-palette-overlay[data-mobile='true'] .wait-palette-selected {
-    max-width: 34vw;
-    flex: 0 1 auto;
+    width: 100%;
+    max-width: 100%;
+    flex: 1 1 100%;
     flex-wrap: nowrap;
     overflow-x: auto;
     padding-top: 0;
