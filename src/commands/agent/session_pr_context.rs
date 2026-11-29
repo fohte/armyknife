@@ -40,6 +40,7 @@ pub(super) fn resolve(repo: &GitRepo) -> Resolution {
             owner,
             repo: repo_name,
             branch,
+            worktree_path: Some(repo.workdir_string()),
             checklist_item_id,
         }),
         Err(_) => checklist_item_id
@@ -58,6 +59,7 @@ pub(super) fn fixed_context_capture(_: &Path) -> Option<SessionPrContext> {
         owner: "sample-owner".to_string(),
         repo: "sample-repo".to_string(),
         branch: "sample-branch".to_string(),
+        worktree_path: Some("/workspace/sample-worktree".to_string()),
         checklist_item_id: Some("sample-item".to_string()),
     })
 }

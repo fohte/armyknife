@@ -258,6 +258,8 @@ pub struct SessionPrContext {
     pub repo: String,
     pub branch: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checklist_item_id: Option<String>,
 }
 

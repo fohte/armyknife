@@ -65,6 +65,7 @@ export type Session = {
   repo: string
   vibeMode?: VibeMode
   branch?: string | null
+  worktreePath?: string | null
   canOpenInTerminal?: boolean
   project: string
   parent: ParentSession | null

@@ -74,6 +74,7 @@ mod tests {
             unread: false,
             tasks: task.into_iter().collect(),
             branch: None,
+            worktree_path: None,
             can_open_in_terminal: false,
             project: "Unsorted".to_string(),
             parent: None,

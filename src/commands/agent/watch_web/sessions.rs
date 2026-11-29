@@ -192,6 +192,7 @@ struct SessionView {
     unread: bool,
     tasks: Vec<TqTaskView>,
     branch: Option<String>,
+    worktree_path: Option<String>,
     can_open_in_terminal: bool,
     project: String,
     parent: Option<ParentSessionView>,
@@ -671,6 +672,10 @@ async fn list_sessions<S: SessionSource>(
                     .pr_context
                     .as_ref()
                     .map(|context| context.branch.clone()),
+                worktree_path: session
+                    .pr_context
+                    .as_ref()
+                    .and_then(|context| context.worktree_path.clone()),
                 can_open_in_terminal: session.tmux_info.is_some(),
                 project: resolve_project(parent_project, task_project.map(String::as_str), &repo),
                 parent,
@@ -1085,6 +1090,7 @@ mod tests {
             owner: "example-org".to_string(),
             repo: "example-repo".to_string(),
             branch: "feature-example".to_string(),
+            worktree_path: None,
             checklist_item_id: None,
         });
         child_session.created_pr_urls =
@@ -1236,6 +1242,74 @@ mod tests {
             object.remove("token");
         }
         (status, response)
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn sessions_feed_includes_worktree_root_path(mut source: TestSessionSource) {
+        source.sessions[0]
+            .pr_context
+            .as_mut()
+            .expect("fixture session has a worktree context")
+            .worktree_path = Some("/workspace/example-worktree".to_string());
+        source.all_sessions[0] = source.sessions[0].clone();
+
+        let mut expected = expected_response(
+            "later",
+            Some("1970-01-01T01:18:20Z"),
+            true,
+            ExpectedSessionDetails {
+                kind: Some("Stopped"),
+                category_when_not_later: "needs_action",
+                is_paused: false,
+                unread: true,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+        expected["sessions"][0]["worktreePath"] = serde_json::json!("/workspace/example-worktree");
+
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected),);
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn sessions_feed_reports_null_worktree_path_without_worktree_context(
+        mut source: TestSessionSource,
+    ) {
+        source.sessions[0].pr_context = None;
+        source.all_sessions[0] = source.sessions[0].clone();
+
+        let mut expected = expected_response(
+            "later",
+            Some("1970-01-01T01:18:20Z"),
+            true,
+            ExpectedSessionDetails {
+                kind: Some("Stopped"),
+                category_when_not_later: "needs_action",
+                is_paused: false,
+                unread: true,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+        expected["sessions"][0]["branch"] = serde_json::Value::Null;
+
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected),);
     }
 
     #[rstest]
@@ -1914,6 +1988,7 @@ mod tests {
                 }],
                 "repo": "example-org/example-repo",
                 "branch": "feature-example",
+                "worktreePath": null,
                 "canOpenInTerminal": response.can_open_in_terminal,
                 "project": "parent project",
                 "parent": {

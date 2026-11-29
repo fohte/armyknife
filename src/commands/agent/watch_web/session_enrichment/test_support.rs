@@ -112,6 +112,7 @@ pub(super) fn session_with_branch_name(session_id: &str, branch: &str) -> Sessio
             owner: "example-owner".to_string(),
             repo: "example-repository".to_string(),
             branch: branch.to_string(),
+            worktree_path: None,
             checklist_item_id: None,
         }),
     )
