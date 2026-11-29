@@ -220,6 +220,7 @@ export function ReviewDocumentPanelContainer({
             invalidateReads,
             refreshDocument,
             onOpenDraftConflict: openDraftConflict,
+            conflictActionLabel: 'Send back',
           },
         )
       }}
@@ -239,6 +240,7 @@ export function ReviewDocumentPanelContainer({
             invalidateReads,
             refreshDocument,
             onOpenDraftConflict: openDraftConflict,
+            conflictActionLabel: 'Approve for translation',
           },
         )
       }}

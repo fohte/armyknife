@@ -59,6 +59,24 @@ function ReviewDocumentHarness({
   )
 }
 
+function DismissibleReeditPanel({ onDismiss }: { onDismiss: () => void }) {
+  const [dismissed, setDismissed] = useState(false)
+  return (
+    <ReviewDocumentPanel
+      frontmatter={{ title: 'Latest title' }}
+      body="Latest body"
+      conflict="reedit"
+      reeditLoadedAt="2026-11-29T09:35:00.000Z"
+      reeditBannerDismissed={dismissed}
+      previousEdits={[{ field: 'frontmatter.title', value: 'My title' }]}
+      onDismissReeditBanner={() => {
+        setDismissed(true)
+        onDismiss()
+      }}
+    />
+  )
+}
+
 beforeEach(() => {
   actionSnapshots.length = 0
   directActions.length = 0
@@ -2593,13 +2611,8 @@ it('dismisses the loaded latest notice and keeps the previous edits', async () =
   root = createRoot(container)
   act(() =>
     root?.render(
-      <ReviewDocumentPanel
-        frontmatter={{ title: 'Latest title' }}
-        body="Latest body"
-        conflict="reedit"
-        reeditLoadedAt="2026-11-29T09:35:00.000Z"
-        previousEdits={[{ field: 'frontmatter.title', value: 'My title' }]}
-        onDismissReeditBanner={() => {
+      <DismissibleReeditPanel
+        onDismiss={() => {
           dismissCount += 1
         }}
       />,

@@ -1,4 +1,5 @@
 import type { ReviewDocumentResponse } from '#components/conversation-pane-response'
+import { areJsonValuesEqual } from '#components/json-value-equality'
 import type { ReviewDocumentState } from '#components/review-document-operation'
 import type { JsonValue } from '#types'
 
@@ -158,8 +159,8 @@ function appendConflictFields(
     return
   }
 
-  const yoursChanged = jsonValuesEqual(base, yours) === false
-  const latestChanged = jsonValuesEqual(base, latest) === false
+  const yoursChanged = !areJsonValuesEqual(base, yours)
+  const latestChanged = !areJsonValuesEqual(base, latest)
   if (!yoursChanged && !latestChanged) return
   rows.push({
     field: path,
@@ -168,29 +169,6 @@ function appendConflictFields(
     yoursChanged,
     latestChanged,
   })
-}
-
-function jsonValuesEqual(
-  left: JsonValue | undefined,
-  right: JsonValue | undefined,
-) {
-  if (left === undefined || right === undefined) return left === right
-  if (JSON.stringify(left) === JSON.stringify(right)) return true
-  if (!isRecord(left) || !isRecord(right)) return false
-
-  const keys = Object.keys(left)
-  return (
-    keys.length === Object.keys(right).length &&
-    keys.every((key) => {
-      const leftValue = left[key]
-      const rightValue = right[key]
-      return (
-        leftValue !== undefined &&
-        rightValue !== undefined &&
-        jsonValuesEqual(leftValue, rightValue) === true
-      )
-    })
-  )
 }
 
 function formatConflictValue(value: JsonValue | undefined) {

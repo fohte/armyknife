@@ -265,6 +265,22 @@ it.each([
     expectedTitle: 'Did not approve for translation · draft was rewritten',
   },
   {
+    name: 'send back',
+    action: 'finish' as const,
+    summary: {
+      id: 'fixture-review',
+      kind: 'pr_draft' as const,
+      target: {},
+      isEditor: true,
+      canSave: true,
+      canFinish: true,
+    },
+    conflictActionLabel: 'Send back',
+    expectedLabel: 'Send back',
+    expectedStatus: 'draftConflict',
+    expectedTitle: 'Did not send back · draft was rewritten',
+  },
+  {
     name: 'issue draft approval',
     action: 'finish' as const,
     summary: {
@@ -373,12 +389,20 @@ it.each([
   name: string
   action: 'save' | 'finish' | ReviewDocumentAction
   summary: ReviewDocumentSummary
+  conflictActionLabel?: string
   expectedLabel: string
   expectedStatus: 'prConflict' | 'draftConflict'
   expectedTitle: string
 }[])(
   '$name refreshes and preserves edits after a revision conflict',
-  async ({ action, summary, expectedLabel, expectedStatus, expectedTitle }) => {
+  async ({
+    action,
+    summary,
+    conflictActionLabel,
+    expectedLabel,
+    expectedStatus,
+    expectedTitle,
+  }) => {
     const baseDocument = {
       id: 'fixture-review',
       revision: 'fixture-revision',
@@ -491,6 +515,7 @@ it.each([
           refreshCalls.push(`invalidate:${documentId}`),
         refreshDocument: () => refreshCalls.push('refresh'),
         onOpenDraftConflict: conflictOpener,
+        ...(conflictActionLabel === undefined ? {} : { conflictActionLabel }),
       },
     )
     await conflictHandled

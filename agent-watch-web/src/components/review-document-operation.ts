@@ -116,12 +116,14 @@ export function requestReviewDocumentAction(
     invalidateReads,
     refreshDocument,
     onOpenDraftConflict,
+    conflictActionLabel,
   }: {
     frontmatter?: JsonValue
     timelineIndex?: number | undefined
     invalidateReads?: ((documentId: string) => void) | undefined
     refreshDocument?: (() => void) | undefined
     onOpenDraftConflict?: (() => void) | undefined
+    conflictActionLabel?: string | undefined
   } = {},
 ) {
   const savedRevision = (value: unknown) =>
@@ -263,7 +265,7 @@ export function requestReviewDocumentAction(
                 if (isReviewDocumentRevisionConflict(error)) {
                   const outcome = conflictOutcome(action)
                   if (action === 'save' || action === 'finish') {
-                    startDirectConflictToast(outcome)
+                    startDirectConflictToast(outcome, conflictActionLabel)
                   }
                   resolve(outcome)
                 } else {
@@ -324,11 +326,14 @@ export function requestReviewDocumentAction(
     run: runAction,
   })
 
-  function startDirectConflictToast(outcome: AsyncActionOutcome) {
+  function startDirectConflictToast(
+    outcome: AsyncActionOutcome,
+    actionLabel: string | undefined,
+  ) {
     if (feedback === null) return
     feedback.start({
       kind: 'review_document',
-      reviewDocumentAction: actionFeedbackLabel(action, summary),
+      reviewDocumentAction: actionFeedbackLabel(action, summary, actionLabel),
       sessionId,
       sessionTitle,
       ...(timelineIndex === undefined ? {} : { timelineIndex }),
@@ -355,7 +360,9 @@ function conflictOutcome(
 function actionFeedbackLabel(
   action: 'save' | 'finish' | ReviewDocumentAction,
   summary: ReviewDocumentSummary,
+  actionLabel?: string,
 ) {
+  if (actionLabel !== undefined) return actionLabel
   if (action === 'save') return 'Save draft'
   if (action === 'finish') {
     return summary.kind === 'pr_draft'

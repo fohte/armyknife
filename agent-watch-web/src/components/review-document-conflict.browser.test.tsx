@@ -650,6 +650,13 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
             row.querySelectorAll('pre'),
             (value) => value.textContent,
           ),
+          sources: Array.from(
+            row.querySelectorAll('.review-document-conflict-value'),
+            (value) =>
+              value
+                .querySelector('.review-document-conflict-dot')
+                ?.getAttribute('aria-label') ?? null,
+          ),
         }),
       ),
     },
@@ -661,12 +668,21 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
     comparison: {
       title: 'Compare with the latest',
       rows: [
-        { field: 'frontmatter.title', values: ['My title', 'Agent title'] },
+        {
+          field: 'frontmatter.title',
+          values: ['My title', 'Agent title'],
+          sources: ['Changed by you', 'Changed by the agent'],
+        },
         {
           field: 'frontmatter.unchanged',
           values: ['Original value', 'Agent value'],
+          sources: [null, 'Changed by the agent'],
         },
-        { field: 'body', values: ['My draft body.', 'Latest draft body.'] },
+        {
+          field: 'body',
+          values: ['My draft body.', 'Latest draft body.'],
+          sources: ['Changed by you', 'Changed by the agent'],
+        },
       ],
     },
   })
