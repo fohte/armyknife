@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1032](https://github.com/fohte/armyknife/compare/v0.1.1031...v0.1.1032) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** allow desktop popup clicks ([#2501](https://github.com/fohte/armyknife/issues/2501)) ([439cc25](https://github.com/fohte/armyknife/commit/439cc250f17a7fed74e41fe800cb20df4a8f0ff0))
+
 ## [0.1.1031](https://github.com/fohte/armyknife/compare/v0.1.1030...v0.1.1031) (2026-11-29)
 
 
