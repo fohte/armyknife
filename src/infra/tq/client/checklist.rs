@@ -371,6 +371,9 @@ mod tests {
             super::super::TqTaskDetails {
                 id: "task-1".to_string(),
                 number: 58,
+                blocked_by: Vec::new(),
+                blocked_by_github_refs: Vec::new(),
+                github_blockers: Vec::new(),
                 github_links: vec![TqGithubLink {
                     id: "link-1".to_string(),
                     kind: Some("pull_request".to_string()),
