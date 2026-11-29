@@ -111,6 +111,33 @@ it('copies the original message text', async () => {
   expect(actual).toEqual(expected)
 })
 
+it('restores focus after copying through the execCommand fallback', async () => {
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: undefined,
+  })
+  const execCommand = vi.fn<() => boolean>(() => true)
+  Object.defineProperty(document, 'execCommand', {
+    configurable: true,
+    value: execCommand,
+  })
+  render({ menuOpen: true })
+
+  const button = container.querySelector<HTMLButtonElement>(
+    '[aria-label="Copy text"]',
+  )
+  act(() => button?.focus())
+  await userEvent.keyboard('{Enter}')
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  const actual = [
+    String(execCommand.mock.calls.length > 0),
+    String(document.activeElement === button),
+    container.querySelector('[role="status"]')?.textContent ?? '',
+  ].join('\n')
+  expect(actual).toEqual('true\ntrue\nMessage text copied')
+})
+
 it('announces when the message text cannot be copied', async () => {
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,

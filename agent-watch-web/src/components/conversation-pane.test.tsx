@@ -3705,6 +3705,11 @@ it('jumps between own messages with Alt-arrow shortcuts', () => {
   renderView(onAction, session, undefined, [
     { type: 'user', text: 'An earlier message.' },
     {
+      type: 'assistant',
+      id: 'fixture-assistant-message',
+      text: 'An assistant message.',
+    },
+    {
       type: 'user_with_content',
       from: 'A linked session',
       content: [{ type: 'text', text: 'A message from another session.' }],
@@ -3770,7 +3775,7 @@ it('jumps between own messages with Alt-arrow shortcuts', () => {
   })
 })
 
-it('focuses one message toolbar at a time with Alt-arrow shortcuts', () => {
+it('opens one message toolbar from the conversation tab stop with arrow keys', () => {
   const onAction = vi.fn(() => Promise.resolve(true))
   renderView(onAction, session, undefined, [
     { type: 'user', text: 'First message.' },
@@ -3792,21 +3797,27 @@ it('focuses one message toolbar at a time with Alt-arrow shortcuts', () => {
     container.querySelectorAll<HTMLElement>(
       '[data-own-message="true"], [data-message-id]',
     ),
+  ).filter(
+    (message) =>
+      message.querySelector('.message-actions-toolbar button') !== null,
   )
   vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(
     () => undefined,
   )
   mockConversationMessageBounds(scrollContainer, messages, [
-    { top: 40, height: 30 },
+    { top: 150, height: 30 },
     { top: 150, height: 30 },
     { top: 500, height: 30 },
   ])
 
-  const previousEvent = dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
-  const selectedAfterPrevious = messages.findIndex((message) =>
+  act(() => {
+    scrollContainer.focus()
+  })
+  const firstEvent = dispatchKeyInAct(scrollContainer, 'ArrowDown')
+  const selectedAfterFirst = messages.findIndex((message) =>
     message.contains(document.activeElement),
   )
-  const tabIndexesAfterPrevious = messages.map((message) =>
+  const tabIndexesAfterFirst = messages.map((message) =>
     Array.from(
       message.querySelectorAll<HTMLButtonElement>(
         '.message-actions-toolbar button',
@@ -3816,7 +3827,6 @@ it('focuses one message toolbar at a time with Alt-arrow shortcuts', () => {
   const nextEvent = dispatchKeyInAct(
     requireElement(document.activeElement),
     'ArrowDown',
-    { altKey: true },
   )
   const selectedAfterNext = messages.findIndex((message) =>
     message.contains(document.activeElement),
@@ -3831,12 +3841,12 @@ it('focuses one message toolbar at a time with Alt-arrow shortcuts', () => {
   const secondNextEvent = dispatchKeyInAct(
     requireElement(document.activeElement),
     'ArrowDown',
-    { altKey: true },
   )
 
   const snapshot = () => ({
-    selectedAfterPrevious,
-    tabIndexesAfterPrevious,
+    conversationTabIndex: scrollContainer.tabIndex,
+    selectedAfterFirst,
+    tabIndexesAfterFirst,
     selectedAfterNext,
     tabIndexesAfterNext,
     selectedAfterSecondNext: messages.findIndex((message) =>
@@ -3855,14 +3865,15 @@ it('focuses one message toolbar at a time with Alt-arrow shortcuts', () => {
         'none',
     ),
     defaultPrevented: [
-      previousEvent.defaultPrevented,
+      firstEvent.defaultPrevented,
       nextEvent.defaultPrevented,
       secondNextEvent.defaultPrevented,
     ],
   })
   expect(snapshot()).toEqual({
-    selectedAfterPrevious: 0,
-    tabIndexesAfterPrevious: [['0'], ['-1', '-1'], ['-1']],
+    conversationTabIndex: 0,
+    selectedAfterFirst: 0,
+    tabIndexesAfterFirst: [['0'], ['-1', '-1'], ['-1']],
     selectedAfterNext: 1,
     tabIndexesAfterNext: [['-1'], ['0', '0'], ['-1']],
     selectedAfterSecondNext: 2,
@@ -4179,6 +4190,7 @@ it('leaves populated text fields alone and allows empty or unfocused shortcuts',
     altKey: true,
   })
   setTextareaValue(textarea, '')
+  textarea.focus()
   const emptyEvent = dispatchKeyInAct(textarea, 'ArrowUp', { altKey: true })
   const unfocusedEvent = dispatchKeyInAct(window, 'ArrowDown', {
     altKey: true,
@@ -4186,6 +4198,7 @@ it('leaves populated text fields alone and allows empty or unfocused shortcuts',
 
   const actual = () => ({
     scrollTargets: scrollIntoView.mock.contexts,
+    focusRemainsInComposer: document.activeElement === textarea,
     defaultPrevented: [
       populatedInputEvent.defaultPrevented,
       populatedEvent.defaultPrevented,
@@ -4195,6 +4208,7 @@ it('leaves populated text fields alone and allows empty or unfocused shortcuts',
   })
   expect(actual()).toEqual({
     scrollTargets: [earlierMessage, laterMessage],
+    focusRemainsInComposer: true,
     defaultPrevented: [false, false, true, true],
   })
 })

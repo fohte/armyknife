@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 export type CopyStatus = 'idle' | 'copied' | 'failed'
 
 function copyWithExecCommand(text: string): boolean {
+  const previouslyFocused = document.activeElement
   const textarea = document.createElement('textarea')
   textarea.value = text
   textarea.setAttribute('readonly', '')
@@ -28,6 +29,12 @@ function copyWithExecCommand(text: string): boolean {
     () => false,
   )
   textarea.remove()
+  if (
+    previouslyFocused instanceof HTMLElement &&
+    previouslyFocused.isConnected
+  ) {
+    previouslyFocused.focus({ preventScroll: true })
+  }
   return copied
 }
 

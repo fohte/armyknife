@@ -1,5 +1,6 @@
 import { useConversationMessageKeyboardNavigation } from '#components/use-conversation-message-keyboard-navigation'
 import { useConversationScroll } from '#components/use-conversation-scroll'
+import { useOwnMessageKeyboardNavigation } from '#components/use-own-message-keyboard-navigation'
 import type { ChatItem } from '#types'
 
 type UseConversationPaneScrollingOptions = {
@@ -36,6 +37,10 @@ export function useConversationPaneScrolling({
     olderCursor,
   })
   useConversationMessageKeyboardNavigation({
+    isMobile,
+    scrollRef: conversationScroll.scrollRef,
+  })
+  useOwnMessageKeyboardNavigation({
     isMobile,
     scrollRef: conversationScroll.scrollRef,
   })

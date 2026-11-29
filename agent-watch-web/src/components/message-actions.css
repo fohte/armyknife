@@ -37,7 +37,7 @@
 .message-actions-feedback {
   position: absolute;
   z-index: 4;
-  top: -16px;
+  top: -48px;
   right: 0;
   padding: 4px 8px;
   border: 1px solid #3f3f46;
@@ -45,6 +45,7 @@
   box-shadow: var(--aw-shadow);
   color: var(--aw-text-primary);
   font-size: 12px;
+  pointer-events: none;
 }
 
 .message-actions:hover .message-actions-toolbar,
