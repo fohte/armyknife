@@ -180,10 +180,10 @@ it('moves through candidates with arrow keys and toggles the active candidate wi
       id: candidate.id,
       title: candidate.title,
     })),
-    keyboardHints: container
-      .querySelector('.wait-palette-hints')
-      ?.textContent.replaceAll(/\s+/g, ' ')
-      .trim(),
+    keyboardHints: Array.from(
+      container.querySelectorAll('.wait-palette-hints span'),
+      (hint) => hint.textContent.replaceAll(/\s+/g, ' ').trim(),
+    ).join(' '),
   })
   expect(snapshot()).toEqual({
     activeCandidateTitles: ['Draft the contributor guide'],

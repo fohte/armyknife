@@ -7309,6 +7309,9 @@ it('selects a WaitPalette candidate with the keyboard', async () => {
   if (input === null) throw new Error('WaitPalette search was not rendered')
   await act(async () => {
     dispatchKey(input, 'ArrowDown')
+    await flushAsyncState()
+  })
+  await act(async () => {
     dispatchKey(input, 'Enter')
     await flushAsyncState()
   })
