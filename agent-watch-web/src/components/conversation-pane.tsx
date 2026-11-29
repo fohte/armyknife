@@ -85,7 +85,7 @@ export function ConversationPane({
   onSessionTreeRequestFailed,
   onSessionTreeViewStateChange,
   refreshKey,
-  linkedMessage,
+  linkedMessage = null,
   onSelectSession,
   isMobile = false,
   statusPanelOpen = false,
