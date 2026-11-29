@@ -131,9 +131,7 @@ fn refresh_image_availability_with(
     for message in &mut conversation.messages {
         let content = match message {
             ChatItem::QueuedUser { content, .. }
-            | ChatItem::UserWithContent {
-                id: None, content, ..
-            }
+            | ChatItem::UserWithContent { content, .. }
             | ChatItem::Peer { content, .. } => content,
             _ => continue,
         };
@@ -657,11 +655,16 @@ mod tests {
         assert!(first_key != next_key);
     }
 
-    #[test]
-    fn refreshes_external_image_status_but_keeps_inline_images_available() {
+    #[rstest]
+    #[case::without_id(None)]
+    #[case::with_id(Some("fixture-user-with-image"))]
+    fn refreshes_external_image_status_but_keeps_inline_images_available(
+        #[case] user_id: Option<&str>,
+    ) {
+        let user_id = user_id.map(str::to_owned);
         let mut conversation = ConversationResponse {
             messages: vec![ChatItem::UserWithContent {
-                id: None,
+                id: user_id.clone(),
                 rewind_id: None,
                 content: vec![
                     UserContentPart::Image {
@@ -687,7 +690,7 @@ mod tests {
             conversation,
             ConversationResponse {
                 messages: vec![ChatItem::UserWithContent {
-                    id: None,
+                    id: user_id,
                     rewind_id: None,
                     content: vec![
                         UserContentPart::Image {

@@ -152,7 +152,8 @@ impl ClaudeParserState {
                     .get("message")
                     .and_then(|message| message.get("content"))
                 {
-                    for block in content_blocks(content) {
+                    let mut assistant_text_count = 0;
+                    for (block_index, block) in content_blocks(content).into_iter().enumerate() {
                         match block.get("type").and_then(Value::as_str) {
                             Some("thinking") => {
                                 let Some(text) = block.get("thinking").and_then(Value::as_str)
@@ -180,11 +181,19 @@ impl ClaudeParserState {
                             Some("text") => {
                                 if let Some(text) = block.get("text").and_then(Value::as_str) {
                                     effects.push(ClaudeEffect::FlushTools);
+                                    let id =
+                                        record.get("uuid").and_then(Value::as_str).map(|uuid| {
+                                            if assistant_text_count == 0 {
+                                                uuid.to_owned()
+                                            } else {
+                                                format!("{uuid}:{block_index}")
+                                            }
+                                        });
+                                    if !text.trim().is_empty() {
+                                        assistant_text_count += 1;
+                                    }
                                     effects.push(ClaudeEffect::AssistantText {
-                                        id: record
-                                            .get("uuid")
-                                            .and_then(Value::as_str)
-                                            .map(str::to_owned),
+                                        id,
                                         text: text.to_owned(),
                                     });
                                 }

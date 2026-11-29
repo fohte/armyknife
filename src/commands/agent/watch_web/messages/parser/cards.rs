@@ -636,9 +636,9 @@ mod tests {
         let (codex_messages, _) = codex_parser
             .render_with_placement_cards(None, &cards, Some(&permission))
             .expect("Codex transcript should render");
-        let expected = vec![
+        let expected_claude = vec![
             ChatItem::Assistant {
-                id: None,
+                id: Some("fixture-before".to_string()),
                 text: "before".to_string(),
             },
             proposals[0].item.clone(),
@@ -665,7 +665,7 @@ mod tests {
             },
             additional_cards[0].item.clone(),
             ChatItem::Assistant {
-                id: None,
+                id: Some("fixture-after".to_string()),
                 text: "after".to_string(),
             },
             proposals[1].item.clone(),
@@ -689,10 +689,18 @@ mod tests {
                 command: Some("a sample command".to_string()),
             },
         ];
+        let expected_codex = expected_claude
+            .iter()
+            .cloned()
+            .map(|item| match item {
+                ChatItem::Assistant { text, .. } => ChatItem::Assistant { id: None, text },
+                item => item,
+            })
+            .collect::<Vec<_>>();
 
         assert_eq!(
             (claude_messages, codex_messages),
-            (expected.clone(), expected)
+            (expected_claude, expected_codex)
         );
     }
 }

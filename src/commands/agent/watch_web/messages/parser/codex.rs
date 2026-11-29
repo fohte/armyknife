@@ -658,6 +658,51 @@ mod tests {
     }
 
     #[test]
+    fn incremental_appends_keep_codex_message_ids_equal_to_a_full_parse() {
+        let prefix = indoc! {r#"
+            {"type":"turn_context","payload":{"turn_id":"fixture-turn"}}
+            {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":"A fictional request."}}}
+        "#};
+        let suffix = indoc! {r#"
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"First fictional response."}]}}
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Second fictional response."}]}}
+        "#};
+        let transcript = format!("{prefix}{suffix}");
+        let mut parser = CodexParserState::new();
+        parser.append(Cursor::new(prefix)).unwrap();
+        parser.append(Cursor::new(suffix)).unwrap();
+        let expected = (
+            vec![
+                ChatItem::User {
+                    id: Some("fixture-turn:0".to_owned()),
+                    text: "A fictional request.".to_owned(),
+                    rewind_id: Some("fixture-turn".to_owned()),
+                    queued_prompt_id: None,
+                    timestamp: None,
+                    from: None,
+                },
+                ChatItem::Assistant {
+                    id: Some("fixture-turn:1".to_owned()),
+                    text: "First fictional response.".to_owned(),
+                },
+                ChatItem::Assistant {
+                    id: Some("fixture-turn:2".to_owned()),
+                    text: "Second fictional response.".to_owned(),
+                },
+            ],
+            Vec::new(),
+        );
+
+        assert_eq!(
+            (
+                parser.render(None).unwrap(),
+                parse_with_skills(Cursor::new(transcript), None, &[]).unwrap()
+            ),
+            (expected.clone(), expected),
+        );
+    }
+
+    #[test]
     fn large_message_text_preserves_the_conversation_output() {
         let text = "A fictional transcript paragraph with repeated details. ".repeat(16);
         let record = json!({

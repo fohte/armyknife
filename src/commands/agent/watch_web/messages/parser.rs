@@ -27,33 +27,6 @@ pub(super) fn record_timestamp(record: &Value) -> Option<DateTime<Utc>> {
         .map(|timestamp| timestamp.with_timezone(&Utc))
 }
 
-#[cfg(test)]
-fn append_text_with_image_directory(
-    items: &mut Vec<ChatItem>,
-    text: String,
-    is_user: bool,
-    parent: Option<&ParentSession>,
-    image_directory: Option<&Path>,
-    timestamp: Option<DateTime<Utc>>,
-) {
-    if text.trim().is_empty() {
-        return;
-    }
-    if is_user {
-        append_text_with_user_marker_and_image_directory(
-            items,
-            text,
-            parent,
-            None,
-            Vec::new(),
-            image_directory,
-            timestamp,
-        );
-    } else {
-        items.push(ChatItem::Assistant { id: None, text });
-    }
-}
-
 pub(super) fn append_assistant_text_with_id(
     items: &mut Vec<ChatItem>,
     text: String,
@@ -327,7 +300,7 @@ fn image_placeholder(text: &str) -> Option<(usize, usize)> {
 mod tests {
     use indoc::formatdoc;
 
-    use super::{ChatItem, append_text_with_image_directory};
+    use super::{ChatItem, append_user_text_with_rewind_id};
     #[test]
     fn leaves_attachment_path_text_in_unmarked_transcript_messages() {
         let text = indoc::indoc! {"
@@ -340,18 +313,29 @@ mod tests {
         .to_string();
         let mut items = Vec::new();
 
-        append_text_with_image_directory(&mut items, text.clone(), true, None, None, None);
+        let appended = append_user_text_with_rewind_id(
+            &mut items,
+            text.clone(),
+            false,
+            None,
+            None,
+            None,
+            None,
+        );
 
         assert_eq!(
-            items,
-            vec![ChatItem::User {
-                id: None,
-                rewind_id: None,
-                text,
-                from: None,
-                timestamp: None,
-                queued_prompt_id: None,
-            }]
+            (items, appended),
+            (
+                vec![ChatItem::User {
+                    id: None,
+                    rewind_id: None,
+                    text,
+                    from: None,
+                    timestamp: None,
+                    queued_prompt_id: None,
+                }],
+                true,
+            )
         );
     }
 
@@ -365,18 +349,29 @@ mod tests {
         "};
         let mut items = Vec::new();
 
-        append_text_with_image_directory(&mut items, text.clone(), true, None, None, None);
+        let appended = append_user_text_with_rewind_id(
+            &mut items,
+            text.clone(),
+            false,
+            None,
+            None,
+            None,
+            None,
+        );
 
         assert_eq!(
-            items,
-            vec![ChatItem::User {
-                id: None,
-                rewind_id: None,
-                text,
-                from: None,
-                timestamp: None,
-                queued_prompt_id: None,
-            }],
+            (items, appended),
+            (
+                vec![ChatItem::User {
+                    id: None,
+                    rewind_id: None,
+                    text,
+                    from: None,
+                    timestamp: None,
+                    queued_prompt_id: None,
+                }],
+                true,
+            ),
         );
     }
 

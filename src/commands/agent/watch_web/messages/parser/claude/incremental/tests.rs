@@ -296,18 +296,6 @@ fn parse_all(bytes: &[u8], additions: ParserAdditions<'_>) -> super::ParsedTrans
         .unwrap()
 }
 
-fn linkable_item_ids(items: &[ChatItem]) -> Vec<String> {
-    items
-        .iter()
-        .filter_map(|item| match item {
-            ChatItem::User { id, .. }
-            | ChatItem::UserWithContent { id, .. }
-            | ChatItem::Assistant { id, .. } => id.clone(),
-            _ => None,
-        })
-        .collect()
-}
-
 #[rstest]
 fn stable_ids_match_across_full_tail_window_and_incremental_parses() {
     let prefix = indoc! {r#"
@@ -320,7 +308,7 @@ fn stable_ids_match_across_full_tail_window_and_incremental_parses() {
     "#};
     let transcript = format!("{prefix}{suffix}");
     let full = parse_all(transcript.as_bytes(), empty_additions());
-    let tail = tail_window_parser(Cursor::new(transcript.as_bytes()), 1, &[])
+    let tail = tail_window_parser(Cursor::new(transcript.as_bytes()), 2, &[])
         .unwrap()
         .unwrap()
         .render_with(fixed_time(), empty_additions())
@@ -332,17 +320,40 @@ fn stable_ids_match_across_full_tail_window_and_incremental_parses() {
     let incremental = incremental
         .render_with(fixed_time(), empty_additions())
         .unwrap();
-    let expected = vec![
-        "fixture-user-two".to_owned(),
-        "fixture-assistant-two".to_owned(),
-    ];
+    let full_tail = (
+        full.0[2..].to_vec(),
+        full.1.clone(),
+        full.2.clone(),
+        full.3.clone(),
+    );
+    let incremental_tail = (
+        incremental.0[2..].to_vec(),
+        incremental.1.clone(),
+        incremental.2.clone(),
+        incremental.3.clone(),
+    );
+    let expected = (
+        vec![
+            ChatItem::User {
+                id: Some("fixture-user-two".to_owned()),
+                rewind_id: Some("fixture-user-two".to_owned()),
+                text: "Second fictional request.".to_owned(),
+                timestamp: None,
+                from: None,
+                queued_prompt_id: None,
+            },
+            ChatItem::Assistant {
+                id: Some("fixture-assistant-two".to_owned()),
+                text: "Second fictional response.".to_owned(),
+            },
+        ],
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    );
 
     assert_eq!(
-        (
-            linkable_item_ids(&full.0[2..]),
-            linkable_item_ids(&tail.0),
-            linkable_item_ids(&incremental.0[2..]),
-        ),
+        (full_tail, tail, incremental_tail),
         (expected.clone(), expected.clone(), expected),
     );
 }
@@ -1215,11 +1226,11 @@ fn parallel_tool_result_after_an_active_followup_matches_a_full_parse_at_every_s
                 }],
             },
             ChatItem::Assistant {
-                id: None,
+                id: Some("fixture-followup".to_owned()),
                 text: "The first tool result is ready.".to_owned(),
             },
             ChatItem::Assistant {
-                id: None,
+                id: Some("fixture-latest-followup".to_owned()),
                 text: "The active branch continues.".to_owned(),
             },
         ],
@@ -2284,7 +2295,7 @@ fn pending_sibling_renders_only_the_active_branch() {
                 queued_prompt_id: None,
             },
             ChatItem::Assistant {
-                id: None,
+                id: Some("replacement".to_owned()),
                 text: "The replacement response.".to_owned(),
             },
         ],
@@ -2831,7 +2842,7 @@ fn appended_peer_delivery_resolves_queued_prompt_after_branch_reparse(
                         queued_prompt_id: None,
                     },
                     ChatItem::Assistant {
-                        id: None,
+                        id: Some("fixture-current".to_owned()),
                         text: "Current response.".to_owned(),
                     },
                     ChatItem::User {
@@ -2843,7 +2854,7 @@ fn appended_peer_delivery_resolves_queued_prompt_after_branch_reparse(
                         queued_prompt_id: None,
                     },
                     ChatItem::Assistant {
-                    id: Some("fixture-final".to_owned()),
+                        id: Some("fixture-final".to_owned()),
                         text: "Final response.".to_owned(),
                     },
                 ],
@@ -2895,7 +2906,7 @@ fn inactive_peer_delivery_does_not_resolve_queued_prompt(
                         queued_prompt_id: None,
                     },
                     ChatItem::Assistant {
-                        id: None,
+                        id: Some("fixture-current".to_owned()),
                         text: "Current response.".to_owned(),
                     },
                     ChatItem::Assistant {

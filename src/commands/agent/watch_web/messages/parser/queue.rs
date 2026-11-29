@@ -662,7 +662,7 @@ mod tests {
             parse_with_saved_prompts(&transcript, &[prompt], None),
             (
                 vec![ChatItem::UserWithContent {
-                    id: None,
+                    id: Some("fixture-user-message".to_owned()),
                     content: vec![
                         UserContentPart::Text {
                             text: "Inspect this image.".to_owned(),

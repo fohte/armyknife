@@ -338,7 +338,36 @@ mod tests {
             "text": "A fictional response.",
         }]),
     )]
-    fn text_items_use_their_claude_record_uuid(
+    #[case::multiple_text_blocks(
+        json!({
+            "type": "assistant",
+            "uuid": "fixture-mixed-content-record",
+            "parentUuid": "fixture-user-record",
+            "message": {"content": [
+                {"type": "text", "text": "First fictional response."},
+                {"type": "tool_use", "id": "fixture-tool-call", "name": "Read", "input": {"file_path": "fixture/source.rs"}},
+                {"type": "text", "text": "Second fictional response."},
+            ]},
+        }),
+        json!([
+            {
+                "type": "assistant",
+                "id": "fixture-mixed-content-record",
+                "text": "First fictional response.",
+            },
+            {
+                "type": "assistant",
+                "id": "fixture-mixed-content-record:2",
+                "text": "Second fictional response.",
+            },
+            {
+                "type": "tool_in_progress",
+                "tool": "Read",
+                "target": "fixture/source.rs",
+            },
+        ]),
+    )]
+    fn claude_text_items_have_unique_record_based_ids(
         #[case] record: serde_json::Value,
         #[case] expected: serde_json::Value,
     ) {
