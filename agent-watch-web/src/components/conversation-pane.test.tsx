@@ -3940,7 +3940,6 @@ it('drops the linked window when loading its gap resets the epoch', async () => 
             hasUnansweredProposal: false,
             activeQuestionIndex: null,
             epoch: 'fixture-old-epoch',
-            olderCursor: 'fixture-old-epoch',
           }),
         )
       }
