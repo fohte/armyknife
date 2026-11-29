@@ -20,7 +20,7 @@ mod blockers;
 mod checklist;
 mod task_query;
 
-pub use blockers::{TqGithubBlocker, TqTaskBlocker};
+pub use blockers::{TqGithubBlocker, TqGithubBlockerRef, TqTaskBlocker};
 pub use checklist::{TqChecklist, TqChecklistItem, TqGithubLink};
 
 const PROJECT_LIST_ARGS: &[&str] = &["project", "list", "--context", "all", "--status", "all"];
@@ -97,7 +97,7 @@ pub struct TqTaskDetails {
     #[serde(default)]
     pub blocked_by: Vec<TqTaskBlocker>,
     #[serde(default)]
-    pub blocked_by_github_refs: Vec<String>,
+    pub blocked_by_github_refs: Vec<TqGithubBlockerRef>,
     #[serde(default)]
     pub github_blockers: Vec<TqGithubBlocker>,
     #[serde(default)]

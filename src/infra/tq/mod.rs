@@ -8,9 +8,9 @@ mod error;
 mod events;
 
 pub use client::{
-    SessionTasks, TqChecklist, TqChecklistItem, TqClient, TqGithubBlocker, TqGithubLink,
-    TqGithubResolve, TqGithubResolvedTask, TqProjectSummary, TqTask, TqTaskBlocker, TqTaskDetails,
-    TqTaskStatus, TqTaskSummary,
+    SessionTasks, TqChecklist, TqChecklistItem, TqClient, TqGithubBlocker, TqGithubBlockerRef,
+    TqGithubLink, TqGithubResolve, TqGithubResolvedTask, TqProjectSummary, TqTask, TqTaskBlocker,
+    TqTaskDetails, TqTaskStatus, TqTaskSummary,
 };
 pub use error::{Result, TqError};
 pub use events::{TqChangeEvent, TqChangeResource, TqEvent, TqEventSubscription, subscribe_events};

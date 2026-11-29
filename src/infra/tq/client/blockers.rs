@@ -1,4 +1,4 @@
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use tokio::sync::Mutex;
 
 use super::{Result, TqClient, TqError, TqTaskDetails, run_tq_command};
@@ -17,40 +17,21 @@ pub struct TqTaskBlocker {
 }
 
 /// A GitHub issue or pull request that blocks a tq task.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TqGithubBlocker {
     pub url: String,
-    pub state: Option<String>,
+    pub state: String,
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum GithubBlockerValue {
-    Url(String),
-    Details(GithubBlockerDetails),
-}
-
-#[derive(Deserialize)]
-struct GithubBlockerDetails {
-    #[serde(alias = "ref", alias = "githubUrl")]
-    url: String,
-    #[serde(default)]
-    state: Option<String>,
-}
-
-impl<'de> Deserialize<'de> for TqGithubBlocker {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        match GithubBlockerValue::deserialize(deserializer)? {
-            GithubBlockerValue::Url(url) => Ok(Self { url, state: None }),
-            GithubBlockerValue::Details(details) => Ok(Self {
-                url: details.url,
-                state: details.state,
-            }),
-        }
-    }
+/// A GitHub reference attached to the task as a blocker.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TqGithubBlockerRef {
+    pub owner: String,
+    pub repo: String,
+    pub number: u64,
+    pub url: String,
 }
 
 impl TqClient {
@@ -59,10 +40,7 @@ impl TqClient {
     pub async fn add_task_blocker(&self, task_id: &str, blocker: &str) -> Result<()> {
         let _guard = TASK_BLOCKER_UPDATE_LOCK.lock().await;
         let details = self.task_details(task_id).await?;
-        let mut blockers = blocker_references(&details);
-        if !contains_blocker(&details, &blockers, blocker) {
-            blockers.push(blocker.to_string());
-        }
+        let blockers = blockers_after_adding(&details, blocker);
         self.write_task_blockers(task_id, blockers).await
     }
 
@@ -71,10 +49,7 @@ impl TqClient {
     pub async fn remove_task_blocker(&self, task_id: &str, blocker: &str) -> Result<()> {
         let _guard = TASK_BLOCKER_UPDATE_LOCK.lock().await;
         let details = self.task_details(task_id).await?;
-        let blockers = blocker_references(&details)
-            .into_iter()
-            .filter(|reference| !matches_blocker(&details, reference, blocker))
-            .collect();
+        let blockers = blockers_after_removing(&details, blocker);
         self.write_task_blockers(task_id, blockers).await
     }
 
@@ -93,13 +68,33 @@ impl TqClient {
     }
 }
 
+fn blockers_after_adding(details: &TqTaskDetails, blocker: &str) -> Vec<String> {
+    let mut blockers = blocker_references(details);
+    if !contains_blocker(details, &blockers, blocker) {
+        blockers.push(blocker.to_string());
+    }
+    blockers
+}
+
+fn blockers_after_removing(details: &TqTaskDetails, blocker: &str) -> Vec<String> {
+    blocker_references(details)
+        .into_iter()
+        .filter(|reference| !matches_blocker(details, reference, blocker))
+        .collect()
+}
+
 fn blocker_references(details: &TqTaskDetails) -> Vec<String> {
     let mut references = Vec::new();
     for reference in details
         .blocked_by
         .iter()
         .map(|blocker| blocker.id.clone())
-        .chain(details.blocked_by_github_refs.iter().cloned())
+        .chain(
+            details
+                .blocked_by_github_refs
+                .iter()
+                .map(|blocker| blocker.url.clone()),
+        )
         .chain(
             details
                 .github_blockers
@@ -154,10 +149,22 @@ mod tests {
               "blockedBy": [
                 { "id": "task-prerequisite", "number": 42, "title": "Prepare a component", "status": "todo" }
               ],
-              "blockedByGithubRefs": ["https://github.com/example/project/issues/17"],
+              "blockedByGithubRefs": [
+                { "owner": "example", "repo": "project", "number": 17, "url": "https://github.com/example/project/issues/17" }
+              ],
               "githubBlockers": [
-                { "url": "https://github.com/example/project/issues/17", "state": "open" },
-                { "url": "https://github.com/example/project/pull/23" }
+                {
+                  "id": "link-1", "owner": "example", "repo": "project", "number": 17,
+                  "kind": "issue", "role": "blocker", "notifyEvents": [],
+                  "url": "https://github.com/example/project/issues/17", "state": "open",
+                  "title": "Resolve a sample issue", "lastSyncedAt": "2026-01-02T03:04:05.000Z"
+                },
+                {
+                  "id": "link-2", "owner": "example", "repo": "project", "number": 23,
+                  "kind": "pull_request", "role": "blocker", "notifyEvents": [],
+                  "url": "https://github.com/example/project/pull/23", "state": "merged",
+                  "title": "Merge a sample change", "lastSyncedAt": "2026-01-02T03:04:05.000Z"
+                }
               ]
             }
         "#};
@@ -173,17 +180,20 @@ mod tests {
                     title: "Prepare a component".to_string(),
                     status: "todo".to_string(),
                 }],
-                blocked_by_github_refs: vec![
-                    "https://github.com/example/project/issues/17".to_string(),
-                ],
+                blocked_by_github_refs: vec![TqGithubBlockerRef {
+                    owner: "example".to_string(),
+                    repo: "project".to_string(),
+                    number: 17,
+                    url: "https://github.com/example/project/issues/17".to_string(),
+                }],
                 github_blockers: vec![
                     TqGithubBlocker {
                         url: "https://github.com/example/project/issues/17".to_string(),
-                        state: Some("open".to_string()),
+                        state: "open".to_string(),
                     },
                     TqGithubBlocker {
                         url: "https://github.com/example/project/pull/23".to_string(),
-                        state: None,
+                        state: "merged".to_string(),
                     },
                 ],
                 github_links: Vec::new(),
@@ -206,14 +216,8 @@ mod tests {
             }
         "#})
         .unwrap();
-        let mut blockers = blocker_references(&details);
-        if !contains_blocker(
-            &details,
-            &blockers,
-            "https://github.com/example/project/pull/23",
-        ) {
-            blockers.push("https://github.com/example/project/pull/23".to_string());
-        }
+        let blockers =
+            blockers_after_adding(&details, "https://github.com/example/project/pull/23");
 
         assert_eq!(
             build_task_blocker_update_args("task-current", &blockers),
@@ -243,16 +247,8 @@ mod tests {
             }
         "#})
         .unwrap();
-        let blockers = blocker_references(&details)
-            .into_iter()
-            .filter(|reference| {
-                !matches_blocker(
-                    &details,
-                    reference,
-                    "https://github.com/example/project/issues/17",
-                )
-            })
-            .collect::<Vec<_>>();
+        let blockers =
+            blockers_after_removing(&details, "https://github.com/example/project/issues/17");
 
         assert_eq!(
             build_task_blocker_update_args("task-current", &blockers),
@@ -280,10 +276,7 @@ mod tests {
             }
         "#})
         .unwrap();
-        let mut blockers = blocker_references(&details);
-        if !contains_blocker(&details, &blockers, blocker) {
-            blockers.push(blocker.to_string());
-        }
+        let blockers = blockers_after_adding(&details, blocker);
 
         assert_eq!(
             build_task_blocker_update_args("task-current", &blockers),
@@ -314,10 +307,7 @@ mod tests {
             }
         "#})
         .unwrap();
-        let blockers = blocker_references(&details)
-            .into_iter()
-            .filter(|reference| !matches_blocker(&details, reference, blocker))
-            .collect::<Vec<_>>();
+        let blockers = blockers_after_removing(&details, blocker);
 
         assert_eq!(
             build_task_blocker_update_args("task-current", &blockers),
@@ -328,6 +318,27 @@ mod tests {
                 "--blocked-by",
                 "https://github.com/example/project/issues/17",
             ],
+        );
+    }
+
+    #[test]
+    fn removing_the_last_blocker_passes_an_empty_value_to_clear_it() {
+        let details = serde_json::from_str::<TqTaskDetails>(indoc! {r#"
+            {
+              "id": "task-current",
+              "number": 41,
+              "githubBlockers": [
+                { "url": "https://github.com/example/project/issues/17", "state": "closed" }
+              ]
+            }
+        "#})
+        .unwrap();
+        let blockers =
+            blockers_after_removing(&details, "https://github.com/example/project/issues/17");
+
+        assert_eq!(
+            build_task_blocker_update_args("task-current", &blockers),
+            vec!["task", "update", "task-current", "--blocked-by", ""],
         );
     }
 }
