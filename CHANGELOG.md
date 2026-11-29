@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1033](https://github.com/fohte/armyknife/compare/v0.1.1032...v0.1.1033) (2026-11-29)
+
+
+### Features
+
+* **tq:** manage task blockers ([#2503](https://github.com/fohte/armyknife/issues/2503)) ([7362abf](https://github.com/fohte/armyknife/commit/7362abfa3c607633ca587db5a7b724e40b259250))
+
 ## [0.1.1032](https://github.com/fohte/armyknife/compare/v0.1.1031...v0.1.1032) (2026-11-29)
 
 
