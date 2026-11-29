@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1025](https://github.com/fohte/armyknife/compare/v0.1.1024...v0.1.1025) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show both engines' options ([#2485](https://github.com/fohte/armyknife/issues/2485)) ([3ff3556](https://github.com/fohte/armyknife/commit/3ff3556727d770ee1618fe9cd5c5ffef94477b46))
+
 ## [0.1.1024](https://github.com/fohte/armyknife/compare/v0.1.1023...v0.1.1024) (2026-11-29)
 
 
