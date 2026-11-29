@@ -668,6 +668,18 @@ async function waitForState(condition: () => boolean) {
   return condition()
 }
 
+async function waitForMessagePage(
+  requestStarted: () => boolean,
+  messageId: string,
+) {
+  const pageLoaded = await waitForState(
+    () =>
+      requestStarted() &&
+      container.querySelector(`[data-message-id="${messageId}"]`) !== null,
+  )
+  if (!pageLoaded) throw new Error(`Message page did not load: ${messageId}`)
+}
+
 function normalizeAsyncActionLineTime(text: string | null | undefined) {
   return text?.replace(/ · \d{2}:\d{2}$/, ' · <time>') ?? null
 }
@@ -2441,7 +2453,7 @@ it.each([
   },
 )
 
-it('bounds both linked message blocks while filling a long history gap', async () => {
+it('bounds older pages in the linked message window', async () => {
   const epoch = 'fixture-retained-window-epoch'
   const linkedMessages = Array.from({ length: 41 }, (_, offset) => {
     const index = 300 + offset
@@ -2451,14 +2463,13 @@ it('bounds both linked message blocks while filling a long history gap', async (
       text: `Linked message ${String(index)}.`,
     }
   })
-  const latestMessages = Array.from({ length: 100 }, (_, offset) => {
-    const index = 900 + offset
-    return {
+  const latestMessages = [
+    {
       type: 'assistant' as const,
-      id: `fixture-retained-message-${String(index)}`,
-      text: `Latest message ${String(index)}.`,
-    }
-  })
+      id: 'fixture-retained-message-999',
+      text: 'Latest message.',
+    },
+  ]
   const olderPageSpecs = [
     {
       before: 300,
@@ -2498,10 +2509,10 @@ it('bounds both linked message blocks while filling a long history gap', async (
       return Promise.resolve(
         jsonResponse(
           messagesResponse(latestMessages, [], {
-            start: 900,
+            start: 999,
             total: 1000,
             epoch,
-            stableStart: 900,
+            stableStart: 999,
             stableEnd: 1000,
             stableDigest: 'fixture-retained-latest-digest',
           }),
@@ -2536,17 +2547,138 @@ it('bounds both linked message blocks while filling a long history gap', async (
         ),
       )
     }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  vi.stubGlobal('IntersectionObserver', undefined)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <ConversationPane
+          session={session}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          linkedMessage={{
+            id: 'fixture-retained-message-320',
+            onConsumed: () => undefined,
+          }}
+          onSelectSession={() => undefined}
+        />
+      </SessionOperationProvider>,
+    )
+  })
+  await waitForMessagePage(
+    () => container.querySelector('.conversation-load-older') !== null,
+    'fixture-retained-message-999',
+  )
+
+  for (const { before, start, cursor } of olderPageSpecs) {
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('.conversation-load-older')
+        ?.click()
+    })
+    await waitForMessagePage(
+      () =>
+        fetcher.mock.calls.some(([input]) =>
+          requestUrl(input).includes(
+            `before=${String(before)}&limit=100&epoch=${epoch}&olderCursor=${cursor}`,
+          ),
+        ),
+      `fixture-retained-message-${String(start + 99)}`,
+    )
+  }
+
+  const snapshot = () => {
+    const messageIds = Array.from(
+      container.querySelectorAll<HTMLElement>(
+        '[data-message-id^="fixture-retained-message-"]',
+      ),
+      (element) => element.dataset['messageId'],
+    )
+    return {
+      messageCount: messageIds.length,
+      linkedMessageVisible:
+        container.querySelector(
+          '[data-message-id="fixture-retained-message-320"]',
+        ) !== null,
+      oldestVisibleMessageId: messageIds[0],
+      latestVisibleMessageId: messageIds.at(-1),
+      linkedWindowMessageCount: messageIds.filter((id) => {
+        const index = Number(id?.replace('fixture-retained-message-', ''))
+        return index >= 41 && index <= 340
+      }).length,
+      olderControlVisible:
+        container.querySelector('.conversation-load-older') !== null,
+    }
+  }
+  expect(snapshot()).toEqual({
+    messageCount: 301,
+    linkedMessageVisible: true,
+    oldestVisibleMessageId: 'fixture-retained-message-41',
+    latestVisibleMessageId: 'fixture-retained-message-999',
+    linkedWindowMessageCount: 300,
+    olderControlVisible: false,
+  })
+})
+
+it('bounds loaded gap messages while approaching the latest range', async () => {
+  const epoch = 'fixture-retained-gap-epoch'
+  const aroundMessages = Array.from({ length: 41 }, (_, offset) => {
+    const index = 300 + offset
+    return {
+      type: 'assistant' as const,
+      id: `fixture-retained-gap-message-${String(index)}`,
+      text: `Linked message ${String(index)}.`,
+    }
+  })
+  const latestMessages = [
+    {
+      type: 'assistant' as const,
+      id: 'fixture-retained-gap-message-999',
+      text: 'Latest message.',
+    },
+  ]
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('around=fixture-retained-gap-message-320')) {
+      return Promise.resolve(
+        jsonResponse({
+          ...messagesResponse(aroundMessages, [], {
+            start: 300,
+            total: 1000,
+            epoch,
+          }),
+          newerCount: 659,
+        }),
+      )
+    }
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(latestMessages, [], {
+            start: 999,
+            total: 1000,
+            epoch,
+            stableStart: 999,
+            stableEnd: 1000,
+            stableDigest: 'fixture-retained-gap-latest-digest',
+          }),
+        ),
+      )
+    }
     const from = Number(url.match(/from=(\d+)&/)?.[1])
-    if (Number.isInteger(from) && from >= 341 && from < 900) {
-      const count = Math.min(100, 900 - from)
+    if (Number.isInteger(from) && from >= 341 && from < 999) {
       return Promise.resolve(
         jsonResponse(
           messagesResponse(
-            Array.from({ length: count }, (_, offset) => {
+            Array.from({ length: 100 }, (_, offset) => {
               const index = from + offset
               return {
                 type: 'assistant' as const,
-                id: `fixture-retained-message-${String(index)}`,
+                id: `fixture-retained-gap-message-${String(index)}`,
                 text: `Gap message ${String(index)}.`,
               }
             }),
@@ -2570,7 +2702,7 @@ it('bounds both linked message blocks while filling a long history gap', async (
           refreshKey={0}
           sessionTreeRefreshKey={0}
           linkedMessage={{
-            id: 'fixture-retained-message-320',
+            id: 'fixture-retained-gap-message-320',
             onConsumed: () => undefined,
           }}
           onSelectSession={() => undefined}
@@ -2578,33 +2710,15 @@ it('bounds both linked message blocks while filling a long history gap', async (
       </SessionOperationProvider>,
     )
   })
-  await waitForState(
+  await waitForMessagePage(
     () =>
-      container.querySelector('.conversation-load-older') !== null &&
-      container.querySelector(
-        '[data-message-id="fixture-retained-message-999"]',
-      ) !== null,
+      fetcher.mock.calls.some(([input]) =>
+        requestUrl(input).includes('around=fixture-retained-gap-message-320'),
+      ),
+    'fixture-retained-gap-message-999',
   )
 
-  for (const [pageIndex, lastMessageIndex] of [299, 199, 99].entries()) {
-    act(() => {
-      container
-        .querySelector<HTMLButtonElement>('.conversation-load-older')
-        ?.click()
-    })
-    await waitForState(
-      () =>
-        fetcher.mock.calls.filter(([input]) =>
-          requestUrl(input).includes('before='),
-        ).length ===
-          pageIndex + 1 &&
-        container.querySelector(
-          `[data-message-id="fixture-retained-message-${String(lastMessageIndex)}"]`,
-        ) !== null,
-    )
-  }
-
-  for (const [pageIndex, from] of [341, 441, 541, 641, 741, 841].entries()) {
+  for (const from of [341, 441, 541, 641, 741, 841]) {
     if (
       !fetcher.mock.calls.some(([input]) =>
         requestUrl(input).includes(`from=${String(from)}&limit=100`),
@@ -2613,61 +2727,56 @@ it('bounds both linked message blocks while filling a long history gap', async (
     ) {
       scrollMessageGapIntoView()
     }
-    const lastMessageIndex = Math.min(899, from + 99)
-    await waitForState(
+    await waitForMessagePage(
       () =>
-        fetcher.mock.calls.filter(([input]) =>
-          requestUrl(input).includes('from='),
-        ).length >=
-          pageIndex + 1 &&
-        container.querySelector(
-          `[data-message-id="fixture-retained-message-${String(lastMessageIndex)}"]`,
-        ) !== null,
+        fetcher.mock.calls.some(([input]) =>
+          requestUrl(input).includes(
+            `from=${String(from)}&limit=100&epoch=${epoch}`,
+          ),
+        ),
+      `fixture-retained-gap-message-${String(from + 99)}`,
     )
   }
 
-  const expectedMessageIds = Array.from(
-    { length: 700 },
-    (_, offset) => `fixture-retained-message-${String(300 + offset)}`,
-  )
   const snapshot = () => {
     const messageIds = Array.from(
       container.querySelectorAll<HTMLElement>(
-        '[data-message-id^="fixture-retained-message-"]',
+        '[data-message-id^="fixture-retained-gap-message-"]',
       ),
-      (element) => element.dataset['messageId'],
+      (element) => element.dataset['messageId'] ?? '',
     )
+    const indexOf = (id: string) =>
+      Number(id.replace('fixture-retained-gap-message-', ''))
     return {
-      backToLatestVisible:
-        container.querySelector('.conversation-back-to-latest') !== null,
-      linkedMessageVisible:
-        container.querySelector(
-          '[data-message-id="fixture-retained-message-320"]',
-        ) !== null,
-      oldestVisibleMessageId: messageIds[0],
-      latestVisibleMessageId: messageIds.at(-1),
-      linkedWindowMessageCount: messageIds.filter(
-        (id) => Number(id?.replace('fixture-retained-message-', '')) < 900,
-      ).length,
-      latestMessageCount: messageIds.filter(
-        (id) => Number(id?.replace('fixture-retained-message-', '')) >= 900,
-      ).length,
-      messageIds,
-      gapVisible: container.querySelector('.conversation-message-gap') !== null,
-      olderControlVisible:
-        container.querySelector('.conversation-load-older') !== null,
+      messageCount: messageIds.length,
+      windowMessageCount: messageIds.filter((id) => {
+        const index = indexOf(id)
+        return index >= 341 && index <= 640
+      }).length,
+      gapMessageCount: messageIds.filter((id) => {
+        const index = indexOf(id)
+        return index >= 641 && index <= 940
+      }).length,
+      firstWindowMessageId: messageIds.find((id) => indexOf(id) === 341),
+      lastWindowMessageId: messageIds.find((id) => indexOf(id) === 640),
+      firstGapMessageId: messageIds.find((id) => indexOf(id) === 641),
+      lastGapMessageId: messageIds.find((id) => indexOf(id) === 940),
+      latestMessageId: messageIds.at(-1),
+      gapCopy:
+        container.querySelector('.conversation-message-gap-copy')
+          ?.textContent ?? null,
     }
   }
   expect(snapshot()).toEqual({
-    backToLatestVisible: true,
-    linkedMessageVisible: true,
-    oldestVisibleMessageId: 'fixture-retained-message-300',
-    latestVisibleMessageId: 'fixture-retained-message-999',
-    linkedWindowMessageCount: 600,
-    latestMessageCount: 100,
-    messageIds: expectedMessageIds,
-    gapVisible: false,
-    olderControlVisible: false,
+    messageCount: 601,
+    windowMessageCount: 300,
+    gapMessageCount: 300,
+    firstWindowMessageId: 'fixture-retained-gap-message-341',
+    lastWindowMessageId: 'fixture-retained-gap-message-640',
+    firstGapMessageId: 'fixture-retained-gap-message-641',
+    lastGapMessageId: 'fixture-retained-gap-message-940',
+    latestMessageId: 'fixture-retained-gap-message-999',
+    gapCopy: '58 messages not loaded · they load when you scroll here',
   })
 })
 
@@ -2944,7 +3053,7 @@ it('ignores an older page that finishes after gap messages fill the linked windo
   })
   await waitForState(() => finishOlderPage !== undefined)
 
-  for (const [pageIndex, from] of [341, 441, 541, 641, 741, 841].entries()) {
+  for (const from of [341, 441, 541, 641, 741, 841]) {
     if (
       !messageRequestPaths.some((url) =>
         url.includes(`from=${String(from)}&limit=100`),
@@ -2953,14 +3062,12 @@ it('ignores an older page that finishes after gap messages fill the linked windo
     ) {
       scrollMessageGapIntoView()
     }
-    const lastIndex = Math.min(899, from + 99)
-    await waitForState(
+    await waitForMessagePage(
       () =>
-        messageRequestPaths.filter((url) => url.includes('from=')).length >=
-          pageIndex + 1 &&
-        container.querySelector(
-          `[data-message-id="fixture-racing-message-${String(lastIndex)}"]`,
-        ) !== null,
+        messageRequestPaths.some((url) =>
+          url.includes(`from=${String(from)}&limit=100&epoch=${aroundEpoch}`),
+        ),
+      `fixture-racing-message-${String(from + 99)}`,
     )
   }
   const staleOlderMessages = Array.from({ length: 100 }, (_, offset) => {
@@ -2984,10 +3091,10 @@ it('ignores an older page that finishes after gap messages fill the linked windo
     await new Promise((resolve) => window.setTimeout(resolve, 0))
   })
 
-  const expectedMessageIds = Array.from(
-    { length: 700 },
-    (_, offset) => `fixture-racing-message-${String(300 + offset)}`,
-  )
+  const expectedMessageIds = Array.from({ length: 700 }, (_, offset) => {
+    const index = 300 + offset
+    return index === 320 ? targetId : `fixture-racing-message-${String(index)}`
+  })
   const snapshot = () => ({
     olderPageRequests: messageRequestPaths.filter((url) =>
       url.includes('olderCursor=fixture-racing-older-cursor'),
@@ -2995,7 +3102,7 @@ it('ignores an older page that finishes after gap messages fill the linked windo
     gapPageRequests: messageRequestPaths.filter((url) => url.includes('from=')),
     messageIds: Array.from(
       container.querySelectorAll<HTMLElement>(
-        '[data-message-id^="fixture-racing-message-"]',
+        '[data-message-id^="fixture-racing-"]',
       ),
       (element) => element.dataset['messageId'],
     ),
