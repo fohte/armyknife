@@ -3,6 +3,8 @@ export type ReviewDocumentConflictLine = {
   text: string
 }
 
+const MAX_LINE_DIFF_WORK = 250_000
+
 export function diffReviewDocumentLines(
   before: string,
   after: string,
@@ -13,18 +15,49 @@ export function diffReviewDocumentLines(
     return beforeLines.map((text) => ({ kind: 'context', text }))
   }
 
-  const commonLines = longestCommonSubsequence(beforeLines, afterLines)
-  const changes: ReviewDocumentConflictLine[] = []
+  let prefixLength = 0
+  while (
+    prefixLength < beforeLines.length &&
+    prefixLength < afterLines.length &&
+    beforeLines[prefixLength] === afterLines[prefixLength]
+  ) {
+    prefixLength += 1
+  }
+  let suffixLength = 0
+  while (
+    suffixLength < beforeLines.length - prefixLength &&
+    suffixLength < afterLines.length - prefixLength &&
+    beforeLines[beforeLines.length - suffixLength - 1] ===
+      afterLines[afterLines.length - suffixLength - 1]
+  ) {
+    suffixLength += 1
+  }
+
+  const beforeMiddle = beforeLines.slice(
+    prefixLength,
+    beforeLines.length - suffixLength,
+  )
+  const afterMiddle = afterLines.slice(
+    prefixLength,
+    afterLines.length - suffixLength,
+  )
+  const commonLines =
+    beforeMiddle.length * afterMiddle.length <= MAX_LINE_DIFF_WORK
+      ? longestCommonSubsequence(beforeMiddle, afterMiddle)
+      : []
+  const changes = beforeLines
+    .slice(0, prefixLength)
+    .map((text) => ({ kind: 'context' as const, text }))
   let beforeIndex = 0
   let afterIndex = 0
 
   for (const commonLine of commonLines) {
-    while (beforeLines[beforeIndex] !== commonLine) {
-      changes.push({ kind: 'removed', text: beforeLines[beforeIndex] ?? '' })
+    while (beforeMiddle[beforeIndex] !== commonLine) {
+      changes.push({ kind: 'removed', text: beforeMiddle[beforeIndex] ?? '' })
       beforeIndex += 1
     }
-    while (afterLines[afterIndex] !== commonLine) {
-      changes.push({ kind: 'added', text: afterLines[afterIndex] ?? '' })
+    while (afterMiddle[afterIndex] !== commonLine) {
+      changes.push({ kind: 'added', text: afterMiddle[afterIndex] ?? '' })
       afterIndex += 1
     }
     changes.push({ kind: 'context', text: commonLine })
@@ -32,14 +65,19 @@ export function diffReviewDocumentLines(
     afterIndex += 1
   }
 
-  while (beforeIndex < beforeLines.length) {
-    changes.push({ kind: 'removed', text: beforeLines[beforeIndex] ?? '' })
+  while (beforeIndex < beforeMiddle.length) {
+    changes.push({ kind: 'removed', text: beforeMiddle[beforeIndex] ?? '' })
     beforeIndex += 1
   }
-  while (afterIndex < afterLines.length) {
-    changes.push({ kind: 'added', text: afterLines[afterIndex] ?? '' })
+  while (afterIndex < afterMiddle.length) {
+    changes.push({ kind: 'added', text: afterMiddle[afterIndex] ?? '' })
     afterIndex += 1
   }
+  changes.push(
+    ...beforeLines
+      .slice(beforeLines.length - suffixLength)
+      .map((text) => ({ kind: 'context' as const, text })),
+  )
   return changes
 }
 

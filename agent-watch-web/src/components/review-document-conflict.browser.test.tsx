@@ -585,6 +585,14 @@ it('keeps edits from each re-edit available after another rewrite', async () => 
 it('shows a PR conflict toast whose Compare button opens the draft comparison', async () => {
   let documentRequests = 0
   let actionRequested = false
+  const conflictBaseDocument = {
+    ...baseDocument,
+    body: 'Opening line.\nOriginal middle line.\nClosing line.',
+  }
+  const conflictLatestDocument = {
+    ...latestDocument,
+    body: 'Opening line.\nLatest middle line.\nClosing line.',
+  }
   vi.stubGlobal(
     'fetch',
     vi.fn<typeof fetch>((_input, init) => {
@@ -603,7 +611,11 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
       }
       documentRequests += 1
       return Promise.resolve(
-        Response.json(documentRequests === 1 ? baseDocument : latestDocument),
+        Response.json(
+          documentRequests === 1
+            ? conflictBaseDocument
+            : conflictLatestDocument,
+        ),
       )
     }),
   )
@@ -614,7 +626,7 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
       container.querySelector<HTMLInputElement>('[aria-label="Draft title"]')
         ?.value === 'Original title',
   )
-  await editDraft('My title', 'My draft body.')
+  await editDraft('My title', 'Opening line.\nMy middle line.\nClosing line.')
   await act(async () => {
     await page.getByRole('button', { name: 'Create PR' }).click()
   })
@@ -742,16 +754,20 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
               kept: 'true',
               dimmed: false,
               lines: [
-                { kind: 'removed', text: 'Original draft body.' },
-                { kind: 'added', text: 'My draft body.' },
+                { kind: 'context', text: 'Opening line.' },
+                { kind: 'removed', text: 'Original middle line.' },
+                { kind: 'added', text: 'My middle line.' },
+                { kind: 'context', text: 'Closing line.' },
               ],
             },
             {
               kept: 'false',
               dimmed: true,
               lines: [
-                { kind: 'removed', text: 'Original draft body.' },
-                { kind: 'added', text: 'Latest draft body.' },
+                { kind: 'context', text: 'Opening line.' },
+                { kind: 'removed', text: 'Original middle line.' },
+                { kind: 'added', text: 'Latest middle line.' },
+                { kind: 'context', text: 'Closing line.' },
               ],
             },
           ],
