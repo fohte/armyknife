@@ -29,8 +29,8 @@
 }
 
 .chat-user-group > .message-actions:not([data-mobile='true']) {
-  margin: 14px -10px 0;
-  padding: 4px 10px 4px;
+  margin-top: 14px;
+  padding: 4px 0;
 }
 
 .message-actions-toolbar {

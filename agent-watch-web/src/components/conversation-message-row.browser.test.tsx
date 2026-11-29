@@ -113,7 +113,7 @@ it('shows unavailable for an unmapped local image in an assistant reply', () => 
   })
 
   expect(container.innerHTML).toBe(
-    '<article class="chat-assistant-message"><div class="message-actions"><div class="markdown-message"><p><span class="markdown-image-unavailable">表示できません: /tmp/fixture.png</span></p></div></div></article>',
+    '<article class="chat-assistant-message"><div class="message-actions" data-mobile="true"><div class="markdown-message"><p><span class="markdown-image-unavailable">表示できません: /tmp/fixture.png</span></p></div></div></article>',
   )
 })
 
