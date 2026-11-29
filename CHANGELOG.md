@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1026](https://github.com/fohte/armyknife/compare/v0.1.1025...v0.1.1026) (2026-11-29)
+
+
+### Features
+
+* **watch-web:** color Markdown with GitHub Dark ([#2488](https://github.com/fohte/armyknife/issues/2488)) ([8df5ee8](https://github.com/fohte/armyknife/commit/8df5ee89e8d42fbd6866562d832d19bf0ee1f991))
+
 ## [0.1.1025](https://github.com/fohte/armyknife/compare/v0.1.1024...v0.1.1025) (2026-11-29)
 
 
