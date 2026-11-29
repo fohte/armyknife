@@ -2152,7 +2152,7 @@ it.each([
         container.querySelector('.conversation-message-gap')?.textContent ??
         null,
       newMessage: container.querySelector(
-        '[data-message-id="fixture-latest-new"]',
+        '[data-message-id="fixture-latest-new"] .markdown-message',
       )?.textContent,
     })
     await vi.waitFor(
