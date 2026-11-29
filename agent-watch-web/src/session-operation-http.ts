@@ -445,9 +445,13 @@ export function submitSessionOperation(operation: SessionOperation) {
           (operation.type === 'review_document_save' ||
             operation.type === 'review_document_finish')
         ) {
-          return err<unknown, SessionOperationError>(
-            new Error(
-              'This draft changed since you opened it. Your edits are still here; copy them before reloading to see the latest version.',
+          return errorFromResponse(response).andThen((error) =>
+            err<unknown, SessionOperationError>(
+              error.code === 'review_document_changed'
+                ? error
+                : new Error(
+                    'This draft changed since you opened it. Your edits are still here; copy them before reloading to see the latest version.',
+                  ),
             ),
           )
         }

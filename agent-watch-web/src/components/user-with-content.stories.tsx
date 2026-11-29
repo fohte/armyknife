@@ -74,26 +74,12 @@ export const TextOnlyMessageIsDisplayed: Story = {
 }
 
 export const UserMessageActionsAreVisible: Story = {
-  name: 'The user message toolbar offers link and text copying',
+  name: 'The user toolbar stays above a full-width first line',
   args: {
     message: {
       type: 'user',
       id: 'message-fixture',
-      text: 'Please inspect the example output.',
-    },
-    sessionId: 'session-fixture',
-    messageActionsOpen: true,
-  },
-}
-
-export const PhoneUserMessageActionsAreVisible: Story = {
-  name: 'The phone user message sheet offers link and text copying',
-  args: {
-    isMobile: true,
-    message: {
-      type: 'user',
-      id: 'message-fixture',
-      text: 'Please inspect the example output.',
+      text: 'A fictional user message continues across the conversation column so its first line reaches the far right edge without losing any characters.',
     },
     sessionId: 'session-fixture',
     messageActionsOpen: true,

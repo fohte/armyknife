@@ -379,6 +379,7 @@ export function ConversationPane({
       onSessionTreeViewStateChange?.(session.id, state),
     onSelectSession,
     statusPanelOpen,
+    onOpenStatusPanel: onToggleStatusPanel,
     isMobile,
     onAction,
     onCloseStatusPanel,
