@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { PeerMessage } from '#components/peer-message'
+import { longPeerSessionTitle } from '#components/peer-message-fixtures.test'
 import type { ChatItem, SessionLinkTarget } from '#types'
 
 const target: SessionLinkTarget = {
@@ -44,6 +45,17 @@ const meta = {
 
 export default meta
 type Story = StoryObj<typeof meta>
+
+const longDestinationArgs = {
+  message: {
+    type: 'peer',
+    direction: 'to',
+    session_id: target.id,
+    timestamp: '2026-06-01T12:00:00Z',
+    content: [{ type: 'text', text: 'Please inspect the fictional preview.' }],
+  } satisfies Extract<ChatItem, { type: 'peer' }>,
+  sessions: [{ ...target, title: longPeerSessionTitle }],
+}
 
 export const PeerMessageArrivesFromAnotherSession: Story = {
   name: 'A peer message shows its source on the left',
@@ -135,6 +147,32 @@ export const PeerMessageNamesAnUntrackedSession: Story = {
     },
     sessions: [],
   },
+}
+
+export const PeerMessageLongDestinationName: Story = {
+  name: 'A long destination name is cut to one line with an ellipsis',
+  args: longDestinationArgs,
+}
+
+export const PeerMessageLongDestinationNameOnIPhone: Story = {
+  name: 'A long destination name stays on one line on an iPhone',
+  parameters: { viewport: { defaultViewport: 'mobile2' } },
+  args: longDestinationArgs,
+  decorators: [
+    (Story) => (
+      <div
+        className="story-mobile-layout"
+        style={{
+          boxSizing: 'border-box',
+          width: '100%',
+          maxWidth: 390,
+          padding: 16,
+        }}
+      >
+        <Story />
+      </div>
+    ),
+  ],
 }
 
 export const PeerMessageNamesArmyknife: Story = {
