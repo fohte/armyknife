@@ -42,10 +42,16 @@ impl TqClient {
     /// Adds a task number, task ID, or GitHub URL as a blocker without
     /// replacing blockers that are already attached to the task.
     pub async fn add_task_blocker(&self, task_id: &str, blocker: &str) -> Result<()> {
+        self.add_task_blockers(task_id, &[blocker.to_string()])
+            .await
+    }
+
+    /// Adds multiple task numbers, task IDs, or GitHub URLs in one update.
+    pub async fn add_task_blockers(&self, task_id: &str, blockers: &[String]) -> Result<()> {
         let _guard = TASK_BLOCKER_UPDATE_LOCK.lock().await;
         let details = self.task_details(task_id).await?;
-        let blockers = blockers_after_adding(&details, blocker);
-        self.write_task_blockers(task_id, blockers).await
+        let blocker_references = blockers_after_adding(&details, blockers);
+        self.write_task_blockers(task_id, blocker_references).await
     }
 
     /// Removes a task number, task ID, or GitHub URL while preserving the
@@ -72,12 +78,14 @@ impl TqClient {
     }
 }
 
-fn blockers_after_adding(details: &TqTaskDetails, blocker: &str) -> Vec<String> {
-    let mut blockers = blocker_references(details);
-    if !contains_blocker(details, &blockers, blocker) {
-        blockers.push(blocker.to_string());
+fn blockers_after_adding(details: &TqTaskDetails, targets: &[String]) -> Vec<String> {
+    let mut references = blocker_references(details);
+    for target in targets {
+        if !contains_blocker(details, &references, target) {
+            references.push(target.clone());
+        }
     }
-    blockers
+    references
 }
 
 fn blockers_after_removing(details: &TqTaskDetails, blocker: &str) -> Vec<String> {
@@ -224,8 +232,10 @@ mod tests {
             }
         "#})
         .unwrap();
-        let blockers =
-            blockers_after_adding(&details, "https://github.com/example/project/pull/23");
+        let blockers = blockers_after_adding(
+            &details,
+            &["https://github.com/example/project/pull/23".to_string()],
+        );
 
         assert_eq!(
             build_task_blocker_update_args("task-current", &blockers),
@@ -251,8 +261,10 @@ mod tests {
             }
         "#})
         .unwrap();
-        let blockers =
-            blockers_after_adding(&details, "https://github.com/example/project/pull/23");
+        let blockers = blockers_after_adding(
+            &details,
+            &["https://github.com/example/project/pull/23".to_string()],
+        );
 
         assert_eq!(
             build_task_blocker_update_args("task-current", &blockers),
@@ -262,6 +274,41 @@ mod tests {
                 "task-current",
                 "--blocked-by",
                 "https://github.com/example/project/issues/17,https://github.com/example/project/pull/23",
+            ],
+        );
+    }
+
+    #[rstest]
+    #[case::task_number_and_github_url(vec![
+        "53".to_string(),
+        "https://github.com/sample-org/demo-repo/pull/18".to_string(),
+    ])]
+    fn adding_multiple_blockers_builds_one_complete_update(#[case] targets: Vec<String>) {
+        let details = TqTaskDetails {
+            id: "task-current".to_string(),
+            number: 50,
+            blocked_by: vec![TqTaskBlocker {
+                id: "task-existing".to_string(),
+                number: 51,
+                title: "Sample prerequisite".to_string(),
+                status: "todo".to_string(),
+            }],
+            blocked_by_github_refs: Vec::new(),
+            github_blockers: Vec::new(),
+            github_links: Vec::new(),
+        };
+
+        assert_eq!(
+            build_task_blocker_update_args(
+                "task-current",
+                &blockers_after_adding(&details, &targets),
+            ),
+            vec![
+                "task",
+                "update",
+                "task-current",
+                "--blocked-by",
+                "task-existing,53,https://github.com/sample-org/demo-repo/pull/18",
             ],
         );
     }
@@ -311,7 +358,7 @@ mod tests {
             }
         "#})
         .unwrap();
-        let blockers = blockers_after_adding(&details, blocker);
+        let blockers = blockers_after_adding(&details, &[blocker.to_string()]);
 
         assert_eq!(
             build_task_blocker_update_args("task-current", &blockers),

@@ -62,9 +62,9 @@ pub(super) fn category_for_with_later(
 pub(super) fn category_with_waiting_blockers(
     category: SessionCategory,
     waiting_blocker_count: usize,
-    has_unanswered_todo: bool,
+    needs_action: bool,
 ) -> SessionCategory {
-    if waiting_blocker_count > 0 && !has_unanswered_todo {
+    if waiting_blocker_count > 0 && !needs_action {
         SessionCategory::Later
     } else {
         category
@@ -613,6 +613,14 @@ mod tests {
         assert_eq!(
             category_with_waiting_blockers(category, 1, false),
             SessionCategory::Later,
+        );
+    }
+
+    #[rstest]
+    fn waiting_blockers_do_not_hide_a_session_that_needs_action() {
+        assert_eq!(
+            category_with_waiting_blockers(SessionCategory::NeedsAction, 1, true),
+            SessionCategory::NeedsAction,
         );
     }
 }

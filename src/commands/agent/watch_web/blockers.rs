@@ -138,21 +138,28 @@ mod tests {
         #[case] expected_kind: SessionBlockerKind,
         #[case] expected_state: SessionBlockerState,
     ) {
-        let blocker = TqGithubBlocker {
-            url: "https://github.com/sample-org/demo-repo/pull/18".to_string(),
-            state: state.to_string(),
-            kind: Some(kind.to_string()),
-            title: Some("Sample blocker".to_string()),
+        let details = TqTaskDetails {
+            id: "task-current".to_string(),
+            number: 50,
+            blocked_by: Vec::new(),
+            blocked_by_github_refs: Vec::new(),
+            github_blockers: vec![TqGithubBlocker {
+                url: "https://github.com/sample-org/demo-repo/pull/18".to_string(),
+                state: state.to_string(),
+                kind: Some(kind.to_string()),
+                title: Some("Sample blocker".to_string()),
+            }],
+            github_links: Vec::new(),
         };
 
         assert_eq!(
-            github_blocker_view(&blocker),
-            SessionBlockerView {
+            blockers_from_task_details(&details),
+            vec![SessionBlockerView {
                 kind: expected_kind,
                 title: "Sample blocker".to_string(),
                 url: Some("https://github.com/sample-org/demo-repo/pull/18".to_string()),
                 state: expected_state,
-            },
+            }],
         );
     }
 

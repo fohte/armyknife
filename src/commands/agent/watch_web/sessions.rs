@@ -590,7 +590,12 @@ async fn list_sessions<S: SessionSource>(
             let category = category_with_waiting_blockers(
                 category,
                 waiting_for_blocker_count.unwrap_or_default(),
-                todo_title.is_some(),
+                needs_action
+                    || turn.is_some_and(|kind| {
+                        kind != UserTurnKind::AgentStatus
+                            || agent_status_state == Some(config::AgentStatusState::User)
+                    })
+                    || session.is_current_tool_named("ExitPlanMode"),
             );
             let waiting = agent_is_waiting && category_when_not_later == SessionCategory::Waiting;
             let crit_url = session.crit_urls.last().cloned();
@@ -852,6 +857,7 @@ fn session_tree_related_ids(sessions: &[Session]) -> HashSet<String> {
 mod tests {
     use super::*;
     use crate::commands::agent::types::{AgentStatus, MAIN_THREAD_AGENT_KEY, TmuxInfo};
+    use crate::commands::agent::watch_web::blockers::{SessionBlockerKind, SessionBlockerState};
     use crate::shared::config::{
         AgentStatusConfig, AgentStatusState, AgentWorkTypeColor, AgentWorkTypeConfig,
         AgentWorkTypeNamedColor,
@@ -926,6 +932,7 @@ mod tests {
         task_priorities: HashMap<String, Option<i32>>,
         task_priority_order: HashMap<String, usize>,
         task_projects: HashMap<String, String>,
+        task_blockers: HashMap<String, Vec<SessionBlockerView>>,
         pull_requests: HashMap<String, Vec<SessionPullRequestInfo>>,
         session_revisions: HashMap<String, i64>,
         session_store_dir: Option<PathBuf>,
@@ -1009,7 +1016,7 @@ mod tests {
                 task_projects: self.task_projects.clone(),
                 project_names: HashMap::new(),
                 github_links: HashMap::new(),
-                blockers: HashMap::new(),
+                blockers: self.task_blockers.clone(),
             }
         }
 
@@ -1190,6 +1197,7 @@ mod tests {
                 ("parent-task-id".to_string(), "parent project".to_string()),
                 ("task-id".to_string(), "task project".to_string()),
             ]),
+            task_blockers: HashMap::new(),
             pull_requests: HashMap::from([(
                 "child-session".to_string(),
                 vec![
@@ -1242,6 +1250,68 @@ mod tests {
             review_document_queue_thread_id: Arc::default(),
             now: Utc.timestamp_opt(1_100, 0).unwrap(),
         }
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn sessions_feed_exposes_blockers_and_waiting_count_after_activity(
+        mut source: TestSessionSource,
+    ) {
+        source.sessions[0].updated_at = Utc.timestamp_opt(2_000, 0).unwrap();
+        source.all_sessions[0] = source.sessions[0].clone();
+        source.web_states[0].later_until = None;
+        source.web_states[0].activity_snapshot = Some(Utc.timestamp_opt(1_000, 0).unwrap());
+        source.web_states[0].until_activity = true;
+        source.task_blockers.insert(
+            "task-id".to_string(),
+            vec![
+                SessionBlockerView {
+                    kind: SessionBlockerKind::TqTask,
+                    title: "Sample prerequisite".to_string(),
+                    url: None,
+                    state: SessionBlockerState::Waiting,
+                },
+                SessionBlockerView {
+                    kind: SessionBlockerKind::GithubPullRequest,
+                    title: "Sample change".to_string(),
+                    url: Some("https://github.com/sample-org/demo-repo/pull/18".to_string()),
+                    state: SessionBlockerState::Failed,
+                },
+            ],
+        );
+
+        let mut expected = expected_response(
+            "later",
+            None,
+            true,
+            ExpectedSessionDetails {
+                kind: Some("Stopped"),
+                category_when_not_later: "needs_action",
+                is_paused: false,
+                unread: true,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:33:20Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+        expected["sessions"][0]["blockers"] = serde_json::json!([
+            {"kind": "tq_task", "title": "Sample prerequisite", "state": "waiting"},
+            {
+                "kind": "github_pull_request",
+                "title": "Sample change",
+                "url": "https://github.com/sample-org/demo-repo/pull/18",
+                "state": "failed"
+            }
+        ]);
+        expected["sessions"][0]["waitingForBlockerCount"] = serde_json::json!(1);
+
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
 
     #[rstest]
