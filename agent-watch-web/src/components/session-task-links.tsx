@@ -48,7 +48,7 @@ export function SessionTaskLinks({
           priority={task.priority}
           number={task.number}
           includePriority={showPriority}
-        />{' '}
+        />
         <span className="session-task-title">{task.title}</span>
       </a>
       {additionalTaskCount > 0 ? (

@@ -7,7 +7,8 @@
 }
 
 .session-task-line .conversation-task-link {
-  display: flex;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
   align-items: baseline;
   gap: 5px;
   color: var(--aw-text-body);

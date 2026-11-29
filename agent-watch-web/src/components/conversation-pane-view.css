@@ -98,7 +98,7 @@
 
 .conversation-repo-line {
   display: flex;
-  min-width: 0;
+  min-width: min-content;
   flex: 0 1 auto;
   align-items: center;
   gap: 7px;
