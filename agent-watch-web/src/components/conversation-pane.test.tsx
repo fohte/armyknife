@@ -6402,17 +6402,12 @@ it('does not render a worktree path popup when its path is null', () => {
   })
 })
 
-it('opens the worktree path popup when its branch receives keyboard focus', async () => {
+it('opens the worktree path popup when its branch receives keyboard focus', () => {
   const trigger = renderMobileHeaderWithWorktreePath(
     '/workspace/sample/project/.worktrees/queue-recovery',
   )
   act(() => {
     trigger.focus()
-  })
-  await act(async () => {
-    await new Promise<void>((resolve) => {
-      window.setTimeout(resolve, 250)
-    })
   })
 
   const snapshot = () => ({

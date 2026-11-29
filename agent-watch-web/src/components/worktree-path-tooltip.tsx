@@ -57,6 +57,12 @@ export function WorktreePathTooltip({
           <span
             className="conversation-worktree-path-trigger"
             tabIndex={0}
+            onFocus={() => {
+              if (open === undefined) setInternalOpen(true)
+            }}
+            onBlur={() => {
+              if (open === undefined) setInternalOpen(false)
+            }}
             onPointerDown={(event) => {
               lastPointerType.current = event.pointerType
               if (event.pointerType !== 'touch' || open !== undefined) return
