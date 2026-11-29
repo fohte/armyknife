@@ -6429,7 +6429,7 @@ it('opens the worktree path popup when its branch receives keyboard focus', () =
   })
 })
 
-it('shows only the task and full repository label in the mobile context row', () => {
+it('shows the task and repository label without shortening a fitting owner', () => {
   const task = {
     id: 'example-open-task',
     number: 2048,
@@ -6491,7 +6491,7 @@ it('shows only the task and full repository label in the mobile context row', ()
   expect(snapshot()).toEqual({
     taskId: '#2048',
     taskTitle: 'Improve request reliability across several delivery paths',
-    repo: '…/long-running-service-name',
+    repo: 'example/long-running-service-name',
     disclosure: undefined,
     taskTextOverflow: 'ellipsis',
     repoFlexShrink: '1',
