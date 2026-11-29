@@ -158,7 +158,11 @@ export const IPhoneShowsTheWaitPicker: Story = {
       <div
         className="story-mobile-layout"
         data-layout="mobile"
-        style={{ width: '390px', height: '844px', position: 'relative' }}
+        style={{
+          width: 'min(390px, 100vw)',
+          height: 'min(844px, 100vh)',
+          position: 'relative',
+        }}
       >
         <Story />
       </div>
