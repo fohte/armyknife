@@ -312,6 +312,28 @@ it('shows a copy toolbar inside a user message code block', () => {
   })
 })
 
+it('keeps a phone user message in place when its copy menu opens', () => {
+  const message = {
+    type: 'user',
+    id: 'message-fixture',
+    text: 'Please inspect the example output.',
+  } as const
+  const props = {
+    isMobile: true,
+    sessionId: 'session-fixture',
+    messageActionsIndex: 0,
+  }
+  render(message, { ...props, messageActionsOpen: false })
+
+  const body = container.querySelector<HTMLElement>('.chat-user-message')
+  if (body === null) throw new Error('Expected a user message body')
+  const bodyTopBefore = body.getBoundingClientRect().top
+  render(message, { ...props, messageActionsOpen: true })
+
+  const bodyTopAfter = body.getBoundingClientRect().top
+  expect(bodyTopAfter).toEqual(bodyTopBefore)
+})
+
 it('explains when an image fails to load', () => {
   render({
     type: 'user_with_content',
