@@ -144,7 +144,7 @@ const firstMessageAttachmentCases: {
             {
               name: 'brief.txt',
               mimeType: 'text/plain',
-              size: 12,
+              size: 13,
               data: 'Zml4dHVyZSBieXRlcw==',
             },
           ],
@@ -155,10 +155,49 @@ const firstMessageAttachmentCases: {
   {
     name: 'does not start while attachments are still being prepared',
     run: async () => {
+      const pendingImages: {
+        naturalWidth: number
+        naturalHeight: number
+        onload: (() => void) | null
+        onerror: (() => void) | null
+        src: string
+      }[] = []
+      vi.stubGlobal(
+        'Image',
+        class {
+          naturalWidth = 1
+          naturalHeight = 1
+          onload: (() => void) | null = null
+          onerror: (() => void) | null = null
+          src = ''
+
+          constructor() {
+            pendingImages.push(this)
+          }
+        },
+      )
       const requests: LaunchSessionRequest[] = []
       act(() => {
-        currentState?.addAttachments([textFile('brief.txt')])
+        currentState?.addAttachments([
+          new File(['fixture bytes'], 'brief.png', { type: 'image/png' }),
+        ])
+      })
+      await vi.waitFor(() => {
+        if (currentState?.isProcessingAttachments !== true)
+          throw new Error('Attachments are not being prepared')
+        if (pendingImages.length === 0)
+          throw new Error('The image optimization is not waiting')
+      })
+      let wasProcessingAtStart = false
+      act(() => {
+        wasProcessingAtStart = currentState?.isProcessingAttachments ?? false
         void currentState?.start((request) => requests.push(request))
+      })
+      const pendingImage = pendingImages.at(0)
+      if (pendingImage?.onload === null || pendingImage?.onload === undefined)
+        throw new Error('The image optimization is not waiting')
+      act(() => {
+        pendingImage.onload()
       })
       await vi.waitFor(() => {
         if (currentState?.isProcessingAttachments !== false)
@@ -167,12 +206,14 @@ const firstMessageAttachmentCases: {
       return {
         requests,
         attachments: attachmentSnapshot(),
+        wasProcessingAtStart,
         isProcessingAttachments: currentState?.isProcessingAttachments,
       }
     },
     expected: {
       requests: [],
-      attachments: [{ name: 'brief.txt', size: 12, previewUrl: null }],
+      attachments: [{ name: 'brief.png', size: 13, previewUrl: 'preview' }],
+      wasProcessingAtStart: true,
       isProcessingAttachments: false,
     },
   },
@@ -248,7 +289,7 @@ const firstMessageAttachmentCases: {
             {
               name: 'brief.txt',
               mimeType: 'text/plain',
-              size: 12,
+              size: 13,
               data: 'AAAAAAAAAAAAAAAA',
             },
           ],
@@ -308,7 +349,7 @@ const firstMessageAttachmentCases: {
       }
     },
     expected: {
-      attachments: [{ name: 'brief.txt', size: 12, previewUrl: null }],
+      attachments: [{ name: 'brief.txt', size: 13, previewUrl: null }],
       launchError: 'The session could not be started.',
     },
   },
