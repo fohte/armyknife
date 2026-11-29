@@ -4,19 +4,22 @@ import type { ChatItem } from '#types'
 
 export const conversationMessageHighlightDurationMs = 1_500
 
+export type LinkedConversationMessage = {
+  id: string
+  onConsumed: () => void
+}
+
 type UseConversationMessageHighlightOptions = {
   loading: boolean
-  messageId: string | null
+  linkedMessage: LinkedConversationMessage | null
   messages: readonly ChatItem[]
-  onComplete: () => void
   scrollRef: { current: HTMLDivElement | null }
 }
 
 export function useConversationMessageHighlight({
   loading,
-  messageId,
+  linkedMessage,
   messages,
-  onComplete,
   scrollRef,
 }: UseConversationMessageHighlightOptions) {
   const highlightedMessage = useRef<HTMLElement | null>(null)
@@ -33,28 +36,27 @@ export function useConversationMessageHighlight({
   )
 
   useEffect(() => {
-    if (loading || messageId === null) return
+    if (loading || linkedMessage === null) return
 
     const target = Array.from(
       scrollRef.current?.querySelectorAll<HTMLElement>('[data-message-id]') ??
         [],
-    ).find((element) => element.dataset['messageId'] === messageId)
+    ).find((element) => element.dataset['messageId'] === linkedMessage.id)
 
-    if (target !== undefined) {
-      if (timeout.current !== null) window.clearTimeout(timeout.current)
-      highlightedMessage.current?.removeAttribute(
-        'data-conversation-message-highlighted',
-      )
-      target.scrollIntoView({ block: 'center', behavior: 'instant' })
-      target.setAttribute('data-conversation-message-highlighted', 'true')
-      highlightedMessage.current = target
-      timeout.current = window.setTimeout(() => {
-        target.removeAttribute('data-conversation-message-highlighted')
-        highlightedMessage.current = null
-        timeout.current = null
-      }, conversationMessageHighlightDurationMs)
-    }
+    if (target === undefined) return
 
-    onComplete()
-  }, [loading, messageId, messages, onComplete, scrollRef])
+    if (timeout.current !== null) window.clearTimeout(timeout.current)
+    highlightedMessage.current?.removeAttribute(
+      'data-conversation-message-highlighted',
+    )
+    target.scrollIntoView({ block: 'center', behavior: 'instant' })
+    target.setAttribute('data-conversation-message-highlighted', 'true')
+    highlightedMessage.current = target
+    timeout.current = window.setTimeout(() => {
+      target.removeAttribute('data-conversation-message-highlighted')
+      highlightedMessage.current = null
+      timeout.current = null
+    }, conversationMessageHighlightDurationMs)
+    linkedMessage.onConsumed()
+  }, [loading, linkedMessage, messages, scrollRef])
 }

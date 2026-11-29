@@ -1749,6 +1749,88 @@ it.each([
   },
 )
 
+it('keeps a link pending when its message is outside the loaded page', async () => {
+  window.history.replaceState(
+    null,
+    '',
+    '/?session=fixture-session&message=fixture-not-loaded',
+  )
+  const latestMessage = {
+    type: 'assistant' as const,
+    id: 'fixture-latest-message',
+    text: 'The latest loaded message.',
+  }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url === '/api/sessions/fixture-session/messages?limit=100') {
+      return Promise.resolve(
+        jsonResponse({
+          messages: [latestMessage],
+          backgroundTasks: [],
+          start: 0,
+          total: 101,
+          hasUnansweredProposal: false,
+          activeQuestionIndex: null,
+          stableStart: 0,
+          stableEnd: 1,
+          stableDigest: 'fixture-digest',
+        }),
+      )
+    }
+    if (url === '/api/sessions/fixture-session/actions') {
+      return Promise.resolve(
+        jsonResponse({
+          message: true,
+          answerQuestion: true,
+          permission: { approve: true, reject: true },
+          openInTerminal: true,
+          interrupt: true,
+          rewind: false,
+        }),
+      )
+    }
+    return mockPendingResponse()
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const scrollIntoView = vi
+    .spyOn(HTMLElement.prototype, 'scrollIntoView')
+    .mockImplementation(() => undefined)
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('fixture-session', 'Linked session')],
+  })
+  await act(async () => {
+    for (let index = 0; index < 12; index += 1) await Promise.resolve()
+  })
+
+  const latestTarget = container.querySelector<HTMLElement>(
+    `[data-message-id="${latestMessage.id}"]`,
+  )
+  const scrollOptions = scrollIntoView.mock.calls.flatMap(([options], index) =>
+    scrollIntoView.mock.contexts[index] === latestTarget ? [options] : [],
+  )
+  const snapshot = () => ({
+    latestMessageVisible: latestTarget?.textContent,
+    linkedMessageLoaded:
+      container.querySelector('[data-message-id="fixture-not-loaded"]') !==
+      null,
+    highlighted:
+      latestTarget?.getAttribute('data-conversation-message-highlighted') ??
+      null,
+    scrollOptions,
+    url: window.location.search,
+  })
+
+  expect(snapshot()).toEqual({
+    latestMessageVisible: 'The latest loaded message.',
+    linkedMessageLoaded: false,
+    highlighted: null,
+    scrollOptions: [],
+    url: '?session=fixture-session&message=fixture-not-loaded',
+  })
+})
+
 it('uses browser back when Inbox is the previous entry for the same session', async () => {
   window.history.replaceState(null, '', '/?session=session-b')
   window.history.pushState(null, '', '/?session=session-a')

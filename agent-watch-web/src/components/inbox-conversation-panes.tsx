@@ -1,10 +1,11 @@
 import type { ComponentProps, ReactNode } from 'react'
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { ConversationPane } from '#components/conversation-pane'
 import { InboxView } from '#components/inbox-view'
 import { ResizableColumns } from '#components/resizable-columns'
 import { useSessionConversationCache } from '#components/session-conversation-cache'
+import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
 import type { SessionOperation } from '#session-operations'
 import {
   defaultExpandedSessionIds,
@@ -125,6 +126,13 @@ export function InboxConversationPanes({
   showMobileNewSession = false,
 }: InboxConversationPanesProps) {
   const sessionConversationCache = useSessionConversationCache()
+  const linkedMessage = useMemo<LinkedConversationMessage | null>(
+    () =>
+      linkedMessageId == null || onLinkedMessageConsumed === undefined
+        ? null
+        : { id: linkedMessageId, onConsumed: onLinkedMessageConsumed },
+    [linkedMessageId, onLinkedMessageConsumed],
+  )
   const [sessionTrees, setSessionTrees] = useState<
     ReadonlyMap<string, SessionTreeCacheEntry>
   >(() => new Map())
@@ -338,10 +346,7 @@ export function InboxConversationPanes({
       <ConversationPane
         key={selectedSession.id}
         session={selectedSession}
-        {...(linkedMessageId === undefined ? {} : { linkedMessageId })}
-        {...(onLinkedMessageConsumed === undefined
-          ? {}
-          : { onLinkedMessageConsumed })}
+        linkedMessage={linkedMessage}
         sessions={sessions}
         initialSessionTree={selectedTreeCache?.sessions ?? null}
         initialSessionTreeError={selectedTreeCache?.refreshError ?? null}
