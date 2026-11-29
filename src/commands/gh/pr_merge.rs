@@ -25,11 +25,13 @@ mod linked_tasks;
 mod merge_flow;
 mod watch_web;
 
-use watch_web::run_merge_and_close;
+use watch_web::run_merge_and_close_with_expected_head;
 pub(crate) use watch_web::{WatchWebPrMergeResult, run_watch_web_pr_merge};
 
 #[cfg(test)]
 use merge_flow::run_merge;
+#[cfg(test)]
+use watch_web::run_merge_and_close;
 
 #[derive(Args, Clone, PartialEq, Eq)]
 pub struct PrMergeArgs {
@@ -50,19 +52,17 @@ pub async fn run(args: &PrMergeArgs) -> anyhow::Result<()> {
     ensure_repo_vibe_access_for_session(in_agent_session, load_config, &owner, &repo)?;
 
     let client = GhCli;
-    run_merge_and_close(
+    let outcome = run_merge_and_close_with_expected_head(
         &client,
         &mut |env| hooks::run_hook("pre-pr-merge", env),
         &owner,
         &repo,
         args.pr_number,
-        |merged_pr| async move {
-            let cleanup_result = close_merged_head_worktree(&merged_pr).await;
-            linked_tasks::report_linked_task(&merged_pr.url).await;
-            cleanup_result
-        },
+        None,
+        |merged_pr| async move { close_merged_head_worktree(&merged_pr).await },
     )
     .await?;
+    linked_tasks::report_linked_task(&outcome).await;
     Ok(())
 }
 

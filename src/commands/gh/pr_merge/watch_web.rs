@@ -10,6 +10,7 @@ pub(crate) enum WatchWebPrMergeResult {
     Enqueued(String),
 }
 
+#[cfg(test)]
 pub(super) async fn run_merge_and_close<C, F>(
     client: &impl PrMergeClient,
     hook_runner: &mut impl FnMut(&[(&str, &str)]) -> anyhow::Result<()>,

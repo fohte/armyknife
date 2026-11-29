@@ -254,7 +254,7 @@ mod tests {
               "task": {
                 "number": 42,
                 "title": "Update sample settings",
-                "status": "in_progress",
+                "status": "todo",
                 "description": "- [ ] Add a sample setting"
               }
             }
@@ -264,7 +264,7 @@ mod tests {
             task: Some(crate::infra::tq::TqGithubResolvedTask {
                 number: 42,
                 title: "Update sample settings".to_string(),
-                status: "in_progress".to_string(),
+                status: "todo".to_string(),
                 description: Some("- [ ] Add a sample setting".to_string()),
             }),
         },
