@@ -148,6 +148,7 @@ export function renderConversationMessage({
     )
   }
   if (message.type === 'assistant' || message.type === 'narration') {
+    const messageId = message.type === 'assistant' ? message.id : undefined
     const effectiveImageSources =
       message.type === 'assistant'
         ? (imageSources ?? EMPTY_IMAGE_SOURCES)
@@ -157,13 +158,10 @@ export function renderConversationMessage({
         ? 'chat-assistant-message chat-narration-message'
         : 'chat-assistant-message'
     return (
-      <article
-        className={className}
-        data-message-id={message.type === 'assistant' ? message.id : undefined}
-      >
+      <article className={className} data-message-id={messageId}>
         <MessageActions
           isMobile={isMobile}
-          messageId={message.type === 'assistant' ? message.id : undefined}
+          messageId={messageId}
           sessionId={sessionId}
           text={message.type === 'assistant' ? message.text : ''}
           menuOpen={messageActionsOpen}

@@ -135,6 +135,33 @@ it('renders narration as muted conversation text', () => {
   )
 })
 
+it('exposes assistant message IDs for linked-message highlighting', () => {
+  const markup = renderToStaticMarkup(
+    renderConversationMessage({
+      actions: null,
+      actionsReady: true,
+      isMobile: false,
+      message: {
+        type: 'assistant',
+        id: 'fixture-assistant-message',
+        text: 'A sample response.',
+      },
+      pendingAction: null,
+      openInTerminalStatus: null,
+      onAction: () => Promise.resolve(true),
+      onOpenInTerminal: () => undefined,
+      onSelectSession: () => undefined,
+      sessionEngine: 'claude',
+      sessionId: 'fixture-session',
+      sessions: [],
+    }),
+  )
+
+  expect(markup.match(/^<article\b[^>]*>/)?.[0]).toEqual(
+    '<article class="chat-assistant-message" data-message-id="fixture-assistant-message">',
+  )
+})
+
 it('renders narration links and code blocks with assistant message controls', () => {
   expect(
     renderToStaticMarkup(
