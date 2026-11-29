@@ -5,6 +5,7 @@ import { Copy, Link2 } from 'lucide-react'
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 
+import { MessageActionsFeedback } from '#components/message-actions-feedback'
 import { MobileSheet } from '#components/mobile-sheet'
 import { useCopyToClipboard } from '#components/use-copy-to-clipboard'
 
@@ -34,8 +35,7 @@ export function MessageActions({
   menuOpen = false,
 }: MessageActionsProps) {
   const [touchMenuOpen, setTouchMenuOpen] = useState(false)
-  const [desktopHover, setDesktopHover] = useState(false)
-  const [desktopFocus, setDesktopFocus] = useState(false)
+  const [desktopActionsReady, setDesktopActionsReady] = useState(false)
   const [lastCopiedAction, setLastCopiedAction] = useState<
     'link' | 'text' | null
   >(null)
@@ -53,9 +53,9 @@ export function MessageActions({
   )
   const hasLink = sessionId !== undefined && messageId !== undefined
   const hasText = text.trim() !== ''
-  const isPhoneMenuOpen = hasText && isMobile && (menuOpen || touchMenuOpen)
-  const isDesktopMenuOpen =
-    hasText && !isMobile && (menuOpen || desktopHover || desktopFocus)
+  const isPhoneMenuOpen = hasText && (touchMenuOpen || (isMobile && menuOpen))
+  const showDesktopActions =
+    hasText && !isMobile && (menuOpen || desktopActionsReady)
   const lastCopiedStatus =
     lastCopiedAction === 'link'
       ? copyLink.status
@@ -79,6 +79,10 @@ export function MessageActions({
     [],
   )
 
+  useEffect(() => {
+    setDesktopActionsReady(true)
+  }, [])
+
   function clearLongPress(pointerId?: number) {
     const start = pointerStart.current
     if (
@@ -93,7 +97,6 @@ export function MessageActions({
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (
-      !isMobile ||
       !hasText ||
       event.pointerType !== 'touch' ||
       event.button !== 0 ||
@@ -145,39 +148,24 @@ export function MessageActions({
       className="message-actions"
       data-menu-open={menuOpen ? 'true' : undefined}
       onContextMenu={(event) => {
-        if (isMobile && hasText) event.preventDefault()
-      }}
-      onFocusCapture={() => {
-        if (!isMobile) setDesktopFocus(true)
-      }}
-      onBlurCapture={(event) => {
         if (
-          !isMobile &&
-          !(
-            event.relatedTarget instanceof Node &&
-            event.currentTarget.contains(event.relatedTarget)
-          )
+          hasText &&
+          (isMobile || touchMenuOpen || pointerStart.current !== null)
         ) {
-          setDesktopFocus(false)
+          event.preventDefault()
         }
       }}
       onPointerCancel={(event) => {
         clearLongPress(event.pointerId)
       }}
       onPointerDown={handlePointerDown}
-      onPointerEnter={(event) => {
-        if (!isMobile && event.pointerType === 'mouse') setDesktopHover(true)
-      }}
-      onPointerLeave={() => {
-        setDesktopHover(false)
-      }}
       onPointerMove={handlePointerMove}
       onPointerUp={(event) => {
         clearLongPress(event.pointerId)
       }}
     >
       {children}
-      {isDesktopMenuOpen && statusMessage === '' ? (
+      {showDesktopActions && statusMessage === '' ? (
         <div
           aria-label="Message actions"
           className="message-actions-toolbar"
@@ -200,9 +188,7 @@ export function MessageActions({
         </div>
       ) : null}
       {statusMessage === '' ? null : (
-        <span className="message-actions-feedback" role="status">
-          {statusMessage}
-        </span>
+        <MessageActionsFeedback message={statusMessage} />
       )}
       {isPhoneMenuOpen ? (
         <MobileSheet

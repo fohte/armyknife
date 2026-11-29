@@ -20,13 +20,18 @@ function render(props: Partial<ComponentProps<typeof MessageActions>> = {}) {
         messageId="message-fixture"
         sessionId="session-fixture"
         text="Retries now stop after the configured limit."
-        menuOpen
+        menuOpen={false}
         {...props}
       >
         <p>Retries now stop after the configured limit.</p>
       </MessageActions>,
     )
   })
+}
+
+async function hoverMessage() {
+  const message = container.querySelector<HTMLElement>('.message-actions')
+  if (message !== null) await userEvent.hover(message)
 }
 
 beforeEach(() => {
@@ -71,16 +76,16 @@ it('copies an absolute message link with the current path', async () => {
     value: { writeText },
   })
   render()
+  await hoverMessage()
 
   const button = container.querySelector<HTMLButtonElement>('button')
   if (button !== null) await userEvent.click(button)
   await new Promise((resolve) => setTimeout(resolve, 0))
 
-  expect(writeText.mock.calls).toEqual([
-    [
-      `${window.location.origin}/sessions/example?session=session-fixture&message=message-fixture`,
-    ],
-  ])
+  const copiedLink = `${window.location.origin}/sessions/example?session=session-fixture&message=message-fixture`
+  const actual = `${JSON.stringify(writeText.mock.calls)}\n${container.querySelector('[role="status"]')?.textContent ?? ''}`
+  const expected = `${JSON.stringify([[copiedLink]])}\nMessage link copied`
+  expect(actual).toEqual(expected)
 })
 
 it('copies the original message text', async () => {
@@ -92,6 +97,7 @@ it('copies the original message text', async () => {
     value: { writeText },
   })
   render()
+  await hoverMessage()
 
   const button = container.querySelector<HTMLButtonElement>(
     '[aria-label="Copy text"]',
@@ -99,9 +105,9 @@ it('copies the original message text', async () => {
   if (button !== null) await userEvent.click(button)
   await new Promise((resolve) => setTimeout(resolve, 0))
 
-  expect(writeText.mock.calls).toEqual([
-    ['Retries now stop after the configured limit.'],
-  ])
+  const actual = `${JSON.stringify(writeText.mock.calls)}\n${container.querySelector('[role="status"]')?.textContent ?? ''}`
+  const expected = `${JSON.stringify([['Retries now stop after the configured limit.']])}\nMessage text copied`
+  expect(actual).toEqual(expected)
 })
 
 it('announces when the message text cannot be copied', async () => {
@@ -115,7 +121,7 @@ it('announces when the message text cannot be copied', async () => {
     configurable: true,
     value: () => false,
   })
-  render()
+  render({ menuOpen: true })
 
   const button = container.querySelector<HTMLButtonElement>(
     '[aria-label="Copy text"]',
@@ -129,13 +135,41 @@ it('announces when the message text cannot be copied', async () => {
 })
 
 it('omits Copy link when a message has no id', () => {
-  render({ messageId: undefined })
+  render({ menuOpen: true, messageId: undefined })
 
   expect(
     Array.from(container.querySelectorAll('button')).map(
       (button) => button.getAttribute('aria-label') ?? button.textContent,
     ),
   ).toEqual(['Copy text'])
+})
+
+it('reveals desktop copy actions while the pointer is over the message', async () => {
+  render()
+  const message = container.querySelector<HTMLElement>('.message-actions')
+  const toolbar = container.querySelector<HTMLElement>(
+    '.message-actions-toolbar',
+  )
+  const before =
+    toolbar === null ? 'missing' : getComputedStyle(toolbar).opacity
+  if (message !== null) await userEvent.hover(message)
+
+  expect(
+    `${before}\n${toolbar === null ? 'missing' : getComputedStyle(toolbar).opacity}`,
+  ).toEqual('0\n1')
+})
+
+it('reveals desktop copy actions when a button receives keyboard focus', () => {
+  render()
+  const toolbar = container.querySelector<HTMLElement>(
+    '.message-actions-toolbar',
+  )
+  const button = toolbar?.querySelector<HTMLButtonElement>('button')
+  button?.focus()
+
+  expect(
+    toolbar === null ? 'missing' : getComputedStyle(toolbar).opacity,
+  ).toEqual('1')
 })
 
 it('opens the mobile actions sheet after a touch long press', async () => {
@@ -165,6 +199,31 @@ it('opens the mobile actions sheet after a touch long press', async () => {
       .map((item) => item.textContent)
       .join('\n')}`,
   ).toEqual('Message actions\nCopy link\nCopy text')
+})
+
+it('opens the touch actions sheet in the desktop layout', async () => {
+  render({ isMobile: false, menuOpen: false })
+  const message = container.querySelector('.message-actions')
+  act(() => {
+    message?.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 7,
+        pointerType: 'touch',
+        button: 0,
+        clientX: 20,
+        clientY: 20,
+      }),
+    )
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 550))
+  })
+
+  expect(
+    container.querySelector('[role="dialog"]')?.getAttribute('aria-label') ??
+      '',
+  ).toEqual('Message actions')
 })
 
 it('cancels the mobile actions sheet when a touch ends early', async () => {
