@@ -27,8 +27,12 @@ export function useConversationMessageKeyboardNavigation({
       const scrollContainer = scrollRef.current
       if (scrollContainer === null) return
       const target = event.target
-      const isConversationStop = target === scrollContainer
+      const isKeyboardFocusedTarget =
+        target instanceof HTMLElement && target.matches(':focus-visible')
+      const isConversationStop =
+        target === scrollContainer && isKeyboardFocusedTarget
       const isMessageAction =
+        isKeyboardFocusedTarget &&
         target instanceof Element &&
         target.closest('.message-actions-toolbar') !== null
       if (!isConversationStop && !isMessageAction) return

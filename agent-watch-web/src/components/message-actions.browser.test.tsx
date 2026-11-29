@@ -235,7 +235,7 @@ it('keeps focus in the toolbar after copying with the keyboard', async () => {
   ).toEqual('true\nMessage link copied\nCopy text')
 })
 
-it('does not keep desktop actions visible after a pointer click moves away', async () => {
+it('keeps desktop actions accessible while a pointer-focused button retains focus', async () => {
   const writeText = vi.fn<(text: string) => Promise<void>>(() =>
     Promise.resolve(),
   )
@@ -255,10 +255,12 @@ it('does not keep desktop actions visible after a pointer click moves away', asy
 
   const actual = [
     toolbar === null ? 'missing' : getComputedStyle(toolbar).opacity,
+    toolbar?.getAttribute('aria-hidden') ?? 'missing',
     String(button?.tabIndex ?? 'missing'),
     String(message?.hasAttribute('data-keyboard-actions-available') ?? false),
+    String(document.activeElement === button),
   ].join('\n')
-  expect(actual).toEqual('0\n-1\nfalse')
+  expect(actual).toEqual('1\nfalse\n0\ntrue\ntrue')
 })
 
 it('opens the mobile actions sheet after a touch long press', async () => {

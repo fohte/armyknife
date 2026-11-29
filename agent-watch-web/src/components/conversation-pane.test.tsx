@@ -3775,7 +3775,7 @@ it('jumps between own messages with Alt-arrow shortcuts', () => {
   })
 })
 
-it('opens one message toolbar from the conversation tab stop with arrow keys', () => {
+it('opens one message toolbar from the keyboard-focused conversation with arrow keys', async () => {
   const onAction = vi.fn(() => Promise.resolve(true))
   renderView(onAction, session, undefined, [
     { type: 'user', text: 'First message.' },
@@ -3815,77 +3815,128 @@ it('opens one message toolbar from the conversation tab stop with arrow keys', (
     { top: 500, height: 30 },
   ])
 
-  act(() => {
-    scrollContainer.focus()
-  })
-  const firstEvent = dispatchKeyInAct(scrollContainer, 'ArrowDown')
-  const selectedAfterFirst = messages.findIndex((message) =>
-    message.contains(document.activeElement),
-  )
-  const tabIndexesAfterFirst = messages.map((message) =>
-    Array.from(
-      message.querySelectorAll<HTMLButtonElement>(
-        '.message-actions-toolbar button',
-      ),
-    ).map((button) => String(button.tabIndex)),
-  )
-  const nextEvent = dispatchKeyInAct(
-    requireElement(document.activeElement),
-    'ArrowDown',
-  )
-  const selectedAfterNext = messages.findIndex((message) =>
-    message.contains(document.activeElement),
-  )
-  const tabIndexesAfterNext = messages.map((message) =>
-    Array.from(
-      message.querySelectorAll<HTMLButtonElement>(
-        '.message-actions-toolbar button',
-      ),
-    ).map((button) => String(button.tabIndex)),
-  )
-  const secondNextEvent = dispatchKeyInAct(
-    requireElement(document.activeElement),
-    'ArrowDown',
-  )
-
-  const snapshot = () => ({
-    conversationTabIndex: scrollContainer.tabIndex,
-    selectedAfterFirst,
-    tabIndexesAfterFirst,
-    selectedAfterNext,
-    tabIndexesAfterNext,
-    selectedAfterSecondNext: messages.findIndex((message) =>
+  const sentinel = document.createElement('button')
+  document.body.insertBefore(sentinel, container)
+  for (const element of container.querySelectorAll<HTMLElement>(
+    'button, a, input, select, textarea, [tabindex]',
+  )) {
+    if (element !== scrollContainer) element.tabIndex = -1
+  }
+  try {
+    sentinel.focus()
+    await act(async () => userEvent.tab())
+    const listReceivedKeyboardFocus =
+      document.activeElement === scrollContainer &&
+      scrollContainer.matches(':focus-visible')
+    const firstEvent = dispatchKeyInAct(scrollContainer, 'ArrowDown')
+    const selectedAfterFirst = messages.findIndex((message) =>
       message.contains(document.activeElement),
-    ),
-    tabIndexesAfterSecondNext: messages.map((message) =>
+    )
+    const tabIndexesAfterFirst = messages.map((message) =>
       Array.from(
         message.querySelectorAll<HTMLButtonElement>(
           '.message-actions-toolbar button',
         ),
       ).map((button) => String(button.tabIndex)),
-    ),
-    messageTabIndexes: messages.map(
-      (message) =>
-        message.querySelector('.message-actions')?.getAttribute('tabindex') ??
-        'none',
-    ),
-    defaultPrevented: [
-      firstEvent.defaultPrevented,
-      nextEvent.defaultPrevented,
-      secondNextEvent.defaultPrevented,
-    ],
-  })
-  expect(snapshot()).toEqual({
-    conversationTabIndex: 0,
-    selectedAfterFirst: 0,
-    tabIndexesAfterFirst: [['0'], ['-1', '-1'], ['-1'], ['-1']],
-    selectedAfterNext: 1,
-    tabIndexesAfterNext: [['-1'], ['0', '0'], ['-1'], ['-1']],
-    selectedAfterSecondNext: 2,
-    tabIndexesAfterSecondNext: [['-1'], ['-1', '-1'], ['0'], ['-1']],
-    messageTabIndexes: ['none', 'none', 'none', 'none'],
-    defaultPrevented: [true, true, true],
-  })
+    )
+    const nextEvent = dispatchKeyInAct(
+      requireElement(document.activeElement),
+      'ArrowDown',
+    )
+    const selectedAfterNext = messages.findIndex((message) =>
+      message.contains(document.activeElement),
+    )
+    const tabIndexesAfterNext = messages.map((message) =>
+      Array.from(
+        message.querySelectorAll<HTMLButtonElement>(
+          '.message-actions-toolbar button',
+        ),
+      ).map((button) => String(button.tabIndex)),
+    )
+    const secondNextEvent = dispatchKeyInAct(
+      requireElement(document.activeElement),
+      'ArrowDown',
+    )
+
+    const snapshot = () => ({
+      conversationTabIndex: scrollContainer.tabIndex,
+      listReceivedKeyboardFocus,
+      selectedAfterFirst,
+      tabIndexesAfterFirst,
+      selectedAfterNext,
+      tabIndexesAfterNext,
+      selectedAfterSecondNext: messages.findIndex((message) =>
+        message.contains(document.activeElement),
+      ),
+      tabIndexesAfterSecondNext: messages.map((message) =>
+        Array.from(
+          message.querySelectorAll<HTMLButtonElement>(
+            '.message-actions-toolbar button',
+          ),
+        ).map((button) => String(button.tabIndex)),
+      ),
+      messageTabIndexes: messages.map(
+        (message) =>
+          message.querySelector('.message-actions')?.getAttribute('tabindex') ??
+          'none',
+      ),
+      defaultPrevented: [
+        firstEvent.defaultPrevented,
+        nextEvent.defaultPrevented,
+        secondNextEvent.defaultPrevented,
+      ],
+    })
+    expect(snapshot()).toEqual({
+      conversationTabIndex: 0,
+      listReceivedKeyboardFocus: true,
+      selectedAfterFirst: 0,
+      tabIndexesAfterFirst: [['0'], ['-1', '-1'], ['-1'], ['-1']],
+      selectedAfterNext: 1,
+      tabIndexesAfterNext: [['-1'], ['0', '0'], ['-1'], ['-1']],
+      selectedAfterSecondNext: 2,
+      tabIndexesAfterSecondNext: [['-1'], ['-1', '-1'], ['0'], ['-1']],
+      messageTabIndexes: ['none', 'none', 'none', 'none'],
+      defaultPrevented: [true, true, true],
+    })
+  } finally {
+    sentinel.remove()
+  }
+})
+
+it('leaves arrow keys to scroll after pointer focus on the conversation', async () => {
+  const onAction = vi.fn(() => Promise.resolve(true))
+  renderView(onAction, session, undefined, [
+    { type: 'user', text: 'A message.' },
+    {
+      type: 'assistant',
+      id: 'fixture-message-id',
+      text: 'Another message.',
+    },
+  ])
+
+  const scrollContainer = requireElement(
+    container.querySelector<HTMLElement>('.conversation-scroll'),
+  )
+  const message = requireElement(
+    container.querySelector<HTMLElement>('.chat-user-group'),
+  )
+  const scrollIntoView = vi
+    .spyOn(HTMLElement.prototype, 'scrollIntoView')
+    .mockImplementation(() => undefined)
+  await userEvent.click(scrollContainer)
+  const listReceivedPointerFocus = document.activeElement === scrollContainer
+  const listFocusVisible = scrollContainer.matches(':focus-visible')
+
+  const downEvent = dispatchKeyInAct(scrollContainer, 'ArrowDown')
+
+  const actual = [
+    String(listReceivedPointerFocus),
+    String(listFocusVisible),
+    String(downEvent.defaultPrevented),
+    String(message.contains(document.activeElement)),
+    String(scrollIntoView.mock.calls.length),
+  ].join('\n')
+  expect(actual).toEqual('true\nfalse\nfalse\nfalse\n0')
 })
 
 it('removes the navigation highlight after one and a half seconds', async () => {

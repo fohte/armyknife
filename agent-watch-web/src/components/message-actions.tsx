@@ -171,10 +171,13 @@ export function MessageActions({
   }
 
   function handleFocusCapture(event: ReactFocusEvent<HTMLDivElement>) {
+    const focusIsInToolbar =
+      event.target instanceof Element &&
+      event.target.closest('.message-actions-toolbar') !== null
     if (
       !(event.target instanceof Node) ||
       !event.currentTarget.contains(event.target) ||
-      pointerFocusResetTimeout.current !== null
+      (pointerFocusResetTimeout.current !== null && !focusIsInToolbar)
     ) {
       return
     }
