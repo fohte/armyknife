@@ -15,7 +15,9 @@
   gap: 4px;
 }
 
-.chat-user-group:not([data-mobile='true']) > .message-actions {
+.conversation-scroll
+  > .chat-user-group:not([data-mobile='true'])
+  > .message-actions {
   width: fit-content;
   max-width: 80%;
   align-self: flex-end;

@@ -6,19 +6,21 @@
   gap: 4px;
 }
 
-.chat-user-group:not([data-mobile='true']) {
+.conversation-scroll > .chat-user-group:not([data-mobile='true']) {
   width: 100%;
   max-width: 100%;
   align-self: stretch;
 }
 
-.chat-user-group:not([data-mobile='true']) > .chat-from {
+.conversation-scroll > .chat-user-group:not([data-mobile='true']) > .chat-from {
   width: fit-content;
   max-width: 80%;
   align-self: flex-end;
 }
 
-.chat-user-group:not([data-mobile='true']) > .chat-undelivered-band {
+.conversation-scroll
+  > .chat-user-group:not([data-mobile='true'])
+  > .chat-undelivered-band {
   width: min(420px, 100%);
   align-self: flex-end;
 }
@@ -239,11 +241,14 @@
   max-width: 92%;
 }
 
-.chat-user-group:not([data-mobile='true']):has(> .message-actions:hover),
-.chat-user-group:not([data-mobile='true']):has(
+.conversation-scroll
+  > .chat-user-group:not([data-mobile='true']):has(> .message-actions:hover),
+.conversation-scroll
+  > .chat-user-group:not([data-mobile='true']):has(
     > .message-actions:focus-within[data-keyboard-actions-available='true']
   ),
-.chat-user-group:not([data-mobile='true']):has(
+.conversation-scroll
+  > .chat-user-group:not([data-mobile='true']):has(
     > .message-actions[data-menu-open='true']
   ) {
   background-color: #141414;
