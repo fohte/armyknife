@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1027](https://github.com/fohte/armyknife/compare/v0.1.1026...v0.1.1027) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** match plugin skills by name ([#2484](https://github.com/fohte/armyknife/issues/2484)) ([275e557](https://github.com/fohte/armyknife/commit/275e55719b58e6230330c3e881d6200744182571))
+
 ## [0.1.1026](https://github.com/fohte/armyknife/compare/v0.1.1025...v0.1.1026) (2026-11-29)
 
 
