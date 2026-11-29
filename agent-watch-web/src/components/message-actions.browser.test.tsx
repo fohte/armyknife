@@ -370,7 +370,7 @@ it('portals the sheet and stops its pointer events from reaching its message', a
     root?.render(
       <div onPointerDown={onPointerDown}>
         <MessageActions
-          isMobile={true}
+          isMobile={false}
           messageId="message-fixture"
           sessionId="session-fixture"
           text="Retries now stop after the configured limit."

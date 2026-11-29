@@ -3773,20 +3773,25 @@ it('jumps between own messages with Alt-arrow shortcuts', () => {
 it('focuses one message toolbar at a time with Alt-arrow shortcuts', () => {
   const onAction = vi.fn(() => Promise.resolve(true))
   renderView(onAction, session, undefined, [
-    { type: 'user', id: 'fixture-first-message', text: 'First message.' },
+    { type: 'user', text: 'First message.' },
     {
       type: 'assistant',
       id: 'fixture-second-message',
       text: 'Second message.',
     },
-    { type: 'user', id: 'fixture-third-message', text: 'Third message.' },
+    {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Third message.' }],
+    },
   ])
 
   const scrollContainer = requireElement(
     container.querySelector<HTMLElement>('.conversation-scroll'),
   )
   const messages = Array.from(
-    container.querySelectorAll<HTMLElement>('[data-message-id]'),
+    container.querySelectorAll<HTMLElement>(
+      '[data-own-message="true"], [data-message-id]',
+    ),
   )
   vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(
     () => undefined,
@@ -3813,14 +3818,30 @@ it('focuses one message toolbar at a time with Alt-arrow shortcuts', () => {
     'ArrowDown',
     { altKey: true },
   )
+  const selectedAfterNext = messages.findIndex((message) =>
+    message.contains(document.activeElement),
+  )
+  const secondNextEvent = dispatchKeyInAct(
+    requireElement(document.activeElement),
+    'ArrowDown',
+    { altKey: true },
+  )
 
   const snapshot = () => ({
     selectedAfterPrevious,
     tabIndexesAfterPrevious,
-    selectedAfterNext: messages.findIndex((message) =>
+    selectedAfterNext,
+    tabIndexesAfterNext: messages.map((message) =>
+      Array.from(
+        message.querySelectorAll<HTMLButtonElement>(
+          '.message-actions-toolbar button',
+        ),
+      ).map((button) => String(button.tabIndex)),
+    ),
+    selectedAfterSecondNext: messages.findIndex((message) =>
       message.contains(document.activeElement),
     ),
-    tabIndexesAfterNext: messages.map((message) =>
+    tabIndexesAfterSecondNext: messages.map((message) =>
       Array.from(
         message.querySelectorAll<HTMLButtonElement>(
           '.message-actions-toolbar button',
@@ -3835,23 +3856,18 @@ it('focuses one message toolbar at a time with Alt-arrow shortcuts', () => {
     defaultPrevented: [
       previousEvent.defaultPrevented,
       nextEvent.defaultPrevented,
+      secondNextEvent.defaultPrevented,
     ],
   })
   expect(snapshot()).toEqual({
     selectedAfterPrevious: 0,
-    tabIndexesAfterPrevious: [
-      ['0', '0'],
-      ['-1', '-1'],
-      ['-1', '-1'],
-    ],
+    tabIndexesAfterPrevious: [['0'], ['-1', '-1'], ['-1']],
     selectedAfterNext: 1,
-    tabIndexesAfterNext: [
-      ['-1', '-1'],
-      ['0', '0'],
-      ['-1', '-1'],
-    ],
+    tabIndexesAfterNext: [['-1'], ['0', '0'], ['-1', '-1']],
+    selectedAfterSecondNext: 2,
+    tabIndexesAfterSecondNext: [['-1'], ['-1', '-1'], ['0']],
     messageTabIndexes: ['none', 'none', 'none'],
-    defaultPrevented: [true, true],
+    defaultPrevented: [true, true, true],
   })
 })
 

@@ -7,7 +7,7 @@ type UseOwnMessageKeyboardNavigationOptions = {
   scrollRef: { current: HTMLDivElement | null }
 }
 
-export function useOwnMessageKeyboardNavigation({
+export function useConversationMessageKeyboardNavigation({
   isMobile,
   scrollRef,
 }: UseOwnMessageKeyboardNavigationOptions) {
@@ -56,21 +56,25 @@ export function useOwnMessageKeyboardNavigation({
 
       const scrollContainer = scrollRef.current
       if (scrollContainer === null) return
-      const ownMessages = Array.from(
-        scrollContainer.querySelectorAll<HTMLElement>(
-          '[data-own-message="true"]',
+      const messagesWithActions = new Set(
+        Array.from(
+          scrollContainer.querySelectorAll<HTMLElement>('[data-message-id]'),
+        ).filter(
+          (message) =>
+            message.dataset.messageId !== undefined &&
+            message.dataset.messageId !== '' &&
+            message.querySelector('.message-actions-toolbar button') !== null,
         ),
       )
-      const messagesWithActions = Array.from(
-        scrollContainer.querySelectorAll<HTMLElement>('[data-message-id]'),
+      const messages = Array.from(
+        scrollContainer.querySelectorAll<HTMLElement>(
+          '[data-own-message="true"], [data-message-id]',
+        ),
       ).filter(
         (message) =>
-          message.dataset.messageId !== undefined &&
-          message.dataset.messageId !== '' &&
-          message.querySelector('.message-actions-toolbar button') !== null,
+          message.dataset.ownMessage === 'true' ||
+          messagesWithActions.has(message),
       )
-      const messages =
-        messagesWithActions.length === 0 ? ownMessages : messagesWithActions
       if (messages.length === 0) return
 
       const viewportTop =
