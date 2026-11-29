@@ -1,5 +1,7 @@
 import '#components/review-document-conflict.css'
 
+import { formatSessionLocalTime } from '#components/format-session-time'
+
 type ReviewDocumentPanelConflictStatusProps = {
   conflict: 'none' | 'synced' | 'band' | 'compare' | 'reedit'
   syncedAt: string | null
@@ -21,7 +23,8 @@ export function ReviewDocumentPanelConflictStatus({
     <>
       {conflict === 'synced' && syncedAt !== null ? (
         <p className="review-document-synced" role="status">
-          Updated to the agent&apos;s latest · {formatConflictTime(syncedAt)}
+          Updated to the agent&apos;s latest ·{' '}
+          {formatSessionLocalTime(syncedAt) ?? syncedAt}
         </p>
       ) : null}
       {conflict === 'band' ||
@@ -35,7 +38,7 @@ export function ReviewDocumentPanelConflictStatus({
             Updated by the agent
             {conflictUpdatedAt === null
               ? ''
-              : ` at ${formatConflictTime(conflictUpdatedAt)}`}{' '}
+              : ` at ${formatSessionLocalTime(conflictUpdatedAt) ?? conflictUpdatedAt}`}{' '}
             · your edits are kept
           </span>
           <button type="button" onClick={onCompare}>
@@ -50,15 +53,4 @@ export function ReviewDocumentPanelConflictStatus({
       )}
     </>
   )
-}
-
-function formatConflictTime(value: string) {
-  const date = new Date(value)
-  return Number.isNaN(date.getTime())
-    ? value
-    : date.toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23',
-      })
 }

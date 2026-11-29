@@ -5,6 +5,7 @@ import {
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
 import { type ReviewDocumentResponse } from '#components/conversation-pane-response'
+import { formatSessionLocalTime } from '#components/format-session-time'
 import { reviewDocumentActionLabel } from '#components/review-document-action-label'
 import type { ReviewDocumentPreviousEdit } from '#components/review-document-conflict-model'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
@@ -189,6 +190,7 @@ export function requestReviewDocumentAction(
   }
   const onError = (error: Error): string | null => {
     const isDraftConflict = isReviewDocumentRevisionConflict(error)
+    // The endpoint exposes the revision, not the draft's modification time.
     const conflictDetectedAt = new Date().toISOString()
     setState((current) => {
       const state = current[document.id]
@@ -361,7 +363,7 @@ function conflictOutcome(
   updatedAt: string,
   summary: ReviewDocumentSummary,
 ): AsyncActionOutcome {
-  const time = formatConflictTime(updatedAt)
+  const time = formatSessionLocalTime(updatedAt) ?? updatedAt
   const nextStep =
     action !== 'create_pr'
       ? 'continue'
@@ -374,17 +376,6 @@ function conflictOutcome(
   return action === 'create_pr'
     ? { status: 'prConflict', message }
     : { status: 'draftConflict', message }
-}
-
-function formatConflictTime(value: string) {
-  const date = new Date(value)
-  return Number.isNaN(date.getTime())
-    ? value
-    : date.toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23',
-      })
 }
 
 function actionFeedbackLabel(
