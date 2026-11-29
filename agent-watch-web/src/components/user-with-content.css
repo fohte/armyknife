@@ -244,6 +244,7 @@
 .chat-user-group[data-mobile='true']:has(
     > .message-actions[data-menu-open='true']
   ) {
+  box-sizing: content-box;
   margin: -8px -10px;
   padding: 8px 10px;
   background-color: #141414;
