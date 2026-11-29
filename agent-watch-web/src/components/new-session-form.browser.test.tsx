@@ -193,6 +193,7 @@ it.each([
   })
 
   const header = container.querySelector('header')
+  if (header === null) throw new Error('New session header was not rendered')
   const headerContents = Array.from(header.children, (element) => ({
     label: element.getAttribute('aria-label'),
     text: element.textContent.trim(),
@@ -225,7 +226,7 @@ it.each([
   })
 
   const input = container.querySelector<HTMLTextAreaElement>(
-    '[aria-label="First message"]',
+    'textarea[aria-label="First message"]',
   )
   const snapshot = () => ({ isFocused: document.activeElement === input })
   expect(snapshot()).toEqual({ isFocused: expectedFocused })
@@ -236,7 +237,7 @@ async function startSessionFromInput() {
   act(() => root?.render(<PendingLaunchFocusForm />))
 
   const input = container.querySelector<HTMLTextAreaElement>(
-    '[aria-label="First message"]',
+    'textarea[aria-label="First message"]',
   )
   if (input === null) throw new Error('Expected first message field')
   input.focus()
@@ -289,7 +290,7 @@ it('restores input focus after a launch failure', async () => {
     await userEvent.click(requireButton('.test-fail-launch'))
   })
   const restoredInput = container.querySelector<HTMLTextAreaElement>(
-    '[aria-label="First message"]',
+    'textarea[aria-label="First message"]',
   )
   const snapshot = () => ({
     isFocused: document.activeElement === restoredInput,
@@ -306,7 +307,7 @@ it('suggests and inserts skills in the first message field', async () => {
   act(() => root?.render(<StatefulSkillForm />))
 
   const textarea = container.querySelector<HTMLTextAreaElement>(
-    '[aria-label="First message"]',
+    'textarea[aria-label="First message"]',
   )
   if (textarea === null) throw new Error('Expected first message field')
   await act(async () => {

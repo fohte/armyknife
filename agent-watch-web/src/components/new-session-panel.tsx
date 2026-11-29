@@ -133,7 +133,7 @@ export function NewSessionPanel(props: NewSessionPanelProps) {
 
   return (
     <section
-      aria-label="New session"
+      aria-label={place === 'palette' ? 'New session' : undefined}
       className={`new-session-panel${isMobile ? ' is-mobile' : ''}${place === 'palette' ? ' is-palette' : ' is-pane'}`}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {

@@ -3776,7 +3776,7 @@ it('returns to the previous screen after closing a new-session form from Inbox',
 it('clears a directly loaded new-session form without leaving the page', () => {
   window.history.replaceState(null, '', '/?newSession=form')
   renderApp()
-  clickButton('[aria-label="Close new session"]')
+  pressEscapeInNewSessionInput()
 
   const snapshot = () => ({
     newSessionFormOpen: container.querySelector('.new-session-view') !== null,

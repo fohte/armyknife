@@ -97,7 +97,7 @@ function PanelHarness({
       {...(place === 'palette' ? { place, onOpenForm: openForm } : { place })}
       defaultRow={defaultRow}
       isMobile={isMobile}
-      autoFocus={place === 'pane' && !isMobile}
+      {...(place === 'pane' ? { autoFocus: !isMobile } : {})}
       launchPending={launchPending}
       onClose={close}
       onStart={start}
@@ -904,7 +904,7 @@ const keyCases: PanelCase[] = [
       inputLabel: 'First message',
       inputValue: '\n',
       selectedOption: 'claude-engine',
-      checkedValues: ['off', 'Orbit', 'medium'],
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'medium'],
     },
   },
   {

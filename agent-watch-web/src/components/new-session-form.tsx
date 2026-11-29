@@ -1,6 +1,6 @@
 import '#components/new-session.css'
 
-import { ArrowLeft } from 'lucide-react'
+import { ChevronLeft } from 'lucide-react'
 import { type ReactNode, useLayoutEffect, useRef } from 'react'
 
 import { NewSessionPanel } from '#components/new-session-panel'
@@ -64,7 +64,7 @@ export function NewSessionForm({
             onClick={onClose}
             type="button"
           >
-            <ArrowLeft aria-hidden="true" size={22} />
+            <ChevronLeft aria-hidden="true" size={22} />
           </button>
         ) : null}
         <h1>New session</h1>
