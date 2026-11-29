@@ -143,18 +143,19 @@ enum MergeOutcome {
     Enqueued(String),
 }
 
-fn ensure_pr_is_in_stack(
+fn unmerged_lower_pr(
     stack_pull_requests: &[PullRequestStackEntry],
     pull_request: u64,
-) -> anyhow::Result<()> {
-    if stack_pull_requests
+) -> anyhow::Result<Option<u64>> {
+    let current_index = stack_pull_requests
         .iter()
-        .any(|stack_pull_request| stack_pull_request.number == pull_request)
-    {
-        Ok(())
-    } else {
-        bail!("PR #{pull_request} is missing from its stack response")
-    }
+        .position(|stack_pull_request| stack_pull_request.number == pull_request)
+        .with_context(|| format!("PR #{pull_request} is missing from its stack response"))?;
+
+    Ok(stack_pull_requests[..current_index]
+        .iter()
+        .find(|stack_pull_request| stack_pull_request.merged_at.is_none())
+        .map(|stack_pull_request| stack_pull_request.number))
 }
 
 async fn close_merged_head_worktree(merged_pr: &PrSnapshot) -> anyhow::Result<()> {
@@ -1565,13 +1566,11 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn run_merge_allows_a_stack_pr_with_unmerged_lower_prs(events: Rc<RefCell<Vec<String>>>) {
+    async fn run_merge_rejects_a_stack_pr_with_unmerged_lower_prs(
+        events: Rc<RefCell<Vec<String>>>,
+    ) {
         let mut client = fake_client(
-            &[
-                snapshot(PrState::Open, "head-a", "CLEAN"),
-                snapshot(PrState::Open, "head-a", "CLEAN"),
-                snapshot(PrState::Merged, "head-a", "CLEAN"),
-            ],
+            &[snapshot(PrState::Open, "head-a", "CLEAN")],
             Rc::clone(&events),
             false,
             false,
@@ -1585,6 +1584,10 @@ mod tests {
             PullRequestStackEntry {
                 number: 40,
                 merged_at: None,
+            },
+            PullRequestStackEntry {
+                number: 41,
+                merged_at: Some("2026-01-02T03:04:05Z".to_string()),
             },
             PullRequestStackEntry {
                 number: 42,
@@ -1604,16 +1607,11 @@ mod tests {
                 events.borrow().clone()
             ),
             (
-                Ok(()),
+                Err("PR #42 cannot be merged because lower PR #40 is not merged.".to_string()),
                 vec![
                     "view".to_string(),
                     "stack".to_string(),
                     "stack-pull-requests".to_string(),
-                    "hook".to_string(),
-                    "checks".to_string(),
-                    "view".to_string(),
-                    "merge:head-a".to_string(),
-                    "view".to_string(),
                 ],
             ),
         );
