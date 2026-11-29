@@ -1925,9 +1925,14 @@ it('opens the latest messages when the link target is outside the loaded page', 
   })
 })
 
-it.each([{ mobile: false }, { mobile: true }])(
-  'opens an older linked message, fills the gap, and returns to latest for mobile=$mobile',
-  async ({ mobile }) => {
+it.each([
+  { mobile: false, loadBy: 'scroll' },
+  { mobile: true, loadBy: 'scroll' },
+  { mobile: false, loadBy: 'button' },
+  { mobile: true, loadBy: 'button' },
+])(
+  'opens an older linked message, fills the gap, and returns to latest for mobile=$mobile via $loadBy',
+  async ({ mobile, loadBy }) => {
     window.history.replaceState(
       null,
       '',
@@ -1947,9 +1952,24 @@ it.each([{ mobile: false }, { mobile: true }])(
           },
     )
     const tailMessages = [
-      { type: 'assistant' as const, text: 'The change is ready for review.' },
-      { type: 'user' as const, text: 'Thank you.' },
+      {
+        type: 'assistant' as const,
+        id: 'fixture-latest-assistant',
+        text: 'The change is ready for review.',
+      },
+      { type: 'user' as const, id: 'fixture-latest-user', text: 'Thank you.' },
     ]
+    const latestMessage = {
+      type: 'assistant' as const,
+      id: 'fixture-latest-new',
+      text: 'A new message arrived while the gap was open.',
+    }
+    const gapContinuation = {
+      type: 'assistant' as const,
+      id: 'fixture-gap-59',
+      text: 'The last message before the latest page.',
+    }
+    let hasPolledNewMessage = false
     const gapMessages = Array.from({ length: 59 }, (_, index) => ({
       type: 'assistant' as const,
       id: `fixture-gap-${String(index)}`,
@@ -1966,8 +1986,8 @@ it.each([{ mobile: false }, { mobile: true }])(
             messages: linkedMessages,
             backgroundTasks: [],
             start: 0,
-            total: 200,
-            newerCount: 159,
+            total: hasPolledNewMessage ? 201 : 200,
+            newerCount: hasPolledNewMessage ? 160 : 159,
             hasUnansweredProposal: false,
             activeQuestionIndex: null,
             epoch: 'fixture-epoch',
@@ -1976,14 +1996,14 @@ it.each([{ mobile: false }, { mobile: true }])(
       }
       if (
         url ===
-        '/api/sessions/fixture-session/messages?from=100&epoch=fixture-epoch'
+        '/api/sessions/fixture-session/messages?from=100&limit=100&epoch=fixture-epoch'
       ) {
         return Promise.resolve(
           jsonResponse({
-            messages: tailMessages,
+            messages: hasPolledNewMessage ? [gapContinuation] : tailMessages,
             backgroundTasks: [],
             start: 100,
-            total: 200,
+            total: hasPolledNewMessage ? 201 : 200,
             hasUnansweredProposal: false,
             activeQuestionIndex: null,
             epoch: 'fixture-epoch',
@@ -1998,8 +2018,24 @@ it.each([{ mobile: false }, { mobile: true }])(
           jsonResponse({
             messages: gapMessages,
             backgroundTasks: [],
-            start: 3,
+            start: 41,
             total: 200,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-epoch',
+          }),
+        )
+      }
+      if (
+        url ===
+        '/api/sessions/fixture-session/messages?from=101&limit=100&epoch=fixture-epoch'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: [latestMessage],
+            backgroundTasks: [],
+            start: 101,
+            total: 201,
             hasUnansweredProposal: false,
             activeQuestionIndex: null,
             epoch: 'fixture-epoch',
@@ -2009,10 +2045,10 @@ it.each([{ mobile: false }, { mobile: true }])(
       if (url === '/api/sessions/fixture-session/messages?limit=100') {
         return Promise.resolve(
           jsonResponse({
-            messages: tailMessages,
+            messages: hasPolledNewMessage ? [latestMessage] : tailMessages,
             backgroundTasks: [],
-            start: 0,
-            total: 100,
+            start: hasPolledNewMessage ? 101 : 100,
+            total: hasPolledNewMessage ? 201 : 200,
             hasUnansweredProposal: false,
             activeQuestionIndex: null,
           }),
@@ -2064,11 +2100,30 @@ it.each([{ mobile: false }, { mobile: true }])(
       mobileScreen: mobile ? 'conversation' : 'inbox',
     })
 
-    act(() => {
-      container
-        .querySelector<HTMLButtonElement>('.conversation-message-gap button')
-        ?.click()
-    })
+    if (loadBy === 'scroll') {
+      const gap = container.querySelector<HTMLElement>(
+        '.conversation-message-gap',
+      )
+      const scrollRoot = gap?.closest('.conversation-scroll')
+      if (gap === null || scrollRoot === null || scrollRoot === undefined) {
+        throw new Error('The conversation gap is not mounted')
+      }
+      vi.spyOn(gap, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 120, 20, 100),
+      )
+      vi.spyOn(scrollRoot, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 0, 200, 100),
+      )
+      act(() => {
+        scrollRoot.dispatchEvent(new Event('scroll'))
+      })
+    } else {
+      act(() => {
+        container
+          .querySelector<HTMLButtonElement>('.conversation-message-gap button')
+          ?.click()
+      })
+    }
     await vi.waitFor(() => {
       if (container.querySelector('.conversation-message-gap') !== null) {
         throw new Error('The message gap has not been loaded')
@@ -2082,6 +2137,44 @@ it.each([{ mobile: false }, { mobile: true }])(
       gapMessages.map(({ id }) => id).toSorted(),
     )
 
+    hasPolledNewMessage = true
+    publishSessions({
+      revision: 2,
+      sessions: [session('fixture-session', 'Linked session')],
+    })
+    await vi.waitFor(() => {
+      if (
+        container.querySelector('.conversation-message-gap')?.textContent !==
+        '1 messages not loadedLoad messages'
+      ) {
+        throw new Error('The linked conversation did not poll the new message')
+      }
+    })
+    const polledState = JSON.stringify([
+      container.querySelector('.conversation-message-gap')?.textContent,
+      container.querySelector('[data-message-id="fixture-latest-new"]')
+        ?.textContent,
+    ])
+    expect(polledState).toBe(
+      '["1 messages not loadedLoad messages","A new message arrived while the gap was open."]',
+    )
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('.conversation-message-gap button')
+        ?.click()
+    })
+    await vi.waitFor(() => {
+      if (container.querySelector('.conversation-message-gap') !== null) {
+        throw new Error('The final gap message has not been loaded')
+      }
+    })
+    expect(
+      Array.from(
+        container.querySelectorAll('[data-message-id^="fixture-gap-"]'),
+        (element) => element.getAttribute('data-message-id'),
+      ),
+    ).toEqual([...gapMessages, gapContinuation].map(({ id }) => id).toSorted())
+
     act(() => {
       container
         .querySelector<HTMLButtonElement>('.conversation-back-to-latest')
@@ -2092,9 +2185,18 @@ it.each([{ mobile: false }, { mobile: true }])(
         throw new Error('The latest conversation has not opened')
       }
     })
-    expect(
-      container.querySelector('[data-message-id="fixture-linked-message"]'),
-    ).toBeNull()
+    const latestState = JSON.stringify([
+      container.querySelector('[data-message-id="fixture-linked-message"]') !==
+        null,
+      container.querySelectorAll('[data-message-id^="fixture-gap-"]').length,
+      Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-message-id^="fixture-latest-"]',
+        ),
+        (element) => element.dataset['messageId'],
+      ),
+    ])
+    expect(latestState).toBe('[false,0,["fixture-latest-new"]]')
   },
 )
 

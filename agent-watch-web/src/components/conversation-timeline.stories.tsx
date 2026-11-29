@@ -116,10 +116,14 @@ const mergedMessages: ChatItem[] = [
 
 function ConversationTimelineStory({
   actions,
+  gapCount,
+  gapLoading,
   isMobile,
   messages,
 }: {
   actions: readonly AsyncAction[]
+  gapCount?: number
+  gapLoading?: boolean
   isMobile: boolean
   messages: readonly ChatItem[]
 }) {
@@ -160,6 +164,10 @@ function ConversationTimelineStory({
         loadingOlder={false}
         messageCount={messageRows.length}
         messages={messageRows}
+        gapCount={gapCount}
+        gapStart={messageRows.length + 1}
+        gapLoading={gapLoading}
+        onLoadNewer={() => undefined}
         onLoadOlder={() => undefined}
         onRetry={() => undefined}
         onScroll={() => undefined}
@@ -250,3 +258,25 @@ export const IPhoneConversationShowsMergedResultsAtTheirStartPositions: Story =
     args: { actions: mergedActions, isMobile: true, messages: mergedMessages },
     decorators: [iPhoneViewportDecorator],
   }
+
+export const DesktopConversationShowsMessagesNotLoadedInTheGap: Story = {
+  name: 'The conversation marks messages that are missing from the gap',
+  args: { gapCount: 34 },
+}
+
+export const DesktopConversationShowsTheGapLoading: Story = {
+  name: 'The conversation shows when messages in the gap are loading',
+  args: { gapCount: 34, gapLoading: true },
+}
+
+export const IPhoneConversationShowsMessagesNotLoadedInTheGap: Story = {
+  name: 'The iPhone conversation marks messages missing from the gap',
+  args: { gapCount: 34, isMobile: true },
+  decorators: [iPhoneViewportDecorator],
+}
+
+export const IPhoneConversationShowsTheGapLoading: Story = {
+  name: 'The iPhone conversation shows when gap messages are loading',
+  args: { gapCount: 34, gapLoading: true, isMobile: true },
+  decorators: [iPhoneViewportDecorator],
+}

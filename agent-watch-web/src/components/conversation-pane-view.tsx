@@ -371,10 +371,9 @@ export function ConversationPaneView({
       return [{ element, ...(index === undefined ? {} : { index }) }]
     }),
   ].toSorted((left, right) => (left.index ?? 0) - (right.index ?? 0))
-  const newerGapCount = Math.max(
-    0,
-    latestStart - (newerStart + newerMessages.length),
-  )
+  const newerGapCount = linkedWindow
+    ? Math.max(0, latestStart - (newerStart + newerMessages.length))
+    : 0
   const statusBandState = getConversationStatusBandState({
     session,
     messages,
