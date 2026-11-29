@@ -267,7 +267,8 @@ async fn resend_delivers_an_undelivered_prompt_under_a_new_id(action_context: Ac
                     This message was sent by the human user in armyknife watch-web, either as a message or an action notification.
                     Retry the fixture request.
                     <!-- armyknife-queued-prompt-id:<new-message> -->
-                "},
+                "}
+                .trim_end(),
             })],
         ),
     );
@@ -512,7 +513,7 @@ async fn resend_does_not_deliver_twice_when_old_prompt_cleanup_fails(
     assert_eq!(
         (first_response.status(), response, prompts, call_count,),
         (
-            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::BAD_GATEWAY,
             json!({
                 "status": StatusCode::OK.as_u16(),
                 "body": { "ok": true, "queuedPromptId": "<message-id>" },
