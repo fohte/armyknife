@@ -1,5 +1,5 @@
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, LazyLock},
 };
 
@@ -16,7 +16,6 @@ use super::super::super::{
     types::{Engine, Session, SessionStatus},
 };
 use super::super::attachments;
-use super::super::messages::{action_event, queued_prompt};
 use super::keyed_mutex_registry::KeyedMutexRegistry;
 use super::{
     ActionState, ApiError, load_session, load_session_start_generation, resolve_sessions_dir,
@@ -36,9 +35,9 @@ pub(super) async fn lock_session_action(session_id: &str) -> OwnedMutexGuard<()>
         .await
 }
 
-pub(super) fn send_live_message(session: &Session, content: &str) -> Result<()> {
+pub(super) fn send_live_message(session: &Session, content: &str) -> Result<Option<u32>> {
     send_via_peer_notify(&session.session_id, content, |session_id, content| {
-        notify::notify(session_id, content, None, None)
+        notify::notify_with_receiver_pid(session_id, content, None, None)
     })
 }
 
@@ -125,17 +124,7 @@ pub(super) async fn send_message(
         .collect::<Vec<_>>();
     let queued_content = request.content;
     let content = attachments::append_paths_to_message(queued_content.clone(), &attachment_paths);
-    let queued_attachments = saved_attachments
-        .iter()
-        .map(|attachment| match &attachment.image_source {
-            Some(source) => store::WatchWebQueuedAttachment::Image {
-                source: source.clone(),
-            },
-            None => store::WatchWebQueuedAttachment::File {
-                name: attachment.name.clone(),
-            },
-        })
-        .collect::<Vec<_>>();
+    let queued_attachments = attachments::queued_attachments(&saved_attachments);
     let resume_pending = state.resume_pending.clone();
     let is_paused = session.status == SessionStatus::Paused;
     let pending_session_id = session.session_id.clone();
@@ -161,6 +150,7 @@ pub(super) async fn send_message(
             message_content: content,
             queued_attachments,
             attachment_paths,
+            cleanup_attachments_on_failure: true,
         },
         || {
             delivery_started = true;
@@ -208,6 +198,7 @@ pub(super) struct QueuedPromptDelivery {
     pub(super) message_content: String,
     pub(super) queued_attachments: Vec<store::WatchWebQueuedAttachment>,
     pub(super) attachment_paths: Vec<PathBuf>,
+    pub(super) cleanup_attachments_on_failure: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -266,6 +257,7 @@ where
         message_content,
         queued_attachments,
         attachment_paths,
+        cleanup_attachments_on_failure,
     } = delivery;
     let message_id = message_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let sent_at = Utc::now();
@@ -290,7 +282,9 @@ where
         Ok(id) => id,
         Err(error) => {
             if queue_store_failure_policy == QueueStoreFailurePolicy::RejectDelivery {
-                remove_attachments(attachment_paths).await;
+                if cleanup_attachments_on_failure {
+                    remove_attachments(attachment_paths).await;
+                }
                 return Err(error);
             }
             tracing::warn!(
@@ -301,11 +295,13 @@ where
             before_delivery();
             let content = watch_web_message_content(&session, marker.as_deref(), &message_content);
             let send_session = session.clone();
-            if let Err(delivery_error) =
+            if let Err(error) =
                 run_blocking(move || runtime.send_message(&send_session, &content)).await
             {
-                remove_attachments(attachment_paths).await;
-                return Err(delivery_error);
+                if cleanup_attachments_on_failure {
+                    remove_attachments(attachment_paths).await;
+                }
+                return Err(error);
             }
             return Ok(None);
         }
@@ -315,57 +311,81 @@ where
     let content = watch_web_message_content(&session, marker.as_deref(), &message_content);
     let content = super::super::messages::queued_prompt::add_id_marker(&content, &message_id);
     let send_session = session.clone();
-    if let Err(error) = run_blocking(move || runtime.send_message(&send_session, &content)).await {
-        let cleanup_session_id = session.session_id.clone();
-        let delete_result = run_blocking({
-            let sessions_dir = sessions_dir.clone();
-            let cleanup_session_id = cleanup_session_id.clone();
-            move || {
-                store::delete_watch_web_queued_prompts_from(
-                    &sessions_dir,
-                    &cleanup_session_id,
-                    &[queued_prompt_id],
-                )
-            }
-        })
-        .await;
-        let row_cleaned = if let Err(delete_error) = delete_result {
-            tracing::warn!(
-                session_id = %cleanup_session_id,
-                error = %delete_error.message,
-                "failed to remove unsent watch-web queued prompt"
-            );
-            match run_blocking(move || {
-                store::mark_watch_web_queued_prompts_resolved_from(
-                    &sessions_dir,
-                    &cleanup_session_id,
-                    &[queued_prompt_id],
-                )
-            })
-            .await
-            {
-                Ok(()) => true,
-                Err(mark_error) => {
+    let receiver_pid =
+        match run_blocking(move || runtime.send_message(&send_session, &content)).await {
+            Ok(receiver_pid) => receiver_pid,
+            Err(error) => {
+                let cleanup_session_id = session.session_id.clone();
+                let delete_result = run_blocking({
+                    let sessions_dir = sessions_dir.clone();
+                    let cleanup_session_id = cleanup_session_id.clone();
+                    move || {
+                        store::delete_watch_web_queued_prompts_from(
+                            &sessions_dir,
+                            &cleanup_session_id,
+                            &[queued_prompt_id],
+                        )
+                    }
+                })
+                .await;
+                let row_cleaned = if let Err(delete_error) = delete_result {
+                    tracing::warn!(
+                        session_id = %cleanup_session_id,
+                        error = %delete_error.message,
+                        "failed to remove unsent watch-web queued prompt"
+                    );
+                    match run_blocking(move || {
+                        store::mark_watch_web_queued_prompts_resolved_from(
+                            &sessions_dir,
+                            &cleanup_session_id,
+                            &[queued_prompt_id],
+                        )
+                    })
+                    .await
+                    {
+                        Ok(()) => true,
+                        Err(mark_error) => {
+                            tracing::warn!(
+                                session_id = %session.session_id,
+                                error = %mark_error.message,
+                                "failed to resolve unsent watch-web queued prompt"
+                            );
+                            false
+                        }
+                    }
+                } else {
+                    true
+                };
+                if row_cleaned && cleanup_attachments_on_failure {
+                    remove_attachments(attachment_paths).await;
+                } else if !row_cleaned {
                     tracing::warn!(
                         session_id = %session.session_id,
-                        error = %mark_error.message,
-                        "failed to resolve unsent watch-web queued prompt"
+                        "unsent watch-web queued prompt remains unresolved"
                     );
-                    false
                 }
+                return Err(error);
             }
-        } else {
-            true
         };
-        if row_cleaned {
-            remove_attachments(attachment_paths).await;
-        } else {
+    if let Some(receiver_pid) = receiver_pid {
+        let update_session_id = session.session_id.clone();
+        let receiver_sessions_dir = sessions_dir.clone();
+        if let Err(error) = run_blocking(move || {
+            store::set_watch_web_queued_prompt_receiver_pid_from(
+                &receiver_sessions_dir,
+                &update_session_id,
+                queued_prompt_id,
+                receiver_pid,
+            )
+        })
+        .await
+        {
             tracing::warn!(
                 session_id = %session.session_id,
-                "unsent watch-web queued prompt remains unresolved"
+                error = %error.message,
+                "failed to save the receiving process for a watch-web queued prompt"
             );
         }
-        return Err(error);
     }
     let session_id = session.session_id.clone();
     if let Err(error) = run_blocking(move || {
@@ -418,102 +438,20 @@ pub(super) fn watch_web_message_content(
     }
 }
 
-pub(super) struct ActionEventMessage<'a> {
-    pub(super) marker: Option<&'a str>,
-    pub(super) message_content: &'a str,
-    pub(super) event_text: &'a str,
-    pub(super) attachments: &'a [store::WatchWebQueuedAttachment],
-    pub(super) action_event_kind: store::WatchWebActionEventKind,
-}
-
-pub(super) fn send_action_event_message(
-    sessions_dir: &Path,
-    session: &Session,
-    message: ActionEventMessage<'_>,
-    deliver: impl FnOnce(&Session, &str) -> Result<()>,
-) -> Result<()> {
-    let message_id = action_event::new_action_message_id();
-    let queued_prompt_id = store::insert_watch_web_queued_prompt_from(
-        sessions_dir,
-        &session.session_id,
-        &message_id,
-        message.event_text,
-        message.attachments,
-        Some(message.action_event_kind),
-        Utc::now(),
-    )?;
-    let content = watch_web_message_content(session, message.marker, message.message_content);
-    let content = queued_prompt::add_id_marker(&content, &message_id);
-    if let Err(error) = deliver(session, &content) {
-        if let Err(cleanup_error) = store::delete_watch_web_queued_prompts_from(
-            sessions_dir,
-            &session.session_id,
-            &[queued_prompt_id],
-        ) {
-            tracing::warn!(
-                session_id = %session.session_id,
-                error = %cleanup_error,
-                "failed to remove unsent watch-web action event"
-            );
-            if let Err(resolve_error) = store::mark_watch_web_queued_prompts_resolved_from(
-                sessions_dir,
-                &session.session_id,
-                &[queued_prompt_id],
-            ) {
-                tracing::warn!(
-                    session_id = %session.session_id,
-                    error = %resolve_error,
-                    "failed to resolve unsent watch-web action event"
-                );
-            }
-        }
-        return Err(error);
-    }
-    Ok(())
-}
 fn send_via_peer_notify(
     session_id: &str,
     content: &str,
-    deliver: impl FnOnce(&str, &str) -> Result<notify::Delivery>,
-) -> Result<()> {
-    deliver(session_id, content)?;
-    Ok(())
+    deliver: impl FnOnce(&str, &str) -> Result<(notify::Delivery, Option<u32>)>,
+) -> Result<Option<u32>> {
+    deliver(session_id, content).map(|(_, receiver_pid)| receiver_pid)
 }
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
-    use rstest::{fixture, rstest};
-    use serde_json::json;
-    use tempfile::tempdir;
+    use rstest::rstest;
 
-    use super::{
-        ActionEventMessage, is_valid_message_id, send_action_event_message, send_via_peer_notify,
-    };
+    use super::{is_valid_message_id, send_via_peer_notify};
     use crate::commands::agent::peer::notify;
-    use crate::commands::agent::store::{self, WatchWebActionEventKind};
-    use crate::commands::agent::types::{Engine, Session};
-
-    #[fixture]
-    fn sessions_dir() -> tempfile::TempDir {
-        tempdir().unwrap()
-    }
-
-    #[fixture]
-    fn codex_session() -> Session {
-        serde_json::from_value(json!({
-            "session_id": "fixture-session",
-            "engine": "codex",
-            "cwd": "/fixture/worktree",
-            "transcript_path": null,
-            "tmux_info": null,
-            "status": "running",
-            "created_at": "2026-03-14T09:26:53Z",
-            "updated_at": "2026-03-14T09:26:53Z",
-            "last_message": null,
-        }))
-        .unwrap()
-    }
 
     #[rstest]
     #[case::canonical_uuid("11111111-1111-4111-8111-111111111111", true)]
@@ -532,116 +470,18 @@ mod tests {
             "continue the investigation",
             |session_id, content| {
                 calls.push((session_id.to_string(), content.to_string()));
-                Ok(notify::Delivery::Sent)
+                Ok((notify::Delivery::Sent, Some(4242)))
             },
         );
 
         assert_eq!(
             (result.map_err(|error| error.to_string()), calls),
             (
-                Ok(()),
+                Ok(Some(4242)),
                 vec![(
                     "sample-session".to_string(),
                     "continue the investigation".to_string(),
                 )],
-            ),
-        );
-    }
-
-    #[rstest]
-    #[case::claude(Engine::Claude)]
-    #[case::codex(Engine::Codex)]
-    fn action_delivery_records_its_kind_with_the_transcript_message_id(
-        sessions_dir: tempfile::TempDir,
-        codex_session: Session,
-        #[case] engine: Engine,
-    ) {
-        let mut session = codex_session;
-        session.engine = engine;
-        let message_content = "<armyknife-todo-completed>The user marked the to-do as done: Review the fixture.</armyknife-todo-completed>";
-        let mut delivered_message = None;
-
-        send_action_event_message(
-            sessions_dir.path(),
-            &session,
-            ActionEventMessage {
-                marker: None,
-                message_content,
-                event_text: "The user marked the to-do as done: Review the fixture.",
-                attachments: &[],
-                action_event_kind: WatchWebActionEventKind::TodoCompleted,
-            },
-            |session, content| {
-                delivered_message = Some((session.session_id.clone(), content.to_owned()));
-                Ok(())
-            },
-        )
-        .unwrap();
-
-        let mut prompt =
-            store::watch_web_queued_prompts_from(sessions_dir.path(), &session.session_id)
-                .unwrap()
-                .pop()
-                .unwrap();
-        let message_id = prompt.message_id.clone().unwrap();
-        prompt.message_id = Some("<message-id>".to_owned());
-        prompt.sent_at = chrono::Utc
-            .with_ymd_and_hms(2026, 3, 14, 9, 26, 53)
-            .unwrap();
-        let delivered_message = delivered_message.unwrap();
-
-        assert_eq!(
-            (
-                prompt,
-                delivered_message.0,
-                delivered_message.1.replace(&message_id, "<message-id>"),
-            ),
-            (
-                store::WatchWebQueuedPrompt {
-                    id: 1,
-                    message_id: Some("<message-id>".to_owned()),
-                    content: "The user marked the to-do as done: Review the fixture.".to_owned(),
-                    action_event_kind: Some(WatchWebActionEventKind::TodoCompleted),
-                    attachments: Vec::new(),
-                    resolved: false,
-                    sent_at: chrono::Utc
-                        .with_ymd_and_hms(2026, 3, 14, 9, 26, 53)
-                        .unwrap(),
-                },
-                "fixture-session".to_owned(),
-                "<armyknife-todo-completed>The user marked the to-do as done: Review the fixture.</armyknife-todo-completed>\n<!-- armyknife-queued-prompt-id:<message-id> -->".to_owned(),
-            ),
-        );
-    }
-
-    #[rstest]
-    fn codex_action_delivery_removes_its_record_when_delivery_fails(
-        sessions_dir: tempfile::TempDir,
-        codex_session: Session,
-    ) {
-        let message_content = "<armyknife-todo-rejected>The user rejected the to-do: Review the fixture.</armyknife-todo-rejected>";
-        let error = send_action_event_message(
-            sessions_dir.path(),
-            &codex_session,
-            ActionEventMessage {
-                marker: None,
-                message_content,
-                event_text: "The user rejected the to-do: Review the fixture.",
-                attachments: &[],
-                action_event_kind: WatchWebActionEventKind::TodoRejected,
-            },
-            |_, _| Err(anyhow::anyhow!("delivery failed")),
-        )
-        .unwrap_err();
-        let prompts =
-            store::watch_web_queued_prompts_from(sessions_dir.path(), &codex_session.session_id)
-                .unwrap();
-
-        assert_eq!(
-            (error.to_string(), prompts),
-            (
-                "delivery failed".to_owned(),
-                Vec::<store::WatchWebQueuedPrompt>::new()
             ),
         );
     }

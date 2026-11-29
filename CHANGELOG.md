@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.1.1035](https://github.com/fohte/armyknife/compare/v0.1.1034...v0.1.1035) (2026-11-29)
+
+
+### Bug Fixes
+
+* **gh/pr-merge:** merge upper PR with lower PRs ([#2507](https://github.com/fohte/armyknife/issues/2507)) ([2d2a06d](https://github.com/fohte/armyknife/commit/2d2a06d85efad798408890b3a71d8551fb68498e))
+
+## [0.1.1034](https://github.com/fohte/armyknife/compare/v0.1.1033...v0.1.1034) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** detect undelivered prompts ([#2505](https://github.com/fohte/armyknife/issues/2505)) ([275a3c0](https://github.com/fohte/armyknife/commit/275a3c04f5b02fe39335aaeefb48aacd1a881524))
+
+## [0.1.1033](https://github.com/fohte/armyknife/compare/v0.1.1032...v0.1.1033) (2026-11-29)
+
+
+### Features
+
+* **tq:** manage task blockers ([#2503](https://github.com/fohte/armyknife/issues/2503)) ([7362abf](https://github.com/fohte/armyknife/commit/7362abfa3c607633ca587db5a7b724e40b259250))
+
 ## [0.1.1032](https://github.com/fohte/armyknife/compare/v0.1.1031...v0.1.1032) (2026-11-29)
 
 

@@ -335,6 +335,7 @@ impl Queue {
                     } => ChatItem::QueuedUser {
                         content: vec![UserContentPart::Text { text }],
                         queued_prompt_id: None,
+                        undelivered: false,
                         from,
                         timestamp,
                     },
@@ -346,6 +347,7 @@ impl Queue {
                     } => ChatItem::QueuedUser {
                         content,
                         queued_prompt_id: None,
+                        undelivered: false,
                         from,
                         timestamp,
                     },
@@ -459,6 +461,7 @@ mod tests {
                     text: "Queued request.".to_string(),
                 }],
                 queued_prompt_id: Some("fixture-message-7".to_string()),
+                undelivered: false,
                 from: None,
                 timestamp: Some("2026-01-01T00:00:00+00:00".to_string()),
             }],
@@ -486,6 +489,7 @@ mod tests {
                     text: "Queued user request.".to_string(),
                 }],
                 queued_prompt_id: None,
+                undelivered: false,
                 timestamp: None,
                 from: None,
             }],
@@ -563,9 +567,11 @@ mod tests {
         prompt.attachments = vec![
             crate::commands::agent::store::WatchWebQueuedAttachment::Image {
                 source: "/api/images/fixture-image.png".to_owned(),
+                path: None,
             },
             crate::commands::agent::store::WatchWebQueuedAttachment::File {
                 name: "fixture-notes.txt".to_owned(),
+                path: None,
             },
         ];
 
@@ -585,6 +591,7 @@ mod tests {
                     },
                 ],
                 queued_prompt_id: Some("fixture-message-7".to_owned()),
+                undelivered: false,
                 from: None,
                 timestamp: Some("2026-01-01T00:00:00+00:00".to_owned()),
             }],
@@ -648,6 +655,7 @@ mod tests {
         let mut prompt = saved_prompt(7, "Inspect this image.");
         prompt.attachments = vec![WatchWebQueuedAttachment::Image {
             source: "/api/images/fixture-image.png".to_owned(),
+            path: None,
         }];
 
         assert_eq!(
@@ -718,9 +726,11 @@ mod tests {
         prompt.attachments = vec![
             crate::commands::agent::store::WatchWebQueuedAttachment::Image {
                 source: "/api/images/fixture-image.png".to_owned(),
+                path: None,
             },
             crate::commands::agent::store::WatchWebQueuedAttachment::File {
                 name: "fixture-notes.txt".to_owned(),
+                path: None,
             },
         ];
 
@@ -954,6 +964,7 @@ mod tests {
                 text: text.to_owned(),
             }],
             queued_prompt_id: None,
+            undelivered: false,
             timestamp: None,
             from: None,
         }
@@ -965,6 +976,7 @@ mod tests {
                 text: text.to_owned(),
             }],
             queued_prompt_id: Some("fixture-message-7".to_owned()),
+            undelivered: false,
             timestamp: Some(timestamp.to_owned()),
             from: None,
         }
@@ -1032,6 +1044,7 @@ mod tests {
             action_event_kind: None,
             attachments: vec![],
             resolved: false,
+            receiver_pid: None,
             sent_at: DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
                 .unwrap()
                 .with_timezone(&Utc),

@@ -1366,6 +1366,7 @@ mod tests {
             action_event_kind: Some(WatchWebActionEventKind::VibeModeOn),
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: false,
+            receiver_pid: None,
             sent_at: Utc.timestamp_opt(1_000, 0).unwrap(),
         };
         let queued_prompts = [queued_prompt];
@@ -1429,6 +1430,7 @@ mod tests {
             action_event_kind: None,
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: false,
+            receiver_pid: None,
             sent_at: Utc.timestamp_opt(1_000, 0).unwrap(),
         }];
         let (mut messages, background_tasks, mut resolved_ids) =
@@ -1567,6 +1569,7 @@ mod tests {
                     text: content.to_owned(),
                 },],
                 queued_prompt_id: None,
+                undelivered: false,
                 timestamp: None,
                 from: None,
             }],

@@ -64,11 +64,11 @@ pub(super) fn user_content(prompt: &WatchWebQueuedPrompt) -> Vec<UserContentPart
             .attachments
             .iter()
             .map(|attachment| match attachment {
-                WatchWebQueuedAttachment::Image { source } => UserContentPart::Image {
+                WatchWebQueuedAttachment::Image { source, .. } => UserContentPart::Image {
                     source: source.clone(),
                     available: false,
                 },
-                WatchWebQueuedAttachment::File { name } => {
+                WatchWebQueuedAttachment::File { name, .. } => {
                     UserContentPart::File { name: name.clone() }
                 }
             }),
@@ -89,6 +89,7 @@ pub(super) fn chat_item(prompt: &WatchWebQueuedPrompt) -> ChatItem {
     ChatItem::QueuedUser {
         content: user_content(prompt),
         queued_prompt_id: prompt.message_id.clone(),
+        undelivered: false,
         from: None,
         timestamp: Some(prompt.sent_at.to_rfc3339()),
     }
@@ -260,6 +261,7 @@ mod tests {
             action_event_kind: None,
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: false,
+            receiver_pid: None,
             sent_at: Utc::now(),
         };
 
@@ -274,6 +276,7 @@ mod tests {
                     text: format!("<{tag}>{body}</{tag}>"),
                 }],
                 queued_prompt_id: prompt.message_id.clone(),
+                undelivered: false,
                 from: None,
                 timestamp: Some(prompt.sent_at.to_rfc3339()),
             }],
@@ -289,6 +292,7 @@ mod tests {
             action_event_kind: Some(WatchWebActionEventKind::VibeModeOn),
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: false,
+            receiver_pid: None,
             sent_at: Utc::now(),
         };
 
@@ -322,6 +326,7 @@ mod tests {
             action_event_kind: Some(WatchWebActionEventKind::VibeModeOn),
             attachments: Vec::new(),
             resolved: false,
+            receiver_pid: None,
             sent_at: Utc::now(),
         };
 
@@ -357,6 +362,7 @@ mod tests {
             action_event_kind: None,
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: false,
+            receiver_pid: None,
             sent_at: Utc::now(),
         };
 
@@ -367,6 +373,7 @@ mod tests {
                     text: prompt.content.clone(),
                 }],
                 queued_prompt_id: Some("fixture-message-cyan".to_owned()),
+                undelivered: false,
                 from: None,
                 timestamp: Some(prompt.sent_at.to_rfc3339()),
             },
@@ -425,6 +432,7 @@ mod tests {
             action_event_kind: None,
             attachments: Vec::new(),
             resolved: false,
+            receiver_pid: None,
             sent_at: Utc::now(),
         }];
 
@@ -474,12 +482,15 @@ mod tests {
             attachments: vec![
                 WatchWebQueuedAttachment::File {
                     name: "fixture.txt".to_owned(),
+                    path: None,
                 },
                 WatchWebQueuedAttachment::Image {
                     source: "/fixture/image.png".to_owned(),
+                    path: None,
                 },
             ],
             resolved: false,
+            receiver_pid: None,
             sent_at: Utc::now(),
         }];
 
@@ -523,6 +534,7 @@ mod tests {
             action_event_kind: None,
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: true,
+            receiver_pid: None,
             sent_at: Utc::now(),
         };
         let mut messages = [ChatItem::Event {

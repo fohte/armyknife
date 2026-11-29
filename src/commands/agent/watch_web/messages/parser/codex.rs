@@ -1191,6 +1191,7 @@ mod tests {
             action_event_kind: None,
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: false,
+            receiver_pid: None,
             sent_at: Utc::now(),
         }];
         let mut messages = parse(Cursor::new(transcript), None).unwrap();
@@ -1253,6 +1254,7 @@ mod tests {
             action_event_kind: Some(action_event_kind),
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: false,
+            receiver_pid: None,
             sent_at: Utc::now(),
         }];
         let resolved_prompt_ids =

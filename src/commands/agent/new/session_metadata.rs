@@ -344,6 +344,7 @@ mod tests {
             "Inspect this image.",
             &[store::WatchWebQueuedAttachment::Image {
                 source: "/api/images/fixture.png".to_string(),
+                path: None,
             }],
             None,
             sent_at,
@@ -376,8 +377,10 @@ mod tests {
                     action_event_kind: None,
                     attachments: vec![store::WatchWebQueuedAttachment::Image {
                         source: "/api/images/fixture.png".to_string(),
+                        path: None,
                     }],
                     resolved: false,
+                    receiver_pid: None,
                     sent_at,
                 }],
             ),
