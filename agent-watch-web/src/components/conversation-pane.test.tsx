@@ -3561,24 +3561,25 @@ it('keeps the loaded latest range ahead of the gap as it grows', async () => {
     if (url.includes('/messages?')) {
       if (url.includes('around=fixture-growing-linked-message')) {
         return Promise.resolve(
-          jsonResponse(
-            messagesResponse([linkedMessage], [], {
+          jsonResponse({
+            ...messagesResponse([linkedMessage], [], {
               start: 0,
               total: 300,
-              epoch: 'fixture-growing-around-epoch',
+              epoch: 'fixture-growing-shared-epoch',
             }),
-          ),
+            newerCount: 299,
+          }),
         )
       }
       if (url.endsWith('/messages?limit=100')) {
         return Promise.resolve(
           jsonResponse(
             messagesResponse(initialLatestMessages, [], {
-              start: 0,
-              total: 100,
-              epoch: 'fixture-growing-latest-epoch',
-              stableStart: 0,
-              stableEnd: 100,
+              start: 200,
+              total: 300,
+              epoch: 'fixture-growing-shared-epoch',
+              stableStart: 200,
+              stableEnd: 300,
               stableDigest: 'fixture-growing-digest-before',
             }),
           ),
@@ -3588,11 +3589,11 @@ it('keeps the loaded latest range ahead of the gap as it grows', async () => {
         return Promise.resolve(
           jsonResponse(
             messagesResponse(refreshedLatestMessages, [], {
-              start: 0,
-              total: 101,
-              epoch: 'fixture-growing-latest-epoch',
-              stableStart: 0,
-              stableEnd: 101,
+              start: 200,
+              total: 301,
+              epoch: 'fixture-growing-shared-epoch',
+              stableStart: 200,
+              stableEnd: 301,
               stableDigest: 'fixture-growing-digest-after',
             }),
           ),
@@ -3603,6 +3604,7 @@ it('keeps the loaded latest range ahead of the gap as it grows', async () => {
     return Promise.resolve(jsonResponse({}))
   })
   vi.stubGlobal('fetch', fetcher)
+  vi.stubGlobal('IntersectionObserver', undefined)
   root = createRoot(container)
   const renderConversation = (refreshKey: number) => {
     root?.render(
@@ -3621,22 +3623,22 @@ it('keeps the loaded latest range ahead of the gap as it grows', async () => {
   act(() => {
     renderConversation(0)
   })
-  await waitForState(
-    () =>
-      container.querySelector('.conversation-message-gap') !== null &&
-      container.querySelector(
-        '[data-message-id="fixture-growing-latest-99"]',
-      ) !== null,
+  await waitForMessagePage(
+    () => container.querySelector('.conversation-message-gap') !== null,
+    'fixture-growing-latest-99',
   )
 
   act(() => {
     renderConversation(1)
   })
-  await waitForState(
+  await waitForMessagePage(
     () =>
-      container.querySelector(
-        '[data-message-id="fixture-growing-latest-100"]',
-      ) !== null,
+      fetcher.mock.calls.some(([input]) =>
+        requestUrl(input).includes(
+          'stableDigest=fixture-growing-digest-before',
+        ),
+      ),
+    'fixture-growing-latest-100',
   )
 
   const snapshot = () => ({
@@ -3978,6 +3980,7 @@ it('drops the linked window when loading its gap resets the epoch', async () => 
     return Promise.resolve(jsonResponse({}))
   })
   vi.stubGlobal('fetch', fetcher)
+  vi.stubGlobal('IntersectionObserver', undefined)
 
   function LinkedEpochHarness() {
     return (
@@ -4002,11 +4005,9 @@ it('drops the linked window when loading its gap resets the epoch', async () => 
       </SessionOperationProvider>,
     )
   })
-  await waitForState(
-    () =>
-      container.querySelector('.conversation-message-gap') !== null &&
-      container.querySelector('[data-message-id="fixture-rebased-latest"]') !==
-        null,
+  await waitForMessagePage(
+    () => container.querySelector('.conversation-message-gap') !== null,
+    'fixture-rebased-latest',
   )
   scrollMessageGapIntoView()
   await waitForState(
