@@ -301,7 +301,7 @@ mod tests {
 
     #[rstest]
     #[case::target_resolved(Some(SessionBlockerState::Resolved), true, true)]
-    #[case::stale_resolved_target(Some(SessionBlockerState::Resolved), false, true)]
+    #[case::stale_resolved_target(Some(SessionBlockerState::Resolved), false, false)]
     #[case::target_waiting(Some(SessionBlockerState::Waiting), true, false)]
     #[case::target_failed(Some(SessionBlockerState::Failed), true, false)]
     #[case::target_removed(None, true, true)]
