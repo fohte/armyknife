@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1043](https://github.com/fohte/armyknife/compare/v0.1.1042...v0.1.1043) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** fetch messages around an ID ([#2524](https://github.com/fohte/armyknife/issues/2524)) ([2770e7b](https://github.com/fohte/armyknife/commit/2770e7b8e68199288ed0d102569d3bb1e93e8b2e))
+
 ## [0.1.1042](https://github.com/fohte/armyknife/compare/v0.1.1041...v0.1.1042) (2026-11-29)
 
 
