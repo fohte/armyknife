@@ -90,7 +90,9 @@ const actions: SessionActions = {
   rewind: false,
 }
 
-const meta: Meta<typeof ConversationPaneHeader> = {
+const closeSession: (() => undefined) | undefined = () => undefined
+
+const meta = {
   component: ConversationPaneHeader,
   parameters: { layout: 'fullscreen' },
   args: {
@@ -106,7 +108,7 @@ const meta: Meta<typeof ConversationPaneHeader> = {
     onSelectSession: () => undefined,
     onToggleStatusPanel: () => undefined,
     onToggleToday: () => undefined,
-    onClose: () => undefined,
+    onClose: closeSession,
   },
   decorators: [
     (Story, context) => (
@@ -122,7 +124,7 @@ const meta: Meta<typeof ConversationPaneHeader> = {
       </div>
     ),
   ],
-}
+} satisfies Meta<typeof ConversationPaneHeader>
 
 export default meta
 type Story = StoryObj<typeof meta>
