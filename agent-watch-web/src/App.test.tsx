@@ -2163,8 +2163,17 @@ it.each([
             .map(([input]) => requestUrl(input))
             .filter((url) => url.includes('/messages?'))
             .slice(-8)
+          const renderedMessageIds = Array.from(
+            container.querySelectorAll(
+              '.conversation-scroll [data-message-id]',
+            ),
+            (element) => element.getAttribute('data-message-id'),
+          )
+          const conversationError = container.querySelector(
+            '.conversation-pane [role="alert"]',
+          )?.textContent
           throw new Error(
-            `The linked conversation did not poll the new message: ${messageRequests.join(', ')}`,
+            `The linked conversation did not poll the new message: ${JSON.stringify({ messageRequests, renderedMessageIds, conversationError })}`,
           )
         }
         if (state.gap !== '1 messages not loadedLoad messages') {
