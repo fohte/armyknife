@@ -102,6 +102,9 @@ const skillSuggestions: SkillSuggestion[] = [
   { name: 'design-flow', description: 'Help shape a design.' },
   { name: 'debug-flow', description: 'Investigate and fix errors.' },
 ]
+const pluginSkillSuggestions: SkillSuggestion[] = [
+  { name: 'sample-tools:export-digest', description: 'Export a digest.' },
+]
 
 afterEach(() => {
   if (root !== null) act(() => root?.unmount())
@@ -512,16 +515,20 @@ it('shows Claude skill suggestions after a slash following whitespace', () => {
   })
 })
 
-it('suggests a plugin skill from the part after its prefix', () => {
-  renderFreshComposer({
-    engine: 'claude',
-    skills: [
-      { name: 'sample-tools:export-digest', description: 'Export a digest.' },
-    ],
-  })
+it.each([
+  {
+    caseName: 'from the part after its prefix',
+    query: '/export',
+  },
+  {
+    caseName: 'when typed with its prefix',
+    query: '/sample-tools:export',
+  },
+])('suggests a plugin skill $caseName', ({ query }) => {
+  renderFreshComposer({ engine: 'claude', skills: pluginSkillSuggestions })
   setTextareaValue(
     requireElement(container.querySelector<HTMLTextAreaElement>('textarea')),
-    '/digest',
+    query,
   )
 
   const snapshot = () =>
@@ -534,14 +541,12 @@ it('suggests a plugin skill from the part after its prefix', () => {
 it('inserts the full plugin-prefixed name for a suffix match', () => {
   renderFreshComposer({
     engine: 'claude',
-    skills: [
-      { name: 'sample-tools:export-digest', description: 'Export a digest.' },
-    ],
+    skills: pluginSkillSuggestions,
   })
   const textarea = requireElement(
     container.querySelector<HTMLTextAreaElement>('textarea'),
   )
-  setTextareaValue(textarea, '/digest')
+  setTextareaValue(textarea, '/export')
   act(() => {
     requireElement(
       container.querySelector<HTMLButtonElement>('[role="option"]'),
@@ -556,25 +561,6 @@ it('inserts the full plugin-prefixed name for a suffix match', () => {
     draft: '/sample-tools:export-digest ',
     options: 0,
   })
-})
-
-it('still suggests a plugin skill when typed with its prefix', () => {
-  renderFreshComposer({
-    engine: 'claude',
-    skills: [
-      { name: 'sample-tools:export-digest', description: 'Export a digest.' },
-    ],
-  })
-  setTextareaValue(
-    requireElement(container.querySelector<HTMLTextAreaElement>('textarea')),
-    '/sample-tools:export',
-  )
-
-  const snapshot = () =>
-    Array.from(container.querySelectorAll('[role="option"]')).map(
-      (option) => option.textContent,
-    )
-  expect(snapshot()).toEqual(['/sample-tools:export-digestExport a digest.'])
 })
 
 it('lists full-name matches before suffix matches', () => {
