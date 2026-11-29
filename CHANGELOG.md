@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1020](https://github.com/fohte/armyknife/compare/v0.1.1019...v0.1.1020) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** add skill completion ([#2472](https://github.com/fohte/armyknife/issues/2472)) ([c41c636](https://github.com/fohte/armyknife/commit/c41c636d59955703744b05eab29294322e8539fd))
+
 ## [0.1.1019](https://github.com/fohte/armyknife/compare/v0.1.1018...v0.1.1019) (2026-11-28)
 
 
