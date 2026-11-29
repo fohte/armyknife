@@ -215,7 +215,7 @@ mod tests {
                 title: "Sample prerequisite".to_string(),
                 url: None,
                 state: expected_state,
-                references: vec!["sample-task-id".to_string(), "7".to_string()],
+                references: vec!["task-blocker".to_string(), "51".to_string()],
             }],
         );
     }

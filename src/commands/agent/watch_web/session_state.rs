@@ -534,7 +534,7 @@ mod tests {
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(dir.to_path_buf()),
             tq_blockers: Arc::new(tq_blockers),
-            enrichment: Some(SessionEnrichmentCache::new(updates)),
+            enrichment: Some(SessionEnrichmentCache::new(updates.clone())),
             ..SessionStateStore::default()
         });
 
