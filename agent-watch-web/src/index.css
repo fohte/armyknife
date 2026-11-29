@@ -95,6 +95,18 @@ html[data-agent-watch-desktop='true']
   -webkit-app-region: no-drag;
 }
 
+html[data-agent-watch-desktop='true']
+  :is(
+    [data-base-ui-portal],
+    [data-base-ui-portal] *,
+    .confirm-dialog-backdrop,
+    .confirm-dialog-backdrop *,
+    .image-lightbox-dialog,
+    .image-lightbox-dialog *
+  ) {
+  -webkit-app-region: no-drag;
+}
+
 .brand-mark {
   margin-right: 7px;
   color: var(--primary);
