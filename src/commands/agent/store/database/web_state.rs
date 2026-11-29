@@ -633,6 +633,51 @@ mod tests {
     }
 
     #[rstest]
+    fn stale_resolution_does_not_clear_a_newer_until_done_wait(
+        saved_session_dir: TempDir,
+        session: crate::commands::agent::types::Session,
+    ) {
+        let dir = saved_session_dir.path();
+        let old_targets = vec!["https://github.com/sample-org/sample-repo/issues/18".to_string()];
+        let new_targets = vec!["https://github.com/sample-org/sample-repo/pull/27".to_string()];
+        set_watch_web_later_after_until_done(
+            dir,
+            &session.session_id,
+            "task-old",
+            &old_targets,
+            session.updated_at,
+        )
+        .expect("initial until-done wait should save");
+        set_watch_web_later_after_until_done(
+            dir,
+            &session.session_id,
+            "task-new",
+            &new_targets,
+            session.updated_at,
+        )
+        .expect("newer until-done wait should replace the old wait");
+
+        clear_watch_web_until_done(dir, &session.session_id, "task-old", &old_targets)
+            .expect("stale blocker resolution should be ignored");
+
+        assert_eq!(
+            watch_web_session_states(dir).expect("state should load"),
+            vec![WatchWebSessionState {
+                session_id: session.session_id,
+                later_until: None,
+                activity_snapshot: Some(session.updated_at),
+                until_activity: false,
+                blocker_later_disabled: false,
+                until_done_task_id: Some("task-new".to_string()),
+                until_done_targets: Some(new_targets),
+                is_today: false,
+                is_compacting: false,
+                primary_task_id: None,
+            }],
+        );
+    }
+
+    #[rstest]
     fn compacting_state_changes_revision_only_when_the_value_changes(
         saved_session_dir: TempDir,
         session: crate::commands::agent::types::Session,

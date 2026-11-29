@@ -23,11 +23,14 @@ pub(super) type BlockerFetcher = Arc<
 >;
 
 impl SessionEnrichmentCache {
-    pub(super) async fn task_blockers(&self, task_ids: HashSet<String>) -> BlockerMetadata {
+    pub(super) async fn task_blockers_with_fresh_keys(
+        &self,
+        task_ids: HashSet<String>,
+    ) -> (BlockerMetadata, HashSet<String>) {
         let fetcher = Arc::clone(&self.blocker_fetcher);
         let fetch_timeout = blocker_fetch_timeout(task_ids.len());
         self.blockers
-            .get_or_refresh(
+            .get_or_refresh_with_fresh_keys(
                 "tq task blockers",
                 task_ids,
                 Some(fetch_timeout),
@@ -70,8 +73,9 @@ pub(super) async fn fetch_task_blockers(
     mut previous: BlockerMetadata,
 ) -> Result<BlockerMetadata, String> {
     let Some(client) = super::detected_tq_client().await? else {
-        return Ok(previous);
+        return Err("tq CLI is unavailable".to_string());
     };
+    let mut failed = false;
     let mut detail_results = stream::iter(task_ids.into_iter().map(|task_id| {
         let client = &client;
         async move { (task_id.clone(), client.task_details(&task_id).await) }
@@ -84,10 +88,15 @@ pub(super) async fn fetch_task_blockers(
             }
             Err(error) => {
                 tracing::warn!(%error, task_id, "Failed to fetch agent watch tq task blockers");
+                failed = true;
             }
         }
     }
-    Ok(previous)
+    if failed {
+        Err("one or more tq task blocker lookups failed".to_string())
+    } else {
+        Ok(previous)
+    }
 }
 
 fn blocker_fetch_timeout(task_count: usize) -> Duration {
@@ -312,6 +321,7 @@ pub(super) fn prune_session_task_metadata(
 
 #[cfg(test)]
 mod tests {
+    use super::super::{CacheState, successful_cache_keys};
     use super::*;
     use crate::commands::agent::types::Session;
     use crate::infra::github::{PrCiState, PrInfo, PrProgressInfo, PrState};
@@ -340,6 +350,42 @@ mod tests {
         #[case] expected: Duration,
     ) {
         assert_eq!(blocker_fetch_timeout(task_count), expected);
+    }
+
+    #[rstest]
+    #[case::fresh(Duration::from_secs(1), false, true)]
+    #[case::expired(Duration::from_secs(31), false, false)]
+    #[case::failed(Duration::from_secs(1), true, false)]
+    fn successful_blocker_keys_exclude_expired_and_failed_results(
+        #[case] age: Duration,
+        #[case] failed: bool,
+        #[case] is_successful: bool,
+    ) {
+        let task_id = "task-sample".to_string();
+        let attempted_at = tokio::time::Instant::now() - age;
+        let state: CacheState<BlockerMetadata, String> = CacheState {
+            value: HashMap::from([(task_id.clone(), Vec::new())]),
+            attempted_at: HashMap::from([(task_id.clone(), attempted_at)]),
+            failed_at: if failed {
+                HashMap::from([(task_id.clone(), attempted_at)])
+            } else {
+                HashMap::new()
+            },
+            last_requested: HashMap::new(),
+            refresh_in_flight: false,
+            cache_ttl: Some(Duration::from_secs(30)),
+            generation: 0,
+        };
+        let expected = if is_successful {
+            HashSet::from([task_id.clone()])
+        } else {
+            HashSet::new()
+        };
+
+        assert_eq!(
+            successful_cache_keys(&state, &HashSet::from([task_id])),
+            expected,
+        );
     }
 
     fn head_info(number: u64, title: impl Into<String>, url: impl Into<String>) -> PrProgressInfo {

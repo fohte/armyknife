@@ -322,6 +322,13 @@ trait SessionSource: Clone + Send + Sync + 'static {
         sessions: &[Session],
     ) -> impl Future<Output = SessionTaskMetadata> + Send;
 
+    fn fetch_task_metadata_with_fresh_blocker_ids<'a>(
+        &'a self,
+        sessions: &'a [Session],
+    ) -> impl Future<Output = (SessionTaskMetadata, HashSet<String>)> + Send + 'a {
+        async move { (self.fetch_task_metadata(sessions).await, HashSet::new()) }
+    }
+
     fn fetch_pull_requests(
         &self,
         sessions: &[Session],
@@ -406,6 +413,15 @@ impl SessionSource for LiveSessionSource {
 
     async fn fetch_task_metadata(&self, sessions: &[Session]) -> SessionTaskMetadata {
         self.enrichment.task_metadata(sessions).await
+    }
+
+    async fn fetch_task_metadata_with_fresh_blocker_ids(
+        &self,
+        sessions: &[Session],
+    ) -> (SessionTaskMetadata, HashSet<String>) {
+        self.enrichment
+            .task_metadata_with_fresh_blocker_task_ids(sessions)
+            .await
     }
 
     async fn fetch_pull_requests(
@@ -513,12 +529,18 @@ async fn list_sessions<S: SessionSource>(
         .collect::<Vec<_>>();
     let interrupted_sessions =
         tokio::task::spawn_blocking(move || interrupted_session_ids(sessions_to_check));
-    let task_metadata = source.fetch_task_metadata(&response_sessions).await;
-    for wait in resolved_until_done_waits(&snapshot.web_states, &task_metadata.blockers) {
+    let (task_metadata, fresh_blocker_task_ids) = source
+        .fetch_task_metadata_with_fresh_blocker_ids(&response_sessions)
+        .await;
+    for wait in resolved_until_done_waits(
+        &snapshot.web_states,
+        &task_metadata.blockers,
+        &fresh_blocker_task_ids,
+    ) {
         if let Err(error) =
             source.clear_until_done_wait(&wait.session_id, &wait.task_id, &wait.targets)
         {
-            tracing::warn!(%error, session_id = %wait.session_id, "failed to clear resolved until-done wait");
+            tracing::warn!(%error, session = %wait.session_id, "failed to clear resolved until-done wait");
         }
     }
     let (pull_requests, question_previews) = tokio::join!(
@@ -1112,6 +1134,15 @@ mod tests {
                 github_links: HashMap::new(),
                 blockers: self.task_blockers.clone(),
             }
+        }
+
+        async fn fetch_task_metadata_with_fresh_blocker_ids(
+            &self,
+            sessions: &[Session],
+        ) -> (SessionTaskMetadata, HashSet<String>) {
+            let metadata = self.fetch_task_metadata(sessions).await;
+            let fresh_task_ids = metadata.blockers.keys().cloned().collect();
+            (metadata, fresh_task_ids)
         }
 
         async fn fetch_pull_requests(

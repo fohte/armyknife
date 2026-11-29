@@ -149,8 +149,17 @@ impl SessionEnrichmentCache {
     }
 
     pub(super) async fn task_metadata(&self, sessions: &[Session]) -> SessionTaskMetadata {
+        self.task_metadata_with_fresh_blocker_task_ids(sessions)
+            .await
+            .0
+    }
+
+    pub(in crate::commands::agent::watch_web) async fn task_metadata_with_fresh_blocker_task_ids(
+        &self,
+        sessions: &[Session],
+    ) -> (SessionTaskMetadata, HashSet<String>) {
         if sessions.is_empty() {
-            return SessionTaskMetadata::default();
+            return (SessionTaskMetadata::default(), HashSet::new());
         }
 
         let session_ids = sessions
@@ -185,10 +194,11 @@ impl SessionEnrichmentCache {
             .collect::<HashSet<_>>();
         if task_ids.is_empty() {
             metadata.blockers.clear();
-            return metadata;
+            return (metadata, HashSet::new());
         }
-        metadata.blockers = self.task_blockers(task_ids).await;
-        metadata
+        let (blockers, fresh_blocker_task_ids) = self.task_blockers_with_fresh_keys(task_ids).await;
+        metadata.blockers = blockers;
+        (metadata, fresh_blocker_task_ids)
     }
 
     pub(super) async fn apply_tq_event(&self, event: &TqEvent) {
@@ -272,6 +282,23 @@ where
         F: FnOnce(T, HashSet<K>) -> Fut + Send + 'static,
         Fut: Future<Output = Result<T, String>> + Send + 'static,
     {
+        self.get_or_refresh_with_fresh_keys(resource, keys, fetch_timeout, fetch, operations)
+            .await
+            .0
+    }
+
+    async fn get_or_refresh_with_fresh_keys<F, Fut>(
+        self: &Arc<Self>,
+        resource: &'static str,
+        keys: HashSet<K>,
+        fetch_timeout: Option<Duration>,
+        fetch: F,
+        operations: CacheOperations<T, K>,
+    ) -> (T, HashSet<K>)
+    where
+        F: FnOnce(T, HashSet<K>) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<T, String>> + Send + 'static,
+    {
         let mut state = self.state.lock().await;
         let now = Instant::now();
         for key in &keys {
@@ -290,6 +317,7 @@ where
         }
         (operations.prune)(&mut state.value, &stale_keys);
         let cached = state.value.clone();
+        let fresh_keys = successful_cache_keys(&state, &keys);
         let expired_keys = keys
             .iter()
             .filter(|key| {
@@ -353,8 +381,24 @@ where
             });
         }
 
-        cached
+        (cached, fresh_keys)
     }
+}
+
+fn successful_cache_keys<T, K>(state: &CacheState<T, K>, keys: &HashSet<K>) -> HashSet<K>
+where
+    K: Clone + Eq + Hash,
+{
+    keys.iter()
+        .filter(|key| {
+            state.attempted_at.get(*key).is_some_and(|attempted_at| {
+                state
+                    .cache_ttl
+                    .is_none_or(|cache_ttl| attempted_at.elapsed() < cache_ttl)
+            }) && !state.failed_at.contains_key(*key)
+        })
+        .cloned()
+        .collect()
 }
 
 async fn fetch_task_metadata(
@@ -531,16 +575,34 @@ mod tests {
 
         let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
         wait_for_refresh(&mut receiver).await;
-        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
+        let (during_blocker_refresh, fresh_during_refresh) = cache
+            .task_metadata_with_fresh_blocker_task_ids(std::slice::from_ref(&session))
+            .await;
         wait_for_refresh(&mut receiver).await;
-        let actual = cache.task_metadata(std::slice::from_ref(&session)).await;
+        let (actual, fresh_task_ids) = cache
+            .task_metadata_with_fresh_blocker_task_ids(std::slice::from_ref(&session))
+            .await;
+        let expected_during_refresh = metadata(HashSet::from([session.session_id.clone()]));
         let mut expected = metadata(HashSet::from([session.session_id]));
         expected.blockers = HashMap::from([(
             "task-session-a".to_string(),
             vec![blocker(SessionBlockerState::Waiting)],
         )]);
 
-        assert_eq!(actual, expected);
+        assert_eq!(
+            (
+                during_blocker_refresh,
+                fresh_during_refresh,
+                actual,
+                fresh_task_ids,
+            ),
+            (
+                expected_during_refresh,
+                HashSet::new(),
+                expected,
+                HashSet::from(["task-session-a".to_string()]),
+            ),
+        );
     }
 
     #[rstest]
@@ -581,14 +643,17 @@ mod tests {
         );
         let task_ids = HashSet::from(["task-sample".to_string()]);
 
-        let _ = cache.task_blockers(task_ids.clone()).await;
+        let _ = cache.task_blockers_with_fresh_keys(task_ids.clone()).await;
         wait_for_refresh(&mut receiver).await;
-        let initial = cache.task_blockers(task_ids.clone()).await;
+        let initial = cache
+            .task_blockers_with_fresh_keys(task_ids.clone())
+            .await
+            .0;
         cache.apply_tq_event(&event).await;
         let _ = receiver.changed().await;
-        let _ = cache.task_blockers(task_ids.clone()).await;
+        let _ = cache.task_blockers_with_fresh_keys(task_ids.clone()).await;
         wait_for_refresh(&mut receiver).await;
-        let refreshed = cache.task_blockers(task_ids).await;
+        let refreshed = cache.task_blockers_with_fresh_keys(task_ids).await.0;
 
         assert_eq!(
             (initial, refreshed, calls.load(Ordering::SeqCst)),

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::commands::agent::store::WatchWebSessionState;
 use crate::commands::agent::watch_web::blockers::{SessionBlockerState, SessionBlockerView};
@@ -79,12 +79,16 @@ pub(super) struct ResolvedUntilDoneWait {
 pub(super) fn resolved_until_done_waits(
     states: &[WatchWebSessionState],
     blockers_by_task: &HashMap<String, Vec<SessionBlockerView>>,
+    fresh_blocker_task_ids: &HashSet<String>,
 ) -> Vec<ResolvedUntilDoneWait> {
     states
         .iter()
         .filter_map(|state| {
             let task_id = state.until_done_task_id.as_ref()?;
             let targets = state.until_done_targets.as_ref()?;
+            if !fresh_blocker_task_ids.contains(task_id) {
+                return None;
+            }
             let task_blockers = blockers_by_task.get(task_id)?;
             let target_blockers = summarize_target_blockers(task_blockers, targets);
             (target_blockers
@@ -273,8 +277,9 @@ mod tests {
             (
                 until_done_targets_for_session(Some(&state_a), Some("shared-task")),
                 until_done_targets_for_session(Some(&state_b), Some("shared-task")),
+                until_done_targets_for_session(Some(&state_a), Some("new-task")),
             ),
-            (Some(expected_targets.as_slice()), None),
+            (Some(expected_targets.as_slice()), None, None),
         );
     }
 
@@ -295,14 +300,16 @@ mod tests {
     }
 
     #[rstest]
-    #[case::target_resolved(Some(SessionBlockerState::Resolved), true)]
-    #[case::target_waiting(Some(SessionBlockerState::Waiting), false)]
-    #[case::target_failed(Some(SessionBlockerState::Failed), false)]
-    #[case::target_removed(None, true)]
+    #[case::target_resolved(Some(SessionBlockerState::Resolved), true, true)]
+    #[case::stale_resolved_target(Some(SessionBlockerState::Resolved), false, true)]
+    #[case::target_waiting(Some(SessionBlockerState::Waiting), true, false)]
+    #[case::target_failed(Some(SessionBlockerState::Failed), true, false)]
+    #[case::target_removed(None, true, true)]
     fn resolved_targets_release_the_saved_wait(
         until_done_state: WatchWebSessionState,
         blocker_catalog: Vec<SessionBlockerView>,
         #[case] target_state: Option<SessionBlockerState>,
+        #[case] blocker_data_is_fresh: bool,
         #[case] should_clear: bool,
     ) {
         let target_blockers = target_state
@@ -322,9 +329,14 @@ mod tests {
         } else {
             Vec::new()
         };
+        let fresh_task_ids = if blocker_data_is_fresh {
+            HashSet::from(["shared-task".to_string()])
+        } else {
+            HashSet::new()
+        };
 
         assert_eq!(
-            resolved_until_done_waits(&[until_done_state], &blockers),
+            resolved_until_done_waits(&[until_done_state], &blockers, &fresh_task_ids),
             expected
         );
     }
