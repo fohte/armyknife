@@ -4051,7 +4051,7 @@ it('keeps the linked message pending after a transient lookup failure', () => {
         .querySelector('[data-message-id="fixture-current-message"]')
         ?.getAttribute('data-conversation-message-highlighted') ?? null,
     scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
-    consumedCalls: onConsumed.mock.calls,
+    consumedCalls: onConsumed.mock.calls.map((call) => [...call]),
   })
   const failedLookup = failedLookupSnapshot()
 
@@ -4065,7 +4065,7 @@ it('keeps the linked message pending after a transient lookup failure', () => {
     highlighted:
       target.getAttribute('data-conversation-message-highlighted') ?? null,
     scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
-    consumedCalls: onConsumed.mock.calls,
+    consumedCalls: onConsumed.mock.calls.map((call) => [...call]),
   })
 
   const snapshot = () => ({

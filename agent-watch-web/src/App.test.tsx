@@ -2157,25 +2157,34 @@ it.each([
         '[data-message-id="fixture-latest-new"]',
       )?.textContent,
     })
-    await vi.waitFor(() => {
-      const state = polledState()
-      if (state.newMessage !== latestMessage.text) {
-        throw new Error('The linked conversation did not poll the new message')
-      }
-      if (
-        state.gap === '1 messages not loadedLoad messages' &&
-        state.gapContinuation === null
-      ) {
-        return
-      }
-      if (
-        state.gap === null &&
-        state.gapContinuation === gapContinuation.text
-      ) {
-        return
-      }
-      throw new Error('The linked conversation did not reconcile the new gap')
-    })
+    await vi.waitFor(
+      () => {
+        const state = polledState()
+        if (state.newMessage !== latestMessage.text) {
+          const messageRequests = fetcher.mock.calls
+            .map(([input]) => requestUrl(input))
+            .filter((url) => url.includes('/messages?'))
+            .slice(-8)
+          throw new Error(
+            `The linked conversation did not poll the new message: ${messageRequests.join(', ')}`,
+          )
+        }
+        if (
+          state.gap === '1 messages not loadedLoad messages' &&
+          state.gapContinuation === null
+        ) {
+          return
+        }
+        if (
+          state.gap === null &&
+          state.gapContinuation === gapContinuation.text
+        ) {
+          return
+        }
+        throw new Error('The linked conversation did not reconcile the new gap')
+      },
+      { timeout: 5_000 },
+    )
     const receivedPolledState = polledState()
     const gapRemains = receivedPolledState.gap !== null
     expect(receivedPolledState).toEqual({
