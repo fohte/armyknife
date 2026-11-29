@@ -21,6 +21,18 @@ export const DesktopMenuIsVisible: Story = {
   name: 'The desktop message toolbar offers link and text copying',
 }
 
+export const PhoneMenuIsVisible: Story = {
+  name: 'The phone message menu shows link and text copying',
+  args: {
+    isMobile: true,
+  },
+  render: (args) => (
+    <div style={{ padding: '54px 10px 10px' }}>
+      <MessageActions {...args} />
+    </div>
+  ),
+}
+
 export const MessageWithoutIdCanCopyOnlyText: Story = {
   name: 'A message without an id offers only text copying',
   args: {

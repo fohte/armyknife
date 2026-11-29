@@ -66,6 +66,8 @@ export type ConversationMessageRowProps = {
   sessions: readonly SessionLinkTarget[]
   now?: Date
   messageActionsOpen?: boolean
+  messageActionsIndex?: number
+  onMobileMessageTap?: (index: number | null) => void
   undelivered?: UndeliveredMessageProps
 }
 
@@ -89,6 +91,8 @@ export function renderConversationMessage({
   sessions,
   now,
   messageActionsOpen = false,
+  messageActionsIndex,
+  onMobileMessageTap,
   undelivered,
 }: ConversationMessageRowProps): ReactNode {
   if (message.type === 'file_attachment') {
@@ -113,6 +117,8 @@ export function renderConversationMessage({
         sessionEngine={sessionEngine}
         onRewind={onRewind}
         messageActionsOpen={messageActionsOpen}
+        {...(messageActionsIndex === undefined ? {} : { messageActionsIndex })}
+        {...(onMobileMessageTap === undefined ? {} : { onMobileMessageTap })}
         {...(undelivered === undefined ? {} : { undelivered })}
         {...(conversationIndex === undefined ? {} : { conversationIndex })}
         {...(now === undefined ? {} : { now })}
@@ -174,6 +180,8 @@ export function renderConversationMessage({
           sessionId={sessionId}
           text={message.type === 'assistant' ? message.text : ''}
           menuOpen={messageActionsOpen}
+          messageActionsIndex={messageActionsIndex}
+          {...(onMobileMessageTap === undefined ? {} : { onMobileMessageTap })}
         >
           <MarkdownMessage
             {...(effectiveImageSources === undefined

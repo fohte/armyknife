@@ -51,6 +51,7 @@ beforeEach(() => {
 afterEach(() => {
   if (root !== null) act(() => root?.unmount())
   root = null
+  window.getSelection()?.removeAllRanges()
   container.remove()
   if (clipboardDescriptor === undefined) {
     Reflect.deleteProperty(navigator, 'clipboard')
@@ -89,27 +90,176 @@ it('copies an absolute message link with the current path', async () => {
   expect(actual).toEqual(expected)
 })
 
-it('copies the original message text', async () => {
-  const writeText = vi.fn<(text: string) => Promise<void>>(() =>
-    Promise.resolve(),
-  )
-  Object.defineProperty(navigator, 'clipboard', {
-    configurable: true,
-    value: { writeText },
+it.each([
+  { device: 'desktop', isMobile: false },
+  { device: 'phone', isMobile: true },
+])(
+  'copies the original message text from the $device menu',
+  async ({ isMobile }) => {
+    const writeText = vi.fn<(text: string) => Promise<void>>(() =>
+      Promise.resolve(),
+    )
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+    if (isMobile) container.style.paddingTop = '60px'
+    render({ isMobile, menuOpen: isMobile })
+    if (!isMobile) await hoverMessage()
+
+    const button = container.querySelector<HTMLButtonElement>(
+      '[aria-label="Copy text"]',
+    )
+    if (button !== null) await userEvent.click(button)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    const actual = `${JSON.stringify(writeText.mock.calls)}\n${container.querySelector('[role="status"]')?.textContent ?? ''}`
+    const expected = `${JSON.stringify([['Retries now stop after the configured limit.']])}\nMessage text copied`
+    expect(actual).toEqual(expected)
+  },
+)
+
+it('opens the phone copy menu when the message body is tapped', async () => {
+  const onMobileMessageTap = vi.fn<(index: number | null) => void>()
+  render({
+    isMobile: true,
+    messageActionsIndex: 9,
+    onMobileMessageTap,
   })
-  render()
-  await hoverMessage()
+  const message = container.querySelector<HTMLElement>('.message-actions')
+  if (message !== null) await userEvent.click(message)
 
-  const button = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Copy text"]',
-  )
-  if (button !== null) await userEvent.click(button)
-  await new Promise((resolve) => setTimeout(resolve, 0))
-
-  const actual = `${JSON.stringify(writeText.mock.calls)}\n${container.querySelector('[role="status"]')?.textContent ?? ''}`
-  const expected = `${JSON.stringify([['Retries now stop after the configured limit.']])}\nMessage text copied`
-  expect(actual).toEqual(expected)
+  expect(onMobileMessageTap.mock.calls).toEqual([[9]])
 })
+
+it('clears an active text selection without opening the phone menu', () => {
+  const onMobileMessageTap = vi.fn<(index: number | null) => void>()
+  render({
+    isMobile: true,
+    messageActionsIndex: 9,
+    onMobileMessageTap,
+  })
+  const text = container.querySelector('p')
+  const selection = window.getSelection()
+  const range = document.createRange()
+  if (text !== null && text.firstChild !== null) {
+    range.selectNodeContents(text)
+    selection?.addRange(range)
+  }
+  act(() => {
+    text?.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 4,
+        pointerType: 'touch',
+        button: 0,
+      }),
+    )
+    text?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+
+  const actual = `${selection?.toString() ?? ''}\n${JSON.stringify(onMobileMessageTap.mock.calls)}`
+  expect(actual).toEqual('\n[[null]]')
+})
+
+it('keeps a phone message link clickable without opening the copy menu', async () => {
+  const onMobileMessageTap = vi.fn<(index: number | null) => void>()
+  let clickDefaultPrevented: boolean | null = null
+  render({
+    children: <a href="#fixture-link">Open the linked page</a>,
+    isMobile: true,
+    messageActionsIndex: 9,
+    onMobileMessageTap,
+  })
+  const link = container.querySelector<HTMLAnchorElement>('a')
+  link?.addEventListener('click', (event) => {
+    clickDefaultPrevented = event.defaultPrevented
+  })
+  if (link !== null) await userEvent.click(link)
+
+  const actual = `${String(clickDefaultPrevented)}\n${JSON.stringify(onMobileMessageTap.mock.calls)}`
+  expect(actual).toEqual('false\n[]')
+})
+
+it.each([
+  {
+    caseName: 'button',
+    children: <button type="button">Run action</button>,
+    selector: 'button',
+  },
+  {
+    caseName: 'input',
+    children: <input aria-label="Enable option" type="checkbox" />,
+    selector: 'input',
+  },
+  {
+    caseName: 'textarea',
+    children: <textarea aria-label="Edit message" />,
+    selector: 'textarea',
+  },
+  {
+    caseName: 'select',
+    children: (
+      <select aria-label="Choose option">
+        <option>Option A</option>
+      </select>
+    ),
+    selector: 'select',
+  },
+  {
+    caseName: 'summary',
+    children: (
+      <details>
+        <summary>Show details</summary>
+        <p>Additional message text.</p>
+      </details>
+    ),
+    selector: 'summary',
+  },
+  {
+    caseName: 'label',
+    children: (
+      <label>
+        <input type="checkbox" /> Enable option
+      </label>
+    ),
+    selector: 'label',
+  },
+  {
+    caseName: 'button role',
+    children: (
+      <div role="button" tabIndex={0}>
+        Run action
+      </div>
+    ),
+    selector: '[role="button"]',
+  },
+  {
+    caseName: 'link role',
+    children: (
+      <div role="link" tabIndex={0}>
+        Open link
+      </div>
+    ),
+    selector: '[role="link"]',
+  },
+])(
+  'does not open the phone copy menu from a $caseName',
+  async ({ caseName, children, selector }) => {
+    const onMobileMessageTap = vi.fn<(index: number | null) => void>()
+    render({
+      children,
+      isMobile: true,
+      messageActionsIndex: 9,
+      onMobileMessageTap,
+    })
+    const control = container.querySelector<HTMLElement>(selector)
+    if (control === null) throw new Error(`Expected ${caseName} control`)
+    await userEvent.click(control)
+
+    expect(onMobileMessageTap.mock.calls).toEqual([])
+  },
+)
 
 it('restores focus after copying through the execCommand fallback', async () => {
   Object.defineProperty(navigator, 'clipboard', {

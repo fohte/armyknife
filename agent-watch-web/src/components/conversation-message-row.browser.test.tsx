@@ -113,7 +113,7 @@ it('shows unavailable for an unmapped local image in an assistant reply', () => 
   })
 
   expect(container.innerHTML).toBe(
-    '<article class="chat-assistant-message"><div class="message-actions" data-mobile="true"><div class="markdown-message"><p><span class="markdown-image-unavailable">表示できません: /tmp/fixture.png</span></p></div></div></article>',
+    '<article class="chat-assistant-message"><div class="message-actions" data-mobile="true"><div class="markdown-message"><p><span class="markdown-image-unavailable">表示できません: /tmp/fixture.png</span></p></div><div aria-label="Message actions" aria-hidden="true" class="message-actions-toolbar" role="group"><button aria-label="Copy text" title="Copy text" tabindex="-1" type="button"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-copy" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg><span>Copy text</span></button></div></div></article>',
   )
 })
 
@@ -208,12 +208,40 @@ it('keeps desktop toolbars clear of long first lines and previous messages', () 
       marginTop: '14px',
     },
     {
-      toolbarVisible: false,
+      toolbarVisible: true,
       firstLineFillsColumn: true,
       toolbarOverlapsFirstLine: false,
       toolbarOverlapsPreviousMessage: false,
-      paddingTop: '0px',
-      marginTop: '0px',
+      paddingTop: '8px',
+      marginTop: '-8px',
     },
   ])
+})
+
+it('keeps a phone assistant message in place when its copy menu opens', () => {
+  container.style.width = '360px'
+  const message: ChatItem = {
+    type: 'assistant',
+    id: 'message-fixture',
+    text: 'A message remains readable when its available width is stable. '.repeat(
+      5,
+    ),
+  }
+  act(() => root?.render(renderMessage(message, false, true)))
+
+  const body = container.querySelector<HTMLElement>('.markdown-message')
+  if (body === null) throw new Error('Expected an assistant message body')
+  const bodyBefore = body.getBoundingClientRect()
+  act(() => root?.render(renderMessage(message, true, true)))
+
+  const bodyAfter = body.getBoundingClientRect()
+  const messageActions =
+    container.querySelector<HTMLElement>('.message-actions')
+  const actual = JSON.stringify([
+    messageActions?.dataset['menuOpen'] ?? null,
+    bodyAfter.top - bodyBefore.top,
+    bodyAfter.width - bodyBefore.width,
+    bodyAfter.height - bodyBefore.height,
+  ])
+  expect(actual).toEqual(JSON.stringify(['true', 0, 0, 0]))
 })

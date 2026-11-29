@@ -738,6 +738,46 @@ function renderView(
   })
 }
 
+it('opens phone message actions on tap and closes them on an outside tap', () => {
+  renderView(
+    vi.fn().mockResolvedValue(true),
+    session,
+    () => undefined,
+    [{ type: 'user', id: 'fixture-message', text: 'A fictional request.' }],
+    actions,
+    true,
+  )
+  const message = requireElement(
+    container.querySelector<HTMLElement>('.chat-user-group .message-actions'),
+  )
+  act(() => {
+    message.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerType: 'touch',
+        button: 0,
+      }),
+    )
+    message.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+  const menuAfterMessageTap = message.getAttribute('data-menu-open')
+  const outside = requireElement(
+    container.querySelector('.conversation-header'),
+  )
+  act(() => {
+    outside.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerType: 'touch',
+        button: 0,
+      }),
+    )
+  })
+
+  const actual = `${menuAfterMessageTap ?? ''}\n${message.getAttribute('data-menu-open') ?? ''}`
+  expect(actual).toEqual('true\n')
+})
+
 function renderHeaderWithWorktreePath(
   worktreePath: string | null,
   isMobile = true,
@@ -15131,7 +15171,7 @@ it.each([
         ),
         (element) => {
           if (element.classList.contains('chat-assistant-message')) {
-            return `assistant:${element.textContent.trim()}`
+            return `assistant:${element.querySelector('.markdown-message')?.textContent.trim() ?? ''}`
           }
           if (element.classList.contains('chat-question-card')) {
             return `question:${element.querySelector('.chat-question-text')?.textContent ?? ''}`
