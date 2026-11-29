@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1022](https://github.com/fohte/armyknife/compare/v0.1.1021...v0.1.1022) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** attach first-message images ([#2477](https://github.com/fohte/armyknife/issues/2477)) ([72b7c92](https://github.com/fohte/armyknife/commit/72b7c9211b0077d8c4a40f9be613cb054400da6d))
+
 ## [0.1.1021](https://github.com/fohte/armyknife/compare/v0.1.1020...v0.1.1021) (2026-11-29)
 
 
