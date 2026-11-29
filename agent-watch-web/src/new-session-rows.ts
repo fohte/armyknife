@@ -4,24 +4,27 @@ export function moveNewSessionRow(
   current: { engine: 'claude' | 'codex'; row: NewSessionRow },
   direction: 'up' | 'down',
 ): { engine: 'claude' | 'codex'; row: NewSessionRow } {
-  const rows: Array<{ engine: 'claude' | 'codex'; row: NewSessionRow }> = [
+  const rows: ReadonlyArray<{
+    engine: 'claude' | 'codex'
+    row: NewSessionRow
+  }> = [
     { engine: 'claude', row: 'engine' },
     { engine: 'codex', row: 'engine' },
-    { engine: current.engine, row: 'worktree' },
-    { engine: current.engine, row: 'model' },
-    { engine: current.engine, row: 'effort' },
+    { engine: 'claude', row: 'worktree' },
+    { engine: 'claude', row: 'model' },
+    { engine: 'claude', row: 'effort' },
+    { engine: 'codex', row: 'worktree' },
+    { engine: 'codex', row: 'model' },
+    { engine: 'codex', row: 'effort' },
   ]
   const index = rows.findIndex(
     ({ engine, row }) => engine === current.engine && row === current.row,
   )
-  const nextIndex = Math.max(
-    0,
-    Math.min(rows.length - 1, index + (direction === 'down' ? 1 : -1)),
-  )
+  if (index === -1) return current
+  const offset = direction === 'down' ? 1 : -1
+  const nextIndex = (index + offset + rows.length) % rows.length
   const next = rows[nextIndex]
-  return next?.row === 'engine'
-    ? next
-    : { engine: current.engine, row: next?.row ?? current.row }
+  return next ?? current
 }
 
 export function stepOptionValue<T>(

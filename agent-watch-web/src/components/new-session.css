@@ -134,9 +134,9 @@
 .new-session-picker {
   display: flex;
   width: min(680px, 100%);
-  height: min(580px, calc(100vh - 116px));
+  height: min(700px, calc(100vh - 116px));
   min-height: 320px;
-  max-height: min(580px, 76vh);
+  max-height: min(700px, 76vh);
   flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--aw-border-control);

@@ -47,7 +47,7 @@ export const EngineRows: Story = {
 }
 
 export const CodexOptions: Story = {
-  name: 'The Codex option list shows Codex settings',
+  name: "Codex is selected while both engines' options are listed",
   args: {
     activeRow: 'model',
     state: createNewSessionStoryState({
@@ -58,7 +58,7 @@ export const CodexOptions: Story = {
 }
 
 export const IPhoneOptions: Story = {
-  name: 'The iPhone option list includes settings for both engines',
+  name: 'The iPhone option list hides keyboard hints for both engines',
   args: { isMobile: true },
 }
 

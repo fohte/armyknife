@@ -70,7 +70,7 @@ const meta = {
   args: paletteArgs,
   decorators: [
     (Story) => (
-      <div style={{ width: 'min(680px, 100%)', height: 'min(580px, 80vh)' }}>
+      <div style={{ width: 'min(680px, 100%)', height: 'min(700px, 80vh)' }}>
         <Story />
       </div>
     ),
@@ -109,7 +109,7 @@ export const ClaudeCodeCanStart: Story = {
 }
 
 export const CodexOptions: Story = {
-  name: 'Codex is highlighted and only its options are listed',
+  name: "Codex is highlighted while both engines' options are listed",
   args: {
     ...paletteArgs,
     state: createNewSessionStoryState({
@@ -257,7 +257,7 @@ export const IPhoneDirectoryList: Story = {
 }
 
 export const IPhoneOptions: Story = {
-  name: 'The iPhone lists both engines and their options',
+  name: 'The iPhone lists both engines without keyboard hints',
   args: {
     ...paletteArgs,
     isMobile: true,
