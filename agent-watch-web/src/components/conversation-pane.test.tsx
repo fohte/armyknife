@@ -2929,7 +2929,7 @@ it('applies an optimistic answer to a question in the latest range', async () =>
         '.chat-question-card textarea',
       ),
     ),
-    'Window A',
+    'Free-form response',
   )
   act(() => {
     container
@@ -2941,7 +2941,7 @@ it('applies an optimistic answer to a question in the latest range', async () =>
   await waitForState(
     () =>
       container.querySelector('.chat-question-answer')?.textContent ===
-      'Answer: Window A',
+      'Answer: Free-form response',
   )
 
   const snapshot = () => ({
@@ -2954,7 +2954,7 @@ it('applies an optimistic answer to a question in the latest range', async () =>
   })
   expect(snapshot()).toEqual({
     linkedMessage: 'The linked message.',
-    latestQuestionAnswer: 'Answer: Window A',
+    latestQuestionAnswer: 'Answer: Free-form response',
     answerRequests: [
       {
         url: '/api/sessions/sample-session/answer',
