@@ -124,19 +124,7 @@ pub(super) async fn send_message(
         .collect::<Vec<_>>();
     let queued_content = request.content;
     let content = attachments::append_paths_to_message(queued_content.clone(), &attachment_paths);
-    let queued_attachments = saved_attachments
-        .iter()
-        .map(|attachment| match &attachment.image_source {
-            Some(source) => store::WatchWebQueuedAttachment::Image {
-                source: source.clone(),
-                path: Some(attachment.path.to_string_lossy().into_owned()),
-            },
-            None => store::WatchWebQueuedAttachment::File {
-                name: attachment.name.clone(),
-                path: Some(attachment.path.to_string_lossy().into_owned()),
-            },
-        })
-        .collect::<Vec<_>>();
+    let queued_attachments = attachments::queued_attachments(&saved_attachments);
     let resume_pending = state.resume_pending.clone();
     let is_paused = session.status == SessionStatus::Paused;
     let pending_session_id = session.session_id.clone();

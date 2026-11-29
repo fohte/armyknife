@@ -83,6 +83,28 @@ pub(crate) fn set_watch_web_queued_prompt_receiver_pid_from(
     database::set_watch_web_queued_prompt_receiver_pid(sessions_dir, session_id, id, receiver_pid)
 }
 
+pub(crate) fn watch_web_queued_prompt_resend_message_id_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    id: i64,
+) -> Result<Option<String>> {
+    database::watch_web_queued_prompt_resend_message_id(sessions_dir, session_id, id)
+}
+
+pub(crate) fn set_watch_web_queued_prompt_resend_message_id_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    id: i64,
+    message_id: &str,
+) -> Result<()> {
+    database::set_watch_web_queued_prompt_resend_message_id(
+        sessions_dir,
+        session_id,
+        id,
+        message_id,
+    )
+}
+
 pub(crate) fn watch_web_queued_prompts_from(
     sessions_dir: &Path,
     session_id: &str,

@@ -893,7 +893,9 @@ fn adds_withdrawal_reasons_to_version_thirty_five_database(database_fixture: Dat
 }
 
 #[rstest]
-fn adds_receiver_pid_to_version_thirty_six_database(database_fixture: DatabaseFixture) {
+fn adds_delivery_tracking_columns_to_version_thirty_six_database(
+    database_fixture: DatabaseFixture,
+) {
     let DatabaseFixture {
         temp_dir,
         mut connection,
@@ -905,21 +907,21 @@ fn adds_receiver_pid_to_version_thirty_six_database(database_fixture: DatabaseFi
 
     let connection = super::super::open_connection(temp_dir.path())
         .expect("version thirty-six database should migrate");
+    let columns = connection
+        .query_row(
+            "SELECT
+                EXISTS(SELECT 1 FROM pragma_table_info('watch_web_queued_prompt') WHERE name = 'receiver_pid'),
+                EXISTS(SELECT 1 FROM pragma_table_info('watch_web_queued_prompt') WHERE name = 'resend_message_id')",
+            [],
+            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
+        )
+        .expect("queued prompt delivery columns should be queryable");
     let actual = (
-        connection
-            .query_row(
-                "SELECT EXISTS(
-                SELECT 1 FROM pragma_table_info('watch_web_queued_prompt')
-                WHERE name = 'receiver_pid'
-            )",
-                [],
-                |row| row.get::<_, bool>(0),
-            )
-            .expect("receiver PID column should be queryable"),
+        columns,
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .expect("database version should be readable"),
     );
 
-    assert_eq!(actual, (true, current_version()));
+    assert_eq!(actual, ((true, true), current_version()));
 }

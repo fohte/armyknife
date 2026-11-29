@@ -60,9 +60,21 @@ mod tests {
     use chrono::Utc;
     use rstest::{fixture, rstest};
 
-    use super::{apply_to_messages, is_undelivered};
+    use super::apply_to_messages;
     use crate::commands::agent::store::{WatchWebQueuedAttachment, WatchWebQueuedPrompt};
     use crate::commands::agent::watch_web::messages::{ChatItem, UserContentPart};
+
+    fn queued_user(prompt: &WatchWebQueuedPrompt) -> ChatItem {
+        ChatItem::QueuedUser {
+            content: vec![UserContentPart::Text {
+                text: prompt.content.clone(),
+            }],
+            queued_prompt_id: prompt.message_id.clone(),
+            undelivered: false,
+            from: None,
+            timestamp: None,
+        }
+    }
 
     #[fixture]
     fn prompt() -> WatchWebQueuedPrompt {
@@ -87,28 +99,61 @@ mod tests {
         #[case] process_alive: bool,
         #[case] expected: bool,
     ) {
+        let mut messages = [queued_user(&prompt)];
+        let undelivered_prompt_ids =
+            super::undelivered_prompt_ids(std::slice::from_ref(&prompt), current_pid, |_| {
+                process_alive
+            });
+        apply_to_messages(
+            &mut messages,
+            std::slice::from_ref(&prompt),
+            &undelivered_prompt_ids,
+            &[],
+        );
+
         assert_eq!(
-            is_undelivered(&prompt, current_pid, |_| process_alive),
-            expected,
+            messages,
+            [ChatItem::QueuedUser {
+                content: vec![UserContentPart::Text {
+                    text: "Continue the fixture task.".to_owned(),
+                }],
+                queued_prompt_id: Some("fixture-message-id".to_owned()),
+                undelivered: expected,
+                from: None,
+                timestamp: None,
+            }],
         );
     }
 
     #[rstest]
     fn keeps_a_prompt_queued_while_its_receiver_is_alive(prompt: WatchWebQueuedPrompt) {
-        assert_eq!([is_undelivered(&prompt, Some(4242), |_| true)], [false]);
+        let mut messages = [queued_user(&prompt)];
+        let undelivered_prompt_ids =
+            super::undelivered_prompt_ids(std::slice::from_ref(&prompt), Some(4242), |_| true);
+        apply_to_messages(
+            &mut messages,
+            std::slice::from_ref(&prompt),
+            &undelivered_prompt_ids,
+            &[],
+        );
+
+        assert_eq!(
+            messages,
+            [ChatItem::QueuedUser {
+                content: vec![UserContentPart::Text {
+                    text: "Continue the fixture task.".to_owned(),
+                }],
+                queued_prompt_id: Some("fixture-message-id".to_owned()),
+                undelivered: false,
+                from: None,
+                timestamp: None,
+            }],
+        );
     }
 
     #[rstest]
     fn resolves_a_prompt_whose_marker_reached_the_transcript(prompt: WatchWebQueuedPrompt) {
-        let mut messages = [ChatItem::QueuedUser {
-            content: vec![UserContentPart::Text {
-                text: prompt.content.clone(),
-            }],
-            queued_prompt_id: prompt.message_id.clone(),
-            undelivered: false,
-            from: None,
-            timestamp: None,
-        }];
+        let mut messages = [queued_user(&prompt)];
         let undelivered_prompt_ids =
             super::undelivered_prompt_ids(std::slice::from_ref(&prompt), None, |_| false);
         let resolved_prompt_ids = [prompt.id];

@@ -139,19 +139,7 @@ async fn launch_session(
         .map(|attachment| attachment.path.clone())
         .collect::<Vec<_>>();
     let launch_session_id = store::watch_web_launch_session_id(&launch_id);
-    let queued_attachments = saved_attachments
-        .iter()
-        .map(|attachment| match &attachment.image_source {
-            Some(source) => store::WatchWebQueuedAttachment::Image {
-                source: source.clone(),
-                path: Some(attachment.path.to_string_lossy().into_owned()),
-            },
-            None => store::WatchWebQueuedAttachment::File {
-                name: attachment.name.clone(),
-                path: Some(attachment.path.to_string_lossy().into_owned()),
-            },
-        })
-        .collect::<Vec<_>>();
+    let queued_attachments = attachments::queued_attachments(&saved_attachments);
     let queued_prompt_id = if let Some(sessions_dir) = sessions_dir.as_ref() {
         let sessions_dir = sessions_dir.clone();
         let launch_session_id = launch_session_id.clone();

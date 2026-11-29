@@ -124,6 +124,7 @@ mod tests {
     ) {
         let mut session = codex_session;
         session.engine = engine;
+        let receiver_pid = (engine == Engine::Claude).then_some(4242);
         let message_content = "<armyknife-todo-completed>The user marked the to-do as done: Review the fixture.</armyknife-todo-completed>";
         let mut delivered_message = None;
 
@@ -139,7 +140,7 @@ mod tests {
             },
             |session, content| {
                 delivered_message = Some((session.session_id.clone(), content.to_owned()));
-                Ok(None)
+                Ok(receiver_pid)
             },
         )
         .unwrap();
@@ -170,7 +171,7 @@ mod tests {
                     action_event_kind: Some(WatchWebActionEventKind::TodoCompleted),
                     attachments: Vec::new(),
                     resolved: false,
-                    receiver_pid: None,
+                    receiver_pid,
                     sent_at: chrono::Utc
                         .with_ymd_and_hms(2026, 3, 14, 9, 26, 53)
                         .unwrap(),

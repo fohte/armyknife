@@ -81,7 +81,8 @@ pub(crate) use queued_prompts::{
 pub(crate) use queued_prompts::{
     delete_watch_web_queued_prompts, insert_watch_web_queued_prompt,
     mark_watch_web_queued_prompts_resolved, move_watch_web_queued_prompts_to_session,
-    set_watch_web_queued_prompt_receiver_pid, watch_web_queued_prompt_message_id_exists,
+    set_watch_web_queued_prompt_receiver_pid, set_watch_web_queued_prompt_resend_message_id,
+    watch_web_queued_prompt_message_id_exists, watch_web_queued_prompt_resend_message_id,
     watch_web_queued_prompts,
 };
 pub(crate) use replacements::{

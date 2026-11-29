@@ -1283,6 +1283,8 @@ Files sent by an agent are served by `GET /api/sessions/{id}/files/{file_id}` on
 - `GET /api/images/{name}` for saved conversation images
 - `GET /api/sessions/later-options` for server-calculated return times
 - `POST /api/sessions/{id}/messages` with `{"content":"..."}`
+- `POST /api/sessions/{id}/queued-prompts/{message_id}/discard` removes an undelivered queued prompt and its saved attachments
+- `POST /api/sessions/{id}/queued-prompts/{message_id}/resend` delivers an undelivered queued prompt again under a new message ID; resend fails if a saved attachment is unavailable
 - `POST /api/sessions/{id}/vibe` with `{"enabled":true}` or `{"enabled":false}` toggles that session's vibe mode and queues a factual user message in its conversation. Enabling is rejected when the repository cannot be identified or its vibe policy disallows vibe mode.
 - `POST /api/sessions/{id}/commands/preview` with `{"messageText":"Run ! printf safe now.","commands":["printf safe"]}` to verify the command is in the assistant transcript and return the session working directory for confirmation
 - `POST /api/sessions/{id}/commands/execute` with the same request to revalidate and run the command in the session working directory. The response includes `{"exitCode":0,"succeeded":true,"timedOut":false}`; stdout and stderr are returned to the session, capped to the last 8 KiB each, and execution stops after 30 seconds

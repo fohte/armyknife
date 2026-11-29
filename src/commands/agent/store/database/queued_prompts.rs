@@ -213,6 +213,44 @@ pub(crate) fn set_watch_web_queued_prompt_receiver_pid(
     Ok(())
 }
 
+pub(crate) fn watch_web_queued_prompt_resend_message_id(
+    sessions_dir: &Path,
+    session_id: &str,
+    id: i64,
+) -> Result<Option<String>> {
+    super::validate_session_id(session_id)?;
+    let connection = open_connection(sessions_dir)?;
+    connection
+        .query_row(
+            "SELECT resend_message_id FROM watch_web_queued_prompt
+             WHERE session_id = ?1 AND id = ?2",
+            params![session_id, id],
+            |row| row.get(0),
+        )
+        .map_err(Into::into)
+}
+
+pub(crate) fn set_watch_web_queued_prompt_resend_message_id(
+    sessions_dir: &Path,
+    session_id: &str,
+    id: i64,
+    message_id: &str,
+) -> Result<()> {
+    super::validate_session_id(session_id)?;
+    let connection = open_connection(sessions_dir)?;
+    let changed = connection.execute(
+        "UPDATE watch_web_queued_prompt
+         SET resend_message_id = ?3
+         WHERE session_id = ?1 AND id = ?2 AND resend_message_id IS NULL",
+        params![session_id, id, message_id],
+    )?;
+    anyhow::ensure!(
+        changed == 1,
+        "queued prompt already has a resend message ID"
+    );
+    Ok(())
+}
+
 pub(crate) fn mark_watch_web_queued_prompts_resolved(
     sessions_dir: &Path,
     session_id: &str,

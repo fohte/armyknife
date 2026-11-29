@@ -6,7 +6,7 @@ use rstest::rstest;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use super::{ActionContext, action_context, post, post_empty, session};
+use super::{ActionContext, action_context, post, post_empty, response_snapshot, session};
 use crate::commands::agent::store;
 
 fn insert_undelivered_prompt(
@@ -67,6 +67,44 @@ async fn discard_removes_an_undelivered_prompt(action_context: ActionContext) {
     assert_eq!(
         (response.status(), prompts, attachment_path.exists()),
         (StatusCode::OK, Vec::new(), false),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn discard_rejects_a_prompt_while_its_receiver_is_alive(action_context: ActionContext) {
+    action_context.save_session(&session("sample-session"));
+    *action_context.process_is_alive.lock().unwrap() = true;
+    *action_context.current_peer_pid.lock().unwrap() = Some(4242);
+    insert_undelivered_prompt(&action_context, &[]);
+    let response = action_context
+        .router()
+        .oneshot(post_empty(
+            "/sessions/sample-session/queued-prompts/11111111-1111-4111-8111-111111111111/discard",
+        ))
+        .await
+        .unwrap();
+    let prompts = store::watch_web_queued_prompts_from(
+        &action_context.temp_dir.path().join("sessions"),
+        "sample-session",
+    )
+    .unwrap();
+
+    assert_eq!(
+        (response.status(), prompts),
+        (
+            StatusCode::CONFLICT,
+            vec![store::WatchWebQueuedPrompt {
+                id: 1,
+                message_id: Some("11111111-1111-4111-8111-111111111111".to_owned()),
+                content: "Retry the fixture request.".to_owned(),
+                action_event_kind: None,
+                attachments: Vec::new(),
+                resolved: false,
+                receiver_pid: Some(4242),
+                sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+            }],
+        ),
     );
 }
 
@@ -140,6 +178,225 @@ async fn resend_delivers_an_undelivered_prompt_under_a_new_id(action_context: Ac
                     <!-- armyknife-queued-prompt-id:<new-message> -->
                 "},
             })],
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn resend_preserves_action_event_tags(action_context: ActionContext) {
+    action_context.save_session(&session("sample-session"));
+    let sessions_dir = action_context.temp_dir.path().join("sessions");
+    let prompt_id = store::insert_watch_web_queued_prompt_from(
+        &sessions_dir,
+        "sample-session",
+        "11111111-1111-4111-8111-111111111111",
+        "Vibe mode turned on",
+        &[],
+        Some(store::WatchWebActionEventKind::VibeModeOn),
+        Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+    )
+    .unwrap();
+    store::set_watch_web_queued_prompt_receiver_pid_from(
+        &sessions_dir,
+        "sample-session",
+        prompt_id,
+        4242,
+    )
+    .unwrap();
+    let response = action_context
+        .router()
+        .oneshot(post(
+            "/sessions/sample-session/queued-prompts/11111111-1111-4111-8111-111111111111/resend",
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    let response = response_snapshot(response, &action_context).await;
+    let mut prompts =
+        store::watch_web_queued_prompts_from(&sessions_dir, "sample-session").unwrap();
+    for prompt in &mut prompts {
+        prompt.id = 0;
+        prompt.message_id = Some("<replacement-message>".to_owned());
+        prompt.sent_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+    }
+
+    assert_eq!(
+        (response, prompts),
+        (
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true, "queuedPromptId": "<message-id>" },
+                "calls": [{
+                    "kind": "message",
+                    "sessionId": "sample-session",
+                    "content": "<armyknife-vibe-mode-on>watch-web からユーザーが vibe mode を on にしました。</armyknife-vibe-mode-on>",
+                }],
+            }),
+            vec![store::WatchWebQueuedPrompt {
+                id: 0,
+                message_id: Some("<replacement-message>".to_owned()),
+                content: "Vibe mode turned on".to_owned(),
+                action_event_kind: Some(store::WatchWebActionEventKind::VibeModeOn),
+                attachments: Vec::new(),
+                resolved: false,
+                receiver_pid: Some(4242),
+                sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+            }],
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn resend_preserves_the_original_prompt_and_attachment_when_delivery_fails(
+    action_context: ActionContext,
+) {
+    action_context.save_session(&session("sample-session"));
+    action_context.set_message_error("delivery failed");
+    let attachment_path = action_context
+        .temp_dir
+        .path()
+        .join("attachments/fixture-file.txt");
+    std::fs::create_dir_all(attachment_path.parent().unwrap()).unwrap();
+    std::fs::write(&attachment_path, "fixture content").unwrap();
+    insert_undelivered_prompt(
+        &action_context,
+        &[store::WatchWebQueuedAttachment::File {
+            name: "fixture-file.txt".to_owned(),
+            path: Some(attachment_path.to_string_lossy().into_owned()),
+        }],
+    );
+    let response = action_context
+        .router()
+        .oneshot(post(
+            "/sessions/sample-session/queued-prompts/11111111-1111-4111-8111-111111111111/resend",
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    let mut prompts = store::watch_web_queued_prompts_from(
+        &action_context.temp_dir.path().join("sessions"),
+        "sample-session",
+    )
+    .unwrap();
+    for prompt in &mut prompts {
+        prompt.id = 0;
+        prompt.sent_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+        if let Some(store::WatchWebQueuedAttachment::File { path, .. }) =
+            prompt.attachments.first_mut()
+        {
+            *path = Some("<attachment-path>".to_owned());
+        }
+    }
+    let call_count = action_context.runtime.calls.lock().unwrap().len();
+
+    assert_eq!(
+        (
+            response.status(),
+            prompts,
+            attachment_path.exists(),
+            call_count,
+        ),
+        (
+            StatusCode::BAD_GATEWAY,
+            vec![store::WatchWebQueuedPrompt {
+                id: 0,
+                message_id: Some("11111111-1111-4111-8111-111111111111".to_owned()),
+                content: "Retry the fixture request.".to_owned(),
+                action_event_kind: None,
+                attachments: vec![store::WatchWebQueuedAttachment::File {
+                    name: "fixture-file.txt".to_owned(),
+                    path: Some("<attachment-path>".to_owned()),
+                }],
+                resolved: false,
+                receiver_pid: Some(4242),
+                sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+            }],
+            true,
+            1,
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn resend_does_not_deliver_twice_when_old_prompt_cleanup_fails(
+    action_context: ActionContext,
+) {
+    action_context.save_session(&session("sample-session"));
+    let old_prompt_id = insert_undelivered_prompt(&action_context, &[]);
+    let database_path = action_context.temp_dir.path().join("sessions/sessions.db");
+    let database = rusqlite::Connection::open(&database_path).unwrap();
+    database
+        .execute_batch(&format!(
+            "CREATE TRIGGER fail_source_prompt_delete
+             BEFORE DELETE ON watch_web_queued_prompt
+             WHEN OLD.id = {old_prompt_id}
+             BEGIN
+                 SELECT RAISE(FAIL, 'cleanup unavailable');
+             END;"
+        ))
+        .unwrap();
+    drop(database);
+    let first_response = action_context
+        .router()
+        .oneshot(post(
+            "/sessions/sample-session/queued-prompts/11111111-1111-4111-8111-111111111111/resend",
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    let database = rusqlite::Connection::open(&database_path).unwrap();
+    database
+        .execute_batch("DROP TRIGGER fail_source_prompt_delete;")
+        .unwrap();
+    drop(database);
+    let second_response = action_context
+        .router()
+        .oneshot(post(
+            "/sessions/sample-session/queued-prompts/11111111-1111-4111-8111-111111111111/resend",
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    let response = response_snapshot(second_response, &action_context).await;
+    let mut prompts = store::watch_web_queued_prompts_from(
+        &action_context.temp_dir.path().join("sessions"),
+        "sample-session",
+    )
+    .unwrap();
+    for prompt in &mut prompts {
+        prompt.id = 0;
+        prompt.message_id = Some("<replacement-message>".to_owned());
+        prompt.sent_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+    }
+    let call_count = action_context.runtime.calls.lock().unwrap().len();
+
+    assert_eq!(
+        (first_response.status(), response, prompts, call_count,),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true, "queuedPromptId": "<message-id>" },
+                "calls": [{
+                    "kind": "message",
+                    "sessionId": "sample-session",
+                    "content": "Retry the fixture request.",
+                }],
+            }),
+            vec![store::WatchWebQueuedPrompt {
+                id: 0,
+                message_id: Some("<replacement-message>".to_owned()),
+                content: "Retry the fixture request.".to_owned(),
+                action_event_kind: None,
+                attachments: Vec::new(),
+                resolved: false,
+                receiver_pid: Some(4242),
+                sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+            }],
+            1,
         ),
     );
 }

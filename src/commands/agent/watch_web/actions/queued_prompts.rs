@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use axum::Json;
 use axum::extract::{Path as RoutePath, State};
@@ -19,11 +19,40 @@ pub(super) async fn discard(
     let session = load_session(state.clone(), id).await?;
     let (sessions_dir, prompt) = load_undelivered_prompt(&state, &session, &message_id).await?;
     let session_id = session.session_id.clone();
+    let resend_message_id = run_blocking({
+        let sessions_dir = sessions_dir.clone();
+        let session_id = session_id.clone();
+        let prompt_id = prompt.id;
+        move || {
+            store::watch_web_queued_prompt_resend_message_id_from(
+                &sessions_dir,
+                &session_id,
+                prompt_id,
+            )
+        }
+    })
+    .await?;
+    let replacement = if let Some(resend_message_id) = resend_message_id {
+        load_prompt_by_message_id(&sessions_dir, &session_id, &resend_message_id).await?
+    } else {
+        None
+    };
+    if replacement
+        .as_ref()
+        .is_some_and(|prompt| !prompt.resolved && prompt.receiver_pid.is_none())
+    {
+        return Err(ApiError::conflict(
+            "previous resend has no confirmed delivery; refusing to discard its attachments",
+        ));
+    }
+    let session_id = session.session_id.clone();
     run_blocking(move || {
         store::delete_watch_web_queued_prompts_from(&sessions_dir, &session_id, &[prompt.id])
     })
     .await?;
-    messages::remove_attachments(attachment_paths(&prompt)).await;
+    if replacement.is_none() {
+        messages::remove_attachments(attachment_paths(&prompt)).await;
+    }
     Ok(Json(Success::new()))
 }
 
@@ -40,9 +69,58 @@ pub(super) async fn resend(
         return Err(ApiError::conflict("session is being stopped"));
     }
     let (sessions_dir, prompt) = load_undelivered_prompt(&state, &session, &message_id).await?;
+    let session_id = session.session_id.clone();
+    let prompt_id = prompt.id;
+    let existing_resend_message_id = run_blocking({
+        let sessions_dir = sessions_dir.clone();
+        let session_id = session_id.clone();
+        move || {
+            store::watch_web_queued_prompt_resend_message_id_from(
+                &sessions_dir,
+                &session_id,
+                prompt_id,
+            )
+        }
+    })
+    .await?;
+    let resend_message_id = match existing_resend_message_id {
+        Some(message_id) => message_id,
+        None => {
+            let message_id = uuid::Uuid::new_v4().to_string();
+            run_blocking({
+                let sessions_dir = sessions_dir.clone();
+                let session_id = session_id.clone();
+                let message_id = message_id.clone();
+                move || {
+                    store::set_watch_web_queued_prompt_resend_message_id_from(
+                        &sessions_dir,
+                        &session_id,
+                        prompt_id,
+                        &message_id,
+                    )
+                }
+            })
+            .await?;
+            message_id
+        }
+    };
+    if let Some(replacement) =
+        load_prompt_by_message_id(&sessions_dir, &session_id, &resend_message_id).await?
+    {
+        if !replacement.resolved && replacement.receiver_pid.is_none() {
+            return Err(ApiError::conflict(
+                "previous resend has no confirmed delivery; refusing to send it again",
+            ));
+        }
+        delete_source_prompt(&sessions_dir, &session_id, prompt_id).await?;
+        return Ok(Json(ResendSuccess {
+            ok: true,
+            queued_prompt_id: resend_message_id,
+        }));
+    }
     let attachment_paths = resend_attachment_paths(&prompt)?;
     let marker = if session.engine == Engine::Claude {
-        let session_id = session.session_id.clone();
+        let session_id = session_id.clone();
         let sessions_dir = sessions_dir.clone();
         Some(
             run_blocking(move || {
@@ -53,8 +131,17 @@ pub(super) async fn resend(
     } else {
         None
     };
+    let message_content = match prompt.action_event_kind {
+        Some(kind) => {
+            crate::commands::agent::watch_web::messages::action_event::message_content_for_kind(
+                kind,
+                &prompt.content,
+            )
+        }
+        None => prompt.content.clone(),
+    };
     let message_content = crate::commands::agent::watch_web::attachments::append_paths_to_message(
-        prompt.content.clone(),
+        message_content,
         &attachment_paths,
     );
     let new_message_id = messages::send_queued_prompt(QueuedPromptDelivery {
@@ -62,7 +149,7 @@ pub(super) async fn resend(
         sessions_dir: sessions_dir.clone(),
         session: session.clone(),
         marker,
-        message_id: None,
+        message_id: Some(resend_message_id.clone()),
         action_event_kind: prompt.action_event_kind,
         queued_content: prompt.content.clone(),
         message_content,
@@ -71,16 +158,40 @@ pub(super) async fn resend(
         cleanup_attachments_on_failure: false,
     })
     .await?;
-
-    let session_id = session.session_id;
-    run_blocking(move || {
-        store::delete_watch_web_queued_prompts_from(&sessions_dir, &session_id, &[prompt.id])
-    })
-    .await?;
+    delete_source_prompt(&sessions_dir, &session_id, prompt_id).await?;
     Ok(Json(ResendSuccess {
         ok: true,
         queued_prompt_id: new_message_id,
     }))
+}
+
+async fn delete_source_prompt(
+    sessions_dir: &Path,
+    session_id: &str,
+    prompt_id: i64,
+) -> Result<(), ApiError> {
+    let sessions_dir = sessions_dir.to_path_buf();
+    let session_id = session_id.to_owned();
+    run_blocking(move || {
+        store::delete_watch_web_queued_prompts_from(&sessions_dir, &session_id, &[prompt_id])
+    })
+    .await
+}
+
+async fn load_prompt_by_message_id(
+    sessions_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+) -> Result<Option<WatchWebQueuedPrompt>, ApiError> {
+    let sessions_dir = sessions_dir.to_path_buf();
+    let session_id = session_id.to_owned();
+    let message_id = message_id.to_owned();
+    let prompts =
+        run_blocking(move || store::watch_web_queued_prompts_from(&sessions_dir, &session_id))
+            .await?;
+    Ok(prompts
+        .into_iter()
+        .find(|prompt| prompt.message_id.as_deref() == Some(message_id.as_str())))
 }
 
 async fn load_undelivered_prompt(
@@ -103,9 +214,7 @@ async fn load_undelivered_prompt(
         .into_iter()
         .find(|prompt| prompt.message_id.as_deref() == Some(message_id))
         .ok_or_else(ApiError::not_found)?;
-    let current_pid =
-        crate::commands::agent::claude_registry::load_peer_connection(&session.session_id)
-            .map(|connection| connection.pid);
+    let current_pid = (state.current_peer_pid)(&session.session_id);
     if !crate::commands::agent::watch_web::messages::queued_prompt_delivery::is_undelivered(
         &prompt,
         current_pid,
