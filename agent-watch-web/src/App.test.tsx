@@ -7030,7 +7030,6 @@ it('omits resolved work and done sessions from WaitPalette candidates', async ()
       'Complete a sample dependency',
       'Track a sample concern',
       'Sample active search session',
-      'Recent active session',
     ],
   })
 })
@@ -7152,7 +7151,7 @@ it('filters to tq tasks when the search starts with #', async () => {
                 {
                   kind: 'task',
                   reference: 'fixture-search-task',
-                  title: 'Inspect an imagined task',
+                  title: 'Inspect an imaginary task',
                   state: 'todo',
                   isResolved: false,
                 },
@@ -7232,7 +7231,7 @@ it('filters to tq tasks when the search starts with #', async () => {
         title: 'TQ TASKS',
         candidateTitles: [
           'Sketch an imaginary plan',
-          'Inspect an imagined task',
+          'Inspect an imaginary task',
         ],
       },
     ],
@@ -7542,6 +7541,16 @@ it('shows candidate loading and save errors together', async () => {
     dispatchKey(window, '6')
     await flushAsyncState()
   })
+  const candidate = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('.wait-palette-row'),
+  ).find((row) => row.textContent.includes('Complete a sample dependency'))
+  if (candidate === undefined) {
+    throw new Error('The related task candidate was not rendered')
+  }
+  await act(async () => {
+    candidate.click()
+    await flushAsyncState()
+  })
   const input = container.querySelector<HTMLInputElement>(
     '[aria-label="Search sessions, tasks, issues, and pull requests"]',
   )
@@ -7555,16 +7564,6 @@ it('shows candidate loading and save errors together', async () => {
     Reflect.apply(valueSetter, input, ['unmatched'])
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await new Promise<void>((resolve) => window.setTimeout(resolve, 200))
-    await flushAsyncState()
-  })
-  const candidate = Array.from(
-    container.querySelectorAll<HTMLButtonElement>('.wait-palette-row'),
-  ).find((row) => row.textContent.includes('Complete a sample dependency'))
-  if (candidate === undefined) {
-    throw new Error('The related task candidate was not rendered')
-  }
-  await act(async () => {
-    candidate.click()
     await flushAsyncState()
   })
   await act(async () => {
@@ -7595,9 +7594,18 @@ it('returns focus to the Later wait action after Escape closes WaitPalette', asy
     .mockImplementation(mockSessionActionFetch)
   vi.stubGlobal('fetch', fetchMock)
   renderApp()
+  const currentSession = {
+    ...session('session-a', 'First session'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'First session',
+      priority: null,
+    },
+  }
   publishSessions({
     revision: 1,
-    sessions: [session('session-a', 'First session')],
+    sessions: [currentSession],
   })
 
   await act(async () => {

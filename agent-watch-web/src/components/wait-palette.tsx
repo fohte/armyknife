@@ -298,7 +298,7 @@ export function WaitPalette({
                 className="wait-palette-cancel"
                 disabled={isSubmitting}
                 type="button"
-                onClick={onCancel}
+                onClick={() => onCancel?.()}
               >
                 Cancel
               </button>
@@ -330,7 +330,7 @@ export function WaitPalette({
                 className="wait-palette-cancel"
                 disabled={isSubmitting}
                 type="button"
-                onClick={onCancel}
+                onClick={() => onCancel?.()}
               >
                 Cancel
               </button>

@@ -107,6 +107,7 @@
 
 .wait-palette-chip {
   display: inline-flex;
+  min-width: 0;
   max-width: 190px;
   min-height: 29px;
   flex: 0 1 auto;
@@ -142,6 +143,7 @@
 }
 
 .wait-palette-chip-title {
+  min-width: 0;
   overflow: hidden;
   overflow-x: auto;
   scrollbar-width: none;
