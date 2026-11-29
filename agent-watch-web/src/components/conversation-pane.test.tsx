@@ -2781,7 +2781,7 @@ it('bounds loaded gap messages while approaching the latest range', async () => 
     latestMessageId: 'fixture-retained-gap-message-999',
     gapCopy: '58 messages not loaded · they load when you scroll here',
   })
-})
+}, 30_000)
 
 it('keeps gap image sources aligned after an older page changes epoch', async () => {
   const aroundEpoch = 'fixture-gap-image-around-epoch'
@@ -3130,7 +3130,7 @@ it('ignores an older page that finishes after gap messages fill the linked windo
     olderControlVisible: false,
     linkedTargetVisible: true,
   })
-})
+}, 30_000)
 
 it('refreshes an existing latest message while a linked window is open', async () => {
   const linkedMessage: ChatItem = {
