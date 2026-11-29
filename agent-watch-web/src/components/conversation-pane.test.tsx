@@ -3821,6 +3821,13 @@ it('focuses one message toolbar at a time with Alt-arrow shortcuts', () => {
   const selectedAfterNext = messages.findIndex((message) =>
     message.contains(document.activeElement),
   )
+  const tabIndexesAfterNext = messages.map((message) =>
+    Array.from(
+      message.querySelectorAll<HTMLButtonElement>(
+        '.message-actions-toolbar button',
+      ),
+    ).map((button) => String(button.tabIndex)),
+  )
   const secondNextEvent = dispatchKeyInAct(
     requireElement(document.activeElement),
     'ArrowDown',
@@ -3831,13 +3838,7 @@ it('focuses one message toolbar at a time with Alt-arrow shortcuts', () => {
     selectedAfterPrevious,
     tabIndexesAfterPrevious,
     selectedAfterNext,
-    tabIndexesAfterNext: messages.map((message) =>
-      Array.from(
-        message.querySelectorAll<HTMLButtonElement>(
-          '.message-actions-toolbar button',
-        ),
-      ).map((button) => String(button.tabIndex)),
-    ),
+    tabIndexesAfterNext,
     selectedAfterSecondNext: messages.findIndex((message) =>
       message.contains(document.activeElement),
     ),
