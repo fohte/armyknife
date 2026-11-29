@@ -257,7 +257,7 @@ export const IPhoneDirectoryList: Story = {
 }
 
 export const IPhoneOptions: Story = {
-  name: 'The iPhone lists both engines and their options',
+  name: 'The iPhone lists both engines without keyboard hints',
   args: {
     ...paletteArgs,
     isMobile: true,

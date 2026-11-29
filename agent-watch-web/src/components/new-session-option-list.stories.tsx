@@ -58,7 +58,7 @@ export const CodexOptions: Story = {
 }
 
 export const IPhoneOptions: Story = {
-  name: 'The iPhone option list includes settings for both engines',
+  name: 'The iPhone option list hides keyboard hints for both engines',
   args: { isMobile: true },
 }
 
