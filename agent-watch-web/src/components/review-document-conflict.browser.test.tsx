@@ -956,8 +956,10 @@ it('keeps a loaded comparison visible when a focus refresh fails', async () => {
     subtitle:
       'Yours is what you have in this panel. Latest is the file the agent saved at <time>.',
     rows: ['title', 'unchanged', 'Body'],
-    status: null,
-    refreshError: null,
+    status:
+      'Could not refresh the latest draft. Showing the last successfully loaded version: The latest draft request failed.',
+    refreshError:
+      'Could not refresh the latest draft. Showing the last successfully loaded version: The latest draft request failed.',
     actions: ['Use latest and re-edit', 'Keep my version'],
   })
 })

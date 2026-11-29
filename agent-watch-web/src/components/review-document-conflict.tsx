@@ -3,6 +3,7 @@ import '#components/review-document-conflict.css'
 import { useMemo } from 'react'
 
 import type { ReviewDocumentResponse } from '#components/conversation-pane-response'
+import { formatSessionLocalTime } from '#components/format-session-time'
 import { diffReviewDocumentLines } from '#components/review-document-conflict-line-diff'
 import {
   type ReviewDocumentConflictField,
@@ -88,7 +89,7 @@ export function ConflictDiff({
             is the file the agent saved at{' '}
             {latestUpdatedAt === null
               ? 'an unknown time'
-              : formatConflictTime(latestUpdatedAt)}
+              : (formatSessionLocalTime(latestUpdatedAt) ?? latestUpdatedAt)}
             .
           </p>
         </div>
@@ -96,6 +97,12 @@ export function ConflictDiff({
           Back to editing
         </button>
       </header>
+      {refreshError === null ? null : (
+        <p className="review-document-refresh-error" role="status">
+          Could not refresh the latest draft. Showing the last successfully
+          loaded version: {refreshError}
+        </p>
+      )}
       <div className="review-document-conflict-table">
         {rows.length === 0 ? (
           <p>No field differences were found.</p>
@@ -106,7 +113,6 @@ export function ConflictDiff({
     </section>
   )
 }
-
 function ConflictFieldCard({ row }: { row: ReviewDocumentConflictField }) {
   const who = row.latestChanged
     ? row.latest === null
@@ -250,7 +256,7 @@ export function PreviousReviewDocumentEdits({
           <span>
             {loadedAt === null
               ? 'Loaded the latest. Your edits from before:'
-              : `Loaded the latest at ${formatConflictTime(loadedAt)}. Your edits from before:`}
+              : `Loaded the latest at ${formatSessionLocalTime(loadedAt) ?? loadedAt}. Your edits from before:`}
           </span>
           <button type="button" onClick={onDismiss}>
             Dismiss
@@ -339,15 +345,4 @@ function PreviousEdit({
       )}
     </li>
   )
-}
-
-function formatConflictTime(value: string) {
-  const date = new Date(value)
-  return Number.isNaN(date.getTime())
-    ? value
-    : date.toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23',
-      })
 }

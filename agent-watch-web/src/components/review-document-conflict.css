@@ -88,6 +88,13 @@
   font-size: 12px;
 }
 
+.review-document-conflict > .review-document-refresh-error {
+  margin: 0;
+  padding: 0;
+  color: var(--aw-color-error);
+  font-size: 12px;
+}
+
 .review-document-conflict-version-label--yours {
   color: #93c5fd;
 }
