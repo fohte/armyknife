@@ -48,7 +48,7 @@ export const ShowsEachChangedField: Story = {
 }
 
 export const ShowsLineByLineChanges: Story = {
-  name: 'The comparison marks changed lines in both versions.',
+  name: 'The comparison lists only changed lines in both versions.',
   args: {
     baseDocument: lineChangeBaseDocument,
     frontmatter: openedDocument.frontmatter,
@@ -58,7 +58,7 @@ export const ShowsLineByLineChanges: Story = {
 }
 
 export const ShowsWhichVersionKeepPreserves: Story = {
-  name: 'The comparison dims values that Keep my version replaces.',
+  name: 'The comparison shows the version kept by Keep my version.',
   args: {
     frontmatter: openedDocument.frontmatter,
     body: openedDocument.body,
@@ -87,7 +87,7 @@ export const ShowsTheKnownLatestAfterARefreshFailure: Story = {
 }
 
 export const KeepsTheUsersNewNestedObject: Story = {
-  name: 'The comparison dims an agent value that Keep will replace.',
+  name: 'The comparison identifies the version kept for a nested value.',
   args: {
     baseDocument: {
       ...openedDocument,

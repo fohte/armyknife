@@ -114,6 +114,22 @@ export function ConflictDiff({
   )
 }
 function ConflictFieldCard({ row }: { row: ReviewDocumentConflictField }) {
+  const difference = useMemo(
+    () => diffReviewDocumentLines(row.yours ?? '', row.latest ?? ''),
+    [row.latest, row.yours],
+  )
+  const yoursLines =
+    row.yours === null
+      ? []
+      : difference
+          .filter((line) => line.kind === 'removed')
+          .map((line) => line.text)
+  const latestLines =
+    row.latest === null
+      ? []
+      : difference
+          .filter((line) => line.kind === 'added')
+          .map((line) => line.text)
   const who = row.latestChanged
     ? row.latest === null
       ? 'The agent removed this'
@@ -137,69 +153,39 @@ function ConflictFieldCard({ row }: { row: ReviewDocumentConflictField }) {
           </span>
         </span>
       </header>
-      <ConflictValue
-        base={row.base}
-        value={row.yours}
-        source="yours"
-        changed={row.yoursChanged}
-      />
-      <ConflictValue
-        base={row.base}
-        value={row.latest}
-        source="latest"
-        changed={row.latestChanged}
-      />
+      <ConflictValue source="yours" lines={yoursLines} />
+      <ConflictValue source="latest" lines={latestLines} />
     </article>
   )
 }
 
 function ConflictValue({
-  base,
-  value,
   source,
-  changed,
+  lines,
 }: {
-  base: string | null
-  value: string | null
   source: 'yours' | 'latest'
-  changed: boolean
+  lines: readonly string[]
 }) {
-  const changedLines = useMemo(
-    () =>
-      value === null
-        ? []
-        : diffReviewDocumentLines(base ?? '', value).filter(
-            (line) => line.kind === 'added',
-          ),
-    [base, value],
-  )
-
   return (
     <div
       className={`review-document-conflict-value review-document-conflict-value--${source}`}
     >
       <strong>{source === 'yours' ? 'Yours' : 'Latest'}</strong>
-      {value === null ? (
-        <span className="review-document-conflict-missing">
-          {source === 'yours'
-            ? '(not in your version)'
-            : '(removed in the latest)'}
-        </span>
-      ) : value.length === 0 ? (
-        <span className="review-document-conflict-missing">(empty)</span>
-      ) : changed && changedLines.length === 0 ? (
-        <span className="review-document-conflict-missing">
-          (only deletions)
-        </span>
-      ) : (
-        <pre>
-          {changedLines.map((line, index) => (
+      <div className="review-document-conflict-value-content">
+        {lines.length === 0 ? (
+          <span className="review-document-conflict-missing">
+            {source === 'yours'
+              ? '(not in your version)'
+              : '(not in the latest)'}
+          </span>
+        ) : (
+          lines.map((line, index) => (
             <span className="review-document-conflict-line" key={String(index)}>
-              {line.text.length === 0 ? '\u00a0' : line.text}
+              {line.length === 0 ? '\u00a0' : line}
             </span>
-          ))}
-        </pre>
-      )}
+          ))
+        )}
+      </div>
     </div>
   )
 }
@@ -292,11 +278,7 @@ function PreviousEdit({
   )
   const copyValue =
     edit.isBodySection === true
-      ? changedLines
-          .map((line) =>
-            line.kind === 'removed' ? `Removed: ${line.text}` : line.text,
-          )
-          .join('\n')
+      ? changedLines.map((line) => line.text).join('\n')
       : edit.value
   const { status, copy } = useCopyToClipboard(copyValue)
   return (
@@ -312,7 +294,6 @@ function PreviousEdit({
           <pre>
             {changedLines.map((line, index) => (
               <span key={String(index)}>
-                {line.kind === 'removed' ? 'Removed: ' : ''}
                 {line.text.length === 0 ? '\u00a0' : line.text}
               </span>
             ))}

@@ -2081,11 +2081,16 @@ it('marks nested conflict rows from the version Keep my version will retain', ()
           ?.className,
         values: Array.from(
           row.querySelectorAll('.review-document-conflict-value'),
-          (value) =>
-            value.querySelector('pre')?.textContent ??
-            value.querySelector('.review-document-conflict-missing')
-              ?.textContent ??
-            null,
+          (value) => {
+            const lines = Array.from(
+              value.querySelectorAll('.review-document-conflict-line'),
+              (line) => line.textContent,
+            ).join('\n')
+            return (
+              value.querySelector('.review-document-conflict-missing')
+                ?.textContent ?? lines
+            )
+          },
         ),
       }),
     )
@@ -2095,7 +2100,7 @@ it('marks nested conflict rows from the version Keep my version will retain', ()
       actor: 'You changed this · Keep will use Yours',
       actorClass:
         'review-document-conflict-actor review-document-conflict-actor--yours',
-      values: ['1', '(removed in the latest)'],
+      values: ['1', '(not in the latest)'],
     },
     {
       field: 'x.b',
@@ -2149,11 +2154,16 @@ it('summarizes deleted body lines without showing the base value in comparison',
           ?.textContent,
         values: Array.from(
           row.querySelectorAll('.review-document-conflict-value'),
-          (value) =>
-            value.querySelector('pre')?.textContent ??
-            value.querySelector('.review-document-conflict-missing')
-              ?.textContent ??
-            null,
+          (value) => {
+            const lines = Array.from(
+              value.querySelectorAll('.review-document-conflict-line'),
+              (line) => line.textContent,
+            ).join('\n')
+            return (
+              value.querySelector('.review-document-conflict-missing')
+                ?.textContent ?? lines
+            )
+          },
         ),
       }),
     )
@@ -2161,7 +2171,7 @@ it('summarizes deleted body lines without showing the base value in comparison',
     {
       field: '## Why',
       actor: 'You changed this · Keep will use Yours',
-      values: ['(only deletions)', 'agent'],
+      values: ['(not in your version)', 'agent'],
     },
   ])
 })
@@ -2208,8 +2218,77 @@ it('keeps deleted body lines available in previous edits without diff markers', 
   })
   expect(snapshot()).toEqual({
     heading: 'Loaded the latest. Your edits from before:',
-    edits: [{ field: '## Why', value: 'Removed: remove', copy: 'Copy' }],
+    edits: [{ field: '## Why', value: 'remove', copy: 'Copy' }],
   })
+})
+
+it('aligns section value lines beside their labels', () => {
+  const summary = {
+    id: 'fixture-pr-draft',
+    kind: 'pr_draft' as const,
+    target: { repository: 'example/service', branch: 'retry-policy' },
+    isEditor: true,
+    canSave: true,
+    canFinish: true,
+  }
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={summary}
+        frontmatter={{}}
+        body={'## Why\nkeep\nmy first line\nmy second line'}
+        conflict="compare"
+        baseDocument={{
+          id: summary.id,
+          revision: 'fixture-opened-revision',
+          frontmatter: {},
+          body: '## Why\nkeep\nold first line\nold second line',
+        }}
+        latestDocument={{
+          id: summary.id,
+          revision: 'fixture-latest-revision',
+          frontmatter: {},
+          body: '## Why\nkeep\nagent first line\nagent second line',
+        }}
+      />,
+    ),
+  )
+
+  const snapshot = () =>
+    Array.from(
+      container.querySelectorAll('.review-document-conflict-value'),
+      (value) => {
+        const label = value.querySelector('strong')
+        const lines = Array.from(
+          value.querySelectorAll('.review-document-conflict-line'),
+        )
+        return {
+          labelAndFirstLineShareRow:
+            label !== null &&
+            lines[0] !== undefined &&
+            label.getBoundingClientRect().top ===
+              lines[0].getBoundingClientRect().top,
+          subsequentLinesAlign:
+            lines.length > 1 &&
+            lines.every(
+              (line) =>
+                line.getBoundingClientRect().left ===
+                lines[0]?.getBoundingClientRect().left,
+            ),
+        }
+      },
+    )
+  expect(snapshot()).toEqual([
+    {
+      labelAndFirstLineShareRow: true,
+      subsequentLinesAlign: true,
+    },
+    {
+      labelAndFirstLineShareRow: true,
+      subsequentLinesAlign: true,
+    },
+  ])
 })
 
 it('keeps a queued draft readable while disabling editing and review actions', async () => {

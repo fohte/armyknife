@@ -215,7 +215,7 @@
   color: #fcd34d;
 }
 
-.review-document-conflict-value pre,
+.review-document-conflict-value-content,
 .review-document-previous-edits pre {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -224,6 +224,10 @@
   font:
     12px/1.6 'JetBrains Mono',
     monospace;
+}
+
+.review-document-conflict-value-content {
+  grid-column: 2;
 }
 
 .review-document-conflict-line {
@@ -416,7 +420,7 @@
     padding: 5px 10px 5px 8px;
   }
 
-  .review-document-conflict-value pre,
+  .review-document-conflict-value-content,
   .review-document-previous-edits pre {
     font-size: 13px;
   }
