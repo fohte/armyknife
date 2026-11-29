@@ -28,6 +28,7 @@ use crate::commands::agent::types::{
 use crate::commands::agent::user_turn::{UserTurnKind, user_turns};
 use crate::commands::agent::vibe::VibeState;
 use crate::infra::github::{PrCiState, PrState};
+use crate::infra::tq::{TqClient, TqTaskDetails, TqTaskSearchResult};
 use crate::shared::config::Config;
 use crate::shared::config::{self, AgentConfig};
 
@@ -51,6 +52,7 @@ use self::vibe::{VibeAncestorLoader, states_for_sessions};
 mod feed;
 mod task_selection;
 mod tree;
+mod wait_candidates;
 use self::feed::{
     SessionSnapshotCache, SessionsFeedResponse, SessionsQuery, session_feed_response,
 };
@@ -316,6 +318,30 @@ trait SessionSource: Clone + Send + Sync + 'static {
         task_metadata: &SessionTaskMetadata,
     ) -> impl Future<Output = HashMap<String, Vec<SessionPullRequestInfo>>> + Send;
 
+    fn fetch_wait_task_details<'a>(
+        &'a self,
+        task_id: &'a str,
+    ) -> impl Future<Output = anyhow::Result<TqTaskDetails>> + Send + 'a {
+        async move {
+            let client = tokio::task::spawn_blocking(TqClient::detect)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("tq CLI is unavailable"))?;
+            Ok(client.task_details(task_id).await?)
+        }
+    }
+
+    fn search_wait_tasks<'a>(
+        &'a self,
+        query: &'a str,
+    ) -> impl Future<Output = anyhow::Result<Vec<TqTaskSearchResult>>> + Send + 'a {
+        async move {
+            let client = tokio::task::spawn_blocking(TqClient::detect)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("tq CLI is unavailable"))?;
+            Ok(client.search_tasks(query).await?)
+        }
+    }
+
     fn review_document_queue(&self, _session: &Session) -> ReviewDocumentQueue {
         ReviewDocumentQueue::Unmanaged
     }
@@ -388,6 +414,10 @@ fn router_with_source_and_cache<S: SessionSource>(
     Router::new()
         .route("/sessions", get(list_sessions::<S>))
         .route("/sessions/{session_id}/tree", get(tree::session_tree::<S>))
+        .route(
+            "/sessions/{session_id}/wait-candidates",
+            get(wait_candidates::wait_candidates::<S>),
+        )
         .layer(Extension(snapshot_cache))
         .with_state(source)
 }

@@ -102,6 +102,30 @@ pub struct TqTaskDetails {
     pub github_blockers: Vec<TqGithubBlocker>,
     #[serde(default)]
     pub github_links: Vec<TqGithubLink>,
+    #[serde(default)]
+    pub subtasks: Vec<TqSubtask>,
+}
+
+/// A nested task summary returned with `tq task get`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TqSubtask {
+    pub id: String,
+    pub number: u32,
+    pub title: String,
+    #[serde(default)]
+    pub status: String,
+}
+
+/// A task returned by `tq task search`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TqTaskSearchResult {
+    pub id: String,
+    pub number: u32,
+    pub title: String,
+    #[serde(default)]
+    pub status: String,
 }
 
 /// A task returned when resolving a GitHub URL through tq.
@@ -204,6 +228,23 @@ impl TqClient {
             Err(e) => Err(TqError::command_failed(
                 &args,
                 format!("task panicked: {e}"),
+                None,
+            )),
+        }
+    }
+
+    /// Searches tasks across contexts and statuses for watch-web wait candidates.
+    pub async fn search_tasks(&self, query: &str) -> Result<Vec<TqTaskSearchResult>> {
+        let query = query.to_string();
+        let args = task_query::build_task_search_args(&query);
+        let command_args = args.clone();
+        let join_result =
+            tokio::task::spawn_blocking(move || task_query::run_task_search(&command_args)).await;
+        match join_result {
+            Ok(result) => result,
+            Err(error) => Err(TqError::command_failed(
+                &args,
+                format!("task panicked: {error}"),
                 None,
             )),
         }
