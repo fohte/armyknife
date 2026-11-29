@@ -125,14 +125,8 @@ function mergeEditedJson(
         editedValue !== undefined &&
         JSON.stringify(baseValue) !== JSON.stringify(editedValue)
       ) {
-        if (isRecord(baseValue) && isRecord(editedValue)) {
-          const mergedValue = mergeEditedJson(baseValue, editedValue, {})
-          if (isRecord(mergedValue) && Object.keys(mergedValue).length > 0) {
-            merged[key] = mergedValue
-          }
-        } else {
-          merged[key] = editedValue
-        }
+        const projectedValue = projectEditedJson(baseValue, editedValue)
+        if (projectedValue !== undefined) merged[key] = projectedValue
       }
       continue
     }
@@ -158,6 +152,28 @@ function mergeEditedJson(
     }
   }
   return merged
+}
+
+function projectEditedJson(
+  base: JsonValue,
+  edited: JsonValue,
+): JsonValue | undefined {
+  if (JSON.stringify(base) === JSON.stringify(edited)) return undefined
+  if (!isRecord(base) || !isRecord(edited)) return edited
+
+  const projected: Record<string, JsonValue> = {}
+  for (const key of Object.keys(edited)) {
+    const baseValue = base[key]
+    const editedValue = edited[key]
+    if (editedValue === undefined) continue
+    if (baseValue === undefined) {
+      projected[key] = editedValue
+      continue
+    }
+    const changedValue = projectEditedJson(baseValue, editedValue)
+    if (changedValue !== undefined) projected[key] = changedValue
+  }
+  return Object.keys(projected).length === 0 ? undefined : projected
 }
 
 function formatJson(value: JsonValue) {
