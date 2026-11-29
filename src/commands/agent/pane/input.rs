@@ -120,6 +120,7 @@ fn parse_codex_composer_line(line: &str) -> Option<bool> {
     // External terminal output can overwrite the composer row without Codex
     // repainting it, so require the prompt separator and allow only one typed leading space.
     let body = &styled_line.characters[prompt_index + 1..];
+    // The composer styles `›` separately; selection rows style it with the following space.
     if body.first()?.value != ' ' || !body.first()?.sgr_before {
         return None;
     }
