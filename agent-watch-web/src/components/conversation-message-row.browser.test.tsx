@@ -65,9 +65,7 @@ it('shows unavailable for an unmapped local image in an assistant reply', () => 
     )
   })
 
-  expect(
-    container.querySelector('.markdown-message')?.outerHTML ?? 'missing',
-  ).toBe(
-    '<div class="markdown-message"><p><span class="markdown-image-unavailable">表示できません: /tmp/fixture.png</span></p></div>',
+  expect(container.innerHTML).toBe(
+    '<article class="chat-assistant-message"><div class="message-actions" data-mobile="true"><div class="markdown-message"><p><span class="markdown-image-unavailable">表示できません: /tmp/fixture.png</span></p></div><div aria-label="Message actions" aria-hidden="true" class="message-actions-toolbar" role="group"><button aria-label="Copy text" title="Copy text" tabindex="-1" type="button"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-copy" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg><span>Copy text</span></button></div></div></article>',
   )
 })

@@ -182,22 +182,22 @@ it('keeps a phone message link clickable without opening the copy menu', async (
 
 it.each([
   {
-    name: 'button',
+    caseName: 'button',
     children: <button type="button">Run action</button>,
     selector: 'button',
   },
   {
-    name: 'input',
+    caseName: 'input',
     children: <input aria-label="Enable option" type="checkbox" />,
     selector: 'input',
   },
   {
-    name: 'textarea',
+    caseName: 'textarea',
     children: <textarea aria-label="Edit message" />,
     selector: 'textarea',
   },
   {
-    name: 'select',
+    caseName: 'select',
     children: (
       <select aria-label="Choose option">
         <option>Option A</option>
@@ -206,7 +206,7 @@ it.each([
     selector: 'select',
   },
   {
-    name: 'summary',
+    caseName: 'summary',
     children: (
       <details>
         <summary>Show details</summary>
@@ -216,7 +216,7 @@ it.each([
     selector: 'summary',
   },
   {
-    name: 'label',
+    caseName: 'label',
     children: (
       <label>
         <input type="checkbox" /> Enable option
@@ -225,7 +225,7 @@ it.each([
     selector: 'label',
   },
   {
-    name: 'button role',
+    caseName: 'button role',
     children: (
       <div role="button" tabIndex={0}>
         Run action
@@ -234,7 +234,7 @@ it.each([
     selector: '[role="button"]',
   },
   {
-    name: 'link role',
+    caseName: 'link role',
     children: (
       <div role="link" tabIndex={0}>
         Open link
@@ -243,8 +243,8 @@ it.each([
     selector: '[role="link"]',
   },
 ])(
-  'does not open the phone copy menu from a $name',
-  async ({ children, selector }) => {
+  'does not open the phone copy menu from a $caseName',
+  async ({ caseName, children, selector }) => {
     const onMobileMessageTap = vi.fn<(index: number | null) => void>()
     render({
       children,
@@ -253,7 +253,8 @@ it.each([
       onMobileMessageTap,
     })
     const control = container.querySelector<HTMLElement>(selector)
-    if (control !== null) await userEvent.click(control)
+    if (control === null) throw new Error(`Expected ${caseName} control`)
+    await userEvent.click(control)
 
     expect(onMobileMessageTap.mock.calls).toEqual([])
   },
