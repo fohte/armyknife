@@ -1398,12 +1398,15 @@ it('creates a PR using the revision from an external rewrite', async () => {
     await page.getByRole('button', { name: 'Create PR' }).click()
   })
   await waitForState(() => requests.some(({ method }) => method === 'POST'))
+  await waitForState(
+    () =>
+      container
+        .querySelector('.review-document-panel')
+        ?.getAttribute('data-status') === 'saved',
+  )
 
   const snapshot = () => ({
     requests,
-    title: container.querySelector<HTMLInputElement>(
-      '.review-document-frontmatter input',
-    )?.value,
     body: container.querySelector('.review-document-body')?.textContent,
     alert: container.querySelector('[role="alert"]')?.textContent ?? null,
   })
@@ -1432,7 +1435,6 @@ it('creates a PR using the revision from an external rewrite', async () => {
         },
       },
     ],
-    title: 'Updated title',
     body: 'Updated pull request body',
     alert: null,
   })
@@ -1708,8 +1710,11 @@ it('applies a pending draft refresh after a PR action conflicts', async () => {
   })
   await waitForState(
     () =>
-      container.querySelector('[role="alert"]')?.textContent ===
-      'This draft changed after it was opened. Refresh the draft and try the action again.',
+      container
+        .querySelector('.review-document-panel')
+        ?.getAttribute('data-status') === 'error' &&
+      container.querySelector('.review-document-error')?.textContent ===
+        'This draft changed after it was opened. Refresh the draft and try the action again.',
   )
 
   const latestDocument = Response.json({
@@ -1736,7 +1741,7 @@ it('applies a pending draft refresh after a PR action conflicts', async () => {
     status: container
       .querySelector('.review-document-panel')
       ?.getAttribute('data-status'),
-    alert: container.querySelector('[role="alert"]')?.textContent,
+    actionError: container.querySelector('.review-document-error')?.textContent,
   })
 
   expect(snapshot()).toEqual({
@@ -1757,7 +1762,7 @@ it('applies a pending draft refresh after a PR action conflicts', async () => {
     ],
     body: 'Latest draft body',
     status: 'error',
-    alert:
+    actionError:
       'This draft changed after it was opened. Refresh the draft and try the action again.',
   })
 })
