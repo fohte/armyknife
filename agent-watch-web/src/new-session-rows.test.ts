@@ -28,6 +28,12 @@ it.each([
     { engine: 'claude', row: 'effort' },
   ],
   [
+    'Codex model moves down to effort',
+    { engine: 'codex', row: 'model' },
+    'down',
+    { engine: 'codex', row: 'effort' },
+  ],
+  [
     'down from Claude Effort reaches Codex worktree',
     { engine: 'claude', row: 'effort' },
     'down',

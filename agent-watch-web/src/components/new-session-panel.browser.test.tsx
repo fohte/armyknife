@@ -1056,6 +1056,27 @@ const clickCases: PanelCase[] = [
     },
   },
   {
+    name: 'Clicking a Codex model switches the active engine from Claude',
+    initial: {
+      selectedDirectory,
+      selections: {
+        claude: { model: null, effort: null },
+        codex: { model: 'fixture-model-comet', effort: 'high' },
+      },
+    },
+    action: () =>
+      userEvent.click(requireElement('[id$="codex-model"] [role="radio"]')),
+    expected: {
+      startCalls: [],
+      openFormCalls: [],
+      closeCalls: [],
+      inputLabel: 'First message',
+      inputValue: '',
+      selectedOption: 'codex-model',
+      checkedValues: ['off', 'Orbit', 'medium', 'off', 'Orbit', 'high'],
+    },
+  },
+  {
     name: 'Clicking a model value selects it',
     initial: { selectedDirectory },
     action: () => userEvent.click(requireRadio('Comet')),

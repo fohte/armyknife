@@ -75,7 +75,7 @@ export function NewSessionOptionList({
       role="listbox"
     >
       <h2>START WITH</h2>
-      {(['claude', 'codex'] as const).map((engine) => (
+      {engines.map((engine) => (
         <div
           key={engine}
           id={`${id}-${engine}-engine`}
