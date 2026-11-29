@@ -23,10 +23,10 @@ export function RepositoryLabel({
     isPlaceholder && 'is-placeholder',
     shortenOwner && 'is-owner-shortened',
   ].filter((value): value is string => typeof value === 'string')
-  const repositoryNameStyle = {
-    '--session-repo-name-min-width': `${String(Math.min(name.length, 10))}ch`,
-  } satisfies CSSProperties & {
+  const repositoryNameStyle: CSSProperties & {
     '--session-repo-name-min-width': string
+  } = {
+    '--session-repo-name-min-width': `${String(Math.min(name.length, 10))}ch`,
   }
 
   useLayoutEffect(() => {
