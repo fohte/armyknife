@@ -40,9 +40,11 @@ export function WorktreePathTooltip({
     >
       <Tooltip.Trigger
         delay={200}
+        closeOnClick={false}
         render={
           <span
             className="conversation-worktree-path-trigger"
+            tabIndex={0}
             onPointerDown={(event) => {
               if (event.pointerType !== 'touch' || open !== undefined) return
               cancelLongPress()

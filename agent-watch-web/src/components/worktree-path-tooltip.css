@@ -1,11 +1,18 @@
 .conversation-worktree-path-trigger {
-  display: contents;
+  display: flex;
+  min-width: 0;
+  flex: 1 1 0;
 }
 
-.conversation-worktree-path-trigger,
 .conversation-worktree-path-trigger .session-branch {
   -webkit-touch-callout: none;
   user-select: none;
+}
+
+.conversation-worktree-path-trigger:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--aw-border-emphasis);
+  outline-offset: 2px;
 }
 
 .conversation-worktree-path-positioner {
