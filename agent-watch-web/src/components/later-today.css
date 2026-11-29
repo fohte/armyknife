@@ -170,6 +170,10 @@
   text-align: left;
 }
 
+.later-menu-option:has(.later-menu-when) {
+  grid-template-columns: minmax(0, 1fr) 72px 14px;
+}
+
 .later-menu-until {
   min-height: 44px;
   grid-template-columns: minmax(0, 1fr) 14px;
@@ -266,6 +270,7 @@
 .later-menu-when {
   color: var(--aw-text-secondary);
   font-size: 12px;
+  text-align: right;
 }
 
 .later-menu-option kbd {

@@ -3,36 +3,52 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { type WaitCandidate, WaitPalette } from '#components/wait-palette'
 
 const currentTask: WaitCandidate = {
-  id: 'task-release-notes',
+  id: 'task-imaginary-launch',
   kind: 'task',
-  number: 314,
-  title: 'Prepare release notes',
+  number: 52,
+  title: 'Prepare a fictional launch',
 }
 
 const relatedTask: WaitCandidate = {
-  id: 'task-api-guide',
+  id: 'task-imaginary-system',
   kind: 'task',
-  number: 327,
-  title: 'Document the public API',
-  detail: 'Related task',
-  status: 'in progress',
+  number: 73,
+  title: 'Map an imaginary system',
+  priority: 1,
+  parentTaskNumber: 61,
 }
 
 const relatedPullRequest: WaitCandidate = {
-  id: 'pr-api-guide',
+  id: 'pr-paper-boat-release',
   kind: 'pull-request',
-  number: 341,
-  title: 'Add API reference examples',
-  detail: 'example-org/product-docs',
-  status: 'review requested',
+  number: 82,
+  title: 'Ship an imaginary release',
+  repository: 'paper-boat',
+  ciState: 'InProgress',
 }
 
 const relatedSession: WaitCandidate = {
-  id: 'session-api-guide',
+  id: 'session-imaginary-review',
   kind: 'session',
-  title: 'Review API examples',
-  detail: 'Another session in this task',
-  waitsForTask: 'tq #327',
+  title: 'Review the imaginary system',
+  waitsForTask: 'waits for tq #73',
+  sessionDetails: {
+    title: 'Review the imaginary system',
+    category: 'in_progress',
+    kind: null,
+    elapsedSeconds: 1800,
+    preview: null,
+    task: {
+      id: 'task-imaginary-system',
+      number: 73,
+      title: 'Map an imaginary system',
+      priority: 1,
+    },
+    repo: 'paper-boat',
+    branch: null,
+    engine: 'claude',
+    workType: 'development',
+  },
 }
 
 const related: WaitCandidate[] = [
@@ -42,64 +58,64 @@ const related: WaitCandidate[] = [
 ]
 
 const permissionsTask: WaitCandidate = {
-  id: 'task-permissions',
+  id: 'task-fictional-permissions',
   kind: 'task',
-  number: 333,
-  title: 'Update permission guide',
-  detail: 'example-org/product-docs',
-  status: 'open',
+  number: 96,
+  title: 'Redraw fictional permissions',
+  repository: 'paper-boat',
+  priority: 2,
 }
 
 const candidates: WaitCandidate[] = [
   permissionsTask,
   {
-    id: 'pr-release',
+    id: 'pr-fictional-release',
     kind: 'pull-request',
-    number: 349,
-    title: 'Clarify the release process',
-    detail: 'example-org/product-docs',
-    status: 'checks passing',
+    number: 103,
+    title: 'Clarify an imaginary process',
+    repository: 'paper-boat',
+    ciState: 'Successful',
   },
   {
-    id: 'issue-sidebar',
+    id: 'issue-fictional-layout',
     kind: 'issue',
-    number: 366,
-    title: 'Sidebar links need keyboard focus',
-    detail: 'example-org/product-docs',
-    status: 'open',
+    number: 116,
+    title: 'Improve an imaginary layout',
+    repository: 'paper-boat',
   },
 ]
 
 const recent: WaitCandidate[] = [
   {
-    id: 'session-deploy-guide',
+    id: 'session-imaginary-setup',
     kind: 'session',
-    title: 'Check deployment instructions',
-    detail: 'example-org/product-docs',
+    title: 'Review an imagined setup',
+    detail: 'paper-boat',
   },
   {
-    id: 'task-site-search',
+    id: 'task-fictitious-search',
     kind: 'task',
-    number: 355,
-    title: 'Improve documentation search',
-    detail: 'example-org/product-docs',
+    number: 127,
+    title: 'Improve fictional search',
+    repository: 'paper-boat',
   },
 ]
 
 const meta = {
   component: WaitPalette,
   args: {
-    sessionTitle: 'Write the release announcement',
+    sessionTitle: 'Prepare an imaginary announcement',
+    sessionCategory: 'in_progress',
     sessionTask: currentTask,
+    linkedSessionCount: 2,
     candidates,
     relatedCandidates: related,
     recentCandidates: recent,
     selectedCandidates: [],
     query: '',
-    activeScope: 'all',
-    activeCandidateId: 'task-api-guide',
+    activeCandidateId: 'task-imaginary-system',
     onQueryChange: () => {},
-    onScopeChange: () => {},
+    onActiveCandidateChange: () => {},
     onToggleCandidate: () => {},
     onRemoveCandidate: () => {},
     onWait: () => {},
@@ -111,14 +127,19 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const DesktopShowsRelatedAndRecentCandidates: Story = {
-  name: 'The desktop palette groups related, matching, and recent work',
+  name: 'The desktop palette groups related and recent work',
 }
 
 export const DesktopShowsSelectedChips: Story = {
-  name: 'The desktop palette shows selected items as removable chips',
+  name: 'The desktop palette shows selected items and the wait summary',
   args: {
-    selectedCandidates: [relatedPullRequest, permissionsTask],
+    selectedCandidates: [relatedPullRequest, relatedTask],
   },
+}
+
+export const DesktopSearchGroupsCandidatesByType: Story = {
+  name: 'The desktop palette groups search results by type',
+  args: { query: 'imaginary' },
 }
 
 export const DesktopLoadsCandidates: Story = {
@@ -137,11 +158,13 @@ export const DesktopHasNoCandidates: Story = {
 
 export const DesktopCannotLoadCandidates: Story = {
   name: 'The desktop palette reports when candidates cannot be loaded',
-  args: { errors: ['Could not load wait candidates.'] },
+  args: {
+    errors: [{ type: 'load', message: 'Could not load wait candidates.' }],
+  },
 }
 
 export const DesktopExplainsWaitRequiresLinkedTask: Story = {
-  name: 'The desktop palette explains that waiting requires a linked tq task',
+  name: 'The desktop palette explains that this session has no tq task',
   args: {
     sessionTask: null,
     candidates: [],
@@ -151,7 +174,7 @@ export const DesktopExplainsWaitRequiresLinkedTask: Story = {
 }
 
 export const IPhoneShowsTheWaitPicker: Story = {
-  name: 'The iPhone picker shows related work and a bottom wait action',
+  name: 'The iPhone picker shows its session chip and related work',
   args: { isMobile: true },
   parameters: { viewport: { defaultViewport: 'mobile1' } },
   decorators: [
@@ -172,17 +195,17 @@ export const IPhoneShowsTheWaitPicker: Story = {
 }
 
 export const IPhoneShowsSelectedChips: Story = {
-  name: 'The iPhone picker shows selected chips above its candidate list',
+  name: 'The iPhone picker shows selected chips and the wait summary',
   args: {
     isMobile: true,
-    selectedCandidates: [relatedPullRequest, permissionsTask],
+    selectedCandidates: [relatedPullRequest, relatedTask],
   },
   decorators: IPhoneShowsTheWaitPicker.decorators ?? [],
   parameters: IPhoneShowsTheWaitPicker.parameters ?? {},
 }
 
 export const IPhoneExplainsWaitRequiresLinkedTask: Story = {
-  name: 'The iPhone picker explains that waiting requires a linked tq task',
+  name: 'The iPhone picker keeps Cancel visible without a search field',
   args: {
     isMobile: true,
     sessionTask: null,

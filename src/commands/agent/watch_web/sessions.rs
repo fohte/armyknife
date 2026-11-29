@@ -1970,13 +1970,12 @@ mod tests {
                     TqGithubLink {
                         id: "link-1".to_string(),
                         kind: Some("pull_request".to_string()),
-                        owner: Some("example-owner".to_string()),
-                        repo: Some("sample-repository".to_string()),
-                        number: Some(23),
-                        title: Some("Prepare a sample change".to_string()),
+                        owner: Some("fictional-team".to_string()),
+                        repo: Some("paper-boat".to_string()),
+                        number: Some(82),
+                        title: Some("Ship an imaginary release".to_string()),
                         url: Some(
-                            "https://github.com/example-owner/sample-repository/pull/23"
-                                .to_string(),
+                            "https://github.com/fictional-team/paper-boat/pull/82".to_string(),
                         ),
                         state: Some("open".to_string()),
                     },
@@ -2002,16 +2001,46 @@ mod tests {
                 }],
             },
         );
-        source.wait_task_summaries = vec![TqTaskSummary {
-            id: "task-nested".to_string(),
-            number: 21,
-            title: "Inspect a sample result".to_string(),
-            status: Some("in_progress".to_string()),
-            updated_at: None,
-            priority: None,
-            project_id: None,
-            github_links: Vec::new(),
-        }];
+        source.wait_task_summaries = vec![
+            TqTaskSummary {
+                id: "task-nested".to_string(),
+                number: 21,
+                title: "Inspect a sample result".to_string(),
+                status: Some("in_progress".to_string()),
+                updated_at: None,
+                priority: Some(2),
+                project_id: None,
+                github_links: Vec::new(),
+            },
+            TqTaskSummary {
+                id: "task-subtask".to_string(),
+                number: 18,
+                title: "Complete a sample step".to_string(),
+                status: Some("todo".to_string()),
+                updated_at: None,
+                priority: Some(1),
+                project_id: None,
+                github_links: Vec::new(),
+            },
+        ];
+        source.pull_requests.insert(
+            "child-session".to_string(),
+            vec![SessionPullRequestInfo {
+                owner: "fictional-team".to_string(),
+                repo: "paper-boat".to_string(),
+                progress: crate::infra::github::PrProgressInfo {
+                    pull_request: crate::infra::github::PrInfo {
+                        number: 82,
+                        title: "Ship an imaginary release".to_string(),
+                        state: PrState::Open,
+                        url: "https://github.com/fictional-team/paper-boat/pull/82".to_string(),
+                    },
+                    ci_state: PrCiState::InProgress,
+                    head_sha: None,
+                },
+                from_cwd_branch: false,
+            }],
+        );
         let router = Router::new().nest("/api", router_with_source(source));
 
         assert_eq!(
@@ -2026,13 +2055,19 @@ mod tests {
                             "title": "Complete a sample step",
                             "state": "completed",
                             "isResolved": true,
+                            "number": 18,
+                            "priority": 1,
+                            "parentTaskNumber": 17,
                         },
                         {
                             "kind": "pull_request",
-                            "reference": "https://github.com/example-owner/sample-repository/pull/23",
-                            "title": "Prepare a sample change",
+                            "reference": "https://github.com/fictional-team/paper-boat/pull/82",
+                            "title": "Ship an imaginary release",
                             "state": "open",
                             "isResolved": false,
+                            "number": 82,
+                            "repository": "paper-boat",
+                            "ciState": "InProgress",
                         },
                         {
                             "kind": "issue",
@@ -2040,6 +2075,8 @@ mod tests {
                             "title": "Track a sample concern",
                             "state": "open",
                             "isResolved": false,
+                            "number": 31,
+                            "repository": "sample-repository",
                         },
                         {
                             "kind": "task",
@@ -2047,6 +2084,8 @@ mod tests {
                             "title": "Inspect a sample result",
                             "state": "in_progress",
                             "isResolved": false,
+                            "number": 21,
+                            "priority": 2,
                         },
                     ],
                     "search": [],
@@ -2112,6 +2151,7 @@ mod tests {
                             "title": "Find a sample task",
                             "state": "todo",
                             "isResolved": false,
+                            "number": 22,
                         }],
                     }),
                 ),

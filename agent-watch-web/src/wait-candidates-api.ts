@@ -6,6 +6,11 @@ export type WaitCandidateRecord = {
   title: string
   state: string
   isResolved: boolean
+  number?: number
+  priority?: number
+  parentTaskNumber?: number
+  repository?: string
+  ciState?: string
 }
 
 type WaitCandidatesResponse = {
@@ -26,7 +31,15 @@ function isWaitCandidateRecord(value: unknown): value is WaitCandidateRecord {
     typeof value['reference'] === 'string' &&
     typeof value['title'] === 'string' &&
     typeof value['state'] === 'string' &&
-    typeof value['isResolved'] === 'boolean'
+    typeof value['isResolved'] === 'boolean' &&
+    (value['number'] === undefined || typeof value['number'] === 'number') &&
+    (value['priority'] === undefined ||
+      typeof value['priority'] === 'number') &&
+    (value['parentTaskNumber'] === undefined ||
+      typeof value['parentTaskNumber'] === 'number') &&
+    (value['repository'] === undefined ||
+      typeof value['repository'] === 'string') &&
+    (value['ciState'] === undefined || typeof value['ciState'] === 'string')
   )
 }
 

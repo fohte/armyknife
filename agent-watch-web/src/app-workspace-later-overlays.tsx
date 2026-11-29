@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { type RefObject, useEffect, useRef, useState } from 'react'
 
 import { LaterMenu } from '#components/later-menu'
-import { WaitPalette } from '#components/wait-palette'
+import { WaitPalette, type WaitPaletteError } from '#components/wait-palette'
 import type { LaterPreset, LaterPresetTimes } from '#session-navigation'
 import type { Session } from '#types'
 import type { WaitPaletteState } from '#use-wait-palette'
@@ -13,6 +13,7 @@ type AppWorkspaceLaterOverlaysProps = {
   laterSubmissionInFlight: { current: boolean }
   laterTimes: LaterPresetTimes | null
   laterTimesError: boolean
+  mainFocusRef: RefObject<HTMLElement | null>
   onBackNow: (sessionId: string) => void
   onCancel: () => void
   onCloseWaitPalette: () => void
@@ -31,6 +32,7 @@ export function AppWorkspaceLaterOverlays({
   laterSubmissionInFlight,
   laterTimes,
   laterTimesError,
+  mainFocusRef,
   onBackNow,
   onCancel,
   onCloseWaitPalette,
@@ -46,10 +48,14 @@ export function AppWorkspaceLaterOverlays({
   const [activeCandidateId, setActiveCandidateId] = useState<string | null>(
     null,
   )
-  const waitPaletteErrors = [
-    waitPalette.error,
-    waitPaletteSubmissionError,
-  ].filter((message): message is string => message !== null)
+  const waitPaletteErrors: WaitPaletteError[] = [
+    ...(waitPalette.error === null
+      ? []
+      : [{ type: 'load' as const, message: waitPalette.error }]),
+    ...(waitPaletteSubmissionError === null
+      ? []
+      : [{ type: 'submission' as const, message: waitPaletteSubmissionError }]),
+  ]
 
   useEffect(() => {
     if (waitPaletteOpen) {
@@ -59,14 +65,14 @@ export function AppWorkspaceLaterOverlays({
     }
     if (!waitPaletteWasOpen.current) return
     waitPaletteWasOpen.current = false
-    waitPaletteTriggerRef.current?.focus()
-  }, [waitPaletteOpen])
+    const focusTarget = waitPaletteTriggerRef.current ?? mainFocusRef.current
+    focusTarget?.focus()
+  }, [mainFocusRef, waitPaletteOpen])
 
   if (laterSession === undefined) return null
 
   return waitPaletteOpen ? (
     <WaitPalette
-      activeScope={waitPalette.activeScope}
       activeCandidateId={activeCandidateId}
       candidates={waitPalette.candidates}
       errors={waitPaletteErrors}
@@ -77,7 +83,6 @@ export function AppWorkspaceLaterOverlays({
       onCancel={onCloseWaitPalette}
       onQueryChange={waitPalette.setQuery}
       onRemoveCandidate={waitPalette.removeCandidate}
-      onScopeChange={waitPalette.setActiveScope}
       onToggleCandidate={waitPalette.toggleCandidate}
       onWait={() => {
         onSubmitWaitForTargets(
@@ -90,8 +95,10 @@ export function AppWorkspaceLaterOverlays({
       recentCandidates={waitPalette.recentCandidates}
       relatedCandidates={waitPalette.relatedCandidates}
       selectedCandidates={waitPalette.selectedCandidates}
+      sessionCategory={waitPalette.sessionCategory}
       sessionTask={waitPalette.sessionTask}
       sessionTitle={waitPalette.sessionTitle}
+      linkedSessionCount={waitPalette.linkedSessionCount}
     />
   ) : (
     <LaterMenu

@@ -17,6 +17,9 @@ it('loads related and search candidates for a session', async () => {
             title: 'Complete a sample task',
             state: 'in_progress',
             isResolved: false,
+            number: 58,
+            priority: 1,
+            parentTaskNumber: 48,
           },
           {
             kind: 'pull_request',
@@ -24,6 +27,9 @@ it('loads related and search candidates for a session', async () => {
             title: 'Review a sample change',
             state: 'open',
             isResolved: false,
+            number: 24,
+            repository: 'sample-repo',
+            ciState: 'InProgress',
           },
           {
             kind: 'issue',
@@ -31,6 +37,8 @@ it('loads related and search candidates for a session', async () => {
             title: 'Track a sample concern',
             state: 'open',
             isResolved: false,
+            number: 29,
+            repository: 'sample-repo',
           },
         ],
         search: [
@@ -40,6 +48,7 @@ it('loads related and search candidates for a session', async () => {
             title: 'Search result task',
             state: 'todo',
             isResolved: false,
+            number: 62,
           },
         ],
       }),
@@ -70,6 +79,9 @@ it('loads related and search candidates for a session', async () => {
           title: 'Complete a sample task',
           state: 'in_progress',
           isResolved: false,
+          number: 58,
+          priority: 1,
+          parentTaskNumber: 48,
         },
         {
           kind: 'pull_request',
@@ -77,6 +89,9 @@ it('loads related and search candidates for a session', async () => {
           title: 'Review a sample change',
           state: 'open',
           isResolved: false,
+          number: 24,
+          repository: 'sample-repo',
+          ciState: 'InProgress',
         },
         {
           kind: 'issue',
@@ -84,6 +99,8 @@ it('loads related and search candidates for a session', async () => {
           title: 'Track a sample concern',
           state: 'open',
           isResolved: false,
+          number: 29,
+          repository: 'sample-repo',
         },
       ],
       search: [
@@ -93,6 +110,7 @@ it('loads related and search candidates for a session', async () => {
           title: 'Search result task',
           state: 'todo',
           isResolved: false,
+          number: 62,
         },
       ],
     },

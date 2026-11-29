@@ -19,7 +19,7 @@ import { formatLinkedTaskCount } from '#session-task-count'
 import type { Session, SessionTask } from '#types'
 import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
 
-type SessionRowData = Pick<
+export type SessionRowData = Pick<
   Session,
   | 'title'
   | 'category'
@@ -51,6 +51,7 @@ type SessionRowProps = {
   density?: 'full' | 'compact' | 'compact-phone'
   isMobile?: boolean
   showWaitingReason?: boolean
+  metaSuffix?: string
 }
 
 function formatElapsedTime(totalSeconds: number) {
@@ -141,6 +142,7 @@ export function SessionRow({
   density = 'full',
   isMobile = false,
   showWaitingReason = false,
+  metaSuffix,
 }: SessionRowProps) {
   const role = rolePresentation(session.workType)
   const RoleIcon = role.Icon
@@ -208,6 +210,7 @@ export function SessionRow({
         <span className="session-title-line">
           <span
             className={`session-title${session.unread === true ? ' is-unread' : ''}`}
+            data-wait-candidate-title=""
             title={session.title}
           >
             {session.title}
@@ -266,6 +269,9 @@ export function SessionRow({
               </span>
               <RepositoryLabel repository={repo} />
             </>
+          ) : null}
+          {metaSuffix !== undefined && metaSuffix.length > 0 ? (
+            <span className="session-row-meta-suffix">· {metaSuffix}</span>
           ) : null}
         </span>
         {isCompact ? (

@@ -6731,7 +6731,7 @@ it('opens WaitPalette with 6 and saves selected candidate references', async () 
   })
 
   const candidateTitles = Array.from(
-    container.querySelectorAll('.wait-palette-row-title strong'),
+    container.querySelectorAll('.wait-palette-row [data-wait-candidate-title]'),
     (title) => title.textContent,
   )
   expect(candidateTitles).toEqual([
@@ -6758,6 +6758,8 @@ it('opens WaitPalette with 6 and saves selected candidate references', async () 
   })
 
   const snapshot = () => ({
+    focusReturnedToMain:
+      document.activeElement === container.querySelector('.agent-watch-main'),
     paletteOpen: container.querySelector('.wait-palette') !== null,
     requests: fetchMock.mock.calls.filter(([input, init]) => {
       const url = requestUrl(input)
@@ -6768,6 +6770,7 @@ it('opens WaitPalette with 6 and saves selected candidate references', async () 
     }),
   })
   expect(snapshot()).toEqual({
+    focusReturnedToMain: true,
     paletteOpen: false,
     requests: [
       ['/api/sessions/session-a/wait-candidates'],
@@ -6805,10 +6808,19 @@ it('omits matching sessions that share the current tq task', async () => {
     ...session('session-matching', 'Review the sample release'),
     task: currentSession.task,
   }
+  const unrelatedSession = {
+    ...session('session-unrelated', 'Sample unrelated session'),
+    task: {
+      id: 'fixture-other-task',
+      number: 42,
+      title: 'Sample unrelated task',
+      priority: null,
+    },
+  }
   renderApp()
   publishSessions({
     revision: 1,
-    sessions: [currentSession, matchingSession],
+    sessions: [currentSession, matchingSession, unrelatedSession],
   })
 
   await act(async () => {
@@ -6838,12 +6850,14 @@ it('omits matching sessions that share the current tq task', async () => {
   const snapshot = () => ({
     matchingTitles: Array.from(
       container.querySelectorAll(
-        '.wait-palette-group[aria-label="MATCHING"] .wait-palette-row-title strong',
+        '.wait-palette-group[aria-label="SESSIONS"] .wait-palette-row [data-wait-candidate-title]',
       ),
       (title) => title.textContent,
     ),
   })
-  expect(snapshot()).toEqual({ matchingTitles: [] })
+  expect(snapshot()).toEqual({
+    matchingTitles: ['Sample unrelated session'],
+  })
 })
 
 it('omits resolved work and done sessions from WaitPalette candidates', async () => {
@@ -6991,7 +7005,9 @@ it('omits resolved work and done sessions from WaitPalette candidates', async ()
 
   const snapshot = () => ({
     candidateTitles: Array.from(
-      container.querySelectorAll('.wait-palette-row-title strong'),
+      container.querySelectorAll(
+        '.wait-palette-row [data-wait-candidate-title]',
+      ),
       (title) => title.textContent,
     ),
   })
@@ -7075,7 +7091,9 @@ it('shows task matches after the WaitPalette search debounce', async () => {
 
   const snapshot = () => ({
     candidateTitles: Array.from(
-      container.querySelectorAll('.wait-palette-row-title strong'),
+      container.querySelectorAll(
+        '.wait-palette-row [data-wait-candidate-title]',
+      ),
       (title) => title.textContent,
     ),
     requests: fetchMock.mock.calls
@@ -7087,6 +7105,127 @@ it('shows task matches after the WaitPalette search debounce', async () => {
     requests: [
       '/api/sessions/session-a/wait-candidates',
       '/api/sessions/session-a/wait-candidates?q=sample',
+    ],
+  })
+})
+
+it('filters to tq tasks when the search starts with #', async () => {
+  const fetchMock = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.startsWith('/api/sessions/session-current/wait-candidates')) {
+      const hasQuery = new URL(url, 'http://localhost').searchParams.has('q')
+      return Promise.resolve(
+        jsonResponse({
+          related: [
+            {
+              kind: 'task',
+              reference: 'fixture-related-task',
+              title: 'Sketch an imaginary plan',
+              state: 'todo',
+              isResolved: false,
+            },
+            {
+              kind: 'issue',
+              reference:
+                'https://github.com/fictional-team/paper-boat/issues/97',
+              title: 'Build an imaginary tracker',
+              state: 'open',
+              isResolved: false,
+            },
+          ],
+          search: hasQuery
+            ? [
+                {
+                  kind: 'task',
+                  reference: 'fixture-search-task',
+                  title: 'Inspect an imagined task',
+                  state: 'todo',
+                  isResolved: false,
+                },
+              ]
+            : [],
+        }),
+      )
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const currentSession = {
+    ...session('session-current', 'Prepare an imagined feature'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare an imagined feature',
+      priority: null,
+    },
+  }
+  const matchingSession = {
+    ...session('session-matching', 'Imagined active session'),
+    task: {
+      id: 'fixture-matching-task',
+      number: 42,
+      title: 'Imagined active task',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({ revision: 1, sessions: [currentSession, matchingSession] })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  const valueSetter = Reflect.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value',
+  )?.set
+  if (valueSetter === undefined) throw new Error('Input value setter not found')
+  await act(async () => {
+    Reflect.apply(valueSetter, input, ['#imaginary'])
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 200))
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    groups: Array.from(
+      container.querySelectorAll<HTMLElement>('.wait-palette-group'),
+      (group) => ({
+        title: group.getAttribute('aria-label'),
+        candidateTitles: Array.from(
+          group.querySelectorAll<HTMLElement>('[data-wait-candidate-title]'),
+          (title) => title.textContent,
+        ),
+      }),
+    ),
+    filterHint:
+      container.querySelector('.wait-palette-filter-hint')?.textContent ?? null,
+    requests: fetchMock.mock.calls
+      .map(([request]) => requestUrl(request))
+      .filter((url) => url.includes('/wait-candidates')),
+  })
+  expect(snapshot()).toEqual({
+    groups: [
+      {
+        title: 'TQ TASKS',
+        candidateTitles: [
+          'Sketch an imaginary plan',
+          'Inspect an imagined task',
+        ],
+      },
+    ],
+    filterHint: '# tq task',
+    requests: [
+      '/api/sessions/session-current/wait-candidates',
+      '/api/sessions/session-current/wait-candidates?q=imaginary',
     ],
   })
 })
@@ -7311,15 +7450,23 @@ it('selects a WaitPalette candidate with the keyboard', async () => {
     dispatchKey(input, 'ArrowDown')
     await flushAsyncState()
   })
+  const activeRow = container.querySelector<HTMLButtonElement>(
+    '.wait-palette-row[data-active="true"]',
+  )
+  if (activeRow === null)
+    throw new Error('Active candidate row was not rendered')
   await act(async () => {
-    dispatchKey(input, 'Enter')
+    dispatchKey(activeRow, ' ')
     await flushAsyncState()
   })
 
   const snapshot = () => ({
     activeCandidateTitles: Array.from(
-      container.querySelectorAll('.wait-palette-row[data-active="true"]'),
-      (row) => row.querySelector('strong')?.textContent ?? null,
+      container.querySelectorAll<HTMLButtonElement>(
+        '.wait-palette-row[data-active="true"]',
+      ),
+      (row) =>
+        row.querySelector('[data-wait-candidate-title]')?.textContent ?? null,
     ),
     selectedCandidateTitles: Array.from(
       container.querySelectorAll('.wait-palette-chip-title'),

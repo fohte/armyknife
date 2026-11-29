@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction } from 'react'
+import { type Dispatch, type SetStateAction, useRef } from 'react'
 
 import { AppWorkspaceLaterOverlays } from '#app-workspace-later-overlays'
 import type { BoardProject, WorkTypeNavGroup } from '#board-model'
@@ -150,6 +150,7 @@ export function AppWorkspace({
   newSession,
   paletteShortcut,
 }: AppWorkspaceProps) {
+  const mainFocusRef = useRef<HTMLElement>(null)
   const closeConfirmationSession = state.closeConfirmationSession
   const mobileUpdateNotice =
     state.isMobile && updateNoticeVersion !== null ? (
@@ -263,7 +264,7 @@ export function AppWorkspace({
     />
   )
   const main = (
-    <main className="agent-watch-main">
+    <main className="agent-watch-main" ref={mainFocusRef} tabIndex={-1}>
       {state.view === 'inbox' ? (
         <InboxConversationPanes
           inboxProps={inboxProps}
@@ -394,6 +395,7 @@ export function AppWorkspace({
           laterSubmissionInFlight={actions.laterSubmissionInFlight}
           laterTimes={state.laterTimes}
           laterTimesError={state.laterTimesError}
+          mainFocusRef={mainFocusRef}
           onBackNow={actions.submitBackNow}
           onCancel={actions.closeLater}
           onCloseWaitPalette={actions.closeWaitPalette}
