@@ -28,6 +28,7 @@ function areConversationMessagePropsEqual(
         previous.actions?.rewind === next.actions?.rewind &&
         previous.onSelectSession === next.onSelectSession &&
         previous.onRewind === next.onRewind &&
+        previous.messageActionsOpen === next.messageActionsOpen &&
         previous.sessions === next.sessions
       )
     case 'peer':
@@ -41,6 +42,7 @@ function areConversationMessagePropsEqual(
         previous.onCommandStarted === next.onCommandStarted &&
         previous.sessionId === next.sessionId &&
         previous.onRewind === next.onRewind &&
+        previous.messageActionsOpen === next.messageActionsOpen &&
         previous.sessions === next.sessions
       )
     case 'question':

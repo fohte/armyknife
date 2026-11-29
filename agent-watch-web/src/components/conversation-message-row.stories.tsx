@@ -44,6 +44,18 @@ export const AssistantMessage: Story = {
   name: 'The assistant message shows formatted conversation text',
 }
 
+export const AssistantMessageActionsAreVisible: Story = {
+  name: 'The assistant message toolbar offers link and text copying',
+  args: {
+    message: {
+      type: 'assistant',
+      id: 'message-fixture',
+      text: 'The example check is ready for review.',
+    },
+    messageActionsOpen: true,
+  },
+}
+
 export const NarrationInConversation: Story = {
   name: 'Narration follows the conversation in lighter text',
   args: {

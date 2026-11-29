@@ -159,17 +159,19 @@ it('reveals desktop copy actions while the pointer is over the message', async (
   ).toEqual('0\n1')
 })
 
-it('reveals desktop copy actions when a button receives keyboard focus', () => {
+it('reveals desktop copy actions when the message receives keyboard focus', () => {
   render()
+  const message = container.querySelector<HTMLElement>('.message-actions')
   const toolbar = container.querySelector<HTMLElement>(
     '.message-actions-toolbar',
   )
   const button = toolbar?.querySelector<HTMLButtonElement>('button')
-  button?.focus()
+  message?.focus()
 
-  expect(
-    toolbar === null ? 'missing' : getComputedStyle(toolbar).opacity,
-  ).toEqual('1')
+  const opacity =
+    toolbar === null ? 'missing' : getComputedStyle(toolbar).opacity
+  const buttonTabIndex = String(button?.tabIndex ?? 'missing')
+  expect(`${opacity}\n${buttonTabIndex}`).toEqual('1\n0')
 })
 
 it('opens the mobile actions sheet after a touch long press', async () => {
@@ -191,14 +193,14 @@ it('opens the mobile actions sheet after a touch long press', async () => {
     await new Promise((resolve) => setTimeout(resolve, 550))
   })
 
-  const dialog = container.querySelector('[role="dialog"]')
+  const dialog = document.body.querySelector('[role="dialog"]')
   expect(
     `${dialog?.getAttribute('aria-label') ?? ''}\n${Array.from(
       dialog?.querySelectorAll('[role="menuitem"]') ?? [],
     )
       .map((item) => item.textContent)
       .join('\n')}`,
-  ).toEqual('Message actions\nCopy link\nCopy text')
+  ).toEqual('Message actions\nCopy link\nCopy text\nCancel')
 })
 
 it('opens the touch actions sheet in the desktop layout', async () => {
@@ -221,8 +223,9 @@ it('opens the touch actions sheet in the desktop layout', async () => {
   })
 
   expect(
-    container.querySelector('[role="dialog"]')?.getAttribute('aria-label') ??
-      '',
+    document.body
+      .querySelector('[role="dialog"]')
+      ?.getAttribute('aria-label') ?? '',
   ).toEqual('Message actions')
 })
 
@@ -251,7 +254,7 @@ it('cancels the mobile actions sheet when a touch ends early', async () => {
     await new Promise((resolve) => setTimeout(resolve, 550))
   })
 
-  expect(container.querySelector('[role="dialog"]') !== null).toEqual(false)
+  expect(document.body.querySelector('[role="dialog"]') !== null).toEqual(false)
 })
 
 it('cancels the mobile actions sheet when a touch moves', async () => {
@@ -283,7 +286,7 @@ it('cancels the mobile actions sheet when a touch moves', async () => {
     await new Promise((resolve) => setTimeout(resolve, 550))
   })
 
-  expect(container.querySelector('[role="dialog"]') !== null).toEqual(false)
+  expect(document.body.querySelector('[role="dialog"]') !== null).toEqual(false)
 })
 
 it('does not open the mobile actions sheet for a mouse press', () => {
@@ -299,5 +302,55 @@ it('does not open the mobile actions sheet for a mouse press', () => {
       }),
     )
   })
-  expect(container.querySelector('[role="dialog"]') !== null).toEqual(false)
+  expect(document.body.querySelector('[role="dialog"]') !== null).toEqual(false)
+})
+
+it('does not restart long press from the portal sheet', async () => {
+  render({ isMobile: true, menuOpen: true })
+  const cancel = document.body.querySelector<HTMLButtonElement>(
+    '.message-actions-cancel',
+  )
+  act(() => {
+    cancel?.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 8,
+        pointerType: 'touch',
+        button: 0,
+      }),
+    )
+    cancel?.click()
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 550))
+  })
+
+  expect(document.body.querySelector('[role="dialog"]') !== null).toEqual(false)
+})
+
+it.each([
+  ['a markdown link', <a href="/fixture">fixture link</a>],
+  ['inline code', <code>fixture()</code>],
+])('preserves native long press on %s', async (_target, child) => {
+  render({
+    isMobile: true,
+    children: <p>{child}</p>,
+  })
+  const message = container.querySelector('.message-actions')
+  const target = message?.querySelector('a, code')
+  act(() => {
+    target?.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 9,
+        pointerType: 'touch',
+        button: 0,
+      }),
+    )
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 550))
+  })
+
+  expect(document.body.querySelector('[role="dialog"]') !== null).toEqual(false)
 })

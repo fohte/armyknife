@@ -73,6 +73,33 @@ export const TextOnlyMessageIsDisplayed: Story = {
   },
 }
 
+export const UserMessageActionsAreVisible: Story = {
+  name: 'The user message toolbar offers link and text copying',
+  args: {
+    message: {
+      type: 'user',
+      id: 'message-fixture',
+      text: 'Please inspect the example output.',
+    },
+    sessionId: 'session-fixture',
+    messageActionsOpen: true,
+  },
+}
+
+export const PhoneUserMessageActionsAreVisible: Story = {
+  name: 'The phone user message sheet offers link and text copying',
+  args: {
+    isMobile: true,
+    message: {
+      type: 'user',
+      id: 'message-fixture',
+      text: 'Please inspect the example output.',
+    },
+    sessionId: 'session-fixture',
+    messageActionsOpen: true,
+  },
+}
+
 export const NavigationTargetIsHighlighted: Story = {
   name: "The user's message is outlined after keyboard navigation",
   args: {

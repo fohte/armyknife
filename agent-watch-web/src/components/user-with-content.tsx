@@ -56,6 +56,7 @@ export function UserWithContent({
   rewindMenuOpen = false,
   navigationHighlighted = false,
   commandOutputHighlighted = false,
+  messageActionsOpen = false,
   conversationIndex,
 }: {
   message: UserMessage
@@ -73,6 +74,7 @@ export function UserWithContent({
   rewindMenuOpen?: boolean
   navigationHighlighted?: boolean
   commandOutputHighlighted?: boolean
+  messageActionsOpen?: boolean
   conversationIndex?: number
 }) {
   const content: UserContentPart[] =
@@ -192,6 +194,7 @@ export function UserWithContent({
         messageId={message.type === 'queued_user' ? undefined : message.id}
         sessionId={sessionId}
         text={draftText}
+        menuOpen={messageActionsOpen}
       >
         {content.map((part, partIndex) =>
           part.type === 'text' ? (

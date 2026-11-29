@@ -53,7 +53,7 @@ function copyTextToClipboard(text: string): Promise<boolean> {
     )
 }
 
-export function useCopyToClipboard(text: string) {
+export function useCopyToClipboard(defaultText = '') {
   const [status, setStatus] = useState<CopyStatus>('idle')
   const resetTimeoutRef = useRef<number | null>(null)
 
@@ -66,7 +66,8 @@ export function useCopyToClipboard(text: string) {
     [],
   )
 
-  const copy = () => {
+  const copy = (text = defaultText) => {
+    setStatus('idle')
     void copyTextToClipboard(text).then((copied) => {
       setStatus(copied ? 'copied' : 'failed')
       if (resetTimeoutRef.current !== null) {

@@ -2,7 +2,11 @@ import '#components/message-actions.css'
 
 import { Button } from '@fohte/ui/button'
 import { Copy, Link2 } from 'lucide-react'
-import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
+import type {
+  FocusEvent as ReactFocusEvent,
+  PointerEvent as ReactPointerEvent,
+  ReactNode,
+} from 'react'
 import { useEffect, useRef, useState } from 'react'
 
 import { MessageActionsFeedback } from '#components/message-actions-feedback'
@@ -16,6 +20,13 @@ type MessageActionsProps = {
   messageId?: string | undefined
   isMobile: boolean
   menuOpen?: boolean | undefined
+}
+
+function preservesNativeLongPress(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    target.closest('a, button, code, pre, [role="button"]') !== null
+  )
 }
 
 function getMessageLink(sessionId: string, messageId: string): string {
@@ -35,7 +46,9 @@ export function MessageActions({
   menuOpen = false,
 }: MessageActionsProps) {
   const [touchMenuOpen, setTouchMenuOpen] = useState(false)
-  const [desktopActionsReady, setDesktopActionsReady] = useState(false)
+  const [keyboardActionsAvailable, setKeyboardActionsAvailable] =
+    useState(false)
+  const [preventNativeSelection, setPreventNativeSelection] = useState(false)
   const [lastCopiedAction, setLastCopiedAction] = useState<
     'link' | 'text' | null
   >(null)
@@ -45,24 +58,12 @@ export function MessageActions({
     y: number
     timeout: ReturnType<typeof setTimeout>
   } | null>(null)
-  const copyText = useCopyToClipboard(text)
-  const copyLink = useCopyToClipboard(
-    sessionId === undefined || messageId === undefined
-      ? ''
-      : getMessageLink(sessionId, messageId),
-  )
+  const { status: copyStatus, copy } = useCopyToClipboard()
   const hasLink = sessionId !== undefined && messageId !== undefined
   const hasText = text.trim() !== ''
   const isActionsSheetOpen =
     hasText && (touchMenuOpen || (isMobile && menuOpen))
-  const showDesktopActions =
-    hasText && !isMobile && (menuOpen || desktopActionsReady)
-  const lastCopiedStatus =
-    lastCopiedAction === 'link'
-      ? copyLink.status
-      : lastCopiedAction === 'text'
-        ? copyText.status
-        : 'idle'
+  const lastCopiedStatus = lastCopiedAction === null ? 'idle' : copyStatus
   const copiedActionLabel = lastCopiedAction === 'link' ? 'link' : 'text'
   const statusMessage =
     lastCopiedStatus === 'idle'
@@ -80,10 +81,6 @@ export function MessageActions({
     [],
   )
 
-  useEffect(() => {
-    setDesktopActionsReady(true)
-  }, [])
-
   function clearLongPress(pointerId?: number) {
     const start = pointerStart.current
     if (
@@ -94,6 +91,7 @@ export function MessageActions({
     }
     clearTimeout(start.timeout)
     pointerStart.current = null
+    setPreventNativeSelection(false)
   }
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
@@ -101,6 +99,7 @@ export function MessageActions({
       !hasText ||
       event.pointerType !== 'touch' ||
       event.button !== 0 ||
+      preservesNativeLongPress(event.target) ||
       (event.target instanceof Element &&
         event.target.closest('[role="dialog"]') !== null)
     ) {
@@ -119,6 +118,7 @@ export function MessageActions({
       y: event.clientY,
       timeout,
     }
+    setPreventNativeSelection(true)
   }
 
   function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
@@ -134,27 +134,48 @@ export function MessageActions({
 
   function copyMessageText() {
     setLastCopiedAction('text')
-    copyText.copy()
+    copy(text)
     setTouchMenuOpen(false)
+    setPreventNativeSelection(false)
   }
 
   function copyMessageLink() {
+    if (sessionId === undefined || messageId === undefined) return
     setLastCopiedAction('link')
-    copyLink.copy()
+    copy(getMessageLink(sessionId, messageId))
     setTouchMenuOpen(false)
+    setPreventNativeSelection(false)
+  }
+
+  function handleBlurCapture(event: ReactFocusEvent<HTMLDivElement>) {
+    if (
+      event.relatedTarget instanceof Node &&
+      event.currentTarget.contains(event.relatedTarget)
+    ) {
+      return
+    }
+    setKeyboardActionsAvailable(false)
   }
 
   return (
     <div
       className="message-actions"
       data-menu-open={menuOpen ? 'true' : undefined}
+      data-prevent-native-selection={
+        preventNativeSelection ? 'true' : undefined
+      }
       onContextMenu={(event) => {
         if (
           hasText &&
+          !preservesNativeLongPress(event.target) &&
           (isMobile || touchMenuOpen || pointerStart.current !== null)
         ) {
           event.preventDefault()
         }
+      }}
+      onBlurCapture={handleBlurCapture}
+      onFocusCapture={() => {
+        setKeyboardActionsAvailable(true)
       }}
       onPointerCancel={(event) => {
         clearLongPress(event.pointerId)
@@ -164,16 +185,24 @@ export function MessageActions({
       onPointerUp={(event) => {
         clearLongPress(event.pointerId)
       }}
+      aria-label="Message"
+      role="group"
+      tabIndex={hasText && !isMobile ? 0 : undefined}
     >
       {children}
-      {showDesktopActions && statusMessage === '' ? (
+      {hasText && !isMobile && statusMessage === '' ? (
         <div
           aria-label="Message actions"
+          aria-hidden={!menuOpen && !keyboardActionsAvailable}
           className="message-actions-toolbar"
           role="group"
         >
           {hasLink ? (
-            <button type="button" onClick={copyMessageLink}>
+            <button
+              tabIndex={menuOpen || keyboardActionsAvailable ? 0 : -1}
+              type="button"
+              onClick={copyMessageLink}
+            >
               <Link2 aria-hidden="true" size={13} />
               Copy link
             </button>
@@ -181,6 +210,7 @@ export function MessageActions({
           <button
             aria-label="Copy text"
             title="Copy text"
+            tabIndex={menuOpen || keyboardActionsAvailable ? 0 : -1}
             type="button"
             onClick={copyMessageText}
           >
@@ -195,8 +225,11 @@ export function MessageActions({
         <MobileSheet
           className="message-actions-sheet"
           label="Message actions"
+          portal
+          stopPropagation
           onClose={() => {
             setTouchMenuOpen(false)
+            setPreventNativeSelection(false)
           }}
         >
           <div
@@ -204,7 +237,9 @@ export function MessageActions({
             className="message-actions-menu"
             role="menu"
           >
-            <div className="message-actions-preview">{text}</div>
+            <div className="message-actions-preview" role="presentation">
+              {text}
+            </div>
             {hasLink ? (
               <Button
                 type="button"
@@ -227,10 +262,12 @@ export function MessageActions({
             </Button>
             <Button
               className="message-actions-cancel"
+              role="menuitem"
               type="button"
               variant="plain"
               onClick={() => {
                 setTouchMenuOpen(false)
+                setPreventNativeSelection(false)
               }}
             >
               Cancel

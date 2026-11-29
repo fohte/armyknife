@@ -62,6 +62,7 @@ export type ConversationMessageRowProps = {
   sessionId?: string
   sessions: readonly SessionLinkTarget[]
   now?: Date
+  messageActionsOpen?: boolean
 }
 
 export function renderConversationMessage({
@@ -83,6 +84,7 @@ export function renderConversationMessage({
   sessionId,
   sessions,
   now,
+  messageActionsOpen = false,
 }: ConversationMessageRowProps): ReactNode {
   if (message.type === 'file_attachment') {
     return (
@@ -105,6 +107,7 @@ export function renderConversationMessage({
         canRewind={actions?.rewind === true}
         sessionEngine={sessionEngine}
         onRewind={onRewind}
+        messageActionsOpen={messageActionsOpen}
         {...(conversationIndex === undefined ? {} : { conversationIndex })}
         {...(now === undefined ? {} : { now })}
       />
@@ -160,6 +163,7 @@ export function renderConversationMessage({
           messageId={message.type === 'assistant' ? message.id : undefined}
           sessionId={sessionId}
           text={message.text}
+          menuOpen={messageActionsOpen}
         >
           <MarkdownMessage
             {...(effectiveImageSources === undefined
