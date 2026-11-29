@@ -15,6 +15,7 @@ pub(super) struct TimedClaudeEvent {
 pub(super) enum ClaudeEffect {
     FlushTools,
     AssistantText {
+        id: Option<String>,
         text: String,
     },
     Narration {
@@ -31,6 +32,7 @@ pub(super) enum ClaudeEffect {
         images: Vec<UserContentPart>,
         use_user_marker: bool,
         simplify_slash_command: bool,
+        id: Option<String>,
         rewind_id: Option<String>,
     },
     ToolAction {

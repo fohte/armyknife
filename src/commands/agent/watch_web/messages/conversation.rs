@@ -585,6 +585,7 @@ mod tests {
         .unwrap();
         let expected_message = if expected_confirmed_prompt_id.is_some() {
             ChatItem::UserWithContent {
+                id: Some("fixture-user-message".to_owned()),
                 content: vec![
                     UserContentPart::Text {
                         text: "Inspect this image.".to_owned(),

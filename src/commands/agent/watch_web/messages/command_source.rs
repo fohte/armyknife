@@ -74,6 +74,7 @@ mod tests {
     fn finds_markdown_source_in_rendered_message_and_card_fields() {
         let messages = vec![
             ChatItem::Assistant {
+                id: None,
                 text: "assistant text".to_string(),
             },
             ChatItem::Narration {
@@ -85,6 +86,7 @@ mod tests {
                 thinking_duration_ms: Some(58),
             },
             ChatItem::User {
+                id: None,
                 text: "user text".to_string(),
                 rewind_id: None,
                 queued_prompt_id: None,
