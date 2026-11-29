@@ -15,12 +15,15 @@ use crate::commands::agent::types::Session;
 use axum::Router;
 
 pub(super) mod answer_images;
+mod around;
 mod background_task_outputs;
 mod background_tasks;
 mod command_source;
 mod conversation;
+mod epoch_cursor;
 mod incremental;
 mod items;
+mod messages_api;
 mod parser;
 mod pending_permissions;
 mod proposals;
@@ -2156,6 +2159,135 @@ mod tests {
         (status, content_type, serde_json::from_str(&body).unwrap())
     }
 
+    fn expected_transcript_messages(indices: std::ops::Range<usize>) -> Vec<serde_json::Value> {
+        indices
+            .map(|index| {
+                let turn = index / 2;
+                if index.is_multiple_of(2) {
+                    let id = format!("fixture-user-{turn}");
+                    json!({
+                        "type": "user",
+                        "id": id,
+                        "rewindId": id,
+                        "text": format!("Fixture user message {turn}"),
+                    })
+                } else {
+                    json!({
+                        "type": "assistant",
+                        "id": format!("fixture-assistant-{turn}"),
+                        "text": format!("Fixture assistant message {turn}"),
+                    })
+                }
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn messages_route_returns_around_window_for_message_outside_initial_tail() {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = directory.path().join("fixture.jsonl");
+        let mut previous_id = None;
+        let mut records = Vec::new();
+        for turn in 0..125 {
+            let user_id = format!("fixture-user-{turn}");
+            records.push(
+                json!({
+                    "type": "user",
+                    "uuid": user_id,
+                    "parentUuid": previous_id,
+                    "origin": {"kind": "human"},
+                    "message": {"content": format!("Fixture user message {turn}")},
+                })
+                .to_string(),
+            );
+            let assistant_id = format!("fixture-assistant-{turn}");
+            records.push(
+                json!({
+                    "type": "assistant",
+                    "uuid": assistant_id,
+                    "parentUuid": user_id,
+                    "message": {"content": [{"type": "text", "text": format!("Fixture assistant message {turn}")}]},
+                })
+                .to_string(),
+            );
+            previous_id = Some(assistant_id);
+        }
+        std::fs::write(&transcript_path, records.join("\n")).unwrap();
+
+        let mut session = stored_session();
+        session.engine = Engine::Claude;
+        session.transcript_path = Some(transcript_path);
+        let router = routes_with_queued_prompts_and_peer_out_messages(
+            move |id| Ok((id == "fixture-session").then(|| session.clone())),
+            |_| Ok(None),
+            |_| Ok(Vec::new()),
+            |_| Ok(Vec::new()),
+            |_, _| Ok(()),
+        );
+        let (status, content_type, mut response) =
+            message_response_with_query(&router, "?around=fixture-user-25").await;
+        let epoch_token = response["epoch"].as_str().unwrap().to_owned();
+        let epoch = response["epoch"].as_str().map(|_| "epoch");
+        let older_cursor = response["olderCursor"].as_str().map(|_| "epoch");
+        let stable_digest = response["stableDigest"].as_str().map(|_| "digest");
+        response["epoch"] = json!(epoch);
+        response["olderCursor"] = json!(older_cursor);
+        response["stableDigest"] = json!(stable_digest);
+        let expected_messages = expected_transcript_messages(30..71);
+
+        assert_eq!(
+            (status, content_type, response),
+            (
+                StatusCode::OK,
+                Some("application/json".to_owned()),
+                json!({
+                    "messages": expected_messages,
+                    "backgroundTasks": [],
+                    "start": 0,
+                    "total": 220,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                    "stableStart": 0,
+                    "stableEnd": 21,
+                    "stableDigest": "digest",
+                    "epoch": "epoch",
+                    "olderCursor": "epoch",
+                    "newerCount": 179,
+                }),
+            ),
+        );
+
+        let (newer_status, newer_content_type, mut newer_response) =
+            message_response_with_query(&router, &format!("?from=41&limit=10&epoch={epoch_token}"))
+                .await;
+        let newer_epoch = newer_response["epoch"].as_str().map(|_| "epoch");
+        let newer_older_cursor = newer_response["olderCursor"].as_str().map(|_| "epoch");
+        let newer_stable_digest = newer_response["stableDigest"].as_str().map(|_| "digest");
+        newer_response["epoch"] = json!(newer_epoch);
+        newer_response["olderCursor"] = json!(newer_older_cursor);
+        newer_response["stableDigest"] = json!(newer_stable_digest);
+        let newer_messages = expected_transcript_messages(71..81);
+
+        assert_eq!(
+            (newer_status, newer_content_type, newer_response),
+            (
+                StatusCode::OK,
+                Some("application/json".to_owned()),
+                json!({
+                    "messages": newer_messages,
+                    "backgroundTasks": [],
+                    "start": 41,
+                    "total": 220,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                    "stableDigest": null,
+                    "epoch": "epoch",
+                    "olderCursor": "epoch",
+                }),
+            ),
+        );
+    }
+
     #[rstest]
     #[case::before_requires_limit("/sessions/fixture-session/messages?before=2")]
     #[case::from_rejects_limit("/sessions/fixture-session/messages?from=2&limit=1")]
@@ -2168,6 +2300,16 @@ mod tests {
     #[case::stable_end_must_not_precede_start(
         "/sessions/fixture-session/messages?from=1&stableStart=1&stableEnd=0&stableDigest=fixture"
     )]
+    #[case::around_rejects_range_parameters(
+        "/sessions/fixture-session/messages?around=fixture-message&limit=20"
+    )]
+    #[case::around_rejects_from_epoch(
+        "/sessions/fixture-session/messages?around=fixture-message&from=2&epoch=fixture-epoch"
+    )]
+    #[case::around_rejects_epoch_older_cursor(
+        "/sessions/fixture-session/messages?around=fixture-message&limit=20&epoch=fixture-epoch&olderCursor=fixture-epoch"
+    )]
+    #[case::around_rejects_empty_id("/sessions/fixture-session/messages?around=")]
     #[tokio::test]
     async fn messages_route_rejects_incompatible_range_parameters(#[case] uri: &str) {
         let session = stored_session();

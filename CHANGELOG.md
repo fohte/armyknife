@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.1.1043](https://github.com/fohte/armyknife/compare/v0.1.1042...v0.1.1043) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** fetch messages around an ID ([#2524](https://github.com/fohte/armyknife/issues/2524)) ([2770e7b](https://github.com/fohte/armyknife/commit/2770e7b8e68199288ed0d102569d3bb1e93e8b2e))
+
+## [0.1.1042](https://github.com/fohte/armyknife/compare/v0.1.1041...v0.1.1042) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** open linked messages ([#2522](https://github.com/fohte/armyknife/issues/2522)) ([e7f6a55](https://github.com/fohte/armyknife/commit/e7f6a5566cb9b38fe75189f2dfa12f3e0898c93f))
+
+## [0.1.1041](https://github.com/fohte/armyknife/compare/v0.1.1040...v0.1.1041) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** show session context ([#2520](https://github.com/fohte/armyknife/issues/2520)) ([b80389a](https://github.com/fohte/armyknife/commit/b80389a902e5413870ad05d80e6e49ba15289371))
+
 ## [0.1.1040](https://github.com/fohte/armyknife/compare/v0.1.1039...v0.1.1040) (2026-11-29)
 
 

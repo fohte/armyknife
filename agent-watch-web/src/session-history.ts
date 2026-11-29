@@ -4,6 +4,7 @@ import type { SessionView } from '#session-navigation'
 
 export type SessionHistoryState = {
   selectedId: string | null
+  messageId: string | null
   view: SessionView
   conversationOpen: boolean
   newSessionMode: 'form' | 'palette' | null
@@ -30,6 +31,9 @@ function isSessionHistoryState(value: unknown): value is SessionHistoryState {
     record !== null &&
     (typeof record['selectedId'] === 'string' ||
       record['selectedId'] === null) &&
+    (record['messageId'] === undefined ||
+      record['messageId'] === null ||
+      typeof record['messageId'] === 'string') &&
     (record['view'] === 'inbox' || record['view'] === 'board') &&
     typeof record['conversationOpen'] === 'boolean' &&
     (record['newSessionMode'] === undefined ||
@@ -46,6 +50,7 @@ function readPreviousNavigation(value: unknown): SessionHistoryState | null {
   if (!isSessionHistoryState(previousNavigation)) return null
   return {
     ...previousNavigation,
+    messageId: previousNavigation.messageId ?? null,
     newSessionMode: previousNavigation.newSessionMode ?? null,
   }
 }
@@ -53,10 +58,13 @@ function readPreviousNavigation(value: unknown): SessionHistoryState | null {
 function readSessionHistoryState(url: URL): SessionHistoryState {
   const view = url.searchParams.get('view')
   const newSession = url.searchParams.get('newSession')
+  const messageId = url.searchParams.get('message')
   return {
     selectedId: url.searchParams.get('session'),
+    messageId,
     view: view === 'board' ? 'board' : 'inbox',
-    conversationOpen: url.searchParams.get('screen') === 'conversation',
+    conversationOpen:
+      url.searchParams.get('screen') === 'conversation' || messageId !== null,
     newSessionMode:
       newSession === 'form' || newSession === 'palette' ? newSession : null,
   }
@@ -65,11 +73,15 @@ function readSessionHistoryState(url: URL): SessionHistoryState {
 function sessionHistoryUrl(state: SessionHistoryState, currentUrl: URL): URL {
   const url = new URL(currentUrl)
   url.searchParams.delete('session')
+  url.searchParams.delete('message')
   url.searchParams.delete('view')
   url.searchParams.delete('screen')
   url.searchParams.delete('newSession')
   if (state.selectedId !== null) {
     url.searchParams.set('session', state.selectedId)
+  }
+  if (state.messageId !== null) {
+    url.searchParams.set('message', state.messageId)
   }
   if (state.view === 'board') {
     url.searchParams.set('view', 'board')
@@ -124,15 +136,23 @@ export function useSessionHistory() {
 
   const navigate = useCallback(
     (update: StateUpdate, mode: HistoryMode = 'push') => {
-      const nextState =
+      const currentState = stateRef.current
+      const requestedState =
         typeof update === 'function' ? update(stateRef.current) : update
-      const previousState = stateRef.current
+      const nextState =
+        requestedState.selectedId !== currentState.selectedId
+          ? { ...requestedState, messageId: null }
+          : requestedState
+      const previousState = currentState
       stateRef.current = nextState
       writeSessionHistory(nextState, mode, previousState)
       setState(nextState)
     },
     [],
   )
+  const clearLinkedMessage = useCallback(() => {
+    navigate((current) => ({ ...current, messageId: null }), 'replace')
+  }, [navigate])
 
   const backToInbox = useCallback(() => {
     const currentState = stateRef.current
@@ -142,12 +162,20 @@ export function useSessionHistory() {
       currentState.view === 'inbox' &&
       previousNavigation?.selectedId === currentState.selectedId &&
       previousNavigation.view === 'inbox' &&
+      previousNavigation.messageId === null &&
       !previousNavigation.conversationOpen
     ) {
       window.history.back()
       return
     }
-    navigate((current) => ({ ...current, conversationOpen: false }), 'replace')
+    navigate(
+      (current) => ({
+        ...current,
+        messageId: null,
+        conversationOpen: false,
+      }),
+      'replace',
+    )
   }, [navigate])
 
   const backFromNewSession = useCallback(() => {
@@ -181,6 +209,7 @@ export function useSessionHistory() {
     ...state,
     backFromNewSession,
     backToInbox,
+    clearLinkedMessage,
     navigate,
     replaceNewSessionWithSession,
   }
