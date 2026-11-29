@@ -264,6 +264,11 @@ export function useUndeliveredPromptActions({
       }
 
       const failureDetails = [...new Set(Object.values(nextErrors))]
+      const failedMessageCount = Object.keys(nextErrors).length
+      const failureSummary =
+        failedMessageCount < uniqueMessageIds.length
+          ? `${String(failedMessageCount)} of ${String(uniqueMessageIds.length)} messages failed: ${failureDetails.join('; ')}`
+          : failureDetails.join('; ')
       if (failureDetails.length > 0 && actionFeedback !== null) {
         const prefix =
           resumeError === null
@@ -278,7 +283,7 @@ export function useUndeliveredPromptActions({
           run: () =>
             Promise.resolve({
               status: 'undeliveredMessageActionFailed',
-              error: `${prefix}: ${failureDetails.join('; ')}`,
+              error: `${prefix}: ${failureSummary}`,
               retryable: false,
             }),
         })
