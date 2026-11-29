@@ -24,6 +24,7 @@ type AsyncActionFeedbackHostProps = {
   openInTerminal: (id: number) => void
   openSession?: (id: number) => void
   showCommandOutput: (id: number) => void
+  openDraftConflict?: (id: number) => void
 }
 
 export function AsyncActionFeedbackHost({
@@ -45,6 +46,7 @@ export function AsyncActionFeedbackHost({
   openInTerminal,
   openSession,
   showCommandOutput,
+  openDraftConflict = () => undefined,
 }: AsyncActionFeedbackHostProps) {
   const ordered = [...actions].sort(
     (left, right) => right.createdAt - left.createdAt,
@@ -119,6 +121,9 @@ export function AsyncActionFeedbackHost({
                   })}
               onShowOutput={() => {
                 showCommandOutput(id)
+              }}
+              onCompareDraftConflict={() => {
+                openDraftConflict(id)
               }}
             />
           )

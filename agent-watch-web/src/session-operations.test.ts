@@ -1213,6 +1213,56 @@ it.each([
   expect(actual).toEqual({ type: 'error', message: testCase.expected })
 })
 
+it.each([
+  {
+    name: 'save',
+    type: 'review_document_save' as const,
+  },
+  {
+    name: 'finish',
+    type: 'review_document_finish' as const,
+  },
+])(
+  'preserves the revision conflict code when $name fails',
+  async ({ type }) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockResolvedValue(
+        Response.json(
+          {
+            code: 'review_document_changed',
+            error: 'The saved draft has a newer revision.',
+          },
+          { status: 409 },
+        ),
+      ),
+    )
+
+    const result = await submitSessionOperation({
+      type,
+      sessionId: session.id,
+      id: 'fixture-review-document',
+      revision: 'fixture-original-revision',
+      frontmatter: { submit: true },
+      body: 'Example draft',
+    })
+    const actual = result.match(
+      () => ({ type: 'success' as const }),
+      (error) => ({
+        type: 'error' as const,
+        code: 'code' in error ? (error.code ?? null) : null,
+        message: error.message,
+      }),
+    )
+
+    expect(actual).toEqual({
+      type: 'error',
+      code: 'review_document_changed',
+      message: 'The saved draft has a newer revision.',
+    })
+  },
+)
+
 it('marks a stale PR target failure as non-retryable', async () => {
   vi.stubGlobal(
     'fetch',

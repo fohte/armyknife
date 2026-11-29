@@ -68,6 +68,7 @@ export function AsyncActionFeedbackProvider({
   )
   const closeActionHandlers = useRef(createCloseActionHandlers())
   const openSessionHandlers = useRef(new Map<number, () => void>())
+  const draftConflictHandlers = useRef(new Map<number, () => void>())
   const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>())
 
   const removeActionResources = useCallback((id: number) => {
@@ -78,6 +79,7 @@ export function AsyncActionFeedbackProvider({
     retryHandlers.current.delete(id)
     closeActionHandlers.current.delete(id)
     openSessionHandlers.current.delete(id)
+    draftConflictHandlers.current.delete(id)
   }, [])
 
   const dismissToast = useCallback((id: number) => {
@@ -180,6 +182,9 @@ export function AsyncActionFeedbackProvider({
       closeActionHandlers.current.register(id, options)
       if (options.kind === 'launch') {
         openSessionHandlers.current.set(id, options.onOpenSession)
+      }
+      if (options.onOpenDraftConflict !== undefined) {
+        draftConflictHandlers.current.set(id, options.onOpenDraftConflict)
       }
       setActions((current) => [
         {
@@ -373,6 +378,10 @@ export function AsyncActionFeedbackProvider({
     openSessionHandlers.current.get(id)?.()
   }, [])
 
+  const openDraftConflict = useCallback((id: number) => {
+    draftConflictHandlers.current.get(id)?.()
+  }, [])
+
   useEffect(
     () => () => {
       timers.current.forEach(clearTimeout)
@@ -412,6 +421,7 @@ export function AsyncActionFeedbackProvider({
         reviewDiscardAgain,
         openInTerminal,
         openSession,
+        openDraftConflict,
       }}
     >
       {children}
@@ -434,6 +444,7 @@ export function AsyncActionFeedbackProvider({
         openInTerminal={openInTerminal}
         openSession={openSession}
         showCommandOutput={requestCommandOutput}
+        openDraftConflict={openDraftConflict}
       />
     </AsyncActionFeedbackContext.Provider>
   )
