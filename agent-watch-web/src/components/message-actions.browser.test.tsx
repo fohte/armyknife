@@ -263,7 +263,7 @@ it('keeps desktop actions accessible while a pointer-focused button retains focu
   expect(actual).toEqual('1\nfalse\n0\ntrue\ntrue')
 })
 
-it('preserves native text selection on a phone long press', async () => {
+it('does not intercept simulated touch long-press events on phone message text', async () => {
   render({ isMobile: true, menuOpen: false })
   const message = container.querySelector<HTMLElement>('.message-actions')
   const text = message?.querySelector('p')
