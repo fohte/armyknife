@@ -128,16 +128,8 @@ pub(super) fn resolve_transcript_messages(
             && prompt.action_event_kind.is_some()
         {
             let timestamp = match message {
-                ChatItem::User {
-                    id: None,
-                    timestamp,
-                    ..
-                }
-                | ChatItem::UserWithContent {
-                    id: None,
-                    timestamp,
-                    ..
-                }
+                ChatItem::User { timestamp, .. }
+                | ChatItem::UserWithContent { timestamp, .. }
                 | ChatItem::Event { timestamp, .. } => timestamp.clone(),
                 _ => None,
             };
@@ -161,26 +153,32 @@ pub(super) fn resolve_transcript_messages(
             }
             continue;
         }
-        let (timestamp, from, rewind_id) = match message {
+        let (id, timestamp, from, rewind_id) = match message {
             ChatItem::User {
-                id: None,
+                id,
                 timestamp,
                 from,
                 rewind_id,
                 ..
             }
             | ChatItem::UserWithContent {
+                id,
                 timestamp,
                 from,
                 rewind_id,
                 ..
-            } => (timestamp.clone(), from.clone(), rewind_id.clone()),
+            } => (
+                id.clone(),
+                timestamp.clone(),
+                from.clone(),
+                rewind_id.clone(),
+            ),
             _ => continue,
         };
         let content = user_content(prompt);
         *message = if prompt.attachments.is_empty() {
             ChatItem::User {
-                id: None,
+                id,
                 text: prompt.content.clone(),
                 from,
                 timestamp,
@@ -189,7 +187,7 @@ pub(super) fn resolve_transcript_messages(
             }
         } else {
             ChatItem::UserWithContent {
-                id: None,
+                id,
                 content,
                 from,
                 timestamp,
@@ -305,6 +303,44 @@ mod tests {
         );
     }
 
+    #[test]
+    fn recorded_action_kind_matches_an_id_bearing_user_message() {
+        let message_id = "armyknife-action:fixture-message-teal";
+        let timestamp = Some("2026-06-01T12:05:00+00:00".to_owned());
+        let mut messages = [ChatItem::User {
+            id: Some("fixture-user-record".to_owned()),
+            text: add_id_marker("Vibe mode turned on", message_id),
+            from: None,
+            timestamp: timestamp.clone(),
+            rewind_id: Some("fixture-turn".to_owned()),
+            queued_prompt_id: None,
+        }];
+        let prompt = WatchWebQueuedPrompt {
+            id: 9,
+            message_id: Some(message_id.to_owned()),
+            content: "Vibe mode turned on".to_owned(),
+            action_event_kind: Some(WatchWebActionEventKind::VibeModeOn),
+            attachments: Vec::new(),
+            resolved: false,
+            sent_at: Utc::now(),
+        };
+
+        let resolved = resolve_transcript_messages(&mut messages, &[prompt]);
+
+        assert_eq!(
+            (messages, resolved),
+            (
+                [ChatItem::Event {
+                    kind: EventKind::Armyknife,
+                    text: "Vibe mode turned on".to_owned(),
+                    failed: false,
+                    timestamp,
+                }],
+                vec![9],
+            ),
+        );
+    }
+
     #[rstest]
     #[case::vibe(
         "<armyknife-vibe-mode-on>watch-web からユーザーが vibe mode を on にしました。</armyknife-vibe-mode-on>"
@@ -375,11 +411,11 @@ mod tests {
         let message_id = "armyknife-action:fixture-message-violet";
         let content = "<armyknife-todo-completed>A recorded request.</armyknife-todo-completed>";
         let mut messages = [ChatItem::User {
-            id: None,
+            id: Some("fixture-turn:0".to_owned()),
             text: add_id_marker(content, message_id),
             from: None,
             timestamp: Some("2026-06-01T12:05:00+00:00".to_owned()),
-            rewind_id: None,
+            rewind_id: Some("fixture-turn".to_owned()),
             queued_prompt_id: None,
         }];
         let prompts = [WatchWebQueuedPrompt {
@@ -400,11 +436,11 @@ mod tests {
             (
                 vec![13],
                 [ChatItem::User {
-                    id: None,
+                    id: Some("fixture-turn:0".to_owned()),
                     text: content.to_owned(),
                     from: None,
                     timestamp: Some("2026-06-01T12:05:00+00:00".to_owned()),
-                    rewind_id: None,
+                    rewind_id: Some("fixture-turn".to_owned()),
                     queued_prompt_id: Some(message_id.to_owned()),
                 }],
             ),
@@ -415,7 +451,7 @@ mod tests {
     fn transcript_attachments_are_replaced_with_the_saved_attachment_list() {
         let message_id = "fixture-message-lilac";
         let mut messages = [ChatItem::User {
-            id: None,
+            id: Some("fixture-user-message".to_owned()),
             text: add_id_marker(
                 indoc::indoc! {"
                     User request.
@@ -427,7 +463,7 @@ mod tests {
             ),
             from: None,
             timestamp: Some("2026-06-01T12:05:00+00:00".to_owned()),
-            rewind_id: None,
+            rewind_id: Some("fixture-user-message".to_owned()),
             queued_prompt_id: None,
         }];
         let prompts = [WatchWebQueuedPrompt {
@@ -455,7 +491,7 @@ mod tests {
             (
                 vec![12],
                 [ChatItem::UserWithContent {
-                    id: None,
+                    id: Some("fixture-user-message".to_owned()),
                     content: vec![
                         UserContentPart::Text {
                             text: "User request.".to_owned(),
@@ -470,7 +506,7 @@ mod tests {
                     ],
                     from: None,
                     timestamp: Some("2026-06-01T12:05:00+00:00".to_owned()),
-                    rewind_id: None,
+                    rewind_id: Some("fixture-user-message".to_owned()),
                     queued_prompt_id: Some(message_id.to_owned()),
                 }],
             ),
