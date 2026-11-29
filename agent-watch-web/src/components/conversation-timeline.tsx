@@ -24,6 +24,7 @@ type ConversationTimelineProps = {
   hasOlderMessages: boolean
   loading: boolean
   loadingOlder: boolean
+  isMobile?: boolean
   messageCount: number
   messages: readonly ConversationTimelineMessage[]
   newerMessages?: readonly ConversationTimelineMessage[]
@@ -49,6 +50,7 @@ export function ConversationTimeline({
   hasOlderMessages,
   loading,
   loadingOlder,
+  isMobile = false,
   messageCount,
   messages,
   newerMessages = [],
@@ -200,6 +202,9 @@ export function ConversationTimeline({
       ref={scrollRef}
       className="conversation-scroll"
       aria-live="polite"
+      aria-label="Conversation messages"
+      role="region"
+      tabIndex={isMobile ? undefined : 0}
       onScroll={handleScroll}
     >
       {hasOlderMessages ? (

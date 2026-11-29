@@ -8,6 +8,7 @@ import type {
 } from '#components/command-result-message'
 import { FileAttachmentCard } from '#components/file-attachment-card'
 import { MarkdownMessage } from '#components/markdown-message'
+import { MessageActions } from '#components/message-actions'
 import { formatMessageTime } from '#components/message-time'
 import { PeerMessage } from '#components/peer-message'
 import {
@@ -64,6 +65,7 @@ export type ConversationMessageRowProps = {
   sessionId?: string
   sessions: readonly SessionLinkTarget[]
   now?: Date
+  messageActionsOpen?: boolean
   undelivered?: UndeliveredMessageProps
 }
 
@@ -86,6 +88,7 @@ export function renderConversationMessage({
   sessionId,
   sessions,
   now,
+  messageActionsOpen = false,
   undelivered,
 }: ConversationMessageRowProps): ReactNode {
   if (message.type === 'file_attachment') {
@@ -104,11 +107,13 @@ export function renderConversationMessage({
     return (
       <UserWithContent
         message={message}
+        isMobile={isMobile}
+        {...(sessionId === undefined ? {} : { sessionId })}
         canRewind={actions?.rewind === true}
         sessionEngine={sessionEngine}
         onRewind={onRewind}
+        messageActionsOpen={messageActionsOpen}
         {...(undelivered === undefined ? {} : { undelivered })}
-        isMobile={isMobile}
         {...(conversationIndex === undefined ? {} : { conversationIndex })}
         {...(now === undefined ? {} : { now })}
       />
@@ -149,6 +154,7 @@ export function renderConversationMessage({
     )
   }
   if (message.type === 'assistant' || message.type === 'narration') {
+    const messageId = message.type === 'assistant' ? message.id : undefined
     const effectiveImageSources =
       message.type === 'assistant'
         ? (imageSources ?? EMPTY_IMAGE_SOURCES)
@@ -162,17 +168,25 @@ export function renderConversationMessage({
         className={className}
         data-message-id={message.type === 'assistant' ? message.id : undefined}
       >
-        <MarkdownMessage
-          {...(effectiveImageSources === undefined
-            ? {}
-            : { imageSources: effectiveImageSources })}
-          {...(sessionId === undefined ? {} : { sessionId })}
-          {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
-          {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
-          mobile={isMobile}
+        <MessageActions
+          isMobile={isMobile}
+          messageId={messageId}
+          sessionId={sessionId}
+          text={message.type === 'assistant' ? message.text : ''}
+          menuOpen={messageActionsOpen}
         >
-          {message.text}
-        </MarkdownMessage>
+          <MarkdownMessage
+            {...(effectiveImageSources === undefined
+              ? {}
+              : { imageSources: effectiveImageSources })}
+            {...(sessionId === undefined ? {} : { sessionId })}
+            {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
+            {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
+            mobile={isMobile}
+          >
+            {message.text}
+          </MarkdownMessage>
+        </MessageActions>
       </article>
     )
   }

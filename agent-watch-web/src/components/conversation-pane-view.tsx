@@ -379,6 +379,7 @@ export function ConversationPaneView({
         }
         loading={loading}
         loadingOlder={loadingOlder}
+        isMobile={isMobile}
         messageCount={conversationMessageCount}
         messages={conversationTimelineMessages}
         newerMessages={newerTimelineMessages}

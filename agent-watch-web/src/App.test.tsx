@@ -1910,7 +1910,8 @@ it('opens the latest messages when the link target is outside the loaded page', 
     scrollIntoView.mock.contexts[index] === latestTarget ? [options] : [],
   )
   const snapshot = () => ({
-    latestMessageVisible: latestTarget?.textContent,
+    latestMessageVisible:
+      latestTarget?.querySelector('.markdown-message')?.textContent,
     linkedMessageLoaded:
       container.querySelector('[data-message-id="fixture-not-loaded"]') !==
       null,
