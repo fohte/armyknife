@@ -151,7 +151,7 @@ export function useNewSessionPanelKeys({
     if (event.key === 'Enter') {
       if (isMobile) return
       event.preventDefault()
-      if (!launchPending) state.start(onStart, state.engine)
+      if (!launchPending) void state.start(onStart, state.engine)
     }
   }
 

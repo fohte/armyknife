@@ -53,13 +53,213 @@ async function flushDirectoryRequest() {
 }
 
 afterEach(() => {
-  if (root !== null) act(() => root?.unmount())
+  if (root !== null) {
+    act(() => currentState?.reset())
+    act(() => root?.unmount())
+  }
   root = null
   currentState = null
   directoryFetchCount = 0
   window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
   container.remove()
   vi.unstubAllGlobals()
+})
+
+async function renderReadyNewSession() {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  container = document.createElement('div')
+  document.body.append(container)
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>((input) => {
+      const url = requestUrl(input)
+      const body = url.startsWith('/api/model-options')
+        ? exampleModelOptions
+        : url.startsWith('/api/directories')
+          ? { directories: [] }
+          : { skills: [] }
+      return Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
+    }),
+  )
+  root = createRoot(container)
+  act(() => root?.render(<NewSessionHarness />))
+  await flushRequests()
+  act(() =>
+    currentState?.chooseDirectory({
+      path: '/fixture/project',
+      source: 'recent',
+    }),
+  )
+}
+
+function textFile(name: string, body = 'fixture bytes') {
+  return new File([body], name, { type: 'text/plain' })
+}
+
+async function addFiles(files: File[]) {
+  act(() => currentState?.addAttachments(files))
+  await vi.waitFor(() => {
+    if (currentState?.isProcessingAttachments !== false)
+      throw new Error('Attachments are still being prepared')
+  })
+}
+
+function attachmentSnapshot() {
+  return currentState?.attachments.map(({ name, size, previewUrl }) => ({
+    name,
+    size,
+    previewUrl: previewUrl === null ? null : 'preview',
+  }))
+}
+
+const firstMessageAttachmentCases: {
+  name: string
+  run: () => Promise<unknown>
+  expected: unknown
+}[] = [
+  {
+    name: 'starts with the encoded first-message attachments',
+    run: async () => {
+      await addFiles([textFile('brief.txt')])
+      const requests: LaunchSessionRequest[] = []
+      await act(async () => {
+        await currentState?.start((request) => requests.push(request))
+      })
+      return { requests }
+    },
+    expected: {
+      requests: [
+        {
+          directory: '/fixture/project',
+          engine: 'claude',
+          worktree: false,
+          initialMessage: '',
+          attachments: [
+            {
+              name: 'brief.txt',
+              mimeType: 'text/plain',
+              size: 12,
+              data: 'Zml4dHVyZSBieXRlcw==',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    name: 'does not start while attachments are still being prepared',
+    run: async () => {
+      const requests: LaunchSessionRequest[] = []
+      act(() => {
+        currentState?.addAttachments([textFile('brief.txt')])
+        void currentState?.start((request) => requests.push(request))
+      })
+      await vi.waitFor(() => {
+        if (currentState?.isProcessingAttachments !== false)
+          throw new Error('Attachments are still being prepared')
+      })
+      return {
+        requests,
+        attachments: attachmentSnapshot(),
+        isProcessingAttachments: currentState?.isProcessingAttachments,
+      }
+    },
+    expected: {
+      requests: [],
+      attachments: [{ name: 'brief.txt', size: 12, previewUrl: null }],
+      isProcessingAttachments: false,
+    },
+  },
+  {
+    name: 'does not start when attachments exceed the limit',
+    run: async () => {
+      await addFiles(
+        Array.from({ length: 17 }, (_, index) =>
+          textFile(`brief-${String(index + 1)}.txt`),
+        ),
+      )
+      const requests: LaunchSessionRequest[] = []
+      await act(async () => {
+        await currentState?.start((request) => requests.push(request))
+      })
+      return {
+        requests,
+        attachmentError: currentState?.attachmentError,
+        attachmentCount: currentState?.attachments.length,
+      }
+    },
+    expected: {
+      requests: [],
+      attachmentError:
+        'brief-17.txt exceeds the limit of 16 attachments per message',
+      attachmentCount: 17,
+    },
+  },
+  {
+    name: 'reset clears the first-message attachments',
+    run: async () => {
+      await addFiles([textFile('brief.txt')])
+      act(() => currentState?.reset())
+      return {
+        attachments: attachmentSnapshot(),
+        selectedDirectory: currentState?.selectedDirectory,
+        attachmentError: currentState?.attachmentError,
+      }
+    },
+    expected: {
+      attachments: [],
+      selectedDirectory: null,
+      attachmentError: null,
+    },
+  },
+  {
+    name: 'clearDraft clears the first-message attachments',
+    run: async () => {
+      await addFiles([textFile('brief.txt')])
+      act(() => currentState?.clearDraft())
+      return {
+        attachments: attachmentSnapshot(),
+        selectedDirectory: currentState?.selectedDirectory,
+        attachmentError: currentState?.attachmentError,
+      }
+    },
+    expected: {
+      attachments: [],
+      selectedDirectory: null,
+      attachmentError: null,
+    },
+  },
+  {
+    name: 'a failed launch keeps the first-message attachments',
+    run: async () => {
+      await addFiles([textFile('brief.txt')])
+      let launchError: string | null = null
+      await act(async () => {
+        await currentState?.start(() => {
+          launchError = 'The session could not be started.'
+          currentState?.setLaunchError(launchError)
+        })
+      })
+      return {
+        attachments: attachmentSnapshot(),
+        launchError: currentState?.error,
+      }
+    },
+    expected: {
+      attachments: [{ name: 'brief.txt', size: 12, previewUrl: null }],
+      launchError: 'The session could not be started.',
+    },
+  },
+]
+
+it.each(firstMessageAttachmentCases)('$name', async ({ run, expected }) => {
+  await renderReadyNewSession()
+  expect(await run()).toEqual(expected)
 })
 
 it('restores a saved draft and clears it back to defaults', async () => {
@@ -376,7 +576,7 @@ it('passes the selected model and effort to the launch handler', async () => {
   })
   const requests: unknown[] = []
   act(() => {
-    currentState?.start((request) => requests.push(request))
+    void currentState?.start((request) => requests.push(request))
   })
   expect(requests).toEqual([
     {
@@ -447,7 +647,7 @@ it('uses profile defaults after clearing an effort unsupported by the default mo
   })
   const requests: unknown[] = []
   act(() => {
-    currentState?.start((request) => requests.push(request))
+    void currentState?.start((request) => requests.push(request))
   })
   expect(requests).toEqual([
     {
@@ -727,7 +927,7 @@ it('passes the overridden engine model and effort selection to launch', async ()
   await flushRequests()
   const launchRequests: LaunchSessionRequest[] = []
   act(() => {
-    currentState?.start((request) => launchRequests.push(request), 'codex')
+    void currentState?.start((request) => launchRequests.push(request), 'codex')
   })
 
   expect(launchRequests).toEqual([

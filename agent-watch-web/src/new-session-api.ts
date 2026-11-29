@@ -1,4 +1,5 @@
 import { requestJson } from '#api-requests'
+import type { EncodedAttachment } from '#components/use-attachments'
 import { postNewSession } from '#new-session-http'
 import type { SkillSuggestion } from '#types'
 
@@ -30,6 +31,7 @@ export type LaunchSessionRequest = {
   model?: string
   reasoningEffort?: string
   initialMessage?: string
+  attachments?: EncodedAttachment[]
 }
 
 type LaunchSessionResponse = { launchId: string }
@@ -132,7 +134,8 @@ export function getSessionModelOptions(engine: SessionEngine) {
 }
 
 export function launchSession(request: LaunchSessionRequest) {
-  const { initialMessage, model, reasoningEffort, ...fields } = request
+  const { initialMessage, model, reasoningEffort, attachments, ...fields } =
+    request
   const body = {
     ...fields,
     ...(model === undefined ? {} : { model }),
@@ -140,6 +143,9 @@ export function launchSession(request: LaunchSessionRequest) {
     ...(initialMessage === undefined || initialMessage.trim().length === 0
       ? {}
       : { initialMessage }),
+    ...(attachments === undefined || attachments.length === 0
+      ? {}
+      : { attachments }),
   }
   return postNewSession(body, isLaunchSessionResponse)
 }

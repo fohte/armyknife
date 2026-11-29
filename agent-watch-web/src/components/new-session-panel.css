@@ -140,7 +140,7 @@
 }
 
 .new-session-panel .composer-add-button {
-  display: none;
+  display: grid;
 }
 
 .new-session-panel .composer-footer {
