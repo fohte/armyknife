@@ -211,7 +211,8 @@
   color: var(--aw-text-muted);
 }
 
-.wait-palette kbd {
+.wait-palette kbd,
+.wait-palette-escape-hint {
   flex: 0 0 auto;
   padding: 1px 5px;
   border: 1px solid var(--aw-border-control);

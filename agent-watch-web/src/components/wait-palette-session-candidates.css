@@ -1,6 +1,5 @@
 .wait-palette-row--session {
   align-items: start;
-  min-height: 72px;
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 8px;
   padding: 5px 16px;
@@ -23,7 +22,13 @@
 }
 
 .wait-palette-row--session .session-row-content.without-status {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: 14px minmax(0, 1fr);
+}
+
+.wait-palette-row--session
+  .session-row-content.without-status
+  .session-content {
+  grid-column: 2;
 }
 
 .wait-palette-session-side {
@@ -51,7 +56,6 @@
 
 @media (max-width: 600px) {
   .wait-palette-overlay[data-mobile='true'] .wait-palette-row--session {
-    min-height: 72px;
     grid-template-columns: minmax(0, 1fr) auto auto;
     gap: 5px;
     padding: 5px 18px;

@@ -69,3 +69,20 @@ export const ASelectedCandidateShowsOnlyItsCheckmark: Story = {
     activeCandidateId: 'pull-request-paper-boat',
   },
 }
+
+export const RecentSessionWithoutDetailsAlignsItsRepository: Story = {
+  name: 'A recent session without details aligns its repository with related sessions',
+  args: {
+    title: 'RECENT',
+    candidates: [
+      {
+        id: 'recent-session-copper-kite',
+        kind: 'session',
+        title: 'Review a quiet harbor',
+        detail: 'copper-kite',
+      },
+    ],
+    selectedIds: [],
+    activeCandidateId: 'recent-session-copper-kite',
+  },
+}

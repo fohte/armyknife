@@ -293,7 +293,7 @@ export function SessionRow({
               <>
                 <span className="session-repo-separator" aria-hidden="true">
                   ·
-                </span>{' '}
+                </span>
                 <RepositoryLabel repository={repo} />
               </>
             ) : null}
