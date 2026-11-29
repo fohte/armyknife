@@ -91,10 +91,11 @@ pub(super) fn resolved_until_done_waits(
             }
             let task_blockers = blockers_by_task.get(task_id)?;
             let target_blockers = summarize_target_blockers(task_blockers, targets);
-            (target_blockers
-                .blockers
-                .iter()
-                .all(|blocker| blocker.state == SessionBlockerState::Resolved))
+            (!target_blockers.blockers.is_empty()
+                && target_blockers
+                    .blockers
+                    .iter()
+                    .all(|blocker| blocker.state == SessionBlockerState::Resolved))
             .then(|| ResolvedUntilDoneWait {
                 session_id: state.session_id.clone(),
                 task_id: task_id.clone(),
@@ -300,21 +301,28 @@ mod tests {
     }
 
     #[rstest]
-    #[case::target_resolved(Some(SessionBlockerState::Resolved), true, true)]
-    #[case::stale_resolved_target(Some(SessionBlockerState::Resolved), false, false)]
-    #[case::target_waiting(Some(SessionBlockerState::Waiting), true, false)]
-    #[case::target_failed(Some(SessionBlockerState::Failed), true, false)]
-    #[case::target_removed(None, true, true)]
+    #[case::target_resolved(Some(SessionBlockerState::Resolved), true, true, true)]
+    #[case::stale_resolved_target(Some(SessionBlockerState::Resolved), false, true, false)]
+    #[case::target_waiting(Some(SessionBlockerState::Waiting), true, true, false)]
+    #[case::target_failed(Some(SessionBlockerState::Failed), true, true, false)]
+    #[case::target_removed(None, true, true, false)]
+    #[case::unrelated_resolved_blocker_does_not_clear_wait(
+        Some(SessionBlockerState::Resolved),
+        true,
+        false,
+        false
+    )]
     fn resolved_targets_release_the_saved_wait(
         until_done_state: WatchWebSessionState,
         blocker_catalog: Vec<SessionBlockerView>,
         #[case] target_state: Option<SessionBlockerState>,
         #[case] blocker_data_is_fresh: bool,
+        #[case] blocker_matches_target: bool,
         #[case] should_clear: bool,
     ) {
         let target_blockers = target_state
             .map(|state| {
-                let mut target = blocker_catalog[0].clone();
+                let mut target = blocker_catalog[usize::from(!blocker_matches_target)].clone();
                 target.state = state;
                 vec![target]
             })
