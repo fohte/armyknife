@@ -68,7 +68,6 @@ function MessageImageSourceProbe({
       discard: () => {},
       getBusyAction: () => null,
       getError: () => undefined,
-      getFailedMessageIds: () => [],
     },
   })
 
@@ -126,7 +125,6 @@ function UndeliveredMessageGroupingProbe({
       discard: () => {},
       getBusyAction: () => null,
       getError: () => undefined,
-      getFailedMessageIds: () => [],
     },
   })
 

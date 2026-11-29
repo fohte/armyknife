@@ -1,4 +1,4 @@
-import { requestPostJson } from '#api-requests'
+import { requestPostJson } from '#session-operation-http'
 
 export function postQueuedPromptAction<T>(
   sessionId: string,

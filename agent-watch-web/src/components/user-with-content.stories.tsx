@@ -265,6 +265,25 @@ export const UndeliveredGroupResend: Story = {
   },
 }
 
+export const UndeliveredError: Story = {
+  name: 'An undelivered message shows its resend error',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-undelivered-message',
+      undelivered: true,
+    },
+    undelivered: {
+      state: 'resend',
+      messageIds: ['fixture-undelivered-message'],
+      error: 'The attachment is unavailable.',
+      onResend: () => undefined,
+      onDiscard: () => undefined,
+    },
+  },
+}
+
 export const UndeliveredPhoneActions: Story = {
   name: 'The phone message gives resend and discard 44 pixel targets',
   args: {

@@ -56,9 +56,12 @@ export default config(
       'no-restricted-syntax': [
         'error',
         {
+          selector: "CallExpression[callee.name='fetch'][arguments.length!=1]",
+          message: 'The shared request abstraction only supports GET requests.',
+        },
+        {
           selector: "NewExpression[callee.name='Request']",
-          message:
-            'Use the shared request abstraction instead of Request directly.',
+          message: 'The shared request abstraction only supports GET requests.',
         },
       ],
     },

@@ -62,7 +62,6 @@ export type UseConversationMessageElementsOptions = {
       messageIds: readonly string[],
     ) => 'resend' | 'discard' | null
     getError: (messageIds: readonly string[]) => string | undefined
-    getFailedMessageIds: (messageIds: readonly string[]) => readonly string[]
   }
 }
 
@@ -246,8 +245,6 @@ export function useConversationMessageElements({
           : [],
       )
       const busyAction = undeliveredPromptActions.getBusyAction(messageIds)
-      const failedMessageIds =
-        undeliveredPromptActions.getFailedMessageIds(messageIds)
       for (const { index: messageIndex } of group.slice(0, -1)) {
         undeliveredStateByIndex.set(messageIndex, {
           state: 'grouped',
@@ -274,7 +271,6 @@ export function useConversationMessageElements({
           actionsReady: actionsReady && !isSessionResuming,
           canResume: actions?.resume !== false && actions?.startup !== 'stuck',
           ...(error === undefined ? {} : { error }),
-          ...(failedMessageIds.length === 0 ? {} : { failedMessageIds }),
           onResend: undeliveredPromptActions.resend,
           onDiscard: undeliveredPromptActions.discard,
         })

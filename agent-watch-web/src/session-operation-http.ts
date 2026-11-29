@@ -1,6 +1,6 @@
 import { err, ok, ResultAsync } from 'neverthrow'
 
-import { errorFromResponse } from '#api-requests'
+import { errorFromResponse, jsonFromResponse } from '#api-requests'
 import { isJsonValue } from '#json-value'
 import { LATER_PRESET_OPTIONS } from '#session-navigation'
 import type {
@@ -52,6 +52,20 @@ function toError(error: unknown): SessionOperationError {
   return error instanceof Error
     ? error
     : new Error('Session operation failed', { cause: error })
+}
+
+export function requestPostJson<T>(
+  url: string,
+  validate: (value: unknown) => value is T,
+  options: { signal?: AbortSignal } = {},
+) {
+  return ResultAsync.fromPromise(
+    fetch(url, {
+      method: 'POST',
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    }),
+    toError,
+  ).andThen((response) => jsonFromResponse(response, validate))
 }
 
 function postAction(

@@ -103,9 +103,10 @@ export function jsonFromResponse<T>(
   )
 }
 
-function requestResponse(url: string, init?: RequestInit) {
+function requestResponse(url: string, signal?: AbortSignal) {
   return ResultAsync.fromPromise(
-    init === undefined ? fetch(url) : fetch(url, init),
+    // eslint-disable-next-line no-restricted-syntax -- Request adds only cancellation and keeps this request GET-only.
+    signal === undefined ? fetch(url) : fetch(new Request(url, { signal })),
     toError,
   )
 }
@@ -115,21 +116,9 @@ export function requestJson<T>(
   validate: (value: unknown) => value is T,
   options: { signal?: AbortSignal } = {},
 ) {
-  return requestResponse(
-    url,
-    options.signal === undefined ? undefined : { signal: options.signal },
-  ).andThen((response) => jsonFromResponse(response, validate))
-}
-
-export function requestPostJson<T>(
-  url: string,
-  validate: (value: unknown) => value is T,
-  options: { signal?: AbortSignal } = {},
-) {
-  return requestResponse(url, {
-    method: 'POST',
-    ...(options.signal === undefined ? {} : { signal: options.signal }),
-  }).andThen((response) => jsonFromResponse(response, validate))
+  return requestResponse(url, options.signal).andThen((response) =>
+    jsonFromResponse(response, validate),
+  )
 }
 
 export function requestUtf8Text(url: string) {

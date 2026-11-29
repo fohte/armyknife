@@ -17,6 +17,7 @@ function isAborted(signal: AbortSignal) {
 function waitForResumeAction(
   onResume: () => Promise<boolean>,
   signal: AbortSignal,
+  deadline: number,
 ): Promise<boolean | null> {
   return new Promise((resolve) => {
     const timeoutRef: { current: number | null } = { current: null }
@@ -30,9 +31,12 @@ function waitForResumeAction(
     const abort = () => {
       finish(null)
     }
-    timeoutRef.current = window.setTimeout(() => {
-      finish(false)
-    }, resumeActionTimeoutMs)
+    timeoutRef.current = window.setTimeout(
+      () => {
+        finish(false)
+      },
+      Math.max(0, deadline - Date.now()),
+    )
     signal.addEventListener('abort', abort, { once: true })
     if (isAborted(signal)) {
       abort()
@@ -98,9 +102,8 @@ function wait(milliseconds: number, signal: AbortSignal) {
 async function waitForSessionToRun(
   sessionId: string,
   signal: AbortSignal,
+  deadline: number,
 ): Promise<string | null> {
-  const deadline = Date.now() + 35_000
-
   while (!isAborted(signal) && Date.now() < deadline) {
     const pollController = new AbortController()
     const abortPoll = () => {
@@ -109,10 +112,13 @@ async function waitForSessionToRun(
     let timedOut = false
     const pollTimedOut = () => timedOut
     signal.addEventListener('abort', abortPoll, { once: true })
-    const timeout = window.setTimeout(() => {
-      timedOut = true
-      pollController.abort()
-    }, actionPollTimeoutMs)
+    const timeout = window.setTimeout(
+      () => {
+        timedOut = true
+        pollController.abort()
+      },
+      Math.min(actionPollTimeoutMs, deadline - Date.now()),
+    )
     const result = await requestJson(
       `/api/sessions/${encodeURIComponent(sessionId)}/actions`,
       isSessionActions,
@@ -131,7 +137,7 @@ async function waitForSessionToRun(
     if (result.value.startup === 'stuck') {
       return 'The session could not be resumed.'
     }
-    await wait(250, signal)
+    await wait(Math.min(250, deadline - Date.now()), signal)
   }
 
   return isAborted(signal) ? null : 'The session did not resume in time.'
@@ -197,6 +203,7 @@ export function useUndeliveredPromptActions({
 
       const nextErrors: Record<string, string> = {}
       let resumeError: string | null = null
+      let attemptedResendCount = 0
       const finish = () => {
         controllersRef.current.delete(controller)
         if (!mountedRef.current || sessionIdRef.current !== runSessionId) return
@@ -211,13 +218,18 @@ export function useUndeliveredPromptActions({
       const isRunStale = () =>
         isAborted(signal) || sessionIdRef.current !== runSessionId
       if (resume) {
-        const resumed = await waitForResumeAction(onResume, signal)
+        const resumeDeadline = Date.now() + resumeActionTimeoutMs
+        const resumed = await waitForResumeAction(
+          onResume,
+          signal,
+          resumeDeadline,
+        )
         if (resumed === null || isRunStale()) {
           finish()
           return
         }
         resumeError = resumed
-          ? await waitForSessionToRun(runSessionId, signal)
+          ? await waitForSessionToRun(runSessionId, signal, resumeDeadline)
           : 'The session could not be resumed.'
       }
       if (isRunStale()) {
@@ -235,6 +247,7 @@ export function useUndeliveredPromptActions({
             finish()
             return
           }
+          if (action === 'resend') attemptedResendCount += 1
           const result = await postQueuedPromptAction(
             runSessionId,
             messageId,
@@ -265,17 +278,24 @@ export function useUndeliveredPromptActions({
 
       const failureDetails = [...new Set(Object.values(nextErrors))]
       const failedMessageCount = Object.keys(nextErrors).length
+      const unsentMessageCount = uniqueMessageIds.length - attemptedResendCount
+      const resendFailureSummary =
+        unsentMessageCount > 0
+          ? `Resend stopped after ${String(attemptedResendCount)} of ${String(uniqueMessageIds.length)} messages; ${String(unsentMessageCount)} ${unsentMessageCount === 1 ? 'message was' : 'messages were'} not sent: ${failureDetails.join('; ')}`
+          : `Resend failed for message ${String(attemptedResendCount)} of ${String(uniqueMessageIds.length)}: ${failureDetails.join('; ')}`
       const failureSummary =
-        failedMessageCount < uniqueMessageIds.length
-          ? `${String(failedMessageCount)} of ${String(uniqueMessageIds.length)} messages failed: ${failureDetails.join('; ')}`
-          : failureDetails.join('; ')
+        action === 'resend' && resumeError === null
+          ? resendFailureSummary
+          : failedMessageCount < uniqueMessageIds.length
+            ? `${String(failedMessageCount)} of ${String(uniqueMessageIds.length)} messages failed: ${failureDetails.join('; ')}`
+            : failureDetails.join('; ')
       if (failureDetails.length > 0 && actionFeedback !== null) {
         const prefix =
-          resumeError === null
-            ? action === 'resend'
-              ? 'Resend failed'
-              : 'Discard failed'
-            : 'Resume and resend failed'
+          resumeError === null ? 'Discard failed' : 'Resume and resend failed'
+        const error =
+          action === 'resend' && resumeError === null
+            ? failureSummary
+            : `${prefix}: ${failureSummary}`
         actionFeedback.start({
           kind: 'undelivered_message',
           sessionId: runSessionId,
@@ -283,7 +303,7 @@ export function useUndeliveredPromptActions({
           run: () =>
             Promise.resolve({
               status: 'undeliveredMessageActionFailed',
-              error: `${prefix}: ${failureSummary}`,
+              error,
               retryable: false,
             }),
         })
@@ -301,21 +321,9 @@ export function useUndeliveredPromptActions({
   )
   const discard = useCallback(
     (messageIds: readonly string[]) => {
-      const failedMessageIds = messageIds.filter(
-        (id) => errors[id] !== undefined,
-      )
-      void run(
-        failedMessageIds.length > 0 ? failedMessageIds : messageIds,
-        'discard',
-        false,
-      )
+      void run(messageIds, 'discard', false)
     },
-    [errors, run],
-  )
-  const getFailedMessageIds = useCallback(
-    (messageIds: readonly string[]) =>
-      messageIds.filter((id) => errors[id] !== undefined),
-    [errors],
+    [run],
   )
 
   const getBusyAction = useCallback(
@@ -342,5 +350,5 @@ export function useUndeliveredPromptActions({
     [errors],
   )
 
-  return { discard, getBusyAction, getError, getFailedMessageIds, resend }
+  return { discard, getBusyAction, getError, resend }
 }
