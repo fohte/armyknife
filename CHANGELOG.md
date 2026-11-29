@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.1.1040](https://github.com/fohte/armyknife/compare/v0.1.1039...v0.1.1040) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent:** keep Codex parent transcript path ([#2517](https://github.com/fohte/armyknife/issues/2517)) ([66d0452](https://github.com/fohte/armyknife/commit/66d0452bfb4a747b224a234364524ea1aa88941b))
+
+## [0.1.1039](https://github.com/fohte/armyknife/compare/v0.1.1038...v0.1.1039) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agent:** ignore Codex dialog rows as drafts ([#2516](https://github.com/fohte/armyknife/issues/2516)) ([09c475f](https://github.com/fohte/armyknife/commit/09c475fb68c8a529dc6857bf89c66072acfae109))
+
+## [0.1.1038](https://github.com/fohte/armyknife/compare/v0.1.1037...v0.1.1038) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** add stable message IDs ([#2514](https://github.com/fohte/armyknife/issues/2514)) ([f382ae2](https://github.com/fohte/armyknife/commit/f382ae22883a31202c0ee7d9bc82bd6429d2f9a7))
+
+## [0.1.1037](https://github.com/fohte/armyknife/compare/v0.1.1036...v0.1.1037) (2026-11-29)
+
+
+### Bug Fixes
+
+* **gh/pr-merge:** block merge with open lower PRs ([#2512](https://github.com/fohte/armyknife/issues/2512)) ([921d136](https://github.com/fohte/armyknife/commit/921d1367e77402b7f89ef9d892d542a6e957de95))
+
 ## [0.1.1036](https://github.com/fohte/armyknife/compare/v0.1.1035...v0.1.1036) (2026-11-29)
 
 

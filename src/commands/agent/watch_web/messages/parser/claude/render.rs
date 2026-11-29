@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::super::super::ChatItem;
 use super::super::cards::{CardKind, CardTimeline, TimedCard, cards_from_sources};
-use super::super::{ToolSummary, append_text_with_image_directory, classifier, tool_target};
+use super::super::{ToolSummary, append_assistant_text_with_id, classifier, tool_target};
 use super::events::{ClaudeEffect, TimedClaudeEvent};
 use super::questions::{apply_question_answers, mark_questions_cancelled};
 use super::state::{ClaudeParserState, ToolUse};
@@ -193,15 +193,8 @@ fn render_timed_event(
     for effect in &event.effects {
         match effect {
             ClaudeEffect::FlushTools => tools.flush_into(items),
-            ClaudeEffect::AssistantText { text, .. } => {
-                append_text_with_image_directory(
-                    items,
-                    text.clone(),
-                    false,
-                    None,
-                    context.image_directory,
-                    None,
-                );
+            ClaudeEffect::AssistantText { id, text } => {
+                append_assistant_text_with_id(items, text.clone(), id.clone());
             }
             ClaudeEffect::Narration { text, duration_ms } => {
                 tools.flush_into(items);
@@ -219,6 +212,7 @@ fn render_timed_event(
                 images,
                 use_user_marker,
                 simplify_slash_command,
+                id,
                 rewind_id,
             } => {
                 let marker = use_user_marker
@@ -233,14 +227,14 @@ fn render_timed_event(
                     }
                     classification => classification,
                 };
-                super::super::append_classification_with_rewind_id(
+                let _ = super::super::append_classification(
                     items,
                     classification,
                     images.clone(),
                     context.image_directory,
                     context.additions.parent,
                     event.timestamp,
-                    rewind_id.clone(),
+                    super::super::TextMessageIds::new(id.clone(), rewind_id.clone()),
                 );
             }
             ClaudeEffect::ToolAction {
