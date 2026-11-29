@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1023](https://github.com/fohte/armyknife/compare/v0.1.1022...v0.1.1023) (2026-11-29)
+
+
+### Features
+
+* **agent-watch-web:** allow file drops ([#2479](https://github.com/fohte/armyknife/issues/2479)) ([5a0d459](https://github.com/fohte/armyknife/commit/5a0d4594a7cc4be0f4271eb0918db883f18e3b4a))
+
 ## [0.1.1022](https://github.com/fohte/armyknife/compare/v0.1.1021...v0.1.1022) (2026-11-29)
 
 
