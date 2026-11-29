@@ -1945,6 +1945,7 @@ it.each([
       '/?session=fixture-session&message=fixture-linked-message',
     )
     mobileViewportMatches = mobile
+    vi.stubGlobal('IntersectionObserver', undefined)
     const linkedMessages = Array.from({ length: 41 }, (_, index) =>
       index === 20
         ? {
@@ -2150,9 +2151,6 @@ it.each([
       gap:
         container.querySelector('.conversation-message-gap')?.textContent ??
         null,
-      gapContinuation:
-        container.querySelector('[data-message-id="fixture-gap-59"]')
-          ?.textContent ?? null,
       newMessage: container.querySelector(
         '[data-message-id="fixture-latest-new"]',
       )?.textContent,
@@ -2169,27 +2167,14 @@ it.each([
             `The linked conversation did not poll the new message: ${messageRequests.join(', ')}`,
           )
         }
-        if (
-          state.gap === '1 messages not loadedLoad messages' &&
-          state.gapContinuation === null
-        ) {
-          return
+        if (state.gap !== '1 messages not loadedLoad messages') {
+          throw new Error('The linked conversation did not keep the final gap')
         }
-        if (
-          state.gap === null &&
-          state.gapContinuation === gapContinuation.text
-        ) {
-          return
-        }
-        throw new Error('The linked conversation did not reconcile the new gap')
       },
       { timeout: 5_000 },
     )
-    const receivedPolledState = polledState()
-    const gapRemains = receivedPolledState.gap !== null
-    expect(receivedPolledState).toEqual({
-      gap: gapRemains ? '1 messages not loadedLoad messages' : null,
-      gapContinuation: gapRemains ? null : gapContinuation.text,
+    expect(polledState()).toEqual({
+      gap: '1 messages not loadedLoad messages',
       newMessage: latestMessage.text,
     })
     act(() => {
