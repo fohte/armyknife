@@ -32,7 +32,7 @@ const openBesideModifier =
     : 'Ctrl'
 const expectedCardText =
   `Inspect an example workflowPM · claudePlan · Review the sample configuration. · 2m` +
-  `P2 #24Inspect the example workflow +2sample-org/example-service` +
+  `P2 #24Inspect the example workflow +2…/example-service` +
   `Click to open · ${openBesideModifier}-click to open beside`
 
 function repositoryLabelText(container: ParentNode | null) {
@@ -222,7 +222,9 @@ it('shortens a long repository owner while keeping its name visible', async () =
   await act(async () => {
     await new Promise<void>((resolve) => {
       requestAnimationFrame(() => {
-        requestAnimationFrame(resolve)
+        requestAnimationFrame(() => {
+          resolve()
+        })
       })
     })
   })
@@ -346,7 +348,7 @@ it('omits the task row when no tq task is linked', () => {
   })
   expect(getActual()).toEqual({
     task: null,
-    repo: 'sample-org/example-service',
+    repo: '…/example-service',
   })
 })
 
