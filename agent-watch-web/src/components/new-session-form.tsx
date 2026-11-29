@@ -37,7 +37,7 @@ export function NewSessionForm({
   const launchPending = pendingLaunch !== null
   const fileDrop = useFileDrop(
     state.addAttachments,
-    !isMobile && pendingLaunch === null,
+    !isMobile && pendingLaunch === null && !state.isPreparingLaunch,
   )
 
   useLayoutEffect(() => {
