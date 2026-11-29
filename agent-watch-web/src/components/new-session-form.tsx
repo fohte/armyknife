@@ -48,6 +48,12 @@ export function NewSessionForm({
       aria-label="New session"
       className="new-session-view"
       data-mobile={isMobile ? 'true' : undefined}
+      onKeyDown={(event) => {
+        if (launchPending && event.key === 'Escape') {
+          event.preventDefault()
+          onClose()
+        }
+      }}
       ref={viewRef}
     >
       <header className="new-session-header">

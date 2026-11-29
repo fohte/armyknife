@@ -200,6 +200,37 @@ it.each([
   expect(headerContents).toEqual(expected)
 })
 
+it.each([
+  {
+    name: 'PC pane focuses the input when it opens',
+    isMobile: false,
+    expectedFocused: true,
+  },
+  {
+    name: 'iPhone pane leaves the input unfocused when it opens',
+    isMobile: true,
+    expectedFocused: false,
+  },
+])('$name', ({ isMobile, expectedFocused }) => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <NewSessionForm
+        state={makeState()}
+        isMobile={isMobile}
+        onClose={() => undefined}
+        onStart={() => undefined}
+      />,
+    )
+  })
+
+  const input = container.querySelector<HTMLTextAreaElement>(
+    '[aria-label="First message"]',
+  )
+  const snapshot = () => ({ isFocused: document.activeElement === input })
+  expect(snapshot()).toEqual({ isFocused: expectedFocused })
+})
+
 async function startSessionFromInput() {
   root = createRoot(container)
   act(() => root?.render(<PendingLaunchFocusForm />))
@@ -214,7 +245,32 @@ async function startSessionFromInput() {
   })
 }
 
-it('shows the starting view after using the send button', async () => {
+it('shows the sent message and starting status after using the send button', async () => {
+  await startSessionFromInput()
+  const line = container.querySelector('.async-action-item--line')
+  const snapshot = () => ({
+    message: container.querySelector('.chat-user-message')?.textContent ?? null,
+    line: Array.from(line?.querySelectorAll('strong, span') ?? [])
+      .map((element) => element.textContent)
+      .join(' '),
+    replyPlaceholder: container.querySelector<HTMLTextAreaElement>(
+      '[aria-label="Message"]',
+    )?.placeholder,
+    replyDisabled: container.querySelector<HTMLTextAreaElement>(
+      '[aria-label="Message"]',
+    )?.disabled,
+    startButton: container.querySelector('[aria-label="Start session"]'),
+  })
+  expect(snapshot()).toEqual({
+    message: 'A sent first message',
+    line: 'Starting Claude Code in /Users/example/work/service… You can leave this page. We’ll let you know when it starts.',
+    replyPlaceholder: 'Reply once the session starts',
+    replyDisabled: true,
+    startButton: null,
+  })
+})
+
+it('focuses the starting view after using the send button', async () => {
   await startSessionFromInput()
   const timeline = container.querySelector<HTMLElement>(
     '.new-session-starting-timeline',
