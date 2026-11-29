@@ -1,4 +1,11 @@
-import { act, type ReactNode, StrictMode, useRef, useState } from 'react'
+import {
+  act,
+  type ReactNode,
+  StrictMode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -764,6 +771,38 @@ function renderHeaderWithWorktreePath(
       '.conversation-worktree-path-trigger, .session-branch',
     ),
   )
+}
+
+function renderLinkedWindowView(
+  messages: readonly ChatItem[],
+  latestMessages: readonly ChatItem[],
+  onBackToLatest: () => void,
+) {
+  renderedSessionIds.add(session.id)
+  root ??= createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionLinkContextHarness
+        sessions={[]}
+        onSelectSession={() => undefined}
+      >
+        <ConversationPaneView
+          session={session}
+          messages={messages}
+          start={0}
+          latestMessages={latestMessages}
+          latestStart={100}
+          linkedWindow
+          onBackToLatest={onBackToLatest}
+          actions={actions}
+          loading={false}
+          error={null}
+          onAction={() => Promise.resolve(true)}
+          onSelectSession={() => undefined}
+        />
+      </SessionLinkContextHarness>,
+    )
+  })
 }
 
 function getCompactingStatusSnapshot() {
@@ -1934,6 +1973,435 @@ it('posts a message when randomUUID is unavailable', async () => {
       },
     ],
     alert: null,
+  })
+})
+
+it('clears linked pages when a replacement message lookup fails', async () => {
+  const firstMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-first-linked-message',
+    text: 'The first linked message.',
+  }
+  const tailMessages = Array.from({ length: 100 }, (_, index) => ({
+    type: 'assistant' as const,
+    id: `fixture-window-tail-${String(index)}`,
+    text: `Tail message ${String(index)}.`,
+  }))
+  let setSecondLink: (() => void) | undefined
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (
+      url ===
+      '/api/sessions/sample-session/messages?around=fixture-first-linked-message'
+    ) {
+      return Promise.resolve(
+        jsonResponse({
+          messages: [firstMessage],
+          backgroundTasks: [],
+          start: 0,
+          total: 120,
+          hasUnansweredProposal: false,
+          activeQuestionIndex: null,
+          epoch: 'fixture-window-epoch',
+        }),
+      )
+    }
+    if (
+      url ===
+      '/api/sessions/sample-session/messages?from=20&limit=100&epoch=fixture-window-epoch'
+    ) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(tailMessages, [], {
+            start: 20,
+            total: 120,
+            epoch: 'fixture-window-epoch',
+          }),
+        ),
+      )
+    }
+    if (
+      url ===
+      '/api/sessions/sample-session/messages?around=fixture-second-linked-message'
+    ) {
+      return Promise.resolve(
+        jsonResponse({ error: 'Temporary message lookup failure.' }, 503),
+      )
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  function LinkedLookupHarness() {
+    const [linkedMessageId, setLinkedMessageId] = useState(
+      'fixture-first-linked-message',
+    )
+    const [refreshKey, setRefreshKey] = useState(0)
+    setSecondLink = () => {
+      setLinkedMessageId('fixture-second-linked-message')
+      setRefreshKey(1)
+    }
+    return (
+      <ConversationPane
+        session={session}
+        refreshKey={refreshKey}
+        sessionTreeRefreshKey={0}
+        linkedMessage={{ id: linkedMessageId, onConsumed: () => undefined }}
+        onSelectSession={() => undefined}
+      />
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <LinkedLookupHarness />
+      </SessionOperationProvider>,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-back-to-latest') !== null &&
+      container.querySelector('[data-message-id="fixture-window-tail-0"]') !==
+        null,
+  )
+  act(() => setSecondLink?.())
+  await waitForState(() =>
+    fetcher.mock.calls.some(([input]) =>
+      requestUrl(input).endsWith(
+        '/messages?around=fixture-second-linked-message',
+      ),
+    ),
+  )
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-back-to-latest') === null &&
+      container.querySelector('[data-message-id="fixture-window-tail-0"]') ===
+        null,
+  )
+
+  const snapshot = () => ({
+    backToLatest: container.querySelector('.conversation-back-to-latest'),
+    staleTailMessages: Array.from(
+      container.querySelectorAll('[data-message-id^="fixture-window-tail-"]'),
+      (element) => element.getAttribute('data-message-id'),
+    ),
+    firstLinkedMessageCount: container.querySelectorAll(
+      '[data-message-id="fixture-first-linked-message"]',
+    ).length,
+    lookupFailures: fetcher.mock.calls
+      .map(([input]) => requestUrl(input))
+      .filter((url) => url.includes('around=fixture-second-linked-message'))
+      .length,
+  })
+  expect(snapshot()).toEqual({
+    backToLatest: null,
+    staleTailMessages: [],
+    firstLinkedMessageCount: 1,
+    lookupFailures: 1,
+  })
+})
+
+it('confirms a linked-window message from the initial tail response', async () => {
+  const queuedPromptId = 'fixture-queued-prompt'
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-linked-message',
+    text: 'The linked message.',
+  }
+  const latestMessages: ChatItem[] = [
+    ...Array.from({ length: 99 }, (_, index) => ({
+      type: 'assistant' as const,
+      id: `fixture-latest-${String(index)}`,
+      text: `Latest message ${String(index)}.`,
+    })),
+    {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'A prompt already sent.' }],
+      queuedPromptId,
+    },
+  ]
+  const messageRequestPaths: string[] = []
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
+    const url = requestUrl(input)
+    if (init?.method === 'POST' && url.endsWith('/messages')) {
+      return Promise.resolve(jsonResponse({ queuedPromptId }))
+    }
+    if (url.includes('/messages?')) {
+      messageRequestPaths.push(url)
+      if (url.includes('around=fixture-linked-message')) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: [linkedMessage],
+            backgroundTasks: [],
+            start: 0,
+            total: 101,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-linked-epoch',
+          }),
+        )
+      }
+      if (url.includes('from=1&limit=100')) {
+        return Promise.resolve(
+          jsonResponse({
+            ...messagesResponse(latestMessages, [], {
+              start: 1,
+              total: 101,
+              epoch: 'fixture-linked-epoch',
+            }),
+          }),
+        )
+      }
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  function PendingMessageHarness() {
+    const { pendingOperations, run } = useSessionOperations()
+    const [openConversation, setOpenConversation] = useState(false)
+    useEffect(() => {
+      void run({
+        type: 'message',
+        sessionId: session.id,
+        content: 'A prompt already queued before opening this link.',
+        queuedPromptId,
+      }).then(() => {
+        setOpenConversation(true)
+      })
+    }, [run])
+    return (
+      <>
+        <output data-testid="pending-message-operations">
+          {pendingOperations.map(({ operation }) => operation.type).join('|')}
+        </output>
+        {openConversation ? (
+          <ConversationPane
+            session={session}
+            refreshKey={0}
+            sessionTreeRefreshKey={0}
+            linkedMessage={{
+              id: 'fixture-linked-message',
+              onConsumed: () => undefined,
+            }}
+            onSelectSession={() => undefined}
+          />
+        ) : null}
+      </>
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <PendingMessageHarness />
+      </SessionOperationProvider>,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-back-to-latest') !== null &&
+      container.querySelector('[data-testid="pending-message-operations"]')
+        ?.textContent === '',
+  )
+
+  const snapshot = () => ({
+    messageRequestPaths,
+    pendingOperations: container.querySelector(
+      '[data-testid="pending-message-operations"]',
+    )?.textContent,
+  })
+  expect(snapshot()).toEqual({
+    messageRequestPaths: [
+      `/api/sessions/sample-session/messages?around=fixture-linked-message&pendingPromptIds=${queuedPromptId}`,
+      `/api/sessions/sample-session/messages?from=1&limit=100&epoch=fixture-linked-epoch&pendingPromptIds=${queuedPromptId}`,
+    ],
+    pendingOperations: '',
+  })
+})
+
+it('confirms a message sent in a linked window from tail polling', async () => {
+  const queuedPromptId = 'fixture-window-prompt'
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-linked-message',
+    text: 'The linked message.',
+  }
+  const initialTailMessages = Array.from({ length: 100 }, (_, index) => ({
+    type: 'assistant' as const,
+    id: `fixture-window-latest-${String(index)}`,
+    text: `Latest message ${String(index)}.`,
+  }))
+  const queuedMessage: ChatItem = {
+    type: 'queued_user',
+    content: [{ type: 'text', text: 'A prompt sent from the linked window.' }],
+    queuedPromptId,
+  }
+  const messageRequestPaths: string[] = []
+  let finishTailPoll: (response: Response) => void = () => {
+    throw new Error('The linked tail poll did not start')
+  }
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
+    const url = requestUrl(input)
+    if (
+      url === '/api/sessions/sample-session/messages' &&
+      init?.method === 'POST'
+    ) {
+      return Promise.resolve(jsonResponse({ queuedPromptId }))
+    }
+    if (url.includes('/messages?')) {
+      messageRequestPaths.push(url)
+      if (
+        url ===
+        '/api/sessions/sample-session/messages?around=fixture-linked-message'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: [linkedMessage],
+            backgroundTasks: [],
+            start: 0,
+            total: 101,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-linked-epoch',
+          }),
+        )
+      }
+      if (
+        url ===
+        '/api/sessions/sample-session/messages?from=1&limit=100&epoch=fixture-linked-epoch'
+      ) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(initialTailMessages, [], {
+              start: 1,
+              total: 101,
+              epoch: 'fixture-linked-epoch',
+            }),
+          ),
+        )
+      }
+      if (
+        url.includes(
+          'from=101&limit=100&epoch=fixture-linked-epoch&pendingPromptIds=',
+        )
+      ) {
+        return new Promise((resolve) => {
+          finishTailPoll = resolve
+        })
+      }
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  function PendingOperationsSnapshot() {
+    const { pendingOperations } = useSessionOperations()
+    return (
+      <output data-testid="pending-window-operations">
+        {pendingOperations
+          .map(({ status, operation }) => `${operation.type}:${status}`)
+          .join('|')}
+      </output>
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <>
+          <PendingOperationsSnapshot />
+          <ConversationPane
+            session={session}
+            refreshKey={0}
+            sessionTreeRefreshKey={0}
+            linkedMessage={{
+              id: 'fixture-linked-message',
+              onConsumed: () => undefined,
+            }}
+            onSelectSession={() => undefined}
+          />
+        </>
+      </SessionOperationProvider>,
+    )
+  })
+  await waitForState(() => {
+    const composer = container.querySelector<HTMLTextAreaElement>(
+      '.conversation-composer textarea',
+    )
+    return (
+      container.querySelector('.conversation-back-to-latest') !== null &&
+      composer instanceof HTMLTextAreaElement &&
+      !composer.disabled
+    )
+  })
+
+  const textarea = requireElement(
+    container.querySelector<HTMLTextAreaElement>(
+      '.conversation-composer textarea',
+    ),
+  )
+  setTextareaValue(textarea, 'A prompt sent from the linked window.')
+  act(() => {
+    dispatchKey(textarea, 'Enter')
+  })
+  await waitForState(
+    () =>
+      container.querySelector('[data-testid="pending-window-operations"]')
+        ?.textContent === 'message:sent' &&
+      messageRequestPaths.some((url) => url.includes('pendingPromptIds=')),
+  )
+  const pollRequest = messageRequestPaths.at(-1)
+  const completePoll = finishTailPoll
+  await act(async () => {
+    completePoll(
+      jsonResponse({
+        messages: [queuedMessage],
+        backgroundTasks: [],
+        start: 101,
+        total: 102,
+        hasUnansweredProposal: false,
+        activeQuestionIndex: null,
+        epoch: 'fixture-linked-epoch',
+        confirmedQueuedPromptIds: [queuedPromptId],
+      }),
+    )
+    await Promise.resolve()
+  })
+  await waitForState(
+    () =>
+      container.querySelector('[data-testid="pending-window-operations"]')
+        ?.textContent === '',
+  )
+
+  const snapshot = () => ({
+    requestPaths: messageRequestPaths,
+    pollRequest,
+    pendingOperations: container.querySelector(
+      '[data-testid="pending-window-operations"]',
+    )?.textContent,
+    queuedMessageVisible:
+      container
+        .querySelector('.conversation-scroll')
+        ?.textContent.includes('A prompt sent from the linked window.') ??
+      false,
+  })
+  expect(snapshot()).toEqual({
+    requestPaths: [
+      '/api/sessions/sample-session/messages?around=fixture-linked-message',
+      '/api/sessions/sample-session/messages?from=1&limit=100&epoch=fixture-linked-epoch',
+      `/api/sessions/sample-session/messages?from=101&limit=100&epoch=fixture-linked-epoch&pendingPromptIds=${queuedPromptId}`,
+    ],
+    pollRequest: `/api/sessions/sample-session/messages?from=101&limit=100&epoch=fixture-linked-epoch&pendingPromptIds=${queuedPromptId}`,
+    pendingOperations: '',
+    queuedMessageVisible: true,
   })
 })
 
@@ -9523,6 +9991,99 @@ it('follows new messages at the bottom without moving a reader who scrolled up',
     afterNewMessage: 400,
     whileReadingEarlierMessages: 40,
     afterReturningToBottom: 600,
+  })
+})
+
+it('follows linked-window updates and resumes after returning to latest', () => {
+  const anchorMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-window-anchor',
+    text: 'Linked context.',
+  }
+  const latestMessages: ChatItem[] = [
+    {
+      type: 'assistant',
+      id: 'fixture-window-latest-1',
+      text: 'The latest response.',
+    },
+  ]
+  const onBackToLatest = vi.fn()
+  renderLinkedWindowView([anchorMessage], latestMessages, onBackToLatest)
+  const scroll = requireElement(
+    container.querySelector<HTMLDivElement>('.conversation-scroll'),
+  )
+  const setHeight = mockScrollDimensions(scroll, 300, 100)
+  renderLinkedWindowView([anchorMessage], latestMessages, onBackToLatest)
+  scrollToPosition(scroll, 200)
+
+  setHeight(400)
+  const afterPoll = [
+    ...latestMessages,
+    {
+      type: 'assistant' as const,
+      id: 'fixture-window-latest-2',
+      text: 'A new response arrived.',
+    },
+  ]
+  renderLinkedWindowView([anchorMessage], afterPoll, onBackToLatest)
+  const followedPoll = scroll.scrollTop
+
+  scrollToPosition(scroll, 40)
+  setHeight(500)
+  renderLinkedWindowView(
+    [anchorMessage],
+    [
+      ...afterPoll,
+      {
+        type: 'assistant',
+        id: 'fixture-window-latest-3',
+        text: 'Another response arrived.',
+      },
+    ],
+    onBackToLatest,
+  )
+  const preservedReadingPosition = scroll.scrollTop
+  act(() => {
+    requireElement(
+      container.querySelector<HTMLButtonElement>(
+        '.conversation-back-to-latest',
+      ),
+    ).click()
+  })
+  const returnedToLatest = scroll.scrollTop
+
+  setHeight(600)
+  renderLinkedWindowView(
+    [anchorMessage],
+    [
+      ...afterPoll,
+      {
+        type: 'assistant',
+        id: 'fixture-window-latest-3',
+        text: 'Another response arrived.',
+      },
+      {
+        type: 'assistant',
+        id: 'fixture-window-latest-4',
+        text: 'The next response arrived.',
+      },
+    ],
+    onBackToLatest,
+  )
+
+  const snapshot = () => ({
+    followedPoll,
+    preservedReadingPosition,
+    returnedToLatest,
+    followsAfterReturning: scroll.scrollTop,
+    backCalls: onBackToLatest.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    followedPoll: 300,
+    preservedReadingPosition: 40,
+    returnedToLatest: 400,
+    followsAfterReturning: 500,
+    backCalls: [[]],
   })
 })
 

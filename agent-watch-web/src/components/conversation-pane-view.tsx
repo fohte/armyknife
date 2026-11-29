@@ -10,10 +10,7 @@ import {
 } from '#async-action-feedback'
 import { useAgentUsageContext } from '#components/agent-usage-context'
 import { ConversationPaneHeader } from '#components/conversation-pane-header'
-import {
-  createConversationTimelineMessages,
-  mergeConversationTimelineMessages,
-} from '#components/conversation-pane-timeline-messages'
+import { createConversationTimelineGroups } from '#components/conversation-pane-timeline-messages'
 import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
 import { ConversationSelectionReply } from '#components/conversation-selection-reply'
 import { ConversationStatusBand } from '#components/conversation-status-band'
@@ -25,9 +22,7 @@ import { renderConversationAsyncActionItems } from '#components/render-conversat
 import { scrollToConversationStatusCard } from '#components/scroll-to-conversation-status-card'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import { SessionUsageRow } from '#components/session-usage-row'
-import { useConversationCommandOutputHighlight } from '#components/use-conversation-command-output-highlight'
 import { useConversationLifecycleBand } from '#components/use-conversation-lifecycle-band'
-import { useConversationMessageHighlight } from '#components/use-conversation-message-highlight'
 import { useConversationPaneComposer } from '#components/use-conversation-pane-composer'
 import { useConversationPaneInput } from '#components/use-conversation-pane-input'
 import { useConversationPaneMessagePages } from '#components/use-conversation-pane-message-elements'
@@ -174,9 +169,17 @@ export function ConversationPaneView({
   const {
     loadOlder,
     onScroll,
+    resumeFollowingLatest,
     scrollRef: conversationScrollRef,
   } = useConversationPaneScrolling({
     messages,
+    newerMessages,
+    newerStart,
+    latestMessages,
+    latestStart,
+    loading,
+    linkedMessageLookupFailed,
+    linkedMessage,
     loadingOlder,
     onLoadOlder,
     onPruneOldMessages,
@@ -186,19 +189,10 @@ export function ConversationPaneView({
     olderCursor,
     isMobile,
   })
-  useConversationMessageHighlight({
-    loading,
-    linkedMessageLookupFailed,
-    linkedMessage,
-    messages,
-    scrollRef: conversationScrollRef,
-  })
-  useConversationCommandOutputHighlight({
-    loading,
-    messages,
-    scrollRef: conversationScrollRef,
-    sessionId: session.id,
-  })
+  const handleBackToLatest = useCallback(() => {
+    resumeFollowingLatest()
+    onBackToLatest()
+  }, [onBackToLatest, resumeFollowingLatest])
   const sessionLinkTargets = useSessionLinkTargets(
     sessions,
     providedSessionLinkTargets,
@@ -267,23 +261,21 @@ export function ConversationPaneView({
   } = messagePages.conversation
   const newerMessageElements = messagePages.newer
   const latestMessageElements = messagePages.latest
-  const conversationTimelineMessages = createConversationTimelineMessages(
-    conversationMessageElements,
-    conversationMessageIndices,
-  )
-  const newerTimelineMessages = mergeConversationTimelineMessages(
-    createConversationTimelineMessages(
-      newerMessageElements.elements,
-      newerMessageElements.conversationMessageIndices,
-    ),
-    createConversationTimelineMessages(
-      latestMessageElements.elements,
-      latestMessageElements.conversationMessageIndices,
-    ),
-  )
-  const newerGapCount = linkedWindow
-    ? Math.max(0, latestStart - (newerStart + newerMessages.length))
-    : 0
+  const timelineGroups = createConversationTimelineGroups({
+    conversation: {
+      elements: conversationMessageElements,
+      conversationMessageIndices,
+    },
+    newer: newerMessageElements,
+    latest: latestMessageElements,
+    newerStart,
+    newerCount: newerMessages.length,
+    latestStart,
+    linkedWindow,
+  })
+  const conversationTimelineMessages = timelineGroups.conversation
+  const newerTimelineMessages = timelineGroups.newer
+  const newerGapCount = timelineGroups.gapCount
   const statusBandState = getConversationStatusBandState({
     session,
     messages,
@@ -409,7 +401,7 @@ export function ConversationPaneView({
           className="conversation-back-to-latest"
           type="button"
           variant="plain"
-          onClick={onBackToLatest}
+          onClick={handleBackToLatest}
         >
           Back to latest
         </Button>

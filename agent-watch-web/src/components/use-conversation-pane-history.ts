@@ -17,6 +17,7 @@ type UseConversationPaneHistoryOptions = {
   conversationSessionId: RefObject<string | null>
   updateConversation: (next: ConversationResponse) => void
   markMessagesLoaded: () => void
+  onOlderPagePrepended?: (count: number) => void
   clearErrors: () => void
   setError: (message: string | null) => void
 }
@@ -28,6 +29,7 @@ export function useConversationPaneHistory({
   conversationSessionId,
   updateConversation,
   markMessagesLoaded,
+  onOlderPagePrepended,
   clearErrors,
   setError,
 }: UseConversationPaneHistoryOptions) {
@@ -114,6 +116,9 @@ export function useConversationPaneHistory({
             offset: start + response.messages.length - latest.start,
           })
         }
+        if (epochChanged && !epochReset) {
+          onOlderPagePrepended?.(response.messages.length)
+        }
         markMessagesLoaded()
         updateConversation({
           ...response,
@@ -149,6 +154,7 @@ export function useConversationPaneHistory({
     conversationRef,
     conversationSessionId,
     markMessagesLoaded,
+    onOlderPagePrepended,
     pageLimit,
     sessionId,
     shiftActionTimelineIndices,

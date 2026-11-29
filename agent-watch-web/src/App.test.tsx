@@ -1958,26 +1958,31 @@ it.each([
             text: `Context message ${String(index)}.`,
           },
     )
-    const tailMessages = [
-      {
-        type: 'assistant' as const,
-        id: 'fixture-latest-assistant',
-        text: 'The change is ready for review.',
-      },
-      { type: 'user' as const, id: 'fixture-latest-user', text: 'Thank you.' },
-    ]
+    const tailMessages = Array.from({ length: 100 }, (_, index) => ({
+      type: index === 1 ? ('user' as const) : ('assistant' as const),
+      id: `fixture-latest-${String(index)}`,
+      text: `Latest context ${String(index)}.`,
+    }))
     const latestMessage = {
       type: 'assistant' as const,
       id: 'fixture-latest-new',
       text: 'A new message arrived while the gap was open.',
     }
-    const gapContinuation = {
-      type: 'assistant' as const,
-      id: 'fixture-gap-59',
-      text: 'The last message before the latest page.',
-    }
+    const polledMessages = [
+      ...Array.from({ length: 100 }, (_, index) => ({
+        type: 'assistant' as const,
+        id: `fixture-polled-${String(index)}`,
+        text: `Polled message ${String(index)}.`,
+      })),
+      latestMessage,
+    ]
     let hasPolledNewMessage = false
-    const gapMessages = Array.from({ length: 59 }, (_, index) => ({
+    const olderMessages = Array.from({ length: 20 }, (_, index) => ({
+      type: 'assistant' as const,
+      id: `fixture-older-${String(index)}`,
+      text: `Older context ${String(index)}.`,
+    }))
+    const gapMessages = Array.from({ length: 39 }, (_, index) => ({
       type: 'assistant' as const,
       id: `fixture-gap-${String(index)}`,
       text: `Gap message ${String(index)}.`,
@@ -1993,24 +1998,25 @@ it.each([
             messages: linkedMessages,
             backgroundTasks: [],
             start: 0,
-            total: hasPolledNewMessage ? 201 : 200,
-            newerCount: hasPolledNewMessage ? 160 : 159,
+            total: 180,
+            newerCount: 139,
             hasUnansweredProposal: false,
             activeQuestionIndex: null,
             epoch: 'fixture-epoch',
+            olderCursor: 'fixture-older-cursor',
           }),
         )
       }
       if (
         url ===
-        '/api/sessions/fixture-session/messages?from=100&limit=100&epoch=fixture-epoch'
+        '/api/sessions/fixture-session/messages?from=80&limit=100&epoch=fixture-epoch'
       ) {
         return Promise.resolve(
           jsonResponse({
-            messages: hasPolledNewMessage ? [gapContinuation] : tailMessages,
+            messages: tailMessages,
             backgroundTasks: [],
-            start: 100,
-            total: hasPolledNewMessage ? 201 : 200,
+            start: 80,
+            total: 180,
             hasUnansweredProposal: false,
             activeQuestionIndex: null,
             epoch: 'fixture-epoch',
@@ -2026,7 +2032,7 @@ it.each([
             messages: gapMessages,
             backgroundTasks: [],
             start: 41,
-            total: 200,
+            total: 180,
             hasUnansweredProposal: false,
             activeQuestionIndex: null,
             epoch: 'fixture-epoch',
@@ -2035,14 +2041,47 @@ it.each([
       }
       if (
         url ===
-        '/api/sessions/fixture-session/messages?from=101&limit=100&epoch=fixture-epoch'
+        '/api/sessions/fixture-session/messages?olderCursor=fixture-older-cursor&limit=100&epoch=fixture-epoch'
       ) {
         return Promise.resolve(
           jsonResponse({
-            messages: [latestMessage],
+            messages: olderMessages,
             backgroundTasks: [],
-            start: 101,
-            total: 201,
+            start: 0,
+            total: 200,
+            olderCursor: 'fixture-older-cursor-next',
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-older-epoch',
+          }),
+        )
+      }
+      if (
+        url ===
+        '/api/sessions/fixture-session/messages?from=180&limit=100&epoch=fixture-epoch'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: hasPolledNewMessage ? polledMessages.slice(0, 100) : [],
+            backgroundTasks: [],
+            start: 180,
+            total: hasPolledNewMessage ? 281 : 180,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-epoch',
+          }),
+        )
+      }
+      if (
+        url ===
+        '/api/sessions/fixture-session/messages?from=280&limit=100&epoch=fixture-epoch'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: polledMessages.slice(100),
+            backgroundTasks: [],
+            start: 280,
+            total: 281,
             hasUnansweredProposal: false,
             activeQuestionIndex: null,
             epoch: 'fixture-epoch',
@@ -2052,10 +2091,12 @@ it.each([
       if (url === '/api/sessions/fixture-session/messages?limit=100') {
         return Promise.resolve(
           jsonResponse({
-            messages: hasPolledNewMessage ? [latestMessage] : tailMessages,
+            messages: hasPolledNewMessage
+              ? polledMessages.slice(1)
+              : tailMessages,
             backgroundTasks: [],
-            start: hasPolledNewMessage ? 101 : 100,
-            total: hasPolledNewMessage ? 201 : 200,
+            start: hasPolledNewMessage ? 201 : 100,
+            total: hasPolledNewMessage ? 301 : 200,
             hasUnansweredProposal: false,
             activeQuestionIndex: null,
           }),
@@ -2102,10 +2143,26 @@ it.each([
     })
     expect(landedState()).toEqual({
       highlighted: 'true',
-      gap: '59 messages not loadedLoad messages',
+      gap: '39 messages not loadedLoad messages',
       backToLatest: 'Back to latest',
       mobileScreen: mobile ? 'conversation' : 'inbox',
     })
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('.conversation-load-older')
+        ?.click()
+    })
+    await vi.waitFor(() => {
+      if (
+        container.querySelector('[data-message-id="fixture-older-0"]') === null
+      ) {
+        throw new Error('The older page has not been loaded')
+      }
+    })
+    expect(
+      container.querySelector('.conversation-message-gap')?.textContent,
+    ).toBe('39 messages not loadedLoad messages')
 
     if (loadBy === 'scroll') {
       const gap = container.querySelector<HTMLElement>(
@@ -2147,14 +2204,42 @@ it.each([
       revision: 2,
       sessions: [session('fixture-session', 'Linked session')],
     })
-    const polledState = () => ({
-      gap:
-        container.querySelector('.conversation-message-gap')?.textContent ??
-        null,
-      newMessage: container.querySelector(
-        '[data-message-id="fixture-latest-new"] .markdown-message',
-      )?.textContent,
-    })
+    const polledState = () => {
+      const polledMessageIds = [
+        ...Array.from(
+          container.querySelectorAll('[data-message-id^="fixture-polled-"]'),
+          (element) => element.getAttribute('data-message-id'),
+        ),
+        ...(container.querySelector('[data-message-id="fixture-latest-new"]')
+          ? ['fixture-latest-new']
+          : []),
+      ]
+      return {
+        gap:
+          container.querySelector('.conversation-message-gap')?.textContent ??
+          null,
+        newMessage: container.querySelector(
+          '[data-message-id="fixture-latest-new"] .markdown-message',
+        )?.textContent,
+        tailMessageIds: Array.from(
+          container.querySelectorAll('[data-message-id^="fixture-latest-"]'),
+          (element) => element.getAttribute('data-message-id'),
+        ),
+        polledMessageIds,
+        uniquePolledMessageCount: new Set(polledMessageIds).size,
+        loadedGapMessageIds: Array.from(
+          container.querySelectorAll('[data-message-id^="fixture-gap-"]'),
+          (element) => element.getAttribute('data-message-id'),
+        ),
+        olderMessageIds: Array.from(
+          container.querySelectorAll('[data-message-id^="fixture-older-"]'),
+          (element) => element.getAttribute('data-message-id'),
+        ),
+        aroundRequestCount: fetcher.mock.calls.filter(([input]) =>
+          requestUrl(input).includes('messages?around='),
+        ).length,
+      }
+    }
     await vi.waitFor(
       () => {
         const state = polledState()
@@ -2176,32 +2261,25 @@ it.each([
             `The linked conversation did not poll the new message: ${JSON.stringify({ messageRequests, renderedMessageIds, conversationError })}`,
           )
         }
-        if (state.gap !== '1 messages not loadedLoad messages') {
-          throw new Error('The linked conversation did not keep the final gap')
+        if (state.gap !== null) {
+          throw new Error('The linked conversation lost a loaded message range')
+        }
+        if (state.polledMessageIds.length !== polledMessages.length) {
+          throw new Error('The linked conversation did not load the full tail')
         }
       },
       { timeout: 5_000 },
     )
     expect(polledState()).toEqual({
-      gap: '1 messages not loadedLoad messages',
+      gap: null,
       newMessage: latestMessage.text,
+      tailMessageIds: [...tailMessages.map(({ id }) => id), latestMessage.id],
+      polledMessageIds: polledMessages.map(({ id }) => id),
+      uniquePolledMessageCount: polledMessages.length,
+      loadedGapMessageIds: gapMessages.map(({ id }) => id),
+      olderMessageIds: olderMessages.map(({ id }) => id),
+      aroundRequestCount: 1,
     })
-    act(() => {
-      container
-        .querySelector<HTMLButtonElement>('.conversation-message-gap button')
-        ?.click()
-    })
-    await vi.waitFor(() => {
-      if (container.querySelector('.conversation-message-gap') !== null) {
-        throw new Error('The final gap message has not been loaded')
-      }
-    })
-    expect(
-      Array.from(
-        container.querySelectorAll('[data-message-id^="fixture-gap-"]'),
-        (element) => element.getAttribute('data-message-id'),
-      ),
-    ).toEqual([...gapMessages, gapContinuation].map(({ id }) => id))
 
     act(() => {
       container
