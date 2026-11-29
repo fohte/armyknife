@@ -232,6 +232,33 @@ mod tests {
     }
 
     #[test]
+    fn adding_a_blocker_preserves_github_refs_from_task_details() {
+        let details = serde_json::from_str::<TqTaskDetails>(indoc! {r#"
+            {
+              "id": "task-current",
+              "number": 41,
+              "blockedByGithubRefs": [
+                { "owner": "example", "repo": "project", "number": 17, "url": "https://github.com/example/project/issues/17" }
+              ]
+            }
+        "#})
+        .unwrap();
+        let blockers =
+            blockers_after_adding(&details, "https://github.com/example/project/pull/23");
+
+        assert_eq!(
+            build_task_blocker_update_args("task-current", &blockers),
+            vec![
+                "task",
+                "update",
+                "task-current",
+                "--blocked-by",
+                "https://github.com/example/project/issues/17,https://github.com/example/project/pull/23",
+            ],
+        );
+    }
+
+    #[test]
     fn removing_a_blocker_preserves_the_other_blockers() {
         let details = serde_json::from_str::<TqTaskDetails>(indoc! {r#"
             {
