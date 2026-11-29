@@ -3785,8 +3785,12 @@ it('opens one message toolbar from the conversation tab stop with arrow keys', (
       text: 'Second message.',
     },
     {
+      type: 'assistant',
+      text: 'Third message.',
+    },
+    {
       type: 'queued_user',
-      content: [{ type: 'text', text: 'Third message.' }],
+      content: [{ type: 'text', text: 'Fourth message.' }],
     },
   ])
 
@@ -3795,7 +3799,7 @@ it('opens one message toolbar from the conversation tab stop with arrow keys', (
   )
   const messages = Array.from(
     container.querySelectorAll<HTMLElement>(
-      '[data-own-message="true"], [data-message-id]',
+      '.chat-user-group, .chat-assistant-message',
     ),
   ).filter(
     (message) =>
@@ -3807,6 +3811,7 @@ it('opens one message toolbar from the conversation tab stop with arrow keys', (
   mockConversationMessageBounds(scrollContainer, messages, [
     { top: 150, height: 30 },
     { top: 150, height: 30 },
+    { top: 250, height: 30 },
     { top: 500, height: 30 },
   ])
 
@@ -3873,12 +3878,12 @@ it('opens one message toolbar from the conversation tab stop with arrow keys', (
   expect(snapshot()).toEqual({
     conversationTabIndex: 0,
     selectedAfterFirst: 0,
-    tabIndexesAfterFirst: [['0'], ['-1', '-1'], ['-1']],
+    tabIndexesAfterFirst: [['0'], ['-1', '-1'], ['-1'], ['-1']],
     selectedAfterNext: 1,
-    tabIndexesAfterNext: [['-1'], ['0', '0'], ['-1']],
+    tabIndexesAfterNext: [['-1'], ['0', '0'], ['-1'], ['-1']],
     selectedAfterSecondNext: 2,
-    tabIndexesAfterSecondNext: [['-1'], ['-1', '-1'], ['0']],
-    messageTabIndexes: ['none', 'none', 'none'],
+    tabIndexesAfterSecondNext: [['-1'], ['-1', '-1'], ['0'], ['-1']],
+    messageTabIndexes: ['none', 'none', 'none', 'none'],
     defaultPrevented: [true, true, true],
   })
 })
@@ -4226,12 +4231,16 @@ it('ignores Alt-arrow shortcuts on mobile', () => {
   const scrollIntoView = vi
     .spyOn(HTMLElement.prototype, 'scrollIntoView')
     .mockImplementation(() => undefined)
+  const scrollContainer = requireElement(
+    container.querySelector<HTMLElement>('.conversation-scroll'),
+  )
 
   const previousEvent = dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
   const nextEvent = dispatchKeyInAct(window, 'ArrowDown', { altKey: true })
 
   const actual = () => ({
     scrollTargets: scrollIntoView.mock.contexts,
+    conversationTabIndex: scrollContainer.getAttribute('tabindex'),
     defaultPrevented: [
       previousEvent.defaultPrevented,
       nextEvent.defaultPrevented,
@@ -4239,6 +4248,7 @@ it('ignores Alt-arrow shortcuts on mobile', () => {
   })
   expect(actual()).toEqual({
     scrollTargets: [],
+    conversationTabIndex: null,
     defaultPrevented: [false, false],
   })
 })

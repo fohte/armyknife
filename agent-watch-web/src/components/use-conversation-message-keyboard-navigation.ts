@@ -35,7 +35,7 @@ export function useConversationMessageKeyboardNavigation({
 
       const messages = Array.from(
         scrollContainer.querySelectorAll<HTMLElement>(
-          '[data-own-message="true"], [data-message-id]',
+          '.chat-user-group, .chat-assistant-message',
         ),
       ).filter(
         (message) =>
