@@ -27,7 +27,7 @@ type UseConversationPaneDataOptions = {
   sessionId: string
   linkedMessageId?: string | null
   linkedMessageRequestId?: number
-  onLinkedMessageMissing?: () => void
+  onLinkedMessageMissing?: (messageId: string, requestId: number) => void
   refreshKey: number
   pendingOperations: ReturnType<
     typeof useSessionOperations
@@ -420,6 +420,18 @@ export function useConversationPaneData({
     }
   }, [sessionId, updateConversation])
 
+  const linkedMessageLookupFailed =
+    linkedMessageId !== null && failedLinkedMessageId === linkedMessageId
+  const linkedMessageIsLoaded =
+    conversationSessionId.current === sessionId &&
+    conversationRef.current.messages.some(
+      (message) => 'id' in message && message.id === linkedMessageId,
+    )
+  const linkedMessageLookupPending =
+    linkedMessageId !== null &&
+    !linkedMessageLookupFailed &&
+    !linkedMessageIsLoaded
+
   return {
     actions,
     actionsReady,
@@ -446,8 +458,8 @@ export function useConversationPaneData({
     loadingNewer,
     loadingNewerCount,
     loadingWindowOlder,
-    linkedMessageLookupFailed:
-      linkedMessageId !== null && failedLinkedMessageId === linkedMessageId,
+    linkedMessageLookupFailed,
+    linkedMessageLookupPending,
     exitLinkedWindow,
     loading,
     loadingOlder,

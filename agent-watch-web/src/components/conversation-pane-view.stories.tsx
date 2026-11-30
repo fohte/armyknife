@@ -1038,6 +1038,26 @@ export const MessageLinkReturnsToLatest: Story = {
   },
 }
 
+export const LinkedMessageNoLongerExists: Story = {
+  name: 'The latest conversation appears with a missing message notice',
+  args: {
+    messages: latestMessageWindow,
+    linkedMessageMissing: true,
+    start: 0,
+  },
+}
+
+export const IPhoneLinkedMessageNoLongerExists: Story = {
+  name: 'The iPhone shows a missing message notice above the latest conversation',
+  args: {
+    messages: latestMessageWindow,
+    linkedMessageMissing: true,
+    isMobile: true,
+    start: 0,
+  },
+  decorators: [iPhoneViewportDecorator],
+}
+
 export const IPhoneMessageLinkLandedWithGap: Story = {
   name: 'The iPhone lands on the linked message with a gap below it',
   args: {
