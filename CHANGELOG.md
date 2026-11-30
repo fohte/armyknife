@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1054](https://github.com/fohte/armyknife/compare/v0.1.1053...v0.1.1054) (2026-11-30)
+
+
+### Features
+
+* **agent:** link to the latest session message ([#2547](https://github.com/fohte/armyknife/issues/2547)) ([fdbe35d](https://github.com/fohte/armyknife/commit/fdbe35df43d61b6219ca752d6c22c13703cf86c6))
+
 ## [0.1.1053](https://github.com/fohte/armyknife/compare/v0.1.1052...v0.1.1053) (2026-11-30)
 
 
