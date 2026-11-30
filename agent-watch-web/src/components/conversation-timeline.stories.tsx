@@ -118,12 +118,14 @@ function ConversationTimelineStory({
   actions,
   gapCount = 0,
   gapLoading = false,
+  gapLoadingCount,
   isMobile,
   messages,
 }: {
   actions: readonly AsyncAction[]
   gapCount?: number
   gapLoading?: boolean
+  gapLoadingCount?: number
   isMobile: boolean
   messages: readonly ChatItem[]
 }) {
@@ -168,6 +170,7 @@ function ConversationTimelineStory({
         gapCount={gapCount}
         gapStart={messageRows.length + 1}
         gapLoading={gapLoading}
+        gapLoadingCount={gapLoadingCount}
         onLoadNewer={() => undefined}
         onLoadOlder={() => undefined}
         onRetry={() => undefined}
@@ -266,8 +269,8 @@ export const DesktopConversationShowsMessagesNotLoadedInTheGap: Story = {
 }
 
 export const DesktopConversationShowsTheGapLoading: Story = {
-  name: 'The conversation shows when messages in the gap are loading',
-  args: { gapCount: 34, gapLoading: true },
+  name: 'The conversation shows the current page count while loading the gap',
+  args: { gapCount: 101, gapLoading: true, gapLoadingCount: 100 },
 }
 
 export const IPhoneConversationShowsMessagesNotLoadedInTheGap: Story = {
@@ -277,7 +280,12 @@ export const IPhoneConversationShowsMessagesNotLoadedInTheGap: Story = {
 }
 
 export const IPhoneConversationShowsTheGapLoading: Story = {
-  name: 'The iPhone conversation shows when gap messages are loading',
-  args: { gapCount: 34, gapLoading: true, isMobile: true },
+  name: 'The iPhone conversation shows the current page count while loading',
+  args: {
+    gapCount: 101,
+    gapLoading: true,
+    gapLoadingCount: 100,
+    isMobile: true,
+  },
   decorators: [iPhoneViewportDecorator],
 }
