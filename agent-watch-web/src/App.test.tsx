@@ -1855,10 +1855,10 @@ it('opens the latest messages when the link target is outside the loaded page', 
   let aroundRequestCount = 0
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
+    const parsedUrl = new URL(url, 'http://localhost')
     if (
-      url.startsWith(
-        '/api/sessions/fixture-session/messages?around=fixture-not-loaded',
-      )
+      parsedUrl.pathname === '/api/sessions/fixture-session/messages' &&
+      parsedUrl.searchParams.get('around') === 'fixture-not-loaded'
     ) {
       aroundRequestCount += 1
       return Promise.resolve(jsonResponse({ error: 'message_not_found' }, 404))
