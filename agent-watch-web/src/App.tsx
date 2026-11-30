@@ -107,6 +107,7 @@ function AppContent() {
     backToInbox,
     clearLinkedMessage,
     navigate,
+    navigateToMessage,
     replaceNewSessionWithSession,
   } = useSessionHistory()
   const {
@@ -213,6 +214,7 @@ function AppContent() {
     selectSession,
     openConversation,
     openSessionInInbox,
+    openMessageInInbox,
     openTodaySession,
     focusSession,
     pendingFocusSessionId,
@@ -222,6 +224,7 @@ function AppContent() {
     sessions: sessionsWithElapsedTime,
     requestComposerFocus,
     navigate,
+    navigateToMessage,
     setError,
     setFocusedProjectName,
     setLaterExpanded,
@@ -436,6 +439,13 @@ function AppContent() {
     },
     [closeMobileNav, openSessionInInbox],
   )
+  const openMessageFromNavigation = useCallback(
+    (sessionId: string, messageId: string) => {
+      closeMobileNav()
+      openMessageInInbox(sessionId, messageId)
+    },
+    [closeMobileNav, openMessageInInbox],
+  )
   const {
     pendingLaunch,
     start: startSessionLaunch,
@@ -551,6 +561,7 @@ function AppContent() {
           selectInboxSavedView,
           selectSavedViewFromNavigation,
           openSessionFromNavigation,
+          openMessageFromNavigation,
           openMobilePalette,
           openNewSession,
           closeNewSession,

@@ -97,6 +97,7 @@ type AppWorkspaceActions = {
   selectInboxSavedView: (id: string) => void
   selectSavedViewFromNavigation: (id: string) => void
   openSessionFromNavigation: (id: string) => void
+  openMessageFromNavigation: (sessionId: string, messageId: string) => void
   openMobilePalette: () => void
   openNewSession: (mode: 'form' | 'palette') => void
   closeNewSession: () => void
@@ -314,6 +315,7 @@ export function AppWorkspace({
             }
             actions.selectSession(id)
           }}
+          onSelectMessage={actions.openMessageFromNavigation}
           composerFocusRequest={state.composerFocusRequest}
           onComposerFocusRequestHandled={actions.onComposerFocusRequestHandled}
           mobileUpdateNotice={mobileUpdateNotice}

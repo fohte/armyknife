@@ -605,6 +605,18 @@ $ a agent current
 
 Otherwise, it prints nothing and exits with status 1.
 
+### `a agent message link`
+
+Run `a agent message link` from a tracked Claude Code or Codex session to print a Markdown link to its latest assistant message. Pass `--user-message` to link to the latest user message instead. The command uses the message IDs assigned by watch-web and prints a path-relative URL, so the link can be pasted into a to-do or proposal body without storing a host name. It fails when the selected message kind has no message in the transcript.
+
+```console
+$ a agent message link
+[message](?session=fixture-session&message=fixture-message-id)
+
+$ a agent message link --user-message
+[message](?session=fixture-session&message=fixture-user-message-id)
+```
+
 ### `a agent transcript slim`
 
 Slim the Claude Code transcript for a session ID in the selected project directory; `--cwd` selects that directory and defaults to the current directory. The transcript is resolved under `~/.claude/projects`. It rewrites records before the latest `compact_boundary`, except UUIDs listed in that boundary's `compactMetadata.preservedMessages.uuids`. It removes API request records, trims `toolUseResult` to task metadata, replaces base64 image data with text, and clears payloads from `invoked_skills`, `deferred_tools_*`, `prompt_snapshot`, `instructions`, and `hook_success` attachments while retaining their UUID links. Records at and after the boundary remain unchanged. The replacement is atomic and complete appended lines are preserved. If old-inode writers remain open at timeout, the command returns an error; any incomplete appended row is saved beside the transcript for recovery.

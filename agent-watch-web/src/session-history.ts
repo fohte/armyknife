@@ -164,6 +164,24 @@ export function useSessionHistory() {
     },
     [recordLinkedMessageRequest],
   )
+  const navigateToMessage = useCallback(
+    (sessionId: string, messageId: string) => {
+      const previousState = stateRef.current
+      const nextState: SessionHistoryState = {
+        ...previousState,
+        selectedId: sessionId,
+        messageId,
+        view: 'inbox',
+        conversationOpen: true,
+        newSessionMode: null,
+      }
+      stateRef.current = nextState
+      writeSessionHistory(nextState, 'push', previousState)
+      recordLinkedMessageRequest()
+      setState(nextState)
+    },
+    [recordLinkedMessageRequest],
+  )
   const clearLinkedMessage = useCallback(() => {
     navigate((current) => ({ ...current, messageId: null }), 'replace')
   }, [navigate])
@@ -226,6 +244,7 @@ export function useSessionHistory() {
     backToInbox,
     clearLinkedMessage,
     navigate,
+    navigateToMessage,
     replaceNewSessionWithSession,
   }
 }

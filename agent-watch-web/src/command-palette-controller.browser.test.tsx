@@ -23,6 +23,7 @@ function ControllerHarness({ sessions, runOperation }: HarnessProps) {
     sessions,
     requestComposerFocus: () => undefined,
     navigate: () => undefined,
+    navigateToMessage: () => undefined,
     setError: () => undefined,
     setFocusedProjectName: () => undefined,
     setLaterExpanded: () => undefined,

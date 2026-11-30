@@ -1,0 +1,124 @@
+use anyhow::{Result, anyhow};
+use clap::{Args, Subcommand};
+
+use super::error::CcError;
+use super::watch_web;
+use crate::shared::env_var::EnvVars;
+
+#[derive(Subcommand, Clone, PartialEq, Eq)]
+pub enum MessageCommands {
+    /// Print a Markdown link to the latest message
+    Link(MessageLinkArgs),
+}
+
+#[derive(Args, Clone, PartialEq, Eq)]
+pub struct MessageLinkArgs {
+    /// Link to the latest user message instead of the latest assistant message
+    #[arg(long = "user-message")]
+    user_message: bool,
+}
+
+pub fn run(command: &MessageCommands) -> Result<()> {
+    match command {
+        MessageCommands::Link(args) => link(args),
+    }
+}
+
+fn link(args: &MessageLinkArgs) -> Result<()> {
+    let session_id = EnvVars::load()
+        .own_session_id()
+        .ok_or(CcError::SelfSessionUnknown)?;
+    let message_id = watch_web::last_message_id(&session_id, args.user_message)?;
+    println!(
+        "{}",
+        markdown_message_link(&session_id, message_id, args.user_message)?
+    );
+    Ok(())
+}
+
+fn markdown_message_link(
+    session_id: &str,
+    message_id: Option<String>,
+    user_message: bool,
+) -> Result<String> {
+    let message_kind = if user_message { "user" } else { "assistant" };
+    let message_id = message_id.ok_or_else(|| {
+        anyhow!("no {message_kind} message found in the current session transcript")
+    })?;
+    Ok(format!(
+        "[message](?session={session_id}&message={message_id})"
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+    use rstest::rstest;
+
+    use super::markdown_message_link;
+    use crate::cli::{Cli, Commands};
+    use crate::commands::agent::{AgentCommands, MessageCommands};
+
+    #[rstest]
+    #[case::assistant_message(false, false)]
+    #[case::user_message(true, true)]
+    fn user_message_option_selects_the_requested_message_kind(
+        #[case] use_user_message: bool,
+        #[case] expected_user_message: bool,
+    ) {
+        let mut command = vec!["a", "agent", "message", "link"];
+        if use_user_message {
+            command.push("--user-message");
+        }
+        let cli = Cli::try_parse_from(command).unwrap();
+        let Commands::Agent(AgentCommands::Message(MessageCommands::Link(args))) = cli.command
+        else {
+            panic!("expected the message link command");
+        };
+
+        assert_eq!(args.user_message, expected_user_message);
+    }
+
+    #[rstest]
+    #[case::assistant_message(
+        "fixture-session",
+        "fixture-assistant-message",
+        false,
+        "[message](?session=fixture-session&message=fixture-assistant-message)"
+    )]
+    #[case::user_message(
+        "fixture-session",
+        "fixture-user-message",
+        true,
+        "[message](?session=fixture-session&message=fixture-user-message)"
+    )]
+    fn markdown_message_links_are_path_relative(
+        #[case] session_id: &str,
+        #[case] message_id: &str,
+        #[case] user_message: bool,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(
+            markdown_message_link(session_id, Some(message_id.to_owned()), user_message).unwrap(),
+            expected,
+        );
+    }
+
+    #[rstest]
+    #[case::assistant_message(
+        false,
+        "no assistant message found in the current session transcript"
+    )]
+    #[case::user_message(true, "no user message found in the current session transcript")]
+    fn missing_message_returns_a_role_specific_error(
+        #[case] user_message: bool,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(
+            markdown_message_link("fixture-session", None, user_message)
+                .err()
+                .map(|error| error.to_string()),
+            Some(expected.to_owned()),
+        );
+    }
+}
