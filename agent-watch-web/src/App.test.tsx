@@ -1874,7 +1874,11 @@ it('opens the latest messages when the link target is outside the loaded page', 
       aroundRequestCount += 1
       return Promise.resolve(jsonResponse({ error: 'message_not_found' }, 404))
     }
-    if (parsedUrl.pathname === '/api/sessions/fixture-session/messages') {
+    if (
+      url === '/api/sessions/fixture-session/messages?limit=100' ||
+      url ===
+        '/api/sessions/fixture-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=fixture-digest'
+    ) {
       return Promise.resolve(jsonResponse(latestConversation))
     }
     if (url === '/api/sessions/fixture-session/actions') {
