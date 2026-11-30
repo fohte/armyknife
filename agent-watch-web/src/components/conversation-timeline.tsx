@@ -3,7 +3,7 @@ import '#components/conversation-pane-view.css'
 
 import { Button } from '@fohte/ui/button'
 import { LoaderCircle } from 'lucide-react'
-import type { ReactNode, Ref } from 'react'
+import type { KeyboardEvent, ReactNode, Ref } from 'react'
 import { useEffect, useRef } from 'react'
 
 import { type AsyncAction, formatAsyncActionTime } from '#async-action-feedback'
@@ -39,6 +39,7 @@ type ConversationTimelineProps = {
   onLoadOlder: () => void
   onRetry?: (actionId: number) => void
   onScroll: () => void
+  onUserScroll?: () => void
   scrollRef: Ref<HTMLDivElement>
   sessionId: string
   sessionTitle: string
@@ -66,6 +67,7 @@ export function ConversationTimeline({
   onLoadOlder,
   onRetry,
   onScroll,
+  onUserScroll = () => undefined,
   scrollRef,
   sessionId,
   sessionTitle,
@@ -120,6 +122,22 @@ export function ConversationTimeline({
         scrollRoot.getBoundingClientRect().bottom + 120
     ) {
       onLoadNewer()
+    }
+  }
+  const handleUserScrollKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.target === event.currentTarget &&
+      [
+        'ArrowDown',
+        'ArrowUp',
+        'End',
+        'Home',
+        'PageDown',
+        'PageUp',
+        ' ',
+      ].includes(event.key)
+    ) {
+      onUserScroll()
     }
   }
   const elements: ReactNode[] = []
@@ -230,6 +248,9 @@ export function ConversationTimeline({
       role="region"
       tabIndex={isMobile ? undefined : 0}
       onScroll={handleScroll}
+      onWheel={onUserScroll}
+      onTouchMove={onUserScroll}
+      onKeyDown={handleUserScrollKeyDown}
     >
       {hasOlderMessages ? (
         <Button

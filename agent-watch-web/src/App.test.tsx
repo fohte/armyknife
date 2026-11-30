@@ -1841,40 +1841,260 @@ it.each([
   },
 )
 
-it('opens the latest messages when the link target is outside the loaded page', async () => {
+it.each([
+  { lookupResult: '404 response' },
+  { lookupResult: '200 response without the target ID' },
+])(
+  'opens the latest messages when the link target is outside the loaded page ($lookupResult)',
+  async ({ lookupResult }) => {
+    window.history.replaceState(
+      null,
+      '',
+      '/?session=fixture-session&message=fixture-not-loaded',
+    )
+    const latestMessage = {
+      type: 'assistant' as const,
+      id: 'fixture-latest-message',
+      text: 'The latest loaded message.',
+    }
+    const latestConversation = {
+      messages: [latestMessage],
+      backgroundTasks: [],
+      start: 0,
+      total: 101,
+      hasUnansweredProposal: false,
+      activeQuestionIndex: null,
+      stableStart: 0,
+      stableEnd: 1,
+      stableDigest: 'fixture-digest',
+    }
+    const linkedLookupResponse = () =>
+      lookupResult === '404 response'
+        ? jsonResponse({ error: 'message_not_found' }, 404)
+        : jsonResponse({ ...latestConversation, messages: [] })
+    let aroundRequestCount = 0
+    const reopenedLookup: {
+      resolve: ((response: Response) => void) | null
+    } = { resolve: null }
+    const fetcher = vi.fn<typeof fetch>((input) => {
+      const url = requestUrl(input)
+      const parsedUrl = new URL(url, 'http://localhost')
+      if (
+        parsedUrl.pathname === '/api/sessions/fixture-session/messages' &&
+        parsedUrl.searchParams.get('around') === 'fixture-not-loaded'
+      ) {
+        aroundRequestCount += 1
+        if (aroundRequestCount === 2) {
+          return new Promise<Response>((resolve) => {
+            reopenedLookup.resolve = resolve
+          })
+        }
+        return Promise.resolve(linkedLookupResponse())
+      }
+      if (
+        url === '/api/sessions/fixture-session/messages?limit=100' ||
+        url ===
+          '/api/sessions/fixture-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=fixture-digest'
+      ) {
+        return Promise.resolve(jsonResponse(latestConversation))
+      }
+      if (url === '/api/sessions/fixture-session/actions') {
+        return Promise.resolve(
+          jsonResponse({
+            message: true,
+            answerQuestion: true,
+            permission: { approve: true, reject: true },
+            openInTerminal: true,
+            interrupt: true,
+            rewind: false,
+          }),
+        )
+      }
+      return mockPendingResponse()
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const scrollIntoView = vi
+      .spyOn(HTMLElement.prototype, 'scrollIntoView')
+      .mockImplementation(() => undefined)
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [session('fixture-session', 'Linked session')],
+    })
+    await vi.waitFor(() => {
+      if (window.location.search.includes('message=')) {
+        throw new Error('Unavailable linked message has not been consumed')
+      }
+    })
+
+    const latestTarget = container.querySelector<HTMLElement>(
+      `[data-message-id="${latestMessage.id}"]`,
+    )
+    const scrollOptions = scrollIntoView.mock.calls.flatMap(
+      ([options], index) =>
+        scrollIntoView.mock.contexts[index] === latestTarget ? [options] : [],
+    )
+    const snapshot = () => ({
+      latestMessageVisible:
+        latestTarget?.querySelector('.markdown-message')?.textContent,
+      linkedMessageLoaded:
+        container.querySelector('[data-message-id="fixture-not-loaded"]') !==
+        null,
+      missingMessageNotice:
+        container.querySelector('.conversation-link-missing-notice')
+          ?.textContent ?? null,
+      composerAvailable:
+        container.querySelector<HTMLTextAreaElement>('[aria-label="Message"]')
+          ?.disabled === false,
+      highlighted:
+        latestTarget?.getAttribute('data-conversation-message-highlighted') ??
+        null,
+      scrollOptions,
+      url: window.location.search,
+    })
+
+    expect(snapshot()).toEqual({
+      latestMessageVisible: 'The latest loaded message.',
+      linkedMessageLoaded: false,
+      missingMessageNotice:
+        'The linked message is no longer in this sessionShowing the latest messages.',
+      composerAvailable: true,
+      highlighted: null,
+      scrollOptions: [],
+      url: '?session=fixture-session&screen=conversation',
+    })
+
+    const dismissButton = container.querySelector<HTMLButtonElement>(
+      '.conversation-link-missing-dismiss',
+    )
+    if (dismissButton === null) {
+      throw new Error('The missing message notice has no dismiss button')
+    }
+    await userEvent.click(dismissButton)
+    window.history.pushState(
+      null,
+      '',
+      '/?session=fixture-session&message=fixture-not-loaded',
+    )
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await vi.waitFor(() => {
+      expect(aroundRequestCount).toBe(2)
+    })
+    const pendingLookupSnapshot = () => ({
+      aroundRequestCount,
+      notice:
+        container.querySelector('.conversation-link-missing-notice')
+          ?.textContent ?? null,
+      url: window.location.search,
+    })
+    expect(pendingLookupSnapshot()).toEqual({
+      aroundRequestCount: 2,
+      notice: null,
+      url: '?session=fixture-session&message=fixture-not-loaded',
+    })
+
+    const resolveLookup = reopenedLookup.resolve
+    if (resolveLookup === null) {
+      throw new Error('The reopened message lookup has no pending response')
+    }
+    act(() => {
+      resolveLookup(linkedLookupResponse())
+    })
+    await vi.waitFor(() => {
+      expect(window.location.search).toBe(
+        '?session=fixture-session&screen=conversation',
+      )
+    })
+    await vi.waitFor(() => {
+      expect(
+        container.querySelector('.conversation-link-missing-notice'),
+      ).not.toBeNull()
+    })
+
+    const reopenedSnapshot = () => ({
+      aroundRequestCount,
+      missingMessageNotice:
+        container.querySelector('.conversation-link-missing-notice')
+          ?.textContent ?? null,
+      url: window.location.search,
+    })
+    expect(reopenedSnapshot()).toEqual({
+      aroundRequestCount: 2,
+      missingMessageNotice:
+        'The linked message is no longer in this sessionShowing the latest messages.',
+      url: '?session=fixture-session&screen=conversation',
+    })
+  },
+)
+
+it('clears the missing linked message notice when switching sessions', async () => {
+  const firstSession = session('fixture-first-session', 'First session')
+  const secondSession = session('fixture-second-session', 'Second session')
+  const firstMessage = {
+    type: 'assistant' as const,
+    id: 'fixture-first-message',
+    text: 'Message in the first session.',
+  }
+  const secondMessage = {
+    type: 'assistant' as const,
+    id: 'fixture-second-message',
+    text: 'Message in the second session.',
+  }
+  const firstConversation = {
+    messages: [firstMessage],
+    backgroundTasks: [],
+    start: 0,
+    total: 1,
+    hasUnansweredProposal: false,
+    activeQuestionIndex: null,
+    stableStart: 0,
+    stableEnd: 1,
+    stableDigest: 'first-session-digest',
+  }
+  const secondConversation = {
+    messages: [secondMessage],
+    backgroundTasks: [],
+    start: 0,
+    total: 1,
+    hasUnansweredProposal: false,
+    activeQuestionIndex: null,
+    stableStart: 0,
+    stableEnd: 1,
+    stableDigest: 'second-session-digest',
+  }
   window.history.replaceState(
     null,
     '',
-    '/?session=fixture-session&message=fixture-not-loaded',
+    '/?session=fixture-first-session&message=fixture-missing-message',
   )
-  const latestMessage = {
-    type: 'assistant' as const,
-    id: 'fixture-latest-message',
-    text: 'The latest loaded message.',
-  }
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
     if (
-      url === '/api/sessions/fixture-session/messages?around=fixture-not-loaded'
+      url ===
+      '/api/sessions/fixture-first-session/messages?around=fixture-missing-message'
     ) {
       return Promise.resolve(jsonResponse({ error: 'message_not_found' }, 404))
     }
-    if (url === '/api/sessions/fixture-session/messages?limit=100') {
-      return Promise.resolve(
-        jsonResponse({
-          messages: [latestMessage],
-          backgroundTasks: [],
-          start: 0,
-          total: 101,
-          hasUnansweredProposal: false,
-          activeQuestionIndex: null,
-          stableStart: 0,
-          stableEnd: 1,
-          stableDigest: 'fixture-digest',
-        }),
-      )
+    if (
+      url === '/api/sessions/fixture-first-session/messages?limit=100' ||
+      url ===
+        '/api/sessions/fixture-first-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=first-session-digest'
+    ) {
+      return Promise.resolve(jsonResponse(firstConversation))
     }
-    if (url === '/api/sessions/fixture-session/actions') {
+    if (
+      url === '/api/sessions/fixture-second-session/messages?limit=100' ||
+      url ===
+        '/api/sessions/fixture-second-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=second-session-digest'
+    ) {
+      return Promise.resolve(jsonResponse(secondConversation))
+    }
+    if (
+      url === '/api/sessions/fixture-first-session/actions' ||
+      url === '/api/sessions/fixture-second-session/actions'
+    ) {
       return Promise.resolve(
         jsonResponse({
           message: true,
@@ -1889,45 +2109,52 @@ it('opens the latest messages when the link target is outside the loaded page', 
     return mockPendingResponse()
   })
   vi.stubGlobal('fetch', fetcher)
-  const scrollIntoView = vi
-    .spyOn(HTMLElement.prototype, 'scrollIntoView')
-    .mockImplementation(() => undefined)
   renderApp()
   publishSessions({
     revision: 1,
-    sessions: [session('fixture-session', 'Linked session')],
+    sessions: [firstSession, secondSession],
   })
   await vi.waitFor(() => {
-    if (window.location.search.includes('message=')) {
-      throw new Error('Unavailable linked message has not been consumed')
+    if (container.querySelector('.conversation-link-missing-notice') === null) {
+      throw new Error('The missing linked message notice has not appeared')
     }
   })
 
-  const latestTarget = container.querySelector<HTMLElement>(
-    `[data-message-id="${latestMessage.id}"]`,
+  window.history.pushState(
+    null,
+    '',
+    '/?session=fixture-second-session&screen=conversation',
   )
-  const scrollOptions = scrollIntoView.mock.calls.flatMap(([options], index) =>
-    scrollIntoView.mock.contexts[index] === latestTarget ? [options] : [],
-  )
-  const snapshot = () => ({
-    latestMessageVisible:
-      latestTarget?.querySelector('.markdown-message')?.textContent,
-    linkedMessageLoaded:
-      container.querySelector('[data-message-id="fixture-not-loaded"]') !==
-      null,
-    highlighted:
-      latestTarget?.getAttribute('data-conversation-message-highlighted') ??
-      null,
-    scrollOptions,
-    url: window.location.search,
+  act(() => {
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+  await vi.waitFor(() => {
+    if (
+      container.querySelector(
+        `[data-message-id="${secondMessage.id}"] .markdown-message`,
+      ) === null ||
+      container.querySelector('.conversation-link-missing-notice') !== null
+    ) {
+      throw new Error(
+        'The second session has not settled without a stale notice',
+      )
+    }
   })
 
+  const snapshot = () => ({
+    secondSessionMessage:
+      container.querySelector(
+        `[data-message-id="${secondMessage.id}"] .markdown-message`,
+      )?.textContent ?? null,
+    missingMessageNotice:
+      container.querySelector('.conversation-link-missing-notice')
+        ?.textContent ?? null,
+    url: window.location.search,
+  })
   expect(snapshot()).toEqual({
-    latestMessageVisible: 'The latest loaded message.',
-    linkedMessageLoaded: false,
-    highlighted: null,
-    scrollOptions: [],
-    url: '?session=fixture-session&screen=conversation',
+    secondSessionMessage: 'Message in the second session.',
+    missingMessageNotice: null,
+    url: '?session=fixture-second-session&screen=conversation',
   })
 })
 

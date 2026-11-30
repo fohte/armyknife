@@ -415,3 +415,8 @@
   color: var(--aw-color-error);
   font-size: 12px;
 }
+
+.conversation-timeline-area[data-linked-message-missing='true']
+  .conversation-scroll {
+  padding-top: 96px;
+}

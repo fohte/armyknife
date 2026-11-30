@@ -9,6 +9,7 @@ import {
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
 import { useAgentUsageContext } from '#components/agent-usage-context'
+import { ConversationLinkMissingNotice } from '#components/conversation-link-missing-notice'
 import { ConversationPaneHeader } from '#components/conversation-pane-header'
 import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
 import { ConversationSelectionReply } from '#components/conversation-selection-reply'
@@ -36,27 +37,20 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     vibeMode = session.vibeMode,
     sessions = [],
     sessionLinkTargets: providedSessionLinkTargets,
-    messages,
-    newerMessages = [],
-    newerStart = 0,
     latestStart = 0,
-    linkedWindowMessages = [],
-    linkedWindowStart = 0,
-    linkedWindowEpoch,
     linkedWindowOlderCursor,
     gapLoading = false,
     gapLoadingCount,
     onLoadNewer = () => undefined,
     linkedWindow = false,
     onBackToLatest = () => undefined,
-    linkedMessage = null,
+    linkedMessageMissing = false,
+    onDismissLinkedMessageMissing = () => undefined,
     linkedMessageLookupFailed = false,
     start = 0,
     epoch,
     olderCursor,
     loadingOlder = false,
-    onLoadOlder = () => undefined,
-    onPruneOldMessages = () => undefined,
     backgroundTasks = [],
     skills = [],
     actions,
@@ -171,26 +165,10 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     onScroll,
     resumeFollowingLatest,
     scrollRef: conversationScrollRef,
-  } = useConversationPaneScrolling({
-    messages,
-    newerMessages,
-    newerStart,
-    linkedWindowMessages,
-    linkedWindowStart,
-    latestStart,
-    linkedWindow,
-    loading,
-    linkedMessageLookupFailed,
-    linkedMessage,
-    loadingOlder,
-    onLoadOlder,
-    onPruneOldMessages,
-    sessionId: session.id,
-    start: linkedWindow ? linkedWindowStart : start,
-    epoch: linkedWindow ? linkedWindowEpoch : epoch,
-    olderCursor: linkedWindow ? linkedWindowOlderCursor : olderCursor,
-    isMobile,
-  })
+  } = useConversationPaneScrolling(props)
+  useEffect(() => {
+    if (linkedMessageMissing) resumeFollowingLatest()
+  }, [linkedMessageMissing, resumeFollowingLatest])
   const handleBackToLatest = useCallback(() => {
     resumeFollowingLatest()
     onBackToLatest()
@@ -357,7 +335,15 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
       />
       {isMobile ? mobileUpdateNotice : null}
 
-      <div className="conversation-timeline-area">
+      <div
+        className="conversation-timeline-area"
+        data-linked-message-missing={linkedMessageMissing ? 'true' : undefined}
+      >
+        {linkedMessageMissing ? (
+          <ConversationLinkMissingNotice
+            onDismiss={onDismissLinkedMessageMissing}
+          />
+        ) : null}
         <ConversationTimeline
           actions={timelineActions}
           hasActiveTool={activeTool != null}
@@ -382,6 +368,9 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
             dismissSelectionReply()
             onScroll()
           }}
+          {...(linkedMessageMissing
+            ? { onUserScroll: onDismissLinkedMessageMissing }
+            : {})}
           scrollRef={conversationScrollRef}
           sessionId={session.id}
           sessionTitle={session.title}

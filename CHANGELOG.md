@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1053](https://github.com/fohte/armyknife/compare/v0.1.1052...v0.1.1053) (2026-11-30)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show a missing-link notice ([#2545](https://github.com/fohte/armyknife/issues/2545)) ([f7ab4ab](https://github.com/fohte/armyknife/commit/f7ab4ab2b59e299af534d1c43a348f13dde49b74))
+
+## [0.1.1052](https://github.com/fohte/armyknife/compare/v0.1.1051...v0.1.1052) (2026-11-30)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** open unloaded message links ([#2542](https://github.com/fohte/armyknife/issues/2542)) ([f777c24](https://github.com/fohte/armyknife/commit/f777c2412b58ee73086b0e75067990e42382da7c))
+
 ## [0.1.1051](https://github.com/fohte/armyknife/compare/v0.1.1050...v0.1.1051) (2026-11-29)
 
 

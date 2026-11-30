@@ -502,15 +502,18 @@ function LinkedMessageHighlightHarness({
   messages,
   onConsumed,
   linkedMessageLookupFailed = false,
+  linkedMessageLookupPending = false,
 }: {
   messages: readonly ChatItem[]
   onConsumed: () => void
   linkedMessageLookupFailed?: boolean
+  linkedMessageLookupPending?: boolean
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   useConversationMessageHighlight({
     loading: false,
     linkedMessageLookupFailed,
+    linkedMessageLookupPending,
     linkedMessage: {
       id: 'fixture-linked-message',
       onConsumed,
@@ -534,6 +537,7 @@ function renderLinkedMessageHighlight(
   onConsumed: () => void,
   strictMode = false,
   linkedMessageLookupFailed = false,
+  linkedMessageLookupPending = false,
 ) {
   root ??= createRoot(container)
   act(() => {
@@ -542,6 +546,7 @@ function renderLinkedMessageHighlight(
         messages={messages}
         onConsumed={onConsumed}
         linkedMessageLookupFailed={linkedMessageLookupFailed}
+        linkedMessageLookupPending={linkedMessageLookupPending}
       />
     )
     root?.render(strictMode ? <StrictMode>{harness}</StrictMode> : harness)
@@ -784,6 +789,92 @@ function renderView(
     )
   })
 }
+
+function LinkedMessageMissingNoticeHarness({
+  isMobile = false,
+}: {
+  isMobile?: boolean
+}) {
+  const [visible, setVisible] = useState(true)
+  return (
+    <ConversationPaneView
+      session={session}
+      messages={[]}
+      actions={actions}
+      loading={false}
+      error={null}
+      linkedMessageMissing={visible}
+      onDismissLinkedMessageMissing={() => {
+        setVisible(false)
+      }}
+      onAction={() => Promise.resolve(true)}
+      onSelectSession={() => undefined}
+      isMobile={isMobile}
+    />
+  )
+}
+
+it.each([
+  { input: 'dismiss', isMobile: false },
+  { input: 'wheel', isMobile: false },
+  { input: 'touch', isMobile: true },
+  { input: 'keyboard', isMobile: false },
+])(
+  'hides the missing linked message notice on $input input',
+  async ({ input, isMobile }) => {
+    root ??= createRoot(container)
+    act(() => {
+      root?.render(<LinkedMessageMissingNoticeHarness isMobile={isMobile} />)
+    })
+
+    const snapshot = () => ({
+      notice: container.querySelector('.conversation-link-missing-notice')
+        ?.textContent,
+      composerDisabled:
+        container.querySelector<HTMLTextAreaElement>('[aria-label="Message"]')
+          ?.disabled ?? null,
+    })
+    expect(snapshot()).toEqual({
+      notice:
+        'The linked message is no longer in this sessionShowing the latest messages.',
+      composerDisabled: false,
+    })
+
+    if (input === 'dismiss') {
+      await userEvent.click(
+        requireElement(
+          container.querySelector<HTMLButtonElement>(
+            '.conversation-link-missing-dismiss',
+          ),
+        ),
+      )
+    } else if (input === 'wheel') {
+      act(() => {
+        requireElement(
+          container.querySelector<HTMLElement>('.conversation-scroll'),
+        ).dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 24 }))
+      })
+    } else if (input === 'touch') {
+      act(() => {
+        requireElement(
+          container.querySelector<HTMLElement>('.conversation-scroll'),
+        ).dispatchEvent(new Event('touchmove', { bubbles: true }))
+      })
+    } else {
+      act(() => {
+        const scroll = requireElement(
+          container.querySelector<HTMLElement>('.conversation-scroll'),
+        )
+        scroll.focus()
+        scroll.dispatchEvent(
+          new KeyboardEvent('keydown', { bubbles: true, key: 'PageDown' }),
+        )
+      })
+    }
+
+    expect(snapshot()).toEqual({ notice: undefined, composerDisabled: false })
+  },
+)
 
 it('opens phone message actions on tap and closes them on an outside tap', () => {
   renderView(
@@ -6953,6 +7044,29 @@ it('keeps the linked message pending after a transient lookup failure', () => {
       scrollOptions: [{ block: 'center', behavior: 'instant' }],
       consumedCalls: [[]],
     },
+  })
+})
+
+it('keeps an unloaded linked message while its lookup is pending', () => {
+  const onConsumed = vi.fn<() => void>()
+  const currentMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-current-message',
+    text: 'The current message.',
+  }
+  renderLinkedMessageHighlight([currentMessage], onConsumed, false, false, true)
+
+  const snapshot = () => ({
+    highlighted:
+      container
+        .querySelector('[data-message-id="fixture-current-message"]')
+        ?.getAttribute('data-conversation-message-highlighted') ?? null,
+    consumedCalls: onConsumed.mock.calls.map((call) => [...call]),
+  })
+
+  expect(snapshot()).toEqual({
+    highlighted: null,
+    consumedCalls: [],
   })
 })
 

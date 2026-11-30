@@ -12,7 +12,6 @@ import { commandResultMatchesCommands } from '#components/command-result-message
 import { getConversationTimelineEndIndex } from '#components/conversation-message-timeline'
 import { ConversationPaneView } from '#components/conversation-pane-view'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
-import type { PendingPermissionActions } from '#components/permission-card'
 import { ResizableColumns } from '#components/resizable-columns'
 import { ReviewDocumentFocus } from '#components/review-document-focus'
 import { SessionStatusPanel } from '#components/session-status-panel'
@@ -20,10 +19,12 @@ import type { LinkedConversationMessage } from '#components/use-conversation-mes
 import { useConversationPaneActions } from '#components/use-conversation-pane-actions'
 import { useConversationPaneData } from '#components/use-conversation-pane-data'
 import { useConversationPaneOperation } from '#components/use-conversation-pane-operation'
+import { useConversationPanePendingPermissionActions } from '#components/use-conversation-pane-pending-permission-actions'
 import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
 import { useConversationPaneTerminalAction } from '#components/use-conversation-pane-terminal-action'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
 import { useEditorReviewDocument } from '#components/use-editor-review-document'
+import { useLinkedMessageMissingNotice } from '#components/use-linked-message-missing-notice'
 import {
   type SessionTreeCallbacks,
   useSessionTree,
@@ -103,6 +104,14 @@ export function ConversationPane({
   onComposerFocusRequestHandled = () => undefined,
   mobileUpdateNotice,
 }: ConversationPaneProps) {
+  const {
+    dismiss: dismissLinkedMessageMissing,
+    isMissing: linkedMessageMissing,
+    onMessageMissing: onLinkedMessageMissing,
+  } = useLinkedMessageMissingNotice({
+    sessionId: session.id,
+    linkedMessage,
+  })
   const sessionLinkTargets = useSessionLinkTargets(sessions)
   const onSelectSessionRef = useRef(onSelectSession)
   onSelectSessionRef.current = onSelectSession
@@ -146,6 +155,7 @@ export function ConversationPane({
     linkedWindowStart,
     loadingWindowOlder,
     linkedMessageLookupFailed,
+    linkedMessageLookupPending,
     exitLinkedWindow,
     loading,
     loadingOlder,
@@ -159,9 +169,7 @@ export function ConversationPane({
     sessionId: session.id,
     linkedMessageId: linkedMessage?.id ?? null,
     linkedMessageRequestId: linkedMessage?.requestId ?? 0,
-    ...(linkedMessage === null
-      ? {}
-      : { onLinkedMessageMissing: linkedMessage.onConsumed }),
+    ...(linkedMessage === null ? {} : { onLinkedMessageMissing }),
     refreshKey,
     pendingOperations,
     confirm,
@@ -266,39 +274,10 @@ export function ConversationPane({
     clearErrors,
     run,
   })
-  const pendingPermissionActions =
-    pendingOperations.reduce<PendingPermissionActions>(
-      (pending, pendingOperation) => {
-        const { operation, status } = pendingOperation
-        if (operation.sessionId !== session.id) return pending
-        if (operation.type === 'permission') {
-          return {
-            ...pending,
-            [operation.requestId]: {
-              action: operation.action,
-              status,
-              requestId: operation.requestId,
-            },
-          }
-        }
-        if (operation.type === 'permission_retry') {
-          const requestId = `permission-denied-${String(operation.seq)}`
-          return {
-            ...pending,
-            [requestId]: { action: 'retry', status, requestId },
-          }
-        }
-        if (operation.type === 'permission_dismiss') {
-          const requestId = `permission-denied-${String(operation.seq)}`
-          return {
-            ...pending,
-            [requestId]: { action: 'dismiss', status, requestId },
-          }
-        }
-        return pending
-      },
-      {},
-    )
+  const pendingPermissionActions = useConversationPanePendingPermissionActions(
+    session.id,
+    pendingOperations,
+  )
   const displayOpenInTerminalStatus = pendingOperations.some(
     ({ operation }) =>
       operation.sessionId === session.id && operation.type === 'focus',
@@ -369,6 +348,9 @@ export function ConversationPane({
     <ConversationPaneView
       session={session}
       linkedMessage={linkedMessage}
+      linkedMessageMissing={linkedMessageMissing}
+      onDismissLinkedMessageMissing={dismissLinkedMessageMissing}
+      linkedMessageLookupPending={linkedMessageLookupPending}
       linkedMessageLookupFailed={linkedMessageLookupFailed}
       actionTimelineIndex={actionTimelineIndex}
       vibeMode={conversation.vibeMode ?? session.vibeMode}
