@@ -2070,22 +2070,31 @@ it('clears the missing linked message notice when switching sessions', async () 
     '/?session=fixture-first-session&message=fixture-missing-message',
   )
   const fetcher = vi.fn<typeof fetch>((input) => {
-    const parsedUrl = new URL(requestUrl(input), 'http://localhost')
-    if (parsedUrl.pathname.endsWith('/messages')) {
-      if (parsedUrl.searchParams.has('around')) {
-        return Promise.resolve(
-          jsonResponse({ error: 'message_not_found' }, 404),
-        )
-      }
-      return Promise.resolve(
-        jsonResponse(
-          parsedUrl.pathname.includes('fixture-first-session')
-            ? firstConversation
-            : secondConversation,
-        ),
-      )
+    const url = requestUrl(input)
+    if (
+      url ===
+      '/api/sessions/fixture-first-session/messages?around=fixture-missing-message'
+    ) {
+      return Promise.resolve(jsonResponse({ error: 'message_not_found' }, 404))
     }
-    if (parsedUrl.pathname.endsWith('/actions')) {
+    if (
+      url === '/api/sessions/fixture-first-session/messages?limit=100' ||
+      url ===
+        '/api/sessions/fixture-first-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=first-session-digest'
+    ) {
+      return Promise.resolve(jsonResponse(firstConversation))
+    }
+    if (
+      url === '/api/sessions/fixture-second-session/messages?limit=100' ||
+      url ===
+        '/api/sessions/fixture-second-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=second-session-digest'
+    ) {
+      return Promise.resolve(jsonResponse(secondConversation))
+    }
+    if (
+      url === '/api/sessions/fixture-first-session/actions' ||
+      url === '/api/sessions/fixture-second-session/actions'
+    ) {
       return Promise.resolve(
         jsonResponse({
           message: true,

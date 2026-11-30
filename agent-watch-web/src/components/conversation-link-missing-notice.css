@@ -61,9 +61,8 @@
 }
 
 .conversation-pane[data-mobile='true'] .conversation-link-missing-notice {
-  /* The scroll area's 16px inset leaves the notice 12px from the pane edge. */
-  right: -4px;
-  left: -4px;
+  right: 12px;
+  left: 12px;
   min-height: 64px;
   padding: 10px 8px 10px 12px;
 }

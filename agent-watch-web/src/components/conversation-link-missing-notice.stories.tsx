@@ -8,10 +8,9 @@ import { ConversationLinkMissingNotice } from '#components/conversation-link-mis
 
 const desktopDecorator: Decorator = (Story) => (
   <div className="conversation-pane" style={{ width: '100%', height: '100px' }}>
-    <div className="conversation-scroll">
-      <div className="conversation-timeline-area">
-        <Story />
-      </div>
+    <div className="conversation-timeline-area">
+      <Story />
+      <div className="conversation-scroll" />
     </div>
   </div>
 )
@@ -22,10 +21,12 @@ const iPhoneDecorator: Decorator = (Story) => (
     data-mobile="true"
     style={{ width: 'min(390px, 100%)', height: '100px' }}
   >
-    <div className="conversation-scroll">
-      <div className="conversation-timeline-area">
-        <Story />
-      </div>
+    <div
+      className="conversation-timeline-area"
+      data-linked-message-missing="true"
+    >
+      <Story />
+      <div className="conversation-scroll" />
     </div>
   </div>
 )
