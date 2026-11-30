@@ -1957,13 +1957,17 @@ it('opens the latest messages when the link target is outside the loaded page', 
     window.dispatchEvent(new PopStateEvent('popstate'))
   })
   await vi.waitFor(() => {
-    if (
-      aroundRequestCount !== 2 ||
-      window.location.search.includes('message=') ||
-      container.querySelector('.conversation-link-missing-notice') === null
-    ) {
-      throw new Error('Reopening the missing message link has not settled')
-    }
+    expect(aroundRequestCount).toBe(2)
+  })
+  await vi.waitFor(() => {
+    expect(window.location.search).toBe(
+      '?session=fixture-session&screen=conversation',
+    )
+  })
+  await vi.waitFor(() => {
+    expect(
+      container.querySelector('.conversation-link-missing-notice'),
+    ).not.toBeNull()
   })
 
   const reopenedSnapshot = () => ({
