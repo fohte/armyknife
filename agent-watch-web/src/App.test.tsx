@@ -1852,6 +1852,17 @@ it('opens the latest messages when the link target is outside the loaded page', 
     id: 'fixture-latest-message',
     text: 'The latest loaded message.',
   }
+  const latestConversation = {
+    messages: [latestMessage],
+    backgroundTasks: [],
+    start: 0,
+    total: 101,
+    hasUnansweredProposal: false,
+    activeQuestionIndex: null,
+    stableStart: 0,
+    stableEnd: 1,
+    stableDigest: 'fixture-digest',
+  }
   let aroundRequestCount = 0
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
@@ -1863,20 +1874,8 @@ it('opens the latest messages when the link target is outside the loaded page', 
       aroundRequestCount += 1
       return Promise.resolve(jsonResponse({ error: 'message_not_found' }, 404))
     }
-    if (url === '/api/sessions/fixture-session/messages?limit=100') {
-      return Promise.resolve(
-        jsonResponse({
-          messages: [latestMessage],
-          backgroundTasks: [],
-          start: 0,
-          total: 101,
-          hasUnansweredProposal: false,
-          activeQuestionIndex: null,
-          stableStart: 0,
-          stableEnd: 1,
-          stableDigest: 'fixture-digest',
-        }),
-      )
+    if (parsedUrl.pathname === '/api/sessions/fixture-session/messages') {
+      return Promise.resolve(jsonResponse(latestConversation))
     }
     if (url === '/api/sessions/fixture-session/actions') {
       return Promise.resolve(
