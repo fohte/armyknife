@@ -118,7 +118,7 @@ function ConversationTimelineStory({
   actions,
   gapCount = 0,
   gapLoading = false,
-  gapLoadingCount,
+  gapLoadingCount = gapCount,
   isMobile,
   messages,
 }: {
