@@ -299,6 +299,45 @@ it('opens relative and same-origin message links through watch-web', async () =>
   })
 })
 
+it('leaves external message-shaped links to the browser', () => {
+  const href =
+    'https://example.test/?session=fixture-session&message=fixture-message'
+  const onSelectMessage =
+    vi.fn<(sessionId: string, messageId: string) => void>()
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <MarkdownSessionLinksProvider
+        sessions={[]}
+        onSelectMessage={onSelectMessage}
+      >
+        <MarkdownMessage>{`[external message](${href})`}</MarkdownMessage>
+      </MarkdownSessionLinksProvider>,
+    )
+  })
+  const link = container.querySelector<HTMLAnchorElement>('a')
+  if (link === null) throw new Error('Expected the external message link')
+  let defaultAllowed = false
+  act(() => {
+    defaultAllowed = link.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true }),
+    )
+  })
+
+  const snapshot = () => ({
+    defaultAllowed,
+    href: link.getAttribute('href'),
+    target: link.getAttribute('target'),
+    selectedMessages: onSelectMessage.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    defaultAllowed: true,
+    href,
+    target: '_blank',
+    selectedMessages: [],
+  })
+})
+
 it.each([
   ['Command', { metaKey: true }],
   ['Control', { ctrlKey: true }],

@@ -21,6 +21,15 @@ export function createSessionNavigationActions({
   setLaterExpanded,
   toggleToday,
 }: SessionNavigationOptions) {
+  const expandLaterSession = (sessionId: string) => {
+    if (
+      sessions.some(
+        (session) => session.id === sessionId && session.category === 'later',
+      )
+    ) {
+      setLaterExpanded(true)
+    }
+  }
   const selectSession = (sessionId: string) => {
     navigate((current) => ({ ...current, selectedId: sessionId }))
     requestComposerFocus(sessionId)
@@ -37,13 +46,7 @@ export function createSessionNavigationActions({
     sessionId: string,
     mode: HistoryMode = 'push',
   ) => {
-    if (
-      sessions.some(
-        (session) => session.id === sessionId && session.category === 'later',
-      )
-    ) {
-      setLaterExpanded(true)
-    }
+    expandLaterSession(sessionId)
     navigate(
       (current) => ({
         ...current,
@@ -57,24 +60,12 @@ export function createSessionNavigationActions({
     requestComposerFocus(sessionId)
   }
   const openMessageInInbox = (sessionId: string, messageId: string) => {
-    if (
-      sessions.some(
-        (session) => session.id === sessionId && session.category === 'later',
-      )
-    ) {
-      setLaterExpanded(true)
-    }
+    expandLaterSession(sessionId)
     navigateToMessage(sessionId, messageId)
     requestComposerFocus(sessionId)
   }
   const openTodaySession = (sessionId: string) => {
-    if (
-      sessions.some(
-        (session) => session.id === sessionId && session.category === 'later',
-      )
-    ) {
-      setLaterExpanded(true)
-    }
+    expandLaterSession(sessionId)
     openConversation(sessionId)
   }
   return {

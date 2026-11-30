@@ -37,6 +37,8 @@ mod transcript_path;
 mod withdrawal;
 
 pub(super) use self::conversation::conversation_contains_markdown_source;
+use self::conversation::load_conversation_with_initial_tail_window;
+#[cfg(test)]
 use self::conversation::load_conversation_with_queued_prompts;
 use self::items::FileAttachmentOrigin;
 pub(super) use self::items::{BackgroundTask, BackgroundTaskKind, SkillSuggestion};
@@ -148,8 +150,14 @@ fn last_message_id_with(
         |_, _| Ok(()),
         |_| Ok(Vec::new()),
     );
-    let Some(conversation) =
-        load_conversation_with_queued_prompts(session_id, load_session, |_| Ok(None), &loaders)?
+    // Codex message IDs depend on turn ordinals, so its fallback must parse the full transcript.
+    let Some(conversation) = load_conversation_with_initial_tail_window(
+        session_id,
+        load_session,
+        |_| Ok(None),
+        &loaders,
+        range::INITIAL_EPOCH_MESSAGE_COUNT,
+    )?
     else {
         return Ok(None);
     };
@@ -159,14 +167,13 @@ fn last_message_id_with(
         .iter()
         .rev()
         .find_map(|item| match (user_message, item) {
-            (
-                true,
-                ChatItem::User { id: Some(id), .. }
-                | ChatItem::UserWithContent { id: Some(id), .. },
-            ) => Some(id.clone()),
-            (false, ChatItem::Assistant { id: Some(id), .. }) => Some(id.clone()),
+            (true, ChatItem::User { id, .. } | ChatItem::UserWithContent { id, .. }) => {
+                Some(id.clone())
+            }
+            (false, ChatItem::Assistant { id, .. }) => Some(id.clone()),
             _ => None,
-        }))
+        })
+        .flatten())
 }
 
 pub(in crate::commands::agent::watch_web::messages) struct TranscriptInput<'a> {
@@ -364,6 +371,33 @@ mod tests {
         .unwrap();
 
         assert_eq!(actual, Some(expected_id.to_owned()));
+    }
+
+    #[test]
+    fn message_link_does_not_fall_back_from_a_newest_message_without_id() {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = directory.path().join("fixture-transcript.jsonl");
+        let transcript = indoc::indoc! {r#"
+            {"type":"turn_context","payload":{"turn_id":"fixture-turn-earlier"}}
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Earlier response."}]}}
+            {"type":"turn_context","payload":{}}
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Latest response without an ID."}]}}
+        "#};
+        std::fs::write(&transcript_path, transcript).unwrap();
+        let session = Session {
+            engine: Engine::Codex,
+            transcript_path: Some(transcript_path),
+            ..stored_session()
+        };
+
+        let actual = last_message_id_with(
+            "fixture-session",
+            |id| Ok((id == "fixture-session").then(|| session.clone())),
+            false,
+        )
+        .unwrap();
+
+        assert_eq!(actual, None);
     }
 
     struct OlderPageFixture {
