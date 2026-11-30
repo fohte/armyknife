@@ -785,6 +785,71 @@ function renderView(
   })
 }
 
+function LinkedMessageMissingNoticeHarness({
+  isMobile = false,
+}: {
+  isMobile?: boolean
+}) {
+  const [visible, setVisible] = useState(true)
+  return (
+    <ConversationPaneView
+      session={session}
+      messages={[]}
+      actions={actions}
+      loading={false}
+      error={null}
+      linkedMessageMissing={visible}
+      onDismissLinkedMessageMissing={() => {
+        setVisible(false)
+      }}
+      onAction={() => Promise.resolve(true)}
+      onSelectSession={() => undefined}
+      isMobile={isMobile}
+    />
+  )
+}
+
+it.each(['dismiss', 'wheel'] as const)(
+  'hides the missing linked message notice on %s input',
+  async (input) => {
+    root ??= createRoot(container)
+    act(() => {
+      root?.render(<LinkedMessageMissingNoticeHarness />)
+    })
+
+    const snapshot = () => ({
+      notice: container.querySelector('.conversation-link-missing-notice')
+        ?.textContent,
+      composerDisabled:
+        container.querySelector<HTMLTextAreaElement>('[aria-label="Message"]')
+          ?.disabled ?? null,
+    })
+    expect(snapshot()).toEqual({
+      notice:
+        'The linked message is no longer in this sessionShowing the latest messages.',
+      composerDisabled: false,
+    })
+
+    if (input === 'dismiss') {
+      await userEvent.click(
+        requireElement(
+          container.querySelector<HTMLButtonElement>(
+            '.conversation-link-missing-dismiss',
+          ),
+        ),
+      )
+    } else {
+      act(() => {
+        requireElement(
+          container.querySelector<HTMLElement>('.conversation-scroll'),
+        ).dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 24 }))
+      })
+    }
+
+    expect(snapshot()).toEqual({ notice: undefined, composerDisabled: false })
+  },
+)
+
 it('opens phone message actions on tap and closes them on an outside tap', () => {
   renderView(
     vi.fn().mockResolvedValue(true),

@@ -1915,6 +1915,12 @@ it('opens the latest messages when the link target is outside the loaded page', 
     linkedMessageLoaded:
       container.querySelector('[data-message-id="fixture-not-loaded"]') !==
       null,
+    missingMessageNotice:
+      container.querySelector('.conversation-link-missing-notice')
+        ?.textContent ?? null,
+    composerAvailable:
+      container.querySelector<HTMLTextAreaElement>('[aria-label="Message"]')
+        ?.disabled === false,
     highlighted:
       latestTarget?.getAttribute('data-conversation-message-highlighted') ??
       null,
@@ -1925,6 +1931,9 @@ it('opens the latest messages when the link target is outside the loaded page', 
   expect(snapshot()).toEqual({
     latestMessageVisible: 'The latest loaded message.',
     linkedMessageLoaded: false,
+    missingMessageNotice:
+      'The linked message is no longer in this sessionShowing the latest messages.',
+    composerAvailable: true,
     highlighted: null,
     scrollOptions: [],
     url: '?session=fixture-session&screen=conversation',

@@ -5,6 +5,7 @@ import {
   useMemo,
   useOptimistic,
   useRef,
+  useState,
 } from 'react'
 
 import { BackgroundTaskElapsedStartedAtProvider } from '#components/background-task-elapsed-context'
@@ -103,6 +104,38 @@ export function ConversationPane({
   onComposerFocusRequestHandled = () => undefined,
   mobileUpdateNotice,
 }: ConversationPaneProps) {
+  const [missingLinkedMessage, setMissingLinkedMessage] = useState<{
+    id: string
+    requestId: number | null
+    sessionId: string
+  } | null>(null)
+  useEffect(() => {
+    setMissingLinkedMessage(null)
+  }, [session.id])
+  useEffect(() => {
+    if (linkedMessage === null) return
+    setMissingLinkedMessage((current) =>
+      current !== null &&
+      (current.id !== linkedMessage.id ||
+        current.requestId !== (linkedMessage.requestId ?? null))
+        ? null
+        : current,
+    )
+  }, [linkedMessage?.id, linkedMessage?.requestId])
+  const onLinkedMessageMissing = useCallback(() => {
+    if (linkedMessage === null) return
+    setMissingLinkedMessage({
+      id: linkedMessage.id,
+      requestId: linkedMessage.requestId ?? null,
+      sessionId: session.id,
+    })
+    linkedMessage.onConsumed()
+  }, [linkedMessage, session.id])
+  const linkedMessageMissing =
+    missingLinkedMessage?.sessionId === session.id &&
+    (linkedMessage === null ||
+      (missingLinkedMessage.id === linkedMessage.id &&
+        missingLinkedMessage.requestId === (linkedMessage.requestId ?? null)))
   const sessionLinkTargets = useSessionLinkTargets(sessions)
   const onSelectSessionRef = useRef(onSelectSession)
   onSelectSessionRef.current = onSelectSession
@@ -159,9 +192,7 @@ export function ConversationPane({
     sessionId: session.id,
     linkedMessageId: linkedMessage?.id ?? null,
     linkedMessageRequestId: linkedMessage?.requestId ?? 0,
-    ...(linkedMessage === null
-      ? {}
-      : { onLinkedMessageMissing: linkedMessage.onConsumed }),
+    ...(linkedMessage === null ? {} : { onLinkedMessageMissing }),
     refreshKey,
     pendingOperations,
     confirm,
@@ -369,6 +400,10 @@ export function ConversationPane({
     <ConversationPaneView
       session={session}
       linkedMessage={linkedMessage}
+      linkedMessageMissing={linkedMessageMissing}
+      onDismissLinkedMessageMissing={() => {
+        setMissingLinkedMessage(null)
+      }}
       linkedMessageLookupFailed={linkedMessageLookupFailed}
       actionTimelineIndex={actionTimelineIndex}
       vibeMode={conversation.vibeMode ?? session.vibeMode}

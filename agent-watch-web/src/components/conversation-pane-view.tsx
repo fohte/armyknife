@@ -2,6 +2,7 @@ import '#components/conversation-pane.css'
 import '#components/conversation-pane-view.css'
 
 import { Button } from '@fohte/ui/button'
+import { X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -50,6 +51,8 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     linkedWindow = false,
     onBackToLatest = () => undefined,
     linkedMessage = null,
+    linkedMessageMissing = false,
+    onDismissLinkedMessageMissing = () => undefined,
     linkedMessageLookupFailed = false,
     start = 0,
     epoch,
@@ -191,6 +194,9 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     olderCursor: linkedWindow ? linkedWindowOlderCursor : olderCursor,
     isMobile,
   })
+  useEffect(() => {
+    if (linkedMessageMissing) resumeFollowingLatest()
+  }, [linkedMessageMissing, resumeFollowingLatest])
   const handleBackToLatest = useCallback(() => {
     resumeFollowingLatest()
     onBackToLatest()
@@ -357,7 +363,27 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
       />
       {isMobile ? mobileUpdateNotice : null}
 
-      <div className="conversation-timeline-area">
+      <div
+        className="conversation-timeline-area"
+        data-linked-message-missing={linkedMessageMissing ? 'true' : undefined}
+      >
+        {linkedMessageMissing ? (
+          <div className="conversation-link-missing-notice" role="status">
+            <div className="conversation-link-missing-copy">
+              <p>The linked message is no longer in this session</p>
+              <p>Showing the latest messages.</p>
+            </div>
+            <Button
+              aria-label="Dismiss"
+              className="conversation-link-missing-dismiss"
+              type="button"
+              variant="plain"
+              onClick={onDismissLinkedMessageMissing}
+            >
+              <X aria-hidden="true" size={16} />
+            </Button>
+          </div>
+        ) : null}
         <ConversationTimeline
           actions={timelineActions}
           hasActiveTool={activeTool != null}
@@ -382,6 +408,9 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
             dismissSelectionReply()
             onScroll()
           }}
+          onUserScroll={
+            linkedMessageMissing ? onDismissLinkedMessageMissing : undefined
+          }
           scrollRef={conversationScrollRef}
           sessionId={session.id}
           sessionTitle={session.title}

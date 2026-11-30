@@ -415,3 +415,56 @@
   color: var(--aw-color-error);
   font-size: 12px;
 }
+
+.conversation-timeline-area[data-linked-message-missing='true']
+  .conversation-scroll {
+  padding-top: 96px;
+}
+
+.conversation-link-missing-notice {
+  position: absolute;
+  z-index: 1;
+  top: 12px;
+  right: max(24px, calc((100% - 672px) / 2));
+  left: max(24px, calc((100% - 672px) / 2));
+  display: flex;
+  min-height: 56px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  box-sizing: border-box;
+  padding: 10px 12px 10px 16px;
+  border: 1px solid var(--aw-border);
+  border-radius: 8px;
+  background: var(--aw-bg-popover);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 28%);
+  color: var(--aw-text-primary);
+  font-family: var(--font-sans);
+}
+
+.conversation-link-missing-copy {
+  min-width: 0;
+}
+
+.conversation-link-missing-copy p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.conversation-link-missing-copy p + p {
+  color: var(--aw-text-secondary);
+  font-size: 12px;
+}
+
+.conversation-link-missing-dismiss {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  padding: 0;
+  color: var(--aw-text-secondary);
+}
+
+.conversation-link-missing-dismiss:hover {
+  color: var(--aw-text-primary);
+}

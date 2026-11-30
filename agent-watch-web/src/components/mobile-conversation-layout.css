@@ -358,6 +358,33 @@
   padding: 0 16px 16px;
 }
 
+.conversation-pane[data-mobile='true']
+  .conversation-timeline-area[data-linked-message-missing='true']
+  .conversation-scroll {
+  padding-top: 96px;
+}
+
+.conversation-pane[data-mobile='true'] .conversation-link-missing-notice {
+  right: 12px;
+  left: 12px;
+  min-height: 64px;
+  padding: 10px 8px 10px 12px;
+}
+
+.conversation-pane[data-mobile='true'] .conversation-link-missing-copy p {
+  font-size: 12px;
+}
+
+.conversation-pane[data-mobile='true'] .conversation-link-missing-copy p + p {
+  font-size: 11px;
+}
+
+.conversation-pane[data-mobile='true'] .conversation-link-missing-dismiss {
+  width: 44px;
+  height: 44px;
+  flex-basis: 44px;
+}
+
 .conversation-pane[data-mobile='true'] .chat-user-group {
   max-width: 92%;
 }
