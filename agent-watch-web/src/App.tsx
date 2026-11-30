@@ -99,6 +99,7 @@ function AppContent() {
   const {
     selectedId,
     messageId,
+    linkedMessageRequestId,
     view,
     conversationOpen: mobileConversationOpen,
     newSessionMode,
@@ -483,6 +484,7 @@ function AppContent() {
           view,
           selectedId,
           messageId,
+          linkedMessageRequestId,
           selectedSession,
           showMobileConversation,
           newSessionMode,

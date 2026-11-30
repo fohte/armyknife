@@ -77,6 +77,7 @@ type InboxConversationPanesProps = {
   sessions?: readonly Session[]
   selectedSession: Session | null | undefined
   linkedMessageId?: string | null
+  linkedMessageRequestId?: number
   onLinkedMessageConsumed?: () => void
   sessionRefreshRevisions: ReadonlyMap<string, number>
   isMobile: boolean
@@ -104,6 +105,7 @@ export function InboxConversationPanes({
   sessions = [],
   selectedSession,
   linkedMessageId,
+  linkedMessageRequestId = 0,
   onLinkedMessageConsumed,
   sessionRefreshRevisions,
   isMobile,
@@ -130,8 +132,12 @@ export function InboxConversationPanes({
     () =>
       linkedMessageId == null || onLinkedMessageConsumed === undefined
         ? null
-        : { id: linkedMessageId, onConsumed: onLinkedMessageConsumed },
-    [linkedMessageId, onLinkedMessageConsumed],
+        : {
+            id: linkedMessageId,
+            onConsumed: onLinkedMessageConsumed,
+            requestId: linkedMessageRequestId,
+          },
+    [linkedMessageId, linkedMessageRequestId, onLinkedMessageConsumed],
   )
   const [sessionTrees, setSessionTrees] = useState<
     ReadonlyMap<string, SessionTreeCacheEntry>

@@ -5,7 +5,6 @@ import {
   useMemo,
   useOptimistic,
   useRef,
-  useState,
 } from 'react'
 
 import { BackgroundTaskElapsedStartedAtProvider } from '#components/background-task-elapsed-context'
@@ -22,6 +21,7 @@ import { useConversationPaneActions } from '#components/use-conversation-pane-ac
 import { useConversationPaneData } from '#components/use-conversation-pane-data'
 import { useConversationPaneOperation } from '#components/use-conversation-pane-operation'
 import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
+import { useConversationPaneTerminalAction } from '#components/use-conversation-pane-terminal-action'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
 import { useEditorReviewDocument } from '#components/use-editor-review-document'
 import {
@@ -36,7 +36,7 @@ import {
   type SessionOperation,
 } from '#session-operations'
 import type { SessionTreeViewState } from '#session-tree-model'
-import type { OpenInTerminalStatus, Session, SessionTreeNode } from '#types'
+import type { Session, SessionTreeNode } from '#types'
 
 const EMPTY_SESSIONS: readonly Session[] = []
 
@@ -130,6 +130,23 @@ export function ConversationPane({
     currentSessionId,
     error,
     loadOlder,
+    loadNewer,
+    loadWindowOlder,
+    newerMessages,
+    newerMessageImageSources,
+    newerStart,
+    latestStart,
+    loadingNewer,
+    loadingNewerCount,
+    linkedWindow,
+    linkedWindowEpoch,
+    linkedWindowMessages,
+    linkedWindowMessageImageSources,
+    linkedWindowOlderCursor,
+    linkedWindowStart,
+    loadingWindowOlder,
+    linkedMessageLookupFailed,
+    exitLinkedWindow,
     loading,
     loadingOlder,
     messagesLoadedAt,
@@ -140,6 +157,11 @@ export function ConversationPane({
     setError,
   } = useConversationPaneData({
     sessionId: session.id,
+    linkedMessageId: linkedMessage?.id ?? null,
+    linkedMessageRequestId: linkedMessage?.requestId ?? 0,
+    ...(linkedMessage === null
+      ? {}
+      : { onLinkedMessageMissing: linkedMessage.onConsumed }),
     refreshKey,
     pendingOperations,
     confirm,
@@ -180,15 +202,12 @@ export function ConversationPane({
       ),
     [optimisticConversation, pendingConversationOperations],
   )
-  const [openInTerminalStatus, setOpenInTerminalStatus] =
-    useState<OpenInTerminalStatus>(null)
-  const openInTerminalTimer = useRef<number | null>(null)
-  const clearOpenInTerminalTimer = useCallback(() => {
-    if (openInTerminalTimer.current !== null) {
-      window.clearTimeout(openInTerminalTimer.current)
-      openInTerminalTimer.current = null
-    }
-  }, [])
+  const { onOpenInTerminal, openInTerminalStatus } =
+    useConversationPaneTerminalAction({
+      sessionId: session.id,
+      currentSessionId,
+      run,
+    })
   const setPaneError = useCallback(
     (nextError: string | null) => {
       if (nextError === null) {
@@ -226,42 +245,6 @@ export function ConversationPane({
     },
     [conversationRef, refresh],
   )
-
-  useEffect(() => {
-    setOpenInTerminalStatus(null)
-    clearOpenInTerminalTimer()
-    return () => {
-      clearOpenInTerminalTimer()
-    }
-  }, [clearOpenInTerminalTimer, session.id])
-
-  const onOpenInTerminal = useCallback(() => {
-    const requestedSessionId = session.id
-    clearOpenInTerminalTimer()
-    void run({ type: 'focus', sessionId: requestedSessionId }).then(
-      (result) => {
-        result.match(
-          () => {
-            if (currentSessionId.current !== requestedSessionId) return
-            setOpenInTerminalStatus({ state: 'success' })
-            openInTerminalTimer.current = window.setTimeout(() => {
-              if (currentSessionId.current === requestedSessionId) {
-                setOpenInTerminalStatus(null)
-              }
-              openInTerminalTimer.current = null
-            }, 3_000)
-          },
-          (requestError) => {
-            if (currentSessionId.current !== requestedSessionId) return
-            setOpenInTerminalStatus({
-              state: 'error',
-              message: requestError.message,
-            })
-          },
-        )
-      },
-    )
-  }, [clearOpenInTerminalTimer, run, session.id])
 
   const { onRewind } = useConversationPaneActions({
     sessionId: session.id,
@@ -386,11 +369,26 @@ export function ConversationPane({
     <ConversationPaneView
       session={session}
       linkedMessage={linkedMessage}
+      linkedMessageLookupFailed={linkedMessageLookupFailed}
       actionTimelineIndex={actionTimelineIndex}
       vibeMode={conversation.vibeMode ?? session.vibeMode}
       sessions={sessions}
       sessionLinkTargets={sessionLinkTargets}
       messages={messages}
+      newerMessages={newerMessages}
+      newerMessageImageSources={newerMessageImageSources}
+      newerStart={newerStart}
+      latestStart={latestStart}
+      linkedWindowMessages={linkedWindowMessages}
+      linkedWindowStart={linkedWindowStart}
+      linkedWindowEpoch={linkedWindowEpoch}
+      linkedWindowOlderCursor={linkedWindowOlderCursor}
+      linkedWindowMessageImageSources={linkedWindowMessageImageSources}
+      gapLoading={loadingNewer}
+      gapLoadingCount={loadingNewerCount}
+      onLoadNewer={loadNewer}
+      linkedWindow={linkedWindow}
+      onBackToLatest={exitLinkedWindow}
       {...(displayedConversation.messageImageSources === undefined
         ? {}
         : { messageImageSources: displayedConversation.messageImageSources })}
@@ -398,8 +396,8 @@ export function ConversationPane({
       epoch={conversation.epoch}
       olderCursor={conversation.olderCursor}
       hasUnansweredProposal={displayedConversation.hasUnansweredProposal}
-      loadingOlder={loadingOlder}
-      onLoadOlder={loadOlder}
+      loadingOlder={linkedWindow ? loadingWindowOlder : loadingOlder}
+      onLoadOlder={linkedWindow ? loadWindowOlder : loadOlder}
       onPruneOldMessages={pruneOldMessages}
       backgroundTasks={backgroundTasks}
       skills={conversation.skills ?? []}

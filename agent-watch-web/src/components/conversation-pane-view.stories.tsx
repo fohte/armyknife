@@ -986,3 +986,83 @@ export const NarrationAndAssistantAppearTogether: Story = {
     ],
   },
 }
+
+const linkedMessageWindow: ChatItem[] = [
+  { type: 'assistant', text: 'I checked the request details.' },
+  {
+    type: 'user',
+    id: 'fixture-linked-message',
+    text: 'Please keep this decision in view.',
+  },
+  { type: 'assistant', text: 'I will use the existing retry policy.' },
+]
+
+const latestMessageWindow: ChatItem[] = [
+  { type: 'assistant', text: 'The change is ready for review.' },
+  { type: 'user', text: 'Thank you.' },
+]
+
+const linkWindowArgs = {
+  messages: latestMessageWindow,
+  newerMessages: [],
+  newerStart: linkedMessageWindow.length,
+  latestStart: 100,
+  linkedWindowMessages: linkedMessageWindow,
+  linkedWindowStart: 0,
+  linkedWindow: true,
+  linkedMessage: {
+    id: 'fixture-linked-message',
+    onConsumed: () => undefined,
+  },
+  start: 0,
+}
+
+export const MessageLinkLandedWithGap: Story = {
+  name: 'The linked message lands with a gap to the latest messages',
+  args: linkWindowArgs,
+}
+
+export const MessageLinkGapIsLoading: Story = {
+  name: 'The gap shows that newer messages are loading',
+  args: {
+    ...linkWindowArgs,
+    gapLoading: true,
+  },
+}
+
+export const MessageLinkReturnsToLatest: Story = {
+  name: 'The latest conversation appears after returning from the link',
+  args: {
+    messages: latestMessageWindow,
+    start: 0,
+  },
+}
+
+export const IPhoneMessageLinkLandedWithGap: Story = {
+  name: 'The iPhone lands on the linked message with a gap below it',
+  args: {
+    ...linkWindowArgs,
+    isMobile: true,
+  },
+  decorators: [iPhoneViewportDecorator],
+}
+
+export const IPhoneMessageLinkGapIsLoading: Story = {
+  name: 'The iPhone gap shows that newer messages are loading',
+  args: {
+    ...linkWindowArgs,
+    isMobile: true,
+    gapLoading: true,
+  },
+  decorators: [iPhoneViewportDecorator],
+}
+
+export const IPhoneMessageLinkReturnsToLatest: Story = {
+  name: 'The iPhone shows the latest conversation after returning',
+  args: {
+    messages: latestMessageWindow,
+    isMobile: true,
+    start: 0,
+  },
+  decorators: [iPhoneViewportDecorator],
+}
