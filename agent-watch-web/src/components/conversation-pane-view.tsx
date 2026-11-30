@@ -298,7 +298,13 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     sendMessage,
   })
   const displayedError =
-    attachmentError !== null && attachmentError !== '' ? attachmentError : error
+    attachmentError !== null && attachmentError !== ''
+      ? attachmentError
+      : error !== null && error !== ''
+        ? error
+        : linkedMessageLookupFailed
+          ? 'Could not open the linked message. Reopen the link to retry.'
+          : null
 
   const conversationPane = (
     <section

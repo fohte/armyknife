@@ -2243,6 +2243,7 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
       .filter((url) => url.includes('around=fixture-second-linked-message'))
       .length,
     latestRefreshCount: latestRefreshRequests.length,
+    alert: container.querySelector('[role="alert"]')?.textContent ?? null,
   })
   expect(snapshot()).toEqual({
     backToLatest: null,
@@ -2254,6 +2255,7 @@ it('shows the normal latest conversation when a replacement linked lookup fails'
     },
     lookupFailures: 2,
     latestRefreshCount: 4,
+    alert: 'Could not open the linked message. Reopen the link to retry.',
   })
 })
 

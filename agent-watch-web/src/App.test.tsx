@@ -2026,6 +2026,8 @@ it('retries a failed message lookup when the same link is opened again', async (
     if (latestPollCount === 0) throw new Error('The latest poll has not run')
   })
   const aroundRequestCountAfterPoll = aroundRequestCount
+  const alertAfterPoll =
+    container.querySelector('[role="alert"]')?.textContent ?? null
 
   window.history.pushState(null, '', window.location.href)
   act(() => {
@@ -2043,6 +2045,7 @@ it('retries a failed message lookup when the same link is opened again', async (
 
   const snapshot = () => ({
     aroundRequestCountAfterPoll,
+    alertAfterPoll,
     aroundRequestCount,
     linkedMessageVisible:
       container.querySelector(`[data-message-id="${linkedMessageId}"]`) !==
@@ -2051,13 +2054,17 @@ it('retries a failed message lookup when the same link is opened again', async (
       container
         .querySelector(`[data-message-id="${linkedMessageId}"]`)
         ?.getAttribute('data-conversation-message-highlighted') ?? null,
+    alert: container.querySelector('[role="alert"]')?.textContent ?? null,
     url: window.location.search,
   })
   expect(snapshot()).toEqual({
     aroundRequestCountAfterPoll: 1,
+    alertAfterPoll:
+      'Could not open the linked message. Reopen the link to retry.',
     aroundRequestCount: 2,
     linkedMessageVisible: true,
     linkedMessageHighlighted: 'true',
+    alert: null,
     url: '?session=fixture-session&screen=conversation',
   })
 })
