@@ -155,6 +155,7 @@ export function ConversationPane({
     linkedWindowStart,
     loadingWindowOlder,
     linkedMessageLookupFailed,
+    linkedMessageLookupPending,
     exitLinkedWindow,
     loading,
     loadingOlder,
@@ -349,6 +350,7 @@ export function ConversationPane({
       linkedMessage={linkedMessage}
       linkedMessageMissing={linkedMessageMissing}
       onDismissLinkedMessageMissing={dismissLinkedMessageMissing}
+      linkedMessageLookupPending={linkedMessageLookupPending}
       linkedMessageLookupFailed={linkedMessageLookupFailed}
       actionTimelineIndex={actionTimelineIndex}
       vibeMode={conversation.vibeMode ?? session.vibeMode}

@@ -20,6 +20,7 @@ export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
     linkedWindowEpoch,
     linkedWindowOlderCursor,
     loading,
+    linkedMessageLookupPending = false,
     linkedMessageLookupFailed = false,
     linkedMessage = null,
     loadingOlder = false,
@@ -67,6 +68,7 @@ export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
   })
   useConversationMessageHighlight({
     loading,
+    linkedMessageLookupPending,
     linkedMessageLookupFailed,
     linkedMessage,
     messages,

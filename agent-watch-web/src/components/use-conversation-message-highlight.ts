@@ -12,6 +12,7 @@ export type LinkedConversationMessage = {
 
 type UseConversationMessageHighlightOptions = {
   loading: boolean
+  linkedMessageLookupPending: boolean
   linkedMessageLookupFailed: boolean
   linkedMessage: LinkedConversationMessage | null
   messages: readonly ChatItem[]
@@ -20,6 +21,7 @@ type UseConversationMessageHighlightOptions = {
 
 export function useConversationMessageHighlight({
   loading,
+  linkedMessageLookupPending,
   linkedMessageLookupFailed,
   linkedMessage,
   messages,
@@ -81,12 +83,24 @@ export function useConversationMessageHighlight({
         [],
     ).find((element) => element.dataset['messageId'] === linkedMessage.id)
 
-    if (target === undefined && linkedMessageLookupFailed) return
+    if (
+      target === undefined &&
+      (linkedMessageLookupPending || linkedMessageLookupFailed)
+    ) {
+      return
+    }
     handledMessageId.current = linkedMessage.id
     if (target !== undefined) {
       activateHighlight(target, true)
     }
 
     linkedMessage.onConsumed()
-  }, [loading, linkedMessage, linkedMessageLookupFailed, messages, scrollRef])
+  }, [
+    loading,
+    linkedMessage,
+    linkedMessageLookupPending,
+    linkedMessageLookupFailed,
+    messages,
+    scrollRef,
+  ])
 }
