@@ -368,9 +368,9 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
             dismissSelectionReply()
             onScroll()
           }}
-          onUserScroll={
-            linkedMessageMissing ? onDismissLinkedMessageMissing : undefined
-          }
+          {...(linkedMessageMissing
+            ? { onUserScroll: onDismissLinkedMessageMissing }
+            : {})}
           scrollRef={conversationScrollRef}
           sessionId={session.id}
           sessionTitle={session.title}
