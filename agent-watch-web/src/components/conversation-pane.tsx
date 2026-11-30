@@ -56,6 +56,7 @@ type ConversationPaneProps = {
   refreshKey: number
   linkedMessage?: LinkedConversationMessage | null
   onSelectSession: (id: string) => void
+  onSelectMessage?: (sessionId: string, messageId: string) => void
   isMobile?: boolean
   statusPanelOpen?: boolean
   onToggleStatusPanel?: () => void
@@ -88,6 +89,7 @@ export function ConversationPane({
   refreshKey,
   linkedMessage = null,
   onSelectSession,
+  onSelectMessage,
   isMobile = false,
   statusPanelOpen = false,
   onToggleStatusPanel = () => undefined,
@@ -457,6 +459,7 @@ export function ConversationPane({
     <MarkdownSessionLinksProvider
       sessions={sessionLinkTargets}
       onSelectSession={selectLinkedSession}
+      {...(onSelectMessage === undefined ? {} : { onSelectMessage })}
       webUis={session.webUis ?? []}
       onOpenWebUi={(webUi, url) => {
         onOpenWebUiInFullscreen(webUi, url)

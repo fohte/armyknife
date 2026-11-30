@@ -93,6 +93,7 @@ type InboxConversationPanesProps = {
   onCloseSession: (id: string, keepWorktree?: boolean) => void
   onOptimisticSessionOperation?: (operation: SessionOperation) => void
   onSelectSession: (id: string) => void
+  onSelectMessage?: (sessionId: string, messageId: string) => void
   composerFocusRequest?: { sessionId: string; requestId: number } | null
   onComposerFocusRequestHandled?: (requestId: number) => void
   mobileUpdateNotice?: ReactNode
@@ -121,6 +122,7 @@ export function InboxConversationPanes({
   onCloseSession,
   onOptimisticSessionOperation,
   onSelectSession,
+  onSelectMessage,
   composerFocusRequest = null,
   onComposerFocusRequestHandled = () => undefined,
   mobileUpdateNotice,
@@ -375,6 +377,7 @@ export function InboxConversationPanes({
           ? {}
           : { onOptimisticSessionOperation })}
         onBack={onBack}
+        {...(onSelectMessage === undefined ? {} : { onSelectMessage })}
         onLater={() => {
           onLater(selectedSession.id)
         }}

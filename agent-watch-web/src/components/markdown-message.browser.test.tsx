@@ -238,6 +238,159 @@ it('opens a registered web UI link in its tab instead of navigating the browser'
   })
 })
 
+it('opens relative and same-origin message links through watch-web', async () => {
+  const sessionId = 'fixture-session'
+  const messageId = 'fixture-message:2'
+  const currentUrl = new URL(window.location.href)
+  const query = new URLSearchParams({ session: sessionId, message: messageId })
+  const relativeHref = `?${query.toString()}`
+  const absoluteUrl = new URL(relativeHref, currentUrl)
+  const onSelectMessage =
+    vi.fn<(sessionId: string, messageId: string) => void>()
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <MarkdownSessionLinksProvider
+        sessions={[]}
+        onSelectMessage={onSelectMessage}
+      >
+        <MarkdownMessage>
+          {`[relative](${relativeHref}) [absolute](${absoluteUrl})`}
+        </MarkdownMessage>
+      </MarkdownSessionLinksProvider>,
+    )
+  })
+  const links = Array.from(container.querySelectorAll<HTMLAnchorElement>('a'))
+  const [relativeLink, absoluteLink] = links
+  if (
+    links.length !== 2 ||
+    relativeLink === undefined ||
+    absoluteLink === undefined
+  ) {
+    throw new Error('Expected both message links')
+  }
+
+  await userEvent.click(relativeLink)
+  await userEvent.click(absoluteLink)
+
+  const snapshot = () => ({
+    links: links.map((link) => ({
+      text: link.textContent,
+      href: link.getAttribute('href'),
+      target: link.getAttribute('target'),
+      rel: link.getAttribute('rel'),
+    })),
+    selectedMessages: onSelectMessage.mock.calls,
+    currentUrl: window.location.href,
+  })
+  expect(snapshot()).toEqual({
+    links: [
+      {
+        text: 'relative',
+        href: relativeHref,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+      },
+      {
+        text: 'absolute',
+        href: absoluteUrl.toString(),
+        target: '_blank',
+        rel: 'noopener noreferrer',
+      },
+    ],
+    selectedMessages: [
+      [sessionId, messageId],
+      [sessionId, messageId],
+    ],
+    currentUrl: currentUrl.toString(),
+  })
+})
+
+it('leaves external message-shaped links to the browser', () => {
+  const href =
+    'https://example.test/?session=fixture-session&message=fixture-message'
+  const onSelectMessage =
+    vi.fn<(sessionId: string, messageId: string) => void>()
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <MarkdownSessionLinksProvider
+        sessions={[]}
+        onSelectMessage={onSelectMessage}
+      >
+        <MarkdownMessage>{`[external message](${href})`}</MarkdownMessage>
+      </MarkdownSessionLinksProvider>,
+    )
+  })
+  const link = container.querySelector<HTMLAnchorElement>('a')
+  if (link === null) throw new Error('Expected the external message link')
+  let defaultAllowed = false
+  act(() => {
+    defaultAllowed = link.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true }),
+    )
+  })
+
+  const snapshot = () => ({
+    defaultAllowed,
+    href: link.getAttribute('href'),
+    target: link.getAttribute('target'),
+    selectedMessages: onSelectMessage.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    defaultAllowed: true,
+    href,
+    target: '_blank',
+    selectedMessages: [],
+  })
+})
+
+it.each([
+  ['Command', { metaKey: true }],
+  ['Control', { ctrlKey: true }],
+  ['Shift', { shiftKey: true }],
+  ['middle', { button: 1 }],
+])('leaves %s message-link clicks to the browser', (_name, modifiers) => {
+  const onSelectMessage =
+    vi.fn<(sessionId: string, messageId: string) => void>()
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <MarkdownSessionLinksProvider
+        sessions={[]}
+        onSelectMessage={onSelectMessage}
+      >
+        <MarkdownMessage>
+          {'[linked message](?session=fixture-session&message=fixture-message)'}
+        </MarkdownMessage>
+      </MarkdownSessionLinksProvider>,
+    )
+  })
+  const link = container.querySelector<HTMLAnchorElement>('a')
+  if (link === null) throw new Error('Expected the message link')
+  let defaultAllowed = false
+  act(() => {
+    defaultAllowed = link.dispatchEvent(
+      new MouseEvent('click', {
+        bubbles: true,
+        cancelable: true,
+        ...modifiers,
+      }),
+    )
+  })
+
+  const snapshot = () => ({
+    defaultAllowed,
+    target: link.getAttribute('target'),
+    selectedMessages: onSelectMessage.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    defaultAllowed: true,
+    target: '_blank',
+    selectedMessages: [],
+  })
+})
+
 function getMarkdownLayoutSnapshot() {
   const message = container.firstElementChild
   const paragraph = container.querySelector('p')

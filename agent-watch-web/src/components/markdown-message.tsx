@@ -450,6 +450,9 @@ export const MarkdownMessage = memo(function MarkdownMessage({
     ...(sessionLinks.onSelectSession === undefined
       ? {}
       : { onSelectSession: sessionLinks.onSelectSession }),
+    ...(sessionLinks.onSelectMessage === undefined
+      ? {}
+      : { onSelectMessage: sessionLinks.onSelectMessage }),
     ...(sessionLinks.onOpenWebUi === undefined
       ? {}
       : { onOpenWebUi: sessionLinks.onOpenWebUi }),

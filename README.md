@@ -558,6 +558,7 @@ Claude Code session monitoring with tmux integration. The canonical command is `
 | `list`                                                                                                | `ls`    | List all Claude Code sessions with status                                                                 |
 | `focus <session_id> [--review-pane-id <pane_id>]`                                                     |         | Focus the review pane when available, then the session's tmux pane                                        |
 | `mark-read [-t <pane_id>]`                                                                            |         | Mark the pane's session as read (wire from tmux `pane-focus-in`)                                          |
+| `message link [--user-message]`                                                                       |         | Link to the latest assistant message, or the latest user message when requested                           |
 | `status set <kind> <note>`                                                                            |         | Set the calling session's reason for stopping                                                             |
 | `decision add <TITLE> --why <WHY> --considered <ALT> [--considered <ALT>...] --easy-to-change <TEXT>` |         | Record a provisional decision in the session store                                                        |
 | `proposal add`                                                                                        |         | Record a structured proposal from JSON read from stdin                                                    |
@@ -604,6 +605,18 @@ $ a agent current
 ```
 
 Otherwise, it prints nothing and exits with status 1.
+
+### `a agent message link`
+
+Run `a agent message link` from a tracked Claude Code or Codex session to print a Markdown link to its latest assistant message. Pass `--user-message` to link to the latest user message instead. The command uses the message IDs assigned by watch-web and prints a path-relative URL, so the link can be pasted into a to-do or proposal body without storing a host name. It fails when the selected message kind has no message in the transcript.
+
+```console
+$ a agent message link
+[message](?session=fixture-session&message=fixture-message-id)
+
+$ a agent message link --user-message
+[message](?session=fixture-session&message=fixture-user-message-id)
+```
 
 ### `a agent transcript slim`
 

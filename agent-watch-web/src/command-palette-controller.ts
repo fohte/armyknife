@@ -34,6 +34,7 @@ type CommandPaletteControllerOptions = {
   sessions: readonly Session[]
   requestComposerFocus: (sessionId: string) => void
   navigate: Navigate
+  navigateToMessage: (sessionId: string, messageId: string) => void
   setError: (error: string | null) => void
   setFocusedProjectName: (project: string | null) => void
   setLaterExpanded: (expanded: boolean) => void
@@ -52,6 +53,7 @@ export function useCommandPaletteController({
   sessions,
   requestComposerFocus,
   navigate,
+  navigateToMessage,
   setError,
   setFocusedProjectName,
   setLaterExpanded,
@@ -216,12 +218,14 @@ export function useCommandPaletteController({
     selectSession: selectSessionAction,
     openConversation: openConversationAction,
     openSessionInInbox: openSessionInInboxAction,
+    openMessageInInbox: openMessageInInboxAction,
     openTodaySession: openTodaySessionAction,
     toggleToday,
   } = createSessionNavigationActions({
     sessions,
     requestComposerFocus,
     navigate,
+    navigateToMessage,
     setLaterExpanded,
     toggleToday: (id, isToday) => {
       void runOperation({ type: 'today', sessionId: id, isToday }).then(
@@ -238,6 +242,13 @@ export function useCommandPaletteController({
       openSessionInInboxAction(id, mode)
     },
     [openSessionInInboxAction, recordRecentSession],
+  )
+  const openMessageInInbox = useCallback(
+    (sessionId: string, messageId: string) => {
+      recordRecentSession(sessionId)
+      openMessageInInboxAction(sessionId, messageId)
+    },
+    [openMessageInInboxAction, recordRecentSession],
   )
   const openTodaySession = withRecentSession(openTodaySessionAction)
   useEffect(() => {
@@ -297,6 +308,7 @@ export function useCommandPaletteController({
     openConversation,
     selectSession: selectSessionAction,
     openSessionInInbox,
+    openMessageInInbox,
     openTodaySession,
     focusSession,
     pendingFocusSessionId,

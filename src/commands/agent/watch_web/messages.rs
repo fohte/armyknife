@@ -6,11 +6,10 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use serde_json::Value;
 
+use crate::commands::agent::error::CcError;
 #[cfg(test)]
 use crate::commands::agent::store::{WatchWebPeerOutMessage, WatchWebQueuedPrompt};
-use crate::commands::agent::types::Engine;
-#[cfg(test)]
-use crate::commands::agent::types::Session;
+use crate::commands::agent::types::{Engine, Session};
 #[cfg(test)]
 use axum::Router;
 
@@ -39,8 +38,9 @@ mod transcript_path;
 mod withdrawal;
 
 pub(super) use self::conversation::conversation_contains_markdown_source;
-#[cfg(test)]
-use self::conversation::load_conversation_with_queued_prompts;
+use self::conversation::{
+    load_conversation_with_initial_tail_window, load_conversation_with_queued_prompts,
+};
 use self::items::FileAttachmentOrigin;
 pub(super) use self::items::{BackgroundTask, BackgroundTaskKind, SkillSuggestion};
 use self::items::{
@@ -130,6 +130,93 @@ fn load_messages_with(
         load_conversation_with_queued_prompts(session_id, load_session, |_| Ok(None), &loaders)?
             .map(|conversation| conversation.messages),
     )
+}
+
+pub(super) fn last_message_id(session_id: &str, user_message: bool) -> Result<Option<String>> {
+    let sessions_dir = crate::commands::agent::store::sessions_dir()?;
+    last_message_id_from(&sessions_dir, session_id, user_message)
+}
+
+fn last_message_id_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    user_message: bool,
+) -> Result<Option<String>> {
+    last_message_id_with(
+        session_id,
+        |id| crate::commands::agent::store::load_session_from(sessions_dir, id),
+        |id| crate::commands::agent::store::watch_web_user_marker_from(sessions_dir, id),
+        user_message,
+    )
+}
+
+fn last_message_id_with(
+    session_id: &str,
+    mut load_session: impl FnMut(&str) -> Result<Option<Session>>,
+    load_user_marker: impl FnOnce(&str) -> Result<Option<String>>,
+    user_message: bool,
+) -> Result<Option<String>> {
+    let session =
+        load_session(session_id)?.ok_or_else(|| CcError::SessionNotFound(session_id.to_owned()))?;
+    let user_marker = if session.engine == Engine::Claude {
+        load_user_marker(session_id)?
+    } else {
+        None
+    };
+    let loaders = RouteLoaders::new(
+        |_| Ok(Vec::new()),
+        |_| Ok(Vec::new()),
+        |_, _| Ok(()),
+        |_| Ok(Vec::new()),
+    );
+    let cached_session = session.clone();
+    let mut session_loader = |id: &str| {
+        if id == session_id {
+            Ok(Some(cached_session.clone()))
+        } else {
+            load_session(id)
+        }
+    };
+    let conversation = load_conversation_with_initial_tail_window(
+        session_id,
+        &mut session_loader,
+        |_| Ok(user_marker.clone()),
+        &loaders,
+        range::INITIAL_EPOCH_MESSAGE_COUNT,
+    )?;
+
+    if let Some(message_id) = conversation
+        .as_ref()
+        .and_then(|conversation| latest_message_id(&conversation.messages, user_message))
+    {
+        return Ok(message_id);
+    }
+    if session.engine != Engine::Claude {
+        return Ok(None);
+    }
+
+    let conversation = load_conversation_with_queued_prompts(
+        session_id,
+        &mut session_loader,
+        |_| Ok(user_marker.clone()),
+        &loaders,
+    )?;
+    Ok(conversation
+        .and_then(|conversation| latest_message_id(&conversation.messages, user_message))
+        .flatten())
+}
+
+fn latest_message_id(messages: &[ChatItem], user_message: bool) -> Option<Option<String>> {
+    messages
+        .iter()
+        .rev()
+        .find_map(|item| match (user_message, item) {
+            (true, ChatItem::User { id, .. } | ChatItem::UserWithContent { id, .. }) => {
+                Some(id.clone())
+            }
+            (false, ChatItem::Assistant { id, .. }) => Some(id.clone()),
+            _ => None,
+        })
 }
 
 pub(in crate::commands::agent::watch_web::messages) struct TranscriptInput<'a> {
@@ -238,8 +325,8 @@ mod tests {
     use super::cache::{MessageCache, TranscriptChange};
     use super::{
         ChatItem, MAX_PERMISSION_COMMAND_BYTES, QuestionChoice, QuestionPrompt, RouteLoaders,
-        load_conversation_with_queued_prompts, load_messages_with,
-        routes_with_proposals_and_peer_out_messages,
+        last_message_id_from, last_message_id_with, load_conversation_with_queued_prompts,
+        load_messages_with, routes_with_proposals_and_peer_out_messages,
         routes_with_queued_prompts_and_peer_out_messages,
     };
     use crate::commands::agent::store::{
@@ -269,6 +356,189 @@ mod tests {
             |_, _| Ok(()),
             |_| Ok(Vec::new()),
         )
+    }
+
+    struct MessageLinkFixture {
+        _directory: tempfile::TempDir,
+        session: Session,
+    }
+
+    #[fixture]
+    fn message_link_fixture(#[default(Engine::Claude)] engine: Engine) -> MessageLinkFixture {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = directory.path().join("fixture-transcript.jsonl");
+        let transcript = match engine {
+            Engine::Claude => indoc::indoc! {r#"
+                {"type":"user","uuid":"fixture-user-first","origin":{"kind":"human"},"timestamp":"2026-01-01T00:00:01Z","message":{"content":"First request."}}
+                {"type":"assistant","uuid":"fixture-assistant-first","timestamp":"2026-01-01T00:00:02Z","message":{"content":[{"type":"text","text":"First response."}]}}
+                {"type":"user","uuid":"fixture-user-last","origin":{"kind":"human"},"timestamp":"2026-01-01T00:00:03Z","message":{"content":"Latest request."}}
+                {"type":"assistant","uuid":"fixture-assistant-last","timestamp":"2026-01-01T00:00:04Z","message":{"content":[{"type":"text","text":"Latest response."},{"type":"text","text":"More response."}]}}
+            "#},
+            Engine::Codex => indoc::indoc! {r#"
+                {"type":"turn_context","payload":{"turn_id":"fixture-turn-first"}}
+                {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":"First request."}}}
+                {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"First response."}]}}
+                {"type":"turn_context","payload":{"turn_id":"fixture-turn-last"}}
+                {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":"Latest request."}}}
+                {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Latest response."}]}}
+            "#},
+        };
+        std::fs::write(&transcript_path, transcript).unwrap();
+
+        MessageLinkFixture {
+            _directory: directory,
+            session: Session {
+                engine,
+                transcript_path: Some(transcript_path),
+                ..stored_session()
+            },
+        }
+    }
+
+    #[rstest]
+    #[case::claude_latest_assistant(Engine::Claude, false, "fixture-assistant-last:1")]
+    #[case::claude_latest_user(Engine::Claude, true, "fixture-user-last")]
+    #[case::codex_latest_assistant(Engine::Codex, false, "fixture-turn-last:1")]
+    #[case::codex_latest_user(Engine::Codex, true, "fixture-turn-last:0")]
+    fn message_link_uses_watch_web_message_ids(
+        #[case] engine: Engine,
+        #[case] user_message: bool,
+        #[case] expected_id: &str,
+    ) {
+        let fixture = message_link_fixture(engine);
+        let actual = last_message_id_with(
+            "fixture-session",
+            |id| Ok((id == "fixture-session").then(|| fixture.session.clone())),
+            |_| Ok(None),
+            user_message,
+        )
+        .unwrap();
+
+        assert_eq!(actual, Some(expected_id.to_owned()));
+    }
+
+    #[test]
+    fn message_link_does_not_fall_back_from_a_newest_message_without_id() {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = directory.path().join("fixture-transcript.jsonl");
+        let transcript = indoc::indoc! {r#"
+            {"type":"turn_context","payload":{"turn_id":"fixture-turn-earlier"}}
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Earlier response."}]}}
+            {"type":"turn_context","payload":{}}
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Latest response without an ID."}]}}
+        "#};
+        std::fs::write(&transcript_path, transcript).unwrap();
+        let session = Session {
+            engine: Engine::Codex,
+            transcript_path: Some(transcript_path),
+            ..stored_session()
+        };
+
+        let actual = last_message_id_with(
+            "fixture-session",
+            |id| Ok((id == "fixture-session").then(|| session.clone())),
+            |_| Ok(None),
+            false,
+        )
+        .unwrap();
+
+        assert_eq!(actual, None);
+    }
+
+    #[test]
+    fn message_link_includes_marked_peer_deliveries_as_user_messages() {
+        let fixture = message_link_fixture(Engine::Claude);
+        crate::commands::agent::store::save_session_to(fixture._directory.path(), &fixture.session)
+            .unwrap();
+        let user_marker = crate::commands::agent::store::ensure_watch_web_user_marker_from(
+            fixture._directory.path(),
+            "fixture-session",
+        )
+        .unwrap();
+        let transcript = json!({
+            "type": "user",
+            "uuid": "fixture-watch-web-user",
+            "parentUuid": null,
+            "isMeta": true,
+            "origin": {"kind": "peer", "from": "unknown"},
+            "timestamp": "2026-01-01T00:00:01Z",
+            "message": {
+                "content": crate::commands::agent::watch_web_user_marker::prefix_message(
+                    &user_marker,
+                    "Latest request from watch-web.",
+                ),
+            },
+        })
+        .to_string();
+        std::fs::write(
+            fixture.session.transcript_path.as_ref().unwrap(),
+            transcript,
+        )
+        .unwrap();
+
+        let actual =
+            last_message_id_from(fixture._directory.path(), "fixture-session", true).unwrap();
+
+        assert_eq!(actual, Some("fixture-watch-web-user".to_owned()));
+    }
+
+    #[test]
+    fn message_link_falls_back_to_full_claude_transcript_when_user_is_outside_tail_window() {
+        let fixture = message_link_fixture(Engine::Claude);
+        let mut records = vec![
+            json!({
+                "type": "user",
+                "uuid": "fixture-user-outside-tail",
+                "parentUuid": null,
+                "origin": {"kind": "human"},
+                "timestamp": "2026-01-01T00:00:00Z",
+                "message": {"content": "Earlier request."},
+            })
+            .to_string(),
+        ];
+        let mut parent_uuid = "fixture-user-outside-tail".to_owned();
+        for index in 0..super::range::INITIAL_EPOCH_MESSAGE_COUNT {
+            let uuid = format!("fixture-assistant-{index}");
+            records.push(
+                json!({
+                    "type": "assistant",
+                    "uuid": uuid,
+                    "parentUuid": parent_uuid,
+                    "timestamp": "2026-01-01T00:00:01Z",
+                    "message": {
+                        "content": [{
+                            "type": "text",
+                            "text": format!("Assistant response {index}."),
+                        }],
+                    },
+                })
+                .to_string(),
+            );
+            parent_uuid = uuid;
+        }
+        std::fs::write(
+            fixture.session.transcript_path.as_ref().unwrap(),
+            records.join("\n"),
+        )
+        .unwrap();
+
+        let actual = last_message_id_with(
+            "fixture-session",
+            |id| Ok((id == "fixture-session").then(|| fixture.session.clone())),
+            |_| Ok(None),
+            true,
+        )
+        .unwrap();
+
+        assert_eq!(actual, Some("fixture-user-outside-tail".to_owned()));
+    }
+
+    #[test]
+    fn message_link_reports_when_session_does_not_exist() {
+        let error =
+            last_message_id_with("fixture-session", |_| Ok(None), |_| Ok(None), false).unwrap_err();
+
+        assert_eq!(error.to_string(), "Session not found: fixture-session");
     }
 
     struct OlderPageFixture {
