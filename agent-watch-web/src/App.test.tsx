@@ -1864,6 +1864,9 @@ it('opens the latest messages when the link target is outside the loaded page', 
     stableDigest: 'fixture-digest',
   }
   let aroundRequestCount = 0
+  const reopenedLookup: {
+    resolve: ((response: Response) => void) | null
+  } = { resolve: null }
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
     const parsedUrl = new URL(url, 'http://localhost')
@@ -1872,6 +1875,11 @@ it('opens the latest messages when the link target is outside the loaded page', 
       parsedUrl.searchParams.get('around') === 'fixture-not-loaded'
     ) {
       aroundRequestCount += 1
+      if (aroundRequestCount === 2) {
+        return new Promise<Response>((resolve) => {
+          reopenedLookup.resolve = resolve
+        })
+      }
       return Promise.resolve(jsonResponse({ error: 'message_not_found' }, 404))
     }
     if (
@@ -1963,6 +1971,26 @@ it('opens the latest messages when the link target is outside the loaded page', 
   })
   await vi.waitFor(() => {
     expect(aroundRequestCount).toBe(2)
+  })
+  const pendingLookupSnapshot = () => ({
+    aroundRequestCount,
+    notice:
+      container.querySelector('.conversation-link-missing-notice')
+        ?.textContent ?? null,
+    url: window.location.search,
+  })
+  expect(pendingLookupSnapshot()).toEqual({
+    aroundRequestCount: 2,
+    notice: null,
+    url: '?session=fixture-session&message=fixture-not-loaded',
+  })
+
+  const resolveLookup = reopenedLookup.resolve
+  if (resolveLookup === null) {
+    throw new Error('The reopened message lookup has no pending response')
+  }
+  act(() => {
+    resolveLookup(jsonResponse({ error: 'message_not_found' }, 404))
   })
   await vi.waitFor(() => {
     expect(window.location.search).toBe(
