@@ -133,10 +133,19 @@ fn load_messages_with(
 }
 
 pub(super) fn last_message_id(session_id: &str, user_message: bool) -> Result<Option<String>> {
+    let sessions_dir = crate::commands::agent::store::sessions_dir()?;
+    last_message_id_from(&sessions_dir, session_id, user_message)
+}
+
+fn last_message_id_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    user_message: bool,
+) -> Result<Option<String>> {
     last_message_id_with(
         session_id,
-        crate::commands::agent::store::load_session,
-        crate::commands::agent::store::watch_web_user_marker,
+        |id| crate::commands::agent::store::load_session_from(sessions_dir, id),
+        |id| crate::commands::agent::store::watch_web_user_marker_from(sessions_dir, id),
         user_message,
     )
 }
@@ -316,8 +325,8 @@ mod tests {
     use super::cache::{MessageCache, TranscriptChange};
     use super::{
         ChatItem, MAX_PERMISSION_COMMAND_BYTES, QuestionChoice, QuestionPrompt, RouteLoaders,
-        last_message_id_with, load_conversation_with_queued_prompts, load_messages_with,
-        routes_with_proposals_and_peer_out_messages,
+        last_message_id_from, last_message_id_with, load_conversation_with_queued_prompts,
+        load_messages_with, routes_with_proposals_and_peer_out_messages,
         routes_with_queued_prompts_and_peer_out_messages,
     };
     use crate::commands::agent::store::{
@@ -438,9 +447,14 @@ mod tests {
 
     #[test]
     fn message_link_includes_marked_peer_deliveries_as_user_messages() {
-        let directory = tempfile::tempdir().unwrap();
-        let transcript_path = directory.path().join("fixture-transcript.jsonl");
-        let user_marker = "⟦armyknife-user:fixture-marker-lilac⟧";
+        let fixture = message_link_fixture(Engine::Claude);
+        crate::commands::agent::store::save_session_to(fixture._directory.path(), &fixture.session)
+            .unwrap();
+        let user_marker = crate::commands::agent::store::ensure_watch_web_user_marker_from(
+            fixture._directory.path(),
+            "fixture-session",
+        )
+        .unwrap();
         let transcript = json!({
             "type": "user",
             "uuid": "fixture-watch-web-user",
@@ -450,34 +464,27 @@ mod tests {
             "timestamp": "2026-01-01T00:00:01Z",
             "message": {
                 "content": crate::commands::agent::watch_web_user_marker::prefix_message(
-                    user_marker,
+                    &user_marker,
                     "Latest request from watch-web.",
                 ),
             },
         })
         .to_string();
-        std::fs::write(&transcript_path, transcript).unwrap();
-        let session = Session {
-            engine: Engine::Claude,
-            transcript_path: Some(transcript_path),
-            ..stored_session()
-        };
-
-        let actual = last_message_id_with(
-            "fixture-session",
-            |id| Ok((id == "fixture-session").then(|| session.clone())),
-            |_| Ok(Some(user_marker.to_owned())),
-            true,
+        std::fs::write(
+            fixture.session.transcript_path.as_ref().unwrap(),
+            transcript,
         )
         .unwrap();
+
+        let actual =
+            last_message_id_from(fixture._directory.path(), "fixture-session", true).unwrap();
 
         assert_eq!(actual, Some("fixture-watch-web-user".to_owned()));
     }
 
     #[test]
     fn message_link_falls_back_to_full_claude_transcript_when_user_is_outside_tail_window() {
-        let directory = tempfile::tempdir().unwrap();
-        let transcript_path = directory.path().join("fixture-transcript.jsonl");
+        let fixture = message_link_fixture(Engine::Claude);
         let mut records = vec![
             json!({
                 "type": "user",
@@ -509,16 +516,15 @@ mod tests {
             );
             parent_uuid = uuid;
         }
-        std::fs::write(&transcript_path, records.join("\n")).unwrap();
-        let session = Session {
-            engine: Engine::Claude,
-            transcript_path: Some(transcript_path),
-            ..stored_session()
-        };
+        std::fs::write(
+            fixture.session.transcript_path.as_ref().unwrap(),
+            records.join("\n"),
+        )
+        .unwrap();
 
         let actual = last_message_id_with(
             "fixture-session",
-            |id| Ok((id == "fixture-session").then(|| session.clone())),
+            |id| Ok((id == "fixture-session").then(|| fixture.session.clone())),
             |_| Ok(None),
             true,
         )
