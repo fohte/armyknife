@@ -266,23 +266,50 @@ export function useLinkedMessageWindow({
         `${sessionPath}/messages?around=${encodeURIComponent(aroundMessageId)}${pendingPromptIdsQuery}`,
         isConversationResponse,
       )
-      if (!isCurrent()) {
-        return {
-          kind: 'lookup',
-          messageResult,
-          aroundFailure: {
-            didFail: messageResult.isErr(),
-            messageNotFound:
-              messageResult.isErr() &&
-              messageResult.error.message === 'message_not_found',
-          },
-          aroundMessageId,
-        }
+      const messageNotFound = messageResult.isErr()
+        ? messageResult.error.message === 'message_not_found'
+        : !messageResult.value.messages.some(
+            (message) => 'id' in message && message.id === aroundMessageId,
+          )
+      const linkedMessageWindowRefresh: LinkedMessageWindowRefresh = {
+        kind: 'lookup',
+        messageResult,
+        aroundFailure: {
+          didFail: messageResult.isErr(),
+          messageNotFound,
+        },
+        aroundMessageId,
       }
 
-      const messageNotFound =
-        messageResult.isErr() &&
-        messageResult.error.message === 'message_not_found'
+      if (!isCurrent()) return linkedMessageWindowRefresh
+
+      const notifyMessageMissing = () => {
+        const resolvedMissingMessage = resolvedMissingMessageRef.current
+        if (
+          resolvedMissingMessage?.id === aroundMessageId &&
+          resolvedMissingMessage.requestId ===
+            requestedLinkedMessageRequestId &&
+          resolvedMissingMessage.sessionId === sessionId
+        ) {
+          return
+        }
+        resolvedMissingMessageRef.current = {
+          id: aroundMessageId,
+          requestId: requestedLinkedMessageRequestId,
+          sessionId,
+        }
+        onMessageMissingRef.current?.(
+          aroundMessageId,
+          requestedLinkedMessageRequestId,
+        )
+      }
+
+      if (messageResult.isOk() && messageNotFound) {
+        exitLinkedWindow()
+        notifyMessageMissing()
+        return linkedMessageWindowRefresh
+      }
+
       if (messageResult.isOk()) {
         const response = messageResult.value
         const latestSideStartEstimate = Math.max(
@@ -327,37 +354,14 @@ export function useLinkedMessageWindow({
         exitLinkedWindow()
         if (!messageNotFound) {
           failedLinkedMessageIdRef.current = aroundMessageId
-        }
-        if (
-          messageNotFound &&
-          (resolvedMissingMessageRef.current?.id !== aroundMessageId ||
-            resolvedMissingMessageRef.current.requestId !==
-              requestedLinkedMessageRequestId ||
-            resolvedMissingMessageRef.current.sessionId !== sessionId)
-        ) {
-          resolvedMissingMessageRef.current = {
-            id: aroundMessageId,
-            requestId: requestedLinkedMessageRequestId,
-            sessionId,
-          }
-          onMessageMissingRef.current?.(
-            aroundMessageId,
-            requestedLinkedMessageRequestId,
-          )
+        } else {
+          notifyMessageMissing()
         }
       }
 
-      return {
-        kind: 'lookup',
-        messageResult,
-        aroundFailure: {
-          didFail: messageResult.isErr(),
-          messageNotFound,
-        },
-        aroundMessageId,
-      }
+      return linkedMessageWindowRefresh
     },
-    [exitLinkedWindow, pageLimit, setLoading, setWindow],
+    [exitLinkedWindow, pageLimit, sessionId, setLoading, setWindow],
   )
 
   const { loadNewer, loadWindowOlder } = useLinkedMessageWindowPagination({

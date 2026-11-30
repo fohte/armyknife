@@ -1,5 +1,6 @@
 import '#components/conversation-pane.css'
 import '#components/conversation-pane-view.css'
+import '#components/mobile-conversation-layout.css'
 
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 
@@ -7,8 +8,10 @@ import { ConversationLinkMissingNotice } from '#components/conversation-link-mis
 
 const desktopDecorator: Decorator = (Story) => (
   <div className="conversation-pane" style={{ width: '100%', height: '100px' }}>
-    <div className="conversation-timeline-area">
-      <Story />
+    <div className="conversation-scroll">
+      <div className="conversation-timeline-area">
+        <Story />
+      </div>
     </div>
   </div>
 )
@@ -19,8 +22,10 @@ const iPhoneDecorator: Decorator = (Story) => (
     data-mobile="true"
     style={{ width: 'min(390px, 100%)', height: '100px' }}
   >
-    <div className="conversation-timeline-area">
-      <Story />
+    <div className="conversation-scroll">
+      <div className="conversation-timeline-area">
+        <Story />
+      </div>
     </div>
   </div>
 )

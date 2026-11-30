@@ -6,20 +6,34 @@
   left: max(24px, calc((100% - 672px) / 2));
   display: flex;
   min-height: 56px;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
   box-sizing: border-box;
   padding: 10px 12px 10px 16px;
   border: 1px solid var(--aw-border);
-  border-radius: 8px;
+  border-radius: var(--aw-radius);
   background: var(--aw-bg-popover);
   box-shadow: 0 8px 24px rgb(0 0 0 / 28%);
   color: var(--aw-text-primary);
   font-family: var(--font-sans);
 }
 
+.conversation-link-missing-content {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.conversation-link-missing-icon {
+  flex: 0 0 15px;
+  margin-top: 3px;
+  color: #d4d4d8;
+}
+
 .conversation-link-missing-copy {
+  flex: 1;
   min-width: 0;
 }
 
@@ -47,18 +61,11 @@
 }
 
 .conversation-pane[data-mobile='true'] .conversation-link-missing-notice {
-  right: 12px;
-  left: 12px;
+  /* The scroll area's 16px inset leaves the notice 12px from the pane edge. */
+  right: -4px;
+  left: -4px;
   min-height: 64px;
   padding: 10px 8px 10px 12px;
-}
-
-.conversation-pane[data-mobile='true'] .conversation-link-missing-copy p {
-  font-size: 12px;
-}
-
-.conversation-pane[data-mobile='true'] .conversation-link-missing-copy p + p {
-  font-size: 11px;
 }
 
 .conversation-pane[data-mobile='true'] .conversation-link-missing-dismiss {
