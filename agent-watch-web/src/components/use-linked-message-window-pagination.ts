@@ -33,6 +33,7 @@ type UseLinkedMessageWindowPaginationOptions = {
   loadingNewerRef: MutableRef<boolean>
   loadingWindowOlderRef: MutableRef<boolean>
   setLoadingNewer: (loading: boolean) => void
+  setLoadingNewerCount: (count: number) => void
   setLoadingWindowOlder: (loading: boolean) => void
   setNewerStart: (start: number) => void
   setWindow: (next: ConversationResponse | null) => void
@@ -75,6 +76,7 @@ export function useLinkedMessageWindowPagination({
   loadingNewerRef,
   loadingWindowOlderRef,
   setLoadingNewer,
+  setLoadingNewerCount,
   setLoadingWindowOlder,
   setNewerStart,
   setWindow,
@@ -91,6 +93,9 @@ export function useLinkedMessageWindowPagination({
     if (from >= latestCursorStartRef.current) return
     loadingNewerRef.current = true
     setLoadingNewer(true)
+    setLoadingNewerCount(
+      Math.min(pageLimit, latestCursorStartRef.current - from),
+    )
     const generation = newerRequestGeneration.current + 1
     newerRequestGeneration.current = generation
     const epochQuery =
@@ -135,6 +140,7 @@ export function useLinkedMessageWindowPagination({
           if (current === null) {
             loadingNewerRef.current = false
             setLoadingNewer(false)
+            setLoadingNewerCount(0)
             return
           }
           const messageImageSources = mergeMessageImageSources(
@@ -191,12 +197,14 @@ export function useLinkedMessageWindowPagination({
         clearErrors()
         loadingNewerRef.current = false
         setLoadingNewer(false)
+        setLoadingNewerCount(0)
       },
       (requestError) => {
         if (newerRequestGeneration.current !== generation) return
         setError(requestError.message)
         loadingNewerRef.current = false
         setLoadingNewer(false)
+        setLoadingNewerCount(0)
       },
     )
   }, [
@@ -219,6 +227,7 @@ export function useLinkedMessageWindowPagination({
     setError,
     setGapMessages,
     setLoadingNewer,
+    setLoadingNewerCount,
     setNewerStart,
     setWindow,
     windowConversationRef,

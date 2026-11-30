@@ -32,6 +32,7 @@ type ConversationTimelineProps = {
   gapCount?: number
   gapStart?: number
   gapLoading?: boolean
+  gapLoadingCount?: number
   onLoadNewer?: () => void
   onCommandExecuted?: CommandOutputRefresh
   onCommandStarted?: CommandOutputStart
@@ -58,6 +59,7 @@ export function ConversationTimeline({
   gapCount = 0,
   gapStart = 0,
   gapLoading = false,
+  gapLoadingCount = gapCount,
   onLoadNewer = () => undefined,
   onCommandExecuted,
   onCommandStarted,
@@ -160,12 +162,15 @@ export function ConversationTimeline({
               className="conversation-message-gap-spinner"
               size={14}
             />
-            <span>Loading {String(gapCount)} messages…</span>
+            <span>
+              Loading {String(gapLoadingCount)} message
+              {gapLoadingCount === 1 ? '' : 's'}…
+            </span>
           </>
         ) : (
           <>
             <span className="conversation-message-gap-count">
-              {String(gapCount)} messages not loaded
+              {String(gapCount)} message{gapCount === 1 ? '' : 's'} not loaded
             </span>
             <span className="conversation-message-gap-hint">
               {' · they load when you scroll here'}

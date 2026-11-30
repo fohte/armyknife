@@ -32,6 +32,7 @@ type AppWorkspaceState = {
   view: 'inbox' | 'board'
   selectedId: string | null
   messageId: string | null
+  linkedMessageRequestId: number
   selectedSession: Session | undefined
   showMobileConversation: boolean
   newSessionMode: 'form' | 'palette' | null
@@ -271,6 +272,7 @@ export function AppWorkspace({
           sessions={state.sessions}
           selectedSession={state.selectedSession}
           linkedMessageId={state.messageId}
+          linkedMessageRequestId={state.linkedMessageRequestId}
           onLinkedMessageConsumed={actions.clearLinkedMessage}
           sessionRefreshRevisions={state.sessionRefreshRevisions}
           isMobile={state.isMobile}

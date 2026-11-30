@@ -1931,6 +1931,137 @@ it('opens the latest messages when the link target is outside the loaded page', 
   })
 })
 
+it('retries a failed message lookup when the same link is opened again', async () => {
+  const linkedMessageId = 'fixture-retried-linked-message'
+  window.history.replaceState(
+    null,
+    '',
+    `/?session=fixture-session&message=${linkedMessageId}`,
+  )
+  const linkedMessage = {
+    type: 'assistant' as const,
+    id: linkedMessageId,
+    text: 'The linked message is available now.',
+  }
+  const latestMessages = Array.from({ length: 100 }, (_, index) => ({
+    type: 'assistant' as const,
+    id: `fixture-retry-latest-${String(index)}`,
+    text: `Latest message ${String(index)}.`,
+  }))
+  const epoch = 'fixture-retry-message-epoch'
+  const latestResponse = {
+    messages: latestMessages,
+    backgroundTasks: [],
+    start: 1,
+    total: 101,
+    hasUnansweredProposal: false,
+    activeQuestionIndex: null,
+    epoch,
+    stableStart: 1,
+    stableEnd: 101,
+    stableDigest: 'fixture-retry-message-digest',
+  }
+  let aroundRequestCount = 0
+  let latestPollCount = 0
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.endsWith(`/messages?around=${linkedMessageId}`)) {
+      aroundRequestCount += 1
+      return Promise.resolve(
+        aroundRequestCount === 1
+          ? jsonResponse({ error: 'Temporary lookup failure.' }, 503)
+          : jsonResponse({
+              messages: [linkedMessage],
+              backgroundTasks: [],
+              start: 0,
+              total: 101,
+              newerCount: 100,
+              hasUnansweredProposal: false,
+              activeQuestionIndex: null,
+              epoch,
+            }),
+      )
+    }
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(jsonResponse(latestResponse))
+    }
+    if (url.includes('stableDigest=fixture-retry-message-digest')) {
+      latestPollCount += 1
+      return Promise.resolve(jsonResponse(latestResponse))
+    }
+    if (url === '/api/sessions/fixture-session/actions') {
+      return Promise.resolve(
+        jsonResponse({
+          message: true,
+          answerQuestion: true,
+          permission: { approve: true, reject: true },
+          openInTerminal: true,
+          interrupt: true,
+          rewind: false,
+        }),
+      )
+    }
+    return mockPendingResponse()
+  })
+  vi.stubGlobal('fetch', fetcher)
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('fixture-session', 'Linked session')],
+  })
+  await vi.waitFor(() => {
+    if (
+      aroundRequestCount !== 1 ||
+      !window.location.search.includes(`message=${linkedMessageId}`)
+    ) {
+      throw new Error('The initial lookup failure has not settled')
+    }
+  })
+
+  publishSessions({
+    revision: 2,
+    sessions: [session('fixture-session', 'Linked session')],
+  })
+  await vi.waitFor(() => {
+    if (latestPollCount === 0) throw new Error('The latest poll has not run')
+  })
+  const aroundRequestCountAfterPoll = aroundRequestCount
+
+  window.history.pushState(null, '', window.location.href)
+  act(() => {
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+  await vi.waitFor(() => {
+    if (
+      aroundRequestCount !== 2 ||
+      window.location.search.includes('message=') ||
+      container.querySelector(`[data-message-id="${linkedMessageId}"]`) === null
+    ) {
+      throw new Error('Reopening the link has not completed its lookup')
+    }
+  })
+
+  const snapshot = () => ({
+    aroundRequestCountAfterPoll,
+    aroundRequestCount,
+    linkedMessageVisible:
+      container.querySelector(`[data-message-id="${linkedMessageId}"]`) !==
+      null,
+    linkedMessageHighlighted:
+      container
+        .querySelector(`[data-message-id="${linkedMessageId}"]`)
+        ?.getAttribute('data-conversation-message-highlighted') ?? null,
+    url: window.location.search,
+  })
+  expect(snapshot()).toEqual({
+    aroundRequestCountAfterPoll: 1,
+    aroundRequestCount: 2,
+    linkedMessageVisible: true,
+    linkedMessageHighlighted: 'true',
+    url: '?session=fixture-session&screen=conversation',
+  })
+})
+
 it.each([{ mobile: false }, { mobile: true }])(
   'opens an older linked message, fills the gap, and returns to latest for mobile=$mobile',
   async ({ mobile }) => {

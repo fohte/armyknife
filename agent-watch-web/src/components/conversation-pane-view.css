@@ -377,7 +377,7 @@
 .conversation-message-gap-assistant-placeholder span {
   height: 8px;
   border-radius: var(--aw-radius);
-  background: var(--aw-border-control);
+  background: #1f1f1f;
 }
 
 .conversation-message-gap-assistant-placeholder span:last-child {
@@ -390,7 +390,7 @@
   }
 }
 
-.conversation-back-to-latest {
+.conversation-pane [data-slot='button'].conversation-back-to-latest {
   position: absolute;
   right: max(24px, calc((100% - 672px) / 2));
   bottom: 12px;
@@ -398,6 +398,9 @@
   border: 1px solid var(--aw-border-control);
   background: var(--aw-bg-surface);
   box-shadow: 0 4px 16px rgb(0 0 0 / 35%);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 400;
 }
 
 .conversation-pane[data-mobile='true'] .conversation-back-to-latest {

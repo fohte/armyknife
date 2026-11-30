@@ -137,6 +137,7 @@ export function ConversationPane({
     newerStart,
     latestStart,
     loadingNewer,
+    loadingNewerCount,
     linkedWindow,
     linkedWindowEpoch,
     linkedWindowMessages,
@@ -157,6 +158,7 @@ export function ConversationPane({
   } = useConversationPaneData({
     sessionId: session.id,
     linkedMessageId: linkedMessage?.id ?? null,
+    linkedMessageRequestId: linkedMessage?.requestId ?? 0,
     ...(linkedMessage === null
       ? {}
       : { onLinkedMessageMissing: linkedMessage.onConsumed }),
@@ -383,6 +385,7 @@ export function ConversationPane({
       linkedWindowOlderCursor={linkedWindowOlderCursor}
       linkedWindowMessageImageSources={linkedWindowMessageImageSources}
       gapLoading={loadingNewer}
+      gapLoadingCount={loadingNewerCount}
       onLoadNewer={loadNewer}
       linkedWindow={linkedWindow}
       onBackToLatest={exitLinkedWindow}

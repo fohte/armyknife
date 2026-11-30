@@ -41,6 +41,7 @@ export type ConversationPaneViewProps = {
   linkedWindowMessageImageSources?:
     Record<string, Record<string, string | null>> | undefined
   gapLoading?: boolean
+  gapLoadingCount?: number
   onLoadNewer?: () => void
   linkedWindow?: boolean
   onBackToLatest?: () => void

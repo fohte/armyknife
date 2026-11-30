@@ -121,10 +121,18 @@ export function useSessionHistory() {
     readSessionHistoryState(new URL(window.location.href)),
   )
   const [state, setState] = useState(stateRef.current)
+  const linkedMessageRequestIdRef = useRef(0)
+  const [linkedMessageRequestId, setLinkedMessageRequestId] = useState(0)
+  const recordLinkedMessageRequest = useCallback(() => {
+    const nextRequestId = linkedMessageRequestIdRef.current + 1
+    linkedMessageRequestIdRef.current = nextRequestId
+    setLinkedMessageRequestId(nextRequestId)
+  }, [])
 
   useEffect(() => {
     const onPopState = () => {
       const nextState = readSessionHistoryState(new URL(window.location.href))
+      if (nextState.messageId !== null) recordLinkedMessageRequest()
       stateRef.current = nextState
       setState(nextState)
     }
@@ -132,7 +140,7 @@ export function useSessionHistory() {
     return () => {
       window.removeEventListener('popstate', onPopState)
     }
-  }, [])
+  }, [recordLinkedMessageRequest])
 
   const navigate = useCallback(
     (update: StateUpdate, mode: HistoryMode = 'push') => {
@@ -143,12 +151,18 @@ export function useSessionHistory() {
         requestedState.selectedId !== currentState.selectedId
           ? { ...requestedState, messageId: null }
           : requestedState
+      if (
+        nextState.messageId !== null &&
+        nextState.messageId === currentState.messageId
+      ) {
+        recordLinkedMessageRequest()
+      }
       const previousState = currentState
       stateRef.current = nextState
       writeSessionHistory(nextState, mode, previousState)
       setState(nextState)
     },
-    [],
+    [recordLinkedMessageRequest],
   )
   const clearLinkedMessage = useCallback(() => {
     navigate((current) => ({ ...current, messageId: null }), 'replace')
@@ -207,6 +221,7 @@ export function useSessionHistory() {
 
   return {
     ...state,
+    linkedMessageRequestId,
     backFromNewSession,
     backToInbox,
     clearLinkedMessage,

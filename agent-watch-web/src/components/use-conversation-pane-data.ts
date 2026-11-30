@@ -26,6 +26,7 @@ const RETAINED_MESSAGE_COUNT = 200
 type UseConversationPaneDataOptions = {
   sessionId: string
   linkedMessageId?: string | null
+  linkedMessageRequestId?: number
   onLinkedMessageMissing?: () => void
   refreshKey: number
   pendingOperations: ReturnType<
@@ -37,6 +38,7 @@ type UseConversationPaneDataOptions = {
 export function useConversationPaneData({
   sessionId,
   linkedMessageId = null,
+  linkedMessageRequestId = 0,
   onLinkedMessageMissing,
   refreshKey,
   pendingOperations,
@@ -129,6 +131,7 @@ export function useConversationPaneData({
     shiftLatestStart,
     loadNewer,
     loadingNewer,
+    loadingNewerCount,
     newerMessages,
     newerMessageImageSources,
     newerStart,
@@ -236,6 +239,7 @@ export function useConversationPaneData({
       const linkedRefreshRequest = refreshLinkedMessageWindow({
         sessionPath,
         requestedLinkedMessageId: linkedMessageId,
+        requestedLinkedMessageRequestId: linkedMessageRequestId,
         loadedConversation,
         pendingPromptIdsQuery,
         isCurrent: () =>
@@ -364,6 +368,7 @@ export function useConversationPaneData({
     refreshActions,
     refreshLinkedMessageWindow,
     linkedMessageId,
+    linkedMessageRequestId,
     sessionId,
     updateConversation,
   ])
@@ -439,6 +444,7 @@ export function useConversationPaneData({
     linkedWindowOlderCursor,
     linkedWindowStart,
     loadingNewer,
+    loadingNewerCount,
     loadingWindowOlder,
     linkedMessageLookupFailed:
       linkedMessageId !== null && failedLinkedMessageId === linkedMessageId,

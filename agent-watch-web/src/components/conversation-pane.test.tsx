@@ -2453,6 +2453,163 @@ it.each([
   },
 )
 
+it('shows the requested page count and singular gap labels while loading', async () => {
+  const epoch = 'fixture-gap-loading-count-epoch'
+  const targetId = 'fixture-gap-loading-count-linked-message'
+  const target = {
+    type: 'assistant' as const,
+    id: targetId,
+    text: 'The linked message.',
+  }
+  const latestMessages = Array.from({ length: 100 }, (_, offset) => {
+    const index = 102 + offset
+    return {
+      type: 'assistant' as const,
+      id: `fixture-gap-loading-count-message-${String(index)}`,
+      text: `Latest message ${String(index)}.`,
+    }
+  })
+  const firstGapPage = Array.from({ length: 100 }, (_, offset) => {
+    const index = 1 + offset
+    return {
+      type: 'assistant' as const,
+      id: `fixture-gap-loading-count-message-${String(index)}`,
+      text: `Gap message ${String(index)}.`,
+    }
+  })
+  const lastGapPage = [
+    {
+      type: 'assistant' as const,
+      id: 'fixture-gap-loading-count-message-101',
+      text: 'Gap message 101.',
+    },
+  ]
+  let finishFirstPage: ((response: Response) => void) | undefined
+  let finishLastPage: ((response: Response) => void) | undefined
+  const messageRequestPaths: string[] = []
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) messageRequestPaths.push(url)
+    if (url.endsWith(`/messages?around=${targetId}`)) {
+      return Promise.resolve(
+        jsonResponse({
+          ...messagesResponse([target], [], { start: 0, total: 202, epoch }),
+          newerCount: 201,
+        }),
+      )
+    }
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(latestMessages, [], {
+            start: 102,
+            total: 202,
+            epoch,
+            stableStart: 102,
+            stableEnd: 202,
+            stableDigest: 'fixture-gap-loading-count-digest',
+          }),
+        ),
+      )
+    }
+    if (url.includes('from=1&limit=100')) {
+      return new Promise<Response>((resolve) => {
+        finishFirstPage = resolve
+      })
+    }
+    if (url.includes('from=101&limit=100')) {
+      return new Promise<Response>((resolve) => {
+        finishLastPage = resolve
+      })
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  vi.stubGlobal('IntersectionObserver', undefined)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <ConversationPane
+          session={session}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          linkedMessage={{ id: targetId, onConsumed: () => undefined }}
+          onSelectSession={() => undefined}
+        />
+      </SessionOperationProvider>,
+    )
+  })
+
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-message-gap-copy')?.textContent ===
+      '101 messages not loaded · they load when you scroll here',
+  )
+  const labels = [
+    container.querySelector('.conversation-message-gap-copy')?.textContent ??
+      null,
+  ]
+  scrollMessageGapIntoView()
+  await waitForState(() => finishFirstPage !== undefined)
+  labels.push(
+    container.querySelector('.conversation-message-gap-copy')?.textContent ??
+      null,
+  )
+  await act(async () => {
+    finishFirstPage?.(
+      jsonResponse(
+        messagesResponse(firstGapPage, [], { start: 1, total: 202, epoch }),
+      ),
+    )
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-message-gap-copy')?.textContent ===
+      '1 message not loaded · they load when you scroll here',
+  )
+  labels.push(
+    container.querySelector('.conversation-message-gap-copy')?.textContent ??
+      null,
+  )
+  scrollMessageGapIntoView()
+  await waitForState(() => finishLastPage !== undefined)
+  labels.push(
+    container.querySelector('.conversation-message-gap-copy')?.textContent ??
+      null,
+  )
+  await act(async () => {
+    finishLastPage?.(
+      jsonResponse(
+        messagesResponse(lastGapPage, [], { start: 101, total: 202, epoch }),
+      ),
+    )
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+  })
+  await waitForState(
+    () => container.querySelector('.conversation-message-gap') === null,
+  )
+
+  const snapshot = () => ({
+    labels,
+    pageRequests: messageRequestPaths.filter((url) => url.includes('from=')),
+  })
+  expect(snapshot()).toEqual({
+    labels: [
+      '101 messages not loaded · they load when you scroll here',
+      'Loading 100 messages…',
+      '1 message not loaded · they load when you scroll here',
+      'Loading 1 message…',
+    ],
+    pageRequests: [
+      `/api/sessions/sample-session/messages?from=1&limit=100&epoch=${epoch}`,
+      `/api/sessions/sample-session/messages?from=101&limit=100&epoch=${epoch}`,
+    ],
+  })
+})
+
 it('bounds older pages in the linked message window', async () => {
   const epoch = 'fixture-retained-window-epoch'
   const linkedMessages = Array.from({ length: 41 }, (_, offset) => {

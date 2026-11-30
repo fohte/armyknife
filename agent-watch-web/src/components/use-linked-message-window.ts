@@ -20,6 +20,7 @@ type UseLinkedMessageWindowOptions = {
 type RefreshLinkedMessageWindowOptions = {
   sessionPath: string
   requestedLinkedMessageId: string | null
+  requestedLinkedMessageRequestId: number
   loadedConversation: ConversationResponse | null
   pendingPromptIdsQuery: string
   isCurrent: () => boolean
@@ -91,6 +92,7 @@ export function useLinkedMessageWindow({
   const latestCursorStartRef = useRef(latestStart)
   const linkedWindowDisplayOffsetRef = useRef(0)
   const [loadingNewer, setLoadingNewer] = useState(false)
+  const [loadingNewerCount, setLoadingNewerCount] = useState(0)
   const loadingNewerRef = useRef(false)
   const [loadingWindowOlder, setLoadingWindowOlder] = useState(false)
   const loadingWindowOlderRef = useRef(false)
@@ -99,6 +101,7 @@ export function useLinkedMessageWindow({
   const resolvedMissingMessageIdRef = useRef<string | null>(null)
   const failedLinkedMessageIdRef = useRef<string | null>(null)
   const lastRequestedLinkedMessageIdRef = useRef<string | null>(null)
+  const lastRequestedLinkedMessageRequestIdRef = useRef<number | null>(null)
   const linkedWindowRef = useRef(false)
   const linkedWindowMessageIdRef = useRef<string | null>(null)
   const linkedWindowEpochRef = useRef<string | undefined>(undefined)
@@ -126,6 +129,7 @@ export function useLinkedMessageWindow({
     loadingNewerRef.current = false
     loadingWindowOlderRef.current = false
     setLoadingNewer(false)
+    setLoadingNewerCount(0)
     setLoadingWindowOlder(false)
     setWindow(null)
     setGapMessages([])
@@ -216,14 +220,19 @@ export function useLinkedMessageWindow({
       const {
         sessionPath,
         requestedLinkedMessageId,
+        requestedLinkedMessageRequestId,
         loadedConversation,
         pendingPromptIdsQuery,
         isCurrent,
       } = options
       if (
-        requestedLinkedMessageId !== lastRequestedLinkedMessageIdRef.current
+        requestedLinkedMessageId !== lastRequestedLinkedMessageIdRef.current ||
+        requestedLinkedMessageRequestId !==
+          lastRequestedLinkedMessageRequestIdRef.current
       ) {
         lastRequestedLinkedMessageIdRef.current = requestedLinkedMessageId
+        lastRequestedLinkedMessageRequestIdRef.current =
+          requestedLinkedMessageRequestId
         failedLinkedMessageIdRef.current = null
       }
       if (
@@ -357,6 +366,7 @@ export function useLinkedMessageWindow({
     loadingNewerRef,
     loadingWindowOlderRef,
     setLoadingNewer,
+    setLoadingNewerCount,
     setLoadingWindowOlder,
     setNewerStart,
     setWindow,
@@ -389,6 +399,7 @@ export function useLinkedMessageWindow({
     loadNewer,
     loadWindowOlder,
     loadingNewer,
+    loadingNewerCount,
     loadingWindowOlder,
     newerMessages,
     newerMessageImageSources: shiftMessageImageSources(

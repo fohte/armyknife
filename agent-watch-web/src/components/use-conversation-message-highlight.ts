@@ -7,6 +7,7 @@ export const conversationMessageHighlightDurationMs = 1_500
 export type LinkedConversationMessage = {
   id: string
   onConsumed: () => void
+  requestId?: number
 }
 
 type UseConversationMessageHighlightOptions = {

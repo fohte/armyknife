@@ -45,6 +45,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     linkedWindowEpoch,
     linkedWindowOlderCursor,
     gapLoading = false,
+    gapLoadingCount,
     onLoadNewer = () => undefined,
     linkedWindow = false,
     onBackToLatest = () => undefined,
@@ -368,6 +369,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
           gapCount={newerGapCount}
           gapStart={linkedWindow ? latestStart : 0}
           gapLoading={gapLoading}
+          {...(gapLoadingCount === undefined ? {} : { gapLoadingCount })}
           onLoadNewer={onLoadNewer}
           onLoadOlder={loadOlder}
           onScroll={() => {
