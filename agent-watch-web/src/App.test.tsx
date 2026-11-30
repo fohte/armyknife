@@ -1852,11 +1852,13 @@ it('opens the latest messages when the link target is outside the loaded page', 
     id: 'fixture-latest-message',
     text: 'The latest loaded message.',
   }
+  let aroundRequestCount = 0
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
     if (
       url === '/api/sessions/fixture-session/messages?around=fixture-not-loaded'
     ) {
+      aroundRequestCount += 1
       return Promise.resolve(jsonResponse({ error: 'message_not_found' }, 404))
     }
     if (url === '/api/sessions/fixture-session/messages?limit=100') {
@@ -1936,6 +1938,45 @@ it('opens the latest messages when the link target is outside the loaded page', 
     composerAvailable: true,
     highlighted: null,
     scrollOptions: [],
+    url: '?session=fixture-session&screen=conversation',
+  })
+
+  const dismissButton = container.querySelector<HTMLButtonElement>(
+    '.conversation-link-missing-dismiss',
+  )
+  if (dismissButton === null) {
+    throw new Error('The missing message notice has no dismiss button')
+  }
+  await userEvent.click(dismissButton)
+  window.history.pushState(
+    null,
+    '',
+    '/?session=fixture-session&message=fixture-not-loaded',
+  )
+  act(() => {
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+  await vi.waitFor(() => {
+    if (
+      aroundRequestCount !== 2 ||
+      window.location.search.includes('message=') ||
+      container.querySelector('.conversation-link-missing-notice') === null
+    ) {
+      throw new Error('Reopening the missing message link has not settled')
+    }
+  })
+
+  const reopenedSnapshot = () => ({
+    aroundRequestCount,
+    missingMessageNotice:
+      container.querySelector('.conversation-link-missing-notice')
+        ?.textContent ?? null,
+    url: window.location.search,
+  })
+  expect(reopenedSnapshot()).toEqual({
+    aroundRequestCount: 2,
+    missingMessageNotice:
+      'The linked message is no longer in this sessionShowing the latest messages.',
     url: '?session=fixture-session&screen=conversation',
   })
 })

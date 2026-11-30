@@ -809,12 +809,17 @@ function LinkedMessageMissingNoticeHarness({
   )
 }
 
-it.each(['dismiss', 'wheel'] as const)(
-  'hides the missing linked message notice on %s input',
-  async (input) => {
+it.each([
+  { input: 'dismiss', isMobile: false },
+  { input: 'wheel', isMobile: false },
+  { input: 'touch', isMobile: true },
+  { input: 'keyboard', isMobile: false },
+])(
+  'hides the missing linked message notice on $input input',
+  async ({ input, isMobile }) => {
     root ??= createRoot(container)
     act(() => {
-      root?.render(<LinkedMessageMissingNoticeHarness />)
+      root?.render(<LinkedMessageMissingNoticeHarness isMobile={isMobile} />)
     })
 
     const snapshot = () => ({
@@ -838,11 +843,27 @@ it.each(['dismiss', 'wheel'] as const)(
           ),
         ),
       )
-    } else {
+    } else if (input === 'wheel') {
       act(() => {
         requireElement(
           container.querySelector<HTMLElement>('.conversation-scroll'),
         ).dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 24 }))
+      })
+    } else if (input === 'touch') {
+      act(() => {
+        requireElement(
+          container.querySelector<HTMLElement>('.conversation-scroll'),
+        ).dispatchEvent(new Event('touchmove', { bubbles: true }))
+      })
+    } else {
+      act(() => {
+        const scroll = requireElement(
+          container.querySelector<HTMLElement>('.conversation-scroll'),
+        )
+        scroll.focus()
+        scroll.dispatchEvent(
+          new KeyboardEvent('keydown', { bubbles: true, key: 'PageDown' }),
+        )
       })
     }
 

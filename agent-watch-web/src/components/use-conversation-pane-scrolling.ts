@@ -1,57 +1,36 @@
 import { useMemo } from 'react'
 
 import { mergeConversationMessageRanges } from '#components/conversation-pane-timeline-messages'
+import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
 import { useConversationCommandOutputHighlight } from '#components/use-conversation-command-output-highlight'
-import {
-  type LinkedConversationMessage,
-  useConversationMessageHighlight,
-} from '#components/use-conversation-message-highlight'
+import { useConversationMessageHighlight } from '#components/use-conversation-message-highlight'
 import { useConversationMessageKeyboardNavigation } from '#components/use-conversation-message-keyboard-navigation'
 import { useConversationScroll } from '#components/use-conversation-scroll'
 import { useOwnMessageKeyboardNavigation } from '#components/use-own-message-keyboard-navigation'
-import type { ChatItem } from '#types'
 
-type UseConversationPaneScrollingOptions = {
-  messages: readonly ChatItem[]
-  newerMessages: readonly ChatItem[]
-  newerStart: number
-  linkedWindowMessages: readonly ChatItem[]
-  linkedWindowStart: number
-  latestStart: number
-  linkedWindow: boolean
-  loading: boolean
-  linkedMessageLookupFailed: boolean
-  linkedMessage: LinkedConversationMessage | null
-  loadingOlder: boolean
-  onLoadOlder: () => void
-  onPruneOldMessages: () => void
-  sessionId: string
-  start: number
-  epoch: string | undefined
-  olderCursor: string | undefined
-  isMobile: boolean
-}
-
-export function useConversationPaneScrolling({
-  messages,
-  newerMessages,
-  newerStart,
-  linkedWindowMessages,
-  linkedWindowStart,
-  latestStart,
-  linkedWindow,
-  loading,
-  linkedMessageLookupFailed,
-  linkedMessage,
-  loadingOlder,
-  onLoadOlder,
-  onPruneOldMessages,
-  sessionId,
-  start,
-  epoch,
-  olderCursor,
-  isMobile,
-}: UseConversationPaneScrollingOptions) {
+export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
+  const {
+    messages,
+    newerMessages = [],
+    newerStart = 0,
+    linkedWindowMessages = [],
+    linkedWindowStart = 0,
+    latestStart = 0,
+    linkedWindow = false,
+    linkedWindowEpoch,
+    linkedWindowOlderCursor,
+    loading,
+    linkedMessageLookupFailed = false,
+    linkedMessage = null,
+    loadingOlder = false,
+    onLoadOlder = () => undefined,
+    onPruneOldMessages = () => undefined,
+    session,
+    start = 0,
+    epoch,
+    olderCursor,
+    isMobile = false,
+  } = props
   const scrollMessages = useMemo(
     () =>
       mergeConversationMessageRanges(
@@ -81,10 +60,10 @@ export function useConversationPaneScrolling({
     loadingOlder,
     onLoadOlder,
     onPruneOldMessages,
-    sessionId,
-    start,
-    epoch,
-    olderCursor,
+    sessionId: session.id,
+    start: linkedWindow ? linkedWindowStart : start,
+    epoch: linkedWindow ? linkedWindowEpoch : epoch,
+    olderCursor: linkedWindow ? linkedWindowOlderCursor : olderCursor,
   })
   useConversationMessageHighlight({
     loading,
@@ -97,7 +76,7 @@ export function useConversationPaneScrolling({
     loading,
     messages,
     scrollRef: conversationScroll.scrollRef,
-    sessionId,
+    sessionId: session.id,
   })
   useConversationMessageKeyboardNavigation({
     isMobile,

@@ -13,7 +13,7 @@ type UseLinkedMessageWindowOptions = {
   setLoading: (loading: boolean) => void
   setError: (message: string | null) => void
   clearErrors: () => void
-  onMessageMissing?: () => void
+  onMessageMissing?: (messageId: string, requestId: number) => void
   pageLimit: number
 }
 
@@ -98,7 +98,11 @@ export function useLinkedMessageWindow({
   const loadingWindowOlderRef = useRef(false)
   const onMessageMissingRef = useRef(onMessageMissing)
   onMessageMissingRef.current = onMessageMissing
-  const resolvedMissingMessageIdRef = useRef<string | null>(null)
+  const resolvedMissingMessageRef = useRef<{
+    id: string
+    requestId: number
+    sessionId: string
+  } | null>(null)
   const failedLinkedMessageIdRef = useRef<string | null>(null)
   const lastRequestedLinkedMessageIdRef = useRef<string | null>(null)
   const lastRequestedLinkedMessageRequestIdRef = useRef<number | null>(null)
@@ -326,10 +330,20 @@ export function useLinkedMessageWindow({
         }
         if (
           messageNotFound &&
-          resolvedMissingMessageIdRef.current !== aroundMessageId
+          (resolvedMissingMessageRef.current?.id !== aroundMessageId ||
+            resolvedMissingMessageRef.current.requestId !==
+              requestedLinkedMessageRequestId ||
+            resolvedMissingMessageRef.current.sessionId !== sessionId)
         ) {
-          resolvedMissingMessageIdRef.current = aroundMessageId
-          onMessageMissingRef.current?.()
+          resolvedMissingMessageRef.current = {
+            id: aroundMessageId,
+            requestId: requestedLinkedMessageRequestId,
+            sessionId,
+          }
+          onMessageMissingRef.current?.(
+            aroundMessageId,
+            requestedLinkedMessageRequestId,
+          )
         }
       }
 

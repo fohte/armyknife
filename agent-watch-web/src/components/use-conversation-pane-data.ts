@@ -27,7 +27,7 @@ type UseConversationPaneDataOptions = {
   sessionId: string
   linkedMessageId?: string | null
   linkedMessageRequestId?: number
-  onLinkedMessageMissing?: () => void
+  onLinkedMessageMissing?: (messageId: string, requestId: number) => void
   refreshKey: number
   pendingOperations: ReturnType<
     typeof useSessionOperations

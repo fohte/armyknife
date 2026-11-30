@@ -5,7 +5,6 @@ import {
   useMemo,
   useOptimistic,
   useRef,
-  useState,
 } from 'react'
 
 import { BackgroundTaskElapsedStartedAtProvider } from '#components/background-task-elapsed-context'
@@ -13,7 +12,6 @@ import { commandResultMatchesCommands } from '#components/command-result-message
 import { getConversationTimelineEndIndex } from '#components/conversation-message-timeline'
 import { ConversationPaneView } from '#components/conversation-pane-view'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
-import type { PendingPermissionActions } from '#components/permission-card'
 import { ResizableColumns } from '#components/resizable-columns'
 import { ReviewDocumentFocus } from '#components/review-document-focus'
 import { SessionStatusPanel } from '#components/session-status-panel'
@@ -21,10 +19,12 @@ import type { LinkedConversationMessage } from '#components/use-conversation-mes
 import { useConversationPaneActions } from '#components/use-conversation-pane-actions'
 import { useConversationPaneData } from '#components/use-conversation-pane-data'
 import { useConversationPaneOperation } from '#components/use-conversation-pane-operation'
+import { useConversationPanePendingPermissionActions } from '#components/use-conversation-pane-pending-permission-actions'
 import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
 import { useConversationPaneTerminalAction } from '#components/use-conversation-pane-terminal-action'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
 import { useEditorReviewDocument } from '#components/use-editor-review-document'
+import { useLinkedMessageMissingNotice } from '#components/use-linked-message-missing-notice'
 import {
   type SessionTreeCallbacks,
   useSessionTree,
@@ -104,38 +104,14 @@ export function ConversationPane({
   onComposerFocusRequestHandled = () => undefined,
   mobileUpdateNotice,
 }: ConversationPaneProps) {
-  const [missingLinkedMessage, setMissingLinkedMessage] = useState<{
-    id: string
-    requestId: number | null
-    sessionId: string
-  } | null>(null)
-  useEffect(() => {
-    setMissingLinkedMessage(null)
-  }, [session.id])
-  useEffect(() => {
-    if (linkedMessage === null) return
-    setMissingLinkedMessage((current) =>
-      current !== null &&
-      (current.id !== linkedMessage.id ||
-        current.requestId !== (linkedMessage.requestId ?? null))
-        ? null
-        : current,
-    )
-  }, [linkedMessage?.id, linkedMessage?.requestId])
-  const onLinkedMessageMissing = useCallback(() => {
-    if (linkedMessage === null) return
-    setMissingLinkedMessage({
-      id: linkedMessage.id,
-      requestId: linkedMessage.requestId ?? null,
-      sessionId: session.id,
-    })
-    linkedMessage.onConsumed()
-  }, [linkedMessage, session.id])
-  const linkedMessageMissing =
-    missingLinkedMessage?.sessionId === session.id &&
-    (linkedMessage === null ||
-      (missingLinkedMessage.id === linkedMessage.id &&
-        missingLinkedMessage.requestId === (linkedMessage.requestId ?? null)))
+  const {
+    dismiss: dismissLinkedMessageMissing,
+    isMissing: linkedMessageMissing,
+    onMessageMissing: onLinkedMessageMissing,
+  } = useLinkedMessageMissingNotice({
+    sessionId: session.id,
+    linkedMessage,
+  })
   const sessionLinkTargets = useSessionLinkTargets(sessions)
   const onSelectSessionRef = useRef(onSelectSession)
   onSelectSessionRef.current = onSelectSession
@@ -297,39 +273,10 @@ export function ConversationPane({
     clearErrors,
     run,
   })
-  const pendingPermissionActions =
-    pendingOperations.reduce<PendingPermissionActions>(
-      (pending, pendingOperation) => {
-        const { operation, status } = pendingOperation
-        if (operation.sessionId !== session.id) return pending
-        if (operation.type === 'permission') {
-          return {
-            ...pending,
-            [operation.requestId]: {
-              action: operation.action,
-              status,
-              requestId: operation.requestId,
-            },
-          }
-        }
-        if (operation.type === 'permission_retry') {
-          const requestId = `permission-denied-${String(operation.seq)}`
-          return {
-            ...pending,
-            [requestId]: { action: 'retry', status, requestId },
-          }
-        }
-        if (operation.type === 'permission_dismiss') {
-          const requestId = `permission-denied-${String(operation.seq)}`
-          return {
-            ...pending,
-            [requestId]: { action: 'dismiss', status, requestId },
-          }
-        }
-        return pending
-      },
-      {},
-    )
+  const pendingPermissionActions = useConversationPanePendingPermissionActions(
+    session.id,
+    pendingOperations,
+  )
   const displayOpenInTerminalStatus = pendingOperations.some(
     ({ operation }) =>
       operation.sessionId === session.id && operation.type === 'focus',
@@ -401,9 +348,7 @@ export function ConversationPane({
       session={session}
       linkedMessage={linkedMessage}
       linkedMessageMissing={linkedMessageMissing}
-      onDismissLinkedMessageMissing={() => {
-        setMissingLinkedMessage(null)
-      }}
+      onDismissLinkedMessageMissing={dismissLinkedMessageMissing}
       linkedMessageLookupFailed={linkedMessageLookupFailed}
       actionTimelineIndex={actionTimelineIndex}
       vibeMode={conversation.vibeMode ?? session.vibeMode}
