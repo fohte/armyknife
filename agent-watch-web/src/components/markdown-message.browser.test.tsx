@@ -261,10 +261,17 @@ it('opens relative and same-origin message links through watch-web', async () =>
     )
   })
   const links = Array.from(container.querySelectorAll<HTMLAnchorElement>('a'))
-  if (links.length !== 2) throw new Error('Expected both message links')
+  const [relativeLink, absoluteLink] = links
+  if (
+    links.length !== 2 ||
+    relativeLink === undefined ||
+    absoluteLink === undefined
+  ) {
+    throw new Error('Expected both message links')
+  }
 
-  await userEvent.click(links[0])
-  await userEvent.click(links[1])
+  await userEvent.click(relativeLink)
+  await userEvent.click(absoluteLink)
 
   const snapshot = () => ({
     links: links.map((link) => ({
