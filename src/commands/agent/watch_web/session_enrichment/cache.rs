@@ -98,6 +98,7 @@ pub(super) async fn fetch_task_blockers(
     Ok(super::CacheRefresh {
         value: previous,
         failed_keys: failed_task_ids,
+        merge_failed_keys: HashSet::new(),
     })
 }
 

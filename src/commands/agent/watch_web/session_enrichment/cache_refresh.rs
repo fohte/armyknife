@@ -36,6 +36,7 @@ pub(super) struct CacheOperations<T, K> {
 pub(super) struct CacheRefresh<T, K> {
     pub(super) value: T,
     pub(super) failed_keys: HashSet<K>,
+    pub(super) merge_failed_keys: HashSet<K>,
 }
 
 pub(super) struct CacheState<T, K> {
@@ -73,36 +74,6 @@ where
             .0
     }
 
-    pub(super) async fn get_or_refresh_with_all_requested_keys<F, Fut>(
-        self: &Arc<Self>,
-        resource: &'static str,
-        keys: HashSet<K>,
-        fetch_timeout: Option<Duration>,
-        fetch: F,
-        operations: CacheOperations<T, K>,
-    ) -> T
-    where
-        F: FnOnce(T, HashSet<K>, HashSet<K>) -> Fut + Send + 'static,
-        Fut: Future<Output = Result<T, String>> + Send + 'static,
-    {
-        self.get_or_refresh_with_partial_fresh_keys(
-            resource,
-            keys,
-            fetch_timeout,
-            move |previous, expired_keys, all_requested_keys| async move {
-                fetch(previous, expired_keys, all_requested_keys)
-                    .await
-                    .map(|value| CacheRefresh {
-                        value,
-                        failed_keys: HashSet::new(),
-                    })
-            },
-            operations,
-        )
-        .await
-        .0
-    }
-
     pub(super) async fn get_or_refresh_with_fresh_keys<F, Fut>(
         self: &Arc<Self>,
         resource: &'static str,
@@ -125,6 +96,7 @@ where
                     .map(|value| CacheRefresh {
                         value,
                         failed_keys: HashSet::new(),
+                        merge_failed_keys: HashSet::new(),
                     })
             },
             operations,
@@ -239,11 +211,12 @@ where
                 }
                 match result {
                     Ok(refresh) if generation_matches => {
-                        let successful_keys = current_keys
+                        let merge_keys = current_keys
                             .difference(&refresh.failed_keys)
+                            .chain(current_keys.intersection(&refresh.merge_failed_keys))
                             .cloned()
                             .collect();
-                        (operations.merge)(&mut state.value, refresh.value, &successful_keys);
+                        (operations.merge)(&mut state.value, refresh.value, &merge_keys);
                     }
                     Ok(_) => (operations.on_discarded_result)(DiscardReason::StaleResult),
                     Err(error) => {

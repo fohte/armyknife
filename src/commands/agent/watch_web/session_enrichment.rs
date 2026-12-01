@@ -182,7 +182,6 @@ impl SessionEnrichmentCache {
                     .chain(session.ancestor_session_ids.iter().cloned())
             })
             .collect::<HashSet<_>>();
-        let fetch_session_ids = session_ids.clone();
         let fetcher = Arc::clone(&self.task_fetcher);
         let pending_tq_refresh = Arc::clone(&self.pending_tq_refresh);
         let pending_tq_refresh_for_fetch = Arc::clone(&pending_tq_refresh);
@@ -193,7 +192,7 @@ impl SessionEnrichmentCache {
         let captured_event_plan_for_stale = Arc::clone(&captured_event_plan);
         let mut metadata = self
             .tq
-            .get_or_refresh_with_all_requested_keys(
+            .get_or_refresh_with_partial_fresh_keys(
                 "tq",
                 session_ids,
                 None,
@@ -207,7 +206,7 @@ impl SessionEnrichmentCache {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner) = event_plan.clone();
                     let refresh_plan = event_plan.clone().unwrap_or_else(|| {
-                        if fetch_session_ids
+                        if all_requested_session_ids
                             .iter()
                             .any(|session_id| !previous.links.contains_key(session_id))
                         {
@@ -216,28 +215,28 @@ impl SessionEnrichmentCache {
                             TqRefreshPlan::full()
                         }
                     });
-                    let session_ids = if event_plan
-                        .as_ref()
-                        .is_some_and(|plan| plan.refresh_all || plan.refresh_session_links)
-                    {
-                        all_requested_session_ids
-                    } else {
-                        fetch_session_ids
-                    };
                     let event_plan_for_incomplete = event_plan.clone();
-                    let fetch = fetcher(session_ids, previous, refresh_plan);
+                    let requested_session_ids = all_requested_session_ids.clone();
+                    let fetch = fetcher(all_requested_session_ids, previous, refresh_plan);
                     async move {
                         let mut metadata = fetch.await?;
                         if metadata.task_details_refresh_failed {
-                            if let Some(event_plan) = event_plan_for_incomplete {
-                                set_full_tq_refresh_plan(
-                                    &pending_tq_refresh_for_incomplete,
-                                    Some(event_plan),
-                                );
-                            }
+                            set_full_tq_refresh_plan(
+                                &pending_tq_refresh_for_incomplete,
+                                event_plan_for_incomplete,
+                            );
                             metadata.task_details_refresh_failed = false;
+                            return Ok(CacheRefresh {
+                                value: metadata,
+                                failed_keys: requested_session_ids.clone(),
+                                merge_failed_keys: requested_session_ids,
+                            });
                         }
-                        Ok(metadata)
+                        Ok(CacheRefresh {
+                            value: metadata,
+                            failed_keys: HashSet::new(),
+                            merge_failed_keys: HashSet::new(),
+                        })
                     }
                 },
                 CacheOperations {
@@ -271,7 +270,8 @@ impl SessionEnrichmentCache {
                     }),
                 },
             )
-            .await;
+            .await
+            .0;
         let task_ids = metadata
             .links
             .values()
@@ -487,9 +487,17 @@ mod tests {
             let recorded_plans = Arc::clone(&recorded_plans);
             let recorded_session_sets = Arc::clone(&recorded_session_sets);
             Box::pin(async move {
-                let is_initial_request = session_ids
+                let newly_requested_session_ids = session_ids
                     .iter()
-                    .any(|session_id| !previous.links.contains_key(session_id));
+                    .filter(|session_id| !previous.links.contains_key(*session_id))
+                    .cloned()
+                    .collect::<HashSet<_>>();
+                let session_ids_to_refresh = if plan.refresh_all || plan.refresh_session_links {
+                    session_ids.clone()
+                } else {
+                    newly_requested_session_ids.clone()
+                };
+                let is_initial_request = !newly_requested_session_ids.is_empty();
                 recorded_plans
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -497,9 +505,11 @@ mod tests {
                 recorded_session_sets
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push(session_ids.clone());
-                if plan.is_full() || plan.refresh_session_links || is_initial_request {
-                    previous.links.extend(metadata(session_ids).links);
+                    .push(session_ids_to_refresh.clone());
+                if !session_ids_to_refresh.is_empty() {
+                    previous
+                        .links
+                        .extend(metadata(session_ids_to_refresh).links);
                 }
                 if plan.is_full() || is_initial_request {
                     previous.task_project_ids =
@@ -605,6 +615,7 @@ mod tests {
                 Ok(CacheRefresh {
                     value: previous,
                     failed_keys: HashSet::new(),
+                    merge_failed_keys: HashSet::new(),
                 })
             })
         });
@@ -675,6 +686,7 @@ mod tests {
                 Ok(CacheRefresh {
                     value: previous,
                     failed_keys: HashSet::from([failed_task_id]),
+                    merge_failed_keys: HashSet::new(),
                 })
             })
         });
@@ -743,6 +755,7 @@ mod tests {
                 Ok(CacheRefresh {
                     value: previous,
                     failed_keys: HashSet::new(),
+                    merge_failed_keys: HashSet::new(),
                 })
             })
         });
@@ -799,6 +812,7 @@ mod tests {
                 Ok(CacheRefresh {
                     value: previous,
                     failed_keys: HashSet::new(),
+                    merge_failed_keys: HashSet::new(),
                 })
             })
         });
@@ -872,6 +886,7 @@ mod tests {
                 Ok(CacheRefresh {
                     value: previous,
                     failed_keys: HashSet::new(),
+                    merge_failed_keys: HashSet::new(),
                 })
             })
         });
@@ -946,6 +961,7 @@ mod tests {
                 Ok(CacheRefresh {
                     value: previous,
                     failed_keys: HashSet::new(),
+                    merge_failed_keys: HashSet::new(),
                 })
             })
         });
@@ -1132,6 +1148,7 @@ mod tests {
                 Ok(CacheRefresh {
                     value: previous,
                     failed_keys: HashSet::new(),
+                    merge_failed_keys: HashSet::new(),
                 })
             })
         });
@@ -1781,7 +1798,7 @@ mod tests {
                 "session-c".to_string(),
             ])
         } else {
-            HashSet::from(["session-a".to_string(), "session-b".to_string()])
+            HashSet::new()
         };
 
         assert_eq!(
@@ -1905,6 +1922,98 @@ mod tests {
         wait_for_refresh(&mut receiver).await;
 
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn partial_event_refresh_loads_links_for_all_requested_sessions() {
+        let updates = EnrichmentUpdates::new();
+        let mut receiver = updates.subscribe();
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded_calls = Arc::clone(&calls);
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let fetch_started = Arc::clone(&started);
+        let fetch_release = Arc::clone(&release);
+        let task_fetcher: TaskMetadataFetcher = Arc::new(move |session_ids, _, plan| {
+            let recorded_calls = Arc::clone(&recorded_calls);
+            let started = Arc::clone(&fetch_started);
+            let release = Arc::clone(&fetch_release);
+            Box::pin(async move {
+                let call_index = {
+                    let mut calls = recorded_calls
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let call_index = calls.len();
+                    calls.push((session_ids.clone(), plan));
+                    call_index
+                };
+                if call_index == 0 {
+                    started.notify_one();
+                    release.notified().await;
+                }
+                Ok(metadata(session_ids))
+            })
+        });
+        let pull_request_fetcher: PullRequestFetcher =
+            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
+        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let first_session = session("session-first", None);
+        let second_session = session("session-second", None);
+
+        let _ = cache
+            .task_metadata(std::slice::from_ref(&first_session))
+            .await;
+        started.notified().await;
+        let _ = cache
+            .task_metadata(std::slice::from_ref(&second_session))
+            .await;
+        cache
+            .apply_tq_event(&tq_change(TqChangeResource::Task))
+            .await;
+        let _ = receiver.changed().await;
+        release.notify_one();
+        wait_for_refresh(&mut receiver).await;
+
+        let _ = cache
+            .task_metadata(std::slice::from_ref(&second_session))
+            .await;
+        wait_for_refresh(&mut receiver).await;
+        let actual = cache
+            .task_metadata(std::slice::from_ref(&second_session))
+            .await;
+        let state = cache.tq.state.lock().await;
+        let attempted_session_ids = state.attempted_at.keys().cloned().collect::<HashSet<_>>();
+
+        assert_eq!(
+            (
+                calls
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                actual,
+                attempted_session_ids,
+            ),
+            (
+                vec![
+                    (
+                        HashSet::from(["session-first".to_string()]),
+                        TqRefreshPlan::default(),
+                    ),
+                    (
+                        HashSet::from(["session-first".to_string(), "session-second".to_string(),]),
+                        TqRefreshPlan {
+                            task_ids: HashSet::from(["task-sample".to_string()]),
+                            ..TqRefreshPlan::default()
+                        },
+                    ),
+                ],
+                metadata(HashSet::from([
+                    "session-first".to_string(),
+                    "session-second".to_string(),
+                ])),
+                HashSet::from(["session-first".to_string(), "session-second".to_string(),]),
+            ),
+        );
     }
 
     #[tokio::test]
@@ -2079,6 +2188,77 @@ mod tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone(),
             vec![first_plan, retry_plan],
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn partial_default_fetch_failure_retries_with_a_full_plan() {
+        let updates = EnrichmentUpdates::new();
+        let mut receiver = updates.subscribe();
+        let plans = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded_plans = Arc::clone(&plans);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let fetch_calls = Arc::clone(&calls);
+        let task_fetcher: TaskMetadataFetcher = Arc::new(move |session_ids, _, plan| {
+            let call = fetch_calls.fetch_add(1, Ordering::SeqCst);
+            let recorded_plans = Arc::clone(&recorded_plans);
+            Box::pin(async move {
+                recorded_plans
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(plan);
+                let mut refreshed = metadata(session_ids);
+                if call == 0 {
+                    refreshed.refreshed_task_ids = Some(HashSet::new());
+                    refreshed.task_details_refresh_failed = true;
+                }
+                Ok(refreshed)
+            })
+        });
+        let pull_request_fetcher: PullRequestFetcher =
+            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
+        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let session = session("session-unfetched", None);
+
+        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
+        wait_for_refresh(&mut receiver).await;
+        let after_failure = cache.task_metadata(std::slice::from_ref(&session)).await;
+        let failed_session_ids = cache
+            .tq
+            .state
+            .lock()
+            .await
+            .failed_at
+            .keys()
+            .cloned()
+            .collect::<HashSet<_>>();
+        tokio::time::advance(FAILED_RETRY_INTERVAL).await;
+        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
+        wait_for_refresh(&mut receiver).await;
+        let refreshed = cache.task_metadata(std::slice::from_ref(&session)).await;
+        let state = cache.tq.state.lock().await;
+        let remaining_failed_session_ids = state.failed_at.keys().cloned().collect::<HashSet<_>>();
+
+        assert_eq!(
+            (
+                after_failure,
+                failed_session_ids,
+                plans
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                refreshed,
+                remaining_failed_session_ids,
+                calls.load(Ordering::SeqCst),
+            ),
+            (
+                metadata(HashSet::from(["session-unfetched".to_string()])),
+                HashSet::from(["session-unfetched".to_string()]),
+                vec![TqRefreshPlan::default(), TqRefreshPlan::full()],
+                metadata(HashSet::from(["session-unfetched".to_string()])),
+                HashSet::new(),
+                2,
+            ),
         );
     }
 
