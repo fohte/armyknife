@@ -164,13 +164,9 @@ where
             let previous = cached.clone();
             let expired_keys = expired_keys.clone();
             let fetch_timeout = fetch_timeout.unwrap_or(self.fetch_timeout);
+            let fetch_future = fetch(previous, expired_keys);
             tokio::spawn(async move {
-                let result = match tokio::time::timeout(
-                    fetch_timeout,
-                    fetch(previous, expired_keys),
-                )
-                .await
-                {
+                let result = match tokio::time::timeout(fetch_timeout, fetch_future).await {
                     Ok(result) => result,
                     Err(_) => Err(format!("lookup exceeded {fetch_timeout:?}")),
                 };
