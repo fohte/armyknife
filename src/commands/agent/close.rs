@@ -4,7 +4,7 @@ use std::io;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use clap::Args;
+use clap::{Args, ValueEnum};
 
 mod child;
 mod safety;
@@ -38,12 +38,14 @@ pub(crate) async fn close_from_watch_web(
     session: &Session,
     keep_worktree: bool,
     stop_and_close: bool,
+    close_children: bool,
     discard: Option<worktree_delete::discard::ConfirmedDiscard>,
 ) -> Result<()> {
     session_close::close_session_value_from_watch_web(
         session,
         keep_worktree,
         stop_and_close,
+        close_children,
         discard,
     )
     .await
@@ -70,6 +72,16 @@ pub struct CloseArgs {
     /// Keep the linked worktree and branch when closing a session.
     #[arg(long, conflicts_with = "skip_hooks")]
     pub keep_worktree: bool,
+
+    /// Close living direct children together, or leave them running.
+    #[arg(long, value_enum)]
+    pub children: Option<CloseChildrenChoice>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum CloseChildrenChoice {
+    Close,
+    Keep,
 }
 
 pub async fn run(args: &CloseArgs) -> Result<()> {
@@ -91,16 +103,20 @@ pub async fn run(args: &CloseArgs) -> Result<()> {
     close_default_target(target, args).await
 }
 
-fn close_tracked_session(session: &Session, force: bool) -> Result<()> {
-    close_tracked_session_with_runtime(session, force, &LiveCloseRuntime)
-}
-
 fn close_tracked_session_with_runtime<R: CloseRuntime>(
     session: &Session,
     force: bool,
     runtime: &R,
 ) -> Result<()> {
     close_tracked_session_with_runtime_and_stop(session, force, false, runtime)
+}
+
+pub(super) fn validate_close_session(
+    session: &Session,
+    force: bool,
+    stop_and_close: bool,
+) -> Result<()> {
+    prepare_close_session(session, force, stop_and_close, &LiveCloseRuntime).map(|_| ())
 }
 
 fn close_tracked_session_with_runtime_and_stop<R: CloseRuntime>(
@@ -1512,6 +1528,8 @@ mod tests {
             "--child",
             "--force",
             "--keep-worktree",
+            "--children",
+            "close",
         ])
         .expect("the close command should parse");
 
@@ -1522,6 +1540,7 @@ mod tests {
                 args.force,
                 args.skip_hooks,
                 args.keep_worktree,
+                args.children,
             )),
             _ => None,
         };
@@ -1533,7 +1552,8 @@ mod tests {
                 true,
                 true,
                 false,
-                true
+                true,
+                Some(super::CloseChildrenChoice::Close)
             ))
         );
     }

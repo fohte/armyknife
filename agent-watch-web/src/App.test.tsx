@@ -6881,6 +6881,94 @@ it('dismisses non-Done close confirmation from the backdrop', () => {
   expect(snapshot()).toEqual({ confirmationOpen: false, closeRequests: 0 })
 })
 
+it.each([
+  { choiceIndex: 0, closeChildren: true },
+  { choiceIndex: 1, closeChildren: false },
+])(
+  'requires and submits the child close choice $closeChildren',
+  async ({ choiceIndex, closeChildren }) => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementation(mockSessionActionFetch)
+    vi.stubGlobal('fetch', fetchMock)
+    window.history.replaceState(null, '', '/?session=parent-session')
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [
+        session('parent-session', 'Parent session', 'in_progress'),
+        session(
+          'child-session',
+          'Child session',
+          'in_progress',
+          8,
+          'sample project',
+          null,
+          ['parent-session'],
+        ),
+        {
+          ...session(
+            'ended-child-session',
+            'Ended child session',
+            'needs_action',
+            8,
+            'sample project',
+            null,
+            ['parent-session'],
+          ),
+          isEnded: true,
+        },
+      ],
+    })
+
+    act(() => {
+      dispatchKey(window, 'e')
+    })
+
+    const dialog = document.querySelector('.session-close-confirmation')
+    if (dialog === null) throw new Error('Expected close confirmation')
+    const confirm = dialog.querySelector<HTMLButtonElement>(
+      '.confirm-dialog-confirm',
+    )
+    if (confirm === null) throw new Error('Expected close confirmation action')
+    const confirmationSnapshot = () => ({
+      childListed: dialog.textContent.includes('Child session'),
+      endedChildListed: dialog.textContent.includes('Ended child session'),
+      confirmDisabled: confirm.disabled,
+    })
+    expect(confirmationSnapshot()).toEqual({
+      childListed: true,
+      endedChildListed: false,
+      confirmDisabled: true,
+    })
+
+    const choices = dialog.querySelectorAll<HTMLInputElement>(
+      'input[name="session-close-children"]',
+    )
+    const choice = choices.item(choiceIndex)
+    await act(async () => {
+      choice.click()
+      confirm.click()
+      await flushAsyncState()
+    })
+
+    const closeBody = fetchMock.mock.calls
+      .filter(([request]) => requestUrl(request).endsWith('/close'))
+      .map(([, init]) =>
+        typeof init?.body === 'string'
+          ? (JSON.parse(init.body) as unknown)
+          : null,
+      )
+    expect(closeBody).toEqual([
+      {
+        keepWorktree: false,
+        stopAndClose: true,
+        ...(closeChildren ? { closeChildren: true } : {}),
+      },
+    ])
+  },
+)
+
 it('keeps session shortcuts from acting behind close confirmation', () => {
   const fetchMock = vi
     .fn<typeof fetch>()

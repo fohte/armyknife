@@ -159,9 +159,17 @@ export function useSessionClose({
   const confirmationSession = sessions.find(
     (session) => session.id === confirmationSessionId,
   )
+  const confirmationChildren =
+    confirmationSession === undefined
+      ? []
+      : sessions.filter(
+          (candidate) =>
+            candidate.isEnded !== true &&
+            candidate.ancestorSessionIds.at(-1) === confirmationSession.id,
+        )
 
   const closeNonDoneSession = useCallback(
-    (sessionId: string, keepWorktree: boolean) => {
+    (sessionId: string, keepWorktree: boolean, closeChildren = false) => {
       const session = sessions.find((candidate) => candidate.id === sessionId)
       if (session === undefined) return
       startAsyncAction({
@@ -175,6 +183,7 @@ export function useSessionClose({
             sessionId,
             keepWorktree,
             stopAndClose: true,
+            ...(closeChildren ? { closeChildren: true } : {}),
           }).then((result) =>
             result.match(
               () => {
@@ -245,9 +254,9 @@ export function useSessionClose({
   }, [])
 
   const confirmCloseSession = useCallback(
-    (sessionId: string) => {
+    (sessionId: string, closeChildren: boolean) => {
       setConfirmationSessionId(null)
-      closeNonDoneSession(sessionId, false)
+      closeNonDoneSession(sessionId, false, closeChildren)
     },
     [closeNonDoneSession],
   )
@@ -351,6 +360,7 @@ export function useSessionClose({
 
   return {
     confirmationSession,
+    confirmationChildren,
     discardConfirmation,
     requestCloseSession,
     cancelCloseConfirmation,

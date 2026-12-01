@@ -12,11 +12,40 @@ pub(super) async fn close_session_value(
     args: &CloseArgs,
     child_parent_session_id: Option<&str>,
 ) -> Result<()> {
+    close_session_value_with_stop_and_close(session, args, child_parent_session_id, false).await
+}
+
+async fn close_session_value_with_stop_and_close(
+    session: &Session,
+    args: &CloseArgs,
+    child_parent_session_id: Option<&str>,
+    stop_and_close: bool,
+) -> Result<()> {
+    super::child::ensure_target_session(Some(session), child_parent_session_id)?;
+    let children = living_direct_children(session)?;
+    let children_to_close =
+        select_children_to_close(session, &children, args.children, &mut io::stderr())?;
+    if !children_to_close.is_empty() {
+        super::validate_close_session(session, args.force, stop_and_close)?;
+        let mut child_args = args.clone();
+        child_args.child = false;
+        child_args.children = Some(super::CloseChildrenChoice::Close);
+        for child in children_to_close {
+            Box::pin(close_session_value_with_stop_and_close(
+                &child,
+                &child_args,
+                None,
+                true,
+            ))
+            .await?;
+        }
+    }
     close_session_value_with_policy(
         session,
         args,
         child_parent_session_id,
         crate::shared::worktree_delete::UnmergedWorktreePolicy::Confirm,
+        stop_and_close,
     )
     .await
 }
@@ -25,8 +54,22 @@ pub(crate) async fn close_session_value_from_watch_web(
     session: &Session,
     keep_worktree: bool,
     stop_and_close: bool,
+    close_children: bool,
     discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
 ) -> Result<()> {
+    if close_children {
+        super::validate_close_session(session, false, stop_and_close)?;
+        for child in living_direct_children(session)? {
+            Box::pin(close_session_value_from_watch_web(
+                &child,
+                false,
+                stop_and_close,
+                true,
+                None,
+            ))
+            .await?;
+        }
+    }
     let linked_worktree_root = super::worktree::linked_worktree_root(&session.cwd);
     if discard.is_some() && linked_worktree_root.is_none() {
         return Err(
@@ -100,6 +143,60 @@ pub(crate) async fn close_session_value_from_watch_web(
     .await
 }
 
+fn living_direct_children(session: &Session) -> Result<Vec<Session>> {
+    Ok(super::super::store::list_all_sessions()?
+        .into_iter()
+        .filter(|candidate| {
+            candidate.is_living() && candidate.is_direct_child_of(&session.session_id)
+        })
+        .collect())
+}
+
+fn select_children_to_close(
+    session: &Session,
+    children: &[Session],
+    choice: Option<super::CloseChildrenChoice>,
+    writer: &mut impl Write,
+) -> Result<Vec<Session>> {
+    if children.is_empty() {
+        return Ok(Vec::new());
+    }
+    write_living_children(session, children, writer)?;
+    match choice {
+        None => anyhow::bail!(
+            "Choose whether to close these sessions with `--children close` or leave them running with `--children keep`"
+        ),
+        Some(super::CloseChildrenChoice::Close) => Ok(children.to_vec()),
+        Some(super::CloseChildrenChoice::Keep) => Ok(Vec::new()),
+    }
+}
+
+fn write_living_children(
+    session: &Session,
+    children: &[Session],
+    writer: &mut impl Write,
+) -> io::Result<()> {
+    writeln!(
+        writer,
+        "Session `{}` has living direct children:",
+        session.session_id
+    )?;
+    for child in children {
+        writeln!(
+            writer,
+            "  - {} ({}){}",
+            child.session_id,
+            child.status.display_name(),
+            child
+                .label
+                .as_deref()
+                .map(|label| format!(": {label}"))
+                .unwrap_or_default()
+        )?;
+    }
+    Ok(())
+}
+
 async fn close_session_value_from_watch_web_with_dependencies<R, Fut>(
     session: &Session,
     keep_worktree: bool,
@@ -142,17 +239,19 @@ async fn close_session_value_with_policy(
     args: &CloseArgs,
     child_parent_session_id: Option<&str>,
     unmerged_policy: crate::shared::worktree_delete::UnmergedWorktreePolicy,
+    stop_and_close: bool,
 ) -> Result<()> {
     let linked_worktree_root = super::worktree::linked_worktree_root(&session.cwd);
     let runtime = super::LiveCloseRuntime;
+    let runtime_ref = &runtime;
 
     close_session_value_with_dependencies(
         session,
         args,
         child_parent_session_id,
         linked_worktree_root,
-        &runtime,
-        false,
+        runtime_ref,
+        stop_and_close,
         |worktree_root| async move {
             close_session_value_with_worktree(
                 SessionWorktreeContext {
@@ -167,13 +266,21 @@ async fn close_session_value_with_policy(
                     args.force,
                     unmerged_policy,
                 ),
-                super::close_tracked_session,
+                |session, force| {
+                    super::close_tracked_session_with_runtime_and_stop(
+                        session,
+                        force,
+                        stop_and_close,
+                        runtime_ref,
+                    )
+                },
                 || {
                     let current_pane_id = crate::shared::caller_pane::resolve_caller_pane_id();
-                    super::worktree::close_worktree_session(
+                    super::worktree::close_worktree_session_with_stop(
                         session,
                         args.force,
                         current_pane_id.as_deref(),
+                        stop_and_close,
                     )
                 },
                 |plan| crate::shared::worktree_delete::execute(plan, args.skip_hooks),
@@ -364,6 +471,7 @@ mod tests {
         FakeRuntime, kill_pane_call, pane_exists_call, pane_session_call, resolve_pid_call, session,
     };
     use super::*;
+    use crate::commands::agent::close::CloseChildrenChoice;
     use crate::commands::agent::types::SessionStatus;
 
     fn linked_session(session_id: &str, cwd: &str, pane_id: Option<&str>) -> Session {
@@ -875,6 +983,64 @@ mod tests {
                         .to_string()
                 ),
                 vec![],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::closes_children(
+        vec!["child-session"],
+        Some(CloseChildrenChoice::Close),
+        Ok(vec!["child-session"]),
+    )]
+    #[case::keeps_children(
+        vec!["child-session"],
+        Some(CloseChildrenChoice::Keep),
+        Ok(vec![]),
+    )]
+    #[case::does_not_require_a_choice_without_children(vec![], None, Ok(vec![]))]
+    #[case::requires_a_choice_with_children(
+        vec!["child-session"],
+        None,
+        Err("Choose whether to close these sessions with `--children close` or leave them running with `--children keep`".to_string()),
+    )]
+    fn selects_living_children_for_close(
+        #[case] child_ids: Vec<&str>,
+        #[case] choice: Option<CloseChildrenChoice>,
+        #[case] expected: std::result::Result<Vec<&str>, String>,
+    ) {
+        let parent = session();
+        let children = child_ids
+            .into_iter()
+            .map(|session_id| {
+                let mut child = session();
+                child.session_id = session_id.to_string();
+                child
+            })
+            .collect::<Vec<_>>();
+        let mut output = Vec::new();
+        let actual = select_children_to_close(&parent, &children, choice, &mut output)
+            .map(|selected| {
+                selected
+                    .into_iter()
+                    .map(|child| child.session_id)
+                    .collect::<Vec<_>>()
+            })
+            .map_err(|error| error.to_string());
+
+        assert_eq!(
+            (
+                actual,
+                String::from_utf8(output).expect("the output is valid UTF-8"),
+            ),
+            (
+                expected.map(|ids| ids.into_iter().map(str::to_string).collect()),
+                if children.is_empty() {
+                    String::new()
+                } else {
+                    "Session `session-1` has living direct children:\n  - child-session (stopped)\n"
+                        .to_string()
+                },
             ),
         );
     }

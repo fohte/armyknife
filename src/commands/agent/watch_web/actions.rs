@@ -225,6 +225,7 @@ trait ActionRuntime: Send + Sync {
         session: &'a Session,
         keep_worktree: bool,
         stop_and_close: bool,
+        close_children: bool,
         discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
     fn merge_pull_request<'a>(
@@ -850,6 +851,7 @@ mod tests {
             session: &'a Session,
             keep_worktree: bool,
             stop_and_close: bool,
+            close_children: bool,
             discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
         ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
             let close_error = self.close_error.lock().unwrap().clone();
@@ -861,6 +863,9 @@ mod tests {
                 "keepWorktree": keep_worktree,
                 "stopAndClose": stop_and_close,
             });
+            if close_children {
+                call["closeChildren"] = json!(true);
+            }
             if let Some(discard) = discard {
                 call["discard"] = serde_json::to_value(discard).unwrap();
             }
@@ -2657,7 +2662,7 @@ mod tests {
             .router()
             .oneshot(post(
                 "/sessions/sample-session/close",
-                json!({ "stopAndClose": true }),
+                json!({ "stopAndClose": true, "closeChildren": true }),
             ))
             .await
             .unwrap();
@@ -2672,6 +2677,7 @@ mod tests {
                     "sessionId": "sample-session",
                     "keepWorktree": false,
                     "stopAndClose": true,
+                    "closeChildren": true,
                 }],
             }),
         );

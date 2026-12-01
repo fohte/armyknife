@@ -688,6 +688,7 @@ mod tests {
             force: true,
             skip_hooks: false,
             keep_worktree: false,
+            children: None,
         };
         let calls = RefCell::new(Vec::new());
         let context = WorktreeCloseContext {
@@ -745,6 +746,7 @@ mod tests {
             force: false,
             skip_hooks: false,
             keep_worktree: false,
+            children: None,
         };
         let calls = RefCell::new(Vec::new());
         let context = WorktreeCloseContext {
@@ -805,6 +807,7 @@ mod tests {
             force: true,
             skip_hooks: false,
             keep_worktree: false,
+            children: None,
         };
         let calls = RefCell::new(Vec::new());
         let context = WorktreeCloseContext {

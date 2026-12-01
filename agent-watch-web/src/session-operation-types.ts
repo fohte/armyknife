@@ -45,6 +45,7 @@ export type SessionOperation =
       sessionId: string
       keepWorktree: boolean
       stopAndClose?: boolean
+      closeChildren?: boolean
       discard?: ConfirmedDiscard
     }
   | { type: 'focus'; sessionId: string }

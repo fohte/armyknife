@@ -145,6 +145,7 @@ impl ActionRuntime for LiveActionRuntime {
         session: &'a Session,
         keep_worktree: bool,
         stop_and_close: bool,
+        close_children: bool,
         discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         let session = session.clone();
@@ -153,6 +154,7 @@ impl ActionRuntime for LiveActionRuntime {
                 &session,
                 keep_worktree,
                 stop_and_close,
+                close_children,
                 discard,
             )
             .await

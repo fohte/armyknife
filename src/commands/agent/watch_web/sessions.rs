@@ -116,6 +116,8 @@ struct SessionRowView {
     engine: Engine,
     work_type: Option<String>,
     category: SessionCategory,
+    #[serde(skip_serializing_if = "is_false")]
+    is_ended: bool,
     kind: Option<SessionKind>,
     title: String,
     preview: Option<String>,
@@ -143,6 +145,7 @@ impl SessionRowView {
             engine: session.engine,
             work_type: session.work_type.clone(),
             category: details.category,
+            is_ended: session.status == SessionStatus::Ended,
             kind: details.kind,
             title: details.title,
             preview: details.preview,
@@ -152,6 +155,10 @@ impl SessionRowView {
             vibe_mode: details.vibe_mode,
         }
     }
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 fn session_pull_request_view(pull_request: &SessionPullRequestInfo) -> SessionPullRequestView {
@@ -3833,6 +3840,7 @@ mod tests {
         expected["sessions"][0]["todoLaterCount"] = serde_json::json!(1);
         expected["sessions"][0]["todoLaterTitle"] = serde_json::json!("Check the alert sound");
         expected["sessions"][0]["preview"] = serde_json::json!("Check the alert sound");
+        expected["sessions"][0]["isEnded"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -3915,6 +3923,7 @@ mod tests {
             },
         );
         expected["sessions"][0]["preview"] = serde_json::json!("Check the page");
+        expected["sessions"][0]["isEnded"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -4040,6 +4049,9 @@ mod tests {
             } else {
                 "stopped"
             });
+        if status == SessionStatus::Ended {
+            expected["sessions"][0]["isEnded"] = serde_json::json!(true);
+        }
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }

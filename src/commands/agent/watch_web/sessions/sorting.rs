@@ -52,6 +52,7 @@ mod tests {
                 engine: Engine::Claude,
                 work_type: None,
                 category,
+                is_ended: false,
                 kind: None,
                 title: id.to_string(),
                 preview: None,
