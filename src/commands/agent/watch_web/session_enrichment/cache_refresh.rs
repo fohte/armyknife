@@ -10,6 +10,8 @@ use tokio::time::Instant;
 pub(super) const CACHE_TTL: Duration = Duration::from_secs(30);
 pub(super) const FAILED_RETRY_INTERVAL: Duration = CACHE_TTL;
 const CACHE_KEY_RETENTION: Duration = Duration::from_secs(10 * 60);
+type CacheFetchedKeys<K> =
+    dyn Fn(&HashSet<K>, &HashSet<K>, &HashSet<K>) -> HashSet<K> + Send + Sync;
 
 pub(super) struct RefreshingCache<T, K> {
     pub(super) state: tokio::sync::Mutex<CacheState<T, K>>,
@@ -21,7 +23,8 @@ pub(super) struct CacheOperations<T, K> {
     pub(super) merge: fn(&mut T, T, &HashSet<K>),
     pub(super) prune: fn(&mut T, &HashSet<K>),
     pub(super) can_refresh: fn(&T, &K) -> bool,
-    pub(super) fetched_keys: fn(&HashSet<K>, &HashSet<K>) -> HashSet<K>,
+    pub(super) fetched_keys: Arc<CacheFetchedKeys<K>>,
+    pub(super) on_discarded_result: Arc<dyn Fn() + Send + Sync>,
 }
 
 pub(super) struct CacheRefresh<T, K> {
@@ -64,6 +67,36 @@ where
             .0
     }
 
+    pub(super) async fn get_or_refresh_with_all_requested_keys<F, Fut>(
+        self: &Arc<Self>,
+        resource: &'static str,
+        keys: HashSet<K>,
+        fetch_timeout: Option<Duration>,
+        fetch: F,
+        operations: CacheOperations<T, K>,
+    ) -> T
+    where
+        F: FnOnce(T, HashSet<K>, HashSet<K>) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<T, String>> + Send + 'static,
+    {
+        self.get_or_refresh_with_partial_fresh_keys(
+            resource,
+            keys,
+            fetch_timeout,
+            move |previous, expired_keys, all_requested_keys| async move {
+                fetch(previous, expired_keys, all_requested_keys)
+                    .await
+                    .map(|value| CacheRefresh {
+                        value,
+                        failed_keys: HashSet::new(),
+                    })
+            },
+            operations,
+        )
+        .await
+        .0
+    }
+
     pub(super) async fn get_or_refresh_with_fresh_keys<F, Fut>(
         self: &Arc<Self>,
         resource: &'static str,
@@ -80,7 +113,7 @@ where
             resource,
             keys,
             fetch_timeout,
-            move |previous, fetched_keys| async move {
+            move |previous, fetched_keys, _| async move {
                 fetch(previous, fetched_keys)
                     .await
                     .map(|value| CacheRefresh {
@@ -102,7 +135,7 @@ where
         operations: CacheOperations<T, K>,
     ) -> (T, HashSet<K>)
     where
-        F: FnOnce(T, HashSet<K>) -> Fut + Send + 'static,
+        F: FnOnce(T, HashSet<K>, HashSet<K>) -> Fut + Send + 'static,
         Fut: Future<Output = Result<CacheRefresh<T, K>, String>> + Send + 'static,
     {
         let mut state = self.state.lock().await;
@@ -123,6 +156,7 @@ where
         }
         (operations.prune)(&mut state.value, &stale_keys);
         let cached = state.value.clone();
+        let all_requested_keys = state.last_requested.keys().cloned().collect::<HashSet<_>>();
         let fresh_keys = successful_cache_keys(&state, &keys);
         let expired_keys = keys
             .iter()
@@ -149,7 +183,7 @@ where
         if !expired_keys.is_empty() && !state.refresh_in_flight {
             state.refresh_in_flight = true;
             let generation = state.generation;
-            let fetched_keys = (operations.fetched_keys)(&keys, &expired_keys);
+            let fetched_keys = (operations.fetched_keys)(&keys, &expired_keys, &all_requested_keys);
             state.refreshing_keys = fetched_keys.clone();
             let key_generations = fetched_keys
                 .iter()
@@ -163,8 +197,9 @@ where
             let cache = Arc::clone(self);
             let previous = cached.clone();
             let expired_keys = expired_keys.clone();
+            let all_requested_keys = all_requested_keys.clone();
             let fetch_timeout = fetch_timeout.unwrap_or(self.fetch_timeout);
-            let fetch_future = fetch(previous, expired_keys);
+            let fetch_future = fetch(previous, expired_keys, all_requested_keys);
             tokio::spawn(async move {
                 let result = match tokio::time::timeout(fetch_timeout, fetch_future).await {
                     Ok(result) => result,
@@ -204,9 +239,10 @@ where
                             .collect();
                         (operations.merge)(&mut state.value, refresh.value, &successful_keys);
                     }
-                    Ok(_) => {}
+                    Ok(_) => (operations.on_discarded_result)(),
                     Err(error) => {
                         tracing::warn!(%error, resource, "Failed to refresh agent watch metadata; keeping cached values");
+                        (operations.on_discarded_result)();
                     }
                 };
                 // Revisions are only needed while this single-flight refresh is running.

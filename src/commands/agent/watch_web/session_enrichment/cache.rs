@@ -38,12 +38,13 @@ impl SessionEnrichmentCache {
                 "tq task blockers",
                 task_ids,
                 Some(fetch_timeout),
-                move |previous, task_ids| fetcher(task_ids, previous),
+                move |previous, task_ids, _| fetcher(task_ids, previous),
                 CacheOperations {
                     merge: merge_blocker_results,
                     prune: prune_blocker_results,
                     can_refresh: |_, _| true,
-                    fetched_keys: |_, expired| expired.clone(),
+                    fetched_keys: Arc::new(|_, expired, _| expired.clone()),
+                    on_discarded_result: Arc::new(|| {}),
                 },
             )
             .await
@@ -605,17 +606,22 @@ mod tests {
         );
 
         assert_eq!(
-            (cached.updated_at, cached.priorities),
-            (
-                HashMap::from([
+            cached,
+            SessionTaskMetadata {
+                links: HashMap::from([(
+                    "session-a".to_string(),
+                    vec![linked_task("task-a"), linked_task("task-b")],
+                )]),
+                updated_at: HashMap::from([
                     ("task-a".to_string(), refreshed_task_a_at),
                     ("task-b".to_string(), previous_task_b_at),
                 ]),
-                HashMap::from([
+                priorities: HashMap::from([
                     ("task-a".to_string(), Some(3)),
                     ("task-b".to_string(), Some(2)),
                 ]),
-            ),
+                ..SessionTaskMetadata::default()
+            },
         );
     }
 

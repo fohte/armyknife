@@ -5,18 +5,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::EnrichmentUpdates;
-use crate::commands::agent::tq_session_tasks::{
-    SessionTask, build_all_tasks_by_session, fetch_session_tasks_with_parents,
-    order_tasks_by_priority, task_priority_metadata,
-};
+use crate::commands::agent::tq_session_tasks::SessionTask;
 use crate::commands::agent::types::Session;
 use crate::infra::github::{PrNumberQuery, PrProgressInfo, PrState};
-use crate::infra::tq::{
-    TqChangeEvent, TqChangeResource, TqClient, TqEvent, TqGithubLink, TqTaskSummary,
-};
+use crate::infra::tq::{TqChangeEvent, TqChangeResource, TqEvent, TqGithubLink};
 
 mod cache;
 mod cache_refresh;
+mod task_metadata_fetch;
 mod task_projects;
 mod task_pull_requests;
 use super::blockers::SessionBlockerView;
@@ -30,9 +26,13 @@ use cache::{
 use cache_refresh::{
     CACHE_TTL, CacheOperations, CacheRefresh, CacheState, FAILED_RETRY_INTERVAL, RefreshingCache,
 };
-use task_projects::{fetch_project_names, fetch_task_projects};
+use task_metadata_fetch::{TqRefreshPlan, fetch_task_metadata, task_ids_from_tq_event};
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(35);
+pub(super) async fn detected_tq_client() -> Result<Option<crate::infra::tq::TqClient>, String> {
+    task_metadata_fetch::detected_tq_client().await
+}
+
 type BranchPrKey = (String, String, String);
 type NumberPrKey = (String, String, u64);
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -55,43 +55,6 @@ type PullRequestFetcher = Arc<
         + Sync,
 >;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct TqRefreshPlan {
-    refresh_all: bool,
-    refresh_session_links: bool,
-    refresh_projects: bool,
-    task_ids: HashSet<String>,
-}
-
-impl TqRefreshPlan {
-    fn include_event(&mut self, event: &TqChangeEvent) {
-        match event.resource {
-            TqChangeResource::AgentSession => {
-                self.refresh_session_links = true;
-                self.task_ids.extend(
-                    event
-                        .task_ids
-                        .iter()
-                        .flatten()
-                        .filter(|task_id| !task_id.is_empty())
-                        .cloned(),
-                );
-            }
-            TqChangeResource::Project => self.refresh_projects = true,
-            TqChangeResource::Task | TqChangeResource::Github => {
-                self.task_ids.extend(task_ids_from_tq_event(event));
-            }
-            TqChangeResource::Unknown => self.refresh_all = true,
-            _ => {}
-        }
-    }
-
-    fn is_full(&self) -> bool {
-        self.refresh_all
-            || (!self.refresh_session_links && !self.refresh_projects && self.task_ids.is_empty())
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SessionPullRequestInfo {
     pub(super) owner: String,
@@ -109,7 +72,7 @@ pub(super) struct SessionEnrichmentCache {
     task_fetcher: TaskMetadataFetcher,
     blocker_fetcher: BlockerFetcher,
     pull_request_fetcher: PullRequestFetcher,
-    pending_tq_refresh: Arc<std::sync::Mutex<TqRefreshPlan>>,
+    pending_tq_refresh: Arc<std::sync::Mutex<Option<TqRefreshPlan>>>,
 }
 
 impl SessionEnrichmentCache {
@@ -188,7 +151,7 @@ impl SessionEnrichmentCache {
             task_fetcher,
             blocker_fetcher,
             pull_request_fetcher,
-            pending_tq_refresh: Arc::new(std::sync::Mutex::new(TqRefreshPlan::default())),
+            pending_tq_refresh: Arc::new(std::sync::Mutex::new(None)),
         }
     }
 
@@ -216,24 +179,78 @@ impl SessionEnrichmentCache {
         let fetch_session_ids = session_ids.clone();
         let fetcher = Arc::clone(&self.task_fetcher);
         let pending_tq_refresh = Arc::clone(&self.pending_tq_refresh);
+        let pending_tq_refresh_for_fetch = Arc::clone(&pending_tq_refresh);
+        let pending_tq_refresh_for_stale = Arc::clone(&pending_tq_refresh);
+        let captured_event_plan = Arc::new(std::sync::Mutex::new(None));
+        let captured_event_plan_for_fetch = Arc::clone(&captured_event_plan);
+        let captured_event_plan_for_stale = Arc::clone(&captured_event_plan);
         let mut metadata = self
             .tq
-            .get_or_refresh(
+            .get_or_refresh_with_all_requested_keys(
                 "tq",
                 session_ids,
                 None,
-                move |previous, _| {
-                    let mut pending_tq_refresh = pending_tq_refresh
+                move |previous, _, all_requested_session_ids| {
+                    let event_plan = std::mem::take(
+                        &mut *pending_tq_refresh_for_fetch
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    );
+                    *captured_event_plan_for_fetch
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let refresh_plan = std::mem::take(&mut *pending_tq_refresh);
-                    fetcher(fetch_session_ids, previous, refresh_plan)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = event_plan.clone();
+                    let refresh_plan = event_plan.clone().unwrap_or_else(|| {
+                        if fetch_session_ids
+                            .iter()
+                            .any(|session_id| !previous.links.contains_key(session_id))
+                        {
+                            TqRefreshPlan::default()
+                        } else {
+                            TqRefreshPlan::full()
+                        }
+                    });
+                    let session_ids = if event_plan
+                        .as_ref()
+                        .is_some_and(|plan| plan.refresh_all || plan.refresh_session_links)
+                    {
+                        all_requested_session_ids
+                    } else {
+                        fetch_session_ids
+                    };
+                    fetcher(session_ids, previous, refresh_plan)
                 },
                 CacheOperations {
                     merge: merge_session_task_metadata,
                     prune: prune_session_task_metadata,
                     can_refresh: |_, _| true,
-                    fetched_keys: |requested, _| requested.clone(),
+                    fetched_keys: Arc::new(move |requested, _, all_requested| {
+                        if pending_tq_refresh
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .is_some()
+                        {
+                            all_requested.clone()
+                        } else {
+                            requested.clone()
+                        }
+                    }),
+                    on_discarded_result: Arc::new(move || {
+                        let Some(stale_plan) = captured_event_plan_for_stale
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .take()
+                        else {
+                            return;
+                        };
+                        let mut pending = pending_tq_refresh_for_stale
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if let Some(pending_plan) = pending.as_mut() {
+                            pending_plan.include_plan(stale_plan);
+                        } else {
+                            *pending = Some(stale_plan);
+                        }
+                    }),
                 },
             )
             .await;
@@ -260,10 +277,8 @@ impl SessionEnrichmentCache {
                         *self
                             .pending_tq_refresh
                             .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner) = TqRefreshPlan {
-                            refresh_all: true,
-                            ..TqRefreshPlan::default()
-                        };
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            Some(TqRefreshPlan::full());
                     })
                     .await;
                 self.blockers.invalidate(true).await;
@@ -280,6 +295,7 @@ impl SessionEnrichmentCache {
                         self.pending_tq_refresh
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .get_or_insert_with(TqRefreshPlan::default)
                             .include_event(event);
                     })
                     .await;
@@ -297,10 +313,8 @@ impl SessionEnrichmentCache {
                         *self
                             .pending_tq_refresh
                             .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner) = TqRefreshPlan {
-                            refresh_all: true,
-                            ..TqRefreshPlan::default()
-                        };
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            Some(TqRefreshPlan::full());
                     })
                     .await;
                 self.blockers.invalidate(false).await;
@@ -317,6 +331,7 @@ impl SessionEnrichmentCache {
                         self.pending_tq_refresh
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .get_or_insert_with(TqRefreshPlan::default)
                             .include_event(event);
                     })
                     .await;
@@ -325,16 +340,6 @@ impl SessionEnrichmentCache {
             TqEvent::Change(_) => {}
         }
     }
-}
-
-fn task_ids_from_tq_event(event: &TqChangeEvent) -> HashSet<String> {
-    event
-        .id
-        .iter()
-        .chain(event.task_ids.iter().flatten())
-        .filter(|task_id| !task_id.is_empty())
-        .cloned()
-        .collect()
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -351,138 +356,6 @@ pub(super) struct SessionTaskMetadata {
     pub(super) refreshed_task_ids: Option<HashSet<String>>,
 }
 
-async fn fetch_task_metadata(
-    session_ids: HashSet<String>,
-    previous: SessionTaskMetadata,
-    refresh_plan: TqRefreshPlan,
-) -> Result<SessionTaskMetadata, String> {
-    let Some(client) = detected_tq_client().await? else {
-        return Ok(previous);
-    };
-    let refresh_all = refresh_plan.is_full();
-    let mut links = previous.links.clone();
-    if refresh_all || refresh_plan.refresh_session_links {
-        let tq_sessions = fetch_session_tasks_with_parents(&client, &session_ids).await?;
-        links = build_all_tasks_by_session(tq_sessions, &session_ids);
-    }
-
-    let mut project_names = previous.project_names.clone();
-    if !refresh_all && refresh_plan.refresh_projects {
-        match fetch_project_names(|| async {
-            client
-                .list_projects()
-                .await
-                .map_err(|error| error.to_string())
-        })
-        .await
-        {
-            Ok(refreshed) => project_names = refreshed,
-            Err(error) => {
-                tracing::warn!(%error, "Failed to fetch agent watch tq projects; keeping cached values");
-            }
-        }
-    }
-
-    let task_ids = if refresh_all {
-        links
-            .values()
-            .flatten()
-            .map(|task| task.task_id.clone())
-            .collect::<HashSet<_>>()
-    } else {
-        refresh_plan.task_ids
-    };
-    if task_ids.is_empty() {
-        return Ok(SessionTaskMetadata {
-            links,
-            project_names,
-            blockers: HashMap::new(),
-            refreshed_task_ids: Some(HashSet::new()),
-            ..previous
-        });
-    }
-
-    let tasks = match client.list_tasks(&task_ids).await {
-        Ok(tasks) => tasks,
-        Err(error) => {
-            tracing::warn!(%error, "Failed to fetch agent watch tq task metadata including GitHub links; keeping cached values");
-            return Ok(keep_cached_priority_metadata(links, previous));
-        }
-    };
-
-    let updated_at = task_update_timestamps(&tasks);
-    let github_links = task_github_links(&tasks);
-    let (priorities, priority_order) = task_priority_metadata(tasks.clone());
-    order_tasks_by_priority(&mut links, &priority_order);
-    let task_project_ids = tasks
-        .iter()
-        .filter_map(|task| {
-            task.project_id
-                .as_ref()
-                .map(|project_id| (task.id.clone(), project_id.clone()))
-        })
-        .collect::<HashMap<_, _>>();
-    let (task_projects, project_names) = if refresh_all {
-        fetch_task_projects(tasks, project_names, previous.task_projects, || async {
-            client
-                .list_projects()
-                .await
-                .map_err(|error| error.to_string())
-        })
-        .await
-    } else {
-        let task_projects = task_project_ids
-            .iter()
-            .filter_map(|(task_id, project_id)| {
-                project_names
-                    .get(project_id)
-                    .map(|name| (task_id.clone(), name.clone()))
-            })
-            .collect();
-        (task_projects, project_names)
-    };
-
-    Ok(SessionTaskMetadata {
-        links,
-        updated_at,
-        priorities,
-        priority_order,
-        task_projects,
-        task_project_ids,
-        project_names,
-        github_links,
-        blockers: HashMap::new(),
-        refreshed_task_ids: Some(task_ids),
-    })
-}
-
-fn task_github_links(tasks: &[TqTaskSummary]) -> HashMap<String, Vec<TqGithubLink>> {
-    tasks
-        .iter()
-        .map(|task| (task.id.clone(), task.github_links.clone()))
-        .collect()
-}
-
-fn task_update_timestamps(
-    tasks: &[TqTaskSummary],
-) -> HashMap<String, chrono::DateTime<chrono::Utc>> {
-    tasks
-        .iter()
-        .filter_map(|task| {
-            task.updated_at
-                .map(|updated_at| (task.id.clone(), updated_at))
-        })
-        .collect()
-}
-
-fn keep_cached_priority_metadata(
-    mut links: HashMap<String, Vec<SessionTask>>,
-    previous: SessionTaskMetadata,
-) -> SessionTaskMetadata {
-    order_tasks_by_priority(&mut links, &previous.priority_order);
-    SessionTaskMetadata { links, ..previous }
-}
-
 fn pull_request_can_refresh(
     cached: &HashMap<PullRequestKey, Option<PrProgressInfo>>,
     key: &PullRequestKey,
@@ -497,14 +370,9 @@ fn pull_request_can_refresh(
     )
 }
 
-async fn detected_tq_client() -> Result<Option<TqClient>, String> {
-    tokio::task::spawn_blocking(TqClient::detect)
-        .await
-        .map_err(|error| error.to_string())
-}
-
 #[cfg(test)]
 mod tests {
+    use super::task_metadata_fetch::{task_github_links, task_update_timestamps};
     use super::test_support::{
         branch_key, cache_with_fetchers, metadata, session, session_with_branch,
         session_with_branch_name, wait_for_refresh,
@@ -515,10 +383,10 @@ mod tests {
         SessionBlockerKind, SessionBlockerState, SessionBlockerView, blocker_from_target,
     };
     use crate::infra::github::{PrCiState, PrInfo, PrProgressInfo, PrState};
-    use crate::infra::tq::TqGithubLink;
+    use crate::infra::tq::{TqGithubLink, TqTaskSummary};
     use rstest::{fixture, rstest};
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::sync::Notify;
+    use tokio::sync::{Notify, watch};
 
     fn tq_change(resource: TqChangeResource) -> TqEvent {
         TqEvent::Change(TqChangeEvent {
@@ -551,6 +419,119 @@ mod tests {
             blocker_fetcher,
             pull_request_fetcher,
         )
+    }
+
+    struct EventRefreshHarness {
+        cache: SessionEnrichmentCache,
+        receiver: watch::Receiver<()>,
+        plans: Arc<std::sync::Mutex<Vec<TqRefreshPlan>>>,
+        session_sets: Arc<std::sync::Mutex<Vec<HashSet<String>>>>,
+    }
+
+    #[fixture]
+    fn event_refresh_harness() -> EventRefreshHarness {
+        let updates = EnrichmentUpdates::new();
+        let receiver = updates.subscribe();
+        let plans = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let session_sets = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded_plans = Arc::clone(&plans);
+        let recorded_session_sets = Arc::clone(&session_sets);
+        let task_fetcher: TaskMetadataFetcher = Arc::new(move |session_ids, mut previous, plan| {
+            let recorded_plans = Arc::clone(&recorded_plans);
+            let recorded_session_sets = Arc::clone(&recorded_session_sets);
+            Box::pin(async move {
+                let is_initial_request = session_ids
+                    .iter()
+                    .any(|session_id| !previous.links.contains_key(session_id));
+                recorded_plans
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(plan.clone());
+                recorded_session_sets
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(session_ids.clone());
+                if plan.is_full() || plan.refresh_session_links || is_initial_request {
+                    previous.links.extend(metadata(session_ids).links);
+                }
+                if plan.is_full() || is_initial_request {
+                    previous.task_project_ids =
+                        HashMap::from([("task-session-a".to_string(), "project-a".to_string())]);
+                    previous.project_names =
+                        HashMap::from([("project-a".to_string(), "Old name".to_string())]);
+                    previous.task_projects =
+                        HashMap::from([("task-session-a".to_string(), "Old name".to_string())]);
+                }
+                previous.refreshed_task_ids = if plan.is_full() || is_initial_request {
+                    None
+                } else if plan.refresh_projects {
+                    Some(HashSet::new())
+                } else {
+                    Some(plan.task_ids.clone())
+                };
+                if plan.refresh_projects {
+                    previous.project_names =
+                        HashMap::from([("project-a".to_string(), "New name".to_string())]);
+                }
+                Ok(previous)
+            })
+        });
+        let pull_request_fetcher: PullRequestFetcher =
+            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
+        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        EventRefreshHarness {
+            cache,
+            receiver,
+            plans,
+            session_sets,
+        }
+    }
+
+    async fn prime_event_refresh_harness_sessions(
+        harness: &mut EventRefreshHarness,
+        sessions: &[Session],
+    ) {
+        for session in sessions {
+            let _ = harness
+                .cache
+                .task_metadata(std::slice::from_ref(session))
+                .await;
+            wait_for_refresh(&mut harness.receiver).await;
+        }
+        harness
+            .plans
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        harness
+            .session_sets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+
+    async fn prime_event_refresh_harness(harness: &mut EventRefreshHarness) -> Session {
+        let session = session("session-a", None);
+        prime_event_refresh_harness_sessions(harness, std::slice::from_ref(&session)).await;
+        session
+    }
+
+    async fn apply_event_and_refresh(
+        harness: &mut EventRefreshHarness,
+        session: &Session,
+        event: TqEvent,
+    ) -> SessionTaskMetadata {
+        harness.cache.apply_tq_event(&event).await;
+        let _ = harness.receiver.changed().await;
+        let _ = harness
+            .cache
+            .task_metadata(std::slice::from_ref(session))
+            .await;
+        wait_for_refresh(&mut harness.receiver).await;
+        harness
+            .cache
+            .task_metadata(std::slice::from_ref(session))
+            .await
     }
 
     fn blocker(state: SessionBlockerState) -> SessionBlockerView {
@@ -1191,43 +1172,6 @@ mod tests {
     }
 
     #[test]
-    fn cached_priority_metadata_orders_new_links_after_task_lookup_failure() {
-        let previous = SessionTaskMetadata {
-            links: HashMap::new(),
-            updated_at: HashMap::new(),
-            priorities: HashMap::from([
-                ("higher".to_string(), Some(0)),
-                ("lower".to_string(), Some(1)),
-            ]),
-            priority_order: HashMap::from([("higher".to_string(), 0), ("lower".to_string(), 1)]),
-            task_projects: HashMap::from([("higher".to_string(), "sample project".to_string())]),
-            task_project_ids: HashMap::new(),
-            project_names: HashMap::new(),
-            github_links: HashMap::from([(
-                "higher".to_string(),
-                vec![tq_pr_link("linked-pr", 29)],
-            )]),
-            blockers: HashMap::new(),
-            refreshed_task_ids: None,
-        };
-        let links = HashMap::from([(
-            "session-a".to_string(),
-            vec![linked_task("lower"), linked_task("higher")],
-        )]);
-
-        assert_eq!(
-            keep_cached_priority_metadata(links, previous.clone()),
-            SessionTaskMetadata {
-                links: HashMap::from([(
-                    "session-a".to_string(),
-                    vec![linked_task("higher"), linked_task("lower")],
-                )]),
-                ..previous
-            },
-        );
-    }
-
-    #[test]
     fn maps_tq_task_timestamps_by_task_id() {
         let updated_at = chrono::DateTime::parse_from_rfc3339("2026-10-02T03:04:05Z")
             .expect("valid timestamp")
@@ -1549,51 +1493,55 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn agent_session_event_refreshes_links_and_only_event_task_details() {
-        let updates = EnrichmentUpdates::new();
-        let mut receiver = updates.subscribe();
-        let scopes = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let recorded_scopes = Arc::clone(&scopes);
-        let task_fetcher: TaskMetadataFetcher = Arc::new(move |session_ids, previous, plan| {
-            let recorded_scopes = Arc::clone(&recorded_scopes);
-            Box::pin(async move {
-                recorded_scopes.lock().unwrap().push(plan.clone());
-                let mut refreshed = if plan.is_full() || plan.refresh_session_links {
-                    metadata(session_ids)
-                } else {
-                    previous
-                };
-                refreshed.refreshed_task_ids = Some(plan.task_ids.clone());
-                Ok(refreshed)
-            })
-        });
-        let pull_request_fetcher: PullRequestFetcher =
-            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
-        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
-        let session = session("session-a", None);
-
-        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
-        wait_for_refresh(&mut receiver).await;
-        scopes.lock().unwrap().clear();
-        cache
-            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+    async fn agent_session_event_refreshes_links_and_only_event_task_details(
+        mut event_refresh_harness: EventRefreshHarness,
+    ) {
+        let session = prime_event_refresh_harness(&mut event_refresh_harness).await;
+        let plan = TqRefreshPlan {
+            refresh_session_links: true,
+            task_ids: HashSet::from(["task-changed".to_string()]),
+            ..TqRefreshPlan::default()
+        };
+        let actual = apply_event_and_refresh(
+            &mut event_refresh_harness,
+            &session,
+            TqEvent::Change(TqChangeEvent {
                 resource: TqChangeResource::AgentSession,
                 id: Some("session-a".to_string()),
                 origin: None,
                 task_ids: Some(vec!["task-changed".to_string()]),
-            }))
-            .await;
-        let _ = receiver.changed().await;
-        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
-        wait_for_refresh(&mut receiver).await;
+            }),
+        )
+        .await;
 
         assert_eq!(
-            scopes.lock().unwrap().clone(),
-            vec![TqRefreshPlan {
-                refresh_session_links: true,
-                task_ids: HashSet::from(["task-changed".to_string()]),
-                ..TqRefreshPlan::default()
-            }],
+            (
+                event_refresh_harness
+                    .plans
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                actual,
+            ),
+            (
+                vec![plan],
+                SessionTaskMetadata {
+                    links: metadata(HashSet::from(["session-a".to_string()])).links,
+                    task_projects: HashMap::from([(
+                        "task-session-a".to_string(),
+                        "Old name".to_string(),
+                    )]),
+                    task_project_ids: HashMap::from([(
+                        "task-session-a".to_string(),
+                        "project-a".to_string(),
+                    )]),
+                    project_names: HashMap::from([(
+                        "project-a".to_string(),
+                        "Old name".to_string(),
+                    )]),
+                    ..SessionTaskMetadata::default()
+                },
+            ),
         );
     }
 
@@ -1603,118 +1551,283 @@ mod tests {
     #[tokio::test]
     async fn task_and_github_events_refresh_only_event_task_details(
         #[case] resource: TqChangeResource,
+        mut event_refresh_harness: EventRefreshHarness,
     ) {
-        let updates = EnrichmentUpdates::new();
-        let mut receiver = updates.subscribe();
-        let scopes = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let recorded_scopes = Arc::clone(&scopes);
-        let task_fetcher: TaskMetadataFetcher = Arc::new(move |session_ids, previous, plan| {
-            let recorded_scopes = Arc::clone(&recorded_scopes);
-            Box::pin(async move {
-                recorded_scopes.lock().unwrap().push(plan.clone());
-                let mut refreshed = if plan.is_full() {
-                    metadata(session_ids)
-                } else {
-                    previous
-                };
-                refreshed.refreshed_task_ids = Some(plan.task_ids.clone());
-                Ok(refreshed)
-            })
-        });
-        let pull_request_fetcher: PullRequestFetcher =
-            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
-        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
-        let session = session("session-a", None);
-
-        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
-        wait_for_refresh(&mut receiver).await;
-        scopes.lock().unwrap().clear();
-        cache
-            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+        let session = prime_event_refresh_harness(&mut event_refresh_harness).await;
+        let plan = TqRefreshPlan {
+            task_ids: HashSet::from(["task-a".to_string(), "task-b".to_string()]),
+            ..TqRefreshPlan::default()
+        };
+        let actual = apply_event_and_refresh(
+            &mut event_refresh_harness,
+            &session,
+            TqEvent::Change(TqChangeEvent {
                 resource,
                 id: Some("task-a".to_string()),
                 origin: None,
                 task_ids: Some(vec!["task-b".to_string()]),
-            }))
-            .await;
-        let _ = receiver.changed().await;
-        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
-        wait_for_refresh(&mut receiver).await;
+            }),
+        )
+        .await;
 
         assert_eq!(
-            scopes.lock().unwrap().clone(),
-            vec![TqRefreshPlan {
-                task_ids: HashSet::from(["task-a".to_string(), "task-b".to_string()]),
-                ..TqRefreshPlan::default()
-            }],
+            (
+                event_refresh_harness
+                    .plans
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                actual,
+            ),
+            (
+                vec![plan],
+                SessionTaskMetadata {
+                    links: metadata(HashSet::from(["session-a".to_string()])).links,
+                    task_projects: HashMap::from([(
+                        "task-session-a".to_string(),
+                        "Old name".to_string(),
+                    )]),
+                    task_project_ids: HashMap::from([(
+                        "task-session-a".to_string(),
+                        "project-a".to_string(),
+                    )]),
+                    project_names: HashMap::from([(
+                        "project-a".to_string(),
+                        "Old name".to_string(),
+                    )]),
+                    ..SessionTaskMetadata::default()
+                },
+            ),
         );
     }
 
     #[rstest]
     #[tokio::test]
-    async fn project_event_refreshes_project_names_without_task_details() {
-        let updates = EnrichmentUpdates::new();
-        let mut receiver = updates.subscribe();
-        let scopes = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let recorded_scopes = Arc::clone(&scopes);
-        let task_fetcher: TaskMetadataFetcher = Arc::new(move |session_ids, previous, plan| {
-            let recorded_scopes = Arc::clone(&recorded_scopes);
-            Box::pin(async move {
-                recorded_scopes.lock().unwrap().push(plan.clone());
-                let mut refreshed = if plan.is_full() {
-                    let mut refreshed = metadata(session_ids);
-                    refreshed.task_project_ids =
-                        HashMap::from([("task-session-a".to_string(), "project-a".to_string())]);
-                    refreshed.project_names =
-                        HashMap::from([("project-a".to_string(), "Old name".to_string())]);
-                    refreshed.task_projects =
-                        HashMap::from([("task-session-a".to_string(), "Old name".to_string())]);
-                    refreshed
-                } else {
-                    previous
-                };
-                if plan.refresh_projects {
-                    refreshed.project_names =
-                        HashMap::from([("project-a".to_string(), "New name".to_string())]);
-                    refreshed.refreshed_task_ids = Some(HashSet::new());
-                }
-                Ok(refreshed)
-            })
-        });
-        let pull_request_fetcher: PullRequestFetcher =
-            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
-        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
-        let session = session("session-a", None);
-
-        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
-        wait_for_refresh(&mut receiver).await;
-        scopes.lock().unwrap().clear();
-        cache
-            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+    async fn project_event_refreshes_project_names_without_task_details(
+        mut event_refresh_harness: EventRefreshHarness,
+    ) {
+        let session = prime_event_refresh_harness(&mut event_refresh_harness).await;
+        let plan = TqRefreshPlan {
+            refresh_projects: true,
+            ..TqRefreshPlan::default()
+        };
+        let actual = apply_event_and_refresh(
+            &mut event_refresh_harness,
+            &session,
+            TqEvent::Change(TqChangeEvent {
                 resource: TqChangeResource::Project,
                 id: None,
                 origin: None,
                 task_ids: None,
-            }))
-            .await;
-        let _ = receiver.changed().await;
-        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
-        wait_for_refresh(&mut receiver).await;
-        let refreshed = cache.task_metadata(std::slice::from_ref(&session)).await;
+            }),
+        )
+        .await;
 
         assert_eq!(
             (
-                scopes.lock().unwrap().clone(),
-                refreshed.project_names,
-                refreshed.task_projects,
+                event_refresh_harness
+                    .plans
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                actual,
+            ),
+            (
+                vec![plan],
+                SessionTaskMetadata {
+                    links: metadata(HashSet::from(["session-a".to_string()])).links,
+                    task_projects: HashMap::from([(
+                        "task-session-a".to_string(),
+                        "New name".to_string(),
+                    )]),
+                    task_project_ids: HashMap::from([(
+                        "task-session-a".to_string(),
+                        "project-a".to_string(),
+                    )]),
+                    project_names: HashMap::from([(
+                        "project-a".to_string(),
+                        "New name".to_string(),
+                    )]),
+                    ..SessionTaskMetadata::default()
+                },
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::agent_session(TqChangeResource::AgentSession, true, false, true)]
+    #[case::task(TqChangeResource::Task, false, false, true)]
+    #[case::github(TqChangeResource::Github, false, false, true)]
+    #[case::project(TqChangeResource::Project, false, true, false)]
+    #[tokio::test]
+    async fn event_refresh_is_shared_across_different_session_sets(
+        #[case] resource: TqChangeResource,
+        #[case] refresh_session_links: bool,
+        #[case] refresh_projects: bool,
+        #[case] refresh_task_details: bool,
+        mut event_refresh_harness: EventRefreshHarness,
+    ) {
+        let sessions = [
+            session("session-a", None),
+            session("session-b", None),
+            session("session-c", None),
+        ];
+        prime_event_refresh_harness_sessions(&mut event_refresh_harness, &sessions).await;
+        let request_sets = [
+            vec![sessions[0].clone(), sessions[1].clone()],
+            vec![sessions[1].clone(), sessions[2].clone()],
+            vec![sessions[2].clone()],
+        ];
+        for request in &request_sets {
+            let _ = event_refresh_harness.cache.task_metadata(request).await;
+        }
+
+        let event_task_ids = refresh_task_details.then(|| vec!["task-changed".to_string()]);
+        event_refresh_harness
+            .cache
+            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+                resource,
+                id: refresh_task_details.then(|| "task-changed".to_string()),
+                origin: None,
+                task_ids: event_task_ids,
+            }))
+            .await;
+        let _ = event_refresh_harness.receiver.changed().await;
+        let _ = event_refresh_harness
+            .cache
+            .task_metadata(&request_sets[0])
+            .await;
+        wait_for_refresh(&mut event_refresh_harness.receiver).await;
+        for request in &request_sets[1..] {
+            let _ = event_refresh_harness.cache.task_metadata(request).await;
+        }
+        let actual = event_refresh_harness
+            .cache
+            .task_metadata(&request_sets[2])
+            .await;
+        let expected = SessionTaskMetadata {
+            links: metadata(HashSet::from([
+                "session-a".to_string(),
+                "session-b".to_string(),
+                "session-c".to_string(),
+            ]))
+            .links,
+            task_projects: HashMap::from([(
+                "task-session-a".to_string(),
+                if refresh_projects {
+                    "New name"
+                } else {
+                    "Old name"
+                }
+                .to_string(),
+            )]),
+            task_project_ids: HashMap::from([(
+                "task-session-a".to_string(),
+                "project-a".to_string(),
+            )]),
+            project_names: HashMap::from([(
+                "project-a".to_string(),
+                if refresh_projects {
+                    "New name"
+                } else {
+                    "Old name"
+                }
+                .to_string(),
+            )]),
+            ..SessionTaskMetadata::default()
+        };
+        let expected_task_ids = if refresh_task_details {
+            HashSet::from(["task-changed".to_string()])
+        } else {
+            HashSet::new()
+        };
+        let expected_session_set = if refresh_session_links {
+            HashSet::from([
+                "session-a".to_string(),
+                "session-b".to_string(),
+                "session-c".to_string(),
+            ])
+        } else {
+            HashSet::from(["session-a".to_string(), "session-b".to_string()])
+        };
+
+        assert_eq!(
+            (
+                event_refresh_harness
+                    .plans
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                event_refresh_harness
+                    .session_sets
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                actual,
             ),
             (
                 vec![TqRefreshPlan {
-                    refresh_projects: true,
+                    refresh_session_links,
+                    refresh_projects,
+                    task_ids: expected_task_ids,
                     ..TqRefreshPlan::default()
                 }],
-                HashMap::from([("project-a".to_string(), "New name".to_string())]),
-                HashMap::from([("task-session-a".to_string(), "New name".to_string())]),
+                vec![expected_session_set],
+                expected,
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn a_new_session_set_uses_only_its_newly_linked_task_details(
+        mut event_refresh_harness: EventRefreshHarness,
+    ) {
+        let first_session = session("session-a", None);
+        let new_session = session("session-b", None);
+        prime_event_refresh_harness_sessions(
+            &mut event_refresh_harness,
+            std::slice::from_ref(&first_session),
+        )
+        .await;
+
+        let _ = event_refresh_harness
+            .cache
+            .task_metadata(std::slice::from_ref(&new_session))
+            .await;
+        wait_for_refresh(&mut event_refresh_harness.receiver).await;
+        let actual = event_refresh_harness
+            .cache
+            .task_metadata(std::slice::from_ref(&new_session))
+            .await;
+        let mut expected = metadata(HashSet::from([
+            "session-a".to_string(),
+            "session-b".to_string(),
+        ]));
+        expected.task_projects =
+            HashMap::from([("task-session-a".to_string(), "Old name".to_string())]);
+        expected.task_project_ids =
+            HashMap::from([("task-session-a".to_string(), "project-a".to_string())]);
+        expected.project_names = HashMap::from([("project-a".to_string(), "Old name".to_string())]);
+
+        assert_eq!(
+            (
+                event_refresh_harness
+                    .plans
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                event_refresh_harness
+                    .session_sets
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                actual,
+            ),
+            (
+                vec![TqRefreshPlan::default()],
+                vec![HashSet::from(["session-b".to_string()])],
+                expected,
             ),
         );
     }
@@ -1759,6 +1872,106 @@ mod tests {
         wait_for_refresh(&mut receiver).await;
 
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn stale_partial_fetch_requeues_its_plan_with_events_received_in_flight() {
+        let updates = EnrichmentUpdates::new();
+        let mut receiver = updates.subscribe();
+        let plans = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded_plans = Arc::clone(&plans);
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let fetch_started = Arc::clone(&started);
+        let fetch_release = Arc::clone(&release);
+        let task_fetcher: TaskMetadataFetcher = Arc::new(move |session_ids, _, plan| {
+            let recorded_plans = Arc::clone(&recorded_plans);
+            let started = Arc::clone(&fetch_started);
+            let release = Arc::clone(&fetch_release);
+            let should_block = plan.task_ids == HashSet::from(["task-a".to_string()]);
+            Box::pin(async move {
+                recorded_plans
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(plan);
+                if should_block {
+                    started.notify_one();
+                    release.notified().await;
+                }
+                Ok(metadata(session_ids))
+            })
+        });
+        let pull_request_fetcher: PullRequestFetcher =
+            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
+        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let session = session("session-a", None);
+
+        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
+        wait_for_refresh(&mut receiver).await;
+        cache.apply_tq_event(&TqEvent::Connected).await;
+        let _ = receiver.changed().await;
+        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
+        wait_for_refresh(&mut receiver).await;
+        plans
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+
+        cache
+            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+                resource: TqChangeResource::Task,
+                id: Some("task-a".to_string()),
+                origin: None,
+                task_ids: None,
+            }))
+            .await;
+        let _ = receiver.changed().await;
+        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
+        started.notified().await;
+        cache
+            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+                resource: TqChangeResource::Task,
+                id: Some("task-b".to_string()),
+                origin: None,
+                task_ids: None,
+            }))
+            .await;
+        let _ = receiver.changed().await;
+        release.notify_one();
+        wait_for_refresh(&mut receiver).await;
+
+        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
+        wait_for_refresh(&mut receiver).await;
+        let refreshed = cache.task_metadata(std::slice::from_ref(&session)).await;
+        let state = cache.tq.state.lock().await;
+        let attempted_session_ids = state.attempted_at.keys().cloned().collect::<HashSet<_>>();
+
+        assert_eq!(
+            (
+                plans
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                attempted_session_ids,
+                state.cache_ttl,
+                refreshed,
+            ),
+            (
+                vec![
+                    TqRefreshPlan {
+                        task_ids: HashSet::from(["task-a".to_string()]),
+                        ..TqRefreshPlan::default()
+                    },
+                    TqRefreshPlan {
+                        task_ids: HashSet::from(["task-a".to_string(), "task-b".to_string()]),
+                        ..TqRefreshPlan::default()
+                    }
+                ],
+                HashSet::from(["session-a".to_string()]),
+                None,
+                metadata(HashSet::from(["session-a".to_string()])),
+            ),
+        );
     }
 
     #[tokio::test]
