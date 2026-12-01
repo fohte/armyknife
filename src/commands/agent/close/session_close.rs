@@ -1,9 +1,14 @@
+use std::collections::HashSet;
 use std::future::Future;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
+use super::children::{
+    close_descendants, include_closed_children_context, living_descendants, plan_children_to_close,
+    validate_close_sessions,
+};
 use super::{CloseArgs, Session, TmuxInfo};
 use crate::infra::tmux;
 
@@ -12,40 +17,59 @@ pub(super) async fn close_session_value(
     args: &CloseArgs,
     child_parent_session_id: Option<&str>,
 ) -> Result<()> {
-    close_session_value_with_stop_and_close(session, args, child_parent_session_id, false).await
+    let mut closed_children = Vec::new();
+    let result = close_session_value_with_children(
+        session,
+        args,
+        child_parent_session_id,
+        &mut closed_children,
+    )
+    .await;
+    include_closed_children_context(result, &closed_children)
 }
 
-async fn close_session_value_with_stop_and_close(
+async fn close_session_value_with_children(
     session: &Session,
     args: &CloseArgs,
     child_parent_session_id: Option<&str>,
-    stop_and_close: bool,
+    closed_children: &mut Vec<String>,
 ) -> Result<()> {
     super::child::ensure_target_session(Some(session), child_parent_session_id)?;
-    let children = living_direct_children(session)?;
-    let children_to_close =
-        select_children_to_close(session, &children, args.children, &mut io::stderr())?;
-    if !children_to_close.is_empty() {
-        super::validate_close_session(session, args.force, stop_and_close)?;
-        let mut child_args = args.clone();
-        child_args.child = false;
-        child_args.children = Some(super::CloseChildrenChoice::Close);
-        for child in children_to_close {
-            Box::pin(close_session_value_with_stop_and_close(
-                &child,
-                &child_args,
-                None,
-                true,
-            ))
-            .await?;
-        }
+    let all_sessions = super::super::store::list_all_sessions()?;
+    let descendants =
+        plan_children_to_close(session, &all_sessions, args.children, &mut io::stderr())?;
+    if !descendants.is_empty() {
+        super::validate_close_session(session, args.force, false)?;
+        close_descendants(
+            session,
+            descendants,
+            closed_children,
+            super::super::store::list_all_sessions,
+            |sessions| validate_close_sessions(sessions, args.force, false),
+            |child| {
+                let mut child_args = args.clone();
+                child_args.target = Some(child.session_id.clone());
+                child_args.child = false;
+                child_args.children = None;
+                child_args.keep_worktree = false;
+                async move {
+                    close_session_value_with_policy(
+                        &child,
+                        &child_args,
+                        None,
+                        crate::shared::worktree_delete::UnmergedWorktreePolicy::Confirm,
+                    )
+                    .await
+                }
+            },
+        )
+        .await?;
     }
     close_session_value_with_policy(
         session,
         args,
         child_parent_session_id,
         crate::shared::worktree_delete::UnmergedWorktreePolicy::Confirm,
-        stop_and_close,
     )
     .await
 }
@@ -57,18 +81,45 @@ pub(crate) async fn close_session_value_from_watch_web(
     close_children: bool,
     discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
 ) -> Result<()> {
+    let mut closed_children = Vec::new();
+    let result = close_session_value_from_watch_web_with_children(
+        session,
+        keep_worktree,
+        stop_and_close,
+        close_children,
+        discard,
+        &mut closed_children,
+    )
+    .await;
+    include_closed_children_context(result, &closed_children)
+}
+
+async fn close_session_value_from_watch_web_with_children(
+    session: &Session,
+    keep_worktree: bool,
+    stop_and_close: bool,
+    close_children: bool,
+    discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
+    closed_children: &mut Vec<String>,
+) -> Result<()> {
     if close_children {
         super::validate_close_session(session, false, stop_and_close)?;
-        for child in living_direct_children(session)? {
-            Box::pin(close_session_value_from_watch_web(
-                &child,
-                false,
-                stop_and_close,
-                true,
-                None,
-            ))
-            .await?;
-        }
+        let all_sessions = super::super::store::list_all_sessions()?;
+        let descendants = living_descendants(session, &all_sessions, &HashSet::new());
+        close_descendants(
+            session,
+            descendants,
+            closed_children,
+            super::super::store::list_all_sessions,
+            |sessions| validate_close_sessions(sessions, false, stop_and_close),
+            |child| {
+                Box::pin(async move {
+                    close_session_value_from_watch_web(&child, false, stop_and_close, false, None)
+                        .await
+                })
+            },
+        )
+        .await?;
     }
     let linked_worktree_root = super::worktree::linked_worktree_root(&session.cwd);
     if discard.is_some() && linked_worktree_root.is_none() {
@@ -82,7 +133,7 @@ pub(crate) async fn close_session_value_from_watch_web(
     let runtime = super::LiveCloseRuntime;
     let runtime_ref = &runtime;
 
-    close_session_value_from_watch_web_with_dependencies(
+    let result = close_session_value_from_watch_web_with_dependencies(
         session,
         keep_worktree,
         stop_and_close,
@@ -140,61 +191,11 @@ pub(crate) async fn close_session_value_from_watch_web(
             .await
         },
     )
-    .await
-}
-
-fn living_direct_children(session: &Session) -> Result<Vec<Session>> {
-    Ok(super::super::store::list_all_sessions()?
-        .into_iter()
-        .filter(|candidate| {
-            candidate.is_living() && candidate.is_direct_child_of(&session.session_id)
-        })
-        .collect())
-}
-
-fn select_children_to_close(
-    session: &Session,
-    children: &[Session],
-    choice: Option<super::CloseChildrenChoice>,
-    writer: &mut impl Write,
-) -> Result<Vec<Session>> {
-    if children.is_empty() {
-        return Ok(Vec::new());
+    .await;
+    if result.is_ok() {
+        closed_children.push(session.session_id.clone());
     }
-    write_living_children(session, children, writer)?;
-    match choice {
-        None => anyhow::bail!(
-            "Choose whether to close these sessions with `--children close` or leave them running with `--children keep`"
-        ),
-        Some(super::CloseChildrenChoice::Close) => Ok(children.to_vec()),
-        Some(super::CloseChildrenChoice::Keep) => Ok(Vec::new()),
-    }
-}
-
-fn write_living_children(
-    session: &Session,
-    children: &[Session],
-    writer: &mut impl Write,
-) -> io::Result<()> {
-    writeln!(
-        writer,
-        "Session `{}` has living direct children:",
-        session.session_id
-    )?;
-    for child in children {
-        writeln!(
-            writer,
-            "  - {} ({}){}",
-            child.session_id,
-            child.status.display_name(),
-            child
-                .label
-                .as_deref()
-                .map(|label| format!(": {label}"))
-                .unwrap_or_default()
-        )?;
-    }
-    Ok(())
+    result
 }
 
 async fn close_session_value_from_watch_web_with_dependencies<R, Fut>(
@@ -239,7 +240,6 @@ async fn close_session_value_with_policy(
     args: &CloseArgs,
     child_parent_session_id: Option<&str>,
     unmerged_policy: crate::shared::worktree_delete::UnmergedWorktreePolicy,
-    stop_and_close: bool,
 ) -> Result<()> {
     let linked_worktree_root = super::worktree::linked_worktree_root(&session.cwd);
     let runtime = super::LiveCloseRuntime;
@@ -251,7 +251,7 @@ async fn close_session_value_with_policy(
         child_parent_session_id,
         linked_worktree_root,
         runtime_ref,
-        stop_and_close,
+        false,
         |worktree_root| async move {
             close_session_value_with_worktree(
                 SessionWorktreeContext {
@@ -270,7 +270,7 @@ async fn close_session_value_with_policy(
                     super::close_tracked_session_with_runtime_and_stop(
                         session,
                         force,
-                        stop_and_close,
+                        false,
                         runtime_ref,
                     )
                 },
@@ -280,7 +280,7 @@ async fn close_session_value_with_policy(
                         session,
                         args.force,
                         current_pane_id.as_deref(),
-                        stop_and_close,
+                        false,
                     )
                 },
                 |plan| crate::shared::worktree_delete::execute(plan, args.skip_hooks),
@@ -471,7 +471,6 @@ mod tests {
         FakeRuntime, kill_pane_call, pane_exists_call, pane_session_call, resolve_pid_call, session,
     };
     use super::*;
-    use crate::commands::agent::close::CloseChildrenChoice;
     use crate::commands::agent::types::SessionStatus;
 
     fn linked_session(session_id: &str, cwd: &str, pane_id: Option<&str>) -> Session {
@@ -722,28 +721,18 @@ mod tests {
     }
 
     #[rstest]
-    #[case::paused(false, SessionStatus::Paused, false)]
-    #[case::stop_and_close_skips_active_safety_checks(true, SessionStatus::Running, true)]
     #[tokio::test]
-    async fn watch_web_closes_a_paneless_session_and_marks_it_ended(
-        #[case] stop_and_close: bool,
-        #[case] status: SessionStatus,
-        #[case] pending_task: bool,
-    ) {
-        let mut session = session();
+    async fn watch_web_closes_a_paneless_session_and_marks_it_ended(mut session: Session) {
         session.tmux_info = None;
-        session.status = status;
+        session.status = SessionStatus::Paused;
         session.updated_at = Utc::now();
-        if pending_task {
-            session.pending_bg_task_ids.insert("task-1".to_string());
-        }
         let runtime = FakeRuntime::default();
         let worktree_close_called = RefCell::new(false);
 
         let result = close_session_value_from_watch_web_with_dependencies(
             &session,
             false,
-            stop_and_close,
+            false,
             None,
             &runtime,
             |_, _| {
@@ -761,6 +750,44 @@ mod tests {
                 worktree_close_called.into_inner(),
             ),
             (Ok(()), vec![session.session_id], vec![], false),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn watch_web_stop_and_close_rejects_an_active_paneless_session(mut session: Session) {
+        session.tmux_info = None;
+        session.status = SessionStatus::Running;
+        session.updated_at = Utc::now();
+        let runtime = FakeRuntime::default();
+        let worktree_close_called = RefCell::new(false);
+
+        let result = close_session_value_from_watch_web_with_dependencies(
+            &session,
+            false,
+            true,
+            None,
+            &runtime,
+            |_, _| {
+                *worktree_close_called.borrow_mut() = true;
+                async { Ok(()) }
+            },
+        )
+        .await;
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                runtime.ended_sessions.into_inner(),
+                runtime.calls.into_inner(),
+                worktree_close_called.into_inner(),
+            ),
+            (
+                Err("Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command".to_string()),
+                vec![],
+                vec![],
+                false,
+            ),
         );
     }
 
@@ -983,64 +1010,6 @@ mod tests {
                         .to_string()
                 ),
                 vec![],
-            ),
-        );
-    }
-
-    #[rstest]
-    #[case::closes_children(
-        vec!["child-session"],
-        Some(CloseChildrenChoice::Close),
-        Ok(vec!["child-session"]),
-    )]
-    #[case::keeps_children(
-        vec!["child-session"],
-        Some(CloseChildrenChoice::Keep),
-        Ok(vec![]),
-    )]
-    #[case::does_not_require_a_choice_without_children(vec![], None, Ok(vec![]))]
-    #[case::requires_a_choice_with_children(
-        vec!["child-session"],
-        None,
-        Err("Choose whether to close these sessions with `--children close` or leave them running with `--children keep`".to_string()),
-    )]
-    fn selects_living_children_for_close(
-        #[case] child_ids: Vec<&str>,
-        #[case] choice: Option<CloseChildrenChoice>,
-        #[case] expected: std::result::Result<Vec<&str>, String>,
-    ) {
-        let parent = session();
-        let children = child_ids
-            .into_iter()
-            .map(|session_id| {
-                let mut child = session();
-                child.session_id = session_id.to_string();
-                child
-            })
-            .collect::<Vec<_>>();
-        let mut output = Vec::new();
-        let actual = select_children_to_close(&parent, &children, choice, &mut output)
-            .map(|selected| {
-                selected
-                    .into_iter()
-                    .map(|child| child.session_id)
-                    .collect::<Vec<_>>()
-            })
-            .map_err(|error| error.to_string());
-
-        assert_eq!(
-            (
-                actual,
-                String::from_utf8(output).expect("the output is valid UTF-8"),
-            ),
-            (
-                expected.map(|ids| ids.into_iter().map(str::to_string).collect()),
-                if children.is_empty() {
-                    String::new()
-                } else {
-                    "Session `session-1` has living direct children:\n  - child-session (stopped)\n"
-                        .to_string()
-                },
             ),
         );
     }

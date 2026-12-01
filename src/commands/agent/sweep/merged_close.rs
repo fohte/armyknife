@@ -203,7 +203,7 @@ fn close_args(session_id: &str) -> super::super::close::CloseArgs {
         force: false,
         skip_hooks: false,
         keep_worktree: false,
-        children: None,
+        children: Some(super::super::close::CloseChildrenChoice::Keep),
     }
 }
 

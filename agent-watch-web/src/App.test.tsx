@@ -6932,13 +6932,19 @@ it.each([
     )
     if (confirm === null) throw new Error('Expected close confirmation action')
     const confirmationSnapshot = () => ({
-      childListed: dialog.textContent.includes('Child session'),
-      endedChildListed: dialog.textContent.includes('Ended child session'),
+      children: Array.from(
+        dialog.querySelectorAll(
+          '.session-close-confirmation-children > ul > li',
+        ),
+        (row) => ({
+          title: row.querySelector('strong')?.textContent ?? '',
+          status: row.querySelector('span')?.textContent ?? '',
+        }),
+      ),
       confirmDisabled: confirm.disabled,
     })
     expect(confirmationSnapshot()).toEqual({
-      childListed: true,
-      endedChildListed: false,
+      children: [{ title: 'Child session', status: 'in progress' }],
       confirmDisabled: true,
     })
 
