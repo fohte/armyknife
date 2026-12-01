@@ -795,7 +795,14 @@ mod tests {
         tokio::time::advance(CACHE_TTL * 2).await;
         let _ = cache.task_blockers_with_fresh_keys(task_ids.clone()).await;
         tokio::task::yield_now().await;
-        cache.apply_tq_event(&TqEvent::Connected).await;
+        cache
+            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+                resource: TqChangeResource::Task,
+                id: Some("task-a".to_string()),
+                origin: None,
+                task_ids: None,
+            }))
+            .await;
         let _ = receiver.changed().await;
         let _ = cache.task_blockers_with_fresh_keys(task_ids.clone()).await;
         wait_for_refresh(&mut receiver).await;
@@ -924,6 +931,88 @@ mod tests {
             vec![blocker_from_target(&target)],
         );
         assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn seeding_a_blocker_during_fetch_keeps_the_posted_target() {
+        let updates = EnrichmentUpdates::new();
+        let mut receiver = updates.subscribe();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let fetch_calls = Arc::clone(&calls);
+        let fetch_started = Arc::clone(&started);
+        let fetch_release = Arc::clone(&release);
+        let blocker_fetcher: BlockerFetcher = Arc::new(move |task_ids, mut previous| {
+            let call = fetch_calls.fetch_add(1, Ordering::SeqCst);
+            let started = Arc::clone(&fetch_started);
+            let release = Arc::clone(&fetch_release);
+            Box::pin(async move {
+                if call >= 1 {
+                    started.notify_one();
+                }
+                if call == 1 {
+                    release.notified().await;
+                }
+                if call < 2 {
+                    let state = if call == 0 {
+                        SessionBlockerState::Waiting
+                    } else {
+                        SessionBlockerState::Resolved
+                    };
+                    for task_id in task_ids {
+                        previous.insert(task_id, vec![blocker(state)]);
+                    }
+                }
+                Ok(CacheRefresh {
+                    value: previous,
+                    failed_keys: HashSet::new(),
+                })
+            })
+        });
+        let cache = cache_with_blocker_fetcher(updates, blocker_fetcher);
+        let task_id = "task-a".to_string();
+        let task_ids = HashSet::from([task_id.clone()]);
+        let target = "https://github.com/sample-org/sample-repo/issues/31".to_string();
+
+        let _ = cache.task_blockers_with_fresh_keys(task_ids.clone()).await;
+        wait_for_refresh(&mut receiver).await;
+        cache
+            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+                resource: TqChangeResource::Task,
+                id: Some(task_id.clone()),
+                origin: None,
+                task_ids: None,
+            }))
+            .await;
+        let _ = receiver.changed().await;
+        let _ = cache.task_blockers_with_fresh_keys(task_ids.clone()).await;
+        started.notified().await;
+        cache
+            .seed_blockers_for_task(&task_id, std::slice::from_ref(&target))
+            .await;
+        let _ = receiver.changed().await;
+        release.notify_one();
+        wait_for_refresh(&mut receiver).await;
+        let _ = cache.task_blockers_with_fresh_keys(task_ids.clone()).await;
+        started.notified().await;
+        release.notify_one();
+        wait_for_refresh(&mut receiver).await;
+        let actual = cache.task_blockers_with_fresh_keys(task_ids).await;
+
+        assert_eq!(
+            actual,
+            (
+                HashMap::from([(
+                    task_id,
+                    vec![
+                        blocker(SessionBlockerState::Waiting),
+                        blocker_from_target(&target),
+                    ],
+                )]),
+                HashSet::from(["task-a".to_string()]),
+            ),
+        );
     }
 
     #[rstest]

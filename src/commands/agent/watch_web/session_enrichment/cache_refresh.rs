@@ -32,10 +32,10 @@ pub(super) struct CacheRefresh<T, K> {
 pub(super) struct CacheState<T, K> {
     pub(super) value: T,
     pub(super) attempted_at: HashMap<K, Instant>,
-    // Failed keys can use a retry interval independently of successful-entry TTL.
     pub(super) failed_at: HashMap<K, Instant>,
     pub(super) last_requested: HashMap<K, Instant>,
     pub(super) refresh_in_flight: bool,
+    pub(super) refreshing_keys: HashSet<K>,
     pub(super) cache_ttl: Option<Duration>,
     pub(super) failed_retry_after: Option<Duration>,
     pub(super) generation: u64,
@@ -150,6 +150,7 @@ where
             state.refresh_in_flight = true;
             let generation = state.generation;
             let fetched_keys = (operations.fetched_keys)(&keys, &expired_keys);
+            state.refreshing_keys = fetched_keys.clone();
             let key_generations = fetched_keys
                 .iter()
                 .map(|key| {
@@ -212,6 +213,9 @@ where
                         tracing::warn!(%error, resource, "Failed to refresh agent watch metadata; keeping cached values");
                     }
                 };
+                // Revisions are only needed while this single-flight refresh is running.
+                state.key_generations.clear();
+                state.refreshing_keys.clear();
                 state.refresh_in_flight = false;
                 drop(state);
                 cache.updates.notify();
@@ -264,6 +268,7 @@ mod tests {
             },
             last_requested: HashMap::new(),
             refresh_in_flight: false,
+            refreshing_keys: HashSet::new(),
             cache_ttl: Some(Duration::from_secs(30)),
             failed_retry_after: Some(FAILED_RETRY_INTERVAL),
             generation: 0,
