@@ -229,8 +229,11 @@ impl SessionEnrichmentCache {
                     async move {
                         let mut metadata = fetch.await?;
                         if metadata.task_details_refresh_failed {
-                            if event_plan_for_incomplete.is_some() {
-                                set_full_tq_refresh_plan(&pending_tq_refresh_for_incomplete);
+                            if let Some(event_plan) = event_plan_for_incomplete {
+                                set_full_tq_refresh_plan(
+                                    &pending_tq_refresh_for_incomplete,
+                                    Some(event_plan),
+                                );
                             }
                             metadata.task_details_refresh_failed = false;
                         }
@@ -253,19 +256,15 @@ impl SessionEnrichmentCache {
                         }
                     }),
                     on_discarded_result: Arc::new(move |reason| {
-                        if reason == DiscardReason::FetchFailed {
-                            captured_event_plan_for_stale
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .take();
-                            set_full_tq_refresh_plan(&pending_tq_refresh_for_stale);
-                            return;
-                        }
-                        let Some(stale_plan) = captured_event_plan_for_stale
+                        let discarded_plan = captured_event_plan_for_stale
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .take()
-                        else {
+                            .take();
+                        if reason == DiscardReason::FetchFailed {
+                            set_full_tq_refresh_plan(&pending_tq_refresh_for_stale, discarded_plan);
+                            return;
+                        }
+                        let Some(stale_plan) = discarded_plan else {
                             return;
                         };
                         merge_pending_tq_refresh_plan(&pending_tq_refresh_for_stale, stale_plan);
@@ -375,10 +374,19 @@ fn merge_pending_tq_refresh_plan(
     }
 }
 
-fn set_full_tq_refresh_plan(pending_tq_refresh: &std::sync::Mutex<Option<TqRefreshPlan>>) {
-    *pending_tq_refresh
+fn set_full_tq_refresh_plan(
+    pending_tq_refresh: &std::sync::Mutex<Option<TqRefreshPlan>>,
+    failed_plan: Option<TqRefreshPlan>,
+) {
+    let mut pending = pending_tq_refresh
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(TqRefreshPlan::full());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let refresh_projects = failed_plan.is_some_and(|plan| plan.refresh_projects)
+        || pending.as_ref().is_some_and(|plan| plan.refresh_projects);
+    *pending = Some(TqRefreshPlan {
+        refresh_projects,
+        ..TqRefreshPlan::full()
+    });
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -2000,10 +2008,14 @@ mod tests {
     }
 
     #[rstest]
-    #[case::fetch_error(true)]
-    #[case::partial_task_details_failure(false)]
+    #[case::task_fetch_error(TqChangeResource::Task, true)]
+    #[case::partial_task_details_failure(TqChangeResource::Task, false)]
+    #[case::project_fetch_error(TqChangeResource::Project, true)]
     #[tokio::test]
-    async fn failed_event_fetch_retries_with_a_full_plan(#[case] return_fetch_error: bool) {
+    async fn failed_event_fetch_retries_with_a_full_plan(
+        #[case] first_resource: TqChangeResource,
+        #[case] return_fetch_error: bool,
+    ) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let plans = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -2033,14 +2045,15 @@ mod tests {
         let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
         let session = session("session-a", None);
 
-        cache
-            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
-                resource: TqChangeResource::Task,
-                id: Some("task-a".to_string()),
-                origin: None,
-                task_ids: None,
-            }))
-            .await;
+        let first_event = TqChangeEvent {
+            resource: first_resource,
+            id: Some("task-a".to_string()),
+            origin: None,
+            task_ids: None,
+        };
+        let mut first_plan = TqRefreshPlan::default();
+        first_plan.include_event(&first_event);
+        cache.apply_tq_event(&TqEvent::Change(first_event)).await;
         let _ = receiver.changed().await;
         let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
         wait_for_refresh(&mut receiver).await;
@@ -2057,22 +2070,15 @@ mod tests {
         let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
         wait_for_refresh(&mut receiver).await;
 
+        let mut retry_plan = TqRefreshPlan::full();
+        retry_plan.refresh_projects = first_plan.refresh_projects;
+        retry_plan.task_ids.insert("task-b".to_string());
         assert_eq!(
             plans
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone(),
-            vec![
-                TqRefreshPlan {
-                    task_ids: HashSet::from(["task-a".to_string()]),
-                    ..TqRefreshPlan::default()
-                },
-                TqRefreshPlan {
-                    refresh_all: true,
-                    task_ids: HashSet::from(["task-b".to_string()]),
-                    ..TqRefreshPlan::default()
-                },
-            ],
+            vec![first_plan, retry_plan],
         );
     }
 
