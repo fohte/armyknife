@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1057](https://github.com/fohte/armyknife/compare/v0.1.1056...v0.1.1057) (2026-12-01)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** refresh only event data ([#2553](https://github.com/fohte/armyknife/issues/2553)) ([5204b85](https://github.com/fohte/armyknife/commit/5204b8572e5f6b73d1eaae292c61d446b276d7f8))
+
 ## [0.1.1056](https://github.com/fohte/armyknife/compare/v0.1.1055...v0.1.1056) (2026-12-01)
 
 
