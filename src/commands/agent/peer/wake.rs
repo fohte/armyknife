@@ -34,7 +34,9 @@ use crate::commands::agent::pane::process::pane_has_live_agent_process;
 use crate::commands::agent::resume::{RespawnError, respawn_paused_session};
 use crate::commands::agent::resurrect::resume_command_for_session;
 use crate::commands::agent::store;
-use crate::commands::agent::types::{Engine, Session, SessionStatus, resolve_session_option};
+use crate::commands::agent::types::{
+    Engine, Session, SessionStatus, TMUX_SESSION_OPTION, resolve_session_option,
+};
 use crate::infra::process::ProcessSnapshot;
 use crate::infra::tmux::{self, layout::ResumeLayoutSpec};
 use crate::shared::config::load_config_or_default;
@@ -220,6 +222,9 @@ fn wake_with(host: &dyn Host, session_id: &str) -> Result<Option<String>> {
     let recorded = resolve_session_option(|option| {
         host.pane_option(tmux_info.socket_path.as_deref(), &tmux_info.pane_id, option)
     });
+    if archived && recorded.as_deref() != Some(current_session_id.as_str()) {
+        return resume_in_new_window(host, policy, &sessions_dir, &current_session_id);
+    }
     check_pane_matches_target(recorded.as_deref(), &current_session_id)?;
 
     if let Some(name) = respawn_unless_awake(host, policy, &sessions_dir, &session, tmux_info)? {
@@ -353,6 +358,13 @@ fn respawned_recently(respawned_at: Option<&str>, now: i64) -> bool {
         .is_some_and(|age| age < STARTUP_GRACE.as_secs())
 }
 
+fn find_resumed_pane_id(output: &str, session_id: &str) -> Option<String> {
+    output.lines().find_map(|line| {
+        let (pane_id, recorded_session_id) = line.split_once('\t')?;
+        (recorded_session_id == session_id).then(|| pane_id.to_string())
+    })
+}
+
 /// The outside world `wake` acts on, so tests can drive the flow (in
 /// particular a race between two wakes) without tmux or Claude Code.
 trait Host {
@@ -427,7 +439,7 @@ impl Host for System {
         let config = load_config_or_default();
         let command = resume_command_for_session(session);
         let cwd = session.cwd.to_string_lossy();
-        tmux::layout::build_resume_layout(ResumeLayoutSpec {
+        let pane_id = tmux::layout::build_resume_layout(ResumeLayoutSpec {
             session: &tmux_info.session_name,
             agent_session_id: &session.session_id,
             cwd: cwd.as_ref(),
@@ -436,7 +448,17 @@ impl Host for System {
             engine: session.engine,
             agent_command: &command,
             socket_path: tmux_info.socket_path.as_deref(),
-        })
+        })?;
+        if pane_id.is_some() {
+            return Ok(pane_id);
+        }
+
+        let format = format!("#{{pane_id}}\t#{{{TMUX_SESSION_OPTION}}}");
+        let output = tmux::run_tmux_output_for_socket(
+            tmux_info.socket_path.as_deref(),
+            &["list-panes", "-a", "-F", &format],
+        )?;
+        Ok(find_resumed_pane_id(&output, &session.session_id))
     }
 
     fn pane_has_agent_process(&self, session: &Session) -> Result<bool> {
@@ -515,7 +537,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::commands::agent::types::{TMUX_SESSION_OPTION, TmuxInfo};
+    use crate::commands::agent::types::TmuxInfo;
 
     const SESSION_ID: &str = "s1";
     const PANE_ID: &str = "%0";
@@ -548,6 +570,19 @@ mod tests {
         #[case] expected: std::result::Result<(), WakeError>,
     ) {
         assert_eq!(check_pane_matches_target(recorded, target), expected);
+    }
+
+    #[test]
+    fn pane_lookup_reconciles_a_created_resume_window_by_its_session_marker() {
+        let output = indoc::indoc! {"
+            %1\tother-session
+            %2\ts1
+        "};
+
+        assert_eq!(
+            find_resumed_pane_id(output, SESSION_ID),
+            Some("%2".to_string())
+        );
     }
 
     fn session(engine: Engine, status: SessionStatus) -> Session {
@@ -659,6 +694,14 @@ mod tests {
 
         fn with_missing_pane(mut self) -> Self {
             self.pane_exists = false;
+            self
+        }
+
+        fn with_recycled_pane_id(self) -> Self {
+            self.pane_options
+                .lock()
+                .expect("pane options lock")
+                .insert(TMUX_SESSION_OPTION.to_string(), "other-session".to_string());
             self
         }
 
@@ -877,6 +920,40 @@ mod tests {
                 vec![SESSION_ID.to_string()],
                 Some("%18".to_string()),
             ),
+        );
+    }
+
+    #[test]
+    fn archived_non_paused_session_with_a_pane_resumes_in_a_new_window() {
+        let host = FakeHost::new(Engine::Claude, SessionStatus::Stopped).with_archived_session();
+
+        let actual = (
+            wake_result(&host),
+            host.respawns(),
+            host.layout_opens.lock().expect("layout opens lock").clone(),
+        );
+
+        assert_eq!(
+            actual,
+            (Ok(Some(NAME.to_string())), 0, vec![SESSION_ID.to_string()]),
+        );
+    }
+
+    #[test]
+    fn archived_paused_session_with_a_recycled_pane_id_resumes_in_a_new_window() {
+        let host = FakeHost::new(Engine::Claude, SessionStatus::Paused)
+            .with_archived_session()
+            .with_recycled_pane_id();
+
+        let actual = (
+            wake_result(&host),
+            host.respawns(),
+            host.layout_opens.lock().expect("layout opens lock").clone(),
+        );
+
+        assert_eq!(
+            actual,
+            (Ok(Some(NAME.to_string())), 0, vec![SESSION_ID.to_string()]),
         );
     }
 

@@ -37,8 +37,7 @@ use wake::WakeArgs;
 
 #[derive(Subcommand, Clone, PartialEq, Eq)]
 pub enum PeerCommands {
-    /// List the session that delegated to this one, if any (JSON, a subset
-    /// of `list`)
+    /// List the session that delegated to this one, if any (JSON)
     Parent,
 
     /// List sessions this one delegated to, with their SendMessage names
@@ -53,9 +52,8 @@ pub enum PeerCommands {
     /// from inside it, e.g. via bash mode (`!a agent peer me`)
     Me,
 
-    /// Resume a paused peer session by session ID and print its resolved
-    /// SendMessage name -- nothing for Codex, which has none (see the `wake`
-    /// module doc for why this isn't a flag on `a agent resume`)
+    /// Resume a paused or archived peer session and print its resolved
+    /// SendMessage name -- nothing for Codex, which has none
     Wake(WakeArgs),
 
     /// Send a message to another session without going through any session's
