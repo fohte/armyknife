@@ -2558,6 +2558,17 @@ mod tests {
         crit_url: Option<&'a str>,
     }
 
+    struct AgentStatusInboxCase<'a> {
+        session_status: SessionStatus,
+        state: Option<AgentStatusState>,
+        status_kind: Option<&'a str>,
+        category: &'a str,
+        activity_status: &'a str,
+        waiting_reason: Option<&'a str>,
+        kind: Option<&'a str>,
+        is_paused: bool,
+    }
+
     struct ExpectedSessionResponse<'a> {
         engine: &'a str,
         work_type: Option<&'a str>,
@@ -4147,76 +4158,64 @@ mod tests {
     }
 
     #[rstest]
-    #[case::waiting((
-        SessionStatus::Paused,
-        Some(AgentStatusState::Waiting),
-        Some("external_wait"),
-        "waiting",
-        "waiting",
-        Some("waiting for an external build"),
-        true,
-    ))]
-    #[case::user((
-        SessionStatus::Paused,
-        Some(AgentStatusState::User),
-        Some("needs_user"),
-        "needs_action",
-        "stopped",
-        None,
-        true,
-    ))]
-    #[case::done((
-        SessionStatus::Paused,
-        Some(AgentStatusState::Done),
-        Some("work_finished"),
-        "done",
-        "stopped",
-        None,
-        true,
-    ))]
-    #[case::without_status((
-        SessionStatus::Paused,
-        None,
-        None,
-        "done",
-        "stopped",
-        None,
-        true,
-    ))]
-    #[case::ended_user_status((
-        SessionStatus::Ended,
-        Some(AgentStatusState::User),
-        Some("needs_user"),
-        "done",
-        "stopped",
-        None,
-        false,
-    ))]
+    #[case::waiting(AgentStatusInboxCase {
+        session_status: SessionStatus::Paused,
+        state: Some(AgentStatusState::Waiting),
+        status_kind: Some("external_wait"),
+        category: "waiting",
+        activity_status: "waiting",
+        waiting_reason: Some("waiting for an external build"),
+        kind: None,
+        is_paused: true,
+    })]
+    #[case::user(AgentStatusInboxCase {
+        session_status: SessionStatus::Paused,
+        state: Some(AgentStatusState::User),
+        status_kind: Some("needs_user"),
+        category: "needs_action",
+        activity_status: "stopped",
+        waiting_reason: None,
+        kind: Some("Stopped"),
+        is_paused: true,
+    })]
+    #[case::done(AgentStatusInboxCase {
+        session_status: SessionStatus::Paused,
+        state: Some(AgentStatusState::Done),
+        status_kind: Some("work_finished"),
+        category: "done",
+        activity_status: "stopped",
+        waiting_reason: None,
+        kind: None,
+        is_paused: true,
+    })]
+    #[case::without_status(AgentStatusInboxCase {
+        session_status: SessionStatus::Paused,
+        state: None,
+        status_kind: None,
+        category: "done",
+        activity_status: "stopped",
+        waiting_reason: None,
+        kind: None,
+        is_paused: true,
+    })]
+    #[case::ended_user_status(AgentStatusInboxCase {
+        session_status: SessionStatus::Ended,
+        state: Some(AgentStatusState::User),
+        status_kind: Some("needs_user"),
+        category: "done",
+        activity_status: "stopped",
+        waiting_reason: None,
+        kind: None,
+        is_paused: false,
+    })]
     #[tokio::test]
     async fn paused_and_ended_sessions_use_agent_status_for_inbox_category_and_waiting_reason(
         mut source: TestSessionSource,
-        #[case] case: (
-            SessionStatus,
-            Option<AgentStatusState>,
-            Option<&str>,
-            &str,
-            &str,
-            Option<&str>,
-            bool,
-        ),
+        #[case] case: AgentStatusInboxCase<'static>,
     ) {
-        let (
-            session_status,
-            state,
-            status_kind,
-            expected_category,
-            expected_activity_status,
-            expected_waiting_reason,
-            expected_is_paused,
-        ) = case;
-        source.sessions[0].status = session_status;
+        source.sessions[0].status = case.session_status;
         source.web_states[0].later_until = None;
-        if let Some(status_kind) = status_kind {
+        if let Some(status_kind) = case.status_kind {
             source.sessions[0].agent_status = Some(AgentStatus {
                 kind: status_kind.to_string(),
                 note: "waiting for an external build".to_string(),
@@ -4224,19 +4223,19 @@ mod tests {
             source.agent_statuses.insert(
                 status_kind.to_string(),
                 AgentStatusConfig {
-                    state: state.expect("status kind has a state"),
+                    state: case.state.expect("status kind has a state"),
                 },
             );
         }
 
         let mut expected = expected_response(
-            expected_category,
+            case.category,
             None,
             true,
             ExpectedSessionDetails {
-                kind: None,
-                category_when_not_later: expected_category,
-                is_paused: expected_is_paused,
+                kind: case.kind,
+                category_when_not_later: case.category,
+                is_paused: case.is_paused,
                 unread: false,
                 crit_url: None,
             },
@@ -4249,8 +4248,8 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
-        expected["sessions"][0]["activityStatus"] = serde_json::json!(expected_activity_status);
-        if let Some(waiting_reason) = expected_waiting_reason {
+        expected["sessions"][0]["activityStatus"] = serde_json::json!(case.activity_status);
+        if let Some(waiting_reason) = case.waiting_reason {
             expected["sessions"][0]["waitingReason"] = serde_json::json!(waiting_reason);
         }
 

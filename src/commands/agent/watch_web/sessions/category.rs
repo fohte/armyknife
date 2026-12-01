@@ -292,7 +292,9 @@ pub(super) fn kind_for_with_todo(
         UserTurnKind::Allow => Some(SessionKind::Approve),
         UserTurnKind::Crit | UserTurnKind::Body => Some(SessionKind::Review),
         UserTurnKind::Failed => Some(SessionKind::Error),
-        UserTurnKind::AgentStatus => (!has_running_background_task).then_some(SessionKind::Stopped),
+        UserTurnKind::AgentStatus => (session.status != SessionStatus::Ended
+            && !has_running_background_task)
+            .then_some(SessionKind::Stopped),
         UserTurnKind::Merge => Some(SessionKind::Review),
     }
 }
