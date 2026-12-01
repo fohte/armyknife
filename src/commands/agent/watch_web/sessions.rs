@@ -657,8 +657,11 @@ async fn list_sessions<S: SessionSource>(
                 .agent_status
                 .as_ref()
                 .map(|status| snapshot.agent_config.status_state(&status.kind));
-            let agent_is_waiting = session.status == SessionStatus::Stopped
-                && agent_status_state == Some(config::AgentStatusState::Waiting);
+            let agent_is_waiting = matches!(
+                session.status,
+                SessionStatus::Stopped | SessionStatus::Paused
+            ) && agent_status_state
+                == Some(config::AgentStatusState::Waiting);
             let proposal_title = unanswered_proposal_titles.get(&session.session_id);
             let todo_title = unanswered_todo_titles.get(&session.session_id);
             let folded_todo_summary = snapshot.folded_todo_summaries.get(&session.session_id);
@@ -4139,6 +4142,81 @@ mod tests {
         expected["sessions"][0]["activityStatus"] = serde_json::json!("waiting");
         expected["sessions"][0]["waitingReason"] =
             serde_json::json!("waiting for an external build");
+
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
+    }
+
+    #[rstest]
+    #[case::waiting(
+        Some(AgentStatusState::Waiting),
+        Some("external_wait"),
+        "waiting",
+        "waiting",
+        Some("waiting for an external build")
+    )]
+    #[case::user(
+        Some(AgentStatusState::User),
+        Some("needs_user"),
+        "needs_action",
+        "stopped",
+        None
+    )]
+    #[case::done(
+        Some(AgentStatusState::Done),
+        Some("work_finished"),
+        "done",
+        "stopped",
+        None
+    )]
+    #[case::without_status(None, None, "done", "stopped", None)]
+    #[tokio::test]
+    async fn paused_sessions_use_agent_status_for_inbox_category_and_waiting_reason(
+        mut source: TestSessionSource,
+        #[case] state: Option<AgentStatusState>,
+        #[case] status_kind: Option<&str>,
+        #[case] expected_category: &str,
+        #[case] expected_activity_status: &str,
+        #[case] expected_waiting_reason: Option<&str>,
+    ) {
+        source.sessions[0].status = SessionStatus::Paused;
+        source.web_states[0].later_until = None;
+        if let Some(status_kind) = status_kind {
+            source.sessions[0].agent_status = Some(AgentStatus {
+                kind: status_kind.to_string(),
+                note: "waiting for an external build".to_string(),
+            });
+            source.agent_statuses.insert(
+                status_kind.to_string(),
+                AgentStatusConfig {
+                    state: state.expect("status kind has a state"),
+                },
+            );
+        }
+
+        let mut expected = expected_response(
+            expected_category,
+            None,
+            true,
+            ExpectedSessionDetails {
+                kind: None,
+                category_when_not_later: expected_category,
+                is_paused: true,
+                unread: false,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+        expected["sessions"][0]["activityStatus"] = serde_json::json!(expected_activity_status);
+        if let Some(waiting_reason) = expected_waiting_reason {
+            expected["sessions"][0]["waitingReason"] = serde_json::json!(waiting_reason);
+        }
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }

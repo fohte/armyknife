@@ -201,18 +201,31 @@ pub(super) fn category_for(
     has_running_background_task: bool,
     agent_status_state: Option<AgentStatusState>,
 ) -> SessionCategory {
-    if (turn.is_some()
-        && !(session.status == SessionStatus::Stopped && turn == Some(UserTurnKind::AgentStatus)))
+    if session.status == SessionStatus::Ended {
+        SessionCategory::Done
+    } else if (turn.is_some()
+        && !(matches!(
+            session.status,
+            SessionStatus::Stopped | SessionStatus::Paused
+        ) && turn == Some(UserTurnKind::AgentStatus)))
         || session.is_current_tool_named("ExitPlanMode")
     {
         SessionCategory::NeedsAction
-    } else if session.status == SessionStatus::Stopped {
+    } else if matches!(
+        session.status,
+        SessionStatus::Stopped | SessionStatus::Paused
+    ) {
         match agent_status_state {
             Some(AgentStatusState::User) => SessionCategory::NeedsAction,
-            Some(AgentStatusState::Waiting) if !has_running_background_task => {
+            Some(AgentStatusState::Waiting)
+                if session.status == SessionStatus::Paused || !has_running_background_task =>
+            {
                 SessionCategory::Waiting
             }
             Some(AgentStatusState::Waiting) => SessionCategory::InProgress,
+            Some(AgentStatusState::Done) | None if session.status == SessionStatus::Paused => {
+                SessionCategory::Done
+            }
             Some(AgentStatusState::Done) if !has_running_background_task => SessionCategory::Done,
             Some(AgentStatusState::Done) | None if has_running_background_task => {
                 SessionCategory::InProgress
@@ -458,6 +471,57 @@ mod tests {
         #[case] expected: SessionCategory,
     ) {
         assert_eq!(category_for(&session(status), turn, false, None), expected);
+    }
+
+    #[rstest]
+    #[case::paused_waiting(
+        SessionStatus::Paused,
+        Some(AgentStatusState::Waiting),
+        false,
+        SessionCategory::Waiting
+    )]
+    #[case::paused_waiting_with_background_task(
+        SessionStatus::Paused,
+        Some(AgentStatusState::Waiting),
+        true,
+        SessionCategory::Waiting
+    )]
+    #[case::paused_user(
+        SessionStatus::Paused,
+        Some(AgentStatusState::User),
+        false,
+        SessionCategory::NeedsAction
+    )]
+    #[case::paused_done(
+        SessionStatus::Paused,
+        Some(AgentStatusState::Done),
+        false,
+        SessionCategory::Done
+    )]
+    #[case::paused_without_status(SessionStatus::Paused, None, false, SessionCategory::Done)]
+    #[case::ended_waiting(
+        SessionStatus::Ended,
+        Some(AgentStatusState::Waiting),
+        false,
+        SessionCategory::Done
+    )]
+    fn paused_and_ended_sessions_follow_agent_status_rules(
+        #[case] status: SessionStatus,
+        #[case] agent_status_state: Option<AgentStatusState>,
+        #[case] has_running_background_task: bool,
+        #[case] expected: SessionCategory,
+    ) {
+        let session = session(status);
+
+        assert_eq!(
+            category_for(
+                &session,
+                None,
+                has_running_background_task,
+                agent_status_state
+            ),
+            expected
+        );
     }
 
     #[rstest]
