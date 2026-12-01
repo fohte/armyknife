@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1056](https://github.com/fohte/armyknife/compare/v0.1.1055...v0.1.1056) (2026-12-01)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show paused waiting state ([#2551](https://github.com/fohte/armyknife/issues/2551)) ([29d9fb5](https://github.com/fohte/armyknife/commit/29d9fb54851619c2508a2effa26202594d099136))
+
 ## [0.1.1055](https://github.com/fohte/armyknife/compare/v0.1.1054...v0.1.1055) (2026-12-01)
 
 
