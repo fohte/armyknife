@@ -402,7 +402,14 @@ mod tests {
         })
     }
 
-    fn cache_with_blocker_fetcher(
+    type BlockerCacheFactory = fn(EnrichmentUpdates, BlockerFetcher) -> SessionEnrichmentCache;
+
+    #[fixture]
+    fn blocker_cache_factory() -> BlockerCacheFactory {
+        build_blocker_cache
+    }
+
+    fn build_blocker_cache(
         updates: EnrichmentUpdates,
         blocker_fetcher: BlockerFetcher,
     ) -> SessionEnrichmentCache {
@@ -558,7 +565,10 @@ mod tests {
     #[case::github(tq_change(TqChangeResource::Github))]
     #[case::unknown(tq_change(TqChangeResource::Unknown))]
     #[tokio::test]
-    async fn task_and_github_events_refetch_blockers(#[case] event: TqEvent) {
+    async fn task_and_github_events_refetch_blockers(
+        #[case] event: TqEvent,
+        blocker_cache_factory: BlockerCacheFactory,
+    ) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let calls = Arc::new(AtomicUsize::new(0));
@@ -581,7 +591,7 @@ mod tests {
                 })
             })
         });
-        let cache = cache_with_blocker_fetcher(updates, blocker_fetcher);
+        let cache = blocker_cache_factory(updates, blocker_fetcher);
         let task_ids = HashSet::from(["task-sample".to_string()]);
 
         let _ = cache.task_blockers_with_fresh_keys(task_ids.clone()).await;
@@ -618,6 +628,7 @@ mod tests {
     #[tokio::test]
     async fn task_and_github_events_refetch_only_their_task_ids(
         #[case] resource: TqChangeResource,
+        blocker_cache_factory: BlockerCacheFactory,
     ) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
@@ -636,7 +647,7 @@ mod tests {
                 })
             })
         });
-        let cache = cache_with_blocker_fetcher(updates, blocker_fetcher);
+        let cache = blocker_cache_factory(updates, blocker_fetcher);
         let task_ids = HashSet::from([
             "task-a".to_string(),
             "task-b".to_string(),
@@ -670,8 +681,11 @@ mod tests {
         );
     }
 
+    #[rstest]
     #[tokio::test]
-    async fn invalidating_one_blocker_during_fetch_keeps_other_results() {
+    async fn invalidating_one_blocker_during_fetch_keeps_other_results(
+        blocker_cache_factory: BlockerCacheFactory,
+    ) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let calls = Arc::new(AtomicUsize::new(0));
@@ -706,7 +720,7 @@ mod tests {
                 })
             })
         });
-        let cache = cache_with_blocker_fetcher(updates, blocker_fetcher);
+        let cache = blocker_cache_factory(updates, blocker_fetcher);
         let task_ids = HashSet::from(["task-a".to_string(), "task-b".to_string()]);
 
         let _ = cache.task_blockers_with_fresh_keys(task_ids.clone()).await;
@@ -756,8 +770,11 @@ mod tests {
         );
     }
 
+    #[rstest]
     #[tokio::test(start_paused = true)]
-    async fn blocker_cache_does_not_refetch_after_ttl_or_failed_retry_delay() {
+    async fn blocker_cache_does_not_refetch_after_ttl_or_failed_retry_delay(
+        blocker_cache_factory: BlockerCacheFactory,
+    ) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let calls = Arc::new(AtomicUsize::new(0));
@@ -777,17 +794,7 @@ mod tests {
                 })
             })
         });
-        let task_fetcher: TaskMetadataFetcher =
-            Arc::new(|_, previous| Box::pin(async move { Ok(previous) }));
-        let pull_request_fetcher: PullRequestFetcher =
-            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
-        let cache = SessionEnrichmentCache::with_blocker_fetcher(
-            updates,
-            FETCH_TIMEOUT,
-            task_fetcher,
-            blocker_fetcher,
-            pull_request_fetcher,
-        );
+        let cache = blocker_cache_factory(updates, blocker_fetcher);
         let task_ids = HashSet::from(["task-a".to_string()]);
 
         let _ = cache.task_blockers_with_fresh_keys(task_ids.clone()).await;
@@ -933,8 +940,11 @@ mod tests {
         assert_eq!(actual, expected);
     }
 
+    #[rstest]
     #[tokio::test]
-    async fn seeding_a_blocker_during_fetch_keeps_the_posted_target() {
+    async fn seeding_a_blocker_during_fetch_keeps_the_posted_target(
+        blocker_cache_factory: BlockerCacheFactory,
+    ) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let calls = Arc::new(AtomicUsize::new(0));
@@ -970,7 +980,7 @@ mod tests {
                 })
             })
         });
-        let cache = cache_with_blocker_fetcher(updates, blocker_fetcher);
+        let cache = blocker_cache_factory(updates, blocker_fetcher);
         let task_id = "task-a".to_string();
         let task_ids = HashSet::from([task_id.clone()]);
         let target = "https://github.com/sample-org/sample-repo/issues/31".to_string();
