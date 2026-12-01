@@ -30,7 +30,7 @@ use cache::{
 use cache_refresh::{
     CACHE_TTL, CacheOperations, CacheRefresh, CacheState, FAILED_RETRY_INTERVAL, RefreshingCache,
 };
-use task_projects::fetch_task_projects;
+use task_projects::{fetch_project_names, fetch_task_projects};
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(35);
 type BranchPrKey = (String, String, String);
@@ -68,7 +68,14 @@ impl TqRefreshPlan {
         match event.resource {
             TqChangeResource::AgentSession => {
                 self.refresh_session_links = true;
-                self.task_ids.extend(task_ids_from_tq_event(event));
+                self.task_ids.extend(
+                    event
+                        .task_ids
+                        .iter()
+                        .flatten()
+                        .filter(|task_id| !task_id.is_empty())
+                        .cloned(),
+                );
             }
             TqChangeResource::Project => self.refresh_projects = true,
             TqChangeResource::Task | TqChangeResource::Github => {
@@ -361,13 +368,15 @@ async fn fetch_task_metadata(
 
     let mut project_names = previous.project_names.clone();
     if !refresh_all && refresh_plan.refresh_projects {
-        match client.list_projects().await {
-            Ok(projects) => {
-                project_names = projects
-                    .into_iter()
-                    .map(|project| (project.id, project.title))
-                    .collect();
-            }
+        match fetch_project_names(|| async {
+            client
+                .list_projects()
+                .await
+                .map_err(|error| error.to_string())
+        })
+        .await
+        {
+            Ok(refreshed) => project_names = refreshed,
             Err(error) => {
                 tracing::warn!(%error, "Failed to fetch agent watch tq projects; keeping cached values");
             }
@@ -1569,7 +1578,7 @@ mod tests {
         cache
             .apply_tq_event(&TqEvent::Change(TqChangeEvent {
                 resource: TqChangeResource::AgentSession,
-                id: None,
+                id: Some("session-a".to_string()),
                 origin: None,
                 task_ids: Some(vec!["task-changed".to_string()]),
             }))
@@ -1583,6 +1592,59 @@ mod tests {
             vec![TqRefreshPlan {
                 refresh_session_links: true,
                 task_ids: HashSet::from(["task-changed".to_string()]),
+                ..TqRefreshPlan::default()
+            }],
+        );
+    }
+
+    #[rstest]
+    #[case::task(TqChangeResource::Task)]
+    #[case::github(TqChangeResource::Github)]
+    #[tokio::test]
+    async fn task_and_github_events_refresh_only_event_task_details(
+        #[case] resource: TqChangeResource,
+    ) {
+        let updates = EnrichmentUpdates::new();
+        let mut receiver = updates.subscribe();
+        let scopes = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded_scopes = Arc::clone(&scopes);
+        let task_fetcher: TaskMetadataFetcher = Arc::new(move |session_ids, previous, plan| {
+            let recorded_scopes = Arc::clone(&recorded_scopes);
+            Box::pin(async move {
+                recorded_scopes.lock().unwrap().push(plan.clone());
+                let mut refreshed = if plan.is_full() {
+                    metadata(session_ids)
+                } else {
+                    previous
+                };
+                refreshed.refreshed_task_ids = Some(plan.task_ids.clone());
+                Ok(refreshed)
+            })
+        });
+        let pull_request_fetcher: PullRequestFetcher =
+            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
+        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let session = session("session-a", None);
+
+        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
+        wait_for_refresh(&mut receiver).await;
+        scopes.lock().unwrap().clear();
+        cache
+            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+                resource,
+                id: Some("task-a".to_string()),
+                origin: None,
+                task_ids: Some(vec!["task-b".to_string()]),
+            }))
+            .await;
+        let _ = receiver.changed().await;
+        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
+        wait_for_refresh(&mut receiver).await;
+
+        assert_eq!(
+            scopes.lock().unwrap().clone(),
+            vec![TqRefreshPlan {
+                task_ids: HashSet::from(["task-a".to_string(), "task-b".to_string()]),
                 ..TqRefreshPlan::default()
             }],
         );
