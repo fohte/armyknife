@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{
-    CacheOperations, PullRequestKey, RefreshingCache, SessionEnrichmentCache, SessionTaskMetadata,
+    CacheOperations, CacheState, PullRequestKey, RefreshingCache, SessionEnrichmentCache,
+    SessionTaskMetadata,
 };
 use crate::commands::agent::tq_session_tasks::order_tasks_by_priority;
 use crate::commands::agent::watch_web::blockers::{
@@ -63,9 +64,7 @@ impl SessionEnrichmentCache {
                 cached.push(blocker_from_target(target));
             }
         }
-        state.attempted_at.remove(task_id);
-        state.failed_at.remove(task_id);
-        state.generation = state.generation.wrapping_add(1);
+        invalidate_key(&mut state, &task_id.to_string());
         drop(state);
         self.blockers.updates.notify();
     }
@@ -109,12 +108,13 @@ fn blocker_fetch_timeout(task_count: usize) -> Duration {
 impl<T, K> RefreshingCache<T, K>
 where
     T: Default,
-    K: Eq + Hash,
+    K: Clone + Eq + Hash,
 {
     pub(super) fn new(
         updates: EnrichmentUpdates,
         fetch_timeout: Duration,
-        cache_ttl: Duration,
+        cache_ttl: Option<Duration>,
+        failed_retry_after: Option<Duration>,
     ) -> Self {
         Self {
             state: tokio::sync::Mutex::new(super::CacheState {
@@ -123,8 +123,11 @@ where
                 failed_at: HashMap::new(),
                 last_requested: HashMap::new(),
                 refresh_in_flight: false,
-                cache_ttl: Some(cache_ttl),
+                refreshing_keys: HashSet::new(),
+                cache_ttl,
+                failed_retry_after,
                 generation: 0,
+                key_generations: HashMap::new(),
             }),
             updates,
             fetch_timeout,
@@ -139,6 +142,25 @@ where
         if stop_ttl {
             state.cache_ttl = None;
         }
+    }
+
+    pub(super) async fn invalidate_keys(&self, keys: &HashSet<K>) {
+        let mut state = self.state.lock().await;
+        for key in keys {
+            invalidate_key(&mut state, key);
+        }
+    }
+}
+
+fn invalidate_key<T, K>(state: &mut CacheState<T, K>, key: &K)
+where
+    K: Clone + Eq + Hash,
+{
+    state.attempted_at.remove(key);
+    state.failed_at.remove(key);
+    if state.refreshing_keys.contains(key) {
+        let generation = state.key_generations.entry(key.clone()).or_default();
+        *generation = generation.wrapping_add(1);
     }
 }
 

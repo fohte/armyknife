@@ -8,6 +8,7 @@ use super::EnrichmentUpdates;
 use tokio::time::Instant;
 
 pub(super) const CACHE_TTL: Duration = Duration::from_secs(30);
+pub(super) const FAILED_RETRY_INTERVAL: Duration = CACHE_TTL;
 const CACHE_KEY_RETENTION: Duration = Duration::from_secs(10 * 60);
 
 pub(super) struct RefreshingCache<T, K> {
@@ -31,12 +32,14 @@ pub(super) struct CacheRefresh<T, K> {
 pub(super) struct CacheState<T, K> {
     pub(super) value: T,
     pub(super) attempted_at: HashMap<K, Instant>,
-    // Failed fetches need a retry interval when successful entries have no TTL.
     pub(super) failed_at: HashMap<K, Instant>,
     pub(super) last_requested: HashMap<K, Instant>,
     pub(super) refresh_in_flight: bool,
+    pub(super) refreshing_keys: HashSet<K>,
     pub(super) cache_ttl: Option<Duration>,
+    pub(super) failed_retry_after: Option<Duration>,
     pub(super) generation: u64,
+    pub(super) key_generations: HashMap<K, u64>,
 }
 
 impl<T, K> RefreshingCache<T, K>
@@ -130,9 +133,14 @@ where
                             .cache_ttl
                             .is_some_and(|ttl| last_attempt.elapsed() >= ttl)
                             || state
-                                .failed_at
-                                .get(*key)
-                                .is_some_and(|failed_at| failed_at.elapsed() >= CACHE_TTL)
+                                .failed_retry_after
+                                .and_then(|retry_after| {
+                                    state
+                                        .failed_at
+                                        .get(*key)
+                                        .map(|failed_at| failed_at.elapsed() >= retry_after)
+                                })
+                                .unwrap_or(false)
                     })
             })
             .cloned()
@@ -141,9 +149,19 @@ where
         if !expired_keys.is_empty() && !state.refresh_in_flight {
             state.refresh_in_flight = true;
             let generation = state.generation;
+            let fetched_keys = (operations.fetched_keys)(&keys, &expired_keys);
+            state.refreshing_keys = fetched_keys.clone();
+            let key_generations = fetched_keys
+                .iter()
+                .map(|key| {
+                    (
+                        key.clone(),
+                        state.key_generations.get(key).copied().unwrap_or(0),
+                    )
+                })
+                .collect::<HashMap<_, _>>();
             let cache = Arc::clone(self);
             let previous = cached.clone();
-            let fetched_keys = (operations.fetched_keys)(&keys, &expired_keys);
             let expired_keys = expired_keys.clone();
             let fetch_timeout = fetch_timeout.unwrap_or(self.fetch_timeout);
             tokio::spawn(async move {
@@ -158,23 +176,33 @@ where
                 };
                 let mut state = cache.state.lock().await;
                 let generation_matches = state.generation == generation;
-                if generation_matches {
-                    let attempted_at = Instant::now();
-                    for key in &fetched_keys {
-                        state.attempted_at.insert(key.clone(), attempted_at);
-                        if result
-                            .as_ref()
-                            .is_ok_and(|refresh| !refresh.failed_keys.contains(key))
-                        {
-                            state.failed_at.remove(key);
-                        } else {
-                            state.failed_at.insert(key.clone(), attempted_at);
-                        }
+                let current_keys = if generation_matches {
+                    fetched_keys
+                        .iter()
+                        .filter(|key| {
+                            state.key_generations.get(*key).copied().unwrap_or(0)
+                                == key_generations.get(*key).copied().unwrap_or(0)
+                        })
+                        .cloned()
+                        .collect::<HashSet<_>>()
+                } else {
+                    HashSet::new()
+                };
+                let attempted_at = Instant::now();
+                for key in &current_keys {
+                    state.attempted_at.insert(key.clone(), attempted_at);
+                    if result
+                        .as_ref()
+                        .is_ok_and(|refresh| !refresh.failed_keys.contains(key))
+                    {
+                        state.failed_at.remove(key);
+                    } else {
+                        state.failed_at.insert(key.clone(), attempted_at);
                     }
                 }
                 match result {
                     Ok(refresh) if generation_matches => {
-                        let successful_keys = fetched_keys
+                        let successful_keys = current_keys
                             .difference(&refresh.failed_keys)
                             .cloned()
                             .collect();
@@ -185,6 +213,9 @@ where
                         tracing::warn!(%error, resource, "Failed to refresh agent watch metadata; keeping cached values");
                     }
                 };
+                // Revisions are only needed while this single-flight refresh is running.
+                state.key_generations.clear();
+                state.refreshing_keys.clear();
                 state.refresh_in_flight = false;
                 drop(state);
                 cache.updates.notify();
@@ -237,8 +268,11 @@ mod tests {
             },
             last_requested: HashMap::new(),
             refresh_in_flight: false,
+            refreshing_keys: HashSet::new(),
             cache_ttl: Some(Duration::from_secs(30)),
+            failed_retry_after: Some(FAILED_RETRY_INTERVAL),
             generation: 0,
+            key_generations: HashMap::new(),
         };
         let expected = if is_successful {
             HashSet::from([task_id.clone()])
