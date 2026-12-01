@@ -71,7 +71,7 @@ impl SessionEnrichmentCache {
                     prune: prune_pull_request_results,
                     can_refresh: pull_request_can_refresh,
                     fetched_keys: std::sync::Arc::new(|_, refresh_keys, _| refresh_keys.clone()),
-                    on_discarded_result: std::sync::Arc::new(|| {}),
+                    on_discarded_result: std::sync::Arc::new(|_| {}),
                 },
             )
             .await;

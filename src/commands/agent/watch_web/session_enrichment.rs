@@ -24,7 +24,8 @@ use cache::{
     fetch_task_blockers, merge_session_task_metadata, prune_session_task_metadata,
 };
 use cache_refresh::{
-    CACHE_TTL, CacheOperations, CacheRefresh, CacheState, FAILED_RETRY_INTERVAL, RefreshingCache,
+    CACHE_TTL, CacheOperations, CacheRefresh, CacheState, DiscardReason, FAILED_RETRY_INTERVAL,
+    RefreshingCache,
 };
 use task_metadata_fetch::{TqRefreshPlan, fetch_task_metadata, task_ids_from_tq_event};
 
@@ -228,11 +229,8 @@ impl SessionEnrichmentCache {
                     async move {
                         let mut metadata = fetch.await?;
                         if metadata.task_details_refresh_failed {
-                            if let Some(event_plan) = event_plan_for_incomplete {
-                                merge_pending_tq_refresh_plan(
-                                    &pending_tq_refresh_for_incomplete,
-                                    event_plan,
-                                );
+                            if event_plan_for_incomplete.is_some() {
+                                set_full_tq_refresh_plan(&pending_tq_refresh_for_incomplete);
                             }
                             metadata.task_details_refresh_failed = false;
                         }
@@ -254,7 +252,15 @@ impl SessionEnrichmentCache {
                             requested.clone()
                         }
                     }),
-                    on_discarded_result: Arc::new(move || {
+                    on_discarded_result: Arc::new(move |reason| {
+                        if reason == DiscardReason::FetchFailed {
+                            captured_event_plan_for_stale
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .take();
+                            set_full_tq_refresh_plan(&pending_tq_refresh_for_stale);
+                            return;
+                        }
                         let Some(stale_plan) = captured_event_plan_for_stale
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -367,6 +373,12 @@ fn merge_pending_tq_refresh_plan(
     } else {
         *pending = Some(event_plan);
     }
+}
+
+fn set_full_tq_refresh_plan(pending_tq_refresh: &std::sync::Mutex<Option<TqRefreshPlan>>) {
+    *pending_tq_refresh
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(TqRefreshPlan::full());
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1987,8 +1999,11 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case::fetch_error(true)]
+    #[case::partial_task_details_failure(false)]
     #[tokio::test]
-    async fn incomplete_event_refresh_requeues_its_plan_after_preserving_links() {
+    async fn failed_event_fetch_retries_with_a_full_plan(#[case] return_fetch_error: bool) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let plans = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1997,11 +2012,15 @@ mod tests {
         let task_fetcher: TaskMetadataFetcher = Arc::new(move |session_ids, _, plan| {
             let recorded_plans = Arc::clone(&recorded_plans);
             let call = calls.fetch_add(1, Ordering::SeqCst);
+            let return_fetch_error = return_fetch_error;
             Box::pin(async move {
                 recorded_plans
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .push(plan);
+                if call == 0 && return_fetch_error {
+                    return Err("task metadata fetch failed".to_string());
+                }
                 let mut refreshed = metadata(session_ids);
                 if call == 0 {
                     refreshed.task_details_refresh_failed = true;
@@ -2049,7 +2068,8 @@ mod tests {
                     ..TqRefreshPlan::default()
                 },
                 TqRefreshPlan {
-                    task_ids: HashSet::from(["task-a".to_string(), "task-b".to_string()]),
+                    refresh_all: true,
+                    task_ids: HashSet::from(["task-b".to_string()]),
                     ..TqRefreshPlan::default()
                 },
             ],

@@ -13,6 +13,12 @@ const CACHE_KEY_RETENTION: Duration = Duration::from_secs(10 * 60);
 type CacheFetchedKeys<K> =
     dyn Fn(&HashSet<K>, &HashSet<K>, &HashSet<K>) -> HashSet<K> + Send + Sync;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DiscardReason {
+    StaleResult,
+    FetchFailed,
+}
+
 pub(super) struct RefreshingCache<T, K> {
     pub(super) state: tokio::sync::Mutex<CacheState<T, K>>,
     pub(super) updates: EnrichmentUpdates,
@@ -24,7 +30,7 @@ pub(super) struct CacheOperations<T, K> {
     pub(super) prune: fn(&mut T, &HashSet<K>),
     pub(super) can_refresh: fn(&T, &K) -> bool,
     pub(super) fetched_keys: Arc<CacheFetchedKeys<K>>,
-    pub(super) on_discarded_result: Arc<dyn Fn() + Send + Sync>,
+    pub(super) on_discarded_result: Arc<dyn Fn(DiscardReason) + Send + Sync>,
 }
 
 pub(super) struct CacheRefresh<T, K> {
@@ -239,10 +245,10 @@ where
                             .collect();
                         (operations.merge)(&mut state.value, refresh.value, &successful_keys);
                     }
-                    Ok(_) => (operations.on_discarded_result)(),
+                    Ok(_) => (operations.on_discarded_result)(DiscardReason::StaleResult),
                     Err(error) => {
                         tracing::warn!(%error, resource, "Failed to refresh agent watch metadata; keeping cached values");
-                        (operations.on_discarded_result)();
+                        (operations.on_discarded_result)(DiscardReason::FetchFailed);
                     }
                 };
                 // Revisions are only needed while this single-flight refresh is running.

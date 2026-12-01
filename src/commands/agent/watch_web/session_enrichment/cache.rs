@@ -44,7 +44,7 @@ impl SessionEnrichmentCache {
                     prune: prune_blocker_results,
                     can_refresh: |_, _| true,
                     fetched_keys: Arc::new(|_, expired, _| expired.clone()),
-                    on_discarded_result: Arc::new(|| {}),
+                    on_discarded_result: Arc::new(|_| {}),
                 },
             )
             .await
