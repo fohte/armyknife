@@ -182,6 +182,7 @@ impl SessionEnrichmentCache {
                     .chain(session.ancestor_session_ids.iter().cloned())
             })
             .collect::<HashSet<_>>();
+        let current_session_ids = session_ids.clone();
         let fetcher = Arc::clone(&self.task_fetcher);
         let pending_tq_refresh = Arc::clone(&self.pending_tq_refresh);
         let pending_tq_refresh_for_fetch = Arc::clone(&pending_tq_refresh);
@@ -206,7 +207,7 @@ impl SessionEnrichmentCache {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner) = event_plan.clone();
                     let refresh_plan = event_plan.clone().unwrap_or_else(|| {
-                        if all_requested_session_ids
+                        if current_session_ids
                             .iter()
                             .any(|session_id| !previous.links.contains_key(session_id))
                         {
@@ -215,9 +216,14 @@ impl SessionEnrichmentCache {
                             TqRefreshPlan::full()
                         }
                     });
+                    let session_ids_to_refresh = if event_plan.is_some() {
+                        all_requested_session_ids
+                    } else {
+                        current_session_ids
+                    };
                     let event_plan_for_incomplete = event_plan.clone();
-                    let requested_session_ids = all_requested_session_ids.clone();
-                    let fetch = fetcher(all_requested_session_ids, previous, refresh_plan);
+                    let requested_session_ids = session_ids_to_refresh.clone();
+                    let fetch = fetcher(session_ids_to_refresh, previous, refresh_plan);
                     async move {
                         let mut metadata = fetch.await?;
                         if metadata.task_details_refresh_failed {
@@ -1877,6 +1883,61 @@ mod tests {
             (
                 vec![TqRefreshPlan::default()],
                 vec![HashSet::from(["session-b".to_string()])],
+                expected,
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test(start_paused = true)]
+    async fn routine_ttl_refresh_uses_only_the_current_session_set(
+        mut event_refresh_harness: EventRefreshHarness,
+    ) {
+        let sessions = [
+            session("session-a", None),
+            session("session-b", None),
+            session("session-c", None),
+        ];
+        prime_event_refresh_harness_sessions(&mut event_refresh_harness, &sessions).await;
+        tokio::time::advance(CACHE_TTL + Duration::from_secs(1)).await;
+
+        let _ = event_refresh_harness
+            .cache
+            .task_metadata(std::slice::from_ref(&sessions[0]))
+            .await;
+        wait_for_refresh(&mut event_refresh_harness.receiver).await;
+        let actual = event_refresh_harness
+            .cache
+            .task_metadata(std::slice::from_ref(&sessions[0]))
+            .await;
+        let mut expected = metadata(HashSet::from([
+            "session-a".to_string(),
+            "session-b".to_string(),
+            "session-c".to_string(),
+        ]));
+        expected.task_projects =
+            HashMap::from([("task-session-a".to_string(), "Old name".to_string())]);
+        expected.task_project_ids =
+            HashMap::from([("task-session-a".to_string(), "project-a".to_string())]);
+        expected.project_names = HashMap::from([("project-a".to_string(), "Old name".to_string())]);
+
+        assert_eq!(
+            (
+                event_refresh_harness
+                    .plans
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                event_refresh_harness
+                    .session_sets
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                actual,
+            ),
+            (
+                vec![TqRefreshPlan::full()],
+                vec![HashSet::from(["session-a".to_string()])],
                 expected,
             ),
         );
