@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1055](https://github.com/fohte/armyknife/compare/v0.1.1054...v0.1.1055) (2026-12-01)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** refresh changed blockers ([#2549](https://github.com/fohte/armyknife/issues/2549)) ([3627e01](https://github.com/fohte/armyknife/commit/3627e01f50ee9c51f20fc882dff7a096945085fb))
+
 ## [0.1.1054](https://github.com/fohte/armyknife/compare/v0.1.1053...v0.1.1054) (2026-11-30)
 
 
