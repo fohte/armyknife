@@ -1136,6 +1136,7 @@ mod tests {
                 github_links: HashMap::new(),
                 blockers: self.task_blockers.clone(),
                 refreshed_task_ids: None,
+                task_details_refresh_failed: false,
             }
         }
 

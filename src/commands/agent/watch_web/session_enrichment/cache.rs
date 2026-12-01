@@ -700,6 +700,7 @@ mod tests {
                     github_links: HashMap::new(),
                     blockers: HashMap::new(),
                     refreshed_task_ids: None,
+                    task_details_refresh_failed: false,
                 })
             })
         });
@@ -739,6 +740,7 @@ mod tests {
                 github_links: HashMap::new(),
                 blockers: HashMap::new(),
                 refreshed_task_ids: None,
+                task_details_refresh_failed: false,
             },
         );
     }
@@ -1005,6 +1007,7 @@ mod tests {
                 ]),
                 blockers: HashMap::new(),
                 refreshed_task_ids: None,
+                task_details_refresh_failed: false,
             }
         );
     }
