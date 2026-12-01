@@ -32,10 +32,12 @@ use crate::commands::agent::claude_registry;
 use crate::commands::agent::error::CcError;
 use crate::commands::agent::pane::process::pane_has_live_agent_process;
 use crate::commands::agent::resume::{RespawnError, respawn_paused_session};
+use crate::commands::agent::resurrect::resume_command_for_session;
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, Session, SessionStatus, resolve_session_option};
 use crate::infra::process::ProcessSnapshot;
-use crate::infra::tmux;
+use crate::infra::tmux::{self, layout::ResumeLayoutSpec};
+use crate::shared::config::load_config_or_default;
 
 /// How often to poll Claude Code's session registry for the resumed
 /// process's name after respawning the pane.
@@ -198,14 +200,23 @@ fn wake_with(host: &dyn Host, session_id: &str) -> Result<Option<String>> {
         .ok_or_else(|| CcError::SessionNotFound(current_session_id.clone()))?;
     let policy = policy_for(session.engine);
 
-    if session.status != SessionStatus::Paused {
+    let archived = session.archived_at.is_some();
+    if session.status != SessionStatus::Paused && !archived {
         return policy.not_paused(host, &session);
+    }
+    if session.status == SessionStatus::Ended {
+        return Err(CcError::SessionEnded(current_session_id).into());
     }
 
     let tmux_info = session
         .tmux_info
         .as_ref()
         .ok_or_else(|| CcError::NoTmuxInfo(current_session_id.clone()))?;
+    let pane_exists = host.pane_exists(tmux_info.socket_path.as_deref(), &tmux_info.pane_id);
+    if !pane_exists || (archived && session.status != SessionStatus::Paused) {
+        return resume_in_new_window(host, policy, &sessions_dir, &current_session_id);
+    }
+
     let recorded = resolve_session_option(|option| {
         host.pane_option(tmux_info.socket_path.as_deref(), &tmux_info.pane_id, option)
     });
@@ -215,6 +226,67 @@ fn wake_with(host: &dyn Host, session_id: &str) -> Result<Option<String>> {
         return Ok(Some(name));
     }
     policy.await_awake(host, &current_session_id)
+}
+
+fn resume_in_new_window(
+    host: &dyn Host,
+    policy: &dyn EnginePolicy,
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<Option<String>> {
+    {
+        let _lock = store::lock_session_for_wake(sessions_dir, session_id)?;
+        let session = store::load_session_from(sessions_dir, session_id)?
+            .ok_or_else(|| CcError::SessionNotFound(session_id.to_string()))?;
+        if session.status == SessionStatus::Ended {
+            return Err(CcError::SessionEnded(session_id.to_string()).into());
+        }
+        if let Some(name) = policy.already_awake(host, session_id) {
+            return Ok(Some(name));
+        }
+        let tmux_info = session
+            .tmux_info
+            .as_ref()
+            .ok_or_else(|| CcError::NoTmuxInfo(session_id.to_string()))?;
+        let socket_path = tmux_info.socket_path.as_deref();
+        if !respawned_recently(
+            host.pane_option(socket_path, &tmux_info.pane_id, RESPAWNED_AT_OPTION)
+                .as_deref(),
+            host.now_unix_secs(),
+        ) {
+            let pane_id = host
+                .open_resume_layout(&session)?
+                .ok_or_else(|| anyhow::anyhow!("failed to resolve resumed session pane"))?;
+            host.set_pane_option(
+                socket_path,
+                &pane_id,
+                RESPAWNED_AT_OPTION,
+                &host.now_unix_secs().to_string(),
+            )?;
+            record_resume_pane(sessions_dir, session_id, &tmux_info.pane_id, &pane_id)?;
+        }
+    }
+    policy.await_awake(host, session_id)
+}
+
+fn record_resume_pane(
+    sessions_dir: &Path,
+    session_id: &str,
+    previous_pane_id: &str,
+    resumed_pane_id: &str,
+) -> Result<()> {
+    let session_lock = store::lock_session_for_update(sessions_dir, session_id)?;
+    let Some(mut session) = session_lock.load()? else {
+        return Err(CcError::SessionNotFound(session_id.to_string()).into());
+    };
+    let Some(tmux_info) = session.tmux_info.as_mut() else {
+        return Err(CcError::NoTmuxInfo(session_id.to_string()).into());
+    };
+    if tmux_info.pane_id == previous_pane_id {
+        tmux_info.pane_id = resumed_pane_id.to_string();
+        session_lock.save(&session)?;
+    }
+    Ok(())
 }
 
 /// Respawns the paused session's pane unless the session turns out to be
@@ -285,6 +357,7 @@ fn respawned_recently(respawned_at: Option<&str>, now: i64) -> bool {
 /// particular a race between two wakes) without tmux or Claude Code.
 trait Host {
     fn sessions_dir(&self) -> Result<PathBuf>;
+    fn pane_exists(&self, socket_path: Option<&str>, pane_id: &str) -> bool;
     fn pane_option(&self, socket_path: Option<&str>, pane_id: &str, option: &str)
     -> Option<String>;
     fn set_pane_option(
@@ -295,6 +368,7 @@ trait Host {
         value: &str,
     ) -> Result<()>;
     fn respawn(&self, session: &Session) -> Result<String, RespawnError>;
+    fn open_resume_layout(&self, session: &Session) -> Result<Option<String>>;
     fn pane_has_agent_process(&self, session: &Session) -> Result<bool>;
     fn registered_name(&self, session_id: &str) -> Option<String>;
     fn now_unix_secs(&self) -> i64;
@@ -305,6 +379,10 @@ struct System;
 impl Host for System {
     fn sessions_dir(&self) -> Result<PathBuf> {
         store::sessions_dir()
+    }
+
+    fn pane_exists(&self, socket_path: Option<&str>, pane_id: &str) -> bool {
+        tmux::get_pane_current_command_for_socket(socket_path, pane_id).is_some()
     }
 
     fn pane_option(
@@ -333,6 +411,32 @@ impl Host for System {
 
     fn respawn(&self, session: &Session) -> Result<String, RespawnError> {
         respawn_paused_session(session)
+    }
+
+    fn open_resume_layout(&self, session: &Session) -> Result<Option<String>> {
+        if !session.cwd.is_dir() {
+            bail!(
+                "session working directory does not exist: {}",
+                session.cwd.display()
+            );
+        }
+        let tmux_info = session
+            .tmux_info
+            .as_ref()
+            .ok_or_else(|| CcError::NoTmuxInfo(session.session_id.clone()))?;
+        let config = load_config_or_default();
+        let command = resume_command_for_session(session);
+        let cwd = session.cwd.to_string_lossy();
+        tmux::layout::build_resume_layout(ResumeLayoutSpec {
+            session: &tmux_info.session_name,
+            agent_session_id: &session.session_id,
+            cwd: cwd.as_ref(),
+            window_name: &tmux_info.window_name,
+            layout: &config.agent.worktree.layout,
+            engine: session.engine,
+            agent_command: &command,
+            socket_path: tmux_info.socket_path.as_deref(),
+        })
     }
 
     fn pane_has_agent_process(&self, session: &Session) -> Result<bool> {
@@ -514,6 +618,8 @@ mod tests {
         now: AtomicI64,
         live_agent_in_pane: bool,
         pane_agent_query_error: bool,
+        pane_exists: bool,
+        layout_opens: Mutex<Vec<String>>,
         /// Whether the agent is up as soon as the pane is respawned. A real
         /// respawn is not: the pane runs an interactive login shell (rc
         /// files and all) before `a agent resume` execs the agent, and
@@ -541,11 +647,27 @@ mod tests {
                 now: AtomicI64::new(1_000_000),
                 live_agent_in_pane: false,
                 pane_agent_query_error: false,
+                pane_exists: true,
+                layout_opens: Mutex::new(Vec::new()),
             }
         }
 
         fn slow_startup(mut self) -> Self {
             self.agent_up_on_respawn = false;
+            self
+        }
+
+        fn with_missing_pane(mut self) -> Self {
+            self.pane_exists = false;
+            self
+        }
+
+        fn with_archived_session(self) -> Self {
+            let mut session = store::load_session_from(self.dir.path(), SESSION_ID)
+                .expect("session load should succeed")
+                .expect("session should exist");
+            session.archived_at = Some(Utc::now());
+            store::save_session_to(self.dir.path(), &session).expect("session save should succeed");
             self
         }
 
@@ -589,6 +711,10 @@ mod tests {
     impl Host for FakeHost {
         fn sessions_dir(&self) -> Result<PathBuf> {
             Ok(self.dir.path().to_path_buf())
+        }
+
+        fn pane_exists(&self, _socket_path: Option<&str>, _pane_id: &str) -> bool {
+            self.pane_exists
         }
 
         fn pane_option(
@@ -640,6 +766,17 @@ mod tests {
                 *self.registered.lock().expect("registry lock") = Some(NAME.to_string());
             }
             Ok(PANE_ID.to_string())
+        }
+
+        fn open_resume_layout(&self, session: &Session) -> Result<Option<String>> {
+            self.layout_opens
+                .lock()
+                .expect("layout opens lock")
+                .push(session.session_id.clone());
+            if session.engine == Engine::Claude {
+                *self.registered.lock().expect("registry lock") = Some(NAME.to_string());
+            }
+            Ok(Some("%18".to_string()))
         }
 
         fn pane_has_agent_process(&self, _session: &Session) -> Result<bool> {
@@ -712,6 +849,78 @@ mod tests {
                     RESPAWNED_AT_OPTION.to_string(),
                     "1000000".to_string(),
                 )],
+            ),
+        );
+    }
+
+    #[test]
+    fn archived_session_without_its_recorded_pane_resumes_in_a_new_window() {
+        let host = FakeHost::new(Engine::Claude, SessionStatus::Stopped)
+            .with_archived_session()
+            .with_missing_pane();
+        let sessions_dir = host.dir.path().to_path_buf();
+
+        let actual = (
+            wake_result(&host),
+            host.respawns(),
+            host.layout_opens.lock().expect("layout opens lock").clone(),
+            store::load_session_from(&sessions_dir, SESSION_ID)
+                .expect("session load should succeed")
+                .and_then(|session| session.tmux_info.map(|tmux_info| tmux_info.pane_id)),
+        );
+
+        assert_eq!(
+            actual,
+            (
+                Ok(Some(NAME.to_string())),
+                0,
+                vec![SESSION_ID.to_string()],
+                Some("%18".to_string()),
+            ),
+        );
+    }
+
+    #[test]
+    fn concurrent_archived_wakes_open_only_one_resume_window() {
+        let host = FakeHost::new(Engine::Codex, SessionStatus::Stopped)
+            .with_archived_session()
+            .with_missing_pane();
+
+        let mut results = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..2).map(|_| scope.spawn(|| wake_result(&host))).collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("wake thread should finish"))
+                .collect::<Vec<_>>()
+        });
+        results.sort_by_key(|result| result.is_err());
+        let layout_opens = host.layout_opens.lock().expect("layout opens lock").clone();
+
+        assert_eq!(
+            (results, layout_opens),
+            (vec![Ok(None), Ok(None)], vec![SESSION_ID.to_string()],),
+        );
+    }
+
+    #[test]
+    fn ended_archived_session_is_not_resumed() {
+        let host = FakeHost::new(Engine::Claude, SessionStatus::Ended)
+            .with_archived_session()
+            .with_missing_pane();
+
+        let actual = (
+            wake_result(&host),
+            host.layout_opens.lock().expect("layout opens lock").clone(),
+        );
+
+        assert_eq!(
+            actual,
+            (
+                Err(
+                    "Session 's1' has ended; refusing to notify (the user ended it intentionally)"
+                        .to_string()
+                ),
+                Vec::new(),
             ),
         );
     }

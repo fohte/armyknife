@@ -23,7 +23,7 @@ use super::claude_registry;
 use super::error::CcError;
 use super::resume;
 use super::store;
-use super::types::{AgentStatus, Engine, Session};
+use super::types::{AgentStatus, Engine, Session, SessionStatus};
 use crate::shared::env_var::EnvVars;
 
 mod adopt;
@@ -147,14 +147,42 @@ fn run_parent() -> Result<()> {
     store::cleanup_stale_sessions()?;
     let sessions = store::list_sessions()?;
     let session = find_session_by_id(&sessions, &self_id)?;
-    print_peers(&filter_parent(&sessions, session))
+    let sessions_dir = store::sessions_dir()?;
+    match find_parent_session(&sessions_dir, session)? {
+        Some(parent) => print_peers(&[&parent]),
+        None => print_peers(&[]),
+    }
 }
 
 pub(super) fn resolve_parent_session() -> Result<Session> {
     let self_id = current_session_id()?;
     store::cleanup_stale_sessions()?;
     let sessions = store::list_sessions()?;
-    Ok(resolve_parent_in_sessions(&sessions, &self_id)?.clone())
+    let session = find_session_by_id(&sessions, &self_id)?;
+    let sessions_dir = store::sessions_dir()?;
+    find_parent_session(&sessions_dir, session)?.ok_or_else(|| {
+        let parent_id = session.ancestor_session_ids.last();
+        match parent_id {
+            Some(parent_id) => CcError::ParentSessionNotTracked(parent_id.clone()).into(),
+            None => CcError::NoTrackedParent.into(),
+        }
+    })
+}
+
+fn find_parent_session(
+    sessions_dir: &std::path::Path,
+    session: &Session,
+) -> Result<Option<Session>> {
+    let Some(parent_id) = session.ancestor_session_ids.last() else {
+        return Ok(None);
+    };
+    let current_parent_id = store::resolve_current_session_id_from(sessions_dir, parent_id)?;
+    let Some(parent) = store::load_session_from(sessions_dir, &current_parent_id)? else {
+        return Ok(None);
+    };
+    Ok((parent.is_living()
+        || (parent.archived_at.is_some() && parent.status != SessionStatus::Ended))
+        .then_some(parent))
 }
 
 fn run_children() -> Result<()> {
@@ -196,15 +224,18 @@ fn find_session_by_id<'a>(sessions: &'a [Session], self_id: &str) -> Result<&'a 
 /// The session that is `session`'s immediate parent -- a subset of `list`
 /// containing zero entries (no parent tracked, or the tracked parent is no
 /// longer in `sessions`) or one.
+#[cfg(test)]
 fn filter_parent<'a>(sessions: &'a [Session], session: &Session) -> Vec<&'a Session> {
     find_tracked_parent(sessions, session).into_iter().collect()
 }
 
+#[cfg(test)]
 fn find_tracked_parent<'a>(sessions: &'a [Session], session: &Session) -> Option<&'a Session> {
     let parent_id = session.ancestor_session_ids.last()?;
     sessions.iter().find(|s| &s.session_id == parent_id)
 }
 
+#[cfg(test)]
 fn resolve_tracked_parent<'a>(sessions: &'a [Session], session: &Session) -> Result<&'a Session> {
     let Some(parent_id) = session.ancestor_session_ids.last() else {
         return Err(CcError::NoTrackedParent.into());
@@ -213,6 +244,7 @@ fn resolve_tracked_parent<'a>(sessions: &'a [Session], session: &Session) -> Res
         .ok_or_else(|| CcError::ParentSessionNotTracked(parent_id.clone()).into())
 }
 
+#[cfg(test)]
 fn resolve_parent_in_sessions<'a>(sessions: &'a [Session], self_id: &str) -> Result<&'a Session> {
     let session = find_session_by_id(sessions, self_id)?;
     resolve_tracked_parent(sessions, session)
@@ -537,6 +569,33 @@ mod tests {
             .map_err(|error| error.to_string());
 
         assert_eq!(actual, expected.map_err(str::to_string));
+    }
+
+    #[rstest]
+    #[case::archived_non_ended(SessionStatus::Paused, true, Some("parent-session"))]
+    #[case::ended_archived(SessionStatus::Ended, true, None)]
+    #[case::ended_not_archived(SessionStatus::Ended, false, None)]
+    fn find_parent_session_includes_only_archived_non_ended_parents(
+        #[case] status: SessionStatus,
+        #[case] archived: bool,
+        #[case] expected: Option<&str>,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let mut parent = session("parent-session", "/repo", vec![]);
+        parent.status = status;
+        parent.archived_at = archived.then(chrono::Utc::now);
+        let child = session(
+            "child-session",
+            "/repo",
+            vec!["root-session".to_string(), "parent-session".to_string()],
+        );
+        store::save_session_to(directory.path(), &parent).unwrap();
+
+        let actual = find_parent_session(directory.path(), &child)
+            .unwrap()
+            .map(|parent| parent.session_id);
+
+        assert_eq!(actual.as_deref(), expected);
     }
 
     #[test]
