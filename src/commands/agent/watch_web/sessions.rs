@@ -4147,38 +4147,74 @@ mod tests {
     }
 
     #[rstest]
-    #[case::waiting(
+    #[case::waiting((
+        SessionStatus::Paused,
         Some(AgentStatusState::Waiting),
         Some("external_wait"),
         "waiting",
         "waiting",
-        Some("waiting for an external build")
-    )]
-    #[case::user(
+        Some("waiting for an external build"),
+        true,
+    ))]
+    #[case::user((
+        SessionStatus::Paused,
         Some(AgentStatusState::User),
         Some("needs_user"),
         "needs_action",
         "stopped",
-        None
-    )]
-    #[case::done(
+        None,
+        true,
+    ))]
+    #[case::done((
+        SessionStatus::Paused,
         Some(AgentStatusState::Done),
         Some("work_finished"),
         "done",
         "stopped",
-        None
-    )]
-    #[case::without_status(None, None, "done", "stopped", None)]
+        None,
+        true,
+    ))]
+    #[case::without_status((
+        SessionStatus::Paused,
+        None,
+        None,
+        "done",
+        "stopped",
+        None,
+        true,
+    ))]
+    #[case::ended_user_status((
+        SessionStatus::Ended,
+        Some(AgentStatusState::User),
+        Some("needs_user"),
+        "done",
+        "stopped",
+        None,
+        false,
+    ))]
     #[tokio::test]
-    async fn paused_sessions_use_agent_status_for_inbox_category_and_waiting_reason(
+    async fn paused_and_ended_sessions_use_agent_status_for_inbox_category_and_waiting_reason(
         mut source: TestSessionSource,
-        #[case] state: Option<AgentStatusState>,
-        #[case] status_kind: Option<&str>,
-        #[case] expected_category: &str,
-        #[case] expected_activity_status: &str,
-        #[case] expected_waiting_reason: Option<&str>,
+        #[case] case: (
+            SessionStatus,
+            Option<AgentStatusState>,
+            Option<&str>,
+            &str,
+            &str,
+            Option<&str>,
+            bool,
+        ),
     ) {
-        source.sessions[0].status = SessionStatus::Paused;
+        let (
+            session_status,
+            state,
+            status_kind,
+            expected_category,
+            expected_activity_status,
+            expected_waiting_reason,
+            expected_is_paused,
+        ) = case;
+        source.sessions[0].status = session_status;
         source.web_states[0].later_until = None;
         if let Some(status_kind) = status_kind {
             source.sessions[0].agent_status = Some(AgentStatus {
@@ -4200,7 +4236,7 @@ mod tests {
             ExpectedSessionDetails {
                 kind: None,
                 category_when_not_later: expected_category,
-                is_paused: true,
+                is_paused: expected_is_paused,
                 unread: false,
                 crit_url: None,
             },

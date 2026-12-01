@@ -201,12 +201,10 @@ pub(super) fn category_for(
     has_running_background_task: bool,
     agent_status_state: Option<AgentStatusState>,
 ) -> SessionCategory {
-    if session.status == SessionStatus::Ended {
-        SessionCategory::Done
-    } else if (turn.is_some()
+    if (turn.is_some()
         && !(matches!(
             session.status,
-            SessionStatus::Stopped | SessionStatus::Paused
+            SessionStatus::Stopped | SessionStatus::Paused | SessionStatus::Ended
         ) && turn == Some(UserTurnKind::AgentStatus)))
         || session.is_current_tool_named("ExitPlanMode")
     {
@@ -477,37 +475,50 @@ mod tests {
     #[case::paused_waiting(
         SessionStatus::Paused,
         Some(AgentStatusState::Waiting),
+        None,
         false,
         SessionCategory::Waiting
     )]
     #[case::paused_waiting_with_background_task(
         SessionStatus::Paused,
         Some(AgentStatusState::Waiting),
+        None,
         true,
         SessionCategory::Waiting
     )]
     #[case::paused_user(
         SessionStatus::Paused,
         Some(AgentStatusState::User),
+        Some(UserTurnKind::AgentStatus),
         false,
         SessionCategory::NeedsAction
     )]
     #[case::paused_done(
         SessionStatus::Paused,
         Some(AgentStatusState::Done),
+        None,
         false,
         SessionCategory::Done
     )]
-    #[case::paused_without_status(SessionStatus::Paused, None, false, SessionCategory::Done)]
+    #[case::paused_without_status(SessionStatus::Paused, None, None, false, SessionCategory::Done)]
     #[case::ended_waiting(
         SessionStatus::Ended,
         Some(AgentStatusState::Waiting),
+        None,
+        false,
+        SessionCategory::Done
+    )]
+    #[case::ended_user_status(
+        SessionStatus::Ended,
+        Some(AgentStatusState::User),
+        Some(UserTurnKind::AgentStatus),
         false,
         SessionCategory::Done
     )]
     fn paused_and_ended_sessions_follow_agent_status_rules(
         #[case] status: SessionStatus,
         #[case] agent_status_state: Option<AgentStatusState>,
+        #[case] turn: Option<UserTurnKind>,
         #[case] has_running_background_task: bool,
         #[case] expected: SessionCategory,
     ) {
@@ -516,7 +527,7 @@ mod tests {
         assert_eq!(
             category_for(
                 &session,
-                None,
+                turn,
                 has_running_background_task,
                 agent_status_state
             ),
