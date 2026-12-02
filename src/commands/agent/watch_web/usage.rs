@@ -29,7 +29,13 @@ pub(super) struct LiveUsageSource {
 impl LiveUsageSource {
     pub(super) fn new(store: store::WatchWebReadStore) -> Self {
         let codex_home = crate::shared::dirs::codex_home_dir();
-        let codex_rollout_watcher = CodexRolloutWatcher::start_or_warn(codex_home.as_deref());
+        // Router tests must not register native watches on the host's Codex directories.
+        let watcher_home = if cfg!(test) {
+            None
+        } else {
+            codex_home.as_deref()
+        };
+        let codex_rollout_watcher = CodexRolloutWatcher::start_or_warn(watcher_home);
         Self {
             store,
             transcript_cache: Arc::default(),

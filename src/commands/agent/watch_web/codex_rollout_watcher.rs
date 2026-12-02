@@ -214,7 +214,7 @@ mod tests {
     }
 
     #[rstest]
-    fn caches_quota_without_rereading_while_clean(
+    fn caches_clean_quota_and_refreshes_after_event(
         cached_quota: EngineQuota,
         refreshed_quota: EngineQuota,
     ) {
@@ -233,10 +233,24 @@ mod tests {
                 Ok(Some(refreshed_quota.clone()))
             })
             .expect("cached quota should be returned");
+        forward_rollout_event(Ok(notify::Event::new(EventKind::Any)), &cache.dirty);
+        let updated = cache
+            .read_latest_quota(true, codex_home, |_| {
+                read_count.set(read_count.get() + 1);
+                Ok(Some(refreshed_quota.clone()))
+            })
+            .expect("updated quota should be read");
 
         assert_eq!(
-            ([first, unchanged], read_count.get()),
-            ([Some(cached_quota.clone()), Some(cached_quota)], 1,),
+            ([first, unchanged, updated], read_count.get()),
+            (
+                [
+                    Some(cached_quota.clone()),
+                    Some(cached_quota),
+                    Some(refreshed_quota),
+                ],
+                2,
+            ),
         );
     }
 
