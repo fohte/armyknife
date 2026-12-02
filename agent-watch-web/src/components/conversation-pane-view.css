@@ -167,7 +167,6 @@
   font-weight: 700;
 }
 
-.conversation-repo,
 .conversation-parent,
 .conversation-pr-link {
   overflow: hidden;
@@ -193,12 +192,10 @@
   flex: 0 0 auto;
 }
 
-.conversation-repo,
 .conversation-pr-link {
   font-family: var(--font-mono);
 }
 
-.conversation-repo,
 .conversation-parent {
   color: var(--aw-text-secondary);
   font-family: var(--font-sans);
