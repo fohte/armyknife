@@ -28,6 +28,7 @@ mod proposals;
 mod queued_prompts;
 mod replacements;
 mod resolution_lock;
+mod review_document_queue;
 mod session_closures;
 mod todos;
 mod unreported_stop_checks;
@@ -87,6 +88,9 @@ pub(crate) use queued_prompts::{
 };
 pub(crate) use replacements::{
     all_unreplaced_sessions, resolve_current_session_id, save_rewind_sessions,
+};
+pub(crate) use review_document_queue::{
+    review_document_queue, review_document_queues, set_review_document_queue,
 };
 pub(crate) use session_closures::{clear_session_closed, closed_session_ids, mark_session_closed};
 #[cfg(test)]

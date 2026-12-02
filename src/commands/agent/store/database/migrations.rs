@@ -24,7 +24,7 @@ CREATE TRIGGER agent_file_delete_session
         DELETE FROM agent_file WHERE session_id = OLD.session_id;
     END;";
 
-static MIGRATION_ENTRIES: [M<'static>; 41] = [
+static MIGRATION_ENTRIES: [M<'static>; 42] = [
     M::up(
         "CREATE TABLE sessions (
             session_id TEXT PRIMARY KEY,
@@ -358,6 +358,17 @@ static MIGRATION_ENTRIES: [M<'static>; 41] = [
     M::up(
         "ALTER TABLE watch_web_session_state
          ADD COLUMN until_done_targets TEXT;",
+    ),
+    M::up(
+        "CREATE TABLE agent_review_document_queue (
+            session_id TEXT PRIMARY KEY,
+            shown_key TEXT
+        );
+        CREATE TRIGGER agent_review_document_queue_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM agent_review_document_queue WHERE session_id = OLD.session_id;
+            END;",
     ),
 ];
 

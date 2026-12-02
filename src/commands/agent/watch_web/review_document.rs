@@ -9,7 +9,7 @@ use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::commands::agent::review_queue::{ReviewDocumentQueue, review_document_queue};
+use crate::commands::agent::review_queue::{ReviewDocumentQueue, load_review_document_queue};
 use crate::commands::agent::store;
 use crate::commands::agent::types::Session;
 #[cfg(test)]
@@ -73,7 +73,7 @@ struct ReviewDocumentSaved {
 pub(super) fn router() -> Router {
     router_with_dependencies(
         store::load_session,
-        review_document_queue,
+        load_review_document_queue,
         ReviewDocumentRoots::default(),
         github_issue_title_lookup(),
         github_open_pull_request_number_lookup(),
@@ -632,7 +632,8 @@ mod tests {
     use tower::ServiceExt;
 
     use crate::commands::agent::review_queue::ReviewDocumentQueue;
-    use crate::commands::agent::types::{Engine, Session, SessionStatus};
+    use crate::commands::agent::review_queue::review_document_queue;
+    use crate::commands::agent::types::{Engine, Session, SessionStatus, TmuxInfo};
     use crate::shared::human_in_the_loop::LockGuard;
 
     use super::metadata::{ReviewDocumentKind, ReviewDocumentTarget};
@@ -641,9 +642,9 @@ mod tests {
     use super::{
         ReviewDocumentOperationLock, ReviewDocumentResponse, ReviewDocumentRoots,
         ReviewDocumentSummary, finish_ack_fifo_path, finish_request_fifo_path,
-        review_document_revision, router_with_dependencies, router_with_injected_action_executor,
-        router_with_loaders, router_with_path_roots_and_pr_number_lookup,
-        router_with_session_loader,
+        review_document_revision, review_document_session_states, router_with_dependencies,
+        router_with_injected_action_executor, router_with_loaders,
+        router_with_path_roots_and_pr_number_lookup, router_with_session_loader,
     };
 
     #[test]
@@ -884,6 +885,37 @@ mod tests {
             session,
             _review_lock: review_lock,
         }
+    }
+
+    #[rstest]
+    fn response_state_uses_stored_queue_without_tmux(active_review_document: ActiveReviewDocument) {
+        let mut session = active_review_document.session.clone();
+        session.pending_human_review_ids = BTreeSet::from([review_marker(
+            "fixture-review",
+            &active_review_document.document_path,
+            1,
+            Some("fixture-review"),
+        )]);
+        session.tmux_info = Some(TmuxInfo {
+            session_name: "fixture-session".to_string(),
+            window_name: "fixture-window".to_string(),
+            window_index: 0,
+            pane_id: "%42".to_string(),
+            socket_path: Some("/fixture/tmux.sock".to_string()),
+        });
+
+        assert_eq!(
+            review_document_session_states(&[session], |session| {
+                review_document_queue(session, Some(Some("fixture-review".to_string())))
+            }),
+            HashMap::from([(
+                "fixture-session".to_string(),
+                super::ReviewDocumentSessionState {
+                    count: 1,
+                    editor_id: Some("fixture-review".to_string()),
+                },
+            )]),
+        );
     }
 
     #[tokio::test]

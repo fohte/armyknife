@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use super::{CRIT_KEY, QueueRuntime, QueueState, Review, ReviewDocumentQueue};
 use crate::commands::agent::crit::toggle::{LiveCritPaneRuntime, show_review_pane};
 use crate::commands::agent::store;
-use crate::commands::agent::types::{Session, resolve_session_option};
+use crate::commands::agent::types::{Session, SessionStatus, resolve_session_option};
 use crate::commands::agent::{display_label, repo_name};
 use crate::infra::tmux;
 
@@ -23,30 +23,48 @@ struct CritReview {
 
 pub(crate) struct LiveQueueRuntime {
     crit: Option<CritReview>,
+    session_id: Option<String>,
 }
 
-pub(crate) fn review_document_queue(session: &Session) -> ReviewDocumentQueue {
-    let Some(tmux_info) = session.tmux_info.as_ref() else {
+pub(crate) fn review_document_queue(
+    session: &Session,
+    stored_queue: Option<Option<String>>,
+) -> ReviewDocumentQueue {
+    if session.tmux_info.is_none() {
         return ReviewDocumentQueue::Unmanaged;
     };
-    let socket_path = tmux_info.socket_path.as_deref();
-    let editors = tmux::get_pane_option_for_socket(socket_path, &tmux_info.pane_id, EDITORS_OPTION);
-    let shown = tmux::get_pane_option_for_socket(socket_path, &tmux_info.pane_id, SHOWN_OPTION);
-
-    if editors.is_some() || shown.is_some() {
-        return ReviewDocumentQueue::Managed(shown);
+    if session.status == SessionStatus::Ended || session.archived_at.is_some() {
+        return ReviewDocumentQueue::Unavailable;
     }
 
-    if tmux::is_pane_alive_for_socket(socket_path, &tmux_info.pane_id).unwrap_or(false) {
-        ReviewDocumentQueue::Unmanaged
-    } else {
-        ReviewDocumentQueue::Unavailable
+    match stored_queue {
+        Some(shown) => ReviewDocumentQueue::Managed(shown),
+        None => ReviewDocumentQueue::Unmanaged,
     }
+}
+
+pub(crate) fn load_review_document_queue(session: &Session) -> ReviewDocumentQueue {
+    let stored_queue = store::sessions_dir()
+        .and_then(|sessions_dir| {
+            store::review_document_queue_from(&sessions_dir, &session.session_id)
+        })
+        .unwrap_or_else(|error| {
+            tracing::warn!(
+                event = "agent.review_queue.state_load_failed",
+                session = %session.session_id,
+                error = %error,
+            );
+            None
+        });
+    review_document_queue(session, stored_queue)
 }
 
 impl LiveQueueRuntime {
     pub(crate) fn without_crit() -> Self {
-        Self { crit: None }
+        Self {
+            crit: None,
+            session_id: None,
+        }
     }
 
     pub(crate) fn for_session(session: &Session) -> Self {
@@ -58,7 +76,10 @@ impl LiveQueueRuntime {
                 repo_name(&session.cwd)
             ),
         });
-        Self { crit }
+        Self {
+            crit,
+            session_id: Some(session.session_id.clone()),
+        }
     }
 
     /// `None` when `pane_id` is not an agent pane, whose reviews are not queued.
@@ -111,7 +132,9 @@ impl QueueRuntime for LiveQueueRuntime {
             .then(|| serde_json::to_string(editors))
             .transpose()
             .context("failed to serialize the registered editor reviews")?;
-        set_or_unset(parent, EDITORS_OPTION, json.as_deref())
+        set_or_unset(parent, EDITORS_OPTION, json.as_deref())?;
+        let shown = tmux::get_pane_option(parent, SHOWN_OPTION);
+        self.persist_queue_state(!editors.is_empty() || shown.is_some(), shown.as_deref())
     }
 
     fn editor_alive(&self, session: &str) -> Result<bool> {
@@ -131,7 +154,12 @@ impl QueueRuntime for LiveQueueRuntime {
 
     fn set_state(&self, parent: &str, state: &QueueState) -> Result<()> {
         set_or_unset(parent, SHOWN_OPTION, state.shown.as_deref())?;
-        set_or_unset(parent, LAST_OPTION, state.last.as_deref())
+        set_or_unset(parent, LAST_OPTION, state.last.as_deref())?;
+        let editors = tmux::get_pane_option(parent, EDITORS_OPTION);
+        self.persist_queue_state(
+            editors.is_some() || state.shown.is_some(),
+            state.shown.as_deref(),
+        )
     }
 
     fn is_displayed(&self, parent: &str) -> Result<bool> {
@@ -189,5 +217,68 @@ impl QueueRuntime for LiveQueueRuntime {
         // The pane border format is evaluated on layout changes only.
         tmux::run_tmux(&["set-hook", "-R", "-t", parent, "window-layout-changed"])?;
         Ok(())
+    }
+}
+
+impl LiveQueueRuntime {
+    fn persist_queue_state(&self, managed: bool, shown_key: Option<&str>) -> Result<()> {
+        let Some(session_id) = self.session_id.as_deref() else {
+            return Ok(());
+        };
+        let sessions_dir = store::sessions_dir()?;
+        store::set_review_document_queue_from(&sessions_dir, session_id, managed, shown_key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use crate::commands::agent::test_support::deferred_stop_delegate;
+    use crate::commands::agent::types::{Session, SessionStatus, TmuxInfo};
+
+    use super::{ReviewDocumentQueue, review_document_queue};
+
+    #[rstest]
+    fn review_document_queue_uses_persisted_state_without_tmux(
+        mut deferred_stop_delegate: Session,
+    ) {
+        deferred_stop_delegate.tmux_info = Some(TmuxInfo {
+            session_name: "fixture-session".to_string(),
+            window_name: "fixture-window".to_string(),
+            window_index: 0,
+            pane_id: "%42".to_string(),
+            socket_path: Some("/fixture/tmux.sock".to_string()),
+        });
+
+        assert_eq!(
+            review_document_queue(
+                &deferred_stop_delegate,
+                Some(Some("fixture-review".to_string())),
+            ),
+            ReviewDocumentQueue::Managed(Some("fixture-review".to_string())),
+        );
+    }
+
+    #[rstest]
+    fn review_document_queue_preserves_unavailable_state_for_ended_sessions(
+        mut deferred_stop_delegate: Session,
+    ) {
+        deferred_stop_delegate.tmux_info = Some(TmuxInfo {
+            session_name: "fixture-session".to_string(),
+            window_name: "fixture-window".to_string(),
+            window_index: 0,
+            pane_id: "%42".to_string(),
+            socket_path: Some("/fixture/tmux.sock".to_string()),
+        });
+        deferred_stop_delegate.status = SessionStatus::Ended;
+
+        assert_eq!(
+            review_document_queue(
+                &deferred_stop_delegate,
+                Some(Some("fixture-review".to_string())),
+            ),
+            ReviewDocumentQueue::Unavailable,
+        );
     }
 }

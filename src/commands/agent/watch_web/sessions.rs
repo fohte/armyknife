@@ -16,7 +16,7 @@ use super::session_enrichment::{
     SessionEnrichmentCache, SessionPullRequestInfo, SessionTaskMetadata,
 };
 use crate::commands::agent::proposal::ProposalBody;
-use crate::commands::agent::review_queue::{ReviewDocumentQueue, review_document_queue};
+use crate::commands::agent::review_queue::review_document_queue;
 use crate::commands::agent::session_status;
 use crate::commands::agent::session_title::title_display_name;
 use crate::commands::agent::store;
@@ -259,6 +259,7 @@ pub(super) struct SessionSnapshot {
     revision: i64,
     sessions: Vec<Session>,
     all_sessions: Vec<Session>,
+    review_document_queues: HashMap<String, Option<String>>,
     closed_session_ids: HashSet<String>,
     web_states: Vec<store::WatchWebSessionState>,
     title_by_id: HashMap<String, String>,
@@ -384,10 +385,6 @@ trait SessionSource: Clone + Send + Sync + 'static {
         Ok(())
     }
 
-    fn review_document_queue(&self, _session: &Session) -> ReviewDocumentQueue {
-        ReviewDocumentQueue::Unmanaged
-    }
-
     fn now(&self) -> DateTime<Utc>;
 }
 
@@ -441,10 +438,6 @@ impl SessionSource for LiveSessionSource {
         let sessions_dir = store::sessions_dir()?;
         store::clear_watch_web_until_done_in(&sessions_dir, session_id, task_id, targets)?;
         Ok(())
-    }
-
-    fn review_document_queue(&self, session: &Session) -> ReviewDocumentQueue {
-        review_document_queue(session)
     }
 
     fn now(&self) -> DateTime<Utc> {
@@ -562,11 +555,16 @@ async fn list_sessions<S: SessionSource>(
         .map(|turn| (turn.session.session_id.as_str(), turn.kind))
         .collect::<HashMap<_, _>>();
     let sessions_for_review_documents = response_sessions.clone();
-    let review_document_source = source.clone();
+    let review_document_queues = snapshot.review_document_queues.clone();
     let review_document_states = tokio::task::spawn_blocking(move || {
         super::review_document::review_document_session_states(
             &sessions_for_review_documents,
-            |session| review_document_source.review_document_queue(session),
+            |session| {
+                review_document_queue(
+                    session,
+                    review_document_queues.get(&session.session_id).cloned(),
+                )
+            },
         )
     })
     .await
@@ -902,6 +900,7 @@ fn load_snapshot() -> anyhow::Result<SessionSnapshot> {
     let vibe_sessions_dir = sessions_dir.clone();
     let agent_response_timestamps = store::agent_response_timestamps_from(&sessions_dir)?;
     let session_revisions = store::session_revisions_by_session_from(&sessions_dir)?;
+    let review_document_queues = store::review_document_queues_from(&sessions_dir)?;
     let mut unanswered_proposal_titles = HashMap::new();
     let visible_session_ids = all_sessions
         .iter()
@@ -925,6 +924,7 @@ fn load_snapshot() -> anyhow::Result<SessionSnapshot> {
         revision,
         sessions,
         all_sessions,
+        review_document_queues,
         closed_session_ids,
         web_states: store::watch_web_session_states_from(&store::sessions_dir()?)?,
         title_by_id,
@@ -1062,8 +1062,6 @@ mod tests {
         message_loaders: super::super::messages::RouteLoaders,
         vibe_config: Arc<Config>,
         question_preview_error: bool,
-        review_document_queue_calls: Arc<AtomicUsize>,
-        review_document_queue_thread_id: Arc<Mutex<Option<std::thread::ThreadId>>>,
         now: DateTime<Utc>,
     }
 
@@ -1080,6 +1078,10 @@ mod tests {
                 revision,
                 sessions: self.sessions.clone(),
                 all_sessions: self.all_sessions.clone(),
+                review_document_queues: match self.session_store_dir.as_deref() {
+                    Some(sessions_dir) => store::review_document_queues_from(sessions_dir)?,
+                    None => HashMap::new(),
+                },
                 closed_session_ids: self.closed_session_ids.clone(),
                 web_states: self.web_states.clone(),
                 title_by_id: self.title_by_id.clone(),
@@ -1218,17 +1220,6 @@ mod tests {
                 }
                 Ok(summaries)
             }
-        }
-
-        fn review_document_queue(&self, _session: &Session) -> ReviewDocumentQueue {
-            self.review_document_queue_calls
-                .fetch_add(1, Ordering::Relaxed);
-            *self
-                .review_document_queue_thread_id
-                .lock()
-                .expect("review document queue thread lock should not be poisoned") =
-                Some(std::thread::current().id());
-            ReviewDocumentQueue::Unmanaged
         }
 
         fn now(&self) -> DateTime<Utc> {
@@ -1468,8 +1459,6 @@ mod tests {
             ),
             vibe_config: Arc::new(Config::default()),
             question_preview_error: false,
-            review_document_queue_calls: Arc::default(),
-            review_document_queue_thread_id: Arc::default(),
             now: Utc.timestamp_opt(1_100, 0).unwrap(),
         }
     }
@@ -3138,58 +3127,6 @@ mod tests {
         }
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
-    }
-
-    #[rstest]
-    #[tokio::test]
-    async fn sessions_route_resolves_review_document_queue_off_the_request_thread(
-        mut source: TestSessionSource,
-    ) {
-        let review_document_dir = tempfile::TempDir::new().unwrap();
-        let review_document_path = review_document_dir.path().join("fixture-document.md");
-        std::fs::write(&review_document_path, "fixture").unwrap();
-        let _review_lock =
-            crate::shared::human_in_the_loop::LockGuard::acquire(&review_document_path).unwrap();
-        source.sessions[0].pending_human_review_ids.insert(format!(
-            "fixture-review\0v2\0{}\0{}\0",
-            42,
-            review_document_path.display()
-        ));
-        let review_document_queue_calls = source.review_document_queue_calls.clone();
-        let review_document_queue_thread_id = source.review_document_queue_thread_id.clone();
-        let request_thread_id = std::thread::current().id();
-        let response = sessions_response(source).await;
-        let queue_was_resolved_off_request_thread = review_document_queue_thread_id
-            .lock()
-            .expect("review document queue thread lock should not be poisoned")
-            .as_ref()
-            .is_some_and(|thread_id| *thread_id != request_thread_id);
-
-        assert_eq!(
-            (
-                response.0,
-                review_document_queue_calls.load(Ordering::Relaxed),
-                queue_was_resolved_off_request_thread,
-            ),
-            (StatusCode::OK, 1, true),
-        );
-    }
-
-    #[rstest]
-    #[tokio::test]
-    async fn sessions_route_skips_review_document_queue_without_a_marker(
-        source: TestSessionSource,
-    ) {
-        let review_document_queue_calls = source.review_document_queue_calls.clone();
-        let response = sessions_response(source).await;
-
-        assert_eq!(
-            (
-                response.0,
-                review_document_queue_calls.load(Ordering::Relaxed)
-            ),
-            (StatusCode::OK, 0),
-        );
     }
 
     #[rstest]

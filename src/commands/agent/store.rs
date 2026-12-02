@@ -565,6 +565,28 @@ pub(crate) fn session_revisions_by_session_from(
     database::session_revisions_by_session(sessions_dir)
 }
 
+pub(crate) fn review_document_queues_from(
+    sessions_dir: &Path,
+) -> Result<HashMap<String, Option<String>>> {
+    database::review_document_queues(sessions_dir)
+}
+
+pub(crate) fn review_document_queue_from(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<Option<Option<String>>> {
+    database::review_document_queue(sessions_dir, session_id)
+}
+
+pub(crate) fn set_review_document_queue_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    managed: bool,
+    shown_key: Option<&str>,
+) -> Result<()> {
+    database::set_review_document_queue(sessions_dir, session_id, managed, shown_key)
+}
+
 pub(crate) fn add_permission_denied_from(
     sessions_dir: &Path,
     session_id: &str,
