@@ -27,7 +27,6 @@ import { useAppSessionOperations } from '#use-app-session-operations'
 import { useAppSessionProjection } from '#use-app-session-projection'
 import { useAppWindowEffects } from '#use-app-window-effects'
 import { useComposerFocus } from '#use-composer-focus'
-import { useInboxSort } from '#use-inbox-sort'
 import { useLaterDeadlineClock } from '#use-later-deadline-clock'
 import { useLaterSessionActions } from '#use-later-session-actions'
 import { useNewSession } from '#use-new-session'
@@ -117,9 +116,6 @@ function AppContent() {
   const [showAllInProgress, setShowAllInProgress] = useState(false)
   const [showAllWaiting, setShowAllWaiting] = useState(false)
   const [laterExpanded, setLaterExpanded] = useState(false)
-  const [collapsedLaterGroupIds, setCollapsedLaterGroupIds] = useState<
-    ReadonlySet<string>
-  >(() => new Set())
   const [error, setError] = useState<string | null>(null)
   const [availableVersion, setAvailableVersion] = useState<string | null>(null)
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(null)
@@ -135,46 +131,30 @@ function AppContent() {
   const toggleStatusPanel = useCallback(() => {
     setStatusPanelOpen((open) => !open)
   }, [])
-  const toggleLaterGroup = useCallback((groupId: string) => {
-    setCollapsedLaterGroupIds((current) => {
-      const next = new Set(current)
-      if (next.has(groupId)) {
-        next.delete(groupId)
-      } else {
-        next.add(groupId)
-      }
-      return next
-    })
-  }, [])
   const {
     sessionsWithElapsedTime,
     todaySessions,
     inboxSessions,
     orderedSessions,
-    filteredOrderedSessions,
-    navigableSessions,
+    collapsedLaterGroupIds,
+    toggleLaterGroup,
     savedViews,
     projects,
     workTypeNavGroups,
     needsActionCount,
+    inboxSort,
   } = useAppSessionProjection({
     optimisticSessions,
     elapsedStartedAtForSession: sessionElapsedStore.getStartedAt,
     nowMs,
     inboxFilterQuery,
     laterExpanded,
-    collapsedLaterGroupIds,
-    workTypeNavLabels,
-    view,
-    setError,
-  })
-  const inboxSort = useInboxSort({
-    orderedSessions,
-    navigableSessions,
-    filteredOrderedSessions,
     selectedId,
     setShowAllInProgress,
     setShowAllWaiting,
+    workTypeNavLabels,
+    view,
+    setError,
   })
   const {
     laterSessionId,

@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from 'react'
-import { useMemo, useRef } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 
 import { buildBoardProjects, buildWorkTypeNavGroups } from '#board-model'
 import {
@@ -10,6 +10,7 @@ import {
 import { laterSessionGroupId } from '#inbox-later-groups'
 import type { SessionHistoryState } from '#session-history'
 import type { Session } from '#types'
+import { useInboxSort } from '#use-inbox-sort'
 import { useSavedInboxViews } from '#use-saved-inbox-views'
 
 type UseAppSessionProjectionOptions = {
@@ -18,7 +19,9 @@ type UseAppSessionProjectionOptions = {
   nowMs: number
   inboxFilterQuery: string
   laterExpanded: boolean
-  collapsedLaterGroupIds: ReadonlySet<string>
+  selectedId: string | null
+  setShowAllInProgress: Dispatch<SetStateAction<boolean>>
+  setShowAllWaiting: Dispatch<SetStateAction<boolean>>
   workTypeNavLabels: Readonly<Record<string, string>>
   view: SessionHistoryState['view']
   setError: Dispatch<SetStateAction<string | null>>
@@ -30,11 +33,27 @@ export function useAppSessionProjection({
   nowMs,
   inboxFilterQuery,
   laterExpanded,
-  collapsedLaterGroupIds,
+  selectedId,
+  setShowAllInProgress,
+  setShowAllWaiting,
   workTypeNavLabels,
   view,
   setError,
 }: UseAppSessionProjectionOptions) {
+  const [collapsedLaterGroupIds, setCollapsedLaterGroupIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set())
+  const toggleLaterGroup = useCallback((groupId: string) => {
+    setCollapsedLaterGroupIds((current) => {
+      const next = new Set(current)
+      if (next.has(groupId)) {
+        next.delete(groupId)
+      } else {
+        next.add(groupId)
+      }
+      return next
+    })
+  }, [])
   const expiredSessionCache = useRef(new WeakMap<Session, Session>())
   const projectedSessions = useMemo(
     () =>
@@ -118,15 +137,24 @@ export function useAppSessionProjection({
   const needsActionCount = filteredOrderedSessions.filter(
     (session) => session.category === 'needs_action',
   ).length
+  const inboxSort = useInboxSort({
+    orderedSessions,
+    navigableSessions,
+    filteredOrderedSessions,
+    selectedId,
+    setShowAllInProgress,
+    setShowAllWaiting,
+  })
 
   return {
     sessionsWithElapsedTime: projectedSessions,
     inboxSessions,
     todaySessions,
     orderedSessions,
-    filteredOrderedSessions,
-    navigableSessions,
+    collapsedLaterGroupIds,
+    toggleLaterGroup,
     savedViews,
+    inboxSort,
     projects,
     workTypeNavGroups,
     needsActionCount,

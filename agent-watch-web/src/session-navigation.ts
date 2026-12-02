@@ -102,8 +102,8 @@ export function moveSelection(
     if (adjacentSession !== undefined) return adjacentSession.id
 
     return key === 'j'
-      ? (sessions[0]?.id ?? null)
-      : (sessions[sessions.length - 1]?.id ?? null)
+      ? (sessions[sessions.length - 1]?.id ?? null)
+      : (sessions[0]?.id ?? null)
   }
 
   const offset = key === 'j' ? 1 : -1

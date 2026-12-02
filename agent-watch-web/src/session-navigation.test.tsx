@@ -48,6 +48,19 @@ it('moves the selected row with j and k and keeps selection in bounds', () => {
   ])
 })
 
+it('clamps hidden selections to the edge in the direction of movement', () => {
+  const visibleSessions = sessions.slice(0, 2)
+  const hidden = session('sample-hidden')
+  const hiddenAtEnd = [...visibleSessions, hidden]
+  const hiddenAtStart = [hidden, ...visibleSessions]
+  const getSelections = () => [
+    moveSelection(visibleSessions, hidden.id, 'j', hiddenAtEnd),
+    moveSelection(visibleSessions, hidden.id, 'k', hiddenAtStart),
+  ]
+
+  expect(getSelections()).toEqual(['sample-b', 'sample-a'])
+})
+
 it('maps Later and Board shortcuts separately from row movement', () => {
   const getShortcutResults = () => [
     getSessionShortcutAction('B', true, 'inbox'),
