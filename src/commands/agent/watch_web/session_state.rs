@@ -1524,11 +1524,11 @@ mod tests {
                 StatusCode::BAD_GATEWAY,
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                    vec!["sample-task-prerequisite-id".to_owned()],
+                    vec!["42".to_owned()],
                 )],
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                    vec!["sample-task-prerequisite-id".to_owned()],
+                    vec!["42".to_owned()],
                 )],
                 Vec::new(),
                 Vec::new(),
