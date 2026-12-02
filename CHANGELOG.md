@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1066](https://github.com/fohte/armyknife/compare/v0.1.1065...v0.1.1066) (2026-12-02)
+
+
+### Features
+
+* **agent-watch-web:** gate long-task profiling ([#2575](https://github.com/fohte/armyknife/issues/2575)) ([1c1f061](https://github.com/fohte/armyknife/commit/1c1f061ecc8d612e3be8b5b7acd32ff13dc8589c))
+
 ## [0.1.1065](https://github.com/fohte/armyknife/compare/v0.1.1064...v0.1.1065) (2026-12-02)
 
 
