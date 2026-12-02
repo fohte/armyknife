@@ -1042,6 +1042,7 @@ mod tests {
             message_id: Some(format!("fixture-message-{id}")),
             content: content.to_string(),
             action_event_kind: None,
+            action_event_data: None,
             attachments: vec![],
             resolved: false,
             receiver_pid: None,

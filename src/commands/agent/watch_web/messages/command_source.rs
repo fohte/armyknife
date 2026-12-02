@@ -44,6 +44,7 @@ fn message_contains_markdown_source(message: &ChatItem, expected: &str) -> bool 
         } => detail.as_deref() == Some(expected) || comment.as_deref() == Some(expected),
         ChatItem::Event { .. }
         | ChatItem::UntilDoneResultEvent { .. }
+        | ChatItem::LaterUntilDoneEvent { .. }
         | ChatItem::FileAttachment { .. }
         | ChatItem::Thinking { .. }
         | ChatItem::ToolSummary { .. }

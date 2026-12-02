@@ -148,6 +148,7 @@ pub(super) async fn send_message(
             marker,
             message_id: Some(message_id),
             action_event_kind: None,
+            action_event_data: None,
             queued_content,
             message_content: content,
             queued_attachments,
@@ -196,6 +197,7 @@ pub(super) struct QueuedPromptDelivery {
     pub(super) marker: Option<String>,
     pub(super) message_id: Option<String>,
     pub(super) action_event_kind: Option<store::WatchWebActionEventKind>,
+    pub(super) action_event_data: Option<store::WatchWebActionEventData>,
     pub(super) queued_content: String,
     pub(super) message_content: String,
     pub(super) queued_attachments: Vec<store::WatchWebQueuedAttachment>,
@@ -255,6 +257,7 @@ where
         marker,
         message_id,
         action_event_kind,
+        action_event_data,
         queued_content,
         message_content,
         queued_attachments,
@@ -262,21 +265,34 @@ where
         cleanup_attachments_on_failure,
     } = delivery;
     let message_id = message_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let sent_at = Utc::now();
+    let sent_at = action_event_data
+        .as_ref()
+        .map_or_else(Utc::now, |event_data| event_data.set_at);
     let queued_prompt_id = run_blocking({
         let sessions_dir = sessions_dir.clone();
         let session_id = session.session_id.clone();
         let message_id = message_id.clone();
+        let action_event_data = action_event_data.clone();
         move || {
-            store::insert_watch_web_queued_prompt_from(
-                &sessions_dir,
-                &session_id,
-                &message_id,
-                &queued_content,
-                &queued_attachments,
-                action_event_kind,
-                sent_at,
-            )
+            if let Some(event_data) = action_event_data {
+                store::insert_watch_web_later_until_done_event_from(
+                    &sessions_dir,
+                    &session_id,
+                    &message_id,
+                    &queued_content,
+                    &event_data,
+                )
+            } else {
+                store::insert_watch_web_queued_prompt_from(
+                    &sessions_dir,
+                    &session_id,
+                    &message_id,
+                    &queued_content,
+                    &queued_attachments,
+                    action_event_kind,
+                    sent_at,
+                )
+            }
         }
     })
     .await;

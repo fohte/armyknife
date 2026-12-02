@@ -49,10 +49,23 @@ impl TqClient {
 
     /// Adds multiple task numbers, task IDs, or GitHub URLs in one update.
     pub async fn add_task_blockers(&self, task_id: &str, blockers: &[String]) -> Result<()> {
+        self.add_task_blockers_with_new(task_id, blockers)
+            .await
+            .map(|_| ())
+    }
+
+    /// Adds blockers and returns only references that were newly attached.
+    pub async fn add_task_blockers_with_new(
+        &self,
+        task_id: &str,
+        blockers: &[String],
+    ) -> Result<Vec<String>> {
         let _guard = TASK_BLOCKER_UPDATE_LOCK.lock().await;
         let details = self.task_details(task_id).await?;
-        let blocker_references = blockers_after_adding(&details, blockers);
-        self.write_task_blockers(task_id, blocker_references).await
+        let added = blockers_to_add(&details, blockers);
+        self.write_task_blockers(task_id, blockers_after_adding(&details, blockers))
+            .await?;
+        Ok(added)
     }
 
     /// Removes a task number, task ID, or GitHub URL while preserving the
@@ -60,8 +73,19 @@ impl TqClient {
     pub async fn remove_task_blocker(&self, task_id: &str, blocker: &str) -> Result<()> {
         let _guard = TASK_BLOCKER_UPDATE_LOCK.lock().await;
         let details = self.task_details(task_id).await?;
-        let blockers = blockers_after_removing(&details, blocker);
-        self.write_task_blockers(task_id, blockers).await
+        self.write_task_blockers(task_id, blockers_after_removing(&details, blocker))
+            .await
+    }
+
+    /// Removes multiple task numbers, task IDs, or GitHub URLs in one update.
+    pub async fn remove_task_blockers(&self, task_id: &str, blockers: &[String]) -> Result<()> {
+        if blockers.is_empty() {
+            return Ok(());
+        }
+        let _guard = TASK_BLOCKER_UPDATE_LOCK.lock().await;
+        let details = self.task_details(task_id).await?;
+        self.write_task_blockers(task_id, blockers_after_removing_many(&details, blockers))
+            .await
     }
 
     async fn write_task_blockers(&self, task_id: &str, blockers: Vec<String>) -> Result<()> {
@@ -81,18 +105,34 @@ impl TqClient {
 
 fn blockers_after_adding(details: &TqTaskDetails, targets: &[String]) -> Vec<String> {
     let mut references = blocker_references(details);
-    for target in targets {
-        if !contains_blocker(details, &references, target) {
-            references.push(target.clone());
-        }
-    }
+    references.extend(blockers_to_add(details, targets));
     references
 }
 
+fn blockers_to_add(details: &TqTaskDetails, targets: &[String]) -> Vec<String> {
+    let mut references = blocker_references(details);
+    let mut added = Vec::new();
+    for target in targets {
+        if !contains_blocker(details, &references, target) {
+            references.push(target.clone());
+            added.push(target.clone());
+        }
+    }
+    added
+}
+
 fn blockers_after_removing(details: &TqTaskDetails, blocker: &str) -> Vec<String> {
+    blockers_after_removing_many(details, &[blocker.to_string()])
+}
+
+fn blockers_after_removing_many(details: &TqTaskDetails, blockers: &[String]) -> Vec<String> {
     blocker_references(details)
         .into_iter()
-        .filter(|reference| !matches_blocker(details, reference, blocker))
+        .filter(|reference| {
+            !blockers
+                .iter()
+                .any(|blocker| matches_blocker(details, reference, blocker))
+        })
         .collect()
 }
 
@@ -433,6 +473,31 @@ mod tests {
                 "--blocked-by",
                 "https://github.com/example/project/issues/17",
             ],
+        );
+    }
+
+    #[test]
+    fn adding_blockers_reports_only_references_that_were_not_already_present() {
+        let details = serde_json::from_str::<TqTaskDetails>(indoc! {r#"
+            {
+              "id": "task-current",
+              "number": 41,
+              "blockedBy": [
+                { "id": "task-prerequisite", "number": 42, "title": "Prepare a component", "status": "todo" }
+              ]
+            }
+        "#})
+        .unwrap();
+
+        assert_eq!(
+            blockers_to_add(
+                &details,
+                &[
+                    "42".to_owned(),
+                    "https://github.com/example/project/pull/23".to_owned(),
+                ],
+            ),
+            vec!["https://github.com/example/project/pull/23".to_owned()],
         );
     }
 

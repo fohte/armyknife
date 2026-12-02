@@ -9,6 +9,8 @@ pub(in crate::commands::agent::watch_web) const DECISION_CHANGE_TAG: &str =
     "armyknife-decision-change";
 pub(in crate::commands::agent::watch_web) const UNTIL_DONE_CONTINUE_TAG: &str =
     "armyknife-until-done-continue";
+pub(in crate::commands::agent::watch_web) const LATER_UNTIL_DONE_STOP_MESSAGE: &str =
+    "Stop working now and wait until you receive another message.";
 
 const ACTION_MESSAGE_ID_PREFIX: &str = "armyknife-action:";
 
@@ -41,9 +43,28 @@ pub(in crate::commands::agent::watch_web) fn event_text_for_kind(
         WatchWebActionEventKind::VibeModeOff => "Vibe mode turned off".to_owned(),
         WatchWebActionEventKind::TodoCompleted
         | WatchWebActionEventKind::TodoRejected
-        | WatchWebActionEventKind::DecisionChange => one_line(body),
+        | WatchWebActionEventKind::DecisionChange
+        | WatchWebActionEventKind::LaterUntilDone => one_line(body),
         WatchWebActionEventKind::UntilDoneContinue => String::new(),
     }
+}
+
+pub(in crate::commands::agent::watch_web) fn later_until_done_event_text(
+    event_data: &crate::commands::agent::store::WatchWebActionEventData,
+) -> String {
+    let targets = event_data
+        .targets
+        .iter()
+        .map(|target| {
+            if target.title.is_empty() {
+                target.reference.as_str()
+            } else {
+                target.title.as_str()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("Later until {targets}")
 }
 
 pub(in crate::commands::agent::watch_web) fn message_content_for_kind(
@@ -57,6 +78,9 @@ pub(in crate::commands::agent::watch_web) fn message_content_for_kind(
         WatchWebActionEventKind::TodoRejected => (TODO_REJECTED_TAG, event_text),
         WatchWebActionEventKind::DecisionChange => (DECISION_CHANGE_TAG, event_text),
         WatchWebActionEventKind::UntilDoneContinue => (UNTIL_DONE_CONTINUE_TAG, event_text),
+        WatchWebActionEventKind::LaterUntilDone => {
+            return LATER_UNTIL_DONE_STOP_MESSAGE.to_owned();
+        }
     };
     format!("<{tag}>{body}</{tag}>")
 }

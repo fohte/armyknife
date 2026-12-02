@@ -83,6 +83,7 @@ mod tests {
             message_id: Some("fixture-message-id".to_owned()),
             content: "Continue the fixture task.".to_owned(),
             action_event_kind: None,
+            action_event_data: None,
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: false,
             receiver_pid: Some(4242),

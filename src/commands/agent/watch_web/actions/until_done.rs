@@ -277,6 +277,7 @@ pub(in crate::commands::agent::watch_web) async fn continue_until_done(
                             action_event_kind: Some(
                                 store::WatchWebActionEventKind::UntilDoneContinue,
                             ),
+                            action_event_data: None,
                             queued_content: String::new(),
                             message_content: message,
                             queued_attachments: Vec::new(),

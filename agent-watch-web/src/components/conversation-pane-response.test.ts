@@ -252,6 +252,64 @@ it.each([
 
 it.each([
   {
+    name: 'complete Later target metadata',
+    event: {
+      type: 'event',
+      kind: 'armyknife',
+      text: 'Later until Fixture task',
+      failed: false,
+      targets: [
+        {
+          id: 'fixture-task-id',
+          kind: 'tq_task',
+          reference: 'fixture-task-id',
+          title: 'Fixture task',
+          url: null,
+          state: 'waiting',
+        },
+      ],
+      setAt: '2026-01-02T03:04:05+00:00',
+    },
+    expected: true,
+  },
+  {
+    name: 'partial Later target metadata',
+    event: {
+      type: 'event',
+      kind: 'armyknife',
+      text: 'Later until Fixture task',
+      failed: false,
+      targets: [],
+    },
+    expected: false,
+  },
+  {
+    name: 'malformed populated Later target metadata',
+    event: {
+      type: 'event',
+      kind: 'armyknife',
+      text: 'Later until Fixture task',
+      failed: false,
+      targets: [
+        {
+          id: 'fixture-task-id',
+          kind: 'tq_task',
+          reference: 'fixture-task-id',
+          title: 'Fixture task',
+          url: null,
+          state: 'unknown',
+        },
+      ],
+      setAt: '2026-01-02T03:04:05+00:00',
+    },
+    expected: false,
+  },
+])('validates $name in event items', ({ event, expected }) => {
+  expect(isConversationResponse(response(event))).toEqual(expected)
+})
+
+it.each([
+  {
     name: 'string IDs',
     confirmedQueuedPromptIds: ['fixture-message-id'],
     expected: true,

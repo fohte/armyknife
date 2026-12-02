@@ -479,6 +479,7 @@ mod tests {
                     message_id: Some(launch_session_id.clone()),
                     content: "Inspect this image.".to_string(),
                     action_event_kind: None,
+                    action_event_data: None,
                     attachments: vec![store::WatchWebQueuedAttachment::Image {
                         source: format!("/api/images/{image_name}"),
                         path: Some(saved_path.to_string_lossy().into_owned()),

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1070](https://github.com/fohte/armyknife/compare/v0.1.1069...v0.1.1070) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** stop sessions in Later ([#2583](https://github.com/fohte/armyknife/issues/2583)) ([4f081cd](https://github.com/fohte/armyknife/commit/4f081cde68fd51b6926ac17c88bb1efdf6286c4f))
+
 ## [0.1.1069](https://github.com/fohte/armyknife/compare/v0.1.1068...v0.1.1069) (2026-12-02)
 
 
