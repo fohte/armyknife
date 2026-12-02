@@ -1,11 +1,17 @@
+#[cfg(test)]
 use std::collections::HashMap;
+#[cfg(test)]
 use std::path::Path;
 
-use anyhow::{Result, anyhow};
+use anyhow::Result;
+#[cfg(test)]
+use anyhow::anyhow;
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, params};
 
-use super::{open_connection, validate_session_id};
+#[cfg(test)]
+use super::open_connection;
+use super::validate_session_id;
 
 pub(crate) fn record_agent_response_at(
     connection: &Connection,
@@ -23,6 +29,7 @@ pub(crate) fn record_agent_response_at(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn agent_response_timestamps(
     sessions_dir: &Path,
 ) -> Result<HashMap<String, DateTime<Utc>>> {

@@ -393,13 +393,15 @@ trait SessionSource: Clone + Send + Sync + 'static {
 
 #[derive(Clone)]
 struct LiveSessionSource {
+    store: store::WatchWebReadStore,
     enrichment: SessionEnrichmentCache,
     message_loaders: super::messages::RouteLoaders,
 }
 
 impl SessionSource for LiveSessionSource {
     async fn load_snapshot(&self) -> anyhow::Result<SessionSnapshot> {
-        tokio::task::spawn_blocking(load_snapshot).await?
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || load_snapshot(&store)).await?
     }
 
     async fn question_previews(
@@ -453,10 +455,12 @@ impl SessionSource for LiveSessionSource {
 }
 
 pub(super) fn router(
+    store: store::WatchWebReadStore,
     enrichment: SessionEnrichmentCache,
     message_loaders: super::messages::RouteLoaders,
 ) -> Router {
     router_with_source(LiveSessionSource {
+        store,
         enrichment,
         message_loaders,
     })
@@ -877,13 +881,13 @@ async fn list_sessions<S: SessionSource>(
     )?))
 }
 
-fn load_snapshot() -> anyhow::Result<SessionSnapshot> {
+fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<SessionSnapshot> {
     let sessions = session_status::list_sessions_with_bg_run_status()?;
     let sessions_by_id = sessions
         .iter()
         .map(|session| (session.session_id.as_str(), session))
         .collect::<HashMap<_, _>>();
-    let mut all_sessions = store::list_all_sessions()?;
+    let mut all_sessions = read_store.list_all_sessions()?;
     for session in &mut all_sessions {
         if let Some(active_session) = sessions_by_id.get(session.session_id.as_str()) {
             *session = (*active_session).clone();
@@ -891,32 +895,29 @@ fn load_snapshot() -> anyhow::Result<SessionSnapshot> {
             session_status::include_pending_status(session);
         }
     }
-    let revision = store::session_store_revision()?;
+    let revision = read_store.session_store_revision()?;
     let title_by_id = all_sessions
         .iter()
         .map(|session| (session.session_id.clone(), title_display_name(session)))
         .collect();
     let repo_by_id =
         resolve_repos_for_sessions(&sessions, &all_sessions, repo_name_cache(), resolve_repo);
-    let sessions_dir = store::sessions_dir()?;
-    let vibe_sessions_dir = sessions_dir.clone();
-    let agent_response_timestamps = store::agent_response_timestamps_from(&sessions_dir)?;
-    let session_revisions = store::session_revisions_by_session_from(&sessions_dir)?;
+    let agent_response_timestamps = read_store.agent_response_timestamps()?;
+    let session_revisions = read_store.session_revisions_by_session()?;
     let mut unanswered_proposal_titles = HashMap::new();
     let visible_session_ids = all_sessions
         .iter()
         .map(|session| session.session_id.clone())
         .collect::<Vec<_>>();
-    for (session_id, body) in store::unanswered_agent_proposal_bodies(&visible_session_ids)? {
+    for (session_id, body) in read_store.unanswered_agent_proposal_bodies(&visible_session_ids)? {
         let proposal: ProposalBody = serde_json::from_str(&body)?;
         unanswered_proposal_titles
             .entry(session_id)
             .or_insert(proposal.title);
     }
-    let (unanswered_todo_titles, folded_todo_summaries) = summarize_todos(
-        store::incomplete_agent_todo_titles_from(&sessions_dir, &visible_session_ids)?,
-    );
-    let closed_session_ids = store::closed_session_ids_from(&sessions_dir)?;
+    let (unanswered_todo_titles, folded_todo_summaries) =
+        summarize_todos(read_store.incomplete_agent_todo_titles(&visible_session_ids)?);
+    let closed_session_ids = read_store.closed_session_ids()?;
 
     let mut config = config::load_config_or_default();
     let agent_config = std::mem::take(&mut config.agent);
@@ -926,7 +927,7 @@ fn load_snapshot() -> anyhow::Result<SessionSnapshot> {
         sessions,
         all_sessions,
         closed_session_ids,
-        web_states: store::watch_web_session_states_from(&store::sessions_dir()?)?,
+        web_states: read_store.watch_web_session_states()?,
         title_by_id,
         repo_by_id,
         session_revisions,
@@ -936,9 +937,10 @@ fn load_snapshot() -> anyhow::Result<SessionSnapshot> {
         folded_todo_summaries,
         agent_config,
         vibe_config: Arc::new(config),
-        vibe_ancestor_loader: Arc::new(move |session_id| {
-            store::load_session_from(&vibe_sessions_dir, session_id)
-        }),
+        vibe_ancestor_loader: {
+            let read_store = read_store.clone();
+            Arc::new(move |session_id| read_store.load_session(session_id))
+        },
     })
 }
 

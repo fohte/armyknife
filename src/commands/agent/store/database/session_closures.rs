@@ -1,3 +1,4 @@
+#[cfg(test)]
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -40,6 +41,7 @@ pub(crate) fn clear_session_closed(sessions_dir: &Path, session_id: &str) -> Res
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn closed_session_ids(sessions_dir: &Path) -> Result<HashSet<String>> {
     if !sessions_dir.exists() {
         return Ok(HashSet::new());

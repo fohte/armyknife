@@ -1,5 +1,7 @@
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+#[cfg(test)]
+use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
@@ -33,9 +35,11 @@ mod todos;
 mod unreported_stop_checks;
 mod vibe_setting_revision;
 mod wake;
+mod watch_web_reader;
 mod web_state;
 mod withdrawal_reason;
 
+#[cfg(test)]
 pub(crate) use activity::agent_response_timestamps;
 pub(crate) use agent_files::AgentFile;
 pub(crate) use agent_files::{agent_file, agent_files};
@@ -69,11 +73,12 @@ pub(crate) use permission_requests::{
 };
 #[cfg(test)]
 pub(crate) use proposals::resolve_agent_proposal;
+#[cfg(test)]
+pub(crate) use proposals::unanswered_agent_proposal_bodies;
 pub(crate) use proposals::{AgentProposal, ProposalResolution};
 pub(crate) use proposals::{
     add_agent_proposal, agent_proposals, edit_agent_proposal, lock_agent_proposal_resolution,
-    resolve_agent_proposal_with_reason, unanswered_agent_proposal_bodies,
-    write_agent_proposal_answer_at,
+    resolve_agent_proposal_with_reason, write_agent_proposal_answer_at,
 };
 pub(crate) use queued_prompts::{
     WatchWebActionEventKind, WatchWebQueuedAttachment, WatchWebQueuedPrompt,
@@ -88,16 +93,20 @@ pub(crate) use queued_prompts::{
 pub(crate) use replacements::{
     all_unreplaced_sessions, resolve_current_session_id, save_rewind_sessions,
 };
-pub(crate) use session_closures::{clear_session_closed, closed_session_ids, mark_session_closed};
+#[cfg(test)]
+pub(crate) use session_closures::closed_session_ids;
+pub(crate) use session_closures::{clear_session_closed, mark_session_closed};
+#[cfg(test)]
+pub(crate) use todos::incomplete_agent_todo_titles;
 #[cfg(test)]
 pub(crate) use todos::resolve_agent_todo;
 pub(crate) use todos::{AgentTodo, TodoResolution};
 pub(crate) use todos::{
-    add_agent_todo, agent_todos, edit_agent_todo, has_incomplete_todos,
-    incomplete_agent_todo_titles, lock_agent_todo_resolution, resolve_agent_todo_at,
-    resolve_agent_todo_at_with_reason, set_agent_todo_folded,
+    add_agent_todo, agent_todos, edit_agent_todo, has_incomplete_todos, lock_agent_todo_resolution,
+    resolve_agent_todo_at, resolve_agent_todo_at_with_reason, set_agent_todo_folded,
 };
 pub(crate) use unreported_stop_checks::check_unreported_stop;
+pub(crate) use watch_web_reader::WatchWebReadConnection;
 pub(crate) use web_state::WatchWebSessionState;
 pub(crate) use web_state::set_watch_web_compacting;
 pub(super) use web_state::{
@@ -519,6 +528,7 @@ pub(crate) fn session_store_revision(sessions_dir: &Path) -> Result<i64> {
     read_revision(&connection)
 }
 
+#[cfg(test)]
 pub(crate) fn session_revisions_by_session(sessions_dir: &Path) -> Result<HashMap<String, i64>> {
     if !sessions_dir.exists() {
         return Ok(HashMap::new());

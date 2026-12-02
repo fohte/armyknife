@@ -111,6 +111,7 @@ fn merge_rate_limits(current: RateLimits, previous: RateLimits) -> RateLimits {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn usage_snapshots_from(sessions_dir: &Path) -> Result<Vec<SessionUsage>> {
     let connection = database::open_usage_connection(sessions_dir)?;
     let mut statement =
@@ -120,6 +121,7 @@ pub(crate) fn usage_snapshots_from(sessions_dir: &Path) -> Result<Vec<SessionUsa
         .collect()
 }
 
+#[cfg(test)]
 pub(crate) fn engine_quotas_from(sessions_dir: &Path) -> Result<Vec<EngineQuota>> {
     let connection = database::open_usage_connection(sessions_dir)?;
     let mut statement =

@@ -209,6 +209,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
     ensure_port_allowed(args.port, own_session_id.as_deref())?;
     let is_agent_session = own_session_id.is_some();
     let sessions_dir = store::sessions_dir()?;
+    let read_store = store::WatchWebReadStore::open(&sessions_dir)?;
     let session_store_watcher = SessionStoreWatcher::start_or_warn(&sessions_dir);
     let session_store_watcher_available = session_store_watcher.is_some();
 
@@ -238,6 +239,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
         let session_store_events =
             SessionStoreWatcher::subscribe_or_closed(session_store_watcher.as_ref());
         let relay_session_store_events = session_store_events.resubscribe();
+        let server_read_store = read_store.clone();
         let watch_web_server = async move {
             let (relay_shutdown_sender, relay_shutdown_receiver) = watch::channel(false);
             // Relay registrations are shared, so a development process must not reconcile them.
@@ -252,6 +254,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
             let result = axum::serve(
                 listener,
                 app(
+                    server_read_store,
                     restart_receiver,
                     SessionStoreWatch {
                         events: session_store_events,
@@ -334,6 +337,7 @@ async fn process_shutdown_signal() {
 }
 
 fn app(
+    read_store: store::WatchWebReadStore,
     restart_signal: watch::Receiver<bool>,
     session_store_watch: SessionStoreWatch,
     output_shutdown_signal: watch::Receiver<bool>,
@@ -341,6 +345,7 @@ fn app(
 ) -> Router {
     app_with_assets_and_queued_prompt_loaders_and_restart_signal(
         &assets::DIST,
+        read_store,
         store::load_session,
         store::watch_web_user_marker,
         messages::RouteLoaders::new(
@@ -408,6 +413,7 @@ fn app_with_assets_and_loader_and_restart_signal(
 ) -> Router {
     app_with_assets_and_queued_prompt_loaders_and_restart_signal(
         dist,
+        test_watch_web_read_store(),
         load_session,
         load_user_marker,
         messages::RouteLoaders::new(
@@ -426,12 +432,18 @@ fn app_with_assets_and_loader_and_restart_signal(
     )
 }
 
+#[cfg(test)]
+fn test_watch_web_read_store() -> store::WatchWebReadStore {
+    store::WatchWebReadStore::open_temporary().expect("watch-web read store should open")
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "Keep the router dependencies explicit while adding the optional tq event subscription"
 )]
 fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     dist: &'static Dir<'static>,
+    read_store: store::WatchWebReadStore,
     load_session: impl Fn(&str) -> anyhow::Result<Option<Session>> + Send + Sync + 'static,
     load_user_marker: impl Fn(&str) -> anyhow::Result<Option<String>> + Send + Sync + 'static,
     loaders: messages::RouteLoaders,
@@ -456,11 +468,16 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     let api = Router::new()
         .merge(actions::router(loaders.clone(), enrichment_updates.clone()))
         .merge(session_state::router(session_enrichment.clone()))
-        .merge(sessions::router(session_enrichment, loaders.clone()))
+        .merge(sessions::router(
+            read_store.clone(),
+            session_enrichment,
+            loaders.clone(),
+        ))
         .merge(freeze_profiler::router())
         .merge(directories::router())
         .merge(model_options::router())
         .merge(events::router(
+            read_store,
             enrichment_updates,
             restart_signal,
             session_store_events,
@@ -519,7 +536,8 @@ mod tests {
         app_with_assets, app_with_assets_and_loader,
         app_with_assets_and_queued_prompt_loaders_and_restart_signal, bind_listener,
         compression_layer, ensure_port_allowed, forward_tq_events, open_browser_on_startup,
-        restart_args_with_port, start_web_ui_relay_manager_if_allowed, watch_web_url,
+        restart_args_with_port, start_web_ui_relay_manager_if_allowed, test_watch_web_read_store,
+        watch_web_url,
     };
     use crate::cli::{Cli, Commands};
     use crate::commands::agent::AgentCommands;
@@ -809,6 +827,7 @@ mod tests {
         #[case] expected_body: &str,
     ) {
         let response = app(
+            test_watch_web_read_store(),
             watch::channel(false).1,
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,
@@ -910,6 +929,7 @@ mod tests {
         });
         let router = app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             &TEST_DIST,
+            test_watch_web_read_store(),
             move |session_id| Ok((session_id == "fixture-session").then(|| fixture_session.clone())),
             |_| Ok(None),
             loaders,
@@ -1110,6 +1130,7 @@ mod tests {
     #[tokio::test]
     async fn matching_origin_reaches_the_action_route() {
         let response = app(
+            test_watch_web_read_store(),
             watch::channel(false).1,
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,

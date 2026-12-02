@@ -6,7 +6,9 @@ use super::resolution_lock::lock_resolution_file;
 use super::{bump_session_revision, open_connection, validate_session_id};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use rusqlite::{TransactionBehavior, params, params_from_iter};
+#[cfg(test)]
+use rusqlite::params_from_iter;
+use rusqlite::{TransactionBehavior, params};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AgentProposal {
@@ -100,6 +102,7 @@ pub(crate) fn edit_agent_proposal(
     Ok(changed > 0)
 }
 
+#[cfg(test)]
 pub(crate) fn unanswered_agent_proposal_bodies(
     sessions_dir: &Path,
     session_ids: &[String],

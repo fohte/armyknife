@@ -6,7 +6,9 @@ use super::resolution_lock::lock_resolution_file;
 use super::{bump_session_revision, open_connection, validate_session_id};
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, TransactionBehavior, params, params_from_iter};
+#[cfg(test)]
+use rusqlite::params_from_iter;
+use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,6 +195,7 @@ pub(crate) fn agent_todos(sessions_dir: &Path, session_id: &str) -> Result<Vec<A
     .collect()
 }
 
+#[cfg(test)]
 pub(crate) fn incomplete_agent_todo_titles(
     sessions_dir: &Path,
     session_ids: &[String],
