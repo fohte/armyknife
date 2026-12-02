@@ -8,7 +8,7 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 WORKTREE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
-TARGET_ROOT="$WORKTREE_ROOT/target"
+TARGET_ROOT="${CARGO_TARGET_DIR:-$WORKTREE_ROOT/target}"
 TARGET_DEBUG="$TARGET_ROOT/debug"
 STAGING_ROOT=""
 OWNER_MARKER_NAME=""

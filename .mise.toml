@@ -1,6 +1,6 @@
 [env]
 # Share target dir across worktrees to avoid full recompilation
-CARGO_TARGET_DIR = "{{ exec(command='git rev-parse --path-format=absolute --git-common-dir') | dirname }}/target"
+CARGO_TARGET_DIR = "{{ exec(command='git worktree list --porcelain | head -n 1 | cut -c 10-') }}/target"
 
 [tools]
 lefthook = "2.2.2"
