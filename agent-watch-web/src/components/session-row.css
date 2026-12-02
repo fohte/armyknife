@@ -144,6 +144,10 @@
   white-space: nowrap;
 }
 
+.session-row-content[data-until-done-outcome='failed'] .session-preview {
+  color: var(--aw-color-error);
+}
+
 .session-row-content .session-meta-line,
 .session-row-content .session-repo-line {
   display: flex;

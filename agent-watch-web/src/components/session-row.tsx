@@ -18,6 +18,7 @@ import { VibeIndicator } from '#components/vibe-indicator'
 import { sessionKindIcon } from '#session-kind-label'
 import { formatLinkedTaskCount } from '#session-task-count'
 import type { Session, SessionTask } from '#types'
+import { untilDoneResultPreview } from '#until-done-presentation'
 import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
 
 export type SessionRowData = Pick<
@@ -43,6 +44,7 @@ export type SessionRowData = Pick<
       | 'vibeMode'
       | 'isWaitingForCritReview'
       | 'waitingReason'
+      | 'untilDoneResult'
       | 'todoLaterCount'
       | 'todoLaterTitle'
     >
@@ -185,8 +187,12 @@ export const SessionRow = memo(function SessionRow({
           )
           .join(' · ')
       : null
+  const untilDonePreview = session.untilDoneResult
+    ? untilDoneResultPreview(session.untilDoneResult)
+    : null
   const rowPreview = [
-    critReviewReason ??
+    untilDonePreview ??
+      critReviewReason ??
       (session.category === 'waiting' &&
       (density === 'full' || showWaitingReason)
         ? session.waitingReason
@@ -208,6 +214,7 @@ export const SessionRow = memo(function SessionRow({
     <div
       className={`session-row-content density-${density}${isMobile ? ' is-mobile' : ''}${showStatus ? '' : ' without-status'}`}
       data-session-row-content=""
+      data-until-done-outcome={session.untilDoneResult?.outcome}
     >
       {showStatus ? (
         <span

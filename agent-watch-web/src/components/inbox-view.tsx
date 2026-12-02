@@ -5,12 +5,12 @@ import { Filter, X } from 'lucide-react'
 import { type ReactNode, useCallback, useState } from 'react'
 
 import { InboxFilterBar } from '#components/inbox-filter-bar'
-import { InboxSessionList } from '#components/inbox-session-list'
 import { InboxSortControl } from '#components/inbox-sort-control'
 import { InboxViewDialogLayers } from '#components/inbox-view-dialog-layers'
 import { MobileNavigationActions } from '#components/mobile-navigation-actions'
 import { MobileTodoLaterCount } from '#components/mobile-todo-later-count'
 import { filterInboxSessions, parseInboxFilterQuery } from '#inbox-filter'
+import { InboxLaterContent } from '#inbox-later-content'
 import { renderInboxSessionSection } from '#inbox-session-section'
 import { type InboxSort, sortInboxSessions } from '#inbox-sort'
 import { sumTodoLaterCount } from '#inbox-todo-later-count'
@@ -379,13 +379,12 @@ export function InboxView({
           ) : null}
         </Button>
         {laterExpanded && later.length > 0 ? (
-          <InboxSessionList
+          <InboxLaterContent
             sessions={later}
             selectedId={selectedId}
             onSelect={onSelect}
             isMobile={isMobile}
             groupByProject={inboxSort === 'project'}
-            className="later-session-list"
             onLater={onLater}
             onCloseSession={onCloseSession}
             onOpenActions={setActionSheetSession}

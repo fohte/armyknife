@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { InboxView } from '#components/inbox-view'
 import { type InboxSort, readInboxSort, writeInboxSort } from '#inbox-sort'
-import type { Session } from '#types'
+import type { Session, UntilDoneTarget } from '#types'
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -179,6 +179,30 @@ function waitingSession(
     parent: null,
     ancestorSessionIds: [],
     pullRequest: null,
+  }
+}
+
+function laterSessionWithWait(
+  id: string,
+  title: string,
+  targets: UntilDoneTarget[],
+): Session {
+  return {
+    id,
+    category: 'later',
+    isPaused: false,
+    kind: null,
+    title,
+    preview: null,
+    elapsedSeconds: 30,
+    unread: false,
+    task: null,
+    repo: 'sample-org/service',
+    project: 'web-app',
+    parent: null,
+    ancestorSessionIds: [],
+    pullRequest: null,
+    untilDone: { waiting: true, taskId: 'fixture-wait-task', targets },
   }
 }
 
@@ -385,6 +409,127 @@ it('shows waiting sessions in their own inbox section with the status note', () 
     title: 'Wait for the integration check',
     reason: 'Waiting for CI to finish',
     statusLabel: 'Waiting',
+  })
+})
+
+it('shows wait groups before timed Later sessions', () => {
+  const pullRequest: UntilDoneTarget = {
+    id: 'https://example.test/org/service/pull/6817',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/org/service/pull/6817',
+    title: 'Retry uploads after a rate limit',
+    url: 'https://example.test/org/service/pull/6817',
+    state: 'resolved',
+  }
+  const task: UntilDoneTarget = {
+    id: 'fixture-task-6818',
+    kind: 'tq_task',
+    reference: '6818',
+    title: 'Set a retry limit',
+    url: null,
+    state: 'waiting',
+  }
+  renderInbox({
+    sessions: [
+      laterSessionWithWait('sample-wait-group', 'Continue after the check', [
+        pullRequest,
+        task,
+      ]),
+      {
+        ...laterSessionWithWait(
+          'sample-timed-later',
+          'Check the next window',
+          [],
+        ),
+        untilDone: { waiting: false, targets: [] },
+      },
+    ],
+  })
+
+  const snapshot = () => ({
+    groups: Array.from(container.querySelectorAll('.later-group'), (group) => ({
+      label: group.getAttribute('aria-label'),
+      targets: Array.from(
+        group.querySelectorAll('.later-group-item'),
+        (item) => ({
+          reference: item.querySelector('.later-group-reference')?.textContent,
+          state: item.querySelector('.later-group-state')?.textContent,
+          status: item.getAttribute('data-status'),
+        }),
+      ),
+      sessionTitles: Array.from(
+        group.querySelectorAll('.session-title'),
+        (title) => title.textContent,
+      ),
+      leftCount: group.querySelector('.later-group-left-count')?.textContent,
+    })),
+    laterContentOrder: Array.from(
+      container.querySelectorAll('.later-group, .later-session-list'),
+      (element) =>
+        element.classList.contains('later-group')
+          ? 'wait-group'
+          : 'timed-later',
+    ),
+    timedLaterTitles: Array.from(
+      container.querySelectorAll('.later-session-list .session-title'),
+      (title) => title.textContent,
+    ),
+  })
+
+  expect(snapshot()).toEqual({
+    groups: [
+      {
+        label: 'Waiting for PR #6817 and tq #6818',
+        targets: [
+          { reference: 'PR #6817', state: 'Done', status: 'done' },
+          { reference: 'tq #6818', state: 'Waiting', status: 'waiting' },
+        ],
+        sessionTitles: ['Continue after the check'],
+        leftCount: '1 left',
+      },
+    ],
+    laterContentOrder: ['wait-group', 'timed-later'],
+    timedLaterTitles: ['Check the next window'],
+  })
+})
+
+it('returns a failed wait to Needs action with its result preview', () => {
+  const failedTarget: UntilDoneTarget = {
+    id: 'https://example.test/org/service/pull/6820',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/org/service/pull/6820',
+    title: 'Handle a retry limit',
+    url: 'https://example.test/org/service/pull/6820',
+    state: 'failed',
+  }
+  const failedSession: Session = {
+    ...waitingSession('sample-failed-wait', 'Review the failed change'),
+    category: 'needs_action',
+    untilDoneResult: {
+      outcome: 'failed',
+      taskId: 'fixture-wait-task',
+      targets: [failedTarget],
+      occurredAt: '2030-05-02T10:00:00.000Z',
+      reason: 'The pull request closed before merging.',
+    },
+  }
+
+  renderInbox({ sessions: [failedSession] })
+
+  const snapshot = () => ({
+    title: container.querySelector('.needs-action-section .session-title')
+      ?.textContent,
+    preview: container.querySelector('.needs-action-section .session-preview')
+      ?.textContent,
+    outcome: container
+      .querySelector('.needs-action-section [data-until-done-outcome]')
+      ?.getAttribute('data-until-done-outcome'),
+  })
+
+  expect(snapshot()).toEqual({
+    title: 'Review the failed change',
+    preview: '! PR #6820 was closed without merging · Wait failed',
+    outcome: 'failed',
   })
 })
 

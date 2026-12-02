@@ -545,6 +545,158 @@ export const IPhoneInboxHasNoLaterSessions: Story = {
   ],
 }
 
+const waitingPullRequest = {
+  id: 'https://example.test/org/service/pull/6817',
+  kind: 'github_pull_request',
+  reference: 'https://example.test/org/service/pull/6817',
+  title: 'Retry uploads after a rate limit',
+  url: 'https://example.test/org/service/pull/6817',
+  state: 'waiting',
+} as const
+
+const waitingTask = {
+  id: 'fixture-task-6818',
+  kind: 'tq_task',
+  reference: '6818',
+  title: 'Set a retry limit',
+  url: null,
+  state: 'waiting',
+} as const
+
+const laterGroupSessions: Session[] = [
+  sampleSession(
+    'fixture-later-session-a',
+    'later',
+    'Review upload retry behavior',
+    {
+      untilDone: {
+        waiting: true,
+        taskId: 'fixture-wait-6817',
+        targets: [waitingPullRequest, waitingTask],
+      },
+    },
+  ),
+  sampleSession('fixture-later-session-b', 'later', 'Add retry coverage', {
+    untilDone: {
+      waiting: true,
+      taskId: 'fixture-wait-6817',
+      targets: [waitingPullRequest, waitingTask],
+    },
+  }),
+  sampleSession(
+    'fixture-timed-later-session',
+    'later',
+    'Check the next deployment window',
+    { laterUntil: '2030-05-02T10:00:00.000Z' },
+  ),
+]
+
+export const LaterGroupsShowTheirWaitingTargets: Story = {
+  name: 'The desktop Later section groups sessions by their waiting targets',
+  args: {
+    sessions: laterGroupSessions,
+    selectedId: null,
+    laterExpanded: true,
+    todaySessions: [],
+  },
+}
+
+export const IPhoneLaterGroupsShowTheirWaitingTargets: Story = {
+  name: 'The iPhone Later section shows grouped waits before timed sessions',
+  args: {
+    isMobile: true,
+    sessions: laterGroupSessions,
+    selectedId: null,
+    laterExpanded: true,
+    todaySessions: [],
+  },
+  decorators: [iPhoneViewportDecorator],
+}
+
+const partlyResolvedLaterSession = sampleSession(
+  'fixture-partly-resolved-later-session',
+  'later',
+  'Continue after the remaining check',
+  {
+    untilDone: {
+      waiting: true,
+      taskId: 'fixture-wait-6819',
+      targets: [
+        {
+          ...waitingPullRequest,
+          state: 'resolved',
+        },
+        {
+          ...waitingTask,
+          state: 'waiting',
+        },
+      ],
+    },
+  },
+)
+
+export const LaterGroupShowsOneCompletedTarget: Story = {
+  name: 'The desktop Later group marks one target done and one still waiting',
+  args: {
+    sessions: [partlyResolvedLaterSession],
+    selectedId: null,
+    laterExpanded: true,
+    todaySessions: [],
+  },
+}
+
+export const IPhoneLaterGroupShowsOneCompletedTarget: Story = {
+  name: 'The iPhone Later group shows one completed target and one left',
+  args: {
+    isMobile: true,
+    sessions: [partlyResolvedLaterSession],
+    selectedId: null,
+    laterExpanded: true,
+    todaySessions: [],
+  },
+  decorators: [iPhoneViewportDecorator],
+}
+
+const failedWaitTarget = {
+  ...waitingPullRequest,
+  state: 'failed',
+} as const
+
+const failedWaitSession = sampleSession(
+  'fixture-failed-wait-session',
+  'needs_action',
+  'Review the failed upload change',
+  {
+    untilDoneResult: {
+      outcome: 'failed',
+      taskId: 'fixture-wait-6817',
+      targets: [failedWaitTarget],
+      occurredAt: '2030-05-02T10:00:00.000Z',
+      reason: 'The pull request closed before merging.',
+    },
+  },
+)
+
+export const InboxShowsAFailedWait: Story = {
+  name: 'The inbox marks a failed wait in red under Needs action',
+  args: {
+    sessions: [failedWaitSession],
+    selectedId: null,
+    todaySessions: [],
+  },
+}
+
+export const IPhoneInboxShowsAFailedWait: Story = {
+  name: 'The iPhone inbox marks a failed wait in red under Needs action',
+  args: {
+    isMobile: true,
+    sessions: [failedWaitSession],
+    selectedId: null,
+    todaySessions: [],
+  },
+  decorators: [iPhoneViewportDecorator],
+}
+
 export const IPhoneInboxShowsExpandedProgress: Story = {
   name: 'The iPhone inbox shows expanded active sessions',
   args: {
