@@ -14,11 +14,10 @@ pub(crate) fn record_review_state(
     validate_session_id(session_id)?;
     let connection = open_connection(sessions_dir)?;
     connection.execute(
-        "INSERT INTO agent_review_state (session_id, pane_id, has_editors, managed, shown)
-         VALUES (?1, ?2, 0, ?3 IS NOT NULL, ?3)
+        "INSERT INTO agent_review_state (session_id, pane_id, has_editors, shown)
+         VALUES (?1, ?2, 0, ?3)
          ON CONFLICT(session_id) DO UPDATE SET
             pane_id = excluded.pane_id,
-            managed = agent_review_state.has_editors OR excluded.shown IS NOT NULL,
             shown = excluded.shown",
         params![session_id, pane_id, shown],
     )?;
@@ -33,27 +32,14 @@ pub(crate) fn record_review_editor_state(
 ) -> Result<()> {
     validate_session_id(session_id)?;
     let connection = open_connection(sessions_dir)?;
-    if has_editors {
-        connection.execute(
-            "INSERT INTO agent_review_state (session_id, pane_id, has_editors, managed, shown)
-             VALUES (?1, ?2, 1, 1, NULL)
-             ON CONFLICT(session_id) DO UPDATE SET
-                pane_id = excluded.pane_id,
-                has_editors = 1,
-                managed = 1",
-            rusqlite::params![session_id, pane_id],
-        )?;
-    } else {
-        connection.execute(
-            "INSERT INTO agent_review_state (session_id, pane_id, has_editors, managed, shown)
-             VALUES (?1, ?2, 0, 0, NULL)
-             ON CONFLICT(session_id) DO UPDATE SET
-                pane_id = excluded.pane_id,
-                has_editors = 0,
-                managed = agent_review_state.shown IS NOT NULL",
-            rusqlite::params![session_id, pane_id],
-        )?;
-    }
+    connection.execute(
+        "INSERT INTO agent_review_state (session_id, pane_id, has_editors, shown)
+         VALUES (?1, ?2, ?3, NULL)
+         ON CONFLICT(session_id) DO UPDATE SET
+            pane_id = excluded.pane_id,
+            has_editors = excluded.has_editors",
+        rusqlite::params![session_id, pane_id, has_editors],
+    )?;
     Ok(())
 }
 
@@ -88,7 +74,7 @@ mod tests {
         let connection = open_connection(sessions_dir.path()).expect("database should open");
         let actual = connection
             .query_row(
-                "SELECT session_id, pane_id, has_editors, managed, shown
+                "SELECT session_id, pane_id, has_editors, shown
                  FROM agent_review_state WHERE session_id = ?1",
                 [session_id],
                 |row| {
@@ -96,8 +82,7 @@ mod tests {
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
                         row.get::<_, bool>(2)?,
-                        row.get::<_, bool>(3)?,
-                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, Option<String>>(3)?,
                     ))
                 },
             )
@@ -109,22 +94,20 @@ mod tests {
                 session_id.to_string(),
                 "%8".to_string(),
                 has_editors,
-                has_editors || shown.is_some(),
                 shown.map(str::to_string),
             ),
         );
     }
 
     #[rstest]
-    #[case::hidden_queue(true, None, false, false, None)]
-    #[case::shown_crit(false, Some("crit"), false, true, Some("crit"))]
-    #[case::registered_editor(false, None, true, true, None)]
+    #[case::hidden_queue(true, None, false, None)]
+    #[case::shown_crit(false, Some("crit"), false, Some("crit"))]
+    #[case::registered_editor(false, None, true, None)]
     fn updates_editor_presence_without_changing_shown(
         sessions_dir: TempDir,
         #[case] initial_has_editors: bool,
         #[case] initial_shown: Option<&str>,
         #[case] has_editors: bool,
-        #[case] expected_managed: bool,
         #[case] expected_shown: Option<&str>,
     ) {
         let session_id = "fixture-session";
@@ -138,7 +121,7 @@ mod tests {
         let connection = open_connection(sessions_dir.path()).expect("database should open");
         let actual = connection
             .query_row(
-                "SELECT session_id, pane_id, has_editors, managed, shown
+                "SELECT session_id, pane_id, has_editors, shown
                  FROM agent_review_state WHERE session_id = ?1",
                 [session_id],
                 |row| {
@@ -146,8 +129,7 @@ mod tests {
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
                         row.get::<_, bool>(2)?,
-                        row.get::<_, bool>(3)?,
-                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, Option<String>>(3)?,
                     ))
                 },
             )
@@ -159,7 +141,6 @@ mod tests {
                 session_id.to_string(),
                 "%8".to_string(),
                 has_editors,
-                expected_managed,
                 expected_shown.map(str::to_string),
             ),
         );
