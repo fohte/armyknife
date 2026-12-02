@@ -276,6 +276,21 @@ pub(super) fn close_worktree_session_with_stop(
     )
 }
 
+pub(super) fn close_worktree_session_with_stop_under_delivery_lock(
+    session: &Session,
+    force: bool,
+    current_pane_id: Option<&str>,
+    stop_and_close: bool,
+) -> Result<()> {
+    close_worktree_session_with_runtime_under_delivery_lock(
+        session,
+        force,
+        current_pane_id,
+        stop_and_close,
+        &LiveCloseRuntime,
+    )
+}
+
 fn close_worktree_session_with_runtime<R: CloseRuntime>(
     session: &Session,
     force: bool,
@@ -293,6 +308,26 @@ fn close_worktree_session_with_runtime<R: CloseRuntime>(
     } else {
         super::close_tracked_session_with_runtime(session, force, runtime)
     }
+}
+
+pub(super) fn close_worktree_session_with_runtime_under_delivery_lock<R: CloseRuntime>(
+    session: &Session,
+    force: bool,
+    current_pane_id: Option<&str>,
+    stop_and_close: bool,
+    runtime: &R,
+) -> Result<()> {
+    if session.tmux_info.is_some()
+        && !should_gracefully_close_worktree_session(session, current_pane_id)
+    {
+        return Ok(());
+    }
+    super::close_tracked_session_with_runtime_and_stop_under_delivery_lock(
+        session,
+        force,
+        stop_and_close,
+        runtime,
+    )
 }
 
 fn validate_worktree_session<R: CloseRuntime>(
@@ -462,6 +497,24 @@ mod tests {
                 ],
                 vec![session.session_id],
             ),
+        );
+    }
+
+    #[test]
+    fn watch_web_worktree_close_reuses_the_delivery_lock() {
+        let session = session();
+        let runtime = FakeRuntime::default();
+
+        let result = close_worktree_session_with_runtime_under_delivery_lock(
+            &session, false, None, false, &runtime,
+        );
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                runtime.delivery_lock_requests.into_inner(),
+            ),
+            (Ok(()), Vec::new()),
         );
     }
 

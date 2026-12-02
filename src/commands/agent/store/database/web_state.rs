@@ -146,11 +146,26 @@ pub(super) fn watch_web_session_start_generation_in_transaction(
 pub(super) fn record_watch_web_session_start_in_transaction(
     connection: &Connection,
     session_id: &str,
+    clear_until_done_needs_action: bool,
 ) -> Result<()> {
     connection.execute(
         "INSERT INTO watch_web_session_start (session_id, generation)
          VALUES (?1, 1)
          ON CONFLICT(session_id) DO UPDATE SET generation = generation + 1",
+        [session_id],
+    )?;
+    if clear_until_done_needs_action {
+        clear_watch_web_until_done_needs_action_in_transaction(connection, session_id)?;
+    }
+    Ok(())
+}
+
+pub(super) fn clear_watch_web_until_done_needs_action_in_transaction(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<()> {
+    connection.execute(
+        "DELETE FROM watch_web_until_done_needs_action WHERE session_id = ?1",
         [session_id],
     )?;
     Ok(())
@@ -303,15 +318,17 @@ fn set_watch_web_later_with_blocker_override(
     update_session_state(sessions_dir, session_id, |transaction| {
         transaction.execute(
             "INSERT INTO watch_web_session_state
-                (session_id, later_until, activity_snapshot, until_activity, blocker_later_disabled, until_done_task_id, until_done_targets)
-             VALUES (?1, ?2, ?3, ?4, 0, ?6, ?7)
+                (session_id, later_until, activity_snapshot, until_activity, blocker_later_disabled, until_done_task_id, until_done_targets, until_done_message_id)
+             VALUES (?1, ?2, ?3, ?4, 0, ?6, ?7, NULL)
              ON CONFLICT(session_id) DO UPDATE SET
                 later_until = excluded.later_until,
                 activity_snapshot = excluded.activity_snapshot,
                 until_activity = excluded.until_activity,
                 blocker_later_disabled = CASE WHEN ?5 THEN 0 ELSE watch_web_session_state.blocker_later_disabled END,
                 until_done_task_id = ?6,
-                until_done_targets = ?7",
+                until_done_targets = ?7,
+                until_done_message_id = NULL,
+                until_done_message_sent_at = NULL",
             params![
                 session_id,
                 later_until.map(|value| value.to_rfc3339()),
@@ -356,6 +373,8 @@ fn clear_watch_web_later_with_blocker_override(
                 until_activity = 0,
                 until_done_task_id = NULL,
                 until_done_targets = NULL,
+                until_done_message_id = NULL,
+                until_done_message_sent_at = NULL,
                 blocker_later_disabled = CASE WHEN ?2 THEN 1 ELSE watch_web_session_state.blocker_later_disabled END",
             params![session_id, disable_blocker_later],
         )?;
@@ -363,7 +382,8 @@ fn clear_watch_web_later_with_blocker_override(
     })
 }
 
-pub(in crate::commands::agent::store) fn clear_watch_web_until_done(
+#[cfg(test)]
+fn clear_watch_web_until_done(
     sessions_dir: &Path,
     session_id: &str,
     task_id: &str,
@@ -373,7 +393,8 @@ pub(in crate::commands::agent::store) fn clear_watch_web_until_done(
     update_session_state(sessions_dir, session_id, |transaction| {
         transaction.execute(
             "UPDATE watch_web_session_state
-             SET until_done_task_id = NULL, until_done_targets = NULL
+             SET until_done_task_id = NULL, until_done_targets = NULL,
+                 until_done_message_id = NULL, until_done_message_sent_at = NULL
              WHERE session_id = ?1 AND until_done_task_id = ?2 AND until_done_targets = ?3",
             params![session_id, task_id, targets],
         )?;
@@ -567,6 +588,35 @@ mod tests {
     }
 
     #[rstest]
+    fn session_start_clears_until_done_needs_action(
+        saved_session_dir: TempDir,
+        session: crate::commands::agent::types::Session,
+    ) {
+        let dir = saved_session_dir.path();
+        crate::commands::agent::store::set_watch_web_until_done_needs_action_from(
+            dir,
+            &session.session_id,
+            "task-sample",
+            true,
+        )
+        .expect("needs-action state should be saved");
+        let lock = super::super::lock_session_for_update(dir, &session.session_id)
+            .expect("session lock should open");
+        lock.record_watch_web_session_start(true)
+            .expect("session start should be recorded");
+        lock.save(&session).expect("session should save");
+
+        assert_eq!(
+            crate::commands::agent::store::watch_web_until_done_needs_action_from(
+                dir,
+                std::slice::from_ref(&session.session_id),
+            )
+            .expect("needs-action state should load"),
+            Vec::<String>::new(),
+        );
+    }
+
+    #[rstest]
     fn regular_later_updates_preserve_blocker_suppression(
         saved_session_dir: TempDir,
         session: crate::commands::agent::types::Session,
@@ -733,6 +783,65 @@ mod tests {
     }
 
     #[rstest]
+    fn completion_keeps_a_replaced_until_done_wait(
+        saved_session_dir: TempDir,
+        session: crate::commands::agent::types::Session,
+    ) {
+        let dir = saved_session_dir.path();
+        let old_targets = vec!["https://github.com/sample-org/sample-repo/issues/18".to_string()];
+        let new_targets = vec!["https://github.com/sample-org/sample-repo/pull/27".to_string()];
+        set_watch_web_later_after_until_done(
+            dir,
+            &session.session_id,
+            "task-old",
+            &old_targets,
+            session.updated_at,
+        )
+        .expect("initial until-done wait should save");
+        set_watch_web_later_after_until_done(
+            dir,
+            &session.session_id,
+            "task-new",
+            &new_targets,
+            session.updated_at,
+        )
+        .expect("newer until-done wait should replace the old wait");
+
+        assert_eq!(
+            (
+                crate::commands::agent::store::finish_watch_web_until_done_from(
+                    dir,
+                    &session.session_id,
+                    "task-old",
+                    Some(&old_targets),
+                    None,
+                    false,
+                )
+                .expect("completion should check the saved wait"),
+                watch_web_session_states(dir)
+                    .expect("state should load")
+                    .into_iter()
+                    .map(|state| (
+                        state.later_until,
+                        state.activity_snapshot,
+                        state.until_done_task_id,
+                        state.until_done_targets,
+                    ))
+                    .collect::<Vec<_>>(),
+            ),
+            (
+                false,
+                vec![(
+                    None,
+                    Some(session.updated_at),
+                    Some("task-new".to_owned()),
+                    Some(new_targets),
+                )],
+            ),
+        );
+    }
+
+    #[rstest]
     fn compacting_state_changes_revision_only_when_the_value_changes(
         saved_session_dir: TempDir,
         session: crate::commands::agent::types::Session,
@@ -850,12 +959,12 @@ pub(super) mod test_support {
     use tempfile::TempDir;
 
     #[fixture]
-    pub(super) fn temp_dir() -> TempDir {
+    pub(in crate::commands::agent::store::database) fn temp_dir() -> TempDir {
         TempDir::new().expect("temporary directory should be created")
     }
 
     #[fixture]
-    pub(super) fn session() -> Session {
+    pub(in crate::commands::agent::store::database) fn session() -> Session {
         Session {
             launch_id: None,
             session_id: "state-session".to_string(),

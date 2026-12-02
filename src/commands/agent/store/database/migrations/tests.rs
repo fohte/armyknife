@@ -925,3 +925,44 @@ fn adds_delivery_tracking_columns_to_version_thirty_six_database(
 
     assert_eq!(actual, ((true, true), current_version()));
 }
+
+#[rstest]
+fn adds_until_done_delivery_tracking_to_version_forty_two_database(
+    database_fixture: DatabaseFixture,
+) {
+    let DatabaseFixture {
+        temp_dir,
+        mut connection,
+    } = database_fixture;
+    Migrations::from_slice(&MIGRATION_ENTRIES[..42])
+        .to_latest(&mut connection)
+        .expect("version forty-two schema should be created");
+    drop(connection);
+
+    let connection = super::super::open_connection(temp_dir.path())
+        .expect("version forty-two database should migrate");
+    let actual = connection
+        .query_row(
+            "SELECT
+                EXISTS(SELECT 1 FROM pragma_table_info('watch_web_session_state') WHERE name = 'until_done_message_id'),
+                EXISTS(SELECT 1 FROM pragma_table_info('watch_web_session_state') WHERE name = 'until_done_message_sent_at'),
+                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'watch_web_session_state_until_done_task_id')",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, bool>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, bool>(2)?,
+                ))
+            },
+        )
+        .expect("until-done delivery schema should be queryable");
+    let actual = (
+        actual,
+        connection
+            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .expect("database version should be readable"),
+    );
+
+    assert_eq!(actual, ((true, true, true), current_version()));
+}

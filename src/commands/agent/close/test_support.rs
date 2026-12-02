@@ -95,6 +95,7 @@ pub(super) struct FakeRuntime {
     pub(super) calls: RefCell<Vec<Call>>,
     pub(super) ended_sessions: RefCell<Vec<String>>,
     pub(super) recheck_pending_work: RefCell<Vec<bool>>,
+    pub(super) delivery_lock_requests: RefCell<Vec<String>>,
     pub(super) pane_exists: Result<bool>,
     pub(super) pane_session_id: Option<String>,
     pub(super) draft: Option<bool>,
@@ -114,6 +115,7 @@ impl Default for FakeRuntime {
             calls: RefCell::new(Vec::new()),
             ended_sessions: RefCell::new(Vec::new()),
             recheck_pending_work: RefCell::new(Vec::new()),
+            delivery_lock_requests: RefCell::new(Vec::new()),
             pane_exists: Ok(true),
             pane_session_id: Some("session-1".to_string()),
             draft: Some(false),
@@ -130,6 +132,16 @@ impl Default for FakeRuntime {
 }
 
 impl CloseRuntime for FakeRuntime {
+    fn lock_watch_web_until_done_delivery(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<std::fs::File>> {
+        self.delivery_lock_requests
+            .borrow_mut()
+            .push(session_id.to_owned());
+        Ok(None)
+    }
+
     fn pane_exists(&self, tmux_info: &TmuxInfo) -> Result<bool> {
         self.calls.borrow_mut().push(Call::PaneExists(
             tmux_info.socket_path.clone(),
