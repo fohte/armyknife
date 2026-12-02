@@ -333,6 +333,46 @@ it('keeps the Board updated from the session feed while it is active', () => {
   })
 })
 
+it('keeps ended sessions out of Board projects and work-type navigation', () => {
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      {
+        ...session(
+          'ended-session',
+          'Ended session',
+          'needs_action',
+          8,
+          'ended project',
+          null,
+          [],
+          'ended-work-type',
+        ),
+        isEnded: true,
+      },
+    ],
+    workTypeNavLabels: { 'ended-work-type': 'Ended type' },
+  })
+
+  act(() => {
+    dispatchKey(window, 'B', { shiftKey: true })
+  })
+
+  const snapshot = () => ({
+    boardProjects: Array.from(
+      container.querySelectorAll<HTMLElement>('.board-project'),
+      (project) => project.getAttribute('aria-label'),
+    ),
+    workTypeSessionTitles: Array.from(
+      container.querySelectorAll('.work-type-nav .session-title'),
+      (title) => title.textContent,
+    ),
+  })
+
+  expect(snapshot()).toEqual({ boardProjects: [], workTypeSessionTitles: [] })
+})
+
 it('hides quiet projects by default and lets the filter reveal them', () => {
   renderApp()
   publishSessions({

@@ -268,7 +268,6 @@ it('preserves ended-session metadata from the session feed', async () => {
   expect(responses).toEqual([
     {
       revision: 1,
-      workTypeNavLabels: {},
       sessions: [endedSession],
     },
   ])

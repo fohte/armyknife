@@ -92,12 +92,12 @@ export function useAppSessionProjection({
     [filteredOrderedSessions, laterExpanded],
   )
   const projects = useMemo(
-    () => buildBoardProjects(sessionsWithElapsedTime),
-    [sessionsWithElapsedTime],
+    () => buildBoardProjects(inboxSessions),
+    [inboxSessions],
   )
   const workTypeNavGroups = useMemo(
-    () => buildWorkTypeNavGroups(sessionsWithElapsedTime, workTypeNavLabels),
-    [sessionsWithElapsedTime, workTypeNavLabels],
+    () => buildWorkTypeNavGroups(inboxSessions, workTypeNavLabels),
+    [inboxSessions, workTypeNavLabels],
   )
   const needsActionCount = filteredOrderedSessions.filter(
     (session) => session.category === 'needs_action',
