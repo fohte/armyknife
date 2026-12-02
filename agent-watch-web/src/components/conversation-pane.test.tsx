@@ -43,6 +43,7 @@ import {
 import type {
   BackgroundTask,
   ChatItem,
+  PendingDescendantCard,
   RewindMode,
   Session,
   SessionActions,
@@ -379,6 +380,7 @@ function messagesResponse(
     hasUnansweredProposal?: boolean
     activeQuestionIndex?: number | null
     messageImageSources?: Record<string, Record<string, string | null>>
+    pendingDescendantCards?: PendingDescendantCard[]
   } = { start: 0, total: messages.length },
 ) {
   const activeQuestionIndex = messages.findLastIndex(
@@ -386,6 +388,9 @@ function messagesResponse(
   )
   return {
     messages,
+    ...(metadata.pendingDescendantCards === undefined
+      ? {}
+      : { pendingDescendantCards: metadata.pendingDescendantCards }),
     backgroundTasks,
     ...(metadata.epoch === undefined ? {} : { epoch: metadata.epoch }),
     ...(metadata.olderCursor === undefined
@@ -8205,6 +8210,194 @@ it('posts a proposal answer to its sequence route and refreshes the conversation
     },
     placeholder: 'Message session',
     status: 'Proposal · chose Show the choice earlier',
+  })
+})
+
+it('answers a descendant proposal through its owning session and removes it after refresh', async () => {
+  const childProposal: PendingDescendantCard = {
+    sessionId: 'child-session',
+    sessionTitle: 'Update retry strategy',
+    item: proposal,
+  }
+  let proposalAnswered = false
+  let selectedSessionId: string | null = null
+  const requests: Array<{ url: string; method: string }> = []
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    requests.push({ url, method })
+    if (method === 'POST') {
+      if (url.includes('/proposals/')) proposalAnswered = true
+      return Promise.resolve(new Response(null, { status: 204 }))
+    }
+    return Promise.resolve(
+      jsonResponse(
+        url.split('?')[0]?.endsWith('/messages') === true
+          ? messagesResponse([], [], {
+              start: 0,
+              total: 0,
+              hasUnansweredProposal: !proposalAnswered,
+              pendingDescendantCards: proposalAnswered ? [] : [childProposal],
+            })
+          : actions,
+      ),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={(id) => {
+          selectedSessionId = id
+        }}
+      />,
+    )
+  })
+  const sourceLinkReady = await waitForState(
+    () =>
+      container.querySelector('.chat-descendant-card-source button')
+        ?.textContent === childProposal.sessionTitle,
+  )
+  if (!sourceLinkReady) throw new Error('Expected the child session label')
+  await userEvent.click(
+    requireElement(
+      container.querySelector<HTMLButtonElement>(
+        '.chat-descendant-card-source button',
+      ),
+    ),
+  )
+  const selectFirstOption = requireElement(
+    container.querySelector<HTMLInputElement>(
+      '.chat-descendant-card .chat-proposal-option input',
+    ),
+  )
+  await userEvent.click(selectFirstOption)
+  await userEvent.click(
+    requireElement(
+      container.querySelector<HTMLButtonElement>(
+        '.chat-descendant-card .chat-proposal-actions .aw-button--primary',
+      ),
+    ),
+  )
+  const childAnswerSent = await waitForState(
+    () =>
+      requests.some(
+        ({ url, method }) =>
+          method === 'POST' &&
+          url === '/api/sessions/child-session/proposals/3/answer',
+      ) && !container.querySelector('.chat-descendant-card'),
+  )
+  if (!childAnswerSent)
+    throw new Error('Expected the child proposal to disappear')
+
+  const snapshot = () => ({
+    selectedSessionId,
+    answerRequests: requests.filter(({ method }) => method === 'POST'),
+    descendantCardVisible:
+      container.querySelector('.chat-descendant-card') !== null,
+  })
+  expect(snapshot()).toEqual({
+    selectedSessionId: 'child-session',
+    answerRequests: [
+      {
+        url: '/api/sessions/child-session/proposals/3/answer',
+        method: 'POST',
+      },
+    ],
+    descendantCardVisible: false,
+  })
+})
+
+it('resolves a descendant to-do through its owning session and removes it after refresh', async () => {
+  const childTodo: PendingDescendantCard = {
+    sessionId: 'child-session',
+    sessionTitle: 'Update retry strategy',
+    item: {
+      type: 'todo',
+      seq: 5,
+      title: 'Check the retry flow',
+      detail: 'Confirm one retry reaches the fallback.',
+      folded: false,
+      addedFolded: false,
+      completed: false,
+      resolution: null,
+      comment: null,
+    },
+  }
+  let todoCompleted = false
+  const requests: Array<{ url: string; method: string }> = []
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    requests.push({ url, method })
+    if (method === 'POST') {
+      todoCompleted = true
+      return Promise.resolve(new Response(null, { status: 204 }))
+    }
+    return Promise.resolve(
+      jsonResponse(
+        url.split('?')[0]?.endsWith('/messages') === true
+          ? messagesResponse([], [], {
+              start: 0,
+              total: 0,
+              pendingDescendantCards: todoCompleted ? [] : [childTodo],
+            })
+          : actions,
+      ),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+  const todoReady = await waitForState(
+    () =>
+      container.querySelector('.chat-descendant-card .chat-todo-card') !== null,
+  )
+  if (!todoReady) throw new Error('Expected the child to-do card')
+  await userEvent.click(
+    requireElement(
+      container.querySelector<HTMLButtonElement>(
+        '.chat-descendant-card .chat-todo-card .aw-button--primary',
+      ),
+    ),
+  )
+  const childTodoCompleted = await waitForState(
+    () =>
+      requests.some(
+        ({ url, method }) =>
+          method === 'POST' &&
+          url === '/api/sessions/child-session/todos/5/resolve',
+      ) && !container.querySelector('.chat-descendant-card'),
+  )
+  if (!childTodoCompleted)
+    throw new Error('Expected the child to-do to disappear')
+
+  const snapshot = () => ({
+    resolutionRequests: requests.filter(({ method }) => method === 'POST'),
+    descendantCardVisible:
+      container.querySelector('.chat-descendant-card') !== null,
+  })
+  expect(snapshot()).toEqual({
+    resolutionRequests: [
+      {
+        url: '/api/sessions/child-session/todos/5/resolve',
+        method: 'POST',
+      },
+    ],
+    descendantCardVisible: false,
   })
 })
 

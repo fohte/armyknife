@@ -359,6 +359,12 @@ export function ConversationPane({
       sessions={sessions}
       sessionLinkTargets={sessionLinkTargets}
       messages={messages}
+      {...(displayedConversation.pendingDescendantCards === undefined
+        ? {}
+        : {
+            pendingDescendantCards:
+              displayedConversation.pendingDescendantCards,
+          })}
       newerMessages={newerMessages}
       newerMessageImageSources={newerMessageImageSources}
       newerStart={newerStart}

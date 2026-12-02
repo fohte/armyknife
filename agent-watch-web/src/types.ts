@@ -232,6 +232,7 @@ export type ChatItem =
       resolution: 'withdrawn' | null
       sessionEndedAt?: string
       comment: string | null
+      sourceSession?: { id: string; title: string }
     }
   | {
       type: 'todo'
@@ -244,6 +245,7 @@ export type ChatItem =
       resolution: 'completed' | 'rejected' | 'withdrawn' | null
       sessionEndedAt?: string
       comment: string | null
+      sourceSession?: { id: string; title: string }
     }
   | {
       type: 'permission'
@@ -327,6 +329,7 @@ export type SkillSuggestion = {
 
 export type ConversationResponse = {
   messages: ChatItem[]
+  pendingDescendantCards?: PendingDescendantCard[]
   messageImageSources?: Record<string, Record<string, string | null>>
   confirmedQueuedPromptIds?: string[]
   backgroundTasks: BackgroundTask[]
@@ -343,6 +346,12 @@ export type ConversationResponse = {
   stableDigest?: string | undefined
   hasUnansweredProposal: boolean
   activeQuestionIndex: number | null
+}
+
+export type PendingDescendantCard = {
+  sessionId: string
+  sessionTitle: string
+  item: Extract<ChatItem, { type: 'proposal' | 'todo' }>
 }
 
 export type VibeMode =

@@ -244,6 +244,56 @@ export const ReplyWaitingCardsStayInConversation: Story = {
   },
 }
 
+export const ParentShowsChildProposal: Story = {
+  name: 'The parent shows a pending proposal from its child session',
+  args: {
+    messages: [
+      {
+        type: 'assistant',
+        text: 'The child session is waiting for a decision.',
+      },
+    ],
+    pendingDescendantCards: [
+      {
+        sessionId: 'child-session',
+        sessionTitle: 'Update retry strategy',
+        item: {
+          type: 'proposal',
+          seq: 1,
+          title: 'Choose a retry policy',
+          summary: 'The child session has finished comparing these options.',
+          options: [
+            {
+              label: 'Retry once',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: true,
+            },
+            {
+              label: 'Do not retry',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: false,
+            },
+          ],
+          answer: null,
+          resolved: false,
+          resolution: null,
+          comment: null,
+        },
+      },
+    ],
+  },
+}
+
+export const ParentShowsChildProposalOnPhone: Story = {
+  name: 'The parent shows its child proposal on an iPhone screen',
+  decorators: [iPhoneViewportDecorator],
+  args: { ...ParentShowsChildProposal.args, isMobile: true },
+}
+
 export const QueuedPromptAppearsAfterConversation: Story = {
   name: 'A queued prompt appears below the delivered conversation',
   args: {

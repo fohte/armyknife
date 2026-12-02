@@ -333,7 +333,7 @@ mod tests {
         AgentFile, AgentProposal, AgentTodo, PermissionDeniedOperation, PermissionRequestData,
         ProposalResolution, TodoResolution, WatchWebPeerOutMessage, WatchWebQueuedPrompt,
     };
-    use crate::commands::agent::types::{Engine, MAIN_THREAD_AGENT_KEY, Session};
+    use crate::commands::agent::types::{Engine, MAIN_THREAD_AGENT_KEY, Session, SessionStatus};
     use crate::shared::config::Config;
 
     fn stored_session() -> Session {
@@ -2074,6 +2074,146 @@ mod tests {
                     StatusCode::OK,
                     Some("application/json".to_string()),
                     json!({"messages":[{"type":"proposal","seq":1,"title":"Sample proposal","summary":null,"options":[{"label":"Option A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Option B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":true,"resolution":"withdrawn","comment":"The decision changed."}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null})
+                ),
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn parent_messages_show_pending_cards_from_stopped_descendants_until_resolved() {
+        let created_at = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let proposal = Arc::new(Mutex::new(AgentProposal {
+            session_id: "child-session".to_string(),
+            seq: 1,
+            body: r#"{"title":"Choose a retry policy","summary":null,"options":[{"label":"Retry once","description":null,"pros":[],"cons":[],"recommended":false}]}"#.to_string(),
+            created_at,
+            answer: None,
+            resolved_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        }));
+        let child_proposal = Arc::clone(&proposal);
+        let todo_created_at = created_at;
+        let mut child = stored_session();
+        child.session_id = "child-session".to_string();
+        child.label = Some("Update retry strategy".to_string());
+        child.status = SessionStatus::Stopped;
+        child.ancestor_session_ids = vec!["fixture-session".to_string()];
+        let router = routes_with_proposals_and_peer_out_messages(
+            |id| Ok((id == "fixture-session").then(stored_session)),
+            |_| Ok(None),
+            RouteLoaders::new(
+                |_| Ok(Vec::new()),
+                |_| Ok(Vec::new()),
+                |_, _| Ok(()),
+                move |id| {
+                    Ok((id == "child-session")
+                        .then(|| child_proposal.lock().unwrap().clone())
+                        .into_iter()
+                        .collect())
+                },
+            )
+            .with_todo_loader(move |id| {
+                Ok((id == "child-session")
+                    .then(|| AgentTodo {
+                        session_id: "child-session".to_string(),
+                        seq: 2,
+                        title: "Verify the retry flow".to_string(),
+                        detail: Some("Check that one retry reaches fallback.".to_string()),
+                        folded: false,
+                        added_folded: false,
+                        created_at: todo_created_at,
+                        completed_at: None,
+                        resolution: None,
+                        withdrawal_reason: None,
+                        comment: None,
+                    })
+                    .into_iter()
+                    .collect())
+            })
+            .with_session_list_loader(move || Ok(vec![stored_session(), child.clone()])),
+        );
+
+        let pending = message_response(&router).await;
+        proposal.lock().unwrap().resolved_at = Some(created_at);
+        proposal.lock().unwrap().answer = Some(r#"{"choice":0,"comment":null}"#.to_string());
+        let resolved = message_response(&router).await;
+
+        assert_eq!(
+            (pending, resolved),
+            (
+                (
+                    StatusCode::OK,
+                    Some("application/json".to_string()),
+                    json!({
+                        "messages": [],
+                        "pendingDescendantCards": [{
+                            "sessionId": "child-session",
+                            "sessionTitle": "Update retry strategy",
+                            "item": {
+                                "type": "proposal",
+                                "seq": 1,
+                                "title": "Choose a retry policy",
+                                "summary": null,
+                                "options": [{
+                                    "label": "Retry once",
+                                    "description": null,
+                                    "pros": [],
+                                    "cons": [],
+                                    "recommended": false
+                                }],
+                                "answer": null,
+                                "resolved": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }, {
+                            "sessionId": "child-session",
+                            "sessionTitle": "Update retry strategy",
+                            "item": {
+                                "type": "todo",
+                                "seq": 2,
+                                "title": "Verify the retry flow",
+                                "detail": "Check that one retry reaches fallback.",
+                                "completed": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }],
+                        "backgroundTasks": [],
+                        "start": 0,
+                        "total": 0,
+                        "hasUnansweredProposal": true,
+                        "activeQuestionIndex": null
+                    })
+                ),
+                (
+                    StatusCode::OK,
+                    Some("application/json".to_string()),
+                    json!({
+                        "messages": [],
+                        "pendingDescendantCards": [{
+                            "sessionId": "child-session",
+                            "sessionTitle": "Update retry strategy",
+                            "item": {
+                                "type": "todo",
+                                "seq": 2,
+                                "title": "Verify the retry flow",
+                                "detail": "Check that one retry reaches fallback.",
+                                "completed": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }],
+                        "backgroundTasks": [],
+                        "start": 0,
+                        "total": 0,
+                        "hasUnansweredProposal": false,
+                        "activeQuestionIndex": null
+                    })
                 ),
             ),
         );

@@ -10,12 +10,20 @@ use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
+use super::ChatItem;
 use super::conversation::{
     load_conversation_with_initial_tail_window, load_conversation_with_queued_prompts,
     load_conversation_with_queued_prompts_for_range,
 };
+use super::proposals::proposal_chat_item;
 use super::range::MessageRange;
 use super::routes::MessagesRouteState;
+
+type LoadedConversationData = (
+    super::ConversationResponse,
+    Option<crate::commands::agent::vibe::VibeState>,
+    Vec<PendingDescendantCard>,
+);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,10 +90,7 @@ pub(super) async fn get_messages(
     let older_page_limit = range.older_page_limit();
     let require_full_history = range.requires_full_history() || around.is_some();
 
-    match tokio::task::spawn_blocking(move || -> Result<Option<(
-        super::ConversationResponse,
-        Option<crate::commands::agent::vibe::VibeState>,
-    )>> {
+    match tokio::task::spawn_blocking(move || -> Result<Option<LoadedConversationData>> {
         let Some(session) = load_session(&session_id)? else {
             return Ok(None);
         };
@@ -96,12 +101,8 @@ pub(super) async fn get_messages(
                 let identity = repo
                     .as_ref()
                     .map(|(owner, repo)| (owner.as_str(), repo.as_str()));
-                let initial_state = crate::commands::agent::vibe::state_for(
-                    &session,
-                    identity,
-                    &config,
-                    &[],
-                );
+                let initial_state =
+                    crate::commands::agent::vibe::state_for(&session, identity, &config, &[]);
                 if session.vibe_enabled
                     || !session.launched_with_vibe
                     || matches!(
@@ -151,6 +152,7 @@ pub(super) async fn get_messages(
         let Some(mut conversation) = conversation else {
             return Ok(None);
         };
+        let pending_descendant_cards = pending_descendant_cards(&session_id, &loaders)?;
         if pending_prompt_ids.is_empty() {
             conversation.confirmed_queued_prompt_ids.clear();
         } else {
@@ -171,11 +173,11 @@ pub(super) async fn get_messages(
                 })
                 .collect();
         }
-        Ok(Some((conversation, vibe_mode)))
+        Ok(Some((conversation, vibe_mode, pending_descendant_cards)))
     })
     .await
     {
-        Ok(Ok(Some((mut conversation, vibe_mode)))) => {
+        Ok(Ok(Some((mut conversation, vibe_mode, pending_descendant_cards)))) => {
             if let Some(message_id) = around.as_deref() {
                 if !super::around::apply(&mut conversation, message_id) {
                     return super::around::not_found_response();
@@ -183,9 +185,13 @@ pub(super) async fn get_messages(
             } else {
                 conversation.apply_range(range);
             }
+            conversation.has_unanswered_proposal |= pending_descendant_cards
+                .iter()
+                .any(|card| matches!(&card.item, ChatItem::Proposal { .. }));
             match serde_json::to_vec(&ConversationApiResponse {
                 conversation: &conversation,
                 vibe_mode,
+                pending_descendant_cards,
             }) {
                 Ok(body) => (
                     StatusCode::OK,
@@ -211,6 +217,69 @@ pub(super) async fn get_messages(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingDescendantCard {
+    session_id: String,
+    session_title: String,
+    item: ChatItem,
+}
+
+fn pending_descendant_cards(
+    session_id: &str,
+    loaders: &super::RouteLoaders,
+) -> Result<Vec<PendingDescendantCard>> {
+    let mut descendants = loaders
+        .sessions()?
+        .into_iter()
+        .filter(|session| {
+            session.session_id != session_id
+                && session
+                    .ancestor_session_ids
+                    .iter()
+                    .any(|ancestor_id| ancestor_id == session_id)
+        })
+        .collect::<Vec<_>>();
+    descendants.sort_by_key(|session| (session.created_at, session.session_id.clone()));
+
+    let mut cards = Vec::new();
+    for session in descendants {
+        let session_title = super::session_titles::resolved_session_title(&session)
+            .unwrap_or_else(|| session.session_id.clone());
+        for proposal in (loaders.proposals)(&session.session_id)? {
+            if proposal.resolved_at.is_some() {
+                continue;
+            }
+            cards.push(PendingDescendantCard {
+                session_id: session.session_id.clone(),
+                session_title: session_title.clone(),
+                item: proposal_chat_item(&proposal)?.item,
+            });
+        }
+        for todo in (loaders.todos)(&session.session_id)? {
+            if todo.completed_at.is_some() {
+                continue;
+            }
+            cards.push(PendingDescendantCard {
+                session_id: session.session_id.clone(),
+                session_title: session_title.clone(),
+                item: ChatItem::Todo {
+                    seq: todo.seq,
+                    title: todo.title,
+                    detail: todo.detail,
+                    folded: todo.folded,
+                    added_folded: todo.added_folded,
+                    completed: false,
+                    resolution: None,
+                    session_ended_at: None,
+                    comment: todo.comment,
+                },
+            });
+        }
+    }
+    Ok(cards)
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ConversationApiResponse<'a> {
@@ -218,4 +287,6 @@ struct ConversationApiResponse<'a> {
     conversation: &'a super::ConversationResponse,
     #[serde(skip_serializing_if = "Option::is_none")]
     vibe_mode: Option<crate::commands::agent::vibe::VibeState>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pending_descendant_cards: Vec<PendingDescendantCard>,
 }

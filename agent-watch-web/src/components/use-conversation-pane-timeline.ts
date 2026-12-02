@@ -1,3 +1,5 @@
+import { useMemo } from 'react'
+
 import type { AsyncAction } from '#async-action-feedback'
 import { createConversationTimelineGroups } from '#components/conversation-pane-timeline-messages'
 import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
@@ -58,7 +60,18 @@ export function useConversationPaneTimeline({
     onCommandStarted,
     onRefresh = () => Promise.resolve(),
     onSelectSession,
+    pendingDescendantCards = [],
   } = viewProps
+  const messagesWithDescendants = useMemo(
+    () => [
+      ...messages,
+      ...pendingDescendantCards.map(({ item, sessionId, sessionTitle }) => ({
+        ...item,
+        sourceSession: { id: sessionId, title: sessionTitle },
+      })),
+    ],
+    [messages, pendingDescendantCards],
+  )
   const messagePages = useConversationPaneMessagePages({
     sessionId: session.id,
     sessionTitle: session.title,
@@ -84,7 +97,7 @@ export function useConversationPaneTimeline({
     now,
     isSessionEnded: isEnded && !isSessionResuming,
     conversation: {
-      messages,
+      messages: messagesWithDescendants,
       start,
       ...(messageImageSources === undefined ? {} : { messageImageSources }),
     },

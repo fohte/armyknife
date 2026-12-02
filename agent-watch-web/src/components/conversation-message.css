@@ -7,3 +7,19 @@
 .chat-narration-message {
   color: #a1a1aa;
 }
+
+.chat-descendant-card-source {
+  margin: 0 0 0.35rem;
+  color: var(--aw-text-muted);
+  font-size: 0.75rem;
+}
+
+.chat-descendant-card-source button {
+  padding: 0;
+  border: 0;
+  color: var(--aw-text-primary);
+  background: transparent;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
