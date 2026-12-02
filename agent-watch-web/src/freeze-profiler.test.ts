@@ -319,18 +319,35 @@ it('does not profile long tasks when local storage does not enable it', () => {
 
   startFreezeProfiler()
 
-  const actual = profilerStartupSnapshot(
-    fetchMock.mock.calls,
-    observerOptions(),
-    profilerConstructions(),
-    setInterval.mock.calls,
-  )
-  expect(actual).toEqual({
-    fetchCalls: [],
-    observerOptions: undefined,
-    profilerConstructions: 0,
-    rotationCalls: [],
+  expect(
+    profilerSnapshot(
+      observerOptions(),
+      fetchMock.mock.calls,
+      [],
+      profilerConstructions(),
+      setInterval.mock.calls,
+    ),
+  ).toEqual(profilerSnapshot(undefined, [], [], 0, []))
+})
+
+it('does not profile long tasks when local storage cannot be read', () => {
+  vi.stubGlobal('window', {
+    localStorage: createStorageFake({ throwOnRead: true }),
   })
+  const { fetchMock, observerOptions, profilerConstructions, setInterval } =
+    installProfilerEnvironment(performance.now(), {})
+
+  startFreezeProfiler()
+
+  expect(
+    profilerSnapshot(
+      observerOptions(),
+      fetchMock.mock.calls,
+      [],
+      profilerConstructions(),
+      setInterval.mock.calls,
+    ),
+  ).toEqual(profilerSnapshot(undefined, [], [], 0, []))
 })
 
 it('sends timing when a buffered task predates the first profile', async () => {
@@ -484,12 +501,26 @@ function longTaskEntry(startTime: number): PerformanceEntry {
   }
 }
 
-function profilerSnapshot<ObserverOptions, FetchCalls, Warnings>(
+function profilerSnapshot<
+  ObserverOptions,
+  FetchCalls,
+  Warnings,
+  ProfilerConstructions = undefined,
+  RotationCalls = undefined,
+>(
   observerOptions: ObserverOptions,
   fetchCalls: FetchCalls,
   warnings: Warnings,
+  profilerConstructions?: ProfilerConstructions,
+  rotationCalls?: RotationCalls,
 ) {
-  return { observerOptions, fetchCalls, warnings }
+  return {
+    observerOptions,
+    fetchCalls,
+    warnings,
+    profilerConstructions,
+    rotationCalls,
+  }
 }
 
 type ProfilerEnvironmentOptions = {
@@ -602,10 +633,13 @@ function installProfilerEnvironment(
   }
 }
 
-function createStorageFake() {
+function createStorageFake(options: { throwOnRead?: boolean } = {}) {
   const values = new Map<string, string>()
   return {
     getItem(key: string) {
+      if (options.throwOnRead === true) {
+        throw new Error('Storage is unavailable')
+      }
       return values.get(key) ?? null
     },
     removeItem(key: string) {
@@ -615,18 +649,4 @@ function createStorageFake() {
       values.set(key, value)
     },
   }
-}
-
-function profilerStartupSnapshot<
-  FetchCalls,
-  ObserverOptions,
-  ProfilerConstructions,
-  RotationCalls,
->(
-  fetchCalls: FetchCalls,
-  observerOptions: ObserverOptions,
-  profilerConstructions: ProfilerConstructions,
-  rotationCalls: RotationCalls,
-) {
-  return { fetchCalls, observerOptions, profilerConstructions, rotationCalls }
 }
