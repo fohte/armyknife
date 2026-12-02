@@ -24,12 +24,14 @@ type UseConversationPaneMessagePagesOptions = Omit<
   'messages' | 'start' | 'messageImageSources'
 > & {
   conversation: MessagePage
+  trailing: MessagePage
   newer: MessagePage
   linkedWindow: MessagePage
 }
 
 export function useConversationPaneMessagePages({
   conversation,
+  trailing,
   newer,
   linkedWindow,
   sessionId,
@@ -53,6 +55,10 @@ export function useConversationPaneMessagePages({
     ...messageElementOptions,
     ...conversation,
   })
+  const trailingElements = useConversationMessageElements({
+    ...messageElementOptions,
+    ...trailing,
+  })
   const newerElements = useConversationMessageElements({
     ...messageElementOptions,
     ...newer,
@@ -63,6 +69,7 @@ export function useConversationPaneMessagePages({
   })
   return {
     conversation: conversationElements,
+    trailing: trailingElements,
     newer: newerElements,
     linkedWindow: linkedWindowElements,
   }

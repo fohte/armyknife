@@ -9,6 +9,7 @@ import {
   handleAttachmentPaste,
 } from '#components/attachment-preview-list'
 import { numberShortcutChoice } from '#components/conversation-keyboard'
+import { ConversationParentLink } from '#components/conversation-parent-link'
 import { FileDropIndicator } from '#components/file-drop-indicator'
 import { MarkdownMessage } from '#components/markdown-message'
 import type { EncodedAttachment } from '#components/use-attachments'
@@ -37,13 +38,21 @@ type ProposalCardProps = {
     answer: ProposalAnswer,
     attachments?: readonly EncodedAttachment[],
   ) => Promise<boolean>
-}
+} & (
+  | { sourceSession?: undefined; onSelectSession?: never }
+  | {
+      sourceSession: { id: string; title: string }
+      onSelectSession: (id: string) => void
+    }
+)
 
 export function ProposalCard({
   sessionId,
   seq,
   title,
   summary,
+  sourceSession,
+  onSelectSession,
   imageSources,
   options,
   answer,
@@ -246,7 +255,26 @@ export function ProposalCard({
       data-conversation-card-id={conversationCardId}
       ref={cardRef}
     >
-      <h2>Proposal · {status}</h2>
+      <h2
+        className={
+          sourceSession === undefined ? undefined : 'chat-proposal-heading'
+        }
+      >
+        {sourceSession === undefined ? (
+          `Proposal · ${status}`
+        ) : (
+          <>
+            <span>Proposal · From</span>
+            <ConversationParentLink
+              parent={sourceSession}
+              isMobile={isMobile}
+              onSelectSession={onSelectSession}
+              ariaLabel={`Open session: ${sourceSession.title}`}
+            />
+            <span>· {status}</span>
+          </>
+        )}
+      </h2>
       <h3>{title}</h3>
       {summary !== null ? (
         <MarkdownMessage

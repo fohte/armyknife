@@ -8259,27 +8259,25 @@ it('answers a descendant proposal through its owning session and removes it afte
   })
   const sourceLinkReady = await waitForState(
     () =>
-      container.querySelector('.chat-descendant-card-source button')
-        ?.textContent === childProposal.sessionTitle,
+      container.querySelector('.chat-proposal-heading a')?.textContent ===
+      childProposal.sessionTitle,
   )
   if (!sourceLinkReady) throw new Error('Expected the child session label')
   await userEvent.click(
     requireElement(
-      container.querySelector<HTMLButtonElement>(
-        '.chat-descendant-card-source button',
-      ),
+      container.querySelector<HTMLAnchorElement>('.chat-proposal-heading a'),
     ),
   )
   const selectFirstOption = requireElement(
     container.querySelector<HTMLInputElement>(
-      '.chat-descendant-card .chat-proposal-option input',
+      '.chat-proposal-card .chat-proposal-option input',
     ),
   )
   await userEvent.click(selectFirstOption)
   await userEvent.click(
     requireElement(
       container.querySelector<HTMLButtonElement>(
-        '.chat-descendant-card .chat-proposal-actions .aw-button--primary',
+        '.chat-proposal-card .chat-proposal-actions .aw-button--primary',
       ),
     ),
   )
@@ -8289,7 +8287,7 @@ it('answers a descendant proposal through its owning session and removes it afte
         ({ url, method }) =>
           method === 'POST' &&
           url === '/api/sessions/child-session/proposals/3/answer',
-      ) && !container.querySelector('.chat-descendant-card'),
+      ) && !container.querySelector('.chat-proposal-card'),
   )
   if (!childAnswerSent)
     throw new Error('Expected the child proposal to disappear')
@@ -8298,7 +8296,7 @@ it('answers a descendant proposal through its owning session and removes it afte
     selectedSessionId,
     answerRequests: requests.filter(({ method }) => method === 'POST'),
     descendantCardVisible:
-      container.querySelector('.chat-descendant-card') !== null,
+      container.querySelector('.chat-proposal-card') !== null,
   })
   expect(snapshot()).toEqual({
     selectedSessionId: 'child-session',
@@ -8363,14 +8361,13 @@ it('resolves a descendant to-do through its owning session and removes it after 
     )
   })
   const todoReady = await waitForState(
-    () =>
-      container.querySelector('.chat-descendant-card .chat-todo-card') !== null,
+    () => container.querySelector('.chat-todo-card') !== null,
   )
   if (!todoReady) throw new Error('Expected the child to-do card')
   await userEvent.click(
     requireElement(
       container.querySelector<HTMLButtonElement>(
-        '.chat-descendant-card .chat-todo-card .aw-button--primary',
+        '.chat-todo-card .aw-button--primary',
       ),
     ),
   )
@@ -8380,15 +8377,14 @@ it('resolves a descendant to-do through its owning session and removes it after 
         ({ url, method }) =>
           method === 'POST' &&
           url === '/api/sessions/child-session/todos/5/resolve',
-      ) && !container.querySelector('.chat-descendant-card'),
+      ) && !container.querySelector('.chat-todo-card'),
   )
   if (!childTodoCompleted)
     throw new Error('Expected the child to-do to disappear')
 
   const snapshot = () => ({
     resolutionRequests: requests.filter(({ method }) => method === 'POST'),
-    descendantCardVisible:
-      container.querySelector('.chat-descendant-card') !== null,
+    descendantCardVisible: container.querySelector('.chat-todo-card') !== null,
   })
   expect(snapshot()).toEqual({
     resolutionRequests: [
@@ -8399,6 +8395,192 @@ it('resolves a descendant to-do through its owning session and removes it after 
     ],
     descendantCardVisible: false,
   })
+})
+
+it('keeps descendant cards after async actions without counting them as messages', async () => {
+  const childProposal: PendingDescendantCard = {
+    sessionId: 'child-session',
+    sessionTitle: 'Sample child session',
+    item: {
+      type: 'proposal',
+      seq: 7,
+      title: 'Choose a sample option',
+      summary: null,
+      options: [
+        {
+          label: 'Continue',
+          description: null,
+          pros: [],
+          cons: [],
+          recommended: false,
+        },
+      ],
+      answer: null,
+      resolved: false,
+      resolution: null,
+      comment: null,
+    },
+  }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    return Promise.resolve(
+      jsonResponse(
+        url.split('?')[0]?.endsWith('/messages') === true
+          ? messagesResponse([], [], {
+              start: 0,
+              total: 0,
+              hasUnansweredProposal: false,
+              pendingDescendantCards: [childProposal],
+            })
+          : actions,
+      ),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  function TimelineActionStarter() {
+    const feedback = useOptionalAsyncActionFeedback()
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          feedback?.start({
+            kind: 'merge',
+            sessionId: session.id,
+            sessionTitle: session.title,
+            pullRequestNumber: 12345,
+            timelineIndex: 0,
+            run: () => Promise.resolve({ status: 'merged' as const }),
+          })
+        }}
+      >
+        Start async action
+      </button>
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <TimelineActionStarter />
+        <ConversationPane
+          session={session}
+          shouldSkipSessionTreeFetch
+          initialSessionTree={[]}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          onSelectSession={() => undefined}
+        />
+      </AsyncActionFeedbackProvider>,
+    )
+  })
+  const descendantReady = await waitForState(
+    () => container.querySelector('.chat-proposal-card') !== null,
+  )
+  if (!descendantReady) throw new Error('Expected the descendant proposal')
+  await userEvent.click(
+    requireElement(
+      [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (button) => button.textContent === 'Start async action',
+      ) ?? null,
+    ),
+  )
+  const actionReady = await waitForState(
+    () => container.querySelector('.async-action-item--line') !== null,
+  )
+  if (!actionReady) throw new Error('Expected the async action')
+
+  const snapshot = () => {
+    const action = requireElement(
+      container.querySelector('.async-action-item--line'),
+    )
+    const proposalCard = requireElement(
+      container.querySelector('.chat-proposal-card'),
+    )
+    return {
+      asyncActionBeforeDescendant: Boolean(
+        action.compareDocumentPosition(proposalCard) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+      emptyConversationState:
+        container.querySelector('.conversation-status')?.textContent ?? null,
+      descendantProposalCount: container.querySelectorAll('.chat-proposal-card')
+        .length,
+    }
+  }
+  expect(snapshot()).toEqual({
+    asyncActionBeforeDescendant: true,
+    emptyConversationState: 'No messages yet.',
+    descendantProposalCount: 1,
+  })
+})
+
+it('keeps the parent composer hint when only a descendant proposal is pending', async () => {
+  const childProposal: PendingDescendantCard = {
+    sessionId: 'child-session',
+    sessionTitle: 'Sample child session',
+    item: {
+      type: 'proposal',
+      seq: 7,
+      title: 'Choose a sample option',
+      summary: null,
+      options: [
+        {
+          label: 'Continue',
+          description: null,
+          pros: [],
+          cons: [],
+          recommended: false,
+        },
+      ],
+      answer: null,
+      resolved: false,
+      resolution: null,
+      comment: null,
+    },
+  }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    return Promise.resolve(
+      jsonResponse(
+        url.split('?')[0]?.endsWith('/messages') === true
+          ? messagesResponse([], [], {
+              start: 0,
+              total: 0,
+              hasUnansweredProposal: false,
+              pendingDescendantCards: [childProposal],
+            })
+          : actions,
+      ),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+
+  const descendantReady = await waitForState(
+    () => container.querySelector('.chat-proposal-card') !== null,
+  )
+  if (!descendantReady) throw new Error('Expected the descendant proposal')
+
+  const snapshot = () => ({
+    composerPlaceholder: container
+      .querySelector<HTMLTextAreaElement>(
+        'form.conversation-composer:not(.chat-question-composer) textarea',
+      )
+      ?.getAttribute('placeholder'),
+  })
+  expect(snapshot()).toEqual({ composerPlaceholder: 'Message session' })
 })
 
 it('posts a todo rejection to its resolution route with the comment', async () => {

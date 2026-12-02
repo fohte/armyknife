@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use anyhow::Result;
 use axum::body::Body;
@@ -191,9 +191,6 @@ pub(super) async fn get_messages(
             } else {
                 conversation.apply_range(range);
             }
-            conversation.has_unanswered_proposal |= pending_descendant_cards
-                .iter()
-                .any(|card| matches!(&card.item, ChatItem::Proposal { .. }));
             match serde_json::to_vec(&ConversationApiResponse {
                 conversation: &conversation,
                 vibe_mode,
@@ -225,10 +222,23 @@ pub(super) async fn get_messages(
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct PendingDescendantCard {
-    session_id: String,
+pub(super) struct PendingDescendantCard {
+    pub(super) session_id: String,
     session_title: String,
-    item: ChatItem,
+    pub(super) item: ChatItem,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) image_sources: BTreeMap<String, Option<String>>,
+}
+
+impl PendingDescendantCard {
+    pub(super) fn new(session_id: String, session_title: String, item: ChatItem) -> Self {
+        Self {
+            session_id,
+            session_title,
+            item,
+            image_sources: BTreeMap::new(),
+        }
+    }
 }
 
 fn pending_descendant_cards(
@@ -282,11 +292,11 @@ fn pending_descendant_cards(
                 continue;
             }
             match proposal_chat_item(&proposal) {
-                Ok(proposal_card) => cards.push(PendingDescendantCard {
-                    session_id: session.session_id.clone(),
-                    session_title: session_title.clone(),
-                    item: proposal_card.item,
-                }),
+                Ok(proposal_card) => cards.push(PendingDescendantCard::new(
+                    session.session_id.clone(),
+                    session_title.clone(),
+                    proposal_card.item,
+                )),
                 Err(error) => tracing::warn!(
                     %error,
                     session_id = %session.session_id,
@@ -299,10 +309,10 @@ fn pending_descendant_cards(
             if todo.completed_at.is_some() {
                 continue;
             }
-            cards.push(PendingDescendantCard {
-                session_id: session.session_id.clone(),
-                session_title: session_title.clone(),
-                item: ChatItem::Todo {
+            cards.push(PendingDescendantCard::new(
+                session.session_id.clone(),
+                session_title.clone(),
+                ChatItem::Todo {
                     seq: todo.seq,
                     title: todo.title,
                     detail: todo.detail,
@@ -313,9 +323,10 @@ fn pending_descendant_cards(
                     session_ended_at: None,
                     comment: todo.comment,
                 },
-            });
+            ));
         }
     }
+    super::answer_images::attach_descendant_cards(&mut cards);
     cards
 }
 

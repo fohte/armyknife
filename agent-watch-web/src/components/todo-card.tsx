@@ -9,6 +9,7 @@ import {
   handleAttachmentPaste,
 } from '#components/attachment-preview-list'
 import { CollapsibleText } from '#components/collapsible-text'
+import { ConversationParentLink } from '#components/conversation-parent-link'
 import { FileDropIndicator } from '#components/file-drop-indicator'
 import { MarkdownMessage } from '#components/markdown-message'
 import type { EncodedAttachment } from '#components/use-attachments'
@@ -20,6 +21,7 @@ import { WithdrawnCard } from '#components/withdrawn-card'
 type TodoCardProps = {
   seq?: number
   sessionId?: string
+  isMobile?: boolean
   title: string
   detail: string | null
   imageSources?: Readonly<Record<string, string | null>>
@@ -36,11 +38,20 @@ type TodoCardProps = {
     attachments?: readonly EncodedAttachment[],
   ) => Promise<boolean>
   onFold: (folded: boolean) => Promise<boolean>
-}
+} & (
+  | { sourceSession?: undefined; onSelectSession?: never }
+  | {
+      sourceSession: { id: string; title: string }
+      onSelectSession: (id: string) => void
+    }
+)
 
 export function TodoCard({
   seq = 0,
   sessionId,
+  sourceSession,
+  onSelectSession,
+  isMobile = false,
   title,
   detail,
   imageSources,
@@ -168,9 +179,31 @@ export function TodoCard({
         className="chat-todo-card"
         aria-label={ariaLabel}
         data-resolution={currentResolution}
+        data-mobile={isMobile ? 'true' : undefined}
         data-conversation-card-id={conversationCardId}
       >
-        <h2>To-do · {status}</h2>
+        <h2
+          className={
+            sourceSession === undefined
+              ? undefined
+              : 'chat-todo-descendant-heading'
+          }
+        >
+          {sourceSession === undefined ? (
+            `To-do · ${status}`
+          ) : (
+            <>
+              <span>To-do · From</span>
+              <ConversationParentLink
+                parent={sourceSession}
+                isMobile={isMobile}
+                onSelectSession={onSelectSession}
+                ariaLabel={`Open session: ${sourceSession.title}`}
+              />
+              <span>· {status}</span>
+            </>
+          )}
+        </h2>
         <h3>{title}</h3>
         {completionComment !== '' ? (
           <MarkdownMessage
@@ -194,7 +227,22 @@ export function TodoCard({
         aria-label="User task, folded"
         data-resolution="pending"
         data-folded="true"
+        data-mobile={isMobile ? 'true' : undefined}
       >
+        {sourceSession === undefined ? null : (
+          <header className="chat-todo-heading">
+            <h2 className="chat-todo-descendant-heading">
+              <span>To-do · From</span>
+              <ConversationParentLink
+                parent={sourceSession}
+                isMobile={isMobile}
+                onSelectSession={onSelectSession}
+                ariaLabel={`Open session: ${sourceSession.title}`}
+              />
+              <span>· pending</span>
+            </h2>
+          </header>
+        )}
         <Button
           type="button"
           variant="plain"
@@ -226,9 +274,31 @@ export function TodoCard({
         isSubmitting || isFoldPending || attachmentState.isProcessingAttachments
       }
       data-resolution="pending"
+      data-mobile={isMobile ? 'true' : undefined}
     >
       <header className="chat-todo-heading">
-        <h2>To-do · pending</h2>
+        <h2
+          className={
+            sourceSession === undefined
+              ? undefined
+              : 'chat-todo-descendant-heading'
+          }
+        >
+          {sourceSession === undefined ? (
+            'To-do · pending'
+          ) : (
+            <>
+              <span>To-do · From</span>
+              <ConversationParentLink
+                parent={sourceSession}
+                isMobile={isMobile}
+                onSelectSession={onSelectSession}
+                ariaLabel={`Open session: ${sourceSession.title}`}
+              />
+              <span>· pending</span>
+            </>
+          )}
+        </h2>
         <Button
           type="button"
           variant="plain"

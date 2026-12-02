@@ -2214,7 +2214,7 @@ mod tests {
                         "backgroundTasks": [],
                         "start": 0,
                         "total": 0,
-                        "hasUnansweredProposal": true,
+                        "hasUnansweredProposal": false,
                         "activeQuestionIndex": null
                     })
                 ),

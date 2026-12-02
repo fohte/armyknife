@@ -369,6 +369,7 @@ export type PendingDescendantCard = {
   sessionId: string
   sessionTitle: string
   item: Extract<ChatItem, { type: 'proposal' | 'todo' }>
+  imageSources?: Record<string, string | null>
 }
 
 export type VibeMode =

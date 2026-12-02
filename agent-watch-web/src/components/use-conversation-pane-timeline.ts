@@ -62,15 +62,23 @@ export function useConversationPaneTimeline({
     onSelectSession,
     pendingDescendantCards = [],
   } = viewProps
-  const messagesWithDescendants = useMemo(
-    () => [
-      ...messages,
-      ...pendingDescendantCards.map(({ item, sessionId, sessionTitle }) => ({
+  const descendantMessages = useMemo(
+    () =>
+      pendingDescendantCards.map(({ item, sessionId, sessionTitle }) => ({
         ...item,
         sourceSession: { id: sessionId, title: sessionTitle },
       })),
-    ],
-    [messages, pendingDescendantCards],
+    [pendingDescendantCards],
+  )
+  const descendantMessageImageSources = useMemo(
+    () =>
+      Object.fromEntries(
+        pendingDescendantCards.map(({ imageSources }, index) => [
+          String(index),
+          imageSources ?? {},
+        ]),
+      ),
+    [pendingDescendantCards],
   )
   const messagePages = useConversationPaneMessagePages({
     sessionId: session.id,
@@ -97,9 +105,16 @@ export function useConversationPaneTimeline({
     now,
     isSessionEnded: isEnded && !isSessionResuming,
     conversation: {
-      messages: messagesWithDescendants,
+      messages,
       start,
       ...(messageImageSources === undefined ? {} : { messageImageSources }),
+    },
+    trailing: {
+      messages: descendantMessages,
+      start: 0,
+      ...(pendingDescendantCards.length === 0
+        ? {}
+        : { messageImageSources: descendantMessageImageSources }),
     },
     newer: {
       messages: newerMessages,
@@ -171,6 +186,7 @@ export function useConversationPaneTimeline({
     newerTimelineMessages: timelineGroups.newer,
     statusBandState,
     timelineActions,
+    descendantTimelineMessages: messagePages.trailing.elements,
     timelineStart: linkedWindow ? linkedWindowStart : start,
   }
 }

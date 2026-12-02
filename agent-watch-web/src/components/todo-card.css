@@ -81,6 +81,31 @@
   margin: 0;
 }
 
+.chat-todo-card .chat-todo-descendant-heading,
+.chat-todo-card--folded .chat-todo-descendant-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  line-height: 1.4;
+}
+
+.chat-todo-card[data-mobile='true']
+  .chat-todo-descendant-heading
+  > .mobile-conversation-parent {
+  min-height: 44px;
+}
+
+.chat-todo-card--folded[data-mobile='true']
+  .chat-todo-descendant-heading
+  > .mobile-conversation-parent {
+  min-height: 44px;
+}
+
+.chat-todo-card--folded .chat-todo-heading {
+  padding: 8px 14px 0;
+}
+
 .chat-todo-fold-button {
   display: grid;
   width: 28px;

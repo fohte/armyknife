@@ -37,30 +37,6 @@ import type {
 
 const EMPTY_IMAGE_SOURCES: Readonly<Record<string, string | null>> = {}
 
-function withDescendantSource(
-  card: ReactNode,
-  sourceSession: { id: string; title: string } | undefined,
-  onSelectSession: (id: string) => void,
-): ReactNode {
-  if (sourceSession === undefined) return card
-  return (
-    <div className="chat-descendant-card">
-      <p className="chat-descendant-card-source">
-        From{' '}
-        <button
-          type="button"
-          onClick={() => {
-            onSelectSession(sourceSession.id)
-          }}
-        >
-          {sourceSession.title}
-        </button>
-      </p>
-      {card}
-    </div>
-  )
-}
-
 export type ConversationMessageRowProps = {
   actions: SessionActions | null
   actionsReady: boolean
@@ -297,6 +273,12 @@ export function renderConversationMessage({
         seq={message.seq}
         title={message.title}
         summary={message.summary}
+        {...(message.sourceSession === undefined
+          ? {}
+          : {
+              sourceSession: message.sourceSession,
+              onSelectSession,
+            })}
         options={message.options}
         answer={message.answer}
         resolved={message.resolved}
@@ -326,7 +308,7 @@ export function renderConversationMessage({
         }
       />
     )
-    return withDescendantSource(card, message.sourceSession, onSelectSession)
+    return card
   }
   if (message.type === 'todo') {
     const cardSessionId = message.sourceSession?.id ?? sessionId
@@ -334,6 +316,13 @@ export function renderConversationMessage({
       <TodoCard
         seq={message.seq}
         {...(cardSessionId === undefined ? {} : { sessionId: cardSessionId })}
+        isMobile={isMobile}
+        {...(message.sourceSession === undefined
+          ? {}
+          : {
+              sourceSession: message.sourceSession,
+              onSelectSession,
+            })}
         title={message.title}
         detail={message.detail}
         {...(imageSources === undefined ? {} : { imageSources })}
@@ -369,7 +358,7 @@ export function renderConversationMessage({
         }
       />
     )
-    return withDescendantSource(card, message.sourceSession, onSelectSession)
+    return card
   }
   if (message.type === 'permission_denied') {
     const identity = { requestId: `permission-denied-${String(message.seq)}` }
