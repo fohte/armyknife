@@ -15,6 +15,37 @@ pub(super) struct UntilDoneState {
     pub(super) needs_action: HashSet<String>,
 }
 
+pub(super) struct SessionUntilDoneState {
+    pub(super) result: Option<store::WatchWebUntilDoneResult>,
+    pub(super) needs_action: bool,
+}
+
+impl UntilDoneState {
+    pub(super) fn for_session(&self, session_id: &str) -> SessionUntilDoneState {
+        SessionUntilDoneState {
+            result: self.results.get(session_id).cloned(),
+            needs_action: self.needs_action.contains(session_id),
+        }
+    }
+}
+
+pub(super) async fn load_state_or_default<S: super::SessionSource>(
+    source: &S,
+    sessions: &[crate::commands::agent::types::Session],
+) -> UntilDoneState {
+    let session_ids = sessions
+        .iter()
+        .map(|session| session.session_id.clone())
+        .collect::<Vec<_>>();
+    match source.until_done_state(&session_ids).await {
+        Ok(state) => state,
+        Err(error) => {
+            tracing::warn!(%error, "failed to load until-done session state");
+            UntilDoneState::default()
+        }
+    }
+}
+
 pub(super) async fn load_state(session_ids: &[String]) -> Result<UntilDoneState> {
     let sessions_dir = store::sessions_dir()?;
     let session_ids = session_ids.to_vec();

@@ -84,7 +84,7 @@ pub(crate) async fn close_session_value_from_watch_web(
                     )
                 },
                 || {
-                    super::worktree::close_worktree_session_with_stop(
+                    super::worktree::close_worktree_session_with_stop_under_delivery_lock(
                         session,
                         false,
                         None,
@@ -635,6 +635,47 @@ mod tests {
             (
                 Err("Branch `feature` is not merged (pull request is still open); close the session while keeping its worktree to continue".to_string()),
                 vec![true],
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn watch_web_linked_worktree_close_reuses_the_delivery_lock() {
+        let session = session();
+        let runtime = FakeRuntime::default();
+        let worktree_close_calls = RefCell::new(Vec::new());
+
+        let result = close_session_value_from_watch_web_with_dependencies(
+            &session,
+            false,
+            false,
+            Some(PathBuf::from("/tmp/worktrees/feature")),
+            &runtime,
+            |worktree_root, unmerged_policy| {
+                let result =
+                    super::super::worktree::close_worktree_session_with_runtime_under_delivery_lock(
+                        &session, false, None, false, &runtime,
+                    );
+                worktree_close_calls.borrow_mut().push((
+                    worktree_root,
+                    unmerged_policy
+                        == crate::shared::worktree_delete::UnmergedWorktreePolicy::Reject,
+                ));
+                async move { result }
+            },
+        )
+        .await;
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                worktree_close_calls.into_inner(),
+                runtime.delivery_lock_requests.into_inner(),
+            ),
+            (
+                Ok(()),
+                vec![(PathBuf::from("/tmp/worktrees/feature"), true)],
+                Vec::new(),
             ),
         );
     }

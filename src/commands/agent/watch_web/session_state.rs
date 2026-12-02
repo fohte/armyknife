@@ -147,6 +147,16 @@ async fn set_later(
     RoutePath(id): RoutePath<String>,
     Json(request): Json<LaterRequest>,
 ) -> Result<StatusCode, LaterError> {
+    let id = if matches!(
+        request.preset,
+        LaterPreset::UntilDone | LaterPreset::BackNow
+    ) {
+        resolve_current_session_id(&state, &id)
+            .await
+            .map_err(LaterError::from)?
+    } else {
+        id
+    };
     let _delivery_lock = lock_until_done_delivery(&state, &id, request.preset)
         .await
         .map_err(LaterError::from)?;
@@ -212,6 +222,23 @@ async fn lock_until_done_delivery(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     .map(Some)
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+async fn resolve_current_session_id(
+    state: &SessionStateStore,
+    session_id: &str,
+) -> Result<String, StatusCode> {
+    let sessions_dir = match &state.sessions_dir {
+        Some(dir) => dir.clone(),
+        None => store::sessions_dir().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+    };
+    let session_id = session_id.to_owned();
+    tokio::task::spawn_blocking(move || {
+        store::resolve_current_session_id_from(&sessions_dir, &session_id)
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
@@ -2291,6 +2318,65 @@ mod tests {
                     primary_task_id: None,
                 }],
                 before_revision + 1,
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn back_now_on_replaced_session_uses_the_current_session_id(
+        temp_dir: TempDir,
+        session: Session,
+    ) {
+        let dir = temp_dir.path();
+        let mut replaced = session.clone();
+        replaced.session_id = "replaced-session".to_owned();
+        replaced.status = crate::commands::agent::types::SessionStatus::Ended;
+        let mut current = session;
+        current.session_id = "current-session".to_owned();
+        store::save_rewind_sessions(dir, &replaced, &current).unwrap();
+        store::set_watch_web_later_after_until_done_in(
+            dir,
+            &current.session_id,
+            "task-primary",
+            &["https://github.com/example-team/sample-repo/issues/18".to_owned()],
+            current.updated_at,
+        )
+        .unwrap();
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(dir.to_path_buf()),
+            clock: SessionClock::System,
+            ..SessionStateStore::default()
+        });
+        let response = app
+            .oneshot(
+                Request::post("/sessions/replaced-session/later")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"preset":"back_now"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            (
+                response.status(),
+                store::watch_web_session_states_from(dir).unwrap(),
+            ),
+            (
+                StatusCode::NO_CONTENT,
+                vec![store::WatchWebSessionState {
+                    session_id: "current-session".to_owned(),
+                    later_until: None,
+                    activity_snapshot: None,
+                    until_activity: false,
+                    blocker_later_disabled: true,
+                    until_done_task_id: None,
+                    until_done_targets: None,
+                    is_today: false,
+                    is_compacting: false,
+                    primary_task_id: None,
+                }],
             ),
         );
     }

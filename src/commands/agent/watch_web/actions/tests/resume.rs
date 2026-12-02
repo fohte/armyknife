@@ -693,7 +693,7 @@ async fn retry_resume_rejects_a_session_that_started_after_pane_validation(
         .unwrap() = Some(Box::new(move || {
         let lock =
             store::lock_session_for_update(&sessions_dir, &started_session.session_id).unwrap();
-        lock.record_watch_web_session_start().unwrap();
+        lock.record_watch_web_session_start(true).unwrap();
         lock.save(&started_session).unwrap();
     }));
 

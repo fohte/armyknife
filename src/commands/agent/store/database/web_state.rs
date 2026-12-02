@@ -146,6 +146,7 @@ pub(super) fn watch_web_session_start_generation_in_transaction(
 pub(super) fn record_watch_web_session_start_in_transaction(
     connection: &Connection,
     session_id: &str,
+    clear_until_done_needs_action: bool,
 ) -> Result<()> {
     connection.execute(
         "INSERT INTO watch_web_session_start (session_id, generation)
@@ -153,6 +154,16 @@ pub(super) fn record_watch_web_session_start_in_transaction(
          ON CONFLICT(session_id) DO UPDATE SET generation = generation + 1",
         [session_id],
     )?;
+    if clear_until_done_needs_action {
+        clear_watch_web_until_done_needs_action_in_transaction(connection, session_id)?;
+    }
+    Ok(())
+}
+
+pub(super) fn clear_watch_web_until_done_needs_action_in_transaction(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<()> {
     connection.execute(
         "DELETE FROM watch_web_until_done_needs_action WHERE session_id = ?1",
         [session_id],
@@ -591,7 +602,7 @@ mod tests {
         .expect("needs-action state should be saved");
         let lock = super::super::lock_session_for_update(dir, &session.session_id)
             .expect("session lock should open");
-        lock.record_watch_web_session_start()
+        lock.record_watch_web_session_start(true)
             .expect("session start should be recorded");
         lock.save(&session).expect("session should save");
 

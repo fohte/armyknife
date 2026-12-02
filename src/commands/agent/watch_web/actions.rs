@@ -1070,7 +1070,7 @@ mod tests {
         fn record_session_start(&self, session: &Session) {
             let sessions_dir = self.temp_dir.path().join("sessions");
             let lock = store::lock_session_for_update(&sessions_dir, &session.session_id).unwrap();
-            lock.record_watch_web_session_start().unwrap();
+            lock.record_watch_web_session_start(true).unwrap();
             lock.save(session).unwrap();
         }
 
@@ -2656,6 +2656,43 @@ mod tests {
                 }] }),
                 normalize_session(session),
             ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn close_resolves_replaced_session_before_locking_and_closing(
+        action_context: ActionContext,
+    ) {
+        let mut replaced = session("replaced-session");
+        replaced.status = SessionStatus::Ended;
+        let mut current = session("current-session");
+        current.status = SessionStatus::Stopped;
+        store::save_rewind_sessions(
+            &action_context.temp_dir.path().join("sessions"),
+            &replaced,
+            &current,
+        )
+        .unwrap();
+
+        let response = action_context
+            .router()
+            .oneshot(post_empty("/sessions/replaced-session/close"))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            response_snapshot(response, &action_context).await,
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true },
+                "calls": [{
+                    "kind": "close",
+                    "sessionId": "current-session",
+                    "keepWorktree": false,
+                    "stopAndClose": false,
+                }],
+            }),
         );
     }
 

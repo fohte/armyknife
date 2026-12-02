@@ -1117,7 +1117,10 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
     }
 
     if event == HookEvent::SessionStart && input.agent_id.is_none() {
-        session_lock.record_watch_web_session_start()?;
+        session_lock.record_watch_web_session_start(input.source.as_deref() != Some("compact"))?;
+    }
+    if event == HookEvent::UserPromptSubmit && input.agent_id.is_none() {
+        session_lock.clear_watch_web_until_done_needs_action()?;
     }
 
     if vibe_setting_requested {
@@ -3545,6 +3548,49 @@ mod tests {
                 .first()
                 .map(|state| state.is_compacting),
             Some(false),
+        );
+    }
+
+    #[rstest]
+    #[case::user_prompt_submit(HookEvent::UserPromptSubmit, None, Vec::new())]
+    #[case::compact_session_start(
+        HookEvent::SessionStart,
+        Some("compact"),
+        vec!["until-done-session".to_owned()]
+    )]
+    fn until_done_needs_action_clears_for_user_prompts_but_survives_compaction(
+        #[case] event: HookEvent,
+        #[case] source: Option<&str>,
+        #[case] expected: Vec<String>,
+        hook_status_sessions_dir: tempfile::TempDir,
+    ) {
+        let sessions_dir = hook_status_sessions_dir.path();
+        save_test_session(sessions_dir, "until-done-session", |session| {
+            session.status = SessionStatus::Stopped;
+        });
+        store::set_watch_web_until_done_needs_action_from(
+            sessions_dir,
+            "until-done-session",
+            "sample-task-id",
+            true,
+        )
+        .expect("needs-action state should save");
+        let mut input =
+            create_test_input_with_session_and_source("until-done-session", None, source);
+        if event == HookEvent::UserPromptSubmit {
+            input.prompt = Some("Continue with the sample task.".to_owned());
+        }
+
+        process_hook_event_without_instruction(event, input, sessions_dir, &SideEffects::none())
+            .expect("hook should save the session");
+
+        assert_eq!(
+            store::watch_web_until_done_needs_action_from(
+                sessions_dir,
+                &["until-done-session".to_owned()],
+            )
+            .expect("needs-action state should load"),
+            expected,
         );
     }
 

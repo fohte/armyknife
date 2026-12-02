@@ -103,7 +103,8 @@ pub(crate) use todos::{
 pub(crate) use unreported_stop_checks::check_unreported_stop;
 pub(crate) use until_done::{
     WatchWebUntilDoneOutcome, WatchWebUntilDoneResult, WatchWebUntilDoneTarget,
-    WatchWebUntilDoneWait, claim_watch_web_until_done_delivery_id, clear_watch_web_until_done_wait,
+    WatchWebUntilDoneWait, claim_watch_web_until_done_delivery_id,
+    clear_watch_web_until_done_needs_action, clear_watch_web_until_done_wait,
     finish_watch_web_until_done, lock_watch_web_until_done_delivery,
     mark_watch_web_until_done_delivery_sent, set_watch_web_until_done_needs_action,
     watch_web_latest_until_done_results, watch_web_until_done_delivery_sent_at,
@@ -356,9 +357,24 @@ impl SessionLock {
         self.pending_compacting.set(Some(is_compacting));
     }
 
-    pub(crate) fn record_watch_web_session_start(&self) -> Result<()> {
+    pub(crate) fn record_watch_web_session_start(
+        &self,
+        clear_until_done_needs_action: bool,
+    ) -> Result<()> {
         self.ensure_transaction()?;
-        web_state::record_watch_web_session_start_in_transaction(&self.connection, &self.session_id)
+        web_state::record_watch_web_session_start_in_transaction(
+            &self.connection,
+            &self.session_id,
+            clear_until_done_needs_action,
+        )
+    }
+
+    pub(crate) fn clear_watch_web_until_done_needs_action(&self) -> Result<()> {
+        self.ensure_transaction()?;
+        web_state::clear_watch_web_until_done_needs_action_in_transaction(
+            &self.connection,
+            &self.session_id,
+        )
     }
 
     pub(crate) fn save(&self, session: &Session) -> Result<()> {

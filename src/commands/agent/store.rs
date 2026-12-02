@@ -141,6 +141,13 @@ pub(crate) fn set_watch_web_until_done_needs_action_from(
     database::set_watch_web_until_done_needs_action(sessions_dir, session_id, task_id, needs_action)
 }
 
+pub(crate) fn clear_watch_web_until_done_needs_action_from(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<bool> {
+    database::clear_watch_web_until_done_needs_action(sessions_dir, session_id)
+}
+
 pub(crate) fn finish_watch_web_until_done_from(
     sessions_dir: &Path,
     session_id: &str,

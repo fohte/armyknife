@@ -33,6 +33,7 @@ pub(super) async fn close(
 ) -> Result<Json<Success>, ApiError> {
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
+    let id = super::resolve_current_session_id(&state, &id).await?;
     let sessions_dir_for_lock = sessions_dir.clone();
     let session_id_for_lock = id.clone();
     let _delivery_lock = run_blocking(move || {

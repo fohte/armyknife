@@ -480,7 +480,7 @@ mod tests {
             if let Some(tmux_info) = current.tmux_info.as_mut() {
                 tmux_info.pane_id = "%9".to_owned();
             }
-            lock.record_watch_web_session_start()?;
+            lock.record_watch_web_session_start(true)?;
             lock.save(&current)?;
             let _ = self.store_events.send(());
             Ok(Some("%9".to_owned()))

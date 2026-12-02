@@ -531,19 +531,7 @@ async fn list_sessions<S: SessionSource>(
             .filter(|session| response_session_ids.insert(session.session_id.clone()))
             .cloned(),
     );
-    let session_ids = response_sessions
-        .iter()
-        .map(|session| session.session_id.clone())
-        .collect::<Vec<_>>();
-    let until_done_state = source
-        .until_done_state(&session_ids)
-        .await
-        .map_err(|error| {
-            tracing::warn!(%error, "failed to load until-done session state");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
-    let until_done_results = until_done_state.results;
-    let until_done_needs_action = until_done_state.needs_action;
+    let until_done_state = until_done::load_state_or_default(&source, &response_sessions).await;
 
     let sessions_to_check = response_sessions
         .iter()
@@ -605,6 +593,7 @@ async fn list_sessions<S: SessionSource>(
         .iter()
         .zip(vibe_modes)
         .map(|(session, vibe_mode)| {
+            let until_done_state = until_done_state.for_session(&session.session_id);
             let tasks = task_metadata
                 .links
                 .get(&session.session_id)
@@ -682,7 +671,7 @@ async fn list_sessions<S: SessionSource>(
             let needs_action = interrupted
                 || proposal_title.is_some()
                 || todo_title.is_some()
-                || until_done_needs_action.contains(&session.session_id);
+                || until_done_state.needs_action;
             let blocker_summary = summarize_task_blockers(
                 task.as_ref().map(|task| task.id.as_str()),
                 &task_metadata.blockers,
@@ -727,7 +716,7 @@ async fn list_sessions<S: SessionSource>(
             (category, category_when_not_later) = until_done::needs_action_categories(
                 category,
                 category_when_not_later,
-                until_done_needs_action.contains(&session.session_id),
+                until_done_state.needs_action,
             );
             let waiting = agent_is_waiting && category_when_not_later == SessionCategory::Waiting;
             let crit_url = session.crit_urls.last().cloned();
@@ -850,7 +839,7 @@ async fn list_sessions<S: SessionSource>(
                 until_done: SessionUntilDoneView::new(
                     state,
                     &task_metadata.blockers,
-                    until_done_results.get(&session.session_id).cloned(),
+                    until_done_state.result,
                 ),
                 blockers: blocker_summary.blockers,
                 waiting_for_blocker_count,
@@ -1156,6 +1145,7 @@ mod tests {
         task_blockers: HashMap<String, Vec<SessionBlockerView>>,
         until_done_results: HashMap<String, store::WatchWebUntilDoneResult>,
         until_done_needs_action: HashSet<String>,
+        until_done_state_error: bool,
         wait_task_details: HashMap<String, TqTaskDetails>,
         wait_task_search_results: Vec<TqTaskSearchResult>,
         wait_task_search_queries: Arc<Mutex<Vec<String>>>,
@@ -1264,6 +1254,9 @@ mod tests {
         }
 
         async fn until_done_state(&self, session_ids: &[String]) -> anyhow::Result<UntilDoneState> {
+            if self.until_done_state_error {
+                anyhow::bail!("synthetic until-done state failure");
+            }
             let session_ids = session_ids
                 .iter()
                 .map(String::as_str)
@@ -1531,6 +1524,7 @@ mod tests {
             task_blockers: HashMap::new(),
             until_done_results: HashMap::new(),
             until_done_needs_action: HashSet::new(),
+            until_done_state_error: false,
             wait_task_details: HashMap::new(),
             wait_task_search_results: Vec::new(),
             wait_task_search_queries: Arc::default(),
@@ -1855,6 +1849,33 @@ mod tests {
             object.remove("token");
         }
         (status, response)
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn sessions_feed_omits_until_done_state_when_loading_it_fails(
+        mut source: TestSessionSource,
+    ) {
+        source
+            .until_done_needs_action
+            .insert("child-session".to_owned());
+        source.until_done_results.insert(
+            "child-session".to_owned(),
+            store::WatchWebUntilDoneResult {
+                outcome: store::WatchWebUntilDoneOutcome::Failed,
+                task_id: "task-id".to_owned(),
+                targets: Vec::new(),
+                occurred_at: Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
+                reason: Some("Fixture target failed".to_owned()),
+            },
+        );
+        let mut fallback_source = source.clone();
+        fallback_source.until_done_needs_action.clear();
+        fallback_source.until_done_results.clear();
+        let expected = sessions_response(fallback_source).await;
+        source.until_done_state_error = true;
+
+        assert_eq!(sessions_response(source).await, expected);
     }
 
     #[rstest]
