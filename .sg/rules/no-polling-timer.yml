@@ -6,10 +6,15 @@ files:
 ignores:
   - '**/tests/**'
 message: |
-  Do not poll inside a loop with timers. Wait for an event (such as a file watcher,
-  channel, process exit, or kqueue) instead.
+  Do not poll with timers. Wait for an event (such as a file watcher, channel,
+  process exit, or kqueue) instead.
 rule:
   any:
+    - any:
+        - pattern: interval($$$ARGS)
+        - pattern: interval_at($$$ARGS)
+        - pattern: $PATH::interval($$$ARGS)
+        - pattern: $PATH::interval_at($$$ARGS)
     - all:
         - inside:
             any:
@@ -18,15 +23,16 @@ rule:
               - kind: for_expression
             stopBy: end
         - any:
-            - pattern: interval($$$ARGS)
-            - pattern: interval_at($$$ARGS)
-            - pattern: $PATH::interval($$$ARGS)
-            - pattern: $PATH::interval_at($$$ARGS)
             - pattern: sleep($$$ARGS)
             - pattern: $PATH::sleep($$$ARGS)
+            - pattern: sleep_until($$$ARGS)
+            - pattern: $PATH::sleep_until($$$ARGS)
     - all:
         - kind: macro_invocation
-        - regex: '(?s)\b(?:tokio::)?select!\s*\{.*\b(?:interval|interval_at|sleep)\s*\('
+        - regex: '(?s)\b(?:tokio::)?select!\s*\{.*\b(?:interval|interval_at)\s*\('
+    - all:
+        - kind: macro_invocation
+        - regex: '(?s)\b(?:tokio::)?select!\s*\{.*\b(?:sleep|sleep_until)\s*\('
         - inside:
             any:
               - kind: loop_expression
@@ -34,10 +40,20 @@ rule:
               - kind: for_expression
             stopBy: end
   not:
-    inside:
-      stopBy: end
-      pattern:
-        selector: mod_item
-        context: |-
-          #[cfg(test)]
-          mod $NAME { $$$ }
+    any:
+      - inside:
+          kind: mod_item
+          follows:
+            pattern: '#[cfg(test)]'
+            stopBy:
+              not:
+                kind: attribute_item
+          stopBy: end
+      - inside:
+          kind: function_item
+          follows:
+            pattern: '#[cfg(test)]'
+            stopBy:
+              not:
+                kind: attribute_item
+          stopBy: end

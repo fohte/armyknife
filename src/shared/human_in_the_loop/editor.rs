@@ -103,7 +103,7 @@ pub(super) fn wait_for_editor_or_finish_request(
         if let Some(status) = child.try_wait()? {
             return Ok(ReviewEditorOutcome::Exited(status));
         }
-        // The nonblocking finish FIFO and child status are checked in the same wait loop.
+        // This polls FIFO readability and child status; kqueue or poll(2) can watch the FIFO.
         // ast-grep-ignore: no-polling-timer
         std::thread::sleep(super::FIFO_POLL_INTERVAL);
     }

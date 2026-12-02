@@ -18,7 +18,7 @@ fn wait_until(
         match check() {
             Ok(true) => return true,
             Ok(false) if attempt + 1 < attempts => {
-                // shpool session creation has no notification before queue labels are refreshed.
+                // This retries shpool-list and PID checks because shpool exposes no session-created event here.
                 // ast-grep-ignore: no-polling-timer
                 std::thread::sleep(interval)
             }

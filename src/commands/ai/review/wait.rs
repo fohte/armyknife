@@ -208,7 +208,7 @@ async fn wait_for_any_started<C: DetectionClient>(
             timeout.as_secs()
         );
         std::io::stdout().flush().ok();
-        // The reviewer start state is exposed by GitHub status reads until the grace period ends.
+        // This polls GitHub reviewer status; a pull_request_review webhook could wake the wait.
         // ast-grep-ignore: no-polling-timer
         tokio::time::sleep(interval.min(remaining)).await;
     }

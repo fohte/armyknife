@@ -243,7 +243,7 @@ impl EventHandler {
             let mut started = false;
             let mut empty_polls = 0usize;
             loop {
-                // Clean progress logs have no notification channel and can roll over at midnight UTC.
+                // This polls the current clean log; a directory watcher can detect writes and midnight rotation.
                 // ast-grep-ignore: no-polling-timer
                 thread::sleep(TAIL_INTERVAL);
                 // Date rollover: today's log path changes at midnight UTC.
@@ -338,7 +338,7 @@ fn handle_stale_session_cleanup(tx: Sender<AppEvent>) {
 /// Handles tick events for periodic UI updates.
 fn handle_tick_events(tx: Sender<AppEvent>) {
     loop {
-        // The TUI needs a regular tick to refresh elapsed-time displays.
+        // The timer emits Tick events so elapsed-time labels redraw while the input queue is idle.
         // ast-grep-ignore: no-polling-timer
         thread::sleep(Duration::from_secs(1));
         if tx.send(AppEvent::Tick).is_err() {

@@ -156,7 +156,7 @@ fn send_or_save_completion(
         if now() >= deadline {
             return result;
         }
-        // Retrying after a failed send/save is bounded by the failure timeout.
+        // A failed send followed by a failed save triggers this retry; no state is polled during backoff.
         // ast-grep-ignore: no-polling-timer
         sleep(SEND_OR_SAVE_RETRY_INTERVAL);
     }

@@ -73,7 +73,7 @@ pub fn wait_for_process_exit(pid: u32, timeout: Duration) -> bool {
         if Instant::now() >= deadline {
             return false;
         }
-        // This cross-platform API has no process-exit notification handle.
+        // This polls kill(pid, 0); the kqueue process-exit wait in exit_wait can wake on macOS.
         // ast-grep-ignore: no-polling-timer
         thread::sleep(Duration::from_millis(50));
     }
@@ -133,7 +133,7 @@ pub fn run_with_timeout(mut command: Command, timeout: Duration) -> io::Result<O
                 format!("command timed out after {timeout:?}"),
             ));
         }
-        // Child::try_wait exposes exit status only when queried; the deadline bounds this wait.
+        // This polls Child::try_wait; Child::wait on a helper thread and a deadline channel can wake on exit.
         // ast-grep-ignore: no-polling-timer
         thread::sleep(poll_interval);
         poll_interval = std::cmp::min(poll_interval * 2, MAX_POLL_INTERVAL);

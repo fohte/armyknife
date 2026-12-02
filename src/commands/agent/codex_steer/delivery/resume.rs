@@ -69,7 +69,7 @@ pub(super) fn resume_thread_with_retry(
                     log_retry_summary(thread_id, rollout_rejection_count, started_at, "deadline");
                     return Err(error);
                 }
-                // The server may persist a retryable rollout rejection after this bounded backoff.
+                // A retryable resume rejection triggers this backoff; no state is polled during the delay.
                 // ast-grep-ignore: no-polling-timer
                 std::thread::sleep(retry_interval);
             }

@@ -222,7 +222,7 @@ impl GitHubClient {
                         );
                         last_progress_at = Some(Instant::now());
                     }
-                    // GitHub exposes async merge progress through status reads until the timeout.
+                    // This polls GitHub merge status; a webhook receiver could wake the wait on completion.
                     // ast-grep-ignore: no-polling-timer
                     tokio::time::sleep(poll_interval).await;
                     let result_route = format!("{route}/{uuid}");

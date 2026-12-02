@@ -1586,7 +1586,7 @@ where
             return current;
         }
 
-        // The handler may persist the response after this read without a notification channel.
+        // This retries the response read after the stop hook; a transcript watcher can detect the final append.
         // ast-grep-ignore: no-polling-timer
         thread::sleep(retry_delay);
     }

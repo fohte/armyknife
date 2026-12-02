@@ -93,7 +93,7 @@ fn poll_for_exit_or_dir_change(
             }
             None => FALLBACK_POLL_INTERVAL,
         };
-        // This path polls on non-macOS platforms and when kqueue cannot watch the requested target.
+        // This polls PID and directory state on non-macOS platforms or when kqueue cannot watch the target.
         // ast-grep-ignore: no-polling-timer
         thread::sleep(sleep);
     }

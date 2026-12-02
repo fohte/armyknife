@@ -177,7 +177,7 @@ where
                 ) =>
             {
                 let left = request_time_left(method, &mut time_left)?;
-                // The nonblocking socket reports idle reads by timeout; the RPC deadline bounds retries.
+                // This polls a nonblocking Unix socket; poll(2) or kqueue readability can wake response reads.
                 // ast-grep-ignore: no-polling-timer
                 sleep(RPC_READ_POLL_INTERVAL.min(left));
             }

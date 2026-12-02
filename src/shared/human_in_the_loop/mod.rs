@@ -556,7 +556,7 @@ fn poll_fifo_signal(
 
         match check(&mut file)? {
             FifoPollAction::Continue => {
-                // The nonblocking FIFO and caller liveness check are observed together.
+                // This polls FIFO readability and caller liveness; kqueue or poll(2) can watch the FIFO.
                 // ast-grep-ignore: no-polling-timer
                 sleep(FIFO_POLL_INTERVAL)
             }

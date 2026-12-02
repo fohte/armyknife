@@ -301,7 +301,7 @@ fn reconcile_appends(
         if latest_len == current_len && copied_to == current_len {
             return Ok(copied_to);
         }
-        // The transcript must stop growing before the replacement can be finalized.
+        // This polls for a quiet transcript period; a watcher on the old inode can wake checks on appends.
         // ast-grep-ignore: no-polling-timer
         thread::sleep(Duration::from_millis(5));
     }
@@ -411,7 +411,7 @@ where
                     stage_final_appends(source, replacement, copied_to)?;
                     bail!("timed out inspecting old transcript writers: {formatted_error}");
                 }
-                // Writer inspection can fail transiently while the replacement deadline is active.
+                // Only transient lsof/procfs errors trigger this bounded retry; no state is checked during backoff.
                 // ast-grep-ignore: no-polling-timer
                 thread::sleep(POLL_INTERVAL);
                 continue;
@@ -438,7 +438,7 @@ where
             stage_final_appends(source, replacement, copied_to)?;
             bail!("timed out waiting for old transcript writers to close");
         }
-        // Open writer handles are checked until they close or the deadline expires.
+        // This polls lsof/procfs for open handles; those APIs expose no portable file-descriptor close event.
         // ast-grep-ignore: no-polling-timer
         thread::sleep(POLL_INTERVAL);
     }

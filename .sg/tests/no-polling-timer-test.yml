@@ -25,6 +25,23 @@ valid:
             }
         }
     }
+  - |
+    #[cfg(test)]
+    #[allow(dead_code)]
+    mod tests {
+        fn polling_fixture() {
+            loop {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+  - |
+    #[cfg(test)]
+    fn polling_fixture() {
+        loop {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 invalid:
   - |
     async fn poll() {
@@ -53,6 +70,20 @@ invalid:
         }
     }
   - |
+    async fn poll_interval_created_outside_loop() {
+        let mut timer = tokio::time::interval(period);
+        loop {
+            timer.tick().await;
+        }
+    }
+  - |
+    async fn poll_interval_at_created_outside_loop() {
+        let mut timer = tokio::time::interval_at(start, period);
+        loop {
+            timer.tick().await;
+        }
+    }
+  - |
     fn poll() {
         for _ in 0..3 {
             std::thread::sleep(Duration::from_millis(10));
@@ -73,6 +104,46 @@ invalid:
         }
     }
   - |
+    async fn poll_sleep_until() {
+        loop {
+            tokio::time::sleep_until(deadline).await;
+        }
+    }
+  - |
+    async fn poll_sleep_until_in_select() {
+        loop {
+            tokio::select! {
+                () = tokio::time::sleep_until(deadline) => {}
+            }
+        }
+    }
+  - |
+    mod inner {
+        fn poll() {
+            loop {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+  - |
+    #[cfg(unix)]
+    mod platform {
+        fn poll() {
+            loop {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+  - |
+    #[allow(dead_code)]
+    mod inner {
+        fn poll() {
+            loop {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+  - |
     async fn poll_interval_in_select() {
         loop {
             tokio::select! {
@@ -86,5 +157,12 @@ invalid:
             tokio::select! {
                 _ = tokio::time::interval_at(start, period).tick() => {}
             }
+        }
+    }
+  - |
+    async fn poll_intervals_in_select_without_loop() {
+        tokio::select! {
+            _ = tokio::time::interval(period).tick() => {},
+            _ = tokio::time::interval_at(start, period).tick() => {},
         }
     }
