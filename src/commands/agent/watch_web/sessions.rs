@@ -2504,6 +2504,21 @@ mod tests {
     }
 
     #[test]
+    fn session_snapshot_title_reflects_manual_label_changes() {
+        let cache = title_cache();
+        let mut session = session(SessionStatus::Running);
+        session.label = Some("initial title".to_string());
+        let initial_title = session_display_name(cache, &session);
+        session.label = Some("updated title".to_string());
+        let updated_title = session_display_name(cache, &session);
+
+        assert_eq!(
+            (initial_title, updated_title),
+            ("initial title".to_string(), "updated title".to_string()),
+        );
+    }
+
+    #[test]
     fn repo_lookup_deduplicates_worktrees_and_reuses_the_cache_across_snapshots() {
         let mut active = session(SessionStatus::Running);
         active.session_id = "active-session".to_string();

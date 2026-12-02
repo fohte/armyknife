@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::SystemTime;
@@ -10,6 +12,7 @@ use crate::commands::agent::types::Session;
 use crate::infra::git::{github_owner_and_repo, open_repo_at};
 
 static REPO_NAME_CACHE: OnceLock<RepoNameCache> = OnceLock::new();
+const MAX_CACHED_REPOS: usize = 512;
 
 #[derive(Default)]
 pub(super) struct RepoNameCache {
@@ -37,6 +40,14 @@ struct PathFingerprint {
 struct FileFingerprint {
     modified: SystemTime,
     len: u64,
+    #[cfg(unix)]
+    device: u64,
+    #[cfg(unix)]
+    inode: u64,
+    #[cfg(unix)]
+    changed_at_seconds: i64,
+    #[cfg(unix)]
+    changed_at_nanoseconds: i64,
 }
 
 impl RepoNameCache {
@@ -62,6 +73,12 @@ impl RepoNameCache {
             .filter(|entry| entry.signature == signature)
         {
             return entry.name.clone();
+        }
+        if entries.len() >= MAX_CACHED_REPOS
+            && !entries.contains_key(cwd)
+            && let Some(path) = entries.keys().next().cloned()
+        {
+            entries.remove(&path);
         }
         entries.insert(
             cwd.to_path_buf(),
@@ -145,6 +162,14 @@ fn path_fingerprint(path: &Path) -> Option<PathFingerprint> {
         Ok(metadata) => Some(FileFingerprint {
             modified: metadata.modified().ok()?,
             len: metadata.len(),
+            #[cfg(unix)]
+            device: metadata.dev(),
+            #[cfg(unix)]
+            inode: metadata.ino(),
+            #[cfg(unix)]
+            changed_at_seconds: metadata.ctime(),
+            #[cfg(unix)]
+            changed_at_nanoseconds: metadata.ctime_nsec(),
         }),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(_) => return None,
@@ -289,8 +314,13 @@ mod tests {
     }
 
     #[rstest]
-    fn cached_repo_names_are_reused_when_identity_signature_is_unchanged(
+    #[case::unchanged(false, "sample-org/sample-repo", 1)]
+    #[case::changed(true, "sample-org/second-repo", 2)]
+    fn cached_repo_names_follow_identity_signature(
         git_repo: (TempDir, PathBuf),
+        #[case] change_identity: bool,
+        #[case] expected_name: &str,
+        #[case] expected_resolve_count: usize,
     ) {
         let cache = RepoNameCache::default();
         let (_directory, cwd) = git_repo;
@@ -300,6 +330,16 @@ mod tests {
             resolve_count += 1;
             "sample-org/sample-repo".to_string()
         });
+        if change_identity {
+            fs::write(
+                cwd.join(".git/config"),
+                indoc::indoc! {"
+                    [remote \"origin\"]
+                    url = second
+                "},
+            )
+            .expect("repository identity should change");
+        }
         let second = cache.resolve(&cwd, || {
             resolve_count += 1;
             "sample-org/second-repo".to_string()
@@ -309,44 +349,8 @@ mod tests {
             (first, second, resolve_count),
             (
                 "sample-org/sample-repo".to_string(),
-                "sample-org/sample-repo".to_string(),
-                1
-            ),
-        );
-    }
-
-    #[rstest]
-    fn cached_repo_names_are_rederived_when_identity_signature_changes(
-        git_repo: (TempDir, PathBuf),
-    ) {
-        let cache = RepoNameCache::default();
-        let (_directory, cwd) = git_repo;
-        let config = cwd.join(".git/config");
-        let mut resolve_count = 0;
-
-        let first = cache.resolve(&cwd, || {
-            resolve_count += 1;
-            "sample-org/sample-repo".to_string()
-        });
-        fs::write(
-            config,
-            indoc::indoc! {"
-                [remote \"origin\"]
-                url = another-sample-repository
-            "},
-        )
-        .expect("repository identity should change");
-        let changed = cache.resolve(&cwd, || {
-            resolve_count += 1;
-            "sample-org/another-repo".to_string()
-        });
-
-        assert_eq!(
-            (first, changed, resolve_count),
-            (
-                "sample-org/sample-repo".to_string(),
-                "sample-org/another-repo".to_string(),
-                2
+                expected_name.to_string(),
+                expected_resolve_count,
             ),
         );
     }

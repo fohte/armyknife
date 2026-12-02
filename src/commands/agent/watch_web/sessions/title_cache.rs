@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::SystemTime;
@@ -9,6 +11,7 @@ use crate::commands::agent::session_title::title_display_name;
 use crate::commands::agent::types::Session;
 
 static TITLE_CACHE: OnceLock<TitleCache> = OnceLock::new();
+const MAX_CACHED_TITLES: usize = 1024;
 
 #[derive(Default)]
 pub(super) struct TitleCache {
@@ -24,6 +27,14 @@ struct CachedTitle {
 struct TranscriptFingerprint {
     modified: SystemTime,
     len: u64,
+    #[cfg(unix)]
+    device: u64,
+    #[cfg(unix)]
+    inode: u64,
+    #[cfg(unix)]
+    changed_at_seconds: i64,
+    #[cfg(unix)]
+    changed_at_nanoseconds: i64,
 }
 
 impl TitleCache {
@@ -44,7 +55,14 @@ impl TitleCache {
         }
 
         let title = resolve_title();
-        self.lock_entries().insert(
+        let mut entries = self.lock_entries();
+        if entries.len() >= MAX_CACHED_TITLES
+            && !entries.contains_key(transcript_path)
+            && let Some(path) = entries.keys().next().cloned()
+        {
+            entries.remove(&path);
+        }
+        entries.insert(
             transcript_path.to_path_buf(),
             CachedTitle {
                 fingerprint,
@@ -87,6 +105,14 @@ pub(super) fn display_name(cache: &TitleCache, session: &Session) -> String {
         TranscriptFingerprint {
             modified,
             len: metadata.len(),
+            #[cfg(unix)]
+            device: metadata.dev(),
+            #[cfg(unix)]
+            inode: metadata.ino(),
+            #[cfg(unix)]
+            changed_at_seconds: metadata.ctime(),
+            #[cfg(unix)]
+            changed_at_nanoseconds: metadata.ctime_nsec(),
         },
         || title_display_name(session),
     )
@@ -95,45 +121,40 @@ pub(super) fn display_name(cache: &TitleCache, session: &Session) -> String {
 #[cfg(test)]
 mod tests {
     use super::{TitleCache, TranscriptFingerprint};
+    use rstest::rstest;
     use std::path::Path;
     use std::time::SystemTime;
 
-    #[test]
-    fn cached_title_is_reused_when_transcript_fingerprint_is_unchanged() {
-        let cache = TitleCache::default();
-        let path = Path::new("/example/session.jsonl");
-        let fingerprint = TranscriptFingerprint {
-            modified: SystemTime::UNIX_EPOCH,
-            len: 10,
-        };
-        let mut resolve_count = 0;
-
-        let first = cache.resolve(path, fingerprint.clone(), || {
-            resolve_count += 1;
-            "first title".to_string()
-        });
-        let second = cache.resolve(path, fingerprint, || {
-            resolve_count += 1;
-            "second title".to_string()
-        });
-
-        assert_eq!(
-            (first, second, resolve_count),
-            ("first title".to_string(), "first title".to_string(), 1)
-        );
+    fn fingerprint(modified_seconds: u64, len: u64, _inode: u64) -> TranscriptFingerprint {
+        TranscriptFingerprint {
+            modified: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(modified_seconds),
+            len,
+            #[cfg(unix)]
+            device: 1,
+            #[cfg(unix)]
+            inode: _inode,
+            #[cfg(unix)]
+            changed_at_seconds: _inode as i64,
+            #[cfg(unix)]
+            changed_at_nanoseconds: 0,
+        }
     }
 
-    #[test]
-    fn cached_title_is_rederived_when_transcript_fingerprint_changes() {
+    #[rstest]
+    #[case::unchanged(false, "first title", 1)]
+    #[case::changed(true, "changed title", 2)]
+    fn cached_title_is_reused_or_rederived_by_transcript_fingerprint(
+        #[case] changed: bool,
+        #[case] expected_title: &str,
+        #[case] expected_resolve_count: usize,
+    ) {
         let cache = TitleCache::default();
         let path = Path::new("/example/session.jsonl");
-        let initial_fingerprint = TranscriptFingerprint {
-            modified: SystemTime::UNIX_EPOCH,
-            len: 10,
-        };
-        let changed_fingerprint = TranscriptFingerprint {
-            modified: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1),
-            len: 20,
+        let initial_fingerprint = fingerprint(0, 10, 1);
+        let next_fingerprint = if changed {
+            fingerprint(0, 10, 2)
+        } else {
+            initial_fingerprint.clone()
         };
         let mut resolve_count = 0;
 
@@ -141,14 +162,18 @@ mod tests {
             resolve_count += 1;
             "first title".to_string()
         });
-        let changed = cache.resolve(path, changed_fingerprint, || {
+        let second = cache.resolve(path, next_fingerprint, || {
             resolve_count += 1;
             "changed title".to_string()
         });
 
         assert_eq!(
-            (first, changed, resolve_count),
-            ("first title".to_string(), "changed title".to_string(), 2)
+            (first, second, resolve_count),
+            (
+                "first title".to_string(),
+                expected_title.to_string(),
+                expected_resolve_count,
+            ),
         );
     }
 }
