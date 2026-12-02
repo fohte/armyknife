@@ -29,7 +29,10 @@ pub(super) struct LiveUsageSource {
 impl LiveUsageSource {
     pub(super) fn new(store: store::WatchWebReadStore) -> Self {
         let codex_home = crate::shared::dirs::codex_home_dir();
+        #[cfg(not(test))]
         let codex_rollout_watcher = CodexRolloutWatcher::start_or_warn(codex_home.as_deref());
+        #[cfg(test)]
+        let codex_rollout_watcher = CodexRolloutWatcher::without_watcher();
         Self {
             store,
             transcript_cache: Arc::default(),
