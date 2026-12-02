@@ -809,52 +809,64 @@ mod tests {
 
     #[rstest]
     #[case::untrusted_host_get(
-        "GET",
-        "/",
-        "localhost..evil.com",
-        None,
-        StatusCode::FORBIDDEN,
-        None,
-        ""
+        (
+            "GET",
+            "/",
+            "localhost..evil.com",
+            None,
+            StatusCode::FORBIDDEN,
+            None,
+            "",
+        )
     )]
     #[case::post_without_origin(
-        "POST",
-        "/api/x",
-        "localhost",
-        None,
-        StatusCode::FORBIDDEN,
-        None,
-        ""
+        (
+            "POST",
+            "/api/x",
+            "localhost",
+            None,
+            StatusCode::FORBIDDEN,
+            None,
+            "",
+        )
     )]
     #[case::matching_origin_reaches_api_router(
-        "POST",
-        "/api/x",
-        "localhost",
-        Some("http://localhost"),
-        StatusCode::NOT_FOUND,
-        Some("text/plain; charset=utf-8"),
-        "API route not found"
+        (
+            "POST",
+            "/api/x",
+            "localhost",
+            Some("http://localhost"),
+            StatusCode::NOT_FOUND,
+            Some("text/plain; charset=utf-8"),
+            "API route not found",
+        )
     )]
     #[case::action_route_rejects_missing_origin(
-        "POST",
-        "/api/sessions/not-found/focus",
-        "localhost",
-        None,
-        StatusCode::FORBIDDEN,
-        None,
-        ""
+        (
+            "POST",
+            "/api/sessions/not-found/focus",
+            "localhost",
+            None,
+            StatusCode::FORBIDDEN,
+            None,
+            "",
+        )
     )]
     #[tokio::test]
     async fn request_security_is_applied_by_the_router(
-        #[case] method: &str,
-        #[case] uri: &str,
-        #[case] host: &str,
-        #[case] origin: Option<&str>,
-        #[case] expected_status: StatusCode,
-        #[case] expected_content_type: Option<&str>,
-        #[case] expected_body: &str,
+        #[case] case: (
+            &str,
+            &str,
+            &str,
+            Option<&str>,
+            StatusCode,
+            Option<&str>,
+            &str,
+        ),
+        isolated_read_store: IsolatedReadStore,
     ) {
-        let isolated_read_store = isolated_read_store();
+        let (method, uri, host, origin, expected_status, expected_content_type, expected_body) =
+            case;
         let response = app(
             isolated_read_store.store,
             watch::channel(false).1,
