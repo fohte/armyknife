@@ -15,6 +15,7 @@ use super::interrupted::interrupted_session_ids;
 use super::session_enrichment::{
     SessionEnrichmentCache, SessionPullRequestInfo, SessionTaskMetadata,
 };
+use crate::commands::agent::bg_tasks;
 use crate::commands::agent::proposal::ProposalBody;
 use crate::commands::agent::review_queue::{ReviewDocumentQueue, review_document_queue};
 use crate::commands::agent::session_status;
@@ -892,25 +893,19 @@ async fn list_sessions<S: SessionSource>(
 
 fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<SessionSnapshot> {
     let mut all_sessions = read_store.list_all_sessions()?;
-    let mut sessions = all_sessions
+    match bg_tasks::tasks_dir() {
+        Ok(tasks_root) => include_pending_status_for_snapshot(&mut all_sessions, &tasks_root),
+        Err(_) => {
+            for session in &mut all_sessions {
+                session_status::include_pending_status(session);
+            }
+        }
+    }
+    let sessions = all_sessions
         .iter()
         .filter(|session| session.is_living())
         .cloned()
         .collect::<Vec<_>>();
-    for session in &mut sessions {
-        session_status::include_pending_status(session);
-    }
-    let sessions_by_id = sessions
-        .iter()
-        .map(|session| (session.session_id.as_str(), session))
-        .collect::<HashMap<_, _>>();
-    for session in &mut all_sessions {
-        if let Some(active_session) = sessions_by_id.get(session.session_id.as_str()) {
-            *session = (*active_session).clone();
-        } else {
-            session_status::include_pending_status(session);
-        }
-    }
     let revision = read_store.session_store_revision()?;
     let title_by_id = all_sessions
         .iter()
@@ -963,6 +958,32 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
             Arc::new(move |session_id| read_store.load_session(session_id))
         },
     })
+}
+
+fn include_pending_status_for_snapshot(sessions: &mut [Session], tasks_root: &std::path::Path) {
+    let session_ids = sessions
+        .iter()
+        .map(|session| session.session_id.as_str())
+        .collect::<Vec<_>>();
+    match bg_tasks::pending_marker_sessions_in(tasks_root, &session_ids) {
+        Ok(pending_sessions) => {
+            for session in sessions {
+                if pending_sessions.contains(&session.session_id) {
+                    session_status::include_pending_status_in(session, tasks_root);
+                }
+            }
+        }
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.watch_web.pending_marker_scan_failed",
+                error = %error,
+                "failed to scan pending task markers; falling back to per-session checks"
+            );
+            for session in sessions {
+                session_status::include_pending_status_in(session, tasks_root);
+            }
+        }
+    }
 }
 
 fn session_tree_related_ids(sessions: &[Session]) -> HashSet<String> {
@@ -1049,6 +1070,56 @@ mod tests {
             model: None,
             effort: None,
         }
+    }
+
+    #[test]
+    fn snapshot_pending_marker_marks_the_session_as_background() {
+        let tasks_root = tempfile::tempdir().expect("task registry directory should be created");
+        let session_id = "fixture-session-with-pending-task";
+        let task_id = "00000000-0000-4000-8000-000000000001";
+        let session_dir = tasks_root
+            .path()
+            .join(crate::shared::hex::encode(session_id.as_bytes()));
+        std::fs::create_dir_all(&session_dir).expect("session task directory should be created");
+        std::fs::write(
+            session_dir.join(format!("{task_id}.pending")),
+            serde_json::to_vec(&serde_json::json!({
+                "parent_pid": std::process::id(),
+                "worker_pid": null,
+                "command_pid": null,
+            }))
+            .expect("task marker should serialize"),
+        )
+        .expect("task marker should be written");
+        let mut sessions = vec![session(SessionStatus::Stopped)];
+        sessions[0].session_id = session_id.to_owned();
+
+        include_pending_status_for_snapshot(&mut sessions, tasks_root.path());
+
+        assert_eq!(
+            (sessions[0].status, sessions[0].display_status()),
+            (SessionStatus::Stopped, DisplayStatus::Background),
+        );
+    }
+
+    #[test]
+    fn snapshot_without_pending_markers_does_not_create_registry_lock() {
+        let tasks_root = tempfile::tempdir().expect("task registry directory should be created");
+        let mut session = session(SessionStatus::Stopped);
+        session.session_id = "fixture-session-without-pending-task".to_owned();
+        session.read_at = Some(session.updated_at);
+        let mut sessions = vec![session];
+
+        include_pending_status_for_snapshot(&mut sessions, tasks_root.path());
+
+        assert_eq!(
+            (
+                sessions[0].status,
+                sessions[0].display_status(),
+                tasks_root.path().join(".lock").exists(),
+            ),
+            (SessionStatus::Stopped, DisplayStatus::Stopped, false),
+        );
     }
 
     #[derive(Clone)]
