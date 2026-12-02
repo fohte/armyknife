@@ -134,7 +134,7 @@ mod tests {
             #[cfg(unix)]
             inode: _inode,
             #[cfg(unix)]
-            changed_at_seconds: _inode as i64,
+            changed_at_seconds: modified_seconds as i64,
             #[cfg(unix)]
             changed_at_nanoseconds: 0,
         }
@@ -142,17 +142,17 @@ mod tests {
 
     #[rstest]
     #[case::unchanged(false, "first title", 1)]
-    #[case::changed(true, "changed title", 2)]
-    fn cached_title_is_reused_or_rederived_by_transcript_fingerprint(
-        #[case] changed: bool,
+    #[case::transcript_appended(true, "appended title", 2)]
+    fn cached_title_is_reused_or_rederived_after_transcript_append(
+        #[case] appended: bool,
         #[case] expected_title: &str,
         #[case] expected_resolve_count: usize,
     ) {
         let cache = TitleCache::default();
         let path = Path::new("/example/session.jsonl");
         let initial_fingerprint = fingerprint(0, 10, 1);
-        let next_fingerprint = if changed {
-            fingerprint(0, 10, 2)
+        let next_fingerprint = if appended {
+            fingerprint(1, 20, 1)
         } else {
             initial_fingerprint.clone()
         };
@@ -164,7 +164,7 @@ mod tests {
         });
         let second = cache.resolve(path, next_fingerprint, || {
             resolve_count += 1;
-            "changed title".to_string()
+            "appended title".to_string()
         });
 
         assert_eq!(

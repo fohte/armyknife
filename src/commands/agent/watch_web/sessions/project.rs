@@ -27,6 +27,8 @@ struct CachedRepoName {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct RepoIdentitySignature {
     git_dir: Option<PathBuf>,
+    git_file_contents: Option<String>,
+    git_markers: Vec<(PathBuf, bool)>,
     files: Vec<PathFingerprint>,
 }
 
@@ -98,27 +100,32 @@ impl RepoNameCache {
 }
 
 fn repo_identity_signature(cwd: &Path) -> Option<RepoIdentitySignature> {
+    let mut git_markers = Vec::new();
     for ancestor in cwd.ancestors() {
         let git_marker = ancestor.join(".git");
-        let metadata = match fs::metadata(&git_marker) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+        match fs::symlink_metadata(&git_marker) {
+            Ok(_) => git_markers.push((git_marker.clone(), true)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                git_markers.push((git_marker.clone(), false));
+                continue;
+            }
             Err(_) => return None,
-        };
+        }
 
-        let git_dir = if metadata.is_dir() {
-            git_marker.clone()
+        let metadata = fs::metadata(&git_marker).ok()?;
+        let (git_dir, git_file_contents) = if metadata.is_dir() {
+            (git_marker, None)
         } else {
             let contents = fs::read_to_string(&git_marker).ok()?;
             let target = contents.trim().strip_prefix("gitdir:")?.trim();
             let target = PathBuf::from(target);
-            if target.is_absolute() {
+            let git_dir = if target.is_absolute() {
                 target
             } else {
                 ancestor.join(target)
-            }
+            };
+            (git_dir, Some(contents))
         };
-
         let common_dir_path = git_dir.join("commondir");
         let common_dir = match fs::read_to_string(&common_dir_path) {
             Ok(path) => {
@@ -133,27 +140,23 @@ fn repo_identity_signature(cwd: &Path) -> Option<RepoIdentitySignature> {
             Err(_) => return None,
         };
 
-        let mut files = vec![path_fingerprint(&git_marker)?];
-        for path in [
-            git_dir.join("HEAD"),
-            common_dir.join("config"),
-            git_dir.join("config.worktree"),
-        ] {
+        let mut files = Vec::new();
+        for path in [common_dir.join("config"), git_dir.join("config.worktree")] {
             files.push(path_fingerprint(&path)?);
         }
         return Some(RepoIdentitySignature {
             git_dir: Some(git_dir),
+            git_file_contents,
+            git_markers: Vec::new(),
             files,
         });
     }
 
-    let files = cwd
-        .ancestors()
-        .map(path_fingerprint)
-        .collect::<Option<Vec<_>>>()?;
     Some(RepoIdentitySignature {
         git_dir: None,
-        files,
+        git_file_contents: None,
+        git_markers,
+        files: Vec::new(),
     })
 }
 
@@ -288,6 +291,38 @@ mod tests {
         (directory, cwd)
     }
 
+    #[rstest::fixture]
+    fn worktree_repo() -> (TempDir, PathBuf, PathBuf, PathBuf) {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let cwd = directory.path().join("worktree");
+        let common_dir = directory.path().join("common");
+        let git_dir = common_dir.join("worktrees").join("working");
+        fs::create_dir_all(&cwd).expect("worktree should be created");
+        fs::create_dir_all(&git_dir).expect("worktree git directory should be created");
+        fs::write(cwd.join(".git"), "gitdir: ../common/worktrees/working\n")
+            .expect("worktree git pointer should be created");
+        fs::write(git_dir.join("commondir"), "../..\n")
+            .expect("common directory pointer should be created");
+        fs::write(git_dir.join("HEAD"), "ref: refs/heads/main\n").expect("HEAD should be created");
+        fs::write(
+            common_dir.join("config"),
+            indoc::indoc! {"
+                [remote \"origin\"]
+                url = sample
+            "},
+        )
+        .expect("repository config should be created");
+        (directory, cwd, git_dir, common_dir)
+    }
+
+    #[rstest::fixture]
+    fn non_repo() -> (TempDir, PathBuf) {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let cwd = directory.path().join("workspace");
+        fs::create_dir_all(&cwd).expect("workspace should be created");
+        (directory, cwd)
+    }
+
     fn task_metadata(links: &[(&str, &str)], projects: &[(&str, &str)]) -> SessionTaskMetadata {
         SessionTaskMetadata {
             links: links
@@ -335,7 +370,7 @@ mod tests {
                 cwd.join(".git/config"),
                 indoc::indoc! {"
                     [remote \"origin\"]
-                    url = second
+                    url = second-longer
                 "},
             )
             .expect("repository identity should change");
@@ -351,6 +386,103 @@ mod tests {
                 "sample-org/sample-repo".to_string(),
                 expected_name.to_string(),
                 expected_resolve_count,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn cached_worktree_repo_names_track_identity_but_ignore_git_state_files(
+        worktree_repo: (TempDir, PathBuf, PathBuf, PathBuf),
+    ) {
+        let cache = RepoNameCache::default();
+        let (_directory, cwd, git_dir, common_dir) = worktree_repo;
+        let mut resolve_count = 0;
+
+        let first = cache.resolve(&cwd, || {
+            resolve_count += 1;
+            "sample-org/sample-repo".to_string()
+        });
+        fs::write(git_dir.join("HEAD"), "ref: refs/heads/other\n")
+            .expect("worktree HEAD should change");
+        fs::write(git_dir.join("FETCH_HEAD"), "sample fetch state\n")
+            .expect("fetch state should be created");
+        let second = cache.resolve(&cwd, || {
+            resolve_count += 1;
+            "sample-org/second-repo".to_string()
+        });
+        fs::write(
+            common_dir.join("config"),
+            indoc::indoc! {"
+                [remote \"origin\"]
+                url = second-longer
+            "},
+        )
+        .expect("common repository config should change");
+        let third = cache.resolve(&cwd, || {
+            resolve_count += 1;
+            "sample-org/second-repo".to_string()
+        });
+        fs::write(
+            git_dir.join("config.worktree"),
+            "worktree value = initial\n",
+        )
+        .expect("worktree config should be created");
+        let fourth = cache.resolve(&cwd, || {
+            resolve_count += 1;
+            "sample-org/updated-repo".to_string()
+        });
+
+        assert_eq!(
+            (first, second, third, fourth, resolve_count),
+            (
+                "sample-org/sample-repo".to_string(),
+                "sample-org/sample-repo".to_string(),
+                "sample-org/second-repo".to_string(),
+                "sample-org/updated-repo".to_string(),
+                3,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn cached_non_repo_names_reuse_absent_git_markers_and_invalidate_when_one_appears(
+        non_repo: (TempDir, PathBuf),
+    ) {
+        let cache = RepoNameCache::default();
+        let (_directory, cwd) = non_repo;
+        let mut resolve_count = 0;
+
+        let first = cache.resolve(&cwd, || {
+            resolve_count += 1;
+            "workspace".to_string()
+        });
+        fs::write(cwd.join("unrelated.txt"), "unrelated change\n")
+            .expect("unrelated file should be created");
+        let unchanged = cache.resolve(&cwd, || {
+            resolve_count += 1;
+            "changed-workspace".to_string()
+        });
+        fs::create_dir_all(cwd.join(".git")).expect("repository marker should be created");
+        fs::write(
+            cwd.join(".git/config"),
+            indoc::indoc! {"
+                [remote \"origin\"]
+                url = sample
+            "},
+        )
+        .expect("repository config should be created");
+        let repo = cache.resolve(&cwd, || {
+            resolve_count += 1;
+            "sample-org/sample-repo".to_string()
+        });
+
+        assert_eq!(
+            (first, unchanged, repo, resolve_count),
+            (
+                "workspace".to_string(),
+                "workspace".to_string(),
+                "sample-org/sample-repo".to_string(),
+                2,
             ),
         );
     }
