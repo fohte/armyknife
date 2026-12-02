@@ -966,3 +966,93 @@ fn adds_until_done_delivery_tracking_to_version_forty_two_database(
 
     assert_eq!(actual, ((true, true, true), current_version()));
 }
+
+#[rstest]
+#[case::new_database(None)]
+#[case::legacy_version_forty_three(Some(false))]
+#[case::failed_migration_version_forty_five(Some(true))]
+fn migrates_session_database_after_migration_order_change(
+    database_fixture: DatabaseFixture,
+    #[case] legacy_database: Option<bool>,
+) {
+    let DatabaseFixture {
+        temp_dir,
+        mut connection,
+    } = database_fixture;
+    if let Some(partially_migrated) = legacy_database {
+        Migrations::from_slice(&MIGRATION_ENTRIES[..42])
+            .to_latest(&mut connection)
+            .expect("version forty-two schema should be created");
+        connection
+            .execute_batch(indoc! {"
+                CREATE TABLE agent_review_state (
+                    session_id TEXT PRIMARY KEY,
+                    pane_id TEXT NOT NULL,
+                    has_editors INTEGER NOT NULL CHECK (has_editors IN (0, 1)),
+                    shown TEXT
+                );
+                CREATE TRIGGER agent_review_state_delete_session
+                    AFTER DELETE ON sessions
+                    BEGIN
+                        DELETE FROM agent_review_state WHERE session_id = OLD.session_id;
+                    END;
+                PRAGMA user_version = 43;
+            "})
+            .expect("legacy review state schema should be created");
+        if partially_migrated {
+            Migrations::from_slice(&MIGRATION_ENTRIES[..45])
+                .to_latest(&mut connection)
+                .expect("delivery migrations should advance the legacy schema");
+        }
+    }
+    drop(connection);
+
+    let connection = super::super::open_connection(temp_dir.path())
+        .expect("legacy and partially migrated databases should migrate");
+    let actual = connection
+        .query_row(
+            indoc! {"
+                SELECT
+                    EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'watch_web_until_done_result'),
+                    EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'watch_web_until_done_needs_action'),
+                    EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'watch_web_until_done_result_session_id_id'),
+                    EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'watch_web_until_done_result_delete_session'),
+                    EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'watch_web_until_done_needs_action_delete_session'),
+                    EXISTS(SELECT 1 FROM pragma_table_info('watch_web_session_state') WHERE name = 'until_done_message_id'),
+                    EXISTS(SELECT 1 FROM pragma_table_info('watch_web_session_state') WHERE name = 'until_done_message_sent_at'),
+                    EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'watch_web_session_state_until_done_task_id'),
+                    EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_review_state'),
+                    EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'agent_review_state_delete_session')
+            "},
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, bool>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, bool>(2)?,
+                    row.get::<_, bool>(3)?,
+                    row.get::<_, bool>(4)?,
+                    row.get::<_, bool>(5)?,
+                    row.get::<_, bool>(6)?,
+                    row.get::<_, bool>(7)?,
+                    row.get::<_, bool>(8)?,
+                    row.get::<_, bool>(9)?,
+                ))
+            },
+        )
+        .expect("session database schema should be queryable");
+    let actual = (
+        actual,
+        connection
+            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .expect("database migration version should be readable"),
+    );
+
+    assert_eq!(
+        actual,
+        (
+            (true, true, true, true, true, true, true, true, true, true),
+            current_version()
+        ),
+    );
+}

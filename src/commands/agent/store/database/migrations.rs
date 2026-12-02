@@ -24,7 +24,7 @@ CREATE TRIGGER agent_file_delete_session
         DELETE FROM agent_file WHERE session_id = OLD.session_id;
     END;";
 
-static MIGRATION_ENTRIES: [M<'static>; 46] = [
+static MIGRATION_ENTRIES: [M<'static>; 47] = [
     M::up(
         "CREATE TABLE sessions (
             session_id TEXT PRIMARY KEY,
@@ -399,16 +399,44 @@ static MIGRATION_ENTRIES: [M<'static>; 46] = [
          ADD COLUMN until_done_message_sent_at TEXT;",
     ),
     M::up(
-        "CREATE TABLE agent_review_state (
+        "CREATE TABLE IF NOT EXISTS agent_review_state (
             session_id TEXT PRIMARY KEY,
             pane_id TEXT NOT NULL,
             has_editors INTEGER NOT NULL CHECK (has_editors IN (0, 1)),
             shown TEXT
         );
-        CREATE TRIGGER agent_review_state_delete_session
+        CREATE TRIGGER IF NOT EXISTS agent_review_state_delete_session
             AFTER DELETE ON sessions
             BEGIN
                 DELETE FROM agent_review_state WHERE session_id = OLD.session_id;
+            END;",
+    ),
+    // Databases from the reordered migration sequence can skip this schema while advancing user_version.
+    M::up(
+        "CREATE TABLE IF NOT EXISTS watch_web_until_done_result (
+            id INTEGER PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            outcome TEXT NOT NULL,
+            targets TEXT NOT NULL,
+            occurred_at TEXT NOT NULL,
+            reason TEXT
+        );
+        CREATE INDEX IF NOT EXISTS watch_web_until_done_result_session_id_id
+            ON watch_web_until_done_result (session_id, id);
+        CREATE TRIGGER IF NOT EXISTS watch_web_until_done_result_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM watch_web_until_done_result WHERE session_id = OLD.session_id;
+            END;
+        CREATE TABLE IF NOT EXISTS watch_web_until_done_needs_action (
+            session_id TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS watch_web_until_done_needs_action_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM watch_web_until_done_needs_action WHERE session_id = OLD.session_id;
             END;",
     ),
 ];
