@@ -157,6 +157,10 @@ fn router_with_state(state: ActionState) -> Router {
         .merge(launch_sessions::router())
 }
 
+pub(super) async fn lock_session_action(session_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    messages::lock_session_action(session_id).await
+}
+
 #[derive(Clone)]
 struct ActionState {
     sessions_dir: Option<PathBuf>,

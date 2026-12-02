@@ -9,6 +9,9 @@ use tower::ServiceExt;
 use super::{ActionContext, action_context, post, post_empty, response_snapshot, session};
 use crate::commands::agent::store;
 
+const LATER_UNTIL_DONE_STOP_MESSAGE: &str =
+    "Stop working now and wait until you receive another message.";
+
 fn insert_undelivered_prompt(
     context: &ActionContext,
     attachments: &[store::WatchWebQueuedAttachment],
@@ -375,6 +378,73 @@ async fn resend_preserves_action_event_tags(action_context: ActionContext) {
                 message_id: Some("<replacement-message>".to_owned()),
                 content: "Vibe mode turned on".to_owned(),
                 action_event_kind: Some(store::WatchWebActionEventKind::VibeModeOn),
+                attachments: Vec::new(),
+                resolved: false,
+                receiver_pid: Some(4242),
+                sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+            }],
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn resend_later_until_done_sends_the_stop_message_and_preserves_the_divider(
+    action_context: ActionContext,
+) {
+    action_context.save_session(&session("sample-session"));
+    let sessions_dir = action_context.temp_dir.path().join("sessions");
+    let prompt_id = store::insert_watch_web_queued_prompt_from(
+        &sessions_dir,
+        "sample-session",
+        "11111111-1111-4111-8111-111111111111",
+        "Later until task 42",
+        &[],
+        Some(store::WatchWebActionEventKind::LaterUntilDone),
+        Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+    )
+    .unwrap();
+    store::set_watch_web_queued_prompt_receiver_pid_from(
+        &sessions_dir,
+        "sample-session",
+        prompt_id,
+        4242,
+    )
+    .unwrap();
+    let response = action_context
+        .router()
+        .oneshot(post(
+            "/sessions/sample-session/queued-prompts/11111111-1111-4111-8111-111111111111/resend",
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    let response = response_snapshot(response, &action_context).await;
+    let mut prompts =
+        store::watch_web_queued_prompts_from(&sessions_dir, "sample-session").unwrap();
+    for prompt in &mut prompts {
+        prompt.id = 0;
+        prompt.message_id = Some("<replacement-message>".to_owned());
+        prompt.sent_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+    }
+
+    assert_eq!(
+        (response, prompts),
+        (
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true, "queuedPromptId": "<message-id>" },
+                "calls": [{
+                    "kind": "message",
+                    "sessionId": "sample-session",
+                    "content": LATER_UNTIL_DONE_STOP_MESSAGE,
+                }],
+            }),
+            vec![store::WatchWebQueuedPrompt {
+                id: 0,
+                message_id: Some("<replacement-message>".to_owned()),
+                content: "Later until task 42".to_owned(),
+                action_event_kind: Some(store::WatchWebActionEventKind::LaterUntilDone),
                 attachments: Vec::new(),
                 resolved: false,
                 receiver_pid: Some(4242),

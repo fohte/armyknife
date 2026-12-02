@@ -928,6 +928,14 @@ pub(crate) fn set_watch_web_later_after_until_done_in(
     )
 }
 
+pub(crate) fn restore_watch_web_later_in(
+    sessions_dir: &Path,
+    session_id: &str,
+    previous: Option<&WatchWebSessionState>,
+) -> Result<bool> {
+    database::restore_watch_web_later(sessions_dir, session_id, previous)
+}
+
 pub(crate) fn clear_watch_web_until_done_in(
     sessions_dir: &Path,
     session_id: &str,

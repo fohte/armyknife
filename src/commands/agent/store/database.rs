@@ -103,9 +103,9 @@ pub(crate) use web_state::WatchWebSessionState;
 pub(crate) use web_state::set_watch_web_compacting;
 pub(super) use web_state::{
     clear_watch_web_later, clear_watch_web_later_after_back_now, clear_watch_web_until_done,
-    set_watch_web_later, set_watch_web_later_after_until_done, set_watch_web_primary_task,
-    set_watch_web_today, watch_web_session_start_generation, watch_web_session_states,
-    watch_web_user_marker,
+    restore_watch_web_later, set_watch_web_later, set_watch_web_later_after_until_done,
+    set_watch_web_primary_task, set_watch_web_today, watch_web_session_start_generation,
+    watch_web_session_states, watch_web_user_marker,
 };
 pub(crate) use withdrawal_reason::WithdrawalReason;
 

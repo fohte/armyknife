@@ -16,7 +16,8 @@ pub(super) trait TqBlockerOperations: Send + Sync {
         session_id: String,
         primary_task_id: Option<String>,
     ) -> TqOperation<Option<LinkedTqTask>>;
-    fn add_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<()>;
+    fn add_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<Vec<String>>;
+    fn remove_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<()>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,10 +64,19 @@ impl TqBlockerOperations for LiveTqBlockerOperations {
         })
     }
 
-    fn add_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<()> {
+    fn add_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<Vec<String>> {
         Box::pin(async move {
             TqClient
-                .add_task_blockers(&task_id, &targets)
+                .add_task_blockers_with_new(&task_id, &targets)
+                .await
+                .map_err(Into::into)
+        })
+    }
+
+    fn remove_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<()> {
+        Box::pin(async move {
+            TqClient
+                .remove_task_blockers(&task_id, &targets)
                 .await
                 .map_err(Into::into)
         })

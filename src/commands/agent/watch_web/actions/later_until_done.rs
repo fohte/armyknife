@@ -2,9 +2,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
+use chrono::Utc;
 
 use super::super::super::store;
-use super::super::super::types::{Engine, Session};
+use super::super::super::types::{Engine, Session, SessionStatus};
 use super::super::messages::action_event;
 use super::ActionRuntime;
 use super::messages::{QueuedPromptDelivery, send_queued_prompt};
@@ -30,8 +31,31 @@ pub(super) async fn send_stop_message_with_runtime(
     event_text: String,
     runtime: Arc<dyn ActionRuntime>,
 ) -> Result<()> {
+    if session.sweep_signaled || session.status == SessionStatus::Ended {
+        anyhow::bail!("session is being stopped or has ended");
+    }
     if session.engine == Engine::Claude {
         resolve_pending_questions(&session, &sessions_dir).await?;
+    }
+    if !matches!(
+        session.status,
+        SessionStatus::Running | SessionStatus::WaitingInput
+    ) {
+        let sessions_dir = sessions_dir.clone();
+        let session_id = session.session_id.clone();
+        tokio::task::spawn_blocking(move || {
+            store::insert_watch_web_queued_prompt_from(
+                &sessions_dir,
+                &session_id,
+                &action_event::new_action_message_id(),
+                &event_text,
+                &[],
+                Some(store::WatchWebActionEventKind::LaterUntilDone),
+                Utc::now(),
+            )
+        })
+        .await??;
+        return Ok(());
     }
     let marker = if session.engine == Engine::Claude {
         let marker_session_id = session.session_id.clone();

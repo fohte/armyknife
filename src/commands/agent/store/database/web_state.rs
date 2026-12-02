@@ -239,6 +239,47 @@ pub(in crate::commands::agent::store) fn set_watch_web_later_after_until_done(
     )
 }
 
+pub(in crate::commands::agent::store) fn restore_watch_web_later(
+    sessions_dir: &Path,
+    session_id: &str,
+    previous: Option<&WatchWebSessionState>,
+) -> Result<bool> {
+    let later_until = previous.and_then(|state| state.later_until.map(|value| value.to_rfc3339()));
+    let activity_snapshot =
+        previous.and_then(|state| state.activity_snapshot.map(|value| value.to_rfc3339()));
+    let until_activity = previous.is_some_and(|state| state.until_activity);
+    let blocker_later_disabled = previous.is_some_and(|state| state.blocker_later_disabled);
+    let until_done_task_id = previous.and_then(|state| state.until_done_task_id.clone());
+    let until_done_targets = previous
+        .and_then(|state| state.until_done_targets.as_ref())
+        .map(serde_json::to_string)
+        .transpose()?;
+    update_session_state(sessions_dir, session_id, |transaction| {
+        transaction.execute(
+            "INSERT INTO watch_web_session_state
+                (session_id, later_until, activity_snapshot, until_activity, blocker_later_disabled, until_done_task_id, until_done_targets)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(session_id) DO UPDATE SET
+                later_until = excluded.later_until,
+                activity_snapshot = excluded.activity_snapshot,
+                until_activity = excluded.until_activity,
+                blocker_later_disabled = excluded.blocker_later_disabled,
+                until_done_task_id = excluded.until_done_task_id,
+                until_done_targets = excluded.until_done_targets",
+            params![
+                session_id,
+                later_until,
+                activity_snapshot,
+                until_activity,
+                blocker_later_disabled,
+                until_done_task_id,
+                until_done_targets,
+            ],
+        )?;
+        Ok(())
+    })
+}
+
 struct LaterBlockerUpdate<'a> {
     clear_blocker_later_disabled: bool,
     until_done_task_id: Option<&'a str>,
