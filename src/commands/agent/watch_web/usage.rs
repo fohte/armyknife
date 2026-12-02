@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use axum::response::sse::Event;
@@ -16,12 +16,15 @@ pub(super) trait UsageSource: Clone + Send + Sync + 'static {
     fn load(&self) -> impl Future<Output = anyhow::Result<UsageResponse>> + Send;
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct LiveUsageSource;
+#[derive(Clone, Default)]
+pub(super) struct LiveUsageSource {
+    transcript_cache: Arc<Mutex<codex::TranscriptCache>>,
+}
 
 impl UsageSource for LiveUsageSource {
     async fn load(&self) -> anyhow::Result<UsageResponse> {
-        tokio::task::spawn_blocking(load_usage_response).await?
+        let transcript_cache = Arc::clone(&self.transcript_cache);
+        tokio::task::spawn_blocking(move || load_usage_response(&transcript_cache)).await?
     }
 }
 
@@ -259,7 +262,9 @@ pub(super) fn no_updates_subscription() -> UsageSubscription {
     }
 }
 
-fn load_usage_response() -> anyhow::Result<UsageResponse> {
+fn load_usage_response(
+    transcript_cache: &Mutex<codex::TranscriptCache>,
+) -> anyhow::Result<UsageResponse> {
     let sessions_dir = store::sessions_dir()?;
     let sessions = store::list_all_sessions_from(&sessions_dir)?;
     let stored_usage = store::usage_snapshots_from(&sessions_dir)?;
@@ -269,12 +274,28 @@ fn load_usage_response() -> anyhow::Result<UsageResponse> {
         .map(codex::read_latest_quota_from)
         .transpose()?
         .flatten();
+    let mut transcript_cache = recover_transcript_cache(transcript_cache);
     Ok(usage_response(
         sessions,
         stored_usage,
         stored_quotas,
         codex_quota,
+        &mut transcript_cache,
     ))
+}
+
+fn recover_transcript_cache(
+    transcript_cache: &Mutex<codex::TranscriptCache>,
+) -> MutexGuard<'_, codex::TranscriptCache> {
+    match transcript_cache.lock() {
+        Ok(cache) => cache,
+        Err(poisoned) => {
+            let mut cache = poisoned.into_inner();
+            cache.clear();
+            transcript_cache.clear_poison();
+            cache
+        }
+    }
 }
 
 fn usage_response(
@@ -282,7 +303,15 @@ fn usage_response(
     stored_usage: Vec<crate::commands::agent::usage::model::SessionUsage>,
     stored_quotas: Vec<EngineQuota>,
     codex_quota: Option<EngineQuota>,
+    transcript_cache: &mut codex::TranscriptCache,
 ) -> UsageResponse {
+    let transcript_paths = sessions
+        .iter()
+        .filter(|session| session.engine == Engine::Codex)
+        .filter_map(|session| session.transcript_path.clone())
+        .collect::<HashSet<_>>();
+    transcript_cache.retain(&transcript_paths);
+
     let mut usage_by_session = stored_usage
         .into_iter()
         .map(|usage| (usage.session_id.clone(), usage))
@@ -307,7 +336,7 @@ fn usage_response(
             Engine::Codex => session
                 .transcript_path
                 .as_deref()
-                .and_then(|path| codex::read_transcript(path, &session.session_id)),
+                .and_then(|path| transcript_cache.read_transcript(path, &session.session_id)),
         };
         let Some(usage) = usage else {
             continue;
@@ -325,10 +354,11 @@ fn usage_response(
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
 
     use indoc::indoc;
 
-    use super::usage_response;
+    use super::{recover_transcript_cache, usage_response};
     use crate::commands::agent::types::Engine;
     use crate::commands::agent::types::{Session, SessionStatus};
     use crate::commands::agent::usage::codex;
@@ -336,6 +366,71 @@ mod tests {
         ContextUsage, EngineQuota, EngineQuotas, RateLimitWindow, RateLimits, SessionUsage,
         UsageResponse,
     };
+
+    #[test]
+    fn recovers_a_poisoned_transcript_cache() {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let transcript = directory.path().join("fixture-rollout.jsonl");
+        std::fs::write(
+            &transcript,
+            indoc! {r#"
+                {"type":"turn_context","payload":{"model":"model-one","effort":"high"}}
+                {"type":"event_msg","timestamp":"2026-11-16T12:00:00Z","payload":{"type":"token_count"}}
+            "#},
+        )
+        .expect("fixture rollout should be written");
+        let cache = Arc::new(Mutex::new(codex::TranscriptCache::default()));
+        let _ = cache
+            .lock()
+            .expect("transcript cache should lock")
+            .read_transcript(&transcript, "fixture-session");
+
+        std::fs::write(
+            &transcript,
+            indoc! {r#"
+                {"type":"turn_context","payload":{"model":"model-two","effort":"high"}}
+                {"type":"event_msg","timestamp":"2026-11-16T12:00:00Z","payload":{"type":"token_count"}}
+            "#},
+        )
+        .expect("fixture rollout should be rewritten at the same length");
+        let poison_cache = Arc::clone(&cache);
+        let panic_result = std::thread::spawn(move || {
+            let _guard = poison_cache
+                .lock()
+                .expect("transcript cache should lock before poisoning");
+            panic!("poison the transcript cache for this test");
+        })
+        .join();
+        let was_poisoned = cache.is_poisoned();
+        let mut recovered = recover_transcript_cache(&cache);
+        let actual = recovered.read_transcript(&transcript, "fixture-session");
+
+        assert_eq!(
+            (
+                panic_result.is_err(),
+                was_poisoned,
+                cache.is_poisoned(),
+                actual,
+            ),
+            (
+                true,
+                true,
+                false,
+                Some(SessionUsage {
+                    session_id: "fixture-session".to_owned(),
+                    engine: Engine::Codex,
+                    model: Some("model-two".to_owned()),
+                    effort: Some("high".to_owned()),
+                    context: None,
+                    rate_limits: RateLimits::default(),
+                    version: None,
+                    observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T12:00:00Z")
+                        .unwrap()
+                        .to_utc(),
+                }),
+            ),
+        );
+    }
 
     fn codex_session(session_id: &str, transcript_path: PathBuf) -> Session {
         Session {
@@ -415,6 +510,7 @@ mod tests {
                 Vec::new(),
                 Vec::new(),
                 codex_quota,
+                &mut codex::TranscriptCache::default(),
             ),
             UsageResponse {
                 sessions: vec![SessionUsage {
@@ -508,7 +604,13 @@ mod tests {
             .expect("archived Codex quota should load");
 
         assert_eq!(
-            usage_response(Vec::new(), Vec::new(), Vec::new(), codex_quota),
+            usage_response(
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                codex_quota,
+                &mut codex::TranscriptCache::default(),
+            ),
             UsageResponse {
                 sessions: Vec::new(),
                 quotas: EngineQuotas {
