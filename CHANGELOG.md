@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.1.1064](https://github.com/fohte/armyknife/compare/v0.1.1063...v0.1.1064) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** reuse database connections ([#2570](https://github.com/fohte/armyknife/issues/2570)) ([96a5140](https://github.com/fohte/armyknife/commit/96a5140e9755743d21c3aae7368669f8133498e5))
+
+## [0.1.1063](https://github.com/fohte/armyknife/compare/v0.1.1062...v0.1.1063) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** hide ended sessions in Inbox ([#2568](https://github.com/fohte/armyknife/issues/2568)) ([b63195d](https://github.com/fohte/armyknife/commit/b63195d2cd05cc6c511e05939678ad0c29f545f0))
+
+## [0.1.1062](https://github.com/fohte/armyknife/compare/v0.1.1061...v0.1.1062) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** unify repository shortening ([#2566](https://github.com/fohte/armyknife/issues/2566)) ([6b466bb](https://github.com/fohte/armyknife/commit/6b466bb6260b5d35de1d49691b920c28d5bd8945))
+
+## [0.1.1061](https://github.com/fohte/armyknife/compare/v0.1.1060...v0.1.1061) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** cache titles and repo names ([#2563](https://github.com/fohte/armyknife/issues/2563)) ([50c8587](https://github.com/fohte/armyknife/commit/50c8587dc985709a5706b6a78d3ae74f84d7eb15))
+
+## [0.1.1060](https://github.com/fohte/armyknife/compare/v0.1.1059...v0.1.1060) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** filter relay sessions ([#2560](https://github.com/fohte/armyknife/issues/2560)) ([9a8e323](https://github.com/fohte/armyknife/commit/9a8e3234d8b3d2e94916e5b1f5d1264321a74779))
+
 ## [0.1.1059](https://github.com/fohte/armyknife/compare/v0.1.1058...v0.1.1059) (2026-12-02)
 
 

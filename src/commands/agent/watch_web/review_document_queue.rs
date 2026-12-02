@@ -10,7 +10,7 @@ use crate::commands::agent::store::{self, StoredReviewDocumentQueue};
 use crate::commands::agent::types::Session;
 
 pub(super) fn snapshot_from_store(
-    sessions_dir: &Path,
+    read_store: &store::WatchWebReadStore,
     sessions: &[Session],
 ) -> Result<store::ReviewDocumentQueueSnapshot> {
     let session_ids = sessions
@@ -18,7 +18,7 @@ pub(super) fn snapshot_from_store(
         .filter(|session| super::review_document::has_review_document_marker(session))
         .map(|session| session.session_id.clone())
         .collect::<Vec<_>>();
-    store::review_document_queue_snapshot_from(sessions_dir, &session_ids)
+    read_store.review_document_queue_snapshot(&session_ids)
 }
 
 pub(super) fn initialize(sessions_dir: &Path) -> Result<()> {

@@ -1,6 +1,4 @@
 use std::cell::Cell;
-#[cfg(test)]
-use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
@@ -16,7 +14,6 @@ use crate::commands::agent::types::Session;
 mod activity;
 mod agent_files;
 mod agent_session_pane_binding;
-mod decisions;
 mod deferred_stops;
 mod initial_prompt;
 mod initialization;
@@ -36,17 +33,13 @@ mod todos;
 mod unreported_stop_checks;
 mod vibe_setting_revision;
 mod wake;
+mod watch_web_reader;
 mod web_state;
 mod withdrawal_reason;
 
-pub(crate) use activity::agent_response_timestamps;
 pub(crate) use agent_files::AgentFile;
-pub(crate) use agent_files::{agent_file, agent_files};
+pub(crate) use agent_files::agent_file;
 pub(crate) use agent_session_pane_binding::set_has_parent_agent_process;
-pub(crate) use decisions::{
-    AgentDecision, AgentDecisionCounts, agent_decision_counts_by_session, agent_decisions,
-    insert_agent_decision, set_agent_decision_review,
-};
 pub(crate) use deferred_stops::{
     DeferredStop, clear_deferred_stop, record_deferred_stop, take_mature_deferred_stops,
 };
@@ -58,7 +51,6 @@ pub(crate) use one_time_permissions::{
 pub(crate) use peer_out_messages::WatchWebPeerOutMessage;
 pub(crate) use peer_out_messages::{
     insert_watch_web_peer_out_message, mark_watch_web_peer_out_message_delivered,
-    watch_web_peer_out_messages,
 };
 pub(crate) use permission_denied::{PermissionDeniedOperation, PermissionDeniedResolution};
 pub(crate) use permission_denied::{
@@ -75,8 +67,7 @@ pub(crate) use proposals::resolve_agent_proposal;
 pub(crate) use proposals::{AgentProposal, ProposalResolution};
 pub(crate) use proposals::{
     add_agent_proposal, agent_proposals, edit_agent_proposal, lock_agent_proposal_resolution,
-    resolve_agent_proposal_with_reason, unanswered_agent_proposal_bodies,
-    write_agent_proposal_answer_at,
+    resolve_agent_proposal_with_reason, write_agent_proposal_answer_at,
 };
 pub(crate) use queued_prompts::{
     WatchWebActionEventKind, WatchWebQueuedAttachment, WatchWebQueuedPrompt,
@@ -89,23 +80,23 @@ pub(crate) use queued_prompts::{
     watch_web_queued_prompts,
 };
 pub(crate) use replacements::{
-    all_unreplaced_sessions, resolve_current_session_id, save_rewind_sessions,
+    all_unreplaced_sessions, all_unreplaced_sessions_from_connection, resolve_current_session_id,
+    save_rewind_sessions, sessions_with_web_ui_registrations_from_connection,
 };
 pub(crate) use review_document_queue::{
     ReviewDocumentQueueSnapshot, StoredReviewDocumentQueue, lock_review_document_queue,
-    review_document_queue, review_document_queue_snapshot, review_document_queues,
-    set_review_document_queue,
+    review_document_queue, review_document_queues, set_review_document_queue,
 };
-pub(crate) use session_closures::{clear_session_closed, closed_session_ids, mark_session_closed};
+pub(crate) use session_closures::{clear_session_closed, mark_session_closed};
 #[cfg(test)]
 pub(crate) use todos::resolve_agent_todo;
 pub(crate) use todos::{AgentTodo, TodoResolution};
 pub(crate) use todos::{
-    add_agent_todo, agent_todos, edit_agent_todo, has_incomplete_todos,
-    incomplete_agent_todo_titles, lock_agent_todo_resolution, resolve_agent_todo_at,
-    resolve_agent_todo_at_with_reason, set_agent_todo_folded,
+    add_agent_todo, agent_todos, edit_agent_todo, has_incomplete_todos, lock_agent_todo_resolution,
+    resolve_agent_todo_at, resolve_agent_todo_at_with_reason, set_agent_todo_folded,
 };
 pub(crate) use unreported_stop_checks::check_unreported_stop;
+pub(crate) use watch_web_reader::WatchWebReadStore;
 pub(crate) use web_state::WatchWebSessionState;
 pub(crate) use web_state::set_watch_web_compacting;
 pub(super) use web_state::{
@@ -525,18 +516,6 @@ pub(crate) fn all_sessions(sessions_dir: &Path) -> Result<Vec<Session>> {
 pub(crate) fn session_store_revision(sessions_dir: &Path) -> Result<i64> {
     let connection = open_connection(sessions_dir)?;
     read_revision(&connection)
-}
-
-#[cfg(test)]
-pub(crate) fn session_revisions_by_session(sessions_dir: &Path) -> Result<HashMap<String, i64>> {
-    if !sessions_dir.exists() {
-        return Ok(HashMap::new());
-    }
-    let connection = open_connection(sessions_dir)?;
-    let mut statement = connection.prepare("SELECT session_id, rev FROM sessions")?;
-    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    rows.collect::<rusqlite::Result<HashMap<_, _>>>()
-        .map_err(Into::into)
 }
 
 pub(crate) fn session_changes_since(

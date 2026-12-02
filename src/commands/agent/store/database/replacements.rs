@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use anyhow::{Result, ensure};
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use super::{
     decode_session, increment_revision, open_connection, validate_session_id, write_session,
@@ -96,6 +96,12 @@ pub(crate) fn all_unreplaced_sessions(sessions_dir: &Path) -> Result<Vec<Session
         return Ok(Vec::new());
     }
     let connection = open_connection(sessions_dir)?;
+    all_unreplaced_sessions_from_connection(&connection)
+}
+
+pub(crate) fn all_unreplaced_sessions_from_connection(
+    connection: &Connection,
+) -> Result<Vec<Session>> {
     let mut statement = connection.prepare(
         "SELECT sessions.session_id, sessions.data
          FROM sessions
@@ -103,6 +109,37 @@ pub(crate) fn all_unreplaced_sessions(sessions_dir: &Path) -> Result<Vec<Session
              SELECT 1 FROM session_replacement
              WHERE session_replacement.session_id = sessions.session_id
          )",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut sessions = Vec::new();
+    for row in rows {
+        let (session_id, data) = row?;
+        if let Some(session) = decode_session(&session_id, &data) {
+            sessions.push(session);
+        }
+    }
+    Ok(sessions)
+}
+
+pub(crate) fn sessions_with_web_ui_registrations_from_connection(
+    connection: &Connection,
+) -> Result<Vec<Session>> {
+    let mut statement = connection.prepare(
+        "SELECT sessions.session_id, sessions.data
+         FROM sessions
+         WHERE NOT EXISTS (
+             SELECT 1 FROM session_replacement
+             WHERE session_replacement.session_id = sessions.session_id
+         )
+         -- Mirror Session::is_living, and reject empty web_uis before decoding.
+         AND CASE WHEN json_valid(sessions.data) THEN (
+             json_extract(sessions.data, '$.status') != 'ended'
+             AND json_extract(sessions.data, '$.archived_at') IS NULL
+             AND json_type(sessions.data, '$.web_uis') = 'array'
+             AND json_array_length(sessions.data, '$.web_uis') > 0
+         ) ELSE 1 END",
     )?;
     let rows = statement.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))

@@ -39,11 +39,10 @@ pub(crate) fn review_document_queues(
     read_review_document_queues(&connection, session_ids)
 }
 
-pub(crate) fn review_document_queue_snapshot(
-    sessions_dir: &Path,
+pub(crate) fn review_document_queue_snapshot_from_connection(
+    connection: &mut Connection,
     session_ids: &[String],
 ) -> Result<ReviewDocumentQueueSnapshot> {
-    let mut connection = open_connection(sessions_dir)?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
     let revision = super::read_revision(&transaction)?;
     let mut statement = transaction.prepare("SELECT session_id, rev FROM sessions")?;

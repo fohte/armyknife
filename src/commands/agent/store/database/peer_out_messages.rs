@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use super::open_connection;
 
@@ -89,16 +89,11 @@ fn bump_peer_sender_revision(transaction: &Transaction<'_>, session_id: &str) ->
     Ok(())
 }
 
-pub(crate) fn watch_web_peer_out_messages(
-    sessions_dir: &Path,
+pub(super) fn watch_web_peer_out_messages_from_connection(
+    connection: &Connection,
     from_session_id: &str,
 ) -> Result<Vec<WatchWebPeerOutMessage>> {
     super::validate_session_id(from_session_id)?;
-    if !sessions_dir.exists() {
-        return Ok(Vec::new());
-    }
-
-    let connection = open_connection(sessions_dir)?;
     let mut statement = connection.prepare(
         "SELECT id, from_session_id, to_session_id, content, sent_at, failed
          FROM watch_web_peer_out_message
@@ -136,13 +131,12 @@ mod tests {
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
-    use crate::commands::agent::store::database::{
-        session_revisions_by_session, session_store_revision,
-    };
+    use crate::commands::agent::store::WatchWebReadStore;
+    use crate::commands::agent::store::database::session_store_revision;
 
     use super::{
         WatchWebPeerOutMessage, insert_watch_web_peer_out_message,
-        mark_watch_web_peer_out_message_delivered, watch_web_peer_out_messages,
+        mark_watch_web_peer_out_message_delivered,
     };
 
     #[fixture]
@@ -206,11 +200,17 @@ mod tests {
             false,
         )
         .unwrap();
+        let read_store = WatchWebReadStore::open(sessions_dir.path());
 
         assert_eq!(
             (
-                watch_web_peer_out_messages(sessions_dir.path(), "fixture-sender").unwrap(),
-                session_revisions_by_session(sessions_dir.path()).unwrap(),
+                read_store
+                    .watch_web_peer_out_messages("fixture-sender")
+                    .unwrap(),
+                read_store
+                    .review_document_queue_snapshot(&[])
+                    .unwrap()
+                    .session_revisions,
                 session_store_revision(sessions_dir.path()).unwrap(),
             ),
             (
@@ -253,9 +253,12 @@ mod tests {
             true,
         )
         .unwrap();
+        let read_store = WatchWebReadStore::open(sessions_dir.path());
 
         assert_eq!(
-            watch_web_peer_out_messages(sessions_dir.path(), "fixture-sender").unwrap(),
+            read_store
+                .watch_web_peer_out_messages("fixture-sender")
+                .unwrap(),
             vec![WatchWebPeerOutMessage {
                 id: 1,
                 from_session_id: "fixture-sender".to_string(),
@@ -282,11 +285,17 @@ mod tests {
         .unwrap();
 
         mark_watch_web_peer_out_message_delivered(sessions_dir.path(), id, sent_at).unwrap();
+        let read_store = WatchWebReadStore::open(sessions_dir.path());
 
         assert_eq!(
             (
-                watch_web_peer_out_messages(sessions_dir.path(), "fixture-sender").unwrap(),
-                session_revisions_by_session(sessions_dir.path()).unwrap(),
+                read_store
+                    .watch_web_peer_out_messages("fixture-sender")
+                    .unwrap(),
+                read_store
+                    .review_document_queue_snapshot(&[])
+                    .unwrap()
+                    .session_revisions,
                 session_store_revision(sessions_dir.path()).unwrap(),
             ),
             (
@@ -322,12 +331,17 @@ mod tests {
         .unwrap();
 
         mark_watch_web_peer_out_message_delivered(sessions_dir.path(), id, sent_at).unwrap();
+        let read_store = WatchWebReadStore::open(sessions_dir.path());
 
         assert_eq!(
             (
-                watch_web_peer_out_messages(sessions_dir.path(), "fixture-untracked-sender")
+                read_store
+                    .watch_web_peer_out_messages("fixture-untracked-sender")
                     .unwrap(),
-                session_revisions_by_session(sessions_dir.path()).unwrap(),
+                read_store
+                    .review_document_queue_snapshot(&[])
+                    .unwrap()
+                    .session_revisions,
                 session_store_revision(sessions_dir.path()).unwrap(),
             ),
             (

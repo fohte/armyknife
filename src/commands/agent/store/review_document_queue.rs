@@ -15,13 +15,6 @@ pub(crate) fn review_document_queues_from(
     database::review_document_queues(sessions_dir, session_ids)
 }
 
-pub(crate) fn review_document_queue_snapshot_from(
-    sessions_dir: &Path,
-    session_ids: &[String],
-) -> Result<database::ReviewDocumentQueueSnapshot> {
-    database::review_document_queue_snapshot(sessions_dir, session_ids)
-}
-
 pub(crate) fn review_document_queue_from(
     sessions_dir: &Path,
     session_id: &str,

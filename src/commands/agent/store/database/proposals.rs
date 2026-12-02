@@ -6,7 +6,7 @@ use super::resolution_lock::lock_resolution_file;
 use super::{bump_session_revision, open_connection, validate_session_id};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use rusqlite::{TransactionBehavior, params, params_from_iter};
+use rusqlite::{Connection, TransactionBehavior, params};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AgentProposal {
@@ -100,31 +100,6 @@ pub(crate) fn edit_agent_proposal(
     Ok(changed > 0)
 }
 
-pub(crate) fn unanswered_agent_proposal_bodies(
-    sessions_dir: &Path,
-    session_ids: &[String],
-) -> Result<Vec<(String, String)>> {
-    if !sessions_dir.exists() || session_ids.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let connection = open_connection(sessions_dir)?;
-    let placeholders = (1..=session_ids.len())
-        .map(|index| format!("?{index}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let query = format!(
-        "SELECT session_id, body FROM agent_proposal
-         WHERE resolved_at IS NULL AND session_id IN ({placeholders})
-         ORDER BY session_id, seq"
-    );
-    let mut statement = connection.prepare(&query)?;
-    let rows = statement.query_map(params_from_iter(session_ids.iter()), |row| {
-        Ok((row.get(0)?, row.get(1)?))
-    })?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-}
-
 pub(crate) fn agent_proposals(sessions_dir: &Path, session_id: &str) -> Result<Vec<AgentProposal>> {
     validate_session_id(session_id)?;
     if !sessions_dir.exists() {
@@ -132,6 +107,14 @@ pub(crate) fn agent_proposals(sessions_dir: &Path, session_id: &str) -> Result<V
     }
 
     let connection = open_connection(sessions_dir)?;
+    agent_proposals_from_connection(&connection, session_id)
+}
+
+pub(super) fn agent_proposals_from_connection(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<Vec<AgentProposal>> {
+    validate_session_id(session_id)?;
     let mut statement = connection.prepare(
         "SELECT session_id, seq, body, created_at, answer, resolved_at, resolution, withdrawal_reason, comment
          FROM agent_proposal WHERE session_id = ?1 ORDER BY seq",
@@ -257,9 +240,9 @@ mod tests {
     use super::super::WithdrawalReason;
     use super::{
         AgentProposal, add_agent_proposal, agent_proposals, lock_agent_proposal_resolution,
-        resolve_agent_proposal_with_reason, unanswered_agent_proposal_bodies,
-        write_agent_proposal_answer_at,
+        resolve_agent_proposal_with_reason, write_agent_proposal_answer_at,
     };
+    use crate::commands::agent::store::WatchWebReadStore;
     #[fixture]
     fn sessions_dir() -> TempDir {
         let sessions_dir =
@@ -377,11 +360,9 @@ mod tests {
         let proposals = normalize_timestamps(
             agent_proposals(sessions_dir.path(), "session-a").expect("proposals should load"),
         );
-        let unanswered_bodies = unanswered_agent_proposal_bodies(
-            sessions_dir.path(),
-            &["session-a".to_string(), "session-b".to_string()],
-        )
-        .expect("unanswered proposal bodies should load");
+        let unanswered_bodies = WatchWebReadStore::open(sessions_dir.path())
+            .unanswered_agent_proposal_bodies(&["session-a".to_string(), "session-b".to_string()])
+            .expect("unanswered proposal bodies should load");
         let epoch = Utc
             .timestamp_opt(0, 0)
             .single()
@@ -485,9 +466,9 @@ mod tests {
             )
             .expect("resolution timestamp should save");
 
-        let actual =
-            unanswered_agent_proposal_bodies(sessions_dir.path(), &["session-a".to_string()])
-                .expect("unanswered proposal bodies should load");
+        let actual = WatchWebReadStore::open(sessions_dir.path())
+            .unanswered_agent_proposal_bodies(&["session-a".to_string()])
+            .expect("unanswered proposal bodies should load");
 
         assert_eq!(actual, Vec::new());
     }
@@ -506,7 +487,8 @@ mod tests {
         assert_eq!(
             (
                 agent_proposals(sessions_dir.path(), "session-a").expect("proposals should load"),
-                unanswered_agent_proposal_bodies(sessions_dir.path(), &["session-a".to_string()],)
+                WatchWebReadStore::open(sessions_dir.path())
+                    .unanswered_agent_proposal_bodies(&["session-a".to_string()])
                     .expect("unanswered proposal bodies should load"),
             ),
             (Vec::new(), Vec::new()),
