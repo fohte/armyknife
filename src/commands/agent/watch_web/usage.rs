@@ -726,7 +726,7 @@ mod tests {
                                 window_seconds: 604_800,
                             }),
                         },
-                        observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T12:00:00Z",)
+                        observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T12:00:00Z")
                             .unwrap()
                             .to_utc(),
                     }),
@@ -854,7 +854,7 @@ mod tests {
                             }),
                             seven_day: None,
                         },
-                        observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T12:00:00Z",)
+                        observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T12:00:00Z")
                             .unwrap()
                             .to_utc(),
                     }),

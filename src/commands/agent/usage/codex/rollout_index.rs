@@ -432,9 +432,7 @@ fn read_rollout_quota(
         )
     })?;
     let stable = &current_signature == signature;
-    if stable {
-        cached.signature = signature.clone();
-    }
+    cached.signature = signature.clone();
     Ok((cached, stable, bytes_read))
 }
 
@@ -444,8 +442,6 @@ mod tests {
     use std::io::Write;
     use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::SystemTime;
 
     use chrono::DateTime;
@@ -809,44 +805,74 @@ mod tests {
     }
 
     #[rstest]
-    fn unchanged_refreshes_do_not_scan_directories_or_stat_rollouts(
+    fn keeps_the_read_offset_when_a_rollout_changes_during_read(
         rollout_with_quota: RolloutWithQuota,
     ) {
         let rollout = rollout_with_quota;
-        let scans = Arc::new(AtomicUsize::new(0));
-        let stats = Arc::new(AtomicUsize::new(0));
-        let scan_counter = Arc::clone(&scans);
-        let stat_counter = Arc::clone(&stats);
-        let index = RolloutQuotaIndex::new_with(
-            rollout.codex_home.path(),
-            move |root| {
-                scan_counter.fetch_add(1, Ordering::SeqCst);
-                rollout_paths_from(root)
-            },
-            move |path| {
-                stat_counter.fetch_add(1, Ordering::SeqCst);
+        let initial_signature = file_signature(&rollout.path)
+            .expect("rollout signature should be readable")
+            .expect("rollout should exist");
+        let (initial_cache, initial_stable, _) =
+            read_rollout_quota(&rollout.path, &initial_signature, None, &mut file_signature)
+                .expect("initial rollout should be read");
+        let mut file = File::options()
+            .append(true)
+            .open(&rollout.path)
+            .expect("rollout should open for append");
+        file.write_all(b"first append")
+            .expect("first append should be written");
+        file.write_all(b"\n")
+            .expect("first append terminator should be written");
+        let indexed_signature = file_signature(&rollout.path)
+            .expect("updated rollout signature should be readable")
+            .expect("updated rollout should exist");
+        let mut append_during_read = true;
+        let (cache_after_read, stable_after_read, bytes_read) = read_rollout_quota(
+            &rollout.path,
+            &indexed_signature,
+            Some(initial_cache),
+            &mut |path| {
+                if append_during_read {
+                    let mut file = File::options()
+                        .append(true)
+                        .open(path)
+                        .expect("rollout should open for concurrent append");
+                    file.write_all(b"concurrent append")
+                        .expect("concurrent append should be written");
+                    file.write_all(b"\n")
+                        .expect("concurrent append terminator should be written");
+                    append_during_read = false;
+                }
                 file_signature(path)
             },
         )
-        .expect("index should initialize");
-        let counts_after_initial_scan =
-            (scans.load(Ordering::SeqCst), stats.load(Ordering::SeqCst));
-
-        let first = index.latest_quota().expect("first refresh should succeed");
-        let second = index.latest_quota().expect("second refresh should succeed");
+        .expect("rollout should be read despite a concurrent append");
+        let (retry_cache, retry_stable, retry_bytes_read) = read_rollout_quota(
+            &rollout.path,
+            &indexed_signature,
+            Some(cache_after_read),
+            &mut file_signature,
+        )
+        .expect("the same indexed signature should retain its read offset");
 
         assert_eq!(
             (
-                first,
-                second,
-                counts_after_initial_scan,
-                (scans.load(Ordering::SeqCst), stats.load(Ordering::SeqCst),)
+                initial_stable,
+                stable_after_read,
+                bytes_read,
+                retry_stable,
+                retry_bytes_read,
+                retry_cache.offset,
+                retry_cache.signature,
             ),
             (
-                Some(expected_quota(22.0, "2026-11-16T12:00:00Z")),
-                Some(expected_quota(22.0, "2026-11-16T12:00:00Z")),
-                (2, 2),
-                (2, 2),
+                true,
+                false,
+                indexed_signature.length - initial_signature.length,
+                false,
+                0,
+                indexed_signature.length,
+                indexed_signature,
             ),
         );
     }
