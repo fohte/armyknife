@@ -129,12 +129,13 @@ pub(crate) fn sessions_with_web_ui_registrations(sessions_dir: &Path) -> Result<
              SELECT 1 FROM session_replacement
              WHERE session_replacement.session_id = sessions.session_id
          )
+         -- Mirror Session::is_living to reject these rows before decoding.
          AND CASE WHEN json_valid(sessions.data) THEN (
              json_extract(sessions.data, '$.status') != 'ended'
              AND json_extract(sessions.data, '$.archived_at') IS NULL
              AND json_type(sessions.data, '$.web_uis') = 'array'
              AND json_array_length(sessions.data, '$.web_uis') > 0
-         ) ELSE 0 END",
+         ) ELSE 1 END",
     )?;
     let rows = statement.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))

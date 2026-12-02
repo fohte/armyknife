@@ -20,6 +20,7 @@ mod peer_out_messages;
 mod queued_prompts;
 mod todos;
 mod usage;
+mod web_ui_sessions;
 
 pub(crate) use archive::{ArchiveLogContext, archive_codex_thread_before_delete_with};
 pub(crate) use database::AgentFile;
@@ -55,6 +56,7 @@ pub(crate) use queued_prompts::{
 };
 pub(crate) use todos::{resolve_agent_todo_at, resolve_agent_todo_from_at};
 pub(crate) use usage::{engine_quotas_from, record_usage_from, usage_snapshots_from};
+pub(crate) use web_ui_sessions::list_sessions_with_web_ui_registrations_from;
 
 /// Threshold in seconds for sort stability.
 /// Sessions updated within this window are sorted by created_at instead,
@@ -531,14 +533,6 @@ pub fn list_all_sessions() -> Result<Vec<Session>> {
 pub(crate) fn list_all_sessions_from(sessions_dir: &Path) -> Result<Vec<Session>> {
     let mut sessions = database::all_unreplaced_sessions(sessions_dir)?;
     sessions.retain(|session| session.archived_at.is_none());
-    sort_sessions(&mut sessions);
-    Ok(sessions)
-}
-
-pub(crate) fn list_sessions_with_web_ui_registrations_from(
-    sessions_dir: &Path,
-) -> Result<Vec<Session>> {
-    let mut sessions = database::sessions_with_web_ui_registrations(sessions_dir)?;
     sort_sessions(&mut sessions);
     Ok(sessions)
 }
@@ -1359,22 +1353,39 @@ mod tests {
         let mut without_web_ui = registered.clone();
         without_web_ui.session_id = "no-web-ui-session".to_owned();
         without_web_ui.web_uis.clear();
+        let mut archived = registered.clone();
+        archived.session_id = "archived-session".to_owned();
+        archived.archived_at = Some(Utc::now());
+        let mut replaced = registered.clone();
+        replaced.session_id = "replaced-session".to_owned();
+        replaced.status = SessionStatus::Ended;
+        let mut replacement = replaced.clone();
+        replacement.session_id = "replacement-session".to_owned();
+        replacement.status = SessionStatus::Stopped;
         save_session_to(&temp_session_dir.sessions_path, &registered)
             .expect("registered session should save");
         save_session_to(&temp_session_dir.sessions_path, &ended)
             .expect("ended session should save");
         save_session_to(&temp_session_dir.sessions_path, &without_web_ui)
             .expect("session without web UI should save");
+        save_session_to(&temp_session_dir.sessions_path, &archived)
+            .expect("archived session should save");
+        save_rewind_sessions(&temp_session_dir.sessions_path, &replaced, &replacement)
+            .expect("replaced sessions should save");
 
         let sessions =
             list_sessions_with_web_ui_registrations_from(&temp_session_dir.sessions_path)
                 .expect("eligible sessions should load");
-        let session_ids = sessions
+        let mut session_ids = sessions
             .into_iter()
             .map(|session| session.session_id)
             .collect::<Vec<_>>();
+        session_ids.sort();
 
-        assert_eq!(session_ids, vec!["registered-session"]);
+        assert_eq!(
+            session_ids,
+            vec!["registered-session", "replacement-session"]
+        );
     }
 
     #[rstest::rstest]
