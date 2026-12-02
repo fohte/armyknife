@@ -13,14 +13,10 @@ pub(crate) fn mark_session_closed(sessions_dir: &Path, session_id: &str) -> Resu
         "INSERT OR IGNORE INTO agent_session_close (session_id) VALUES (?1)",
         [session_id],
     )?;
-    let cleared_wait = transaction.execute(
-        "UPDATE watch_web_session_state
-         SET later_until = NULL, activity_snapshot = NULL, until_activity = 0,
-             until_done_task_id = NULL, until_done_targets = NULL,
-             until_done_message_id = NULL, until_done_message_sent_at = NULL
-         WHERE session_id = ?1
-           AND (until_done_task_id IS NOT NULL OR until_done_targets IS NOT NULL)",
-        [session_id],
+    let cleared_wait = super::until_done::clear_watch_web_until_done_wait_in_transaction(
+        &transaction,
+        session_id,
+        None,
     )?;
     let cleared_needs_action = transaction.execute(
         "DELETE FROM watch_web_until_done_needs_action WHERE session_id = ?1",

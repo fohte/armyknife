@@ -308,6 +308,14 @@ fn archive_stale_session<G>(
 where
     G: Fn(&Path) -> bool,
 {
+    let _delivery_lock = match super::database::lock_watch_web_until_done_delivery(dir, session_id)
+    {
+        Ok(lock) => lock,
+        Err(error) => {
+            warn_cleanup_entry_failure(session_id, "lock_until_done_delivery", &error);
+            return false;
+        }
+    };
     let Some((session_lock, mut current)) =
         lock_and_load_session_for_cleanup(dir, session_id, "archive")
     else {

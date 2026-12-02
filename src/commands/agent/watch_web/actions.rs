@@ -204,7 +204,6 @@ pub(super) struct CommandResult {
 }
 
 pub(super) trait ActionRuntime: Send + Sync {
-    fn list_sessions_with_bg_run_status(&self) -> Result<Vec<Session>>;
     fn include_pending_status(&self, session: &mut Session);
     fn resume_session(&self, session: &Session) -> Result<Option<String>>;
     fn retry_resume(
@@ -680,10 +679,6 @@ mod tests {
     }
 
     impl ActionRuntime for FakeRuntime {
-        fn list_sessions_with_bg_run_status(&self) -> Result<Vec<Session>> {
-            Ok(Vec::new())
-        }
-
         fn include_pending_status(&self, _session: &mut Session) {}
 
         fn resume_session(&self, session: &Session) -> Result<Option<String>> {

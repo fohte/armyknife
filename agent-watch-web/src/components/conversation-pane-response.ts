@@ -7,6 +7,9 @@ import type {
   SessionActions,
   SkillSuggestion,
   ToolGroupItem,
+  UntilDone,
+  UntilDoneResult,
+  UntilDoneTarget,
 } from '#types'
 import { isVibeMode } from '#vibe-mode'
 
@@ -19,6 +22,47 @@ export {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
+}
+
+function isUntilDoneTarget(value: unknown): value is UntilDoneTarget {
+  return (
+    isRecord(value) &&
+    typeof value['id'] === 'string' &&
+    (value['kind'] === 'tq_task' ||
+      value['kind'] === 'github_issue' ||
+      value['kind'] === 'github_pull_request') &&
+    typeof value['reference'] === 'string' &&
+    typeof value['title'] === 'string' &&
+    (value['url'] === null || typeof value['url'] === 'string') &&
+    (value['state'] === 'waiting' ||
+      value['state'] === 'resolved' ||
+      value['state'] === 'failed')
+  )
+}
+
+export function isUntilDone(value: unknown): value is UntilDone {
+  return (
+    isRecord(value) &&
+    typeof value['waiting'] === 'boolean' &&
+    (value['taskId'] === undefined || typeof value['taskId'] === 'string') &&
+    Array.isArray(value['targets']) &&
+    value['targets'].every(isUntilDoneTarget) &&
+    (value['waiting']
+      ? typeof value['taskId'] === 'string'
+      : value['targets'].length === 0)
+  )
+}
+
+export function isUntilDoneResult(value: unknown): value is UntilDoneResult {
+  return (
+    isRecord(value) &&
+    (value['outcome'] === 'resumed' || value['outcome'] === 'failed') &&
+    typeof value['taskId'] === 'string' &&
+    Array.isArray(value['targets']) &&
+    value['targets'].every(isUntilDoneTarget) &&
+    typeof value['occurredAt'] === 'string' &&
+    (value['reason'] === undefined || typeof value['reason'] === 'string')
+  )
 }
 
 function hasValidOptionalTimestamp(value: Record<string, unknown>): boolean {
@@ -175,7 +219,9 @@ function isChatItem(value: unknown): value is ChatItem {
           value['kind'] === 'hook') &&
         typeof value['text'] === 'string' &&
         typeof value['failed'] === 'boolean' &&
-        hasValidOptionalTimestamp(value)
+        hasValidOptionalTimestamp(value) &&
+        (value['untilDoneResult'] === undefined ||
+          isUntilDoneResult(value['untilDoneResult']))
       )
     case 'file_attachment':
       return (

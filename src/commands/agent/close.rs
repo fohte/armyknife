@@ -109,6 +109,38 @@ fn close_tracked_session_with_runtime_and_stop<R: CloseRuntime>(
     stop_and_close: bool,
     runtime: &R,
 ) -> Result<()> {
+    let delivery_lock = runtime.lock_watch_web_until_done_delivery(&session.session_id)?;
+    close_tracked_session_with_runtime_and_stop_locked(
+        session,
+        force,
+        stop_and_close,
+        runtime,
+        delivery_lock,
+    )
+}
+
+fn close_tracked_session_with_runtime_and_stop_under_delivery_lock<R: CloseRuntime>(
+    session: &Session,
+    force: bool,
+    stop_and_close: bool,
+    runtime: &R,
+) -> Result<()> {
+    close_tracked_session_with_runtime_and_stop_locked(
+        session,
+        force,
+        stop_and_close,
+        runtime,
+        None,
+    )
+}
+
+fn close_tracked_session_with_runtime_and_stop_locked<R: CloseRuntime>(
+    session: &Session,
+    force: bool,
+    stop_and_close: bool,
+    runtime: &R,
+    _delivery_lock: Option<std::fs::File>,
+) -> Result<()> {
     let mut session = session.clone();
     super::session_status::include_pending_status(&mut session);
     if stop_and_close {
@@ -168,6 +200,12 @@ impl SessionLifecyclePersistenceError {
 }
 
 trait CloseRuntime {
+    fn lock_watch_web_until_done_delivery(
+        &self,
+        _session_id: &str,
+    ) -> Result<Option<std::fs::File>> {
+        Ok(None)
+    }
     fn pane_exists(&self, tmux_info: &TmuxInfo) -> Result<bool>;
     fn pane_session_id(&self, tmux_info: &TmuxInfo) -> Option<String>;
     fn has_draft(&self, tmux_info: &TmuxInfo, engine: Engine) -> Option<bool>;
@@ -189,6 +227,17 @@ trait CloseRuntime {
 struct LiveCloseRuntime;
 
 impl CloseRuntime for LiveCloseRuntime {
+    fn lock_watch_web_until_done_delivery(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<std::fs::File>> {
+        let sessions_dir = super::store::sessions_dir()?;
+        Ok(Some(super::store::lock_watch_web_until_done_delivery_from(
+            &sessions_dir,
+            session_id,
+        )?))
+    }
+
     fn pane_exists(&self, tmux_info: &TmuxInfo) -> Result<bool> {
         Ok(
             tmux::list_all_pane_ids_for_socket(tmux_info.socket_path.as_deref())?

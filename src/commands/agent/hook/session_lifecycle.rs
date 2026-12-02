@@ -75,6 +75,10 @@ fn mark_session_ended_after_close_if_unchanged_in(
         true
     })?;
 
+    if matched {
+        store::mark_session_closed_from(sessions_dir, &expected_session.session_id)?;
+    }
+
     if let Some(session) = ended_session {
         finish_ended_session(&session.session_id, &session, sessions_dir, side_effects);
     }
@@ -693,6 +697,62 @@ mod tests {
                 expected_ids.clone(),
                 expected_ids,
                 expected_syncs,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn paneless_close_clears_wait_for_an_already_ended_session(
+        lifecycle_test_context: LifecycleTestContext,
+    ) {
+        let LifecycleTestContext {
+            temp_dir, sinks, ..
+        } = lifecycle_test_context;
+        let already_ended = session(Engine::Claude, SessionStatus::Ended, false);
+        let targets = vec!["sample-target-reference".to_owned()];
+        store::save_session_to(temp_dir.path(), &already_ended).expect("session should save");
+        store::set_watch_web_later_after_until_done_in(
+            temp_dir.path(),
+            &already_ended.session_id,
+            "sample-task-id",
+            &targets,
+            already_ended.updated_at,
+        )
+        .expect("until-done wait should save");
+        store::set_watch_web_until_done_needs_action_from(
+            temp_dir.path(),
+            &already_ended.session_id,
+            "sample-task-id",
+            true,
+        )
+        .expect("needs-action state should save");
+
+        let result = mark_session_ended_after_close_if_unchanged_in(
+            &already_ended,
+            temp_dir.path(),
+            &sinks.side_effects,
+        );
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                store::WatchWebReadStore::open(temp_dir.path())
+                    .closed_session_ids()
+                    .expect("closed sessions should load"),
+                store::WatchWebReadStore::open(temp_dir.path())
+                    .watch_web_until_done_waits()
+                    .expect("until-done waits should load"),
+                store::watch_web_until_done_needs_action_from(
+                    temp_dir.path(),
+                    std::slice::from_ref(&already_ended.session_id),
+                )
+                .expect("needs-action state should load"),
+            ),
+            (
+                Ok(true),
+                std::collections::HashSet::from([already_ended.session_id.clone()]),
+                Vec::new(),
+                Vec::new(),
             ),
         );
     }

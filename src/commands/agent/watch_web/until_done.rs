@@ -5,14 +5,15 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use tokio::sync::broadcast;
 
-use super::blockers::{SessionBlockerKind, SessionBlockerState, SessionBlockerView};
 use super::session_enrichment::{SessionEnrichmentCache, SessionTaskMetadata};
 use crate::commands::agent::store;
 use crate::commands::agent::types::Session;
-use crate::commands::agent::watch_web::sessions::primary_task_id;
 use crate::infra::tq::{TqChangeEvent, TqChangeResource, TqEvent};
 
 mod group_updates;
+mod resolution;
+pub(super) use resolution::target_views;
+use resolution::{failure_reason, sessions_for_task, wait_resolution};
 
 pub(super) const CONTINUE_MESSAGE: &str = "The blockers are done. Continue with the task.";
 
@@ -372,138 +373,6 @@ where
     Some((result, guard))
 }
 
-fn sessions_for_task(
-    task_id: &str,
-    sessions: &[Session],
-    states: &[store::WatchWebSessionState],
-    links: &HashMap<String, Vec<crate::commands::agent::tq_session_tasks::SessionTask>>,
-) -> Vec<String> {
-    let state_by_id = states
-        .iter()
-        .map(|state| (state.session_id.as_str(), state))
-        .collect::<HashMap<_, _>>();
-    sessions
-        .iter()
-        .filter(|session| {
-            session.status != crate::commands::agent::types::SessionStatus::Ended
-                && session.archived_at.is_none()
-        })
-        .filter(|session| {
-            let state = state_by_id.get(session.session_id.as_str());
-            let linked_tasks = links
-                .get(&session.session_id)
-                .into_iter()
-                .flatten()
-                .map(|task| task.task_id.as_str());
-            primary_task_id(
-                state.and_then(|state| state.primary_task_id.as_deref()),
-                linked_tasks,
-            ) == Some(task_id)
-        })
-        .map(|session| session.session_id.clone())
-        .collect()
-}
-
-fn wait_resolution(blockers: &[SessionBlockerView], targets: &[String]) -> Option<WaitResolution> {
-    let target_blockers = targets
-        .iter()
-        .map(|target| {
-            blockers.iter().find(|blocker| {
-                blocker
-                    .references
-                    .iter()
-                    .any(|reference| reference == target)
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    if target_blockers
-        .iter()
-        .any(|blocker| blocker.state == SessionBlockerState::Failed)
-    {
-        Some(WaitResolution::Failed)
-    } else if target_blockers
-        .iter()
-        .all(|blocker| blocker.state == SessionBlockerState::Resolved)
-    {
-        Some(WaitResolution::Resolved)
-    } else {
-        Some(WaitResolution::Waiting)
-    }
-}
-
-pub(super) fn target_views(
-    blockers: &[SessionBlockerView],
-    targets: &[String],
-) -> Vec<store::WatchWebUntilDoneTarget> {
-    targets
-        .iter()
-        .map(|target| {
-            let Some(blocker) = blockers.iter().find(|blocker| {
-                blocker
-                    .references
-                    .iter()
-                    .any(|reference| reference == target)
-            }) else {
-                let fallback = super::blockers::blocker_from_target(target);
-                return store::WatchWebUntilDoneTarget {
-                    id: target.clone(),
-                    kind: blocker_kind(fallback.kind).to_owned(),
-                    reference: target.clone(),
-                    title: fallback.title,
-                    url: fallback.url,
-                    state: "waiting".to_owned(),
-                };
-            };
-            let id = match blocker.kind {
-                SessionBlockerKind::TqTask => blocker.references.first(),
-                SessionBlockerKind::GithubIssue | SessionBlockerKind::GithubPullRequest => {
-                    blocker.url.as_ref()
-                }
-            }
-            .map(String::as_str)
-            .unwrap_or(target);
-            store::WatchWebUntilDoneTarget {
-                id: id.to_owned(),
-                kind: blocker_kind(blocker.kind).to_owned(),
-                reference: target.clone(),
-                title: blocker.title.clone(),
-                url: blocker.url.clone(),
-                state: blocker_state(blocker.state).to_owned(),
-            }
-        })
-        .collect()
-}
-
-fn blocker_kind(kind: SessionBlockerKind) -> &'static str {
-    match kind {
-        SessionBlockerKind::TqTask => "tq_task",
-        SessionBlockerKind::GithubIssue => "github_issue",
-        SessionBlockerKind::GithubPullRequest => "github_pull_request",
-    }
-}
-
-fn blocker_state(state: SessionBlockerState) -> &'static str {
-    match state {
-        SessionBlockerState::Waiting => "waiting",
-        SessionBlockerState::Resolved => "resolved",
-        SessionBlockerState::Failed => "failed",
-    }
-}
-
-fn failure_reason(targets: &[store::WatchWebUntilDoneTarget]) -> String {
-    let failed = targets
-        .iter()
-        .filter(|target| target.state == "failed")
-        .map(|target| match target.kind.as_str() {
-            "github_pull_request" => format!("{} was closed without merging", target.title),
-            "github_issue" => format!("{} could not be completed", target.title),
-            "tq_task" => format!("{} was not completed", target.title),
-            _ => format!("{} failed", target.title),
-        })
-        .collect::<Vec<_>>();
-    format!("Waiting target failure: {}", failed.join(", "))
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -522,6 +391,9 @@ mod tests {
         RetryResumeError, RetryResumeOutcome,
     };
     use crate::commands::agent::watch_web::actions::{ActionRuntime, CommandResult};
+    use crate::commands::agent::watch_web::blockers::{
+        SessionBlockerKind, SessionBlockerState, SessionBlockerView,
+    };
     use crate::commands::agent::watch_web::session_enrichment::SessionTaskMetadata;
 
     fn blocker(state: SessionBlockerState) -> SessionBlockerView {
@@ -593,10 +465,6 @@ mod tests {
     }
 
     impl ActionRuntime for TestRuntime {
-        fn list_sessions_with_bg_run_status(&self) -> anyhow::Result<Vec<Session>> {
-            Ok(Vec::new())
-        }
-
         fn include_pending_status(&self, _session: &mut Session) {}
 
         fn resume_session(&self, session: &Session) -> anyhow::Result<Option<String>> {

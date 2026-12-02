@@ -31,6 +31,14 @@ pub(super) async fn close(
     RoutePath(id): RoutePath<String>,
     request: Option<Json<CloseRequest>>,
 ) -> Result<Json<Success>, ApiError> {
+    let sessions_dir =
+        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
+    let sessions_dir_for_lock = sessions_dir.clone();
+    let session_id_for_lock = id.clone();
+    let _delivery_lock = run_blocking(move || {
+        store::lock_watch_web_until_done_delivery_from(&sessions_dir_for_lock, &session_id_for_lock)
+    })
+    .await?;
     let _session_action_guard = super::lock_session_action(&id).await;
     let session = load_session(state.clone(), id).await?;
     let request = request.map(|Json(request)| request).unwrap_or_default();
@@ -62,8 +70,6 @@ pub(super) async fn close(
         }
         return Err(api_error);
     }
-    let sessions_dir =
-        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     let session_id = session.session_id.clone();
     run_blocking(move || store::clear_watch_web_until_done_wait_from(&sessions_dir, &session_id))
         .await?;

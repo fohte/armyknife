@@ -11,10 +11,6 @@ use crate::shared::config::Config;
 pub(super) struct LiveActionRuntime;
 
 impl ActionRuntime for LiveActionRuntime {
-    fn list_sessions_with_bg_run_status(&self) -> Result<Vec<Session>> {
-        crate::commands::agent::session_status::list_sessions_with_bg_run_status()
-    }
-
     fn include_pending_status(&self, session: &mut Session) {
         crate::commands::agent::session_status::include_pending_status(session);
     }

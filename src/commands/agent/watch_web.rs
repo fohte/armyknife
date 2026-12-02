@@ -173,27 +173,59 @@ impl TqEventReceiver for tokio::sync::mpsc::Receiver<TqEvent> {
 }
 
 async fn forward_tq_events<E: TqEventReceiver + 'static>(
+    events: E,
+    shutdown: watch::Receiver<bool>,
+    cache: SessionEnrichmentCache,
+    session_store_events: broadcast::Receiver<()>,
+    resume_pending: actions::PendingSessionResumes,
+) {
+    let runtime = actions::live_until_done_runtime();
+    forward_tq_events_with_handler(
+        events,
+        shutdown,
+        cache,
+        session_store_events,
+        resume_pending,
+        move |cache, session_store_events, resume_pending| {
+            let runtime = Arc::clone(&runtime);
+            async move {
+                until_done::handle_waits(&cache, session_store_events, resume_pending, runtime)
+                    .await;
+            }
+        },
+    )
+    .await;
+}
+
+async fn forward_tq_events_with_handler<E, H, Fut>(
     mut events: E,
     mut shutdown: watch::Receiver<bool>,
     cache: SessionEnrichmentCache,
     mut session_store_events: broadcast::Receiver<()>,
     resume_pending: actions::PendingSessionResumes,
-) {
+    handle_waits: H,
+) where
+    E: TqEventReceiver + 'static,
+    H: Fn(SessionEnrichmentCache, broadcast::Receiver<()>, actions::PendingSessionResumes) -> Fut
+        + Clone
+        + Send
+        + Sync
+        + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
     if *shutdown.borrow() {
         return;
     }
     let (until_done_wakeup, mut until_done_wakeups) = mpsc::channel(1);
     let until_done_cache = cache.clone();
-    let until_done_events = session_store_events.resubscribe();
-    let until_done_resume_pending = resume_pending.clone();
-    let until_done_runtime = actions::live_until_done_runtime();
+    let until_done_session_events = session_store_events.resubscribe();
+    let until_done_resume_pending = resume_pending;
     let _until_done_worker = tokio::spawn(async move {
         while until_done_wakeups.recv().await.is_some() {
-            until_done::handle_waits(
-                &until_done_cache,
-                until_done_events.resubscribe(),
+            handle_waits.clone()(
+                until_done_cache.clone(),
+                until_done_session_events.resubscribe(),
                 until_done_resume_pending.clone(),
-                Arc::clone(&until_done_runtime),
             )
             .await;
         }
@@ -590,8 +622,9 @@ mod tests {
         EnrichmentUpdates, LISTEN_PORT, SessionEnrichmentCache, SessionStoreWatch, app,
         app_with_assets, app_with_assets_and_loader,
         app_with_assets_and_queued_prompt_loaders_and_restart_signal, bind_listener,
-        compression_layer, ensure_port_allowed, forward_tq_events, open_browser_on_startup,
-        restart_args_with_port, start_web_ui_relay_manager_if_allowed, watch_web_url,
+        compression_layer, ensure_port_allowed, forward_tq_events_with_handler,
+        open_browser_on_startup, restart_args_with_port, start_web_ui_relay_manager_if_allowed,
+        watch_web_url,
     };
     use crate::cli::{Cli, Commands};
     use crate::commands::agent::AgentCommands;
@@ -623,28 +656,44 @@ mod tests {
         let mut receiver = updates.subscribe();
         let cache = SessionEnrichmentCache::new(updates);
         let (event_sender, event_receiver) = tokio::sync::mpsc::channel(1);
+        let (waits_sender, mut waits_receiver) = tokio::sync::mpsc::channel(1);
         let (_store_event_sender, store_event_receiver) = tokio::sync::broadcast::channel(1);
         let (shutdown_sender, shutdown_receiver) = tokio::sync::watch::channel(false);
-        let consumer = tokio::spawn(forward_tq_events(
+        let consumer = tokio::spawn(forward_tq_events_with_handler(
             event_receiver,
             shutdown_receiver,
             cache,
             store_event_receiver,
             super::actions::PendingSessionResumes::new(EnrichmentUpdates::new()),
+            move |_, _, _| {
+                let waits_sender = waits_sender.clone();
+                async move {
+                    let _ = waits_sender.send(()).await;
+                }
+            },
         ));
 
         let event_sent = event_sender.send(TqEvent::Connected).await.is_ok();
         let event_applied = tokio::time::timeout(Duration::from_secs(1), receiver.changed())
             .await
             .is_ok_and(|changed| changed.is_ok());
+        let wait_handler_called =
+            tokio::time::timeout(Duration::from_secs(1), waits_receiver.recv())
+                .await
+                .is_ok_and(|received| received == Some(()));
         shutdown_sender.send_replace(true);
         let consumer_stopped = tokio::time::timeout(Duration::from_secs(1), consumer)
             .await
             .is_ok_and(|result| result.is_ok());
 
         assert_eq!(
-            (event_sent, event_applied, consumer_stopped),
-            (true, true, true),
+            (
+                event_sent,
+                event_applied,
+                wait_handler_called,
+                consumer_stopped,
+            ),
+            (true, true, true, true),
         );
     }
 

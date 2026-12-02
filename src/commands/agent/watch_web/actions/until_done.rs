@@ -360,15 +360,7 @@ async fn load_current_session_status(
             store::load_session_from(&sessions_dir, &session_id)?.ok_or_else(|| {
                 anyhow::anyhow!("session {session_id} disappeared before continuation")
             })?;
-        if let Some(active) = runtime
-            .list_sessions_with_bg_run_status()?
-            .into_iter()
-            .find(|active| active.session_id == session_id)
-        {
-            session = active;
-        } else {
-            runtime.include_pending_status(&mut session);
-        }
+        runtime.include_pending_status(&mut session);
         Ok(session)
     })
     .await?
