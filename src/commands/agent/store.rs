@@ -20,6 +20,7 @@ mod peer_out_messages;
 mod queued_prompts;
 mod todos;
 mod usage;
+mod web_ui_sessions;
 
 pub(crate) use archive::{ArchiveLogContext, archive_codex_thread_before_delete_with};
 pub(crate) use database::AgentFile;
@@ -28,12 +29,12 @@ pub(crate) use database::WithdrawalReason;
 pub(crate) use database::check_unreported_stop;
 pub(crate) use database::set_watch_web_compacting;
 pub(crate) use database::{
-    AgentDecision, AgentDecisionCounts, AgentProposal, PermissionDeniedOperation,
-    PermissionDeniedResolution, PermissionRequestData, PermissionRequestDecision,
-    PermissionRequestResolution, PermissionRequestWait, PermissionRequestWaiter, SessionLock,
-    SessionStoreChanges, WakeLock, WatchWebActionEventKind, WatchWebPeerOutMessage,
-    WatchWebQueuedAttachment, WatchWebQueuedPrompt, WatchWebSessionState, permission_request_data,
-    resolve_permission_request, resolve_permission_request_with_answers, serialize_session,
+    AgentProposal, PermissionDeniedOperation, PermissionDeniedResolution, PermissionRequestData,
+    PermissionRequestDecision, PermissionRequestResolution, PermissionRequestWait,
+    PermissionRequestWaiter, SessionLock, SessionStoreChanges, WakeLock, WatchWebActionEventKind,
+    WatchWebPeerOutMessage, WatchWebQueuedAttachment, WatchWebQueuedPrompt, WatchWebSessionState,
+    permission_request_data, resolve_permission_request, resolve_permission_request_with_answers,
+    serialize_session,
 };
 pub(crate) use database::{AgentTodo, TodoResolution};
 pub(crate) use database::{
@@ -55,6 +56,7 @@ pub(crate) use queued_prompts::{
 };
 pub(crate) use todos::{resolve_agent_todo_at, resolve_agent_todo_from_at};
 pub(crate) use usage::{engine_quotas_from, record_usage_from, usage_snapshots_from};
+pub(crate) use web_ui_sessions::list_sessions_with_web_ui_registrations_from;
 
 /// Threshold in seconds for sort stability.
 /// Sessions updated within this window are sorted by created_at instead,
@@ -234,58 +236,6 @@ pub(crate) fn watch_web_user_marker_from(
     session_id: &str,
 ) -> Result<Option<String>> {
     database::watch_web_user_marker(sessions_dir, session_id)
-}
-
-pub(crate) fn insert_agent_decision(
-    sessions_dir: &Path,
-    session_id: &str,
-    title: &str,
-    why: &str,
-    considered: &[String],
-    easy_to_change: &str,
-) -> Result<i64> {
-    database::insert_agent_decision(
-        sessions_dir,
-        session_id,
-        title,
-        why,
-        considered,
-        easy_to_change,
-    )
-}
-
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Part of the persisted agent decision API.")
-)]
-pub(crate) fn agent_decisions_from(
-    sessions_dir: &Path,
-    session_id: &str,
-) -> Result<Vec<AgentDecision>> {
-    database::agent_decisions(sessions_dir, session_id)
-}
-
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Part of the persisted agent decision API.")
-)]
-pub(crate) fn agent_decision_counts_by_session_from(
-    sessions_dir: &Path,
-) -> Result<HashMap<String, AgentDecisionCounts>> {
-    database::agent_decision_counts_by_session(sessions_dir)
-}
-
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Part of the persisted agent decision API.")
-)]
-pub(crate) fn set_agent_decision_review_from(
-    sessions_dir: &Path,
-    session_id: &str,
-    seq: i64,
-    review: &str,
-) -> Result<()> {
-    database::set_agent_decision_review(sessions_dir, session_id, seq, review)
 }
 
 /// Acquires the exclusive session lock ahead of a load-mutate-save round

@@ -545,57 +545,56 @@ a gh pr-merge <pr-number> [options]
 
 Claude Code session monitoring with tmux integration. The canonical command is `a agent` (alias `a ag`); `a cc` is kept as a hidden backward-compatible alias, so existing hook and tmux configs that invoke `a cc ...` keep working unchanged.
 
-| Action                                                                                                | Aliases | Description                                                                                               |
-| ----------------------------------------------------------------------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------- |
-| `new [--worktree[=<branch>]] [options]`                                                               |         | Start a Claude Code session, optionally in a new or existing linked worktree                              |
-| `codex [<args>...]`                                                                                   |         | Start Codex and bind its thread ID to the current tmux pane                                               |
-| `current`                                                                                             |         | Print the current engine as JSON, or exit 1 when no supported agent is detected                           |
-| `close [target] [--child] [--force] [--skip-hooks] [--keep-worktree]`                                 | `c`     | Close an agent session and optionally keep its linked worktree                                            |
-| `clean [--dry-run] [--all] [--force]`                                                                 |         | Delete merged or closed worktrees                                                                         |
-| `cleanup-stale-sessions`                                                                              |         | Archive sessions with missing tmux panes or working directories; withdraw unanswered to-dos and proposals |
-| `hook <event>`                                                                                        |         | Record coding agent hook events                                                                           |
-| `attribution pre-tool-use <provider>`                                                                 |         | Pass through the existing provider permission proxy result                                                |
-| `list`                                                                                                | `ls`    | List all Claude Code sessions with status                                                                 |
-| `focus <session_id> [--review-pane-id <pane_id>]`                                                     |         | Focus the review pane when available, then the session's tmux pane                                        |
-| `mark-read [-t <pane_id>]`                                                                            |         | Mark the pane's session as read (wire from tmux `pane-focus-in`)                                          |
-| `message link [--user-message]`                                                                       |         | Link to the latest assistant message, or the latest user message when requested                           |
-| `status set <kind> <note>`                                                                            |         | Set the calling session's reason for stopping                                                             |
-| `decision add <TITLE> --why <WHY> --considered <ALT> [--considered <ALT>...] --easy-to-change <TEXT>` |         | Record a provisional decision in the session store                                                        |
-| `proposal add`                                                                                        |         | Record a structured proposal from JSON read from stdin                                                    |
-| `proposal edit <seq>`                                                                                 |         | Replace a pending proposal from the calling session using JSON read from stdin                            |
-| `proposal withdraw <seq> [--comment <reason>]`                                                        |         | Withdraw a pending proposal from the calling session                                                      |
-| `todo add`                                                                                            |         | Record one task the user needs to do from JSON read from stdin                                            |
-| `todo edit <seq>`                                                                                     |         | Replace a pending task from the calling session using JSON read from stdin                                |
-| `todo withdraw <seq> [--comment <reason>]`                                                            |         | Withdraw a pending task from the calling session                                                          |
-| `transcript slim <session_id> [--cwd <path>]`                                                         |         | Reduce a Claude Code transcript before its latest compact boundary                                        |
-| `title set <TITLE>`                                                                                   |         | Set the calling session's title; an empty title restores the automatic title                              |
-| `web-ui add <url> --name <name>`                                                                      |         | Register a named local web interface for the watch-web status panel                                       |
-| `web-ui remove <name>`                                                                                |         | Remove a named web interface from the calling session                                                     |
-| `web-ui list`                                                                                         |         | List web interfaces registered by the calling session                                                     |
-| `profile use <profile> / show`                                                                        |         | Select a profile and show its effective settings for every type                                           |
-| `vibe on / off / status / grant <session-id>`                                                         |         | Enable, disable, check, or grant vibe mode to a descendant session                                        |
-| `resume [session_id]`                                                                                 | `r`     | Resume the pane's Claude Code session (reads pane option if no argument)                                  |
-| `resurrect save`                                                                                      |         | Save pane session IDs for tmux-resurrect (run from post-save hook)                                        |
-| `resurrect restore`                                                                                   |         | Restore pane session IDs and relaunch Claude Code (from post-restore)                                     |
-| `peer parent`                                                                                         |         | List the tracked parent, including an archived non-ended session, if any (JSON)                           |
-| `peer children`                                                                                       |         | List the sessions this one delegated to (JSON)                                                            |
-| `peer adopt <session_id> [--force]`                                                                   |         | Adopt an existing session as a direct child                                                               |
-| `peer detach <session_id>`                                                                            |         | Detach a direct child so it has no parent                                                                 |
-| `peer list [-R <repo>]`                                                                               |         | List tracked sessions, with their SendMessage names (JSON)                                                |
-| `peer me`                                                                                             |         | Print the session running in the caller's own tmux pane (JSON)                                            |
-| `peer wake <session_id>`                                                                              |         | Resume a paused or archived peer session; print its SendMessage name (Claude only)                        |
-| `peer notify <session_id> -m <text>`                                                                  |         | Send a message to another session (SendMessage socket / Codex app-server)                                 |
-| `peer notify --parent -m <text>`                                                                      |         | Send a message to the session that delegated to this one                                                  |
-| `crit add <url>`                                                                                      |         | Associate a crit review with the calling session                                                          |
-| `crit open [--session <id> \| --pane <pane_id>]`                                                      |         | Show or switch the review of an agent pane in a tmux floating pane                                        |
-| `crit close [--pane <pane_id>]`                                                                       |         | Close the shown review of an agent pane (the review keeps running)                                        |
-| `crit client-started --url <url> --pid <pid>`                                                         |         | Record that a crit client started waiting on a review; the wait ends when `<pid>` exits                   |
-| `bg run -- <cmd> [args...]`                                                                           |         | Run a command detached and notify this session when it finishes                                           |
-| `bg reminder-hook`                                                                                    |         | Internal PostToolUse hook for Claude Code background Bash reminders                                       |
-| `sweep`                                                                                               |         | Reconcile failed or interrupted Codex turns, pause idle sessions, and close merged sessions               |
-| `auto-compact schedule --session <id>`                                                                |         | Detached worker spawned by the Stop hook (not for direct use)                                             |
-| `window-status <window_id>`                                                                           |         | Print status symbols for the sessions in a tmux window                                                    |
-| `pane-has-paused <pane_id>`                                                                           |         | Print `1` when the pane holds a Paused Claude Code session, else empty                                    |
+| Action                                                                | Aliases | Description                                                                                               |
+| --------------------------------------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------- |
+| `new [--worktree[=<branch>]] [options]`                               |         | Start a Claude Code session, optionally in a new or existing linked worktree                              |
+| `codex [<args>...]`                                                   |         | Start Codex and bind its thread ID to the current tmux pane                                               |
+| `current`                                                             |         | Print the current engine as JSON, or exit 1 when no supported agent is detected                           |
+| `close [target] [--child] [--force] [--skip-hooks] [--keep-worktree]` | `c`     | Close an agent session and optionally keep its linked worktree                                            |
+| `clean [--dry-run] [--all] [--force]`                                 |         | Delete merged or closed worktrees                                                                         |
+| `cleanup-stale-sessions`                                              |         | Archive sessions with missing tmux panes or working directories; withdraw unanswered to-dos and proposals |
+| `hook <event>`                                                        |         | Record coding agent hook events                                                                           |
+| `attribution pre-tool-use <provider>`                                 |         | Pass through the existing provider permission proxy result                                                |
+| `list`                                                                | `ls`    | List all Claude Code sessions with status                                                                 |
+| `focus <session_id> [--review-pane-id <pane_id>]`                     |         | Focus the review pane when available, then the session's tmux pane                                        |
+| `mark-read [-t <pane_id>]`                                            |         | Mark the pane's session as read (wire from tmux `pane-focus-in`)                                          |
+| `message link [--user-message]`                                       |         | Link to the latest assistant message, or the latest user message when requested                           |
+| `status set <kind> <note>`                                            |         | Set the calling session's reason for stopping                                                             |
+| `proposal add`                                                        |         | Record a structured proposal from JSON read from stdin                                                    |
+| `proposal edit <seq>`                                                 |         | Replace a pending proposal from the calling session using JSON read from stdin                            |
+| `proposal withdraw <seq> [--comment <reason>]`                        |         | Withdraw a pending proposal from the calling session                                                      |
+| `todo add`                                                            |         | Record one task the user needs to do from JSON read from stdin                                            |
+| `todo edit <seq>`                                                     |         | Replace a pending task from the calling session using JSON read from stdin                                |
+| `todo withdraw <seq> [--comment <reason>]`                            |         | Withdraw a pending task from the calling session                                                          |
+| `transcript slim <session_id> [--cwd <path>]`                         |         | Reduce a Claude Code transcript before its latest compact boundary                                        |
+| `title set <TITLE>`                                                   |         | Set the calling session's title; an empty title restores the automatic title                              |
+| `web-ui add <url> --name <name>`                                      |         | Register a named local web interface for the watch-web status panel                                       |
+| `web-ui remove <name>`                                                |         | Remove a named web interface from the calling session                                                     |
+| `web-ui list`                                                         |         | List web interfaces registered by the calling session                                                     |
+| `profile use <profile> / show`                                        |         | Select a profile and show its effective settings for every type                                           |
+| `vibe on / off / status / grant <session-id>`                         |         | Enable, disable, check, or grant vibe mode to a descendant session                                        |
+| `resume [session_id]`                                                 | `r`     | Resume the pane's Claude Code session (reads pane option if no argument)                                  |
+| `resurrect save`                                                      |         | Save pane session IDs for tmux-resurrect (run from post-save hook)                                        |
+| `resurrect restore`                                                   |         | Restore pane session IDs and relaunch Claude Code (from post-restore)                                     |
+| `peer parent`                                                         |         | List the tracked parent, including an archived non-ended session, if any (JSON)                           |
+| `peer children`                                                       |         | List the sessions this one delegated to (JSON)                                                            |
+| `peer adopt <session_id> [--force]`                                   |         | Adopt an existing session as a direct child                                                               |
+| `peer detach <session_id>`                                            |         | Detach a direct child so it has no parent                                                                 |
+| `peer list [-R <repo>]`                                               |         | List tracked sessions, with their SendMessage names (JSON)                                                |
+| `peer me`                                                             |         | Print the session running in the caller's own tmux pane (JSON)                                            |
+| `peer wake <session_id>`                                              |         | Resume a paused or archived peer session; print its SendMessage name (Claude only)                        |
+| `peer notify <session_id> -m <text>`                                  |         | Send a message to another session (SendMessage socket / Codex app-server)                                 |
+| `peer notify --parent -m <text>`                                      |         | Send a message to the session that delegated to this one                                                  |
+| `crit add <url>`                                                      |         | Associate a crit review with the calling session                                                          |
+| `crit open [--session <id> \| --pane <pane_id>]`                      |         | Show or switch the review of an agent pane in a tmux floating pane                                        |
+| `crit close [--pane <pane_id>]`                                       |         | Close the shown review of an agent pane (the review keeps running)                                        |
+| `crit client-started --url <url> --pid <pid>`                         |         | Record that a crit client started waiting on a review; the wait ends when `<pid>` exits                   |
+| `bg run -- <cmd> [args...]`                                           |         | Run a command detached and notify this session when it finishes                                           |
+| `bg reminder-hook`                                                    |         | Internal PostToolUse hook for Claude Code background Bash reminders                                       |
+| `sweep`                                                               |         | Reconcile failed or interrupted Codex turns, pause idle sessions, and close merged sessions               |
+| `auto-compact schedule --session <id>`                                |         | Detached worker spawned by the Stop hook (not for direct use)                                             |
+| `window-status <window_id>`                                           |         | Print status symbols for the sessions in a tmux window                                                    |
+| `pane-has-paused <pane_id>`                                           |         | Print `1` when the pane holds a Paused Claude Code session, else empty                                    |
 
 `a agent current` prints JSON with an `engine` value of `claude-code` or `codex` when it detects a supported agent. If process ancestry is unavailable, it uses `CLAUDECODE` or `CODEX_SESSION_ID` as a fallback. For example:
 
@@ -742,17 +741,6 @@ When introducing `agent.statuses`, include names already stored in session recor
 
 ```console
 $ a agent status set waiting_for_build "waiting for a build"
-```
-
-### `a agent decision add`
-
-Record a provisional decision for the calling tracked session. Supply one or more `--considered` alternatives. The reported sequence is valid only in the current session; refer to the decision's contents from another session or task.
-
-```console
-$ a agent decision add "Choose a temporary cache format" --why "It keeps the test setup small" --considered "Store each entry separately" --easy-to-change "Replace it with one config change"
-Decision recorded for this session.
-Session-local sequence: 7
-To refer to it in another session or task, describe its contents; this sequence only works in this session.
 ```
 
 `a agent web-ui add <url> --name <name>` registers a named local HTTP interface with the calling session. The URL must use `localhost` or `127.0.0.1` and include an explicit port. Tracked, hook-processed Claude Code sessions and Codex sessions with a registered `SessionStart` hook receive an instruction to register local web UIs they start. Registered interfaces appear in the watch-web conversation's right panel. When watch-web is opened at `localhost` or `127.0.0.1`, it uses the local URL; other hostnames use the URL returned by the optional `web-ui-expose` hook. watch-web gives each local registration its own loopback relay, which forwards HTTP, streaming responses, and WebSocket connections to the registered interface. Run the command from the session that owns the interface:
@@ -1095,7 +1083,7 @@ $ a agent peer me
 [{"name":"myproject-4f","session_id":"1111...","cwd":"/Users/example/ghq/github.com/example/myproject","label":null,"status":"running","pane_id":"%3","engine":"claude"}]
 ```
 
-`.[0].name` is `null` both when the array is empty (no tracked peer) and when the tracked peer's process has exited without leaving a registry entry -- most commonly a session `a agent sweep` has paused. `// empty` collapses both cases to empty output, so a caller can tell "no usable name" apart from the literal string `"null"`. For a paused peer or one archived without ending, `a agent peer wake <session_id>` resumes the session, waits for Claude Code to re-register, and prints the freshly resolved name -- the name changes on every resume, so re-run `a agent peer` (or use `peer wake`'s own output) rather than reusing a name seen before the pause. When its recorded tmux pane is gone or no longer belongs to the session, wake opens a new window using the configured resume layout. `peer wake` is separate from `a agent resume`: `resume` replaces the calling pane's own process and only makes sense run from inside the target pane, while `peer wake` runs from an unrelated caller and never touches its own process. For a Codex session (which has no `SendMessage` name) `peer wake` resumes the session and prints nothing (and refuses an `Ended` one).
+`.[0].name` is `null` both when the array is empty (no tracked peer) and when the tracked peer's process has exited without leaving a registry entry -- most commonly a session `a agent sweep` has paused. `// empty` collapses both cases to empty output, so a caller can tell "no usable name" apart from the literal string `"null"`. For a paused peer or one archived without ending, `a agent peer wake <session_id>` resumes the session, waits for Claude Code to re-register, and prints the freshly resolved name -- the name changes on every resume, so re-run `a agent peer` (or use `peer wake`'s own output) rather than reusing a name seen before the pause. When its recorded tmux pane is gone or no longer belongs to the session, wake opens a new window using the configured resume layout. `peer wake` is separate from `a agent resume`: `resume` replaces the calling pane's own process and only makes sense run from inside the target pane, while `peer wake` runs from an unrelated caller and never touches its own process. For a Codex session (which has no `SendMessage` name) `peer wake` only respawns the pane and prints nothing (and refuses an `Ended` one).
 
 ```console
 $ a agent peer parent | jq -r '.[0].name // empty'

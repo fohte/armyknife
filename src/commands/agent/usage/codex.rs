@@ -9,7 +9,7 @@ use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-use super::model::{ContextUsage, EngineQuota, RateLimitWindow, RateLimits, SessionUsage};
+use super::model::{ContextUsage, EngineQuota, RateLimitWindow, RateLimits};
 use crate::commands::agent::types::Engine;
 
 const INITIAL_QUOTA_READ_SIZE: usize = 8 * 1024;
@@ -28,92 +28,9 @@ struct CachedQuota {
 }
 
 static ROLLOUT_QUOTA_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedQuota>>> = OnceLock::new();
+mod transcript_cache;
 
-pub(crate) fn read_transcript(path: &Path, session_id: &str) -> Option<SessionUsage> {
-    let file = File::open(path).ok()?;
-    let mut model = None;
-    let mut effort = None;
-    let mut version = None;
-    let mut context = None;
-    let mut rate_limits = RateLimits::default();
-    let mut observed_at = None;
-
-    for line in BufReader::new(file)
-        .lines()
-        .map_while(std::result::Result::ok)
-    {
-        let Ok(record) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        match record.get("type").and_then(Value::as_str) {
-            Some("turn_context") => {
-                if let Some(payload) = record.get("payload") {
-                    if let Some(value) = payload.get("model").and_then(Value::as_str) {
-                        model = Some(value.to_owned());
-                    }
-                    if let Some(value) = payload
-                        .get("effort")
-                        .or_else(|| payload.get("reasoning_effort"))
-                        .and_then(Value::as_str)
-                    {
-                        effort = Some(value.to_owned());
-                    }
-                }
-            }
-            Some("session_meta") => {
-                version = record
-                    .pointer("/payload/cli_version")
-                    .and_then(Value::as_str)
-                    .or_else(|| record.get("cli_version").and_then(Value::as_str))
-                    .map(str::to_owned)
-                    .or(version);
-            }
-            Some("event_msg")
-                if record.pointer("/payload/type").and_then(Value::as_str)
-                    == Some("token_count") =>
-            {
-                let payload = record.get("payload");
-                let info = payload.and_then(|payload| payload.get("info"));
-                if let Some(info) = info
-                    && let Some(usage) = info
-                        .get("last_token_usage")
-                        .or_else(|| info.get("total_token_usage"))
-                {
-                    context = codex_context(usage, info.get("model_context_window"));
-                }
-                let parsed_rate_limits = codex_rate_limits(
-                    payload
-                        .and_then(|payload| payload.get("rate_limits"))
-                        .or_else(|| info.and_then(|info| info.get("rate_limits"))),
-                );
-                if parsed_rate_limits.has_any() {
-                    rate_limits = parsed_rate_limits;
-                }
-                observed_at = record
-                    .get("timestamp")
-                    .and_then(Value::as_str)
-                    .and_then(parse_timestamp);
-            }
-            _ => {}
-        }
-    }
-
-    (model.is_some()
-        || effort.is_some()
-        || context.is_some()
-        || rate_limits.has_any()
-        || version.is_some())
-    .then(|| SessionUsage {
-        session_id: session_id.to_owned(),
-        engine: Engine::Codex,
-        model,
-        effort,
-        context,
-        rate_limits,
-        version,
-        observed_at: observed_at.unwrap_or_else(Utc::now),
-    })
-}
+pub(crate) use transcript_cache::TranscriptCache;
 
 pub(crate) fn read_latest_quota_from(codex_home: &Path) -> Result<Option<EngineQuota>> {
     let mut paths = Vec::new();
@@ -441,6 +358,7 @@ fn parse_timestamp(value: &str) -> Option<DateTime<Utc>> {
 #[cfg(test)]
 mod tests {
     use std::fs::{self, File};
+    use std::io::Write;
     use std::time::{Duration, SystemTime};
 
     use chrono::{TimeZone, Utc};
@@ -448,14 +366,150 @@ mod tests {
     use rstest::{fixture, rstest};
     use tempfile::tempdir;
 
-    use super::{read_latest_quota_from, read_transcript};
+    use super::{TranscriptCache, read_latest_quota_from};
     use crate::commands::agent::types::Engine;
     use crate::commands::agent::usage::model::{
         ContextUsage, EngineQuota, RateLimitWindow, RateLimits, SessionUsage,
     };
 
-    #[test]
-    fn reads_latest_codex_usage_and_quota_from_rollout_records() {
+    fn transcript_record(model: &str, effort: &str) -> String {
+        format!(
+            indoc! {r#"
+                {{"type":"turn_context","payload":{{"model":"{model}","effort":"{effort}"}}}}
+                {{"type":"event_msg","timestamp":"2026-11-16T12:00:00Z","payload":{{"type":"token_count"}}}}
+            "#},
+            model = model,
+            effort = effort
+        )
+    }
+
+    fn expected_transcript_usage(model: &str, effort: &str) -> SessionUsage {
+        SessionUsage {
+            session_id: "fixture-session".to_owned(),
+            engine: Engine::Codex,
+            model: Some(model.to_owned()),
+            effort: Some(effort.to_owned()),
+            context: None,
+            rate_limits: RateLimits::default(),
+            version: None,
+            observed_at: Utc.with_ymd_and_hms(2026, 11, 16, 12, 0, 0).unwrap(),
+        }
+    }
+
+    #[fixture]
+    fn transcript_cache() -> TranscriptCache {
+        TranscriptCache::default()
+    }
+
+    #[rstest]
+    fn reads_only_appended_transcript_content(
+        rollout_directory: tempfile::TempDir,
+        mut transcript_cache: TranscriptCache,
+    ) {
+        let transcript = rollout_directory.path().join("fixture-rollout.jsonl");
+        fs::write(&transcript, transcript_record("model-one", "low"))
+            .expect("fixture rollout should be written");
+
+        assert_eq!(
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            Some(expected_transcript_usage("model-one", "low")),
+        );
+
+        fs::write(&transcript, transcript_record("model-two", "low"))
+            .expect("fixture prefix should be rewritten at the same length");
+        let appended = indoc! {r#"
+            {"type":"turn_context","payload":{"effort":"high"}}
+        "#};
+        File::options()
+            .append(true)
+            .open(&transcript)
+            .expect("fixture rollout should open for append")
+            .write_all(appended.as_bytes())
+            .expect("fixture record should be appended");
+
+        assert_eq!(
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            Some(expected_transcript_usage("model-one", "high")),
+        );
+    }
+
+    #[rstest]
+    fn completes_a_partially_written_transcript_record(
+        rollout_directory: tempfile::TempDir,
+        mut transcript_cache: TranscriptCache,
+    ) {
+        let transcript = rollout_directory.path().join("fixture-rollout.jsonl");
+        let complete_record = transcript_record("model-one", "high");
+        let split_at = complete_record.find("\"timestamp\"").unwrap();
+        fs::write(&transcript, &complete_record[..split_at])
+            .expect("partial fixture rollout should be written");
+        let _ = transcript_cache.read_transcript(&transcript, "fixture-session");
+
+        File::options()
+            .append(true)
+            .open(&transcript)
+            .expect("fixture rollout should open for append")
+            .write_all(&complete_record.as_bytes()[split_at..])
+            .expect("fixture record should be completed");
+
+        assert_eq!(
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            Some(expected_transcript_usage("model-one", "high")),
+        );
+    }
+
+    #[rstest]
+    fn rereads_transcript_after_file_replacement(
+        rollout_directory: tempfile::TempDir,
+        mut transcript_cache: TranscriptCache,
+    ) {
+        let transcript = rollout_directory.path().join("fixture-rollout.jsonl");
+        fs::write(&transcript, transcript_record("model-one", "low"))
+            .expect("fixture rollout should be written");
+        assert_eq!(
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            Some(expected_transcript_usage("model-one", "low")),
+        );
+
+        let replacement = rollout_directory.path().join("replacement-rollout.jsonl");
+        fs::write(&replacement, transcript_record("model-two", "high"))
+            .expect("replacement rollout should be written");
+        fs::remove_file(&transcript).expect("old rollout should be removed");
+        fs::rename(&replacement, &transcript).expect("replacement rollout should take its place");
+
+        assert_eq!(
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            Some(expected_transcript_usage("model-two", "high")),
+        );
+    }
+
+    #[rstest]
+    fn rereads_transcript_after_truncation(
+        rollout_directory: tempfile::TempDir,
+        mut transcript_cache: TranscriptCache,
+    ) {
+        let transcript = rollout_directory.path().join("fixture-rollout.jsonl");
+        let long_record = transcript_record("fixture-model-amber", "low");
+        fs::write(&transcript, format!("{long_record}{long_record}"))
+            .expect("fixture rollout should be written");
+        assert_eq!(
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            Some(expected_transcript_usage("fixture-model-amber", "low")),
+        );
+
+        fs::write(&transcript, transcript_record("model-one", "high"))
+            .expect("fixture rollout should be truncated");
+
+        assert_eq!(
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            Some(expected_transcript_usage("model-one", "high")),
+        );
+    }
+
+    #[rstest]
+    fn reads_latest_codex_usage_and_quota_from_rollout_records(
+        mut transcript_cache: TranscriptCache,
+    ) {
         let directory = tempdir().expect("temporary directory should be created");
         let transcript = directory.path().join("fixture-rollout.jsonl");
         fs::write(
@@ -472,7 +526,7 @@ mod tests {
         .expect("fixture rollout should be written");
 
         assert_eq!(
-            read_transcript(&transcript, "fixture-session"),
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
             Some(SessionUsage {
                 session_id: "fixture-session".to_owned(),
                 engine: Engine::Codex,
@@ -534,6 +588,7 @@ mod tests {
     )]
     fn classifies_codex_quota_by_window_duration(
         rollout_directory: tempfile::TempDir,
+        mut transcript_cache: TranscriptCache,
         #[case] rollout_event: &str,
         #[case] expected_rate_limits: Option<RateLimits>,
     ) {
@@ -550,11 +605,16 @@ mod tests {
             observed_at: Utc.with_ymd_and_hms(2026, 11, 16, 12, 0, 0).unwrap(),
         });
 
-        assert_eq!(read_transcript(&transcript, "fixture-session"), expected,);
+        assert_eq!(
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            expected,
+        );
     }
 
-    #[test]
-    fn keeps_previous_quota_when_a_longer_rollout_tail_has_no_rate_limits() {
+    #[rstest]
+    fn keeps_previous_quota_when_a_longer_rollout_tail_has_no_rate_limits(
+        mut transcript_cache: TranscriptCache,
+    ) {
         let directory = tempdir().expect("temporary directory should be created");
         let codex_home = directory.path();
         let session_dir = codex_home.join("sessions/2026/11/16");
@@ -571,7 +631,7 @@ mod tests {
             .expect("fixture rollout should be written");
 
         assert_eq!(
-            read_transcript(&transcript, "fixture-session"),
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
             Some(SessionUsage {
                 session_id: "fixture-session".to_owned(),
                 engine: Engine::Codex,

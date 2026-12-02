@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.1.1060](https://github.com/fohte/armyknife/compare/v0.1.1059...v0.1.1060) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** filter relay sessions ([#2560](https://github.com/fohte/armyknife/issues/2560)) ([9a8e323](https://github.com/fohte/armyknife/commit/9a8e3234d8b3d2e94916e5b1f5d1264321a74779))
+
+## [0.1.1059](https://github.com/fohte/armyknife/compare/v0.1.1058...v0.1.1059) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** cache empty tq lookups ([#2555](https://github.com/fohte/armyknife/issues/2555)) ([e589325](https://github.com/fohte/armyknife/commit/e5893254e9311a495c51ed60df94e897900ff906))
+
+## [0.1.1058](https://github.com/fohte/armyknife/compare/v0.1.1057...v0.1.1058) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** read usage incrementally ([#2556](https://github.com/fohte/armyknife/issues/2556)) ([acbefe6](https://github.com/fohte/armyknife/commit/acbefe6d18b7986a4438730a1b3fcbef53346ff5))
+
+## [0.1.1057](https://github.com/fohte/armyknife/compare/v0.1.1056...v0.1.1057) (2026-12-01)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** refresh only event data ([#2553](https://github.com/fohte/armyknife/issues/2553)) ([5204b85](https://github.com/fohte/armyknife/commit/5204b8572e5f6b73d1eaae292c61d446b276d7f8))
+
+## [0.1.1056](https://github.com/fohte/armyknife/compare/v0.1.1055...v0.1.1056) (2026-12-01)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show paused waiting state ([#2551](https://github.com/fohte/armyknife/issues/2551)) ([29d9fb5](https://github.com/fohte/armyknife/commit/29d9fb54851619c2508a2effa26202594d099136))
+
 ## [0.1.1055](https://github.com/fohte/armyknife/compare/v0.1.1054...v0.1.1055) (2026-12-01)
 
 
