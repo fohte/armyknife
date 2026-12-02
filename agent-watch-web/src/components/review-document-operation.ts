@@ -5,7 +5,9 @@ import {
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
 import { type ReviewDocumentResponse } from '#components/conversation-pane-response'
+import { formatSessionLocalTime } from '#components/format-session-time'
 import { reviewDocumentActionLabel } from '#components/review-document-action-label'
+import type { ReviewDocumentPreviousEdit } from '#components/review-document-conflict-model'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
 import { useSessionOperations } from '#session-operation-context'
 import type {
@@ -28,6 +30,14 @@ export type ReviewDocumentState = {
   saveError: string | null
   pendingAction?: ReviewDocumentAction | undefined
   newerVersionAvailable: boolean
+  latestDocument?: ReviewDocumentResponse | null
+  latestUpdatedAt?: string | null
+  prConflictPending?: boolean
+  syncedAt?: string | null
+  conflictView?: 'none' | 'compare' | 'reedit'
+  previousEdits?: readonly ReviewDocumentPreviousEdit[]
+  reeditLoadedAt?: string | null
+  reeditBannerDismissed?: boolean
   view: 'edit' | 'preview'
 }
 
@@ -46,6 +56,7 @@ export function updateReviewDocumentFrontmatter(
   return {
     ...state,
     document: { ...state.document, frontmatter },
+    syncedAt: null,
     saveStatus: 'idle',
     saveError: null,
   }
@@ -59,6 +70,7 @@ export function updateReviewDocumentBody(
   return {
     ...state,
     document: { ...state.document, body },
+    syncedAt: null,
     saveStatus: 'idle',
     saveError: null,
   }
@@ -103,10 +115,16 @@ export function requestReviewDocumentAction(
     frontmatter = document.frontmatter,
     timelineIndex,
     invalidateReads,
+    refreshDocument,
+    onOpenDraftConflict,
+    conflictActionLabel,
   }: {
     frontmatter?: JsonValue
     timelineIndex?: number | undefined
     invalidateReads?: ((documentId: string) => void) | undefined
+    refreshDocument?: (() => void) | undefined
+    onOpenDraftConflict?: (() => void) | undefined
+    conflictActionLabel?: string | undefined
   } = {},
 ) {
   const savedRevision = (value: unknown) =>
@@ -165,11 +183,15 @@ export function requestReviewDocumentAction(
           saveStatus: 'saved',
           saveError: null,
           newerVersionAvailable: false,
+          prConflictPending: false,
         },
       }
     })
   }
-  const onError = (error: Error) => {
+  const onError = (error: Error): string | null => {
+    const isDraftConflict = isReviewDocumentRevisionConflict(error)
+    // The endpoint exposes the revision, not the draft's modification time.
+    const conflictDetectedAt = new Date().toISOString()
     setState((current) => {
       const state = current[document.id]
       return state === undefined || state.sessionId !== sessionId
@@ -178,7 +200,8 @@ export function requestReviewDocumentAction(
             ...current,
             [document.id]: {
               ...state,
-              ...('revision' in error &&
+              ...(!isDraftConflict &&
+              'revision' in error &&
               typeof error.revision === 'string' &&
               state.document !== null
                 ? {
@@ -188,12 +211,29 @@ export function requestReviewDocumentAction(
                     },
                   }
                 : {}),
-              saveStatus: 'error',
-              saveError: error.message,
+              saveStatus: isDraftConflict ? 'idle' : 'error',
+              saveError: isDraftConflict ? null : error.message,
+              ...(isDraftConflict
+                ? {
+                    newerVersionAvailable: true,
+                    latestDocument: null,
+                    latestUpdatedAt: conflictDetectedAt,
+                    prConflictPending: true,
+                    conflictView: 'none',
+                    reeditBannerDismissed: false,
+                    refreshError: null,
+                  }
+                : {}),
+              ...(isDraftConflict ? { refreshAfterAction: false } : {}),
               pendingAction: undefined,
             },
           }
     })
+    if (isDraftConflict) {
+      invalidateReads?.(document.id)
+      refreshDocument?.()
+    }
+    return isDraftConflict ? conflictDetectedAt : null
   }
   const operationName =
     action === 'save' || action === 'finish' ? action : 'action'
@@ -228,14 +268,26 @@ export function requestReviewDocumentAction(
                 resolve({ status: 'reviewDocumentActionSucceeded' })
               },
               (error) => {
-                onError(error)
-                resolve({
-                  status: 'reviewDocumentActionFailed',
-                  error: error.message,
-                  ...(error.retryable === undefined
-                    ? {}
-                    : { retryable: error.retryable }),
-                })
+                const conflictDetectedAt = onError(error)
+                if (conflictDetectedAt !== null) {
+                  const outcome = conflictOutcome(
+                    action,
+                    conflictDetectedAt,
+                    summary,
+                  )
+                  if (action === 'save' || action === 'finish') {
+                    startDirectConflictToast(outcome, conflictActionLabel)
+                  }
+                  resolve(outcome)
+                } else {
+                  resolve({
+                    status: 'reviewDocumentActionFailed',
+                    error: error.message,
+                    ...(error.retryable === undefined
+                      ? {}
+                      : { retryable: error.retryable }),
+                  })
+                }
               },
             )
           })
@@ -281,8 +333,64 @@ export function requestReviewDocumentAction(
     sessionId,
     sessionTitle,
     ...(timelineIndex === undefined ? {} : { timelineIndex }),
+    ...(onOpenDraftConflict !== undefined ? { onOpenDraftConflict } : {}),
     run: runAction,
   })
+
+  function startDirectConflictToast(
+    outcome: AsyncActionOutcome,
+    actionLabel: string | undefined,
+  ) {
+    if (feedback === null) return
+    feedback.start({
+      kind: 'review_document',
+      reviewDocumentAction: actionFeedbackLabel(action, summary, actionLabel),
+      sessionId,
+      sessionTitle,
+      ...(timelineIndex === undefined ? {} : { timelineIndex }),
+      ...(onOpenDraftConflict === undefined ? {} : { onOpenDraftConflict }),
+      run: () => Promise.resolve(outcome),
+    })
+  }
+}
+
+function isReviewDocumentRevisionConflict(error: Error) {
+  return 'code' in error && error.code === 'review_document_changed'
+}
+
+function conflictOutcome(
+  action: 'save' | 'finish' | ReviewDocumentAction,
+  updatedAt: string,
+  summary: ReviewDocumentSummary,
+): AsyncActionOutcome {
+  const time = formatSessionLocalTime(updatedAt) ?? updatedAt
+  const nextStep =
+    action !== 'create_pr'
+      ? 'continue'
+      : summary.target.pullRequestNumber !== undefined
+        ? 'update the PR'
+        : summary.target.pullRequestLookupUnavailable === true
+          ? 'submit the PR'
+          : 'create the PR'
+  const message = `The agent rewrote this draft at ${time}, after you opened it. Your edits are still in the panel. Compare them with the latest, pick one, then ${nextStep === 'continue' ? 'continue.' : `${nextStep}.`}`
+  return action === 'create_pr'
+    ? { status: 'prConflict', message }
+    : { status: 'draftConflict', message }
+}
+
+function actionFeedbackLabel(
+  action: 'save' | 'finish' | ReviewDocumentAction,
+  summary: ReviewDocumentSummary,
+  actionLabel?: string,
+) {
+  if (actionLabel !== undefined) return actionLabel
+  if (action === 'save') return 'Save draft'
+  if (action === 'finish') {
+    return summary.kind === 'pr_draft'
+      ? 'Approve for translation'
+      : 'Approve draft'
+  }
+  return directActionLabel(action, summary)
 }
 
 function directActionLabel(

@@ -73,6 +73,39 @@ export const TextOnlyMessageIsDisplayed: Story = {
   },
 }
 
+export const UserMessageActionsAreVisible: Story = {
+  name: 'The user toolbar stays above a full-width first line',
+  args: {
+    message: {
+      type: 'user',
+      id: 'message-fixture',
+      text: 'A fictional user message continues across the conversation column so its first line reaches the far right edge without losing any characters.',
+    },
+    sessionId: 'session-fixture',
+    messageActionsOpen: true,
+  },
+}
+
+export const PhoneUserMessageActionsAreVisible: Story = {
+  name: 'The phone user message shows its copy menu after a tap',
+  args: {
+    isMobile: true,
+    message: {
+      type: 'user',
+      id: 'message-fixture',
+      text: 'Please inspect the example output.',
+    },
+    sessionId: 'session-fixture',
+    messageActionsOpen: true,
+    messageActionsIndex: 0,
+  },
+  render: (args) => (
+    <div style={{ padding: '54px 10px 10px' }}>
+      <UserWithContent {...args} />
+    </div>
+  ),
+}
+
 export const NavigationTargetIsHighlighted: Story = {
   name: "The user's message is outlined after keyboard navigation",
   args: {

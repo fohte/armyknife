@@ -79,6 +79,8 @@ pub(super) fn wait_until_timeout_or_exit<T>(
             return Ok(None);
         }
 
+        // This polls Child::try_wait; Child::wait on a helper thread and a deadline timer can wake the wait.
+        // ast-grep-ignore: no-polling-timer
         sleep(CHILD_POLL_INTERVAL.min(timeout - elapsed_duration));
     }
 }

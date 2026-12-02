@@ -5,7 +5,6 @@ import {
   useMemo,
   useOptimistic,
   useRef,
-  useState,
 } from 'react'
 
 import { BackgroundTaskElapsedStartedAtProvider } from '#components/background-task-elapsed-context'
@@ -13,7 +12,6 @@ import { commandResultMatchesCommands } from '#components/command-result-message
 import { getConversationTimelineEndIndex } from '#components/conversation-message-timeline'
 import { ConversationPaneView } from '#components/conversation-pane-view'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
-import type { PendingPermissionActions } from '#components/permission-card'
 import { ResizableColumns } from '#components/resizable-columns'
 import { ReviewDocumentFocus } from '#components/review-document-focus'
 import { SessionStatusPanel } from '#components/session-status-panel'
@@ -21,9 +19,12 @@ import type { LinkedConversationMessage } from '#components/use-conversation-mes
 import { useConversationPaneActions } from '#components/use-conversation-pane-actions'
 import { useConversationPaneData } from '#components/use-conversation-pane-data'
 import { useConversationPaneOperation } from '#components/use-conversation-pane-operation'
+import { useConversationPanePendingPermissionActions } from '#components/use-conversation-pane-pending-permission-actions'
 import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
+import { useConversationPaneTerminalAction } from '#components/use-conversation-pane-terminal-action'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
 import { useEditorReviewDocument } from '#components/use-editor-review-document'
+import { useLinkedMessageMissingNotice } from '#components/use-linked-message-missing-notice'
 import {
   type SessionTreeCallbacks,
   useSessionTree,
@@ -36,7 +37,7 @@ import {
   type SessionOperation,
 } from '#session-operations'
 import type { SessionTreeViewState } from '#session-tree-model'
-import type { OpenInTerminalStatus, Session, SessionTreeNode } from '#types'
+import type { Session, SessionTreeNode } from '#types'
 
 const EMPTY_SESSIONS: readonly Session[] = []
 
@@ -55,6 +56,7 @@ type ConversationPaneProps = {
   refreshKey: number
   linkedMessage?: LinkedConversationMessage | null
   onSelectSession: (id: string) => void
+  onSelectMessage?: (sessionId: string, messageId: string) => void
   isMobile?: boolean
   statusPanelOpen?: boolean
   onToggleStatusPanel?: () => void
@@ -87,6 +89,7 @@ export function ConversationPane({
   refreshKey,
   linkedMessage = null,
   onSelectSession,
+  onSelectMessage,
   isMobile = false,
   statusPanelOpen = false,
   onToggleStatusPanel = () => undefined,
@@ -103,6 +106,14 @@ export function ConversationPane({
   onComposerFocusRequestHandled = () => undefined,
   mobileUpdateNotice,
 }: ConversationPaneProps) {
+  const {
+    dismiss: dismissLinkedMessageMissing,
+    isMissing: linkedMessageMissing,
+    onMessageMissing: onLinkedMessageMissing,
+  } = useLinkedMessageMissingNotice({
+    sessionId: session.id,
+    linkedMessage,
+  })
   const sessionLinkTargets = useSessionLinkTargets(sessions)
   const onSelectSessionRef = useRef(onSelectSession)
   onSelectSessionRef.current = onSelectSession
@@ -130,6 +141,24 @@ export function ConversationPane({
     currentSessionId,
     error,
     loadOlder,
+    loadNewer,
+    loadWindowOlder,
+    newerMessages,
+    newerMessageImageSources,
+    newerStart,
+    latestStart,
+    loadingNewer,
+    loadingNewerCount,
+    linkedWindow,
+    linkedWindowEpoch,
+    linkedWindowMessages,
+    linkedWindowMessageImageSources,
+    linkedWindowOlderCursor,
+    linkedWindowStart,
+    loadingWindowOlder,
+    linkedMessageLookupFailed,
+    linkedMessageLookupPending,
+    exitLinkedWindow,
     loading,
     loadingOlder,
     messagesLoadedAt,
@@ -140,6 +169,9 @@ export function ConversationPane({
     setError,
   } = useConversationPaneData({
     sessionId: session.id,
+    linkedMessageId: linkedMessage?.id ?? null,
+    linkedMessageRequestId: linkedMessage?.requestId ?? 0,
+    ...(linkedMessage === null ? {} : { onLinkedMessageMissing }),
     refreshKey,
     pendingOperations,
     confirm,
@@ -180,15 +212,12 @@ export function ConversationPane({
       ),
     [optimisticConversation, pendingConversationOperations],
   )
-  const [openInTerminalStatus, setOpenInTerminalStatus] =
-    useState<OpenInTerminalStatus>(null)
-  const openInTerminalTimer = useRef<number | null>(null)
-  const clearOpenInTerminalTimer = useCallback(() => {
-    if (openInTerminalTimer.current !== null) {
-      window.clearTimeout(openInTerminalTimer.current)
-      openInTerminalTimer.current = null
-    }
-  }, [])
+  const { onOpenInTerminal, openInTerminalStatus } =
+    useConversationPaneTerminalAction({
+      sessionId: session.id,
+      currentSessionId,
+      run,
+    })
   const setPaneError = useCallback(
     (nextError: string | null) => {
       if (nextError === null) {
@@ -227,42 +256,6 @@ export function ConversationPane({
     [conversationRef, refresh],
   )
 
-  useEffect(() => {
-    setOpenInTerminalStatus(null)
-    clearOpenInTerminalTimer()
-    return () => {
-      clearOpenInTerminalTimer()
-    }
-  }, [clearOpenInTerminalTimer, session.id])
-
-  const onOpenInTerminal = useCallback(() => {
-    const requestedSessionId = session.id
-    clearOpenInTerminalTimer()
-    void run({ type: 'focus', sessionId: requestedSessionId }).then(
-      (result) => {
-        result.match(
-          () => {
-            if (currentSessionId.current !== requestedSessionId) return
-            setOpenInTerminalStatus({ state: 'success' })
-            openInTerminalTimer.current = window.setTimeout(() => {
-              if (currentSessionId.current === requestedSessionId) {
-                setOpenInTerminalStatus(null)
-              }
-              openInTerminalTimer.current = null
-            }, 3_000)
-          },
-          (requestError) => {
-            if (currentSessionId.current !== requestedSessionId) return
-            setOpenInTerminalStatus({
-              state: 'error',
-              message: requestError.message,
-            })
-          },
-        )
-      },
-    )
-  }, [clearOpenInTerminalTimer, run, session.id])
-
   const { onRewind } = useConversationPaneActions({
     sessionId: session.id,
     sessionTitle: session.title,
@@ -283,39 +276,10 @@ export function ConversationPane({
     clearErrors,
     run,
   })
-  const pendingPermissionActions =
-    pendingOperations.reduce<PendingPermissionActions>(
-      (pending, pendingOperation) => {
-        const { operation, status } = pendingOperation
-        if (operation.sessionId !== session.id) return pending
-        if (operation.type === 'permission') {
-          return {
-            ...pending,
-            [operation.requestId]: {
-              action: operation.action,
-              status,
-              requestId: operation.requestId,
-            },
-          }
-        }
-        if (operation.type === 'permission_retry') {
-          const requestId = `permission-denied-${String(operation.seq)}`
-          return {
-            ...pending,
-            [requestId]: { action: 'retry', status, requestId },
-          }
-        }
-        if (operation.type === 'permission_dismiss') {
-          const requestId = `permission-denied-${String(operation.seq)}`
-          return {
-            ...pending,
-            [requestId]: { action: 'dismiss', status, requestId },
-          }
-        }
-        return pending
-      },
-      {},
-    )
+  const pendingPermissionActions = useConversationPanePendingPermissionActions(
+    session.id,
+    pendingOperations,
+  )
   const displayOpenInTerminalStatus = pendingOperations.some(
     ({ operation }) =>
       operation.sessionId === session.id && operation.type === 'focus',
@@ -366,6 +330,7 @@ export function ConversationPane({
       onSessionTreeViewStateChange?.(session.id, state),
     onSelectSession,
     statusPanelOpen,
+    onOpenStatusPanel: onToggleStatusPanel,
     isMobile,
     onAction,
     onCloseStatusPanel,
@@ -385,11 +350,29 @@ export function ConversationPane({
     <ConversationPaneView
       session={session}
       linkedMessage={linkedMessage}
+      linkedMessageMissing={linkedMessageMissing}
+      onDismissLinkedMessageMissing={dismissLinkedMessageMissing}
+      linkedMessageLookupPending={linkedMessageLookupPending}
+      linkedMessageLookupFailed={linkedMessageLookupFailed}
       actionTimelineIndex={actionTimelineIndex}
       vibeMode={conversation.vibeMode ?? session.vibeMode}
       sessions={sessions}
       sessionLinkTargets={sessionLinkTargets}
       messages={messages}
+      newerMessages={newerMessages}
+      newerMessageImageSources={newerMessageImageSources}
+      newerStart={newerStart}
+      latestStart={latestStart}
+      linkedWindowMessages={linkedWindowMessages}
+      linkedWindowStart={linkedWindowStart}
+      linkedWindowEpoch={linkedWindowEpoch}
+      linkedWindowOlderCursor={linkedWindowOlderCursor}
+      linkedWindowMessageImageSources={linkedWindowMessageImageSources}
+      gapLoading={loadingNewer}
+      gapLoadingCount={loadingNewerCount}
+      onLoadNewer={loadNewer}
+      linkedWindow={linkedWindow}
+      onBackToLatest={exitLinkedWindow}
       {...(displayedConversation.messageImageSources === undefined
         ? {}
         : { messageImageSources: displayedConversation.messageImageSources })}
@@ -397,8 +380,8 @@ export function ConversationPane({
       epoch={conversation.epoch}
       olderCursor={conversation.olderCursor}
       hasUnansweredProposal={displayedConversation.hasUnansweredProposal}
-      loadingOlder={loadingOlder}
-      onLoadOlder={loadOlder}
+      loadingOlder={linkedWindow ? loadingWindowOlder : loadingOlder}
+      onLoadOlder={linkedWindow ? loadWindowOlder : loadOlder}
       onPruneOldMessages={pruneOldMessages}
       backgroundTasks={backgroundTasks}
       skills={conversation.skills ?? []}
@@ -476,6 +459,7 @@ export function ConversationPane({
     <MarkdownSessionLinksProvider
       sessions={sessionLinkTargets}
       onSelectSession={selectLinkedSession}
+      {...(onSelectMessage === undefined ? {} : { onSelectMessage })}
       webUis={session.webUis ?? []}
       onOpenWebUi={(webUi, url) => {
         onOpenWebUiInFullscreen(webUi, url)

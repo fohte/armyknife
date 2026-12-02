@@ -11,6 +11,14 @@
   padding: 24px max(24px, calc((100% - 672px) / 2));
 }
 
+.conversation-timeline-area {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
 .conversation-scroll > * {
   flex-shrink: 0;
 }
@@ -312,6 +320,93 @@
   font-size: 12px;
 }
 
+.conversation-message-gap {
+  display: flex;
+  box-sizing: border-box;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  border-block: 1px dashed var(--aw-border-row);
+  padding-block: 12px;
+  font-size: 12px;
+}
+
+.conversation-message-gap-copy {
+  display: flex;
+  min-height: 16px;
+  align-items: center;
+  gap: 4px;
+}
+
+.conversation-message-gap-count {
+  color: var(--aw-text-primary);
+}
+
+.conversation-message-gap-hint {
+  color: var(--aw-text-secondary);
+}
+
+.conversation-message-gap-spinner {
+  flex: 0 0 auto;
+  color: var(--aw-text-secondary);
+  animation: conversation-message-gap-spin 1s linear infinite;
+}
+
+.conversation-message-gap-placeholder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.conversation-message-gap-user-placeholder {
+  width: min(42%, 260px);
+  height: 28px;
+  align-self: flex-end;
+  border: 1px solid var(--aw-border-row);
+  border-radius: var(--aw-radius);
+  background: var(--aw-bg-surface);
+}
+
+.conversation-message-gap-assistant-placeholder {
+  display: flex;
+  width: min(72%, 520px);
+  flex-direction: column;
+  gap: 8px;
+}
+
+.conversation-message-gap-assistant-placeholder span {
+  height: 8px;
+  border-radius: var(--aw-radius);
+  background: #1f1f1f;
+}
+
+.conversation-message-gap-assistant-placeholder span:last-child {
+  width: 68%;
+}
+
+@keyframes conversation-message-gap-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.conversation-pane [data-slot='button'].conversation-back-to-latest {
+  position: absolute;
+  right: max(24px, calc((100% - 672px) / 2));
+  bottom: 12px;
+  z-index: 2;
+  border: 1px solid var(--aw-border-control);
+  background: var(--aw-bg-surface);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 35%);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.conversation-pane[data-mobile='true'] .conversation-back-to-latest {
+  right: 16px;
+}
+
 .conversation-error {
   width: 100%;
   box-sizing: border-box;
@@ -319,4 +414,9 @@
   padding-inline: max(24px, calc((100% - 672px) / 2));
   color: var(--aw-color-error);
   font-size: 12px;
+}
+
+.conversation-timeline-area[data-linked-message-missing='true']
+  .conversation-scroll {
+  padding-top: 96px;
 }

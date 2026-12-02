@@ -130,6 +130,25 @@ const requests: {
     },
   },
   {
+    name: 'wait for selected blockers before returning a session',
+    operation: {
+      type: 'later_until_done',
+      sessionId: 'test-session',
+      targets: [
+        'task-dependency',
+        'https://github.com/example-org/sample-repository/pull/23',
+      ],
+    },
+    path: 'later',
+    body: {
+      preset: 'until_done',
+      targets: [
+        'task-dependency',
+        'https://github.com/example-org/sample-repository/pull/23',
+      ],
+    },
+  },
+  {
     name: 'return session now',
     operation: { type: 'back_now', sessionId: 'test-session' },
     path: 'later',
@@ -621,6 +640,25 @@ const operationFactories: [
     },
   ],
   [
+    'Later until done',
+    'later',
+    {
+      preset: 'until_done',
+      targets: [
+        'task-dependency',
+        'https://github.com/example-org/sample-repository/pull/23',
+      ],
+    },
+    {
+      type: 'later_until_done',
+      sessionId: session.id,
+      targets: [
+        'task-dependency',
+        'https://github.com/example-org/sample-repository/pull/23',
+      ],
+    },
+  ],
+  [
     'Back now',
     'later',
     { preset: 'back_now' },
@@ -901,6 +939,22 @@ it.each(operationFactories)(
   },
 )
 
+it.each([
+  { name: 'empty', targets: [] },
+  { name: 'blank', targets: ['   '] },
+  { name: 'non-string', targets: [42] },
+])('rejects Later until done with $name targets', ({ targets }) => {
+  const actual = createSessionOperation(session.id, 'later', {
+    preset: 'until_done',
+    targets,
+  }).match(
+    (operation) => ({ operation }),
+    (error) => ({ error: error.message }),
+  )
+
+  expect(actual).toEqual({ error: 'Invalid Later until done operation' })
+})
+
 it('keeps confirmation waiters distinct for different target values', () => {
   const taskA: SessionOperation = {
     type: 'primary_task',
@@ -942,6 +996,28 @@ it('keeps confirmation waiters distinct for different target values', () => {
     ...previewA,
     commands: ['printf b'],
   }
+  const waitTargetsA: SessionOperation = {
+    type: 'later_until_done',
+    sessionId: session.id,
+    targets: [
+      'task-a',
+      'https://github.com/example-org/sample-repository/pull/23',
+    ],
+  }
+  const waitTargetsSameInDifferentOrder: SessionOperation = {
+    ...waitTargetsA,
+    targets: [
+      'https://github.com/example-org/sample-repository/pull/23',
+      'task-a',
+    ],
+  }
+  const waitTargetsB: SessionOperation = {
+    ...waitTargetsA,
+    targets: [
+      'task-b',
+      'https://github.com/example-org/sample-repository/pull/23',
+    ],
+  }
   const keys = () => [
     sessionOperationKey(taskA),
     sessionOperationKey(taskB),
@@ -953,6 +1029,9 @@ it('keeps confirmation waiters distinct for different target values', () => {
     sessionOperationKey(unfoldedTodo),
     sessionOperationKey(previewA),
     sessionOperationKey(previewB),
+    sessionOperationKey(waitTargetsA),
+    sessionOperationKey(waitTargetsSameInDifferentOrder),
+    sessionOperationKey(waitTargetsB),
   ]
 
   expect(keys()).toEqual([
@@ -966,6 +1045,9 @@ it('keeps confirmation waiters distinct for different target values', () => {
     'test-session:todo_fold:4:false',
     'test-session:command_preview:["Run `! printf a`.",["printf a"]]',
     'test-session:command_preview:["Run `! printf a`.",["printf b"]]',
+    `${session.id}:later_until_done:["https://github.com/example-org/sample-repository/pull/23","task-a"]`,
+    `${session.id}:later_until_done:["https://github.com/example-org/sample-repository/pull/23","task-a"]`,
+    `${session.id}:later_until_done:["https://github.com/example-org/sample-repository/pull/23","task-b"]`,
   ])
 })
 
@@ -1213,6 +1295,56 @@ it.each([
   expect(actual).toEqual({ type: 'error', message: testCase.expected })
 })
 
+it.each([
+  {
+    name: 'save',
+    type: 'review_document_save' as const,
+  },
+  {
+    name: 'finish',
+    type: 'review_document_finish' as const,
+  },
+])(
+  'preserves the revision conflict code when $name fails',
+  async ({ type }) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockResolvedValue(
+        Response.json(
+          {
+            code: 'review_document_changed',
+            error: 'The saved draft has a newer revision.',
+          },
+          { status: 409 },
+        ),
+      ),
+    )
+
+    const result = await submitSessionOperation({
+      type,
+      sessionId: session.id,
+      id: 'fixture-review-document',
+      revision: 'fixture-original-revision',
+      frontmatter: { submit: true },
+      body: 'Example draft',
+    })
+    const actual = result.match(
+      () => ({ type: 'success' as const }),
+      (error) => ({
+        type: 'error' as const,
+        code: 'code' in error ? (error.code ?? null) : null,
+        message: error.message,
+      }),
+    )
+
+    expect(actual).toEqual({
+      type: 'error',
+      code: 'review_document_changed',
+      message: 'The saved draft has a newer revision.',
+    })
+  },
+)
+
 it('marks a stale PR target failure as non-retryable', async () => {
   vi.stubGlobal(
     'fetch',
@@ -1284,6 +1416,23 @@ const sessionReducerCases: [
         category: 'later',
         categoryWhenNotLater: 'needs_action',
         laterUntil: '2030-01-02T09:00:00Z',
+      },
+    ],
+  ],
+  [
+    'waits in Later until selected blockers are resolved',
+    {
+      type: 'later_until_done',
+      sessionId: session.id,
+      targets: ['task-dependency'],
+    },
+    [session],
+    [
+      {
+        ...session,
+        category: 'later',
+        categoryWhenNotLater: 'needs_action',
+        laterUntil: null,
       },
     ],
   ],
@@ -1824,6 +1973,33 @@ const sessionListConfirmationCases: [
     false,
   ],
   [
+    'confirms Later until done from a session with no deadline',
+    {
+      type: 'later_until_done',
+      sessionId: session.id,
+      targets: ['task-dependency'],
+    },
+    [
+      {
+        ...session,
+        category: 'later',
+        categoryWhenNotLater: 'needs_action',
+        laterUntil: null,
+      },
+    ],
+    true,
+  ],
+  [
+    'keeps Later until done pending while the session remains active',
+    {
+      type: 'later_until_done',
+      sessionId: session.id,
+      targets: ['task-dependency'],
+    },
+    [session],
+    false,
+  ],
+  [
     'confirms Back now after the session leaves Later',
     { type: 'back_now', sessionId: session.id },
     [session],
@@ -1903,6 +2079,16 @@ it('does not wait for state confirmation when clearing a manual title', () => {
       title: '  ',
     }),
   ).toEqual(false)
+})
+
+it('waits for session list confirmation when applying Later until done', () => {
+  expect(
+    requiresStateConfirmation({
+      type: 'later_until_done',
+      sessionId: session.id,
+      targets: ['task-dependency'],
+    }),
+  ).toEqual(true)
 })
 
 it.each([

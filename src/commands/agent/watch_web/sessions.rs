@@ -657,8 +657,11 @@ async fn list_sessions<S: SessionSource>(
                 .agent_status
                 .as_ref()
                 .map(|status| snapshot.agent_config.status_state(&status.kind));
-            let agent_is_waiting = session.status == SessionStatus::Stopped
-                && agent_status_state == Some(config::AgentStatusState::Waiting);
+            let agent_is_waiting = matches!(
+                session.status,
+                SessionStatus::Stopped | SessionStatus::Paused
+            ) && agent_status_state
+                == Some(config::AgentStatusState::Waiting);
             let proposal_title = unanswered_proposal_titles.get(&session.session_id);
             let todo_title = unanswered_todo_titles.get(&session.session_id);
             let folded_todo_summary = snapshot.folded_todo_summaries.get(&session.session_id);
@@ -1049,6 +1052,7 @@ mod tests {
         wait_task_search_results: Vec<TqTaskSearchResult>,
         wait_task_search_queries: Arc<Mutex<Vec<String>>>,
         wait_task_summaries: Vec<TqTaskSummary>,
+        wait_task_summary_error: bool,
         pull_requests: HashMap<String, Vec<SessionPullRequestInfo>>,
         session_revisions: HashMap<String, i64>,
         session_store_dir: Option<PathBuf>,
@@ -1130,9 +1134,12 @@ mod tests {
                 priorities: self.task_priorities.clone(),
                 priority_order: self.task_priority_order.clone(),
                 task_projects: self.task_projects.clone(),
+                task_project_ids: HashMap::new(),
                 project_names: HashMap::new(),
                 github_links: HashMap::new(),
                 blockers: self.task_blockers.clone(),
+                refreshed_task_ids: None,
+                task_details_refresh_failed: false,
             }
         }
 
@@ -1198,13 +1205,19 @@ mod tests {
             &self,
             task_ids: &HashSet<String>,
         ) -> impl Future<Output = anyhow::Result<Vec<TqTaskSummary>>> + Send + '_ {
+            let should_fail = self.wait_task_summary_error;
             let summaries = self
                 .wait_task_summaries
                 .iter()
                 .filter(|task| task_ids.contains(&task.id))
                 .cloned()
                 .collect::<Vec<_>>();
-            async move { Ok(summaries) }
+            async move {
+                if should_fail {
+                    anyhow::bail!("fixture wait task summary lookup failed")
+                }
+                Ok(summaries)
+            }
         }
 
         fn review_document_queue(&self, _session: &Session) -> ReviewDocumentQueue {
@@ -1406,6 +1419,7 @@ mod tests {
             wait_task_search_results: Vec::new(),
             wait_task_search_queries: Arc::default(),
             wait_task_summaries: Vec::new(),
+            wait_task_summary_error: false,
             pull_requests: HashMap::from([(
                 "child-session".to_string(),
                 vec![
@@ -1966,18 +1980,33 @@ mod tests {
                 blocked_by: Vec::new(),
                 blocked_by_github_refs: Vec::new(),
                 github_blockers: Vec::new(),
-                github_links: vec![TqGithubLink {
-                    id: "link-1".to_string(),
-                    kind: Some("pull_request".to_string()),
-                    owner: Some("example-owner".to_string()),
-                    repo: Some("sample-repository".to_string()),
-                    number: Some(23),
-                    title: Some("Prepare a sample change".to_string()),
-                    url: Some(
-                        "https://github.com/example-owner/sample-repository/pull/23".to_string(),
-                    ),
-                    state: Some("open".to_string()),
-                }],
+                github_links: vec![
+                    TqGithubLink {
+                        id: "link-1".to_string(),
+                        kind: Some("pull_request".to_string()),
+                        owner: Some("fictional-team".to_string()),
+                        repo: Some("paper-boat".to_string()),
+                        number: Some(82),
+                        title: Some("Ship an imaginary release".to_string()),
+                        url: Some(
+                            "https://github.com/fictional-team/paper-boat/pull/82".to_string(),
+                        ),
+                        state: Some("open".to_string()),
+                    },
+                    TqGithubLink {
+                        id: "link-2".to_string(),
+                        kind: Some("issue".to_string()),
+                        owner: Some("example-owner".to_string()),
+                        repo: Some("sample-repository".to_string()),
+                        number: Some(31),
+                        title: Some("Track a sample concern".to_string()),
+                        url: Some(
+                            "https://github.com/example-owner/sample-repository/issues/31"
+                                .to_string(),
+                        ),
+                        state: Some("open".to_string()),
+                    },
+                ],
                 subtasks: vec![TqSubtask {
                     id: "task-subtask".to_string(),
                     number: 18,
@@ -1986,16 +2015,46 @@ mod tests {
                 }],
             },
         );
-        source.wait_task_summaries = vec![TqTaskSummary {
-            id: "task-nested".to_string(),
-            number: 21,
-            title: "Inspect a sample result".to_string(),
-            status: Some("in_progress".to_string()),
-            updated_at: None,
-            priority: None,
-            project_id: None,
-            github_links: Vec::new(),
-        }];
+        source.wait_task_summaries = vec![
+            TqTaskSummary {
+                id: "task-nested".to_string(),
+                number: 21,
+                title: "Inspect a sample result".to_string(),
+                status: Some("in_progress".to_string()),
+                updated_at: None,
+                priority: Some(2),
+                project_id: None,
+                github_links: Vec::new(),
+            },
+            TqTaskSummary {
+                id: "task-subtask".to_string(),
+                number: 18,
+                title: "Complete a sample step".to_string(),
+                status: Some("todo".to_string()),
+                updated_at: None,
+                priority: Some(1),
+                project_id: None,
+                github_links: Vec::new(),
+            },
+        ];
+        source.pull_requests.insert(
+            "child-session".to_string(),
+            vec![SessionPullRequestInfo {
+                owner: "fictional-team".to_string(),
+                repo: "paper-boat".to_string(),
+                progress: crate::infra::github::PrProgressInfo {
+                    pull_request: crate::infra::github::PrInfo {
+                        number: 82,
+                        title: "Ship an imaginary release".to_string(),
+                        state: PrState::Open,
+                        url: "https://github.com/fictional-team/paper-boat/pull/82".to_string(),
+                    },
+                    ci_state: PrCiState::InProgress,
+                    head_sha: None,
+                },
+                from_cwd_branch: false,
+            }],
+        );
         let router = Router::new().nest("/api", router_with_source(source));
 
         assert_eq!(
@@ -2010,13 +2069,28 @@ mod tests {
                             "title": "Complete a sample step",
                             "state": "completed",
                             "isResolved": true,
+                            "number": 18,
+                            "priority": 1,
+                            "parentTaskNumber": 17,
                         },
                         {
                             "kind": "pull_request",
-                            "reference": "https://github.com/example-owner/sample-repository/pull/23",
-                            "title": "Prepare a sample change",
+                            "reference": "https://github.com/fictional-team/paper-boat/pull/82",
+                            "title": "Ship an imaginary release",
                             "state": "open",
                             "isResolved": false,
+                            "number": 82,
+                            "repository": "paper-boat",
+                            "ciState": "InProgress",
+                        },
+                        {
+                            "kind": "issue",
+                            "reference": "https://github.com/example-owner/sample-repository/issues/31",
+                            "title": "Track a sample concern",
+                            "state": "open",
+                            "isResolved": false,
+                            "number": 31,
+                            "repository": "sample-repository",
                         },
                         {
                             "kind": "task",
@@ -2024,6 +2098,8 @@ mod tests {
                             "title": "Inspect a sample result",
                             "state": "in_progress",
                             "isResolved": false,
+                            "number": 21,
+                            "priority": 2,
                         },
                     ],
                     "search": [],
@@ -2089,10 +2165,51 @@ mod tests {
                             "title": "Find a sample task",
                             "state": "todo",
                             "isResolved": false,
+                            "number": 22,
                         }],
                     }),
                 ),
                 vec!["sample".to_string()],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn wait_candidates_route_keeps_candidates_when_task_summaries_fail(
+        mut source: TestSessionSource,
+    ) {
+        let mut candidate_session = session(SessionStatus::Stopped);
+        candidate_session.session_id = "wait-candidate-summary-error".to_string();
+        source.all_sessions.push(candidate_session);
+        source.wait_task_summary_error = true;
+        source.wait_task_search_results = vec![TqTaskSearchResult {
+            id: "task-search-result".to_string(),
+            number: 29,
+            title: "Review a sample dependency".to_string(),
+            status: "todo".to_string(),
+        }];
+        let router = Router::new().nest("/api", router_with_source(source));
+
+        assert_eq!(
+            sessions_request(
+                &router,
+                "/api/sessions/wait-candidate-summary-error/wait-candidates?q=sample",
+            )
+            .await,
+            (
+                StatusCode::OK,
+                serde_json::json!({
+                    "related": [],
+                    "search": [{
+                        "kind": "task",
+                        "reference": "task-search-result",
+                        "title": "Review a sample dependency",
+                        "state": "todo",
+                        "isResolved": false,
+                        "number": 29,
+                    }],
+                }),
             ),
         );
     }
@@ -2442,6 +2559,17 @@ mod tests {
         is_paused: bool,
         unread: bool,
         crit_url: Option<&'a str>,
+    }
+
+    struct AgentStatusInboxCase<'a> {
+        session_status: SessionStatus,
+        state: Option<AgentStatusState>,
+        status_kind: Option<&'a str>,
+        category: &'a str,
+        activity_status: &'a str,
+        waiting_reason: Option<&'a str>,
+        kind: Option<&'a str>,
+        is_paused: bool,
     }
 
     struct ExpectedSessionResponse<'a> {
@@ -4028,6 +4156,105 @@ mod tests {
         expected["sessions"][0]["activityStatus"] = serde_json::json!("waiting");
         expected["sessions"][0]["waitingReason"] =
             serde_json::json!("waiting for an external build");
+
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
+    }
+
+    #[rstest]
+    #[case::waiting(AgentStatusInboxCase {
+        session_status: SessionStatus::Paused,
+        state: Some(AgentStatusState::Waiting),
+        status_kind: Some("external_wait"),
+        category: "waiting",
+        activity_status: "waiting",
+        waiting_reason: Some("waiting for an external build"),
+        kind: None,
+        is_paused: true,
+    })]
+    #[case::user(AgentStatusInboxCase {
+        session_status: SessionStatus::Paused,
+        state: Some(AgentStatusState::User),
+        status_kind: Some("needs_user"),
+        category: "needs_action",
+        activity_status: "stopped",
+        waiting_reason: None,
+        kind: Some("Stopped"),
+        is_paused: true,
+    })]
+    #[case::done(AgentStatusInboxCase {
+        session_status: SessionStatus::Paused,
+        state: Some(AgentStatusState::Done),
+        status_kind: Some("work_finished"),
+        category: "done",
+        activity_status: "stopped",
+        waiting_reason: None,
+        kind: None,
+        is_paused: true,
+    })]
+    #[case::without_status(AgentStatusInboxCase {
+        session_status: SessionStatus::Paused,
+        state: None,
+        status_kind: None,
+        category: "done",
+        activity_status: "stopped",
+        waiting_reason: None,
+        kind: None,
+        is_paused: true,
+    })]
+    #[case::ended_user_status(AgentStatusInboxCase {
+        session_status: SessionStatus::Ended,
+        state: Some(AgentStatusState::User),
+        status_kind: Some("needs_user"),
+        category: "done",
+        activity_status: "stopped",
+        waiting_reason: None,
+        kind: None,
+        is_paused: false,
+    })]
+    #[tokio::test]
+    async fn paused_and_ended_sessions_use_agent_status_for_inbox_category_and_waiting_reason(
+        mut source: TestSessionSource,
+        #[case] case: AgentStatusInboxCase<'static>,
+    ) {
+        source.sessions[0].status = case.session_status;
+        source.web_states[0].later_until = None;
+        if let Some(status_kind) = case.status_kind {
+            source.sessions[0].agent_status = Some(AgentStatus {
+                kind: status_kind.to_string(),
+                note: "waiting for an external build".to_string(),
+            });
+            source.agent_statuses.insert(
+                status_kind.to_string(),
+                AgentStatusConfig {
+                    state: case.state.expect("status kind has a state"),
+                },
+            );
+        }
+
+        let mut expected = expected_response(
+            case.category,
+            None,
+            true,
+            ExpectedSessionDetails {
+                kind: case.kind,
+                category_when_not_later: case.category,
+                is_paused: case.is_paused,
+                unread: false,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+        expected["sessions"][0]["activityStatus"] = serde_json::json!(case.activity_status);
+        if let Some(waiting_reason) = case.waiting_reason {
+            expected["sessions"][0]["waitingReason"] = serde_json::json!(waiting_reason);
+        }
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }

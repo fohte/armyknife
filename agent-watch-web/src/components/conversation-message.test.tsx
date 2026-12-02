@@ -131,7 +131,34 @@ it('renders narration as muted conversation text', () => {
       }),
     ),
   ).toBe(
-    '<article class="chat-assistant-message chat-narration-message"><div class="markdown-message"><p>I will inspect the fictional request before answering.</p></div></article>',
+    '<article class="chat-assistant-message chat-narration-message"><div class="message-actions"><div class="markdown-message"><p>I will inspect the fictional request before answering.</p></div></div></article>',
+  )
+})
+
+it('exposes assistant message IDs for linked-message highlighting', () => {
+  const markup = renderToStaticMarkup(
+    renderConversationMessage({
+      actions: null,
+      actionsReady: true,
+      isMobile: false,
+      message: {
+        type: 'assistant',
+        id: 'fixture-assistant-message',
+        text: 'A sample response.',
+      },
+      pendingAction: null,
+      openInTerminalStatus: null,
+      onAction: () => Promise.resolve(true),
+      onOpenInTerminal: () => undefined,
+      onSelectSession: () => undefined,
+      sessionEngine: 'claude',
+      sessionId: 'fixture-session',
+      sessions: [],
+    }),
+  )
+
+  expect(markup.match(/^<article\b[^>]*>/)?.[0]).toEqual(
+    '<article class="chat-assistant-message" data-message-id="fixture-assistant-message">',
   )
 })
 
@@ -158,9 +185,9 @@ it('renders narration links and code blocks with assistant message controls', ()
     ),
   ).toBe(
     [
-      '<article class="chat-assistant-message chat-narration-message"><div class="markdown-message"><p><a href="https://example.com/guide" target="_blank" rel="noopener noreferrer">the guide</a></p>',
+      '<article class="chat-assistant-message chat-narration-message"><div class="message-actions"><div class="markdown-message"><p><a href="https://example.com/guide" target="_blank" rel="noopener noreferrer">the guide</a></p>',
       '<div class="markdown-code-block"><div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">sh</span><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code">Copy</button></div><pre class="syntax-code-block" data-language="sh"><code class="language-sh">! printf sample',
-      '</code></pre></div><span class="bang-command-actions"><span class="bang-command-control"><button aria-label="Run command 1" class="bang-command-button" type="button">Run command 1</button></span></span></div></div></article>',
+      '</code></pre></div><span class="bang-command-actions"><span class="bang-command-control"><button aria-label="Run command 1" class="bang-command-button" type="button">Run command 1</button></span></span></div></div></div></article>',
     ].join(String.fromCharCode(10)),
   )
 })

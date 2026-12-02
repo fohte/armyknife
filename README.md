@@ -558,6 +558,7 @@ Claude Code session monitoring with tmux integration. The canonical command is `
 | `list`                                                                                                | `ls`    | List all Claude Code sessions with status                                                                 |
 | `focus <session_id> [--review-pane-id <pane_id>]`                                                     |         | Focus the review pane when available, then the session's tmux pane                                        |
 | `mark-read [-t <pane_id>]`                                                                            |         | Mark the pane's session as read (wire from tmux `pane-focus-in`)                                          |
+| `message link [--user-message]`                                                                       |         | Link to the latest assistant message, or the latest user message when requested                           |
 | `status set <kind> <note>`                                                                            |         | Set the calling session's reason for stopping                                                             |
 | `decision add <TITLE> --why <WHY> --considered <ALT> [--considered <ALT>...] --easy-to-change <TEXT>` |         | Record a provisional decision in the session store                                                        |
 | `proposal add`                                                                                        |         | Record a structured proposal from JSON read from stdin                                                    |
@@ -604,6 +605,18 @@ $ a agent current
 ```
 
 Otherwise, it prints nothing and exits with status 1.
+
+### `a agent message link`
+
+Run `a agent message link` from a tracked Claude Code or Codex session to print a Markdown link to its latest assistant message. Pass `--user-message` to link to the latest user message instead. The command uses the message IDs assigned by watch-web and prints a path-relative URL, so the link can be pasted into a to-do or proposal body without storing a host name. It fails when the selected message kind has no message in the transcript.
+
+```console
+$ a agent message link
+[message](?session=fixture-session&message=fixture-message-id)
+
+$ a agent message link --user-message
+[message](?session=fixture-session&message=fixture-user-message-id)
+```
 
 ### `a agent transcript slim`
 
@@ -1279,7 +1292,7 @@ Files sent by an agent are served by `GET /api/sessions/{id}/files/{file_id}` on
 - `GET /api/sessions/{id}/actions`
 - `GET /api/sessions/{id}/pane` returns `{"content":"...","capturedAt":"..."}` with plain pane text and an RFC 3339 capture timestamp. It returns `404` for a missing session, `409` when no tmux pane is recorded, and `502` when capture fails.
 - `GET /api/sessions/{id}/tree` returns the ancestor-rooted session tree, excluding ended sessions.
-- `GET /api/sessions/{id}/wait-candidates?q=<query>` returns session-related subtasks, linked pull requests, and child-session tasks in `related`; a non-empty `q` adds tq task search results in `search`. Each candidate includes `kind`, `reference`, `title`, `state`, and `isResolved`.
+- `GET /api/sessions/{id}/wait-candidates?q=<query>` returns session-related subtasks, linked pull requests, and child-session tasks in `related`; a non-empty `q` adds tq task search results in `search`. Each candidate includes `kind`, `reference`, `title`, `state`, and `isResolved`, with optional `number`, task `priority` and `parentTaskNumber`, GitHub `repository`, and pull-request `ciState` metadata.
 - `POST /api/sessions/{id}/pull-requests/{number}/merge` with `{"owner":"sample-owner","repo":"sample-repo","expectedHeadSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}` merges the PR identified by the route number and request repository when its head SHA still matches and every lower PR in its stack is merged. The watch-web header and PR list use this route for a selected PR. It returns `merged`, `alreadyMerged`, or `enqueued`; the merge flow runs `pre-pr-merge` and closes the head worktree after a completed merge.
 - `GET /api/sessions/{id}/background-tasks/{task_id}/output/events` for the complete output tail on connection and when file-change notifications arrive; notifications can coalesce, and each event carries a JSON object with the output string, capped to 20 lines and 64 KiB. Tasks without output paths send `Output is unavailable for this task.`
 - `GET /api/images/{name}` for saved conversation images

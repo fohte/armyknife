@@ -32,6 +32,7 @@ import { usePendingMergeRetryNavigation } from '#use-pending-merge-retry-navigat
 import { useSessionClose } from '#use-session-close'
 import { useSessionLaunch } from '#use-session-launch'
 import { useSessionRefreshRevisions } from '#use-session-refresh-revisions'
+import { useWaitPalette } from '#use-wait-palette'
 
 export function App() {
   return (
@@ -98,6 +99,7 @@ function AppContent() {
   const {
     selectedId,
     messageId,
+    linkedMessageRequestId,
     view,
     conversationOpen: mobileConversationOpen,
     newSessionMode,
@@ -105,6 +107,7 @@ function AppContent() {
     backToInbox,
     clearLinkedMessage,
     navigate,
+    navigateToMessage,
     replaceNewSessionWithSession,
   } = useSessionHistory()
   const {
@@ -184,10 +187,15 @@ function AppContent() {
     laterTimesError,
     laterSubmissionInFlight,
     laterMutationPending,
+    waitPaletteSubmissionError,
+    waitPaletteOpen,
     openLater,
     closeLater,
+    openWaitPalette,
+    closeWaitPalette,
     submitLater,
     submitBackNow,
+    submitWaitForTargets,
   } = useLaterSessionActions({
     isMobile,
     sessions,
@@ -206,6 +214,7 @@ function AppContent() {
     selectSession,
     openConversation,
     openSessionInInbox,
+    openMessageInInbox,
     openTodaySession,
     focusSession,
     pendingFocusSessionId,
@@ -215,6 +224,7 @@ function AppContent() {
     sessions: sessionsWithElapsedTime,
     requestComposerFocus,
     navigate,
+    navigateToMessage,
     setError,
     setFocusedProjectName,
     setLaterExpanded,
@@ -227,6 +237,11 @@ function AppContent() {
     conversationOpen: mobileConversationOpen,
     runOperation: runSessionOperation,
     startAsyncAction,
+  })
+  const waitPalette = useWaitPalette({
+    sessionId: waitPaletteOpen ? laterSessionId : null,
+    sessions: sessionsWithElapsedTime,
+    recentSessionIds,
   })
 
   const closeDoneSession = useCallback(
@@ -359,6 +374,7 @@ function AppContent() {
     closeLater,
     closeSession: requestCloseSession,
     submitLater,
+    openWaitPalette,
     navigableSessions: inboxSort.navigableSessions,
     openLater,
     selectedId,
@@ -423,6 +439,13 @@ function AppContent() {
     },
     [closeMobileNav, openSessionInInbox],
   )
+  const openMessageFromNavigation = useCallback(
+    (sessionId: string, messageId: string) => {
+      closeMobileNav()
+      openMessageInInbox(sessionId, messageId)
+    },
+    [closeMobileNav, openMessageInInbox],
+  )
   const {
     pendingLaunch,
     start: startSessionLaunch,
@@ -471,6 +494,7 @@ function AppContent() {
           view,
           selectedId,
           messageId,
+          linkedMessageRequestId,
           selectedSession,
           showMobileConversation,
           newSessionMode,
@@ -500,6 +524,9 @@ function AppContent() {
           needsActionCount,
           composerFocusRequest,
           laterSession,
+          waitPaletteOpen,
+          waitPalette,
+          waitPaletteSubmissionError,
           laterTimes,
           laterTimesError,
           laterMutationPending,
@@ -534,6 +561,7 @@ function AppContent() {
           selectInboxSavedView,
           selectSavedViewFromNavigation,
           openSessionFromNavigation,
+          openMessageFromNavigation,
           openMobilePalette,
           openNewSession,
           closeNewSession,
@@ -552,9 +580,12 @@ function AppContent() {
           confirmDiscardChanges,
           onLater: openLater,
           closeLater,
+          closeWaitPalette,
           laterSubmissionInFlight,
           submitLater,
           submitBackNow,
+          openWaitPalette,
+          submitWaitForTargets,
           dispatchSessionOperation,
           selectSession,
           orderedSessions,

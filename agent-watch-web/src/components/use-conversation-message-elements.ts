@@ -55,6 +55,8 @@ export type UseConversationMessageElementsOptions = {
   sessions: readonly SessionLinkTarget[]
   now: Date
   isSessionEnded: boolean
+  messageActionsOpenAt?: number | null
+  onMobileMessageTap?: (index: number | null) => void
   undeliveredPromptActions: {
     resend: (messageIds: readonly string[], resume: boolean) => void
     discard: (messageIds: readonly string[]) => void
@@ -198,6 +200,8 @@ export function useConversationMessageElements({
   sessions,
   now,
   isSessionEnded,
+  messageActionsOpenAt = null,
+  onMobileMessageTap,
   undeliveredPromptActions,
 }: UseConversationMessageElementsOptions) {
   return useMemo(() => {
@@ -289,6 +293,12 @@ export function useConversationMessageElements({
       const occurrence = keyOccurrences.get(identity) ?? 0
       keyOccurrences.set(identity, occurrence + 1)
       const undelivered = undeliveredStateByIndex.get(index)
+      const messageActionsIndex = start + index
+      const supportsMessageActions =
+        message.type === 'user' ||
+        message.type === 'queued_user' ||
+        message.type === 'user_with_content' ||
+        message.type === 'assistant'
 
       return {
         message,
@@ -298,6 +308,16 @@ export function useConversationMessageElements({
           actionsReady,
           isMobile,
           message,
+          ...(supportsMessageActions && isMobile
+            ? {
+                messageActionsOpen:
+                  messageActionsOpenAt === messageActionsIndex,
+                messageActionsIndex,
+                ...(onMobileMessageTap === undefined
+                  ? {}
+                  : { onMobileMessageTap }),
+              }
+            : {}),
           ...(undelivered === undefined ? {} : { undelivered }),
           ...((message.type === 'assistant' ||
             message.type === 'todo' ||
@@ -340,6 +360,7 @@ export function useConversationMessageElements({
     isMobile,
     isSessionResuming,
     isSessionEnded,
+    messageActionsOpenAt,
     messages,
     messageImageSources,
     start,
@@ -352,6 +373,7 @@ export function useConversationMessageElements({
     onRewind,
     undeliveredPromptActions,
     openInTerminalStatus,
+    onMobileMessageTap,
     pendingActions,
     proposalPending,
     sessionCategory,

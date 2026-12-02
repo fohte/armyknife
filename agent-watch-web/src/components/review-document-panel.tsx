@@ -3,7 +3,14 @@ import '#components/review-document-panel.css'
 import { Maximize2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
+import type { ReviewDocumentResponse } from '#components/conversation-pane-response'
 import { MarkdownEditor } from '#components/markdown-editor'
+import {
+  ConflictDiff,
+  ConflictDiffActions,
+  PreviousReviewDocumentEdits,
+} from '#components/review-document-conflict'
+import type { ReviewDocumentPreviousEdit } from '#components/review-document-conflict-model'
 import { ReviewDocumentNavigation } from '#components/review-document-navigation'
 import { ReviewDocumentActions } from '#components/review-document-panel/actions'
 import {
@@ -11,6 +18,7 @@ import {
   type JsonPathPart,
   updateAtPath,
 } from '#components/review-document-panel/json'
+import { ReviewDocumentPanelConflictStatus } from '#components/review-document-panel-conflict-status'
 import { getReviewDocumentFrontmatterEntries } from '#components/review-document-panel-frontmatter'
 import { ReviewDocumentPreview } from '#components/review-document-preview'
 import {
@@ -29,12 +37,20 @@ type ReviewDocumentPanelProps = {
   canFinish?: boolean
   onSelectDocument?: (id: string) => void
   onOpenFocus?: () => void
+  baseDocument?: ReviewDocumentResponse | null
   frontmatter: JsonValue
   body: string
   status?: 'idle' | 'saving' | 'saved' | 'error' | 'finishing' | 'submitting'
   pendingAction?: ReviewDocumentAction | undefined
   unsavedChanges?: boolean
   newerVersionAvailable?: boolean
+  conflict?: 'none' | 'synced' | 'band' | 'compare' | 'reedit'
+  latestDocument?: ReviewDocumentResponse | null
+  conflictUpdatedAt?: string | null
+  syncedAt?: string | null
+  previousEdits?: readonly ReviewDocumentPreviousEdit[]
+  reeditLoadedAt?: string | null
+  reeditBannerDismissed?: boolean
   refreshError?: string | null
   error?: string | null
   view?: 'edit' | 'preview'
@@ -45,6 +61,12 @@ type ReviewDocumentPanelProps = {
   onFinish?: () => void
   onApproveForTranslation?: () => void
   onSubmit?: (action: ReviewDocumentAction) => void
+  onCompare?: () => void
+  onBackToEditing?: () => void
+  onDismissReeditBanner?: () => void
+  onRetryLatest?: () => void
+  onKeepMyVersion?: () => void
+  onUseLatestAndReedit?: () => void
 }
 
 function NumberField({
@@ -206,12 +228,20 @@ export function ReviewDocumentPanel({
   canFinish = true,
   onSelectDocument = () => undefined,
   onOpenFocus = () => undefined,
+  baseDocument = null,
   frontmatter,
   body,
   status = 'idle',
   pendingAction,
   unsavedChanges = false,
   newerVersionAvailable = false,
+  conflict = 'none',
+  latestDocument = null,
+  conflictUpdatedAt = null,
+  syncedAt = null,
+  previousEdits = [],
+  reeditLoadedAt = null,
+  reeditBannerDismissed = false,
   refreshError = null,
   error = null,
   view = 'preview',
@@ -222,6 +252,12 @@ export function ReviewDocumentPanel({
   onFinish = () => undefined,
   onApproveForTranslation = onFinish,
   onSubmit = () => undefined,
+  onCompare = () => undefined,
+  onBackToEditing = () => undefined,
+  onDismissReeditBanner = () => undefined,
+  onRetryLatest = () => undefined,
+  onKeepMyVersion = () => undefined,
+  onUseLatestAndReedit = () => undefined,
 }: ReviewDocumentPanelProps) {
   const busy =
     status === 'saving' || status === 'finishing' || status === 'submitting'
@@ -249,6 +285,8 @@ export function ReviewDocumentPanel({
         visibleFrontmatterEntries !== null &&
         visibleFrontmatterEntries.length > 0
       : frontmatter !== null && showFrontmatterEntries
+  const showConflictBand =
+    conflict === 'band' || (conflict === 'reedit' && newerVersionAvailable)
 
   return (
     <article
@@ -264,8 +302,33 @@ export function ReviewDocumentPanel({
             ? frontmatter['title']
             : ''
         }
+        hideTitle={conflict === 'compare' && summary?.kind === 'pr_draft'}
         canSave={canSave}
         busy={busy}
+        notices={
+          showConflictBand || previousEdits.length > 0 ? (
+            <>
+              {showConflictBand ? (
+                <ReviewDocumentPanelConflictStatus
+                  conflict={conflict}
+                  syncedAt={null}
+                  conflictUpdatedAt={conflictUpdatedAt}
+                  newerVersionAvailable={newerVersionAvailable}
+                  refreshError={null}
+                  onCompare={onCompare}
+                />
+              ) : null}
+              {previousEdits.length > 0 ? (
+                <PreviousReviewDocumentEdits
+                  edits={previousEdits}
+                  loadedAt={reeditLoadedAt}
+                  dismissed={reeditBannerDismissed}
+                  onDismiss={onDismissReeditBanner}
+                />
+              ) : null}
+            </>
+          ) : null
+        }
         onTitleChange={(title) => {
           if (isJsonObject(frontmatter)) {
             onFrontmatterChange({ ...frontmatter, title })
@@ -274,135 +337,163 @@ export function ReviewDocumentPanel({
         onSelectDocument={onSelectDocument}
       />
       <div className="review-document-content">
-        {refreshError === null ? null : (
-          <p className="review-document-refresh-error" role="status">
-            Could not check for a newer draft: {refreshError}
-          </p>
-        )}
-        {isIssueDocument && (!isIssueDraft || showIssueDraftEditor) ? (
-          <ReviewDocumentPreview
-            mode="frontmatter"
-            {...(summary === undefined ? {} : { summary })}
-            relatedIssueTitles={relatedIssueTitles}
-            body={body}
+        <ReviewDocumentPanelConflictStatus
+          conflict={showConflictBand ? 'none' : conflict}
+          syncedAt={syncedAt}
+          conflictUpdatedAt={conflictUpdatedAt}
+          newerVersionAvailable={newerVersionAvailable}
+          refreshError={refreshError}
+          onCompare={onCompare}
+        />
+        {conflict === 'compare' ? (
+          <ConflictDiff
+            baseDocument={baseDocument}
             frontmatter={frontmatter}
-            disabled={!canSave || busy}
-            onFrontmatterChange={onFrontmatterChange}
+            body={body}
+            latestDocument={latestDocument}
+            latestUpdatedAt={conflictUpdatedAt}
+            refreshError={refreshError}
+            onBackToEditing={onBackToEditing}
+            onRetryLatest={onRetryLatest}
           />
-        ) : null}
-        {showFrontmatter ? (
-          <section
-            className="review-document-frontmatter"
-            aria-label="Document metadata"
-          >
-            <h2>Frontmatter</h2>
-            {visibleFrontmatterEntries !== null ? (
-              <dl className="review-document-fields">
-                {visibleFrontmatterEntries.map(([name, value]) => (
-                  <FieldEditor
-                    key={name}
-                    name={name}
-                    path={[name]}
-                    value={value}
-                    disabled={!canSave || busy}
-                    onChange={updateFrontmatter}
-                  />
-                ))}
-              </dl>
-            ) : (
-              <FieldEditor
-                name="Frontmatter"
-                path={[]}
-                value={frontmatter}
-                disabled={!canSave || busy}
-                onChange={(path, value) => {
-                  if (path.length === 0) onFrontmatterChange(value)
-                }}
-              />
-            )}
-          </section>
-        ) : null}
-
-        <section
-          className="review-document-body-editor"
-          aria-label="Document body"
-        >
-          <div className="review-document-body-heading">
-            <h2>BODY</h2>
-            <div className="review-document-body-toolbar">
-              {isMobile ? null : (
-                <button
-                  aria-label="Open draft full width"
-                  className="review-document-full-width"
-                  type="button"
-                  onClick={onOpenFocus}
-                >
-                  <Maximize2 aria-hidden="true" size={13} />
-                  <span>Full width</span>
-                </button>
-              )}
-              <div
-                className="review-document-view-toggle"
-                aria-label="Body view"
-              >
-                <button
-                  aria-pressed={view === 'preview'}
-                  type="button"
-                  onClick={() => {
-                    onViewChange('preview')
-                  }}
-                >
-                  Preview
-                </button>
-                <button
-                  aria-pressed={view === 'edit'}
-                  type="button"
-                  onClick={() => {
-                    onViewChange('edit')
-                  }}
-                >
-                  Edit
-                </button>
-              </div>
-            </div>
-          </div>
-          <div className="review-document-body-columns">
-            <div className="review-document-edit-column">
-              <MarkdownEditor
-                value={body}
-                disabled={!canSave || busy}
-                onChange={onBodyChange}
-              />
-            </div>
-            <div className="review-document-preview-column">
+        ) : (
+          <>
+            {isIssueDocument && (!isIssueDraft || showIssueDraftEditor) ? (
               <ReviewDocumentPreview
+                mode="frontmatter"
                 {...(summary === undefined ? {} : { summary })}
+                relatedIssueTitles={relatedIssueTitles}
                 body={body}
-                canSave={canSave && !busy}
-                onBodyChange={onBodyChange}
+                frontmatter={frontmatter}
+                disabled={!canSave || busy}
+                onFrontmatterChange={onFrontmatterChange}
               />
-            </div>
-          </div>
-        </section>
+            ) : null}
+            {showFrontmatter ? (
+              <section
+                className="review-document-frontmatter"
+                aria-label="Document metadata"
+              >
+                <h2>Frontmatter</h2>
+                {visibleFrontmatterEntries !== null ? (
+                  <dl className="review-document-fields">
+                    {visibleFrontmatterEntries.map(([name, value]) => (
+                      <FieldEditor
+                        key={name}
+                        name={name}
+                        path={[name]}
+                        value={value}
+                        disabled={!canSave || busy}
+                        onChange={updateFrontmatter}
+                      />
+                    ))}
+                  </dl>
+                ) : (
+                  <FieldEditor
+                    name="Frontmatter"
+                    path={[]}
+                    value={frontmatter}
+                    disabled={!canSave || busy}
+                    onChange={(path, value) => {
+                      if (path.length === 0) onFrontmatterChange(value)
+                    }}
+                  />
+                )}
+              </section>
+            ) : null}
+
+            <section
+              className="review-document-body-editor"
+              aria-label="Document body"
+            >
+              <div className="review-document-body-heading">
+                <h2>BODY</h2>
+                <div className="review-document-body-toolbar">
+                  {isMobile ? null : (
+                    <button
+                      aria-label="Open draft full width"
+                      className="review-document-full-width"
+                      type="button"
+                      onClick={onOpenFocus}
+                    >
+                      <Maximize2 aria-hidden="true" size={13} />
+                      <span>Full width</span>
+                    </button>
+                  )}
+                  <div
+                    className="review-document-view-toggle"
+                    aria-label="Body view"
+                  >
+                    <button
+                      aria-pressed={view === 'preview'}
+                      type="button"
+                      onClick={() => {
+                        onViewChange('preview')
+                      }}
+                    >
+                      Preview
+                    </button>
+                    <button
+                      aria-pressed={view === 'edit'}
+                      type="button"
+                      onClick={() => {
+                        onViewChange('edit')
+                      }}
+                    >
+                      Edit
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div className="review-document-body-columns">
+                <div className="review-document-edit-column">
+                  <MarkdownEditor
+                    value={body}
+                    disabled={!canSave || busy}
+                    onChange={onBodyChange}
+                  />
+                </div>
+                <div className="review-document-preview-column">
+                  <ReviewDocumentPreview
+                    {...(summary === undefined ? {} : { summary })}
+                    body={body}
+                    canSave={canSave && !busy}
+                    onBodyChange={onBodyChange}
+                  />
+                </div>
+              </div>
+            </section>
+          </>
+        )}
       </div>
 
-      <ReviewDocumentActions
-        summary={summary}
-        isMobile={isMobile}
-        canSave={canSave}
-        canFinish={canFinish}
-        frontmatter={frontmatter}
-        body={body}
-        status={status}
-        pendingAction={pendingAction}
-        unsavedChanges={unsavedChanges}
-        newerVersionAvailable={newerVersionAvailable}
-        error={error}
-        onSave={onSave}
-        onFinish={onFinish}
-        onApproveForTranslation={onApproveForTranslation}
-        onSubmit={onSubmit}
-      />
+      {conflict === 'compare' ? (
+        baseDocument === null || latestDocument === null ? null : (
+          <ConflictDiffActions
+            isMobile={isMobile}
+            onKeepMyVersion={onKeepMyVersion}
+            onUseLatestAndReedit={onUseLatestAndReedit}
+          />
+        )
+      ) : (
+        <ReviewDocumentActions
+          summary={summary}
+          isMobile={isMobile}
+          canSave={canSave}
+          canFinish={canFinish}
+          frontmatter={frontmatter}
+          body={body}
+          status={status}
+          pendingAction={pendingAction}
+          unsavedChanges={unsavedChanges}
+          newerVersionAvailable={conflict === 'none' && newerVersionAvailable}
+          error={error}
+          onSave={onSave}
+          onFinish={onFinish}
+          onApproveForTranslation={onApproveForTranslation}
+          onSubmit={onSubmit}
+        />
+      )}
     </article>
   )
 }

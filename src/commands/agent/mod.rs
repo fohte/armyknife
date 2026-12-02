@@ -31,6 +31,7 @@ mod graceful_quit;
 mod hook;
 mod list;
 mod mark_read;
+mod message_link;
 pub(crate) mod new;
 pub(crate) mod pane;
 mod pane_options;
@@ -93,6 +94,7 @@ pub use hook::HookArgs;
 pub use hook::permission_notification::DelayedPermissionNotificationArgs;
 pub use list::ListArgs;
 pub use mark_read::MarkReadArgs;
+pub use message_link::{MessageCommands, MessageLinkArgs};
 pub use new::NewArgs;
 pub use pane::status::HasPausedArgs;
 pub use peer::PeerCommands;
@@ -197,6 +199,10 @@ pub enum AgentCommands {
     /// Record user tasks for watch-web
     #[command(subcommand)]
     Todo(TodoCommands),
+
+    /// Print a link to a message in the calling session
+    #[command(name = "message", subcommand)]
+    Message(message_link::MessageCommands),
 
     /// Reduce the size of a Claude Code transcript
     #[command(subcommand)]
@@ -303,6 +309,7 @@ impl AgentCommands {
             Self::Decision(command) => decision::run(command)?,
             Self::Proposal(command) => proposal::run(command)?,
             Self::Todo(command) => todo::run(command)?,
+            Self::Message(command) => message_link::run(command)?,
             Self::Transcript(command) => transcript::run(command)?,
             Self::Usage(command) => usage::run(command)?,
             Self::Title(command) => title::run(command)?,

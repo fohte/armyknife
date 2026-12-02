@@ -1250,10 +1250,15 @@ it('keeps a frontmatter-only edit after an external draft rewrite', async () => 
   act(() => {
     window.dispatchEvent(new Event('review-documents-changed'))
   })
+  const conflictBand = () =>
+    normalizeConflictBand(
+      container.querySelector('.review-document-conflict-band')?.textContent ??
+        '',
+    )
   await waitForState(
     () =>
-      container.querySelector('.review-document-newer-version')?.textContent ===
-      'A newer draft version is available. Your edits are still here.',
+      conflictBand() ===
+      'Updated by the agent at <time> · your edits are keptCompare',
   )
 
   const snapshot = () => ({
@@ -1262,8 +1267,7 @@ it('keeps a frontmatter-only edit after an external draft rewrite', async () => 
       '.review-document-frontmatter input',
     )?.value,
     body: container.querySelector('.review-document-body')?.textContent,
-    notice: container.querySelector('.review-document-newer-version')
-      ?.textContent,
+    notice: conflictBand(),
   })
   expect(snapshot()).toEqual({
     requests: [
@@ -1272,7 +1276,7 @@ it('keeps a frontmatter-only edit after an external draft rewrite', async () => 
     ],
     title: 'Edited title',
     body: 'Original draft body',
-    notice: 'A newer draft version is available. Your edits are still here.',
+    notice: 'Updated by the agent at <time> · your edits are keptCompare',
   })
 })
 
@@ -1621,37 +1625,49 @@ it('keeps a PR action pending while a draft refresh completes', async () => {
   ])
 })
 
-it('applies a pending draft refresh after a PR action conflicts', async () => {
+it('keeps the opened draft available after a PR revision conflict', async () => {
   let documentRequestCount = 0
-  let resolveRefresh: (response: Response) => void = () => undefined
-  const refreshResponse = new Promise<Response>((resolve) => {
-    resolveRefresh = resolve
-  })
-  let resolveAction: (response: Response) => void = () => undefined
-  const actionResponse = new Promise<Response>((resolve) => {
-    resolveAction = resolve
-  })
-  let markRefreshParsed: () => void = () => {}
-  const refreshParsed = new Promise<void>((resolve) => {
-    markRefreshParsed = resolve
-  })
+  let latestDocumentParsed = false
   const requests: Array<{ method: string; body: unknown }> = []
   const fetcher = vi.fn<typeof fetch>((_input, init) => {
     const method = init?.method ?? 'GET'
     const body =
       typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : null
     requests.push({ method, body })
-    if (method !== 'GET') return actionResponse
+    if (method !== 'GET') {
+      return Promise.resolve(
+        Response.json(
+          {
+            code: 'review_document_changed',
+            error: 'The draft changed after it was opened.',
+          },
+          { status: 409 },
+        ),
+      )
+    }
     documentRequestCount += 1
-    if (documentRequestCount === 2) return refreshResponse
-    return Promise.resolve(
-      Response.json({
-        id: 'fixture-review-a',
-        revision: 'fixture-revision-a',
-        frontmatter: { title: 'Original title' },
-        body: 'Original draft body',
-      }),
-    )
+    const response = Response.json({
+      id: 'fixture-review-a',
+      revision:
+        documentRequestCount === 1
+          ? 'fixture-revision-a'
+          : 'fixture-revision-b',
+      frontmatter: {
+        title: documentRequestCount === 1 ? 'Original title' : 'Latest title',
+      },
+      body:
+        documentRequestCount === 1
+          ? 'Original draft body'
+          : 'Latest draft body',
+    })
+    if (documentRequestCount === 1) return Promise.resolve(response)
+    const parseResponse = response.json.bind(response)
+    response.json = async () => {
+      const result: unknown = await parseResponse()
+      latestDocumentParsed = true
+      return result
+    }
+    return Promise.resolve(response)
   })
   vi.stubGlobal('fetch', fetcher)
 
@@ -1681,59 +1697,13 @@ it('applies a pending draft refresh after a PR action conflicts', async () => {
       container.querySelector('.review-document-body')?.textContent ===
       'Original draft body',
   )
-  act(() => {
-    window.dispatchEvent(new Event('focus'))
-  })
-  await waitForState(() => documentRequestCount === 2)
   await act(async () => {
     await page.getByRole('button', { name: 'Create PR' }).click()
   })
   await waitForState(
-    () =>
-      container
-        .querySelector('.review-document-panel')
-        ?.getAttribute('data-status') === 'submitting',
+    () => container.querySelector('.review-document-conflict-band') !== null,
   )
-
-  await act(async () => {
-    resolveAction(
-      Response.json(
-        {
-          code: 'review_document_changed',
-          error:
-            'This draft changed after it was opened. Refresh the draft and try the action again.',
-        },
-        { status: 409 },
-      ),
-    )
-    await Promise.resolve()
-  })
-  await waitForState(
-    () =>
-      container
-        .querySelector('.review-document-panel')
-        ?.getAttribute('data-status') === 'error' &&
-      container.querySelector('.review-document-error')?.textContent ===
-        'This draft changed after it was opened. Refresh the draft and try the action again.',
-  )
-
-  const latestDocument = Response.json({
-    id: 'fixture-review-a',
-    revision: 'fixture-revision-b',
-    frontmatter: { title: 'Latest title' },
-    body: 'Latest draft body',
-  })
-  const parseLatestDocument = latestDocument.json.bind(latestDocument)
-  latestDocument.json = async () => {
-    const result: unknown = await parseLatestDocument()
-    markRefreshParsed()
-    return result
-  }
-  await act(async () => {
-    resolveRefresh(latestDocument)
-    await refreshParsed
-    await Promise.resolve()
-  })
+  await waitForState(() => latestDocumentParsed)
 
   const snapshot = () => ({
     requests,
@@ -1741,12 +1711,14 @@ it('applies a pending draft refresh after a PR action conflicts', async () => {
     status: container
       .querySelector('.review-document-panel')
       ?.getAttribute('data-status'),
-    actionError: container.querySelector('.review-document-error')?.textContent,
+    band: normalizeConflictBand(
+      container.querySelector('.review-document-conflict-band')?.textContent ??
+        '',
+    ),
   })
 
   expect(snapshot()).toEqual({
     requests: [
-      { method: 'GET', body: null },
       { method: 'GET', body: null },
       {
         method: 'POST',
@@ -1759,13 +1731,17 @@ it('applies a pending draft refresh after a PR action conflicts', async () => {
           expectedPullRequestTarget: { kind: 'new' },
         },
       },
+      { method: 'GET', body: null },
     ],
-    body: 'Latest draft body',
-    status: 'error',
-    actionError:
-      'This draft changed after it was opened. Refresh the draft and try the action again.',
+    body: 'Original draft body',
+    status: 'idle',
+    band: 'Updated by the agent at <time> · your edits are keptCompare',
   })
 })
+
+function normalizeConflictBand(value: string) {
+  return value.replace(/ at [^·]+ ·/u, ' at <time> ·')
+}
 
 it('refreshes after an in-flight read is invalidated by a PR action', async () => {
   let documentRequestCount = 0

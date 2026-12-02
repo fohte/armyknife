@@ -332,6 +332,8 @@ where
             Some(status) => return Ok(ChildTurn::Unknown(status.to_owned())),
         }
         if read_number + 1 < max_reads {
+            // This polls thread status snapshots; app-server turn/completed WebSocket events can wake the wait.
+            // ast-grep-ignore: no-polling-timer
             sleep(poll_interval);
         }
     }

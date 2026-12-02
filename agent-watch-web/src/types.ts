@@ -322,6 +322,7 @@ export type ConversationResponse = {
   skills?: SkillSuggestion[]
   epoch?: string
   olderCursor?: string
+  newerCount?: number
   epochReset?: boolean
   start: number
   total: number

@@ -29,7 +29,27 @@ export type ConversationPaneViewProps = {
   sessions?: readonly Session[]
   sessionLinkTargets?: readonly SessionLinkTarget[]
   messages: readonly ChatItem[]
+  newerMessages?: readonly ChatItem[]
+  newerMessageImageSources?:
+    Record<string, Record<string, string | null>> | undefined
+  newerStart?: number
+  latestStart?: number
+  linkedWindowMessages?: readonly ChatItem[]
+  linkedWindowStart?: number
+  linkedWindowEpoch?: string | undefined
+  linkedWindowOlderCursor?: string | undefined
+  linkedWindowMessageImageSources?:
+    Record<string, Record<string, string | null>> | undefined
+  gapLoading?: boolean
+  gapLoadingCount?: number
+  onLoadNewer?: () => void
+  linkedWindow?: boolean
+  onBackToLatest?: () => void
   linkedMessage?: LinkedConversationMessage | null
+  linkedMessageMissing?: boolean
+  onDismissLinkedMessageMissing?: () => void
+  linkedMessageLookupPending?: boolean
+  linkedMessageLookupFailed?: boolean
   messageImageSources?: Record<string, Record<string, string | null>>
   start?: number
   epoch?: string | undefined

@@ -5,6 +5,7 @@ import type { SessionLinkTarget } from '#types'
 type MarkdownSessionLinksValue = {
   sessions: readonly SessionLinkTarget[]
   onSelectSession?: (id: string) => void
+  onSelectMessage?: (sessionId: string, messageId: string) => void
   webUis?: readonly WebUiLinkTarget[]
   onOpenWebUi?: (webUi: WebUiLinkTarget, url: string) => void
 }
@@ -23,6 +24,7 @@ export function MarkdownSessionLinksProvider({
   children,
   sessions,
   onSelectSession,
+  onSelectMessage,
   webUis = [],
   onOpenWebUi,
 }: MarkdownSessionLinksValue & { children: ReactNode }) {
@@ -31,9 +33,10 @@ export function MarkdownSessionLinksProvider({
       sessions,
       webUis,
       ...(onSelectSession === undefined ? {} : { onSelectSession }),
+      ...(onSelectMessage === undefined ? {} : { onSelectMessage }),
       ...(onOpenWebUi === undefined ? {} : { onOpenWebUi }),
     }),
-    [onOpenWebUi, onSelectSession, sessions, webUis],
+    [onOpenWebUi, onSelectMessage, onSelectSession, sessions, webUis],
   )
 
   return (

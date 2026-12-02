@@ -380,6 +380,10 @@ export function isConversationResponse(
     (value['epoch'] === undefined || typeof value['epoch'] === 'string') &&
     (value['olderCursor'] === undefined ||
       typeof value['olderCursor'] === 'string') &&
+    (value['newerCount'] === undefined ||
+      (typeof value['newerCount'] === 'number' &&
+        Number.isInteger(value['newerCount']) &&
+        value['newerCount'] >= 0)) &&
     (value['epochReset'] === undefined ||
       typeof value['epochReset'] === 'boolean') &&
     typeof value['start'] === 'number' &&

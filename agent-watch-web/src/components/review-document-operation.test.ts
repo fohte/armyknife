@@ -1,15 +1,25 @@
-import { ok } from 'neverthrow'
+import { err, ok } from 'neverthrow'
 import type { Dispatch, SetStateAction } from 'react'
 import { expect, it } from 'vitest'
 
+import {
+  type AsyncAction,
+  type AsyncActionOutcome,
+  type StartAsyncActionOptions,
+  type useOptionalAsyncActionFeedback,
+} from '#async-action-feedback'
+import { copyAsyncAction } from '#components/async-action-item-copy'
 import { reviewDocumentActionLabel } from '#components/review-document-action-label'
 import {
   frontmatterForReviewFinish,
   hasUnsavedReviewDocumentChanges,
   requestReviewDocumentAction,
+  type ReviewDocumentState,
   type ReviewDocumentStates,
 } from '#components/review-document-operation'
+import type { ReviewDocumentSummary } from '#components/review-document-summary'
 import type { useSessionOperations } from '#session-operation-context'
+import type { ReviewDocumentAction } from '#session-operation-types'
 
 it('uses the existing PR number in the direct action label', () => {
   const labels = () => ({
@@ -222,3 +232,386 @@ it('keeps the approved frontmatter in sync with the loaded snapshot', async () =
     unsavedChanges: false,
   })
 })
+
+it.each([
+  {
+    name: 'Save draft',
+    action: 'save' as const,
+    summary: {
+      id: 'fixture-review',
+      kind: 'pr_draft' as const,
+      target: {},
+      isEditor: true,
+      canSave: true,
+      canFinish: true,
+    },
+    expectedLabel: 'Save draft',
+    expectedStatus: 'draftConflict',
+    expectedTitle: 'Did not save draft · draft was rewritten',
+    expectedNextStep: 'continue',
+  },
+  {
+    name: 'translation approval',
+    action: 'finish' as const,
+    summary: {
+      id: 'fixture-review',
+      kind: 'pr_draft' as const,
+      target: {},
+      isEditor: true,
+      canSave: true,
+      canFinish: true,
+    },
+    expectedLabel: 'Approve for translation',
+    expectedStatus: 'draftConflict',
+    expectedTitle: 'Did not approve for translation · draft was rewritten',
+    expectedNextStep: 'continue',
+  },
+  {
+    name: 'send back',
+    action: 'finish' as const,
+    summary: {
+      id: 'fixture-review',
+      kind: 'pr_draft' as const,
+      target: {},
+      isEditor: true,
+      canSave: true,
+      canFinish: true,
+    },
+    conflictActionLabel: 'Send back',
+    expectedLabel: 'Send back',
+    expectedStatus: 'draftConflict',
+    expectedTitle: 'Did not send back · draft was rewritten',
+    expectedNextStep: 'continue',
+  },
+  {
+    name: 'issue draft approval',
+    action: 'finish' as const,
+    summary: {
+      id: 'fixture-review',
+      kind: 'draft' as const,
+      target: { repository: 'sample-owner/sample-repo' },
+      isEditor: true,
+      canSave: true,
+      canFinish: true,
+    },
+    expectedLabel: 'Approve draft',
+    expectedStatus: 'draftConflict',
+    expectedTitle: 'Did not approve draft · draft was rewritten',
+    expectedNextStep: 'continue',
+  },
+  {
+    name: 'issue comment',
+    action: 'post_comment' as const,
+    summary: {
+      id: 'fixture-review',
+      kind: 'issue_comment' as const,
+      target: {},
+      isEditor: true,
+      canSave: true,
+      canFinish: true,
+    },
+    expectedLabel: 'Post comment',
+    expectedStatus: 'draftConflict',
+    expectedTitle: 'Did not post comment · draft was rewritten',
+    expectedNextStep: 'continue',
+  },
+  {
+    name: 'new PR submission',
+    action: 'create_pr' as const,
+    summary: {
+      id: 'fixture-review',
+      kind: 'pr_draft' as const,
+      target: {},
+      isEditor: true,
+      canSave: true,
+      canFinish: true,
+    },
+    expectedLabel: 'Create PR',
+    expectedStatus: 'prConflict',
+    expectedTitle: 'Did not create PR · draft was rewritten',
+    expectedNextStep: 'create the PR',
+  },
+  {
+    name: 'existing PR update',
+    action: 'create_pr' as const,
+    summary: {
+      id: 'fixture-review',
+      kind: 'pr_draft' as const,
+      target: { pullRequestNumber: 73 },
+      isEditor: true,
+      canSave: true,
+      canFinish: true,
+    },
+    expectedLabel: 'Update PR #73',
+    expectedStatus: 'prConflict',
+    expectedTitle: 'Did not update PR #73 · draft was rewritten',
+    expectedNextStep: 'update the PR',
+  },
+  {
+    name: 'PR submission with unavailable target lookup',
+    action: 'create_pr' as const,
+    summary: {
+      id: 'fixture-review',
+      kind: 'pr_draft' as const,
+      target: { pullRequestLookupUnavailable: true },
+      isEditor: true,
+      canSave: true,
+      canFinish: true,
+    },
+    expectedLabel: 'Submit PR',
+    expectedStatus: 'prConflict',
+    expectedTitle: 'Did not submit PR · draft was rewritten',
+    expectedNextStep: 'submit the PR',
+  },
+  {
+    name: 'review replies',
+    action: 'post_replies' as const,
+    summary: {
+      id: 'fixture-review',
+      kind: 'review_replies' as const,
+      target: {},
+      isEditor: true,
+      canSave: true,
+      canFinish: true,
+    },
+    expectedLabel: 'Post replies',
+    expectedStatus: 'draftConflict',
+    expectedTitle: 'Did not post replies · draft was rewritten',
+    expectedNextStep: 'continue',
+  },
+  {
+    name: 'issue update',
+    action: 'update_issue' as const,
+    summary: {
+      id: 'fixture-review',
+      kind: 'issue_body' as const,
+      target: {},
+      isEditor: true,
+      canSave: true,
+      canFinish: true,
+    },
+    expectedLabel: 'Update issue',
+    expectedStatus: 'draftConflict',
+    expectedTitle: 'Did not update issue · draft was rewritten',
+    expectedNextStep: 'continue',
+  },
+] satisfies {
+  name: string
+  action: 'save' | 'finish' | ReviewDocumentAction
+  summary: ReviewDocumentSummary
+  conflictActionLabel?: string
+  expectedLabel: string
+  expectedStatus: 'prConflict' | 'draftConflict'
+  expectedTitle: string
+  expectedNextStep: string
+}[])(
+  '$name refreshes and preserves edits after a revision conflict',
+  async ({
+    action,
+    summary,
+    conflictActionLabel,
+    expectedLabel,
+    expectedStatus,
+    expectedTitle,
+    expectedNextStep,
+  }) => {
+    const baseDocument = {
+      id: 'fixture-review',
+      revision: 'fixture-revision',
+      frontmatter: { title: 'Original title' },
+      body: 'Original body',
+    }
+    const editedDocument = { ...baseDocument, body: 'User-edited body' }
+    let states: ReviewDocumentStates = {
+      [baseDocument.id]: {
+        sessionId: 'fixture-session',
+        reviewDocumentId: baseDocument.id,
+        document: editedDocument,
+        loadedDocument: baseDocument,
+        error: null,
+        loading: false,
+        refreshError: null,
+        refreshAfterAction: false,
+        saveStatus: 'idle',
+        saveError: null,
+        newerVersionAvailable: false,
+        latestDocument: null,
+        latestUpdatedAt: null,
+        prConflictPending: false,
+        syncedAt: null,
+        conflictView: 'none',
+        previousEdits: [],
+        reeditLoadedAt: null,
+        reeditBannerDismissed: false,
+        view: 'edit',
+      },
+    }
+    let conflictState: ReviewDocumentState | null = null
+    let resolveConflict: () => void = () => undefined
+    const conflictHandled = new Promise<void>((resolve) => {
+      resolveConflict = resolve
+    })
+    const setState: Dispatch<SetStateAction<ReviewDocumentStates>> = (
+      update,
+    ) => {
+      states = typeof update === 'function' ? update(states) : update
+      const state = states[baseDocument.id]
+      if (state?.saveStatus === 'idle' && state.prConflictPending === true) {
+        conflictState = state
+        resolveConflict()
+      }
+    }
+    const feedbackStarts: StartAsyncActionOptions[] = []
+    const feedbackRuns: Promise<AsyncActionOutcome>[] = []
+    const feedback: NonNullable<
+      ReturnType<typeof useOptionalAsyncActionFeedback>
+    > = {
+      actions: [],
+      toastIds: [],
+      toastRef: { current: null },
+      activityOpen: false,
+      activityPosition: null,
+      toastBottomOffset: null,
+      setToastBottomOffset: () => undefined,
+      pendingMergeRetryActionIds: [],
+      pendingCommandOutputActionIds: [],
+      activeMergeRetryConfirmationActionId: null,
+      start: (options: StartAsyncActionOptions) => {
+        feedbackStarts.push(options)
+        feedbackRuns.push(options.run())
+        return feedbackStarts.length
+      },
+      retry: () => undefined,
+      retryWith: () => undefined,
+      shiftActionTimelineIndices: () => undefined,
+      requestMergeRetryConfirmation: () => undefined,
+      consumeMergeRetryConfirmation: () => undefined,
+      finishMergeRetryConfirmation: () => undefined,
+      requestCommandOutput: () => undefined,
+      consumeCommandOutput: () => undefined,
+      dismissToast: () => undefined,
+      clearFinished: () => undefined,
+      openActivity: () => undefined,
+      closeActivity: () => undefined,
+      closeWithWorktree: () => undefined,
+      discardChanges: () => undefined,
+      reviewDiscardAgain: () => undefined,
+      openInTerminal: () => undefined,
+      openSession: () => undefined,
+      openDraftConflict: () => undefined,
+    }
+    const run: ReturnType<typeof useSessionOperations>['run'] = () =>
+      Promise.resolve(
+        err(
+          Object.assign(new Error('Draft revision changed.'), {
+            code: 'review_document_changed',
+            revision: 'server-latest-revision',
+          }),
+        ),
+      )
+    const refreshCalls: string[] = []
+    const conflictOpener = () => undefined
+
+    requestReviewDocumentAction(
+      'fixture-session',
+      editedDocument,
+      summary,
+      action,
+      setState,
+      run,
+      'Fixture session',
+      feedback,
+      {
+        timelineIndex: 2,
+        invalidateReads: (documentId) =>
+          refreshCalls.push(`invalidate:${documentId}`),
+        refreshDocument: () => refreshCalls.push('refresh'),
+        onOpenDraftConflict: conflictOpener,
+        ...(conflictActionLabel === undefined ? {} : { conflictActionLabel }),
+      },
+    )
+    await conflictHandled
+    const toastRun = feedbackRuns[0]
+    if (toastRun === undefined) throw new Error('Expected a conflict toast')
+    const outcome = await toastRun
+    const toastOptions = feedbackStarts[0]
+    const toastCopy =
+      toastOptions !== undefined &&
+      (outcome.status === 'draftConflict' || outcome.status === 'prConflict')
+        ? copyAsyncAction({
+            id: 1,
+            kind: 'review_document',
+            sessionId: 'fixture-session',
+            sessionTitle: 'Fixture session',
+            status: outcome.status,
+            ...(toastOptions.reviewDocumentAction === undefined
+              ? {}
+              : { reviewDocumentAction: toastOptions.reviewDocumentAction }),
+            message: outcome.message,
+            createdAt: 1,
+          } satisfies AsyncAction)
+        : null
+    const snapshot = () => ({
+      state: {
+        body: conflictState?.document?.body ?? null,
+        revision: conflictState?.document?.revision ?? null,
+        baseBody: conflictState?.loadedDocument?.body ?? null,
+        status: conflictState?.saveStatus ?? null,
+        error: conflictState?.saveError ?? null,
+        hasNewerVersion: conflictState?.newerVersionAvailable ?? false,
+        conflictPending: conflictState?.prConflictPending ?? false,
+        conflictView: conflictState?.conflictView ?? null,
+        pendingAction: conflictState?.pendingAction ?? null,
+        refreshAfterAction: conflictState?.refreshAfterAction ?? null,
+      },
+      refreshCalls,
+      toast: {
+        label: toastOptions?.reviewDocumentAction ?? null,
+        status: outcome.status,
+        message: normalizeConflictMessage(
+          outcome.status === 'draftConflict' || outcome.status === 'prConflict'
+            ? outcome.message
+            : '',
+        ),
+        hasCompareCallback:
+          toastOptions?.onOpenDraftConflict === conflictOpener,
+        timelineIndex: toastOptions?.timelineIndex ?? null,
+        copy: toastCopy,
+      },
+    })
+
+    expect(snapshot()).toEqual({
+      state: {
+        body: 'User-edited body',
+        revision: 'fixture-revision',
+        baseBody: 'Original body',
+        status: 'idle',
+        error: null,
+        hasNewerVersion: true,
+        conflictPending: true,
+        conflictView: 'none',
+        pendingAction: null,
+        refreshAfterAction: false,
+      },
+      refreshCalls: ['invalidate:fixture-review', 'refresh'],
+      toast: {
+        label: expectedLabel,
+        status: expectedStatus,
+        message: `The agent rewrote this draft at <time>, after you opened it. Your edits are still in the panel. Compare them with the latest, pick one, then ${expectedNextStep}.`,
+        hasCompareCallback: true,
+        timelineIndex: 2,
+        copy: {
+          title: expectedTitle,
+          line: expectedTitle,
+          icon: 'failure',
+        },
+      },
+    })
+  },
+)
+
+function normalizeConflictMessage(value: unknown) {
+  return typeof value === 'string'
+    ? value.replace(/at \d{2}:\d{2}/u, 'at <time>')
+    : ''
+}

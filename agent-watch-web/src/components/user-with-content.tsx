@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { isCommandResultText } from '#components/command-result-message'
 import { ImageLightbox } from '#components/image-lightbox'
 import { MarkdownMessage } from '#components/markdown-message'
+import { MessageActions } from '#components/message-actions'
 import { formatMessageTime } from '#components/message-time'
 import type { ChatItem, RewindMode, Session, UserContentPart } from '#types'
 
@@ -62,17 +63,22 @@ function UserImage({
 export function UserWithContent({
   message,
   now,
+  sessionId,
   canRewind,
   sessionEngine,
   onRewind = () => Promise.resolve(false),
   rewindMenuOpen = false,
   navigationHighlighted = false,
   commandOutputHighlighted = false,
+  messageActionsOpen = false,
+  messageActionsIndex,
+  onMobileMessageTap,
   conversationIndex,
   undelivered,
   isMobile = false,
 }: {
   message: UserMessage
+  sessionId?: string | undefined
   now?: Date
   canRewind?: boolean
   sessionEngine?: Session['engine']
@@ -85,6 +91,9 @@ export function UserWithContent({
   rewindMenuOpen?: boolean
   navigationHighlighted?: boolean
   commandOutputHighlighted?: boolean
+  messageActionsOpen?: boolean
+  messageActionsIndex?: number
+  onMobileMessageTap?: (index: number | null) => void
   conversationIndex?: number
   undelivered?: UndeliveredMessageProps
   isMobile?: boolean
@@ -223,26 +232,36 @@ export function UserWithContent({
           </details>
         ) : null}
       </div>
-      {content.map((part, partIndex) =>
-        part.type === 'text' ? (
-          <MarkdownMessage
-            className="chat-user-message"
-            key={`text-${String(partIndex)}`}
-          >
-            {part.text}
-          </MarkdownMessage>
-        ) : part.type === 'image' ? (
-          <UserImage
-            key={`image-${String(partIndex)}`}
-            source={part.source}
-            available={part.available}
-          />
-        ) : (
-          <p className="chat-user-file" key={`file-${String(partIndex)}`}>
-            {part.name}
-          </p>
-        ),
-      )}
+      <MessageActions
+        isMobile={isMobile}
+        messageId={message.type === 'queued_user' ? undefined : message.id}
+        sessionId={sessionId}
+        text={draftText}
+        menuOpen={messageActionsOpen}
+        messageActionsIndex={messageActionsIndex}
+        {...(onMobileMessageTap === undefined ? {} : { onMobileMessageTap })}
+      >
+        {content.map((part, partIndex) =>
+          part.type === 'text' ? (
+            <MarkdownMessage
+              className="chat-user-message"
+              key={`text-${String(partIndex)}`}
+            >
+              {part.text}
+            </MarkdownMessage>
+          ) : part.type === 'image' ? (
+            <UserImage
+              key={`image-${String(partIndex)}`}
+              source={part.source}
+              available={part.available}
+            />
+          ) : (
+            <p className="chat-user-file" key={`file-${String(partIndex)}`}>
+              {part.name}
+            </p>
+          ),
+        )}
+      </MessageActions>
       {undeliveredState !== 'no' && undeliveredState !== 'grouped' ? (
         <div className="chat-undelivered-band">
           <div className="chat-undelivered-description">

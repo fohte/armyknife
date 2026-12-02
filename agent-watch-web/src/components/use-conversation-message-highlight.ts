@@ -7,10 +7,13 @@ export const conversationMessageHighlightDurationMs = 1_500
 export type LinkedConversationMessage = {
   id: string
   onConsumed: () => void
+  requestId?: number
 }
 
 type UseConversationMessageHighlightOptions = {
   loading: boolean
+  linkedMessageLookupPending: boolean
+  linkedMessageLookupFailed: boolean
   linkedMessage: LinkedConversationMessage | null
   messages: readonly ChatItem[]
   scrollRef: { current: HTMLDivElement | null }
@@ -18,6 +21,8 @@ type UseConversationMessageHighlightOptions = {
 
 export function useConversationMessageHighlight({
   loading,
+  linkedMessageLookupPending,
+  linkedMessageLookupFailed,
   linkedMessage,
   messages,
   scrollRef,
@@ -73,17 +78,29 @@ export function useConversationMessageHighlight({
       }
       return
     }
-    handledMessageId.current = linkedMessage.id
-
     const target = Array.from(
       scrollRef.current?.querySelectorAll<HTMLElement>('[data-message-id]') ??
         [],
     ).find((element) => element.dataset['messageId'] === linkedMessage.id)
 
+    if (
+      target === undefined &&
+      (linkedMessageLookupPending || linkedMessageLookupFailed)
+    ) {
+      return
+    }
+    handledMessageId.current = linkedMessage.id
     if (target !== undefined) {
       activateHighlight(target, true)
     }
 
     linkedMessage.onConsumed()
-  }, [loading, linkedMessage, messages, scrollRef])
+  }, [
+    loading,
+    linkedMessage,
+    linkedMessageLookupPending,
+    linkedMessageLookupFailed,
+    messages,
+    scrollRef,
+  ])
 }

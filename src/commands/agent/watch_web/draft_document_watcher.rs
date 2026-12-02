@@ -40,6 +40,8 @@ async fn debounce_draft_events(
             return;
         }
         loop {
+            // Filesystem updates restart this timer to coalesce editor save bursts.
+            // ast-grep-ignore: no-polling-timer
             tokio::select! {
                 biased;
                 changed = filesystem_updates.changed() => {

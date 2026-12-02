@@ -36,7 +36,16 @@ function snapshot() {
   return group === null
     ? null
     : Array.from(group.children)
-        .filter((child) => child.tagName !== 'DIALOG')
+        .flatMap((child) => {
+          if (child.tagName === 'DIALOG') return []
+          if (child.classList.contains('message-actions')) {
+            return Array.from(child.children).filter(
+              (actionChild) =>
+                !actionChild.classList.contains('message-actions-toolbar'),
+            )
+          }
+          return [child]
+        })
         .map((child) => {
           const image = child.querySelector('img')
           return {
@@ -301,6 +310,39 @@ it('shows a copy toolbar inside a user message code block', () => {
     copyLabel: 'Copy code',
     code: 'printf example\n',
   })
+})
+
+it('keeps a phone user message in place when its copy menu opens', () => {
+  const message = {
+    type: 'user',
+    id: 'message-fixture',
+    text: 'A message remains readable when its available width is stable. '.repeat(
+      5,
+    ),
+  } as const
+  const props = {
+    isMobile: true,
+    sessionId: 'session-fixture',
+    messageActionsIndex: 0,
+  }
+  container.style.width = '360px'
+  render(message, { ...props, messageActionsOpen: false })
+
+  const body = container.querySelector<HTMLElement>('.chat-user-message')
+  if (body === null) throw new Error('Expected a user message body')
+  const bodyBefore = body.getBoundingClientRect()
+  render(message, { ...props, messageActionsOpen: true })
+
+  const bodyAfter = body.getBoundingClientRect()
+  const messageActions =
+    container.querySelector<HTMLElement>('.message-actions')
+  const actual = JSON.stringify([
+    messageActions?.dataset['menuOpen'] ?? null,
+    bodyAfter.top - bodyBefore.top,
+    bodyAfter.width - bodyBefore.width,
+    bodyAfter.height - bodyBefore.height,
+  ])
+  expect(actual).toEqual(JSON.stringify(['true', 0, 0, 0]))
 })
 
 it('explains when an image fails to load', () => {

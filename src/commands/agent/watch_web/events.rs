@@ -39,8 +39,10 @@ pub(super) fn router(
     let draft_documents = DraftDocumentWatcher::start_or_warn();
     #[cfg(test)]
     let draft_documents = DraftDocumentWatcher::without_watcher();
-    let usage =
-        usage::UsageMonitor::new(usage::LiveUsageSource, session_store_events.resubscribe());
+    let usage = usage::UsageMonitor::new(
+        usage::LiveUsageSource::default(),
+        session_store_events.resubscribe(),
+    );
     Router::new()
         .route("/events", get(events))
         .with_state(EventUpdates {
@@ -217,6 +219,8 @@ async fn run_revision_monitor(
             if *subscriber_receiver.borrow() == 0 {
                 break;
             }
+            // Session-store bursts are debounced; subscriber changes can interrupt this wait.
+            // ast-grep-ignore: no-polling-timer
             tokio::select! {
                 changed = subscriber_receiver.changed() => {
                     if changed.is_err() {
@@ -318,6 +322,8 @@ async fn publish_revision_with_retries(
             return PublishRevisionOutcome::RetriesExhausted;
         }
 
+        // A failed revision read triggers capped backoff; subscriber changes cancel the delay.
+        // ast-grep-ignore: no-polling-timer
         let sleep = time::sleep(retry_delay);
         tokio::pin!(sleep);
         loop {

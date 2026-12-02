@@ -14,22 +14,56 @@ type UseConversationPaneMessageElementsOptions = Omit<
   onRefresh: () => Promise<void>
 }
 
-export function useConversationPaneMessageElements({
+type MessagePage = Pick<
+  UseConversationPaneMessageElementsOptions,
+  'messages' | 'start' | 'messageImageSources'
+>
+
+type UseConversationPaneMessagePagesOptions = Omit<
+  UseConversationPaneMessageElementsOptions,
+  'messages' | 'start' | 'messageImageSources'
+> & {
+  conversation: MessagePage
+  newer: MessagePage
+  linkedWindow: MessagePage
+}
+
+export function useConversationPaneMessagePages({
+  conversation,
+  newer,
+  linkedWindow,
   sessionId,
   sessionTitle,
   onResume,
   onRefresh,
   ...options
-}: UseConversationPaneMessageElementsOptions) {
+}: UseConversationPaneMessagePagesOptions) {
   const undeliveredPromptActions = useUndeliveredPromptActions({
     sessionId,
     sessionTitle,
     onResume,
     onRefresh,
   })
-  return useConversationMessageElements({
+  const messageElementOptions = {
     ...options,
     sessionId,
     undeliveredPromptActions,
+  }
+  const conversationElements = useConversationMessageElements({
+    ...messageElementOptions,
+    ...conversation,
   })
+  const newerElements = useConversationMessageElements({
+    ...messageElementOptions,
+    ...newer,
+  })
+  const linkedWindowElements = useConversationMessageElements({
+    ...messageElementOptions,
+    ...linkedWindow,
+  })
+  return {
+    conversation: conversationElements,
+    newer: newerElements,
+    linkedWindow: linkedWindowElements,
+  }
 }

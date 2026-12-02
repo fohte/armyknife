@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{
-    CacheOperations, PullRequestKey, RefreshingCache, SessionEnrichmentCache, SessionTaskMetadata,
+    CacheOperations, CacheState, PullRequestKey, RefreshingCache, SessionEnrichmentCache,
+    SessionTaskMetadata,
 };
 use crate::commands::agent::tq_session_tasks::order_tasks_by_priority;
 use crate::commands::agent::watch_web::blockers::{
@@ -37,12 +38,13 @@ impl SessionEnrichmentCache {
                 "tq task blockers",
                 task_ids,
                 Some(fetch_timeout),
-                move |previous, task_ids| fetcher(task_ids, previous),
+                move |previous, task_ids, _| fetcher(task_ids, previous),
                 CacheOperations {
                     merge: merge_blocker_results,
                     prune: prune_blocker_results,
                     can_refresh: |_, _| true,
-                    fetched_keys: |_, expired| expired.clone(),
+                    fetched_keys: Arc::new(|_, expired, _| expired.clone()),
+                    on_discarded_result: Arc::new(|_| {}),
                 },
             )
             .await
@@ -63,9 +65,7 @@ impl SessionEnrichmentCache {
                 cached.push(blocker_from_target(target));
             }
         }
-        state.attempted_at.remove(task_id);
-        state.failed_at.remove(task_id);
-        state.generation = state.generation.wrapping_add(1);
+        invalidate_key(&mut state, &task_id.to_string());
         drop(state);
         self.blockers.updates.notify();
     }
@@ -98,6 +98,7 @@ pub(super) async fn fetch_task_blockers(
     Ok(super::CacheRefresh {
         value: previous,
         failed_keys: failed_task_ids,
+        merge_failed_keys: HashSet::new(),
     })
 }
 
@@ -109,12 +110,13 @@ fn blocker_fetch_timeout(task_count: usize) -> Duration {
 impl<T, K> RefreshingCache<T, K>
 where
     T: Default,
-    K: Eq + Hash,
+    K: Clone + Eq + Hash,
 {
     pub(super) fn new(
         updates: EnrichmentUpdates,
         fetch_timeout: Duration,
-        cache_ttl: Duration,
+        cache_ttl: Option<Duration>,
+        failed_retry_after: Option<Duration>,
     ) -> Self {
         Self {
             state: tokio::sync::Mutex::new(super::CacheState {
@@ -123,8 +125,11 @@ where
                 failed_at: HashMap::new(),
                 last_requested: HashMap::new(),
                 refresh_in_flight: false,
-                cache_ttl: Some(cache_ttl),
+                refreshing_keys: HashSet::new(),
+                cache_ttl,
+                failed_retry_after,
                 generation: 0,
+                key_generations: HashMap::new(),
             }),
             updates,
             fetch_timeout,
@@ -132,13 +137,40 @@ where
     }
 
     pub(super) async fn invalidate(&self, stop_ttl: bool) {
+        self.invalidate_with(stop_ttl, || {}).await;
+    }
+
+    pub(super) async fn invalidate_with<F>(&self, stop_ttl: bool, update_context: F)
+    where
+        F: FnOnce(),
+    {
         let mut state = self.state.lock().await;
+        update_context();
         state.attempted_at.clear();
         state.failed_at.clear();
         state.generation = state.generation.wrapping_add(1);
         if stop_ttl {
             state.cache_ttl = None;
         }
+    }
+
+    pub(super) async fn invalidate_keys(&self, keys: &HashSet<K>) {
+        let mut state = self.state.lock().await;
+        for key in keys {
+            invalidate_key(&mut state, key);
+        }
+    }
+}
+
+fn invalidate_key<T, K>(state: &mut CacheState<T, K>, key: &K)
+where
+    K: Clone + Eq + Hash,
+{
+    state.attempted_at.remove(key);
+    state.failed_at.remove(key);
+    if state.refreshing_keys.contains(key) {
+        let generation = state.key_generations.entry(key.clone()).or_default();
+        *generation = generation.wrapping_add(1);
     }
 }
 
@@ -188,13 +220,21 @@ pub(super) fn merge_session_task_metadata(
     let previous_task_ids = replace_session_links(cached, &mut refreshed, requested_session_ids);
     prune_unlinked_task_metadata(cached, &previous_task_ids);
 
-    let refreshed_task_ids = cached
+    let linked_task_ids = cached
         .links
         .iter()
         .filter(|(session_id, _)| requested_session_ids.contains(*session_id))
         .flat_map(|(_, tasks)| tasks.iter().map(|task| task.task_id.clone()))
         .collect::<HashSet<_>>();
+    let refreshed_task_ids = refreshed
+        .refreshed_task_ids
+        .as_ref()
+        .unwrap_or(&linked_task_ids)
+        .intersection(&linked_task_ids)
+        .cloned()
+        .collect::<HashSet<_>>();
     merge_refreshed_task_metadata(cached, &refreshed, &refreshed_task_ids);
+    cached.refreshed_task_ids = None;
     order_tasks_by_priority(&mut cached.links, &cached.priority_order);
 }
 
@@ -235,6 +275,7 @@ fn prune_unlinked_task_metadata(
         cached.updated_at.remove(task_id);
         cached.priority_order.remove(task_id);
         cached.task_projects.remove(task_id);
+        cached.task_project_ids.remove(task_id);
         cached.github_links.remove(task_id);
     }
 }
@@ -277,12 +318,31 @@ fn merge_refreshed_task_metadata(
         } else {
             cached.task_projects.remove(task_id);
         }
+        if let Some(project_id) = refreshed.task_project_ids.get(task_id) {
+            cached
+                .task_project_ids
+                .insert(task_id.clone(), project_id.clone());
+        } else if refreshed
+            .refreshed_task_ids
+            .as_ref()
+            .is_none_or(|task_ids| task_ids.contains(task_id))
+        {
+            cached.task_project_ids.remove(task_id);
+        }
         if let Some(github_links) = refreshed.github_links.get(task_id) {
             cached
                 .github_links
                 .insert(task_id.clone(), github_links.clone());
         } else {
             cached.github_links.remove(task_id);
+        }
+    }
+
+    for (task_id, project_id) in &cached.task_project_ids {
+        if let Some(name) = cached.project_names.get(project_id) {
+            cached.task_projects.insert(task_id.clone(), name.clone());
+        } else {
+            cached.task_projects.remove(task_id);
         }
     }
 
@@ -506,13 +566,73 @@ mod tests {
         );
     }
 
+    #[test]
+    fn partial_task_refresh_keeps_details_for_unrequested_tasks() {
+        let previous_task_a_at = chrono::DateTime::parse_from_rfc3339("2026-10-01T00:00:00Z")
+            .expect("valid timestamp")
+            .with_timezone(&chrono::Utc);
+        let previous_task_b_at = chrono::DateTime::parse_from_rfc3339("2026-10-02T00:00:00Z")
+            .expect("valid timestamp")
+            .with_timezone(&chrono::Utc);
+        let refreshed_task_a_at = chrono::DateTime::parse_from_rfc3339("2026-10-03T00:00:00Z")
+            .expect("valid timestamp")
+            .with_timezone(&chrono::Utc);
+        let mut cached = SessionTaskMetadata {
+            links: HashMap::from([(
+                "session-a".to_string(),
+                vec![linked_task("task-a"), linked_task("task-b")],
+            )]),
+            updated_at: HashMap::from([
+                ("task-a".to_string(), previous_task_a_at),
+                ("task-b".to_string(), previous_task_b_at),
+            ]),
+            priorities: HashMap::from([
+                ("task-a".to_string(), Some(1)),
+                ("task-b".to_string(), Some(2)),
+            ]),
+            ..SessionTaskMetadata::default()
+        };
+        let refreshed = SessionTaskMetadata {
+            links: cached.links.clone(),
+            updated_at: HashMap::from([("task-a".to_string(), refreshed_task_a_at)]),
+            priorities: HashMap::from([("task-a".to_string(), Some(3))]),
+            refreshed_task_ids: Some(HashSet::from(["task-a".to_string()])),
+            ..SessionTaskMetadata::default()
+        };
+
+        merge_session_task_metadata(
+            &mut cached,
+            refreshed,
+            &HashSet::from(["session-a".to_string()]),
+        );
+
+        assert_eq!(
+            cached,
+            SessionTaskMetadata {
+                links: HashMap::from([(
+                    "session-a".to_string(),
+                    vec![linked_task("task-a"), linked_task("task-b")],
+                )]),
+                updated_at: HashMap::from([
+                    ("task-a".to_string(), refreshed_task_a_at),
+                    ("task-b".to_string(), previous_task_b_at),
+                ]),
+                priorities: HashMap::from([
+                    ("task-a".to_string(), Some(3)),
+                    ("task-b".to_string(), Some(2)),
+                ]),
+                ..SessionTaskMetadata::default()
+            },
+        );
+    }
+
     #[rstest]
     #[tokio::test]
     async fn alternating_session_sets_keep_each_sessions_task_metadata(
         updates_and_receiver: (EnrichmentUpdates, watch::Receiver<()>),
     ) {
         let (updates, mut receiver) = updates_and_receiver;
-        let task_fetcher: TaskMetadataFetcher = Arc::new(|session_ids, _| {
+        let task_fetcher: TaskMetadataFetcher = Arc::new(|session_ids, _, _| {
             Box::pin(async move { Ok(metadata_with_task_details(session_ids)) })
         });
         let pull_request_fetcher: PullRequestFetcher =
@@ -553,7 +673,7 @@ mod tests {
         updates_and_receiver: (EnrichmentUpdates, watch::Receiver<()>),
     ) {
         let (updates, mut receiver) = updates_and_receiver;
-        let task_fetcher: TaskMetadataFetcher = Arc::new(|_, _| {
+        let task_fetcher: TaskMetadataFetcher = Arc::new(|_, _, _| {
             Box::pin(async {
                 Ok(SessionTaskMetadata {
                     links: HashMap::from([(
@@ -576,9 +696,12 @@ mod tests {
                         ("deferred".to_string(), 2),
                     ]),
                     task_projects: HashMap::new(),
+                    task_project_ids: HashMap::new(),
                     project_names: HashMap::new(),
                     github_links: HashMap::new(),
                     blockers: HashMap::new(),
+                    refreshed_task_ids: None,
+                    task_details_refresh_failed: false,
                 })
             })
         });
@@ -613,9 +736,12 @@ mod tests {
                     ("deferred".to_string(), 2),
                 ]),
                 task_projects: HashMap::new(),
+                task_project_ids: HashMap::new(),
                 project_names: HashMap::new(),
                 github_links: HashMap::new(),
                 blockers: HashMap::new(),
+                refreshed_task_ids: None,
+                task_details_refresh_failed: false,
             },
         );
     }
@@ -649,7 +775,7 @@ mod tests {
             })
         });
         let task_fetcher: TaskMetadataFetcher =
-            Arc::new(|_, previous| Box::pin(async move { Ok(previous) }));
+            Arc::new(|_, previous, _| Box::pin(async move { Ok(previous) }));
         let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
         let session_a = session_with_branch_name("session-a", "branch-a");
         let session_b = session_with_branch_name("session-b", "branch-b");
@@ -762,7 +888,7 @@ mod tests {
             })
         });
         let task_fetcher: TaskMetadataFetcher =
-            Arc::new(|_, previous| Box::pin(async move { Ok(previous) }));
+            Arc::new(|_, previous, _| Box::pin(async move { Ok(previous) }));
         let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
         let session_a = session_with_branch_name("session-a", "branch-a");
         let session_b = session_with_branch_name("session-b", "branch-b");
@@ -874,12 +1000,15 @@ mod tests {
                     ("task-session-a".to_string(), "project-a".to_string()),
                     ("task-session-b".to_string(), "project-b".to_string()),
                 ]),
+                task_project_ids: HashMap::new(),
                 project_names: HashMap::new(),
                 github_links: HashMap::from([
                     ("task-session-a".to_string(), Vec::new()),
                     ("task-session-b".to_string(), Vec::new()),
                 ]),
                 blockers: HashMap::new(),
+                refreshed_task_ids: None,
+                task_details_refresh_failed: false,
             }
         );
     }

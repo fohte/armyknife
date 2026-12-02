@@ -6,6 +6,7 @@ import { LATER_PRESET_OPTIONS } from '#session-navigation'
 import { requestFor } from '#session-operation-request'
 import type {
   ExpectedPullRequestTarget,
+  NonEmptyStringArray,
   SessionOperation,
   SessionOperationError,
 } from '#session-operation-types'
@@ -27,6 +28,14 @@ function isStringRecord(value: unknown): value is Record<string, string> {
 function isStringArray(value: unknown): value is string[] {
   return (
     Array.isArray(value) && value.every((entry) => typeof entry === 'string')
+  )
+}
+
+function isNonEmptyStringArray(value: unknown): value is NonEmptyStringArray {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((entry) => typeof entry === 'string' && entry.trim().length > 0)
   )
 }
 
@@ -133,6 +142,16 @@ export function createSessionOperation(
     case 'later':
       if (payload['preset'] === 'back_now') {
         return ok<SessionOperation, Error>({ type: 'back_now', sessionId })
+      }
+      if (payload['preset'] === 'until_done') {
+        const targets = payload['targets']
+        return isNonEmptyStringArray(targets)
+          ? ok<SessionOperation, Error>({
+              type: 'later_until_done',
+              sessionId,
+              targets,
+            })
+          : errOperation('Invalid Later until done operation')
       }
       {
         const preset = LATER_PRESET_OPTIONS.find(
@@ -445,9 +464,13 @@ export function submitSessionOperation(operation: SessionOperation) {
           (operation.type === 'review_document_save' ||
             operation.type === 'review_document_finish')
         ) {
-          return err<unknown, SessionOperationError>(
-            new Error(
-              'This draft changed since you opened it. Your edits are still here; copy them before reloading to see the latest version.',
+          return errorFromResponse(response).andThen((error) =>
+            err<unknown, SessionOperationError>(
+              error.code === 'review_document_changed'
+                ? error
+                : new Error(
+                    'This draft changed since you opened it. Your edits are still here; copy them before reloading to see the latest version.',
+                  ),
             ),
           )
         }

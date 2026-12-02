@@ -1775,6 +1775,11 @@ it.each([
     }
     const fetcher = vi.fn<typeof fetch>((input) => {
       const url = requestUrl(input)
+      if (
+        url === `/api/sessions/fixture-session/messages?around=${message.id}`
+      ) {
+        return Promise.resolve(jsonResponse(initialResponse))
+      }
       if (url === '/api/sessions/fixture-session/messages?limit=100') {
         return Promise.resolve(jsonResponse(initialResponse))
       }
@@ -1836,33 +1841,380 @@ it.each([
   },
 )
 
-it('opens the latest messages when the link target is outside the loaded page', async () => {
+it.each([
+  { lookupResult: '404 response' },
+  { lookupResult: '200 response without the target ID' },
+])(
+  'opens the latest messages when the link target is outside the loaded page ($lookupResult)',
+  async ({ lookupResult }) => {
+    window.history.replaceState(
+      null,
+      '',
+      '/?session=fixture-session&message=fixture-not-loaded',
+    )
+    const latestMessage = {
+      type: 'assistant' as const,
+      id: 'fixture-latest-message',
+      text: 'The latest loaded message.',
+    }
+    const latestConversation = {
+      messages: [latestMessage],
+      backgroundTasks: [],
+      start: 0,
+      total: 101,
+      hasUnansweredProposal: false,
+      activeQuestionIndex: null,
+      stableStart: 0,
+      stableEnd: 1,
+      stableDigest: 'fixture-digest',
+    }
+    const linkedLookupResponse = () =>
+      lookupResult === '404 response'
+        ? jsonResponse({ error: 'message_not_found' }, 404)
+        : jsonResponse({ ...latestConversation, messages: [] })
+    let aroundRequestCount = 0
+    const reopenedLookup: {
+      resolve: ((response: Response) => void) | null
+    } = { resolve: null }
+    const fetcher = vi.fn<typeof fetch>((input) => {
+      const url = requestUrl(input)
+      const parsedUrl = new URL(url, 'http://localhost')
+      if (
+        parsedUrl.pathname === '/api/sessions/fixture-session/messages' &&
+        parsedUrl.searchParams.get('around') === 'fixture-not-loaded'
+      ) {
+        aroundRequestCount += 1
+        if (aroundRequestCount === 2) {
+          return new Promise<Response>((resolve) => {
+            reopenedLookup.resolve = resolve
+          })
+        }
+        return Promise.resolve(linkedLookupResponse())
+      }
+      if (
+        url === '/api/sessions/fixture-session/messages?limit=100' ||
+        url ===
+          '/api/sessions/fixture-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=fixture-digest'
+      ) {
+        return Promise.resolve(jsonResponse(latestConversation))
+      }
+      if (url === '/api/sessions/fixture-session/actions') {
+        return Promise.resolve(
+          jsonResponse({
+            message: true,
+            answerQuestion: true,
+            permission: { approve: true, reject: true },
+            openInTerminal: true,
+            interrupt: true,
+            rewind: false,
+          }),
+        )
+      }
+      return mockPendingResponse()
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const scrollIntoView = vi
+      .spyOn(HTMLElement.prototype, 'scrollIntoView')
+      .mockImplementation(() => undefined)
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [session('fixture-session', 'Linked session')],
+    })
+    await vi.waitFor(() => {
+      if (window.location.search.includes('message=')) {
+        throw new Error('Unavailable linked message has not been consumed')
+      }
+    })
+
+    const latestTarget = container.querySelector<HTMLElement>(
+      `[data-message-id="${latestMessage.id}"]`,
+    )
+    const scrollOptions = scrollIntoView.mock.calls.flatMap(
+      ([options], index) =>
+        scrollIntoView.mock.contexts[index] === latestTarget ? [options] : [],
+    )
+    const snapshot = () => ({
+      latestMessageVisible:
+        latestTarget?.querySelector('.markdown-message')?.textContent,
+      linkedMessageLoaded:
+        container.querySelector('[data-message-id="fixture-not-loaded"]') !==
+        null,
+      missingMessageNotice:
+        container.querySelector('.conversation-link-missing-notice')
+          ?.textContent ?? null,
+      composerAvailable:
+        container.querySelector<HTMLTextAreaElement>('[aria-label="Message"]')
+          ?.disabled === false,
+      highlighted:
+        latestTarget?.getAttribute('data-conversation-message-highlighted') ??
+        null,
+      scrollOptions,
+      url: window.location.search,
+    })
+
+    expect(snapshot()).toEqual({
+      latestMessageVisible: 'The latest loaded message.',
+      linkedMessageLoaded: false,
+      missingMessageNotice:
+        'The linked message is no longer in this sessionShowing the latest messages.',
+      composerAvailable: true,
+      highlighted: null,
+      scrollOptions: [],
+      url: '?session=fixture-session&screen=conversation',
+    })
+
+    const dismissButton = container.querySelector<HTMLButtonElement>(
+      '.conversation-link-missing-dismiss',
+    )
+    if (dismissButton === null) {
+      throw new Error('The missing message notice has no dismiss button')
+    }
+    await userEvent.click(dismissButton)
+    window.history.pushState(
+      null,
+      '',
+      '/?session=fixture-session&message=fixture-not-loaded',
+    )
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await vi.waitFor(() => {
+      expect(aroundRequestCount).toBe(2)
+    })
+    const pendingLookupSnapshot = () => ({
+      aroundRequestCount,
+      notice:
+        container.querySelector('.conversation-link-missing-notice')
+          ?.textContent ?? null,
+      url: window.location.search,
+    })
+    expect(pendingLookupSnapshot()).toEqual({
+      aroundRequestCount: 2,
+      notice: null,
+      url: '?session=fixture-session&message=fixture-not-loaded',
+    })
+
+    const resolveLookup = reopenedLookup.resolve
+    if (resolveLookup === null) {
+      throw new Error('The reopened message lookup has no pending response')
+    }
+    act(() => {
+      resolveLookup(linkedLookupResponse())
+    })
+    await vi.waitFor(() => {
+      expect(window.location.search).toBe(
+        '?session=fixture-session&screen=conversation',
+      )
+    })
+    await vi.waitFor(() => {
+      expect(
+        container.querySelector('.conversation-link-missing-notice'),
+      ).not.toBeNull()
+    })
+
+    const reopenedSnapshot = () => ({
+      aroundRequestCount,
+      missingMessageNotice:
+        container.querySelector('.conversation-link-missing-notice')
+          ?.textContent ?? null,
+      url: window.location.search,
+    })
+    expect(reopenedSnapshot()).toEqual({
+      aroundRequestCount: 2,
+      missingMessageNotice:
+        'The linked message is no longer in this sessionShowing the latest messages.',
+      url: '?session=fixture-session&screen=conversation',
+    })
+  },
+)
+
+it('clears the missing linked message notice when switching sessions', async () => {
+  const firstSession = session('fixture-first-session', 'First session')
+  const secondSession = session('fixture-second-session', 'Second session')
+  const firstMessage = {
+    type: 'assistant' as const,
+    id: 'fixture-first-message',
+    text: 'Message in the first session.',
+  }
+  const secondMessage = {
+    type: 'assistant' as const,
+    id: 'fixture-second-message',
+    text: 'Message in the second session.',
+  }
+  const firstConversation = {
+    messages: [firstMessage],
+    backgroundTasks: [],
+    start: 0,
+    total: 1,
+    hasUnansweredProposal: false,
+    activeQuestionIndex: null,
+    stableStart: 0,
+    stableEnd: 1,
+    stableDigest: 'first-session-digest',
+  }
+  const secondConversation = {
+    messages: [secondMessage],
+    backgroundTasks: [],
+    start: 0,
+    total: 1,
+    hasUnansweredProposal: false,
+    activeQuestionIndex: null,
+    stableStart: 0,
+    stableEnd: 1,
+    stableDigest: 'second-session-digest',
+  }
   window.history.replaceState(
     null,
     '',
-    '/?session=fixture-session&message=fixture-not-loaded',
+    '/?session=fixture-first-session&message=fixture-missing-message',
   )
-  const latestMessage = {
-    type: 'assistant' as const,
-    id: 'fixture-latest-message',
-    text: 'The latest loaded message.',
-  }
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
-    if (url === '/api/sessions/fixture-session/messages?limit=100') {
+    if (
+      url ===
+      '/api/sessions/fixture-first-session/messages?around=fixture-missing-message'
+    ) {
+      return Promise.resolve(jsonResponse({ error: 'message_not_found' }, 404))
+    }
+    if (
+      url === '/api/sessions/fixture-first-session/messages?limit=100' ||
+      url ===
+        '/api/sessions/fixture-first-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=first-session-digest'
+    ) {
+      return Promise.resolve(jsonResponse(firstConversation))
+    }
+    if (
+      url === '/api/sessions/fixture-second-session/messages?limit=100' ||
+      url ===
+        '/api/sessions/fixture-second-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=second-session-digest'
+    ) {
+      return Promise.resolve(jsonResponse(secondConversation))
+    }
+    if (
+      url === '/api/sessions/fixture-first-session/actions' ||
+      url === '/api/sessions/fixture-second-session/actions'
+    ) {
       return Promise.resolve(
         jsonResponse({
-          messages: [latestMessage],
-          backgroundTasks: [],
-          start: 0,
-          total: 101,
-          hasUnansweredProposal: false,
-          activeQuestionIndex: null,
-          stableStart: 0,
-          stableEnd: 1,
-          stableDigest: 'fixture-digest',
+          message: true,
+          answerQuestion: true,
+          permission: { approve: true, reject: true },
+          openInTerminal: true,
+          interrupt: true,
+          rewind: false,
         }),
       )
+    }
+    return mockPendingResponse()
+  })
+  vi.stubGlobal('fetch', fetcher)
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [firstSession, secondSession],
+  })
+  await vi.waitFor(() => {
+    if (container.querySelector('.conversation-link-missing-notice') === null) {
+      throw new Error('The missing linked message notice has not appeared')
+    }
+  })
+
+  window.history.pushState(
+    null,
+    '',
+    '/?session=fixture-second-session&screen=conversation',
+  )
+  act(() => {
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+  await vi.waitFor(() => {
+    if (
+      container.querySelector(
+        `[data-message-id="${secondMessage.id}"] .markdown-message`,
+      ) === null ||
+      container.querySelector('.conversation-link-missing-notice') !== null
+    ) {
+      throw new Error(
+        'The second session has not settled without a stale notice',
+      )
+    }
+  })
+
+  const snapshot = () => ({
+    secondSessionMessage:
+      container.querySelector(
+        `[data-message-id="${secondMessage.id}"] .markdown-message`,
+      )?.textContent ?? null,
+    missingMessageNotice:
+      container.querySelector('.conversation-link-missing-notice')
+        ?.textContent ?? null,
+    url: window.location.search,
+  })
+  expect(snapshot()).toEqual({
+    secondSessionMessage: 'Message in the second session.',
+    missingMessageNotice: null,
+    url: '?session=fixture-second-session&screen=conversation',
+  })
+})
+
+it('retries a failed message lookup when the same link is opened again', async () => {
+  const linkedMessageId = 'fixture-retried-linked-message'
+  window.history.replaceState(
+    null,
+    '',
+    `/?session=fixture-session&message=${linkedMessageId}`,
+  )
+  const linkedMessage = {
+    type: 'assistant' as const,
+    id: linkedMessageId,
+    text: 'The linked message is available now.',
+  }
+  const latestMessages = Array.from({ length: 100 }, (_, index) => ({
+    type: 'assistant' as const,
+    id: `fixture-retry-latest-${String(index)}`,
+    text: `Latest message ${String(index)}.`,
+  }))
+  const epoch = 'fixture-retry-message-epoch'
+  const latestResponse = {
+    messages: latestMessages,
+    backgroundTasks: [],
+    start: 1,
+    total: 101,
+    hasUnansweredProposal: false,
+    activeQuestionIndex: null,
+    epoch,
+    stableStart: 1,
+    stableEnd: 101,
+    stableDigest: 'fixture-retry-message-digest',
+  }
+  let aroundRequestCount = 0
+  let latestPollCount = 0
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.endsWith(`/messages?around=${linkedMessageId}`)) {
+      aroundRequestCount += 1
+      return Promise.resolve(
+        aroundRequestCount === 1
+          ? jsonResponse({ error: 'Temporary lookup failure.' }, 503)
+          : jsonResponse({
+              messages: [linkedMessage],
+              backgroundTasks: [],
+              start: 0,
+              total: 101,
+              newerCount: 100,
+              hasUnansweredProposal: false,
+              activeQuestionIndex: null,
+              epoch,
+            }),
+      )
+    }
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(jsonResponse(latestResponse))
+    }
+    if (url.includes('stableDigest=fixture-retry-message-digest')) {
+      latestPollCount += 1
+      return Promise.resolve(jsonResponse(latestResponse))
     }
     if (url === '/api/sessions/fixture-session/actions') {
       return Promise.resolve(
@@ -1879,46 +2231,441 @@ it('opens the latest messages when the link target is outside the loaded page', 
     return mockPendingResponse()
   })
   vi.stubGlobal('fetch', fetcher)
-  const scrollIntoView = vi
-    .spyOn(HTMLElement.prototype, 'scrollIntoView')
-    .mockImplementation(() => undefined)
   renderApp()
   publishSessions({
     revision: 1,
     sessions: [session('fixture-session', 'Linked session')],
   })
   await vi.waitFor(() => {
-    if (window.location.search.includes('message=')) {
-      throw new Error('Unavailable linked message has not been consumed')
+    if (
+      aroundRequestCount !== 1 ||
+      !window.location.search.includes(`message=${linkedMessageId}`)
+    ) {
+      throw new Error('The initial lookup failure has not settled')
     }
   })
 
-  const latestTarget = container.querySelector<HTMLElement>(
-    `[data-message-id="${latestMessage.id}"]`,
-  )
-  const scrollOptions = scrollIntoView.mock.calls.flatMap(([options], index) =>
-    scrollIntoView.mock.contexts[index] === latestTarget ? [options] : [],
-  )
-  const snapshot = () => ({
-    latestMessageVisible: latestTarget?.textContent,
-    linkedMessageLoaded:
-      container.querySelector('[data-message-id="fixture-not-loaded"]') !==
-      null,
-    highlighted:
-      latestTarget?.getAttribute('data-conversation-message-highlighted') ??
-      null,
-    scrollOptions,
-    url: window.location.search,
+  publishSessions({
+    revision: 2,
+    sessions: [session('fixture-session', 'Linked session')],
+  })
+  await vi.waitFor(() => {
+    if (latestPollCount === 0) throw new Error('The latest poll has not run')
+  })
+  const aroundRequestCountAfterPoll = aroundRequestCount
+  const alertAfterPoll =
+    container.querySelector('[role="alert"]')?.textContent ?? null
+
+  window.history.pushState(null, '', window.location.href)
+  act(() => {
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+  await vi.waitFor(() => {
+    if (
+      aroundRequestCount !== 2 ||
+      window.location.search.includes('message=') ||
+      container.querySelector(`[data-message-id="${linkedMessageId}"]`) === null
+    ) {
+      throw new Error('Reopening the link has not completed its lookup')
+    }
   })
 
+  const snapshot = () => ({
+    aroundRequestCountAfterPoll,
+    alertAfterPoll,
+    aroundRequestCount,
+    linkedMessageVisible:
+      container.querySelector(`[data-message-id="${linkedMessageId}"]`) !==
+      null,
+    linkedMessageHighlighted:
+      container
+        .querySelector(`[data-message-id="${linkedMessageId}"]`)
+        ?.getAttribute('data-conversation-message-highlighted') ?? null,
+    alert: container.querySelector('[role="alert"]')?.textContent ?? null,
+    url: window.location.search,
+  })
   expect(snapshot()).toEqual({
-    latestMessageVisible: 'The latest loaded message.',
-    linkedMessageLoaded: false,
-    highlighted: null,
-    scrollOptions: [],
+    aroundRequestCountAfterPoll: 1,
+    alertAfterPoll:
+      'Could not open the linked message. Reopen the link to retry.',
+    aroundRequestCount: 2,
+    linkedMessageVisible: true,
+    linkedMessageHighlighted: 'true',
+    alert: null,
     url: '?session=fixture-session&screen=conversation',
   })
 })
+
+it.each([{ mobile: false }, { mobile: true }])(
+  'opens an older linked message, fills the gap, and returns to latest for mobile=$mobile',
+  async ({ mobile }) => {
+    window.history.replaceState(
+      null,
+      '',
+      '/?session=fixture-session&message=fixture-linked-message',
+    )
+    mobileViewportMatches = mobile
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const linkedMessages = Array.from({ length: 41 }, (_, index) =>
+      index === 20
+        ? {
+            type: 'user' as const,
+            id: 'fixture-linked-message',
+            text: 'Please keep this decision in view.',
+          }
+        : {
+            type: 'assistant' as const,
+            text: `Context message ${String(index)}.`,
+          },
+    )
+    const tailMessages = Array.from({ length: 100 }, (_, index) => ({
+      type: index === 1 ? ('user' as const) : ('assistant' as const),
+      id: `fixture-latest-${String(index)}`,
+      text: `Latest context ${String(index)}.`,
+    }))
+    const latestMessage = {
+      type: 'assistant' as const,
+      id: 'fixture-latest-new',
+      text: 'A new message arrived while the gap was open.',
+    }
+    const polledMessages = [
+      ...Array.from({ length: 100 }, (_, index) => ({
+        type: 'assistant' as const,
+        id: `fixture-polled-${String(index)}`,
+        text: `Polled message ${String(index)}.`,
+      })),
+      latestMessage,
+    ]
+    let hasPolledNewMessage = false
+    const olderMessages = Array.from({ length: 20 }, (_, index) => ({
+      type: 'assistant' as const,
+      id: `fixture-older-${String(index)}`,
+      text: `Older context ${String(index)}.`,
+    }))
+    const gapMessages = Array.from({ length: 39 }, (_, index) => ({
+      type: 'assistant' as const,
+      id: `fixture-gap-${String(index)}`,
+      text: `Gap message ${String(index)}.`,
+    }))
+    const fetcher = vi.fn<typeof fetch>((input) => {
+      const url = requestUrl(input)
+      if (
+        url ===
+        '/api/sessions/fixture-session/messages?around=fixture-linked-message'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: linkedMessages,
+            backgroundTasks: [],
+            start: 0,
+            total: 180,
+            newerCount: 139,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-epoch',
+            olderCursor: 'fixture-older-cursor',
+          }),
+        )
+      }
+      if (url === '/api/sessions/fixture-session/messages?limit=100') {
+        return Promise.resolve(
+          jsonResponse({
+            messages: tailMessages,
+            backgroundTasks: [],
+            start: 80,
+            total: 180,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-epoch',
+            stableStart: 80,
+            stableEnd: 180,
+            stableDigest: 'fixture-latest-digest',
+          }),
+        )
+      }
+      if (
+        url ===
+        '/api/sessions/fixture-session/messages?from=41&limit=100&epoch=fixture-epoch'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: gapMessages,
+            backgroundTasks: [],
+            start: 41,
+            total: 180,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-epoch',
+          }),
+        )
+      }
+      if (
+        url ===
+        '/api/sessions/fixture-session/messages?olderCursor=fixture-older-cursor&limit=100&epoch=fixture-epoch'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: olderMessages,
+            backgroundTasks: [],
+            start: 0,
+            total: 200,
+            olderCursor: 'fixture-older-cursor-next',
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-older-epoch',
+          }),
+        )
+      }
+      if (
+        url.startsWith(
+          '/api/sessions/fixture-session/messages?from=80&epoch=fixture-epoch',
+        ) &&
+        url.includes('stableDigest=fixture-latest-digest')
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: hasPolledNewMessage
+              ? [...tailMessages, ...polledMessages]
+              : tailMessages,
+            backgroundTasks: [],
+            start: 80,
+            total: hasPolledNewMessage ? 281 : 180,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-epoch',
+            stableStart: 80,
+            stableEnd: hasPolledNewMessage ? 281 : 180,
+            stableDigest: hasPolledNewMessage
+              ? 'fixture-latest-digest-after'
+              : 'fixture-latest-digest',
+          }),
+        )
+      }
+      if (url === '/api/sessions/fixture-session/actions') {
+        return Promise.resolve(
+          jsonResponse({
+            message: true,
+            answerQuestion: true,
+            permission: { approve: true, reject: true },
+            openInTerminal: true,
+            interrupt: true,
+            rewind: false,
+          }),
+        )
+      }
+      return mockPendingResponse()
+    })
+    vi.stubGlobal('fetch', fetcher)
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [session('fixture-session', 'Linked session')],
+    })
+    await vi.waitFor(() => {
+      if (window.location.search.includes('message=')) {
+        throw new Error('Linked message has not been consumed')
+      }
+    })
+    const target = container.querySelector<HTMLElement>(
+      '[data-message-id="fixture-linked-message"]',
+    )
+    const landedState = () => ({
+      highlighted:
+        target?.getAttribute('data-conversation-message-highlighted') ?? null,
+      gap: container.querySelector('.conversation-message-gap')?.textContent,
+      backToLatest: container.querySelector('.conversation-back-to-latest')
+        ?.textContent,
+      mobileScreen:
+        container
+          .querySelector('.agent-watch-shell')
+          ?.getAttribute('data-mobile-screen') ?? null,
+    })
+    const landed = landedState()
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('.conversation-load-older')
+        ?.click()
+    })
+    await vi.waitFor(() => {
+      if (
+        container.querySelector('[data-message-id="fixture-older-0"]') === null
+      ) {
+        throw new Error('The older page has not been loaded')
+      }
+    })
+    const gapAfterLoadingOlderPage =
+      container.querySelector('.conversation-message-gap')?.textContent ?? null
+
+    const gap = container.querySelector<HTMLElement>(
+      '.conversation-message-gap',
+    )
+    const scrollRoot = gap?.closest('.conversation-scroll')
+    if (gap === null || scrollRoot === null || scrollRoot === undefined) {
+      throw new Error('The conversation gap is not mounted')
+    }
+    vi.spyOn(gap, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 120, 20, 100),
+    )
+    vi.spyOn(scrollRoot, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 200, 100),
+    )
+    act(() => {
+      scrollRoot.dispatchEvent(new Event('scroll'))
+    })
+    await vi.waitFor(() => {
+      if (container.querySelector('.conversation-message-gap') !== null) {
+        throw new Error('The message gap has not been loaded')
+      }
+    })
+    const loadedGapMessages = Array.from(
+      container.querySelectorAll('[data-message-id^="fixture-gap-"]'),
+      (element) => element.getAttribute('data-message-id'),
+    )
+
+    hasPolledNewMessage = true
+    publishSessions({
+      revision: 2,
+      sessions: [session('fixture-session', 'Linked session')],
+    })
+    const polledState = () => {
+      const polledMessageIds = [
+        ...Array.from(
+          container.querySelectorAll('[data-message-id^="fixture-polled-"]'),
+          (element) => element.getAttribute('data-message-id'),
+        ),
+        ...(container.querySelector('[data-message-id="fixture-latest-new"]')
+          ? ['fixture-latest-new']
+          : []),
+      ]
+      return {
+        gap:
+          container.querySelector('.conversation-message-gap')?.textContent ??
+          null,
+        newMessage: container.querySelector(
+          '[data-message-id="fixture-latest-new"] .markdown-message',
+        )?.textContent,
+        tailMessageIds: Array.from(
+          container.querySelectorAll('[data-message-id^="fixture-latest-"]'),
+          (element) => element.getAttribute('data-message-id'),
+        ),
+        polledMessageIds,
+        uniquePolledMessageCount: new Set(polledMessageIds).size,
+        loadedGapMessageIds: Array.from(
+          container.querySelectorAll('[data-message-id^="fixture-gap-"]'),
+          (element) => element.getAttribute('data-message-id'),
+        ),
+        olderMessageIds: Array.from(
+          container.querySelectorAll('[data-message-id^="fixture-older-"]'),
+          (element) => element.getAttribute('data-message-id'),
+        ),
+        aroundRequestCount: fetcher.mock.calls.filter(([input]) =>
+          requestUrl(input).includes('messages?around='),
+        ).length,
+      }
+    }
+    await vi.waitFor(
+      () => {
+        const state = polledState()
+        if (state.newMessage !== latestMessage.text) {
+          const messageRequests = fetcher.mock.calls
+            .map(([input]) => requestUrl(input))
+            .filter((url) => url.includes('/messages?'))
+            .slice(-8)
+          const renderedMessageIds = Array.from(
+            container.querySelectorAll(
+              '.conversation-scroll [data-message-id]',
+            ),
+            (element) => element.getAttribute('data-message-id'),
+          )
+          const conversationError = container.querySelector(
+            '.conversation-pane [role="alert"]',
+          )?.textContent
+          throw new Error(
+            `The linked conversation did not poll the new message: ${JSON.stringify({ messageRequests, renderedMessageIds, conversationError })}`,
+          )
+        }
+        if (state.gap !== null) {
+          throw new Error('The linked conversation lost a loaded message range')
+        }
+        if (state.polledMessageIds.length !== polledMessages.length) {
+          throw new Error('The linked conversation did not load the full tail')
+        }
+      },
+      { timeout: 5_000 },
+    )
+    const afterPoll = polledState()
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('.conversation-back-to-latest')
+        ?.click()
+    })
+    await vi.waitFor(() => {
+      if (
+        container.querySelector(
+          '[data-message-id="fixture-linked-message"]',
+        ) !== null ||
+        container.querySelector('[data-message-id="fixture-latest-new"]') ===
+          null
+      ) {
+        throw new Error('The latest conversation has not loaded')
+      }
+    })
+    const latestState = () => ({
+      linkedMessageVisible:
+        container.querySelector(
+          '[data-message-id="fixture-linked-message"]',
+        ) !== null,
+      remainingGapMessageCount: container.querySelectorAll(
+        '[data-message-id^="fixture-gap-"]',
+      ).length,
+      latestMessages: Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-message-id^="fixture-latest-"], [data-message-id^="fixture-polled-"]',
+        ),
+        (element) => element.dataset['messageId'],
+      ),
+    })
+    const afterBackToLatest = latestState()
+    const finalState = () => ({
+      landed,
+      gapAfterLoadingOlderPage,
+      loadedGapMessages,
+      afterPoll,
+      afterBackToLatest,
+    })
+    expect(finalState()).toEqual({
+      landed: {
+        highlighted: 'true',
+        gap: '39 messages not loaded · they load when you scroll here',
+        backToLatest: 'Back to latest ↓',
+        mobileScreen: mobile ? 'conversation' : 'inbox',
+      },
+      gapAfterLoadingOlderPage:
+        '39 messages not loaded · they load when you scroll here',
+      loadedGapMessages: gapMessages.map(({ id }) => id),
+      afterPoll: {
+        gap: null,
+        newMessage: latestMessage.text,
+        tailMessageIds: [...tailMessages.map(({ id }) => id), latestMessage.id],
+        polledMessageIds: polledMessages.map(({ id }) => id),
+        uniquePolledMessageCount: polledMessages.length,
+        loadedGapMessageIds: gapMessages.map(({ id }) => id),
+        olderMessageIds: olderMessages.map(({ id }) => id),
+        aroundRequestCount: 1,
+      },
+      afterBackToLatest: {
+        linkedMessageVisible: false,
+        remainingGapMessageCount: 0,
+        latestMessages: [
+          ...tailMessages.map(({ id }) => id),
+          ...polledMessages.map(({ id }) => id),
+        ],
+      },
+    })
+  },
+)
 
 it('uses browser back when Inbox is the previous entry for the same session', async () => {
   window.history.replaceState(null, '', '/?session=session-b')
@@ -2035,6 +2782,7 @@ afterEach(() => {
     })
   }
   root = null
+  window.localStorage.removeItem('agentWatchRecentSessionIds')
   window.localStorage.removeItem('agent-watch:navigation-width')
   window.localStorage.removeItem('agent-watch-web:inbox-sort')
   window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
@@ -6633,6 +7381,7 @@ it('opens Later with L and selects a preset with its number key', async () => {
       'TomorrowTue 9:003',
       'Next weekMon 3/114',
       'Until it changesnext activity5',
+      'Until something else is done…A tq task, issue, PR or session6',
     ],
     requests: [
       ['/api/sessions/later-options'],
@@ -6645,6 +7394,1007 @@ it('opens Later with L and selects a preset with its number key', async () => {
         },
       ],
     ],
+  })
+})
+
+it('renders candidate metadata and saves selected wait references', async () => {
+  const candidates = {
+    related: [
+      {
+        kind: 'task',
+        reference: 'fixture-target-task',
+        title: 'Complete a sample dependency',
+        state: 'in_progress',
+        isResolved: false,
+        number: 43,
+        priority: 1,
+        parentTaskNumber: 48,
+      },
+      {
+        kind: 'task',
+        reference: 'fixture-child-task',
+        title: 'Review a child session',
+        state: 'todo',
+        isResolved: false,
+      },
+      {
+        kind: 'issue',
+        reference: 'https://github.com/example-org/sample-repo/issues/29',
+        title: 'Track a sample concern',
+        state: 'open',
+        isResolved: false,
+      },
+    ],
+    search: [],
+  }
+  const fetchMock = vi.fn<typeof fetch>((input, init) => {
+    if (requestUrl(input) === '/api/sessions/session-a/wait-candidates') {
+      return Promise.resolve(jsonResponse(candidates))
+    }
+    if (
+      requestUrl(input) === '/api/sessions/session-a/later' &&
+      init?.method === 'POST'
+    ) {
+      return Promise.resolve(new Response(null, { status: 204 }))
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const currentSession = {
+    ...session('session-a', 'Prepare a sample feature'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare a sample feature',
+      priority: null,
+    },
+  }
+  const childSession = {
+    ...session(
+      'session-b',
+      'Review a child session',
+      'in_progress',
+      8,
+      'sample project',
+      { id: 'session-a', title: 'Prepare a sample feature' },
+    ),
+    task: {
+      id: 'fixture-child-task',
+      number: 42,
+      title: 'Review a child session',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [currentSession, childSession],
+  })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+
+  const candidateRows = Array.from(
+    container.querySelectorAll<HTMLElement>('.wait-palette-row[role="option"]'),
+    (row) => ({
+      title: row.getAttribute('aria-label'),
+      detail:
+        row.querySelector('.wait-palette-row-detail')?.textContent ?? null,
+    }),
+  )
+  expect(candidateRows).toEqual([
+    {
+      title: '#43 Complete a sample dependency',
+      detail: 'tq task · P1 · subtask of #48 · waits until it is closed',
+    },
+    {
+      title: 'issue #29 Track a sample concern',
+      detail: 'issue · waits until it is closed',
+    },
+    { title: 'Review a child session', detail: null },
+  ])
+  const taskRow = Array.from(
+    container.querySelectorAll<HTMLElement>('.wait-palette-row[role="option"]'),
+  ).find(
+    (row) =>
+      row
+        .getAttribute('aria-label')
+        ?.endsWith('Complete a sample dependency') === true,
+  )
+  if (taskRow === undefined) {
+    throw new Error('The related task candidate was not rendered')
+  }
+  await act(async () => {
+    taskRow.click()
+    await flushAsyncState()
+  })
+  await act(async () => {
+    const waitButton =
+      container.querySelector<HTMLButtonElement>('.wait-palette-wait')
+    if (waitButton === null) throw new Error('Wait action was not rendered')
+    waitButton.click()
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    focusReturnedToMain:
+      document.activeElement === container.querySelector('.agent-watch-main'),
+    paletteOpen: container.querySelector('.wait-palette') !== null,
+    requests: fetchMock.mock.calls.filter(([input, init]) => {
+      const url = requestUrl(input)
+      return (
+        url.includes('/wait-candidates') ||
+        (url === '/api/sessions/session-a/later' && init?.method === 'POST')
+      )
+    }),
+  })
+  expect(snapshot()).toEqual({
+    focusReturnedToMain: true,
+    paletteOpen: false,
+    requests: [
+      ['/api/sessions/session-a/wait-candidates'],
+      [
+        '/api/sessions/session-a/later',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{"preset":"until_done","targets":["fixture-target-task"]}',
+        },
+      ],
+    ],
+  })
+})
+
+it('omits matching sessions that share the current tq task', async () => {
+  const fetchMock = vi.fn<typeof fetch>((input) => {
+    if (requestUrl(input).includes('/wait-candidates')) {
+      return Promise.resolve(jsonResponse({ related: [], search: [] }))
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  window.localStorage.removeItem('agentWatchRecentSessionIds')
+  const currentSession = {
+    ...session('session-current', 'Prepare the sample release'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare the sample release',
+      priority: null,
+    },
+  }
+  const matchingSession = {
+    ...session('session-matching', 'Review the sample release'),
+    task: currentSession.task,
+  }
+  const unrelatedSession = {
+    ...session('session-unrelated', 'Sample unrelated session'),
+    task: {
+      id: 'fixture-other-task',
+      number: 42,
+      title: 'Sample unrelated task',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [currentSession, matchingSession, unrelatedSession],
+  })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  const valueSetter = Reflect.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value',
+  )?.set
+  if (valueSetter === undefined) throw new Error('Input value setter not found')
+  await act(async () => {
+    Reflect.apply(valueSetter, input, ['sample'])
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 200))
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    matchingTitles: Array.from(
+      container.querySelectorAll(
+        '.wait-palette-group[aria-label="SESSIONS"] .wait-palette-row[role="option"]',
+      ),
+      (row) => row.getAttribute('aria-label'),
+    ),
+  })
+  expect(snapshot()).toEqual({
+    matchingTitles: ['Sample unrelated session'],
+  })
+})
+
+it('omits resolved work and done sessions from WaitPalette candidates', async () => {
+  const candidates = {
+    related: [
+      {
+        kind: 'task',
+        reference: 'fixture-related-task',
+        title: 'Complete a sample dependency',
+        state: 'in_progress',
+        isResolved: false,
+      },
+      {
+        kind: 'task',
+        reference: 'fixture-resolved-task',
+        title: 'Finish an old dependency',
+        state: 'done',
+        isResolved: true,
+      },
+    ],
+    search: [
+      {
+        kind: 'pull_request',
+        reference: 'https://github.com/example-org/sample-repo/pull/37',
+        title: 'Merge the sample update',
+        state: 'merged',
+        isResolved: true,
+      },
+      {
+        kind: 'issue',
+        reference: 'https://github.com/example-org/sample-repo/issues/42',
+        title: 'Track a sample concern',
+        state: 'open',
+        isResolved: false,
+      },
+    ],
+  }
+  const fetchMock = vi.fn<typeof fetch>((input) => {
+    if (requestUrl(input).includes('/wait-candidates')) {
+      return Promise.resolve(jsonResponse(candidates))
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  window.localStorage.setItem(
+    'agentWatchRecentSessionIds',
+    JSON.stringify(['session-recent-done', 'session-recent-active']),
+  )
+  const currentSession = {
+    ...session('session-current', 'Prepare the sample release'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare the sample release',
+      priority: null,
+    },
+  }
+  const relatedDoneSession = {
+    ...session(
+      'session-related-done',
+      'Finish a sample child session',
+      'done',
+      8,
+      'sample project',
+      { id: 'session-current', title: 'Prepare the sample release' },
+    ),
+    task: {
+      id: 'fixture-related-done-task',
+      number: 42,
+      title: 'Finish a sample child session',
+      priority: null,
+    },
+  }
+  const recentDoneSession = session(
+    'session-recent-done',
+    'Finish a recent sample session',
+    'done',
+  )
+  const recentActiveSession = session(
+    'session-recent-active',
+    'Recent active session',
+    'in_progress',
+  )
+  const matchingDoneSession = session(
+    'session-matching-done',
+    'Finish a sample search session',
+    'done',
+  )
+  const matchingActiveSession = session(
+    'session-matching-active',
+    'Sample active search session',
+    'in_progress',
+  )
+  const linkedToClosedTaskSession = {
+    ...session(
+      'session-closed-task',
+      'Sample session with a closed task',
+      'in_progress',
+    ),
+    task: {
+      id: 'fixture-closed-task',
+      number: 43,
+      title: 'Finish a sample task',
+      priority: null,
+      isClosed: true,
+    },
+  }
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      currentSession,
+      relatedDoneSession,
+      recentDoneSession,
+      recentActiveSession,
+      matchingDoneSession,
+      matchingActiveSession,
+      linkedToClosedTaskSession,
+    ],
+  })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  const valueSetter = Reflect.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value',
+  )?.set
+  if (valueSetter === undefined) throw new Error('Input value setter not found')
+  await act(async () => {
+    Reflect.apply(valueSetter, input, ['sample'])
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 200))
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    candidateTitles: Array.from(
+      container.querySelectorAll('.wait-palette-row[role="option"]'),
+      (row) => row.getAttribute('aria-label'),
+    ),
+  })
+  expect(snapshot()).toEqual({
+    candidateTitles: [
+      'Complete a sample dependency',
+      'issue #42 Track a sample concern',
+      'Sample active search session',
+    ],
+  })
+})
+
+it('shows task matches after the WaitPalette search debounce', async () => {
+  const candidates = {
+    related: [],
+    search: [
+      {
+        kind: 'task',
+        reference: 'fixture-search-task',
+        title: 'Find a sample task',
+        state: 'todo',
+        isResolved: false,
+      },
+    ],
+  }
+  const fetchMock = vi.fn<typeof fetch>((input) => {
+    if (
+      requestUrl(input).startsWith('/api/sessions/session-a/wait-candidates')
+    ) {
+      const hasQuery = new URL(
+        requestUrl(input),
+        'http://localhost',
+      ).searchParams.has('q')
+      return Promise.resolve(
+        jsonResponse({
+          related: [],
+          search: hasQuery ? candidates.search : [],
+        }),
+      )
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const currentSession = {
+    ...session('session-a', 'Prepare a sample feature'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare a sample feature',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({ revision: 1, sessions: [currentSession] })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  const valueSetter = Reflect.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value',
+  )?.set
+  if (valueSetter === undefined) throw new Error('Input value setter not found')
+  await act(async () => {
+    Reflect.apply(valueSetter, input, ['sample'])
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 200))
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    candidateTitles: Array.from(
+      container.querySelectorAll('.wait-palette-row[role="option"]'),
+      (row) => row.getAttribute('aria-label'),
+    ),
+    requests: fetchMock.mock.calls
+      .map(([request]) => requestUrl(request))
+      .filter((url) => url.includes('/wait-candidates')),
+  })
+  expect(snapshot()).toEqual({
+    candidateTitles: ['Find a sample task'],
+    requests: [
+      '/api/sessions/session-a/wait-candidates',
+      '/api/sessions/session-a/wait-candidates?q=sample',
+    ],
+  })
+})
+
+it('filters to tq tasks when the search starts with #', async () => {
+  const fetchMock = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.startsWith('/api/sessions/session-current/wait-candidates')) {
+      const hasQuery = new URL(url, 'http://localhost').searchParams.has('q')
+      return Promise.resolve(
+        jsonResponse({
+          related: [
+            {
+              kind: 'task',
+              reference: 'fixture-related-task',
+              title: 'Sketch an imaginary plan',
+              state: 'todo',
+              isResolved: false,
+            },
+            {
+              kind: 'issue',
+              reference:
+                'https://github.com/fictional-team/paper-boat/issues/97',
+              title: 'Build an imaginary tracker',
+              state: 'open',
+              isResolved: false,
+            },
+          ],
+          search: hasQuery
+            ? [
+                {
+                  kind: 'task',
+                  reference: 'fixture-search-task',
+                  title: 'Inspect an imaginary task',
+                  state: 'todo',
+                  isResolved: false,
+                },
+              ]
+            : [],
+        }),
+      )
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const currentSession = {
+    ...session('session-current', 'Prepare an imagined feature'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare an imagined feature',
+      priority: null,
+    },
+  }
+  const matchingSession = {
+    ...session('session-matching', 'Imagined active session'),
+    task: {
+      id: 'fixture-matching-task',
+      number: 42,
+      title: 'Imagined active task',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({ revision: 1, sessions: [currentSession, matchingSession] })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  const valueSetter = Reflect.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value',
+  )?.set
+  if (valueSetter === undefined) throw new Error('Input value setter not found')
+  await act(async () => {
+    Reflect.apply(valueSetter, input, ['#imaginary'])
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 200))
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    groups: Array.from(
+      container.querySelectorAll<HTMLElement>('.wait-palette-group'),
+      (group) => ({
+        title: group.getAttribute('aria-label'),
+        candidateNames: Array.from(
+          group.querySelectorAll<HTMLElement>(
+            '.wait-palette-row[role="option"]',
+          ),
+          (row) => row.getAttribute('aria-label'),
+        ),
+      }),
+    ),
+    filterHint:
+      container.querySelector('.wait-palette-filter-hint')?.textContent ?? null,
+    requests: fetchMock.mock.calls
+      .map(([request]) => requestUrl(request))
+      .filter((url) => url.includes('/wait-candidates')),
+  })
+  expect(snapshot()).toEqual({
+    groups: [
+      {
+        title: 'TQ TASKS',
+        candidateNames: [
+          'Sketch an imaginary plan',
+          'Inspect an imaginary task',
+        ],
+      },
+    ],
+    filterHint: '# tq task',
+    requests: [
+      '/api/sessions/session-current/wait-candidates',
+      '/api/sessions/session-current/wait-candidates?q=imaginary',
+    ],
+  })
+})
+
+it('keeps the selection and palette open when saving wait conditions fails', async () => {
+  const candidates = {
+    related: [
+      {
+        kind: 'task',
+        reference: 'fixture-target-task',
+        title: 'Complete a sample dependency',
+        state: 'in_progress',
+        isResolved: false,
+      },
+    ],
+    search: [],
+  }
+  const fetchMock = vi.fn<typeof fetch>((input, init) => {
+    if (requestUrl(input) === '/api/sessions/session-a/wait-candidates') {
+      return Promise.resolve(jsonResponse(candidates))
+    }
+    if (
+      requestUrl(input) === '/api/sessions/session-a/later' &&
+      init?.method === 'POST'
+    ) {
+      return Promise.resolve(jsonResponse({ error: 'Request failed' }, 500))
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const currentSession = {
+    ...session('session-a', 'Prepare a sample feature'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare a sample feature',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({ revision: 1, sessions: [currentSession] })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+  const taskRow = container.querySelector<HTMLElement>(
+    '.wait-palette-row[role="option"]',
+  )
+  if (taskRow === null)
+    throw new Error('The related task candidate was not rendered')
+  await act(async () => {
+    taskRow.click()
+    await flushAsyncState()
+  })
+  await act(async () => {
+    const waitButton =
+      container.querySelector<HTMLButtonElement>('.wait-palette-wait')
+    if (waitButton === null) throw new Error('Wait action was not rendered')
+    waitButton.click()
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    alert: container.querySelector('[role="alert"]')?.textContent ?? null,
+    paletteOpen: container.querySelector('.wait-palette') !== null,
+    selectedCandidateTitles: Array.from(
+      container.querySelectorAll('.wait-palette-chip-title'),
+      (title) => title.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    alert: 'Could not save the wait conditions.',
+    paletteOpen: true,
+    selectedCandidateTitles: ['Complete a sample dependency'],
+  })
+})
+
+it('keeps WaitPalette open and disables Wait while saving', async () => {
+  const candidates = {
+    related: [
+      {
+        kind: 'task',
+        reference: 'fixture-target-task',
+        title: 'Complete a sample dependency',
+        state: 'in_progress',
+        isResolved: false,
+      },
+    ],
+    search: [],
+  }
+  let resolveWaitPost!: (response: Response) => void
+  const waitPost = new Promise<Response>((resolve) => {
+    resolveWaitPost = resolve
+  })
+  const fetchMock = vi.fn<typeof fetch>((input, init) => {
+    if (requestUrl(input) === '/api/sessions/session-a/wait-candidates') {
+      return Promise.resolve(jsonResponse(candidates))
+    }
+    if (
+      requestUrl(input) === '/api/sessions/session-a/later' &&
+      init?.method === 'POST'
+    ) {
+      return waitPost
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const currentSession = {
+    ...session('session-a', 'Prepare a sample feature'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare a sample feature',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({ revision: 1, sessions: [currentSession] })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+  const taskRow = container.querySelector<HTMLElement>(
+    '.wait-palette-row[role="option"]',
+  )
+  if (taskRow === null)
+    throw new Error('The related task candidate was not rendered')
+  await act(async () => {
+    taskRow.click()
+    await flushAsyncState()
+  })
+  await act(async () => {
+    const waitButton =
+      container.querySelector<HTMLButtonElement>('.wait-palette-wait')
+    if (waitButton === null) throw new Error('Wait action was not rendered')
+    waitButton.click()
+    await flushAsyncState()
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  await act(async () => {
+    dispatchKey(input, 'Escape')
+    await flushAsyncState()
+  })
+
+  const snapshot = () => {
+    const waitButton =
+      container.querySelector<HTMLButtonElement>('.wait-palette-wait')
+    return {
+      paletteOpen: container.querySelector('.wait-palette') !== null,
+      waitButtonDisabled: waitButton?.disabled ?? null,
+      waitButtonLabel: waitButton?.textContent ?? null,
+    }
+  }
+  expect(snapshot()).toEqual({
+    paletteOpen: true,
+    waitButtonDisabled: true,
+    waitButtonLabel: 'Saving…⌘ ↵',
+  })
+
+  await act(async () => {
+    resolveWaitPost(new Response(null, { status: 204 }))
+    await flushAsyncState()
+  })
+})
+
+it('selects a WaitPalette candidate with the keyboard', async () => {
+  const candidates = {
+    related: [
+      {
+        kind: 'task',
+        reference: 'fixture-target-task',
+        title: 'Complete a sample dependency',
+        state: 'in_progress',
+        isResolved: false,
+      },
+    ],
+    search: [],
+  }
+  const fetchMock = vi.fn<typeof fetch>((input) => {
+    if (requestUrl(input) === '/api/sessions/session-a/wait-candidates') {
+      return Promise.resolve(jsonResponse(candidates))
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const currentSession = {
+    ...session('session-a', 'Prepare a sample feature'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare a sample feature',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({ revision: 1, sessions: [currentSession] })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  await act(async () => {
+    dispatchKey(input, 'ArrowDown')
+    await flushAsyncState()
+  })
+  const activeRow = container.querySelector<HTMLElement>(
+    '.wait-palette-row[data-active="true"]',
+  )
+  if (activeRow === null)
+    throw new Error('Active candidate row was not rendered')
+  await act(async () => {
+    dispatchKey(input, ' ')
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    activeCandidateTitles: Array.from(
+      container.querySelectorAll<HTMLElement>(
+        '.wait-palette-row[data-active="true"]',
+      ),
+      (row) => row.getAttribute('aria-label'),
+    ),
+    selectedCandidateTitles: Array.from(
+      container.querySelectorAll('.wait-palette-chip-title'),
+      (title) => title.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    activeCandidateTitles: ['Complete a sample dependency'],
+    selectedCandidateTitles: ['Complete a sample dependency'],
+  })
+})
+
+it('shows candidate loading and save errors together', async () => {
+  const candidates = {
+    related: [
+      {
+        kind: 'task',
+        reference: 'fixture-target-task',
+        title: 'Complete a sample dependency',
+        state: 'in_progress',
+        isResolved: false,
+      },
+    ],
+    search: [],
+  }
+  const fetchMock = vi.fn<typeof fetch>((input, init) => {
+    const url = requestUrl(input)
+    if (url.startsWith('/api/sessions/session-a/wait-candidates')) {
+      const hasQuery = new URL(url, 'http://localhost').searchParams.has('q')
+      return Promise.resolve(
+        hasQuery
+          ? jsonResponse({ error: 'Request failed' }, 500)
+          : jsonResponse(candidates),
+      )
+    }
+    if (url === '/api/sessions/session-a/later' && init?.method === 'POST') {
+      return Promise.resolve(jsonResponse({ error: 'Request failed' }, 500))
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const currentSession = {
+    ...session('session-a', 'Prepare a sample feature'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare a sample feature',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({ revision: 1, sessions: [currentSession] })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+  const candidate = Array.from(
+    container.querySelectorAll<HTMLElement>('.wait-palette-row[role="option"]'),
+  ).find(
+    (row) =>
+      row
+        .getAttribute('aria-label')
+        ?.endsWith('Complete a sample dependency') === true,
+  )
+  if (candidate === undefined) {
+    throw new Error('The related task candidate was not rendered')
+  }
+  await act(async () => {
+    candidate.click()
+    await flushAsyncState()
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  const valueSetter = Reflect.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value',
+  )?.set
+  if (valueSetter === undefined) throw new Error('Input value setter not found')
+  await act(async () => {
+    Reflect.apply(valueSetter, input, ['unmatched'])
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 200))
+    await flushAsyncState()
+  })
+  await act(async () => {
+    const waitButton =
+      container.querySelector<HTMLButtonElement>('.wait-palette-wait')
+    if (waitButton === null) throw new Error('Wait action was not rendered')
+    waitButton.click()
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    alerts: Array.from(
+      container.querySelectorAll('.wait-palette [role="alert"]'),
+      (alert) => alert.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    alerts: [
+      'Could not load wait candidates.',
+      'Could not save the wait conditions.',
+    ],
+  })
+})
+
+it('returns focus to the Later wait action after Escape closes WaitPalette', async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockImplementation(mockSessionActionFetch)
+  vi.stubGlobal('fetch', fetchMock)
+  renderApp()
+  const currentSession = {
+    ...session('session-a', 'First session'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'First session',
+      priority: null,
+    },
+  }
+  publishSessions({
+    revision: 1,
+    sessions: [currentSession],
+  })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  const laterWaitAction =
+    container.querySelector<HTMLButtonElement>('.later-menu-until')
+  if (laterWaitAction === null)
+    throw new Error('Later wait action was not rendered')
+  await act(async () => {
+    laterWaitAction.click()
+    await flushAsyncState()
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  await act(async () => {
+    dispatchKey(input, 'Escape')
+    await flushAsyncState()
+  })
+
+  const currentWaitAction =
+    container.querySelector<HTMLButtonElement>('.later-menu-until')
+  const snapshot = () => ({
+    focusReturnedToLater: document.activeElement === currentWaitAction,
+    laterMenuOpen: container.querySelector('.later-menu') !== null,
+    waitPaletteOpen: container.querySelector('.wait-palette') !== null,
+  })
+  expect(snapshot()).toEqual({
+    focusReturnedToLater: true,
+    laterMenuOpen: true,
+    waitPaletteOpen: false,
   })
 })
 
@@ -6787,7 +8537,7 @@ it('disables Back now and preset shortcuts while a Later request is pending', as
   })
 
   expect(snapshot()).toEqual({
-    menuItemsDisabled: [true, true, true, true, true, true],
+    menuItemsDisabled: [true, true, true, true, true, true, true],
     requests: [
       [
         '/api/sessions/session-later/later',
@@ -6939,7 +8689,7 @@ it('accepts a new Later preset after a failed request reloads its menu', async (
   })
   expect(menuSnapshot()).toEqual({
     isOpen: true,
-    disabledItems: [false, false, false, false, false],
+    disabledItems: [false, false, false, false, false, false],
   })
   await act(async () => {
     dispatchKey(window, '2')
@@ -7071,7 +8821,7 @@ it.each([
 
   expect(snapshot()).toEqual({
     message: 'Could not load return times.',
-    disabled: [true, true, true, true, true],
+    disabled: [true, true, true, true, true, false],
   })
 })
 

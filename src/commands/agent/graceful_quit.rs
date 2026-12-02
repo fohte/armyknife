@@ -41,6 +41,8 @@ impl GracefulQuitRequester for LibcSignalSender {
             if Instant::now() >= deadline {
                 return Ok(false);
             }
+            // This polls PID liveness after Ctrl-D; the kqueue process-exit wait can wake on macOS.
+            // ast-grep-ignore: no-polling-timer
             thread::sleep(EXIT_POLL_INTERVAL);
         }
     }

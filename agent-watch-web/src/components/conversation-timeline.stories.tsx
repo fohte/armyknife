@@ -116,10 +116,16 @@ const mergedMessages: ChatItem[] = [
 
 function ConversationTimelineStory({
   actions,
+  gapCount = 0,
+  gapLoading = false,
+  gapLoadingCount = gapCount,
   isMobile,
   messages,
 }: {
   actions: readonly AsyncAction[]
+  gapCount?: number
+  gapLoading?: boolean
+  gapLoadingCount?: number
   isMobile: boolean
   messages: readonly ChatItem[]
 }) {
@@ -158,8 +164,14 @@ function ConversationTimelineStory({
         hasOlderMessages={false}
         loading={false}
         loadingOlder={false}
+        isMobile={isMobile}
         messageCount={messageRows.length}
         messages={messageRows}
+        gapCount={gapCount}
+        gapStart={messageRows.length + 1}
+        gapLoading={gapLoading}
+        gapLoadingCount={gapLoadingCount}
+        onLoadNewer={() => undefined}
         onLoadOlder={() => undefined}
         onRetry={() => undefined}
         onScroll={() => undefined}
@@ -250,3 +262,30 @@ export const IPhoneConversationShowsMergedResultsAtTheirStartPositions: Story =
     args: { actions: mergedActions, isMobile: true, messages: mergedMessages },
     decorators: [iPhoneViewportDecorator],
   }
+
+export const DesktopConversationShowsMessagesNotLoadedInTheGap: Story = {
+  name: 'The conversation marks messages that are missing from the gap',
+  args: { gapCount: 34 },
+}
+
+export const DesktopConversationShowsTheGapLoading: Story = {
+  name: 'The conversation shows the current page count while loading the gap',
+  args: { gapCount: 101, gapLoading: true, gapLoadingCount: 100 },
+}
+
+export const IPhoneConversationShowsMessagesNotLoadedInTheGap: Story = {
+  name: 'The iPhone conversation marks messages missing from the gap',
+  args: { gapCount: 34, isMobile: true },
+  decorators: [iPhoneViewportDecorator],
+}
+
+export const IPhoneConversationShowsTheGapLoading: Story = {
+  name: 'The iPhone conversation shows the current page count while loading',
+  args: {
+    gapCount: 101,
+    gapLoading: true,
+    gapLoadingCount: 100,
+    isMobile: true,
+  },
+  decorators: [iPhoneViewportDecorator],
+}

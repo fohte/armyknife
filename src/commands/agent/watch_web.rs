@@ -67,6 +67,10 @@ const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(super) static SERVER_INSTANCE_ID: LazyLock<String> =
     LazyLock::new(|| uuid::Uuid::new_v4().to_string());
 
+pub(super) fn last_message_id(session_id: &str, user_message: bool) -> Result<Option<String>> {
+    messages::last_message_id(session_id, user_message)
+}
+
 fn is_invalid_session_id_error(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<CcError>()
