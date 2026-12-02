@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1073](https://github.com/fohte/armyknife/compare/v0.1.1072...v0.1.1073) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent:** handle orphaned Codex sessions ([#2589](https://github.com/fohte/armyknife/issues/2589)) ([97741d5](https://github.com/fohte/armyknife/commit/97741d50acc8719c89326768beb11cb898fa26c9))
+
 ## [0.1.1072](https://github.com/fohte/armyknife/compare/v0.1.1071...v0.1.1072) (2026-12-02)
 
 
