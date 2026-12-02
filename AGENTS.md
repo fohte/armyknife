@@ -20,7 +20,7 @@ See [docs/architecture.md](docs/architecture.md).
 - Test (for humans): `mise run test` (runs tests in srt sandbox to prevent filesystem side effects)
 - Agent test policy: Do not run tests locally, including `cargo test`, `mise run test`, `cargo llvm-cov`, and Vitest or browser tests in `agent-watch-web` and `agent-watch-desktop`. Push changes, open a PR, and verify test results with `gh pr checks`.
 - Formatting and linting run automatically via lefthook pre-commit
-- Coverage: `cargo llvm-cov` (generates lcov.info, uploaded to Codecov in CI)
+- Coverage (CI): `cargo llvm-cov` generates lcov.info for upload to Codecov.
 
 ## Architecture
 
