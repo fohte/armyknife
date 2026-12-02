@@ -44,6 +44,8 @@ use self::blocker_summary::{
 };
 mod sorting;
 use self::sorting::sort_session_views;
+mod recent_ended;
+use self::recent_ended::recent_ended_session_ids;
 use super::blockers::SessionBlockerView;
 mod project;
 #[cfg(test)]
@@ -117,8 +119,6 @@ struct SessionRowView {
     engine: Engine,
     work_type: Option<String>,
     category: SessionCategory,
-    #[serde(skip_serializing_if = "is_false")]
-    is_ended: bool,
     kind: Option<SessionKind>,
     title: String,
     preview: Option<String>,
@@ -146,7 +146,6 @@ impl SessionRowView {
             engine: session.engine,
             work_type: session.work_type.clone(),
             category: details.category,
-            is_ended: session.status == SessionStatus::Ended,
             kind: details.kind,
             title: details.title,
             preview: details.preview,
@@ -156,10 +155,6 @@ impl SessionRowView {
             vibe_mode: details.vibe_mode,
         }
     }
-}
-
-fn is_false(value: &bool) -> bool {
-    !value
 }
 
 fn session_pull_request_view(pull_request: &SessionPullRequestInfo) -> SessionPullRequestView {
@@ -198,6 +193,8 @@ struct SessionView {
     #[serde(flatten)]
     row: SessionRowView,
     is_paused: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_ended: Option<bool>,
     activity_status: SessionActivityStatus,
     waiting_reason: Option<String>,
     waiting_for_background_tasks: bool,
@@ -510,6 +507,8 @@ async fn list_sessions<S: SessionSource>(
         .iter()
         .map(|session| session.session_id.clone())
         .collect::<HashSet<_>>();
+    let recent_ended_session_ids =
+        recent_ended_session_ids(&snapshot.all_sessions, &snapshot.closed_session_ids);
     response_sessions.extend(
         snapshot
             .all_sessions
@@ -517,9 +516,10 @@ async fn list_sessions<S: SessionSource>(
             .filter(|session| {
                 session.status == SessionStatus::Ended
                     && !snapshot.closed_session_ids.contains(&session.session_id)
-                    && (snapshot
-                        .unanswered_todo_titles
-                        .contains_key(&session.session_id)
+                    && (recent_ended_session_ids.contains(&session.session_id)
+                        || snapshot
+                            .unanswered_todo_titles
+                            .contains_key(&session.session_id)
                         || snapshot
                             .folded_todo_summaries
                             .contains_key(&session.session_id))
@@ -780,6 +780,7 @@ async fn list_sessions<S: SessionSource>(
                     },
                 ),
                 is_paused: session.status == SessionStatus::Paused,
+                is_ended: (session.status == SessionStatus::Ended).then_some(true),
                 activity_status: if matches!(
                     display_status,
                     DisplayStatus::Running | DisplayStatus::Background
@@ -3968,6 +3969,40 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
+    async fn recently_ended_sessions_remain_in_the_session_feed(mut source: TestSessionSource) {
+        source.sessions.clear();
+        source.all_sessions.truncate(1);
+        source.all_sessions[0].status = SessionStatus::Ended;
+        source.all_sessions[0].last_prompted_at = Some(Utc.timestamp_opt(1_050, 0).unwrap());
+
+        let mut expected = expected_response(
+            "later",
+            Some("1970-01-01T01:18:20Z"),
+            true,
+            ExpectedSessionDetails {
+                kind: None,
+                category_when_not_later: "done",
+                is_paused: false,
+                unread: false,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 50,
+                can_open_in_terminal: true,
+            },
+        );
+        expected["sessions"][0]["lastPromptedAt"] = serde_json::json!("1970-01-01T00:17:30Z");
+        expected["sessions"][0]["isEnded"] = serde_json::json!(true);
+
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
+    }
+
+    #[rstest]
+    #[tokio::test]
     async fn explicit_close_keeps_an_ended_session_with_an_unanswered_todo_out_of_the_feed(
         mut source: TestSessionSource,
     ) {
@@ -4287,6 +4322,9 @@ mod tests {
         expected["sessions"][0]["activityStatus"] = serde_json::json!(case.activity_status);
         if let Some(waiting_reason) = case.waiting_reason {
             expected["sessions"][0]["waitingReason"] = serde_json::json!(waiting_reason);
+        }
+        if case.session_status == SessionStatus::Ended {
+            expected["sessions"][0]["isEnded"] = serde_json::json!(true);
         }
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));

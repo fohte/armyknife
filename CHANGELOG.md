@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1063](https://github.com/fohte/armyknife/compare/v0.1.1062...v0.1.1063) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** hide ended sessions in Inbox ([#2568](https://github.com/fohte/armyknife/issues/2568)) ([b63195d](https://github.com/fohte/armyknife/commit/b63195d2cd05cc6c511e05939678ad0c29f545f0))
+
 ## [0.1.1062](https://github.com/fohte/armyknife/compare/v0.1.1061...v0.1.1062) (2026-12-02)
 
 

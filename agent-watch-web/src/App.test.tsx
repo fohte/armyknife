@@ -333,6 +333,46 @@ it('keeps the Board updated from the session feed while it is active', () => {
   })
 })
 
+it('keeps ended sessions out of Board projects and work-type navigation', () => {
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      {
+        ...session(
+          'ended-session',
+          'Ended session',
+          'needs_action',
+          8,
+          'ended project',
+          null,
+          [],
+          'ended-work-type',
+        ),
+        isEnded: true,
+      },
+    ],
+    workTypeNavLabels: { 'ended-work-type': 'Ended type' },
+  })
+
+  act(() => {
+    dispatchKey(window, 'B', { shiftKey: true })
+  })
+
+  const snapshot = () => ({
+    boardProjects: Array.from(
+      container.querySelectorAll<HTMLElement>('.board-project'),
+      (project) => project.getAttribute('aria-label'),
+    ),
+    workTypeSessionTitles: Array.from(
+      container.querySelectorAll('.work-type-nav .session-title'),
+      (title) => title.textContent,
+    ),
+  })
+
+  expect(snapshot()).toEqual({ boardProjects: [], workTypeSessionTitles: [] })
+})
+
 it('hides quiet projects by default and lets the filter reveal them', () => {
   renderApp()
   publishSessions({
@@ -810,6 +850,61 @@ it('keeps waiting sessions from the feed visible in the Inbox', () => {
       (title) => title.textContent,
     ),
   ).toEqual(['Wait for the build'])
+})
+
+it.each([
+  ['desktop', renderApp],
+  ['mobile', renderMobileApp],
+])('keeps ended sessions out of the %s Inbox', (_device, render) => {
+  render()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      {
+        ...session('ended-session', 'Ended session'),
+        isEnded: true,
+        lastPromptedAt: '2026-01-01T00:00:00Z',
+      },
+    ],
+  })
+
+  expect(
+    Array.from(
+      container.querySelectorAll('.inbox-view .session-title'),
+      (title) => title.textContent,
+    ),
+  ).toEqual([])
+})
+
+it('keeps an ended starred session in Recent instead of Today', () => {
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      {
+        ...session('ended-session', 'Ended session'),
+        isEnded: true,
+        isToday: true,
+        lastPromptedAt: '2026-01-01T00:00:00Z',
+      },
+    ],
+  })
+
+  const snapshot = () => ({
+    todayTitles: Array.from(
+      container.querySelectorAll('.today-nav .session-title'),
+      (title) => title.textContent,
+    ),
+    recentTitles: Array.from(
+      container.querySelectorAll('.recent-nav .session-title'),
+      (title) => title.textContent,
+    ),
+  })
+
+  expect(snapshot()).toEqual({
+    todayTitles: [],
+    recentTitles: ['Ended session'],
+  })
 })
 
 it('reveals a selected Waiting session beyond the Inbox row limit', () => {
