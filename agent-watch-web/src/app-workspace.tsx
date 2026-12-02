@@ -1,4 +1,4 @@
-import { type Dispatch, type SetStateAction, useRef } from 'react'
+import { type Dispatch, type SetStateAction, useCallback, useRef } from 'react'
 
 import { AppWorkspaceLaterOverlays } from '#app-workspace-later-overlays'
 import type { BoardProject, WorkTypeNavGroup } from '#board-model'
@@ -153,6 +153,17 @@ export function AppWorkspace({
   paletteShortcut,
 }: AppWorkspaceProps) {
   const mainFocusRef = useRef<HTMLElement>(null)
+  const inboxSelectRef = useRef<(id: string) => void>(() => undefined)
+  inboxSelectRef.current = (id) => {
+    if (state.newSessionMode === 'form') {
+      actions.switchFromNewSessionToSession(id, true)
+      return
+    }
+    actions.openConversation(id)
+  }
+  const onSelectInboxSession = useCallback((id: string) => {
+    inboxSelectRef.current(id)
+  }, [])
   const closeConfirmationSession = state.closeConfirmationSession
   const mobileUpdateNotice =
     state.isMobile && updateNoticeVersion !== null ? (
@@ -196,13 +207,7 @@ export function AppWorkspace({
     onShowMoreWaiting: () => {
       actions.setShowAllWaiting(true)
     },
-    onSelect: (id: string) => {
-      if (state.newSessionMode === 'form') {
-        actions.switchFromNewSessionToSession(id, true)
-        return
-      }
-      actions.openConversation(id)
-    },
+    onSelect: onSelectInboxSession,
     onLater: actions.onLater,
     onCloseSession: actions.requestCloseSession,
     laterExpanded: state.laterExpanded,

@@ -12,7 +12,10 @@ import {
   useAgentUsageContext,
 } from '#components/agent-usage-context'
 import { SessionConversationCacheProvider } from '#components/session-conversation-cache'
-import { SessionElapsedStartedAtProvider } from '#components/session-elapsed-context'
+import {
+  createSessionElapsedStore,
+  SessionElapsedStoreProvider,
+} from '#components/session-elapsed-context'
 import { startFreezeProfiler } from '#freeze-profiler'
 import { useMobileLayout, useSessionMobileNavigation } from '#mobile-layout'
 import { startSessionFeed } from '#session-feed'
@@ -79,6 +82,7 @@ function AppContent() {
     setDoneExpanded,
   } = useMobileLayout()
   const [sessions, setSessions] = useState<Session[]>([])
+  const [sessionElapsedStore] = useState(createSessionElapsedStore)
   const {
     pendingOperations,
     optimisticSessions,
@@ -86,7 +90,7 @@ function AppContent() {
     runSessionOperation,
     recordSessionSnapshot,
   } = useAppSessionOperations(sessions)
-  const { nowMs, setNowMs } = useLaterDeadlineClock(optimisticSessions)
+  const { nowMs } = useLaterDeadlineClock(optimisticSessions)
   const [workTypeNavLabels, setWorkTypeNavLabels] = useState<
     Record<string, string>
   >({})
@@ -278,6 +282,16 @@ function AppContent() {
       startSessionFeed(
         (response, changedSessionIds) => {
           const receivedAt = Date.now()
+          const responseSessionsById = new Map(
+            response.sessions.map((session) => [session.id, session]),
+          )
+          for (const sessionId of changedSessionIds) {
+            if (responseSessionsById.has(sessionId)) {
+              sessionElapsedStore.setStartedAt(sessionId, receivedAt)
+            } else {
+              sessionElapsedStore.remove(sessionId)
+            }
+          }
           recordSessionSnapshot(response.sessions)
           setWorkTypeNavLabels(response.workTypeNavLabels ?? {})
           setSessions(
@@ -292,7 +306,6 @@ function AppContent() {
           )
           recordSessionChanges(changedSessionIds)
           setSessionsReceivedAt(receivedAt)
-          setNowMs(receivedAt)
           setLoaded(true)
         },
         setError,
@@ -305,6 +318,7 @@ function AppContent() {
       ),
     [
       recordSessionSnapshot,
+      sessionElapsedStore,
       onUsage,
       onUsageError,
       notifyReviewDocumentsChanged,
@@ -487,7 +501,7 @@ function AppContent() {
     [closeMobileNav, selectInboxSavedView],
   )
   return (
-    <SessionElapsedStartedAtProvider value={sessionsReceivedAt}>
+    <SessionElapsedStoreProvider store={sessionElapsedStore}>
       <AppWorkspace
         state={{
           isMobile,
@@ -602,6 +616,6 @@ function AppContent() {
         newSession={newSession}
         paletteShortcut={getCommandPaletteShortcut(navigator.platform)}
       />
-    </SessionElapsedStartedAtProvider>
+    </SessionElapsedStoreProvider>
   )
 }

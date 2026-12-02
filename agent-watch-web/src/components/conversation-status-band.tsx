@@ -14,6 +14,7 @@ import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
 type ConversationStatusBandProps = {
   state: ConversationStatusBandState | null
   elapsedSeconds: number
+  sessionId?: string | undefined
   activeTool: ToolOperation | undefined
   backgroundTasks: readonly BackgroundTask[]
   isMobile?: boolean
@@ -35,8 +36,14 @@ const statusLabels: Record<ConversationStatusBandState['kind'], string> = {
   waiting: 'Waiting',
 }
 
-function WorkingTitle({ elapsedSeconds }: { elapsedSeconds: number }) {
-  const startedAt = useSessionElapsedStartedAt()
+function WorkingTitle({
+  elapsedSeconds,
+  sessionId,
+}: {
+  elapsedSeconds: number
+  sessionId?: string | undefined
+}) {
+  const startedAt = useSessionElapsedStartedAt(sessionId)
   if (startedAt === null) {
     return <>Working · {formatElapsedTime(elapsedSeconds)}</>
   }
@@ -61,6 +68,7 @@ function LiveWorkingTitle({
 export function ConversationStatusBand({
   state,
   elapsedSeconds,
+  sessionId,
   activeTool,
   backgroundTasks,
   isMobile = false,
@@ -80,7 +88,7 @@ export function ConversationStatusBand({
     isReview || state.kind === 'question' || state.kind === 'permission'
   const title =
     state.kind === 'working' ? (
-      <WorkingTitle elapsedSeconds={elapsedSeconds} />
+      <WorkingTitle elapsedSeconds={elapsedSeconds} sessionId={sessionId} />
     ) : state.kind === 'background-tasks' ? (
       `Background tasks (${String(backgroundTasks.length)})`
     ) : (

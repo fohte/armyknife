@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from 'react'
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 
 import { buildBoardProjects, buildWorkTypeNavGroups } from '#board-model'
 import {
@@ -30,47 +30,44 @@ export function useAppSessionProjection({
   view,
   setError,
 }: UseAppSessionProjectionOptions) {
-  const sessionsWithElapsedTime = useMemo(
+  const expiredSessionCache = useRef(new WeakMap<Session, Session>())
+  const projectedSessions = useMemo(
     () =>
       optimisticSessions.map((session) => {
         const deadlinePassed =
           session.category === 'later' &&
           session.laterUntil !== null &&
           session.laterUntil !== undefined &&
-          Date.parse(session.laterUntil) <= nowMs
-        return {
+          Date.parse(session.laterUntil) <= Math.max(nowMs, Date.now())
+        if (!deadlinePassed) return session
+        const cached = expiredSessionCache.current.get(session)
+        if (cached !== undefined) return cached
+        const projected = {
           ...session,
-          category: deadlinePassed
-            ? (session.categoryWhenNotLater ?? 'needs_action')
-            : session.category,
-          elapsedSeconds: session.elapsedSeconds,
+          category: session.categoryWhenNotLater ?? 'needs_action',
         }
+        expiredSessionCache.current.set(session, projected)
+        return projected
       }),
     [nowMs, optimisticSessions],
   )
   const todaySessions = useMemo(
-    () => sessionsWithElapsedTime.filter((session) => session.isToday === true),
-    [sessionsWithElapsedTime],
+    () => projectedSessions.filter((session) => session.isToday === true),
+    [projectedSessions],
   )
   const orderedSessions = useMemo(
     () => [
-      ...sessionsWithElapsedTime.filter(
+      ...projectedSessions.filter(
         (session) => session.category === 'needs_action',
       ),
-      ...sessionsWithElapsedTime.filter(
-        (session) => session.category === 'later',
-      ),
-      ...sessionsWithElapsedTime.filter(
-        (session) => session.category === 'waiting',
-      ),
-      ...sessionsWithElapsedTime.filter(
+      ...projectedSessions.filter((session) => session.category === 'later'),
+      ...projectedSessions.filter((session) => session.category === 'waiting'),
+      ...projectedSessions.filter(
         (session) => session.category === 'in_progress',
       ),
-      ...sessionsWithElapsedTime.filter(
-        (session) => session.category === 'done',
-      ),
+      ...projectedSessions.filter((session) => session.category === 'done'),
     ],
-    [sessionsWithElapsedTime],
+    [projectedSessions],
   )
   const inboxFilters = useMemo(
     () => parseInboxFilterQuery(inboxFilterQuery),
@@ -82,7 +79,7 @@ export function useAppSessionProjection({
   )
   const normalizedInboxFilterQuery = formatInboxFilterQuery(inboxFilters)
   const savedViews = useSavedInboxViews(
-    sessionsWithElapsedTime,
+    projectedSessions,
     normalizedInboxFilterQuery,
     view === 'inbox',
     setError,
@@ -95,19 +92,19 @@ export function useAppSessionProjection({
     [filteredOrderedSessions, laterExpanded],
   )
   const projects = useMemo(
-    () => buildBoardProjects(sessionsWithElapsedTime),
-    [sessionsWithElapsedTime],
+    () => buildBoardProjects(projectedSessions),
+    [projectedSessions],
   )
   const workTypeNavGroups = useMemo(
-    () => buildWorkTypeNavGroups(sessionsWithElapsedTime, workTypeNavLabels),
-    [sessionsWithElapsedTime, workTypeNavLabels],
+    () => buildWorkTypeNavGroups(projectedSessions, workTypeNavLabels),
+    [projectedSessions, workTypeNavLabels],
   )
   const needsActionCount = filteredOrderedSessions.filter(
     (session) => session.category === 'needs_action',
   ).length
 
   return {
-    sessionsWithElapsedTime,
+    sessionsWithElapsedTime: projectedSessions,
     todaySessions,
     orderedSessions,
     navigableSessions,
