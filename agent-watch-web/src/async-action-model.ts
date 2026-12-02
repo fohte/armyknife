@@ -34,6 +34,9 @@ export type AsyncActionStatus =
   | 'launching'
   | 'launched'
   | 'launchFailed'
+  | 'untilDoneResumed'
+  | 'untilDoneFailed'
+  | 'untilDoneNotifying'
 
 export type AsyncAction = {
   id: number
@@ -49,6 +52,7 @@ export type AsyncAction = {
     | 'undelivered_message'
     | 'review_document'
     | 'launch'
+    | 'until_done'
   status: AsyncActionStatus
   command?: string
   initialMessage?: string
@@ -100,6 +104,8 @@ export type AsyncActionOutcome =
     }
   | { status: 'launched' }
   | { status: 'launchFailed'; error: string }
+  | { status: 'untilDoneResumed' }
+  | { status: 'untilDoneFailed'; error: string }
   | {
       status:
         'mergeFailed' | 'closeFailed' | 'rewindFailed' | 'resumeRetryFailed'
@@ -127,6 +133,7 @@ type StartAsyncActionBaseOptions = {
   pullRequestHeadSha?: string
   timelineIndex?: number
   createdAt?: number
+  showToast?: boolean
   run: () => Promise<AsyncActionOutcome>
   onRetry?: (retry: () => void, actionId: number) => void
   onCloseKeepWorktree?: () => void
@@ -140,11 +147,11 @@ type StartAsyncActionBaseOptions = {
 
 export type StartAsyncActionOptions =
   | (StartAsyncActionBaseOptions & {
-      kind: 'launch'
+      kind: 'launch' | 'until_done'
       onOpenSession: () => void
     })
   | (StartAsyncActionBaseOptions & {
-      kind: Exclude<AsyncAction['kind'], 'launch'>
+      kind: Exclude<AsyncAction['kind'], 'launch' | 'until_done'>
     })
 
 export function isAsyncActionFailureStatus(status: AsyncActionStatus) {
@@ -162,7 +169,8 @@ export function isAsyncActionFailureStatus(status: AsyncActionStatus) {
     status === 'reviewDocumentActionFailed' ||
     status === 'prConflict' ||
     status === 'draftConflict' ||
-    status === 'launchFailed'
+    status === 'launchFailed' ||
+    status === 'untilDoneFailed'
   )
 }
 
@@ -176,7 +184,8 @@ export function isAsyncActionRunningStatus(status: AsyncActionStatus) {
     status === 'undeliveredMessageActionRunning' ||
     status === 'runningCommand' ||
     status === 'reviewDocumentActionRunning' ||
-    status === 'launching'
+    status === 'launching' ||
+    status === 'untilDoneNotifying'
   )
 }
 
@@ -205,5 +214,7 @@ export function runningStatusFor(kind: AsyncAction['kind']): AsyncActionStatus {
       return 'reviewDocumentActionRunning'
     case 'launch':
       return 'launching'
+    case 'until_done':
+      return 'untilDoneNotifying'
   }
 }

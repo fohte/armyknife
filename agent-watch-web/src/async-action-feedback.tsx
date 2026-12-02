@@ -90,13 +90,19 @@ export function AsyncActionFeedbackProvider({
   }, [])
 
   const runAction = useCallback(
-    async (id: number, run: () => Promise<AsyncActionOutcome>) => {
+    async (
+      id: number,
+      run: () => Promise<AsyncActionOutcome>,
+      showToast = true,
+    ) => {
       const timer = timers.current.get(id)
       if (timer !== undefined) clearTimeout(timer)
       timers.current.delete(id)
-      setToastIds((current) =>
-        current.includes(id) ? current : [id, ...current],
-      )
+      if (showToast) {
+        setToastIds((current) =>
+          current.includes(id) ? current : [id, ...current],
+        )
+      }
       setActions((current) =>
         current.map((action) => {
           if (action.id !== id) return action
@@ -149,15 +155,17 @@ export function AsyncActionFeedbackProvider({
         }),
       )
       if (
-        outcome.status === 'merged' ||
-        outcome.status === 'alreadyMerged' ||
-        outcome.status === 'queued' ||
-        outcome.status === 'closed' ||
-        outcome.status === 'rewound' ||
-        outcome.status === 'resumeRetried' ||
-        outcome.status === 'ranCommand' ||
-        outcome.status === 'reviewDocumentActionSucceeded' ||
-        outcome.status === 'launched'
+        showToast &&
+        (outcome.status === 'merged' ||
+          outcome.status === 'alreadyMerged' ||
+          outcome.status === 'queued' ||
+          outcome.status === 'closed' ||
+          outcome.status === 'rewound' ||
+          outcome.status === 'resumeRetried' ||
+          outcome.status === 'ranCommand' ||
+          outcome.status === 'reviewDocumentActionSucceeded' ||
+          outcome.status === 'untilDoneResumed' ||
+          outcome.status === 'launched')
       ) {
         const timer = setTimeout(() => {
           dismissToast(id)
@@ -180,7 +188,7 @@ export function AsyncActionFeedbackProvider({
         retryHandlers.current.set(id, options.onRetry)
       }
       closeActionHandlers.current.register(id, options)
-      if (options.kind === 'launch') {
+      if (options.kind === 'launch' || options.kind === 'until_done') {
         openSessionHandlers.current.set(id, options.onOpenSession)
       }
       if (options.onOpenDraftConflict !== undefined) {
@@ -224,11 +232,17 @@ export function AsyncActionFeedbackProvider({
         },
         ...current.filter((action) => action.id !== replacedActionId),
       ])
-      setToastIds((current) => [
-        id,
-        ...current.filter((toastId) => toastId !== replacedActionId),
-      ])
-      void runAction(id, options.run)
+      if (options.showToast !== false) {
+        setToastIds((current) => [
+          id,
+          ...current.filter((toastId) => toastId !== replacedActionId),
+        ])
+      } else if (replacedActionId !== undefined) {
+        setToastIds((current) =>
+          current.filter((toastId) => toastId !== replacedActionId),
+        )
+      }
+      void runAction(id, options.run, options.showToast ?? true)
       return id
     },
     [removeActionResources, runAction],

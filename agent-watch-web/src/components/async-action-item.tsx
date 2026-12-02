@@ -103,6 +103,7 @@ export function AsyncActionItem({
     action.kind === 'discard' && action.status === 'deleteFailed'
   const canRetry =
     action.kind !== 'rewind' &&
+    action.kind !== 'until_done' &&
     action.status !== 'prConflict' &&
     action.status !== 'draftConflict' &&
     action.retryable !== false
@@ -134,7 +135,9 @@ export function AsyncActionItem({
       />
       <div className="async-action-item-content">
         <strong>{label}</strong>
-        {form !== 'line' && action.kind !== 'command' ? (
+        {form !== 'line' &&
+        action.kind !== 'command' &&
+        action.kind !== 'until_done' ? (
           action.kind === 'launch' ? null : (
             <span className="async-action-session">{action.sessionTitle}</span>
           )
@@ -340,12 +343,20 @@ export function AsyncActionItem({
             </button>
           </div>
         ) : null}
-        {action.kind === 'launch' &&
-        action.status === 'launched' &&
+        {((action.kind === 'launch' && action.status === 'launched') ||
+          (action.kind === 'until_done' &&
+            (action.status === 'untilDoneResumed' ||
+              action.status === 'untilDoneFailed'))) &&
         form !== 'line' &&
         onOpenSession !== undefined ? (
           <div className="async-action-controls">
-            <button type="button" onClick={onOpenSession}>
+            <button
+              type="button"
+              aria-label={
+                action.kind === 'until_done' ? 'Open the session' : undefined
+              }
+              onClick={onOpenSession}
+            >
               Open
             </button>
           </div>

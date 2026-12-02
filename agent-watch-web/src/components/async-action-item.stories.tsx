@@ -1138,3 +1138,82 @@ export const PrDraftConflictShowsCompareOnIPhone: Story = {
   name: 'The iPhone toast explains the draft rewrite and offers Compare.',
   parameters: { viewport: { defaultViewport: 'mobile2' } },
 }
+
+const untilDoneResumed: AsyncAction = {
+  id: 90,
+  kind: 'until_done',
+  sessionId: 'example-session-1',
+  sessionTitle: 'Review the example rollout',
+  status: 'untilDoneResumed',
+  createdAt: 1_800_000_000_000,
+}
+
+const untilDoneFailed: AsyncAction = {
+  id: 91,
+  kind: 'until_done',
+  sessionId: 'example-session-2',
+  sessionTitle: 'Update the example guide',
+  status: 'untilDoneFailed',
+  error: 'The example request was closed without merging.',
+  createdAt: 1_800_000_000_000,
+}
+
+export const UntilDoneResumedToast: Story = {
+  name: 'The resumed session appears in a success toast.',
+  args: {
+    action: untilDoneResumed,
+    form: 'toast',
+    onOpenSession: () => undefined,
+  },
+}
+
+export const UntilDoneResumedActivity: Story = {
+  name: 'The resumed session appears in Activity.',
+  args: {
+    action: untilDoneResumed,
+    form: 'row',
+    onOpenSession: () => undefined,
+  },
+}
+
+export const UntilDoneFailedToast: Story = {
+  name: 'The failed wait shows its reason in a failure toast.',
+  args: {
+    action: untilDoneFailed,
+    form: 'toast',
+    onOpenSession: () => undefined,
+  },
+}
+
+export const UntilDoneFailedActivity: Story = {
+  name: 'The failed wait and its reason appear in Activity.',
+  args: {
+    action: untilDoneFailed,
+    form: 'row',
+    onOpenSession: () => undefined,
+  },
+}
+
+export const UntilDoneResumedToastOnIPhone: Story = {
+  ...UntilDoneResumedToast,
+  name: 'The iPhone shows a success toast when the session resumes.',
+  parameters: { viewport: { defaultViewport: 'mobile2' } },
+}
+
+export const UntilDoneResumedActivityOnIPhone: Story = {
+  ...UntilDoneResumedActivity,
+  name: 'The resumed session appears in iPhone Activity.',
+  parameters: { viewport: { defaultViewport: 'mobile2' } },
+}
+
+export const UntilDoneFailedToastOnIPhone: Story = {
+  ...UntilDoneFailedToast,
+  name: 'The iPhone failure toast shows the wait reason.',
+  parameters: { viewport: { defaultViewport: 'mobile2' } },
+}
+
+export const UntilDoneFailedActivityOnIPhone: Story = {
+  ...UntilDoneFailedActivity,
+  name: 'The failed wait and reason appear in iPhone Activity.',
+  parameters: { viewport: { defaultViewport: 'mobile2' } },
+}

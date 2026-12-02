@@ -171,6 +171,18 @@ export function copyAsyncAction(action: AsyncAction) {
           title: 'Could not start session',
           line: 'Could not start session',
         }
+      case 'untilDoneNotifying':
+        return { title: 'Wait result received', line: 'Wait result received' }
+      case 'untilDoneResumed':
+        return {
+          title: `Resumed · ${action.sessionTitle}`,
+          line: `Resumed · ${action.sessionTitle}`,
+        }
+      case 'untilDoneFailed':
+        return {
+          title: `Wait failed · ${action.sessionTitle}`,
+          line: `Wait failed · ${action.sessionTitle}`,
+        }
     }
   })()
   const icon =
@@ -182,7 +194,8 @@ export function copyAsyncAction(action: AsyncAction) {
     action.status === 'undeliveredMessageActionRunning' ||
     action.status === 'runningCommand' ||
     action.status === 'reviewDocumentActionRunning' ||
-    action.status === 'launching'
+    action.status === 'launching' ||
+    action.status === 'untilDoneNotifying'
       ? 'running'
       : action.status === 'merged' ||
           action.status === 'closed' ||
@@ -190,6 +203,7 @@ export function copyAsyncAction(action: AsyncAction) {
           action.status === 'resumeRetried' ||
           action.status === 'ranCommand' ||
           action.status === 'reviewDocumentActionSucceeded' ||
+          action.status === 'untilDoneResumed' ||
           action.status === 'launched'
         ? 'success'
         : action.status === 'queued'
