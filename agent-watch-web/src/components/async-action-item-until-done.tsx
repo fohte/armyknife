@@ -42,7 +42,9 @@ export function AsyncActionItemUntilDone({
       </div>
       {action.message !== undefined ? <span>{action.message}</span> : null}
       {action.error !== undefined ? (
-        <span className="async-action-error">{action.error}</span>
+        <span className="async-action-error async-action-error--until-done">
+          {action.error}
+        </span>
       ) : null}
       {hasOutcome && onOpenSession !== undefined ? (
         <div

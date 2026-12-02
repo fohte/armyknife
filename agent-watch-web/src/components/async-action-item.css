@@ -96,6 +96,10 @@
 .async-action-item--row .async-action-error {
   color: var(--aw-text-body) !important;
 }
+.async-action-item--toast .async-action-error--until-done,
+.async-action-item--row .async-action-error--until-done {
+  color: #d4d4d8 !important;
+}
 .async-action-controls {
   display: flex;
   gap: 8px;
@@ -374,6 +378,17 @@
   }
   .async-action-controls--until-done-failed {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .async-action-item--row:not(.has-close-worktree)
+    .async-action-controls--until-done-failed {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .async-action-item--row
+    .async-action-controls--until-done-failed
+    button:first-child {
+    grid-column: auto;
   }
   .async-action-controls--until-done-resumed button,
   .async-action-controls--until-done-failed button {
