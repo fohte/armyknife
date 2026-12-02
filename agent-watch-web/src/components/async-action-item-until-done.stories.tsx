@@ -2,6 +2,7 @@ import '#components/async-action-feedback-host.css'
 import '#components/async-action-item.css'
 
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { AlertCircle, Check } from 'lucide-react'
 
 import type { AsyncAction } from '#async-action-feedback'
 import { AsyncActionItemUntilDone } from '#components/async-action-item-until-done'
@@ -39,10 +40,13 @@ const meta = {
     (Story, { args }) => {
       const state =
         args.action.status === 'untilDoneFailed' ? 'failure' : 'success'
+      const Icon = state === 'failure' ? AlertCircle : Check
       const item = (
         <div
           className={`async-action-item async-action-item--${args.form} async-action-item--${state}`}
+          style={{ width: '100%' }}
         >
+          <Icon aria-hidden="true" size={args.form === 'row' ? 14 : 15} />
           <div className="async-action-item-content">
             <Story />
           </div>
