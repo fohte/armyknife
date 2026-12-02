@@ -1702,6 +1702,7 @@ mod tests {
         };
         source.sessions[0].status = SessionStatus::Running;
         source.all_sessions[0].status = SessionStatus::Running;
+        source.web_states[0].later_until = None;
         source
             .until_done_needs_action
             .insert("child-session".to_owned());
@@ -1737,6 +1738,8 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
+        expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
+        expected["sessions"][0]["unread"] = serde_json::json!(false);
         expected["sessions"][0]["untilDoneResult"] = serde_json::json!({
             "outcome": "failed",
             "taskId": "task-id",

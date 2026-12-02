@@ -582,6 +582,10 @@ async fn retry_resume_rejects_a_session_that_is_not_stuck(
     let app = action_context.router();
     let mut updates = action_context.resume_updates.subscribe();
 
+    if start_resume && !session_started {
+        // Blocking store reads can let a paused clock auto-advance to the startup deadline.
+        tokio::time::resume();
+    }
     if start_resume {
         app.clone()
             .oneshot(post_empty("/sessions/fixture-session/resume"))

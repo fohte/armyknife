@@ -358,20 +358,23 @@ pub(crate) fn set_watch_web_until_done_needs_action(
         transaction.rollback()?;
         return Ok(false);
     }
-    if needs_action {
+    let changed = if needs_action {
         transaction.execute(
             "INSERT INTO watch_web_until_done_needs_action (session_id, task_id)
              VALUES (?1, ?2)
-             ON CONFLICT(session_id) DO UPDATE SET task_id = excluded.task_id",
+             ON CONFLICT(session_id) DO UPDATE SET task_id = excluded.task_id
+             WHERE watch_web_until_done_needs_action.task_id != excluded.task_id",
             params![session_id, task_id],
-        )?;
+        )?
     } else {
         transaction.execute(
             "DELETE FROM watch_web_until_done_needs_action WHERE session_id = ?1",
             [session_id],
-        )?;
+        )?
+    };
+    if changed > 0 {
+        increment_revision(&transaction)?;
     }
-    increment_revision(&transaction)?;
     transaction.commit()?;
     Ok(true)
 }
