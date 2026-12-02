@@ -108,6 +108,35 @@ function isProposalAnswer(value: unknown): boolean {
   )
 }
 
+function isUntilDoneTarget(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value['id'] === 'string' &&
+    (value['kind'] === 'tq_task' ||
+      value['kind'] === 'github_issue' ||
+      value['kind'] === 'github_pull_request') &&
+    typeof value['reference'] === 'string' &&
+    typeof value['title'] === 'string' &&
+    (value['url'] === null || typeof value['url'] === 'string') &&
+    (value['state'] === 'waiting' ||
+      value['state'] === 'resolved' ||
+      value['state'] === 'failed')
+  )
+}
+
+function hasValidOptionalUntilDoneTargets(
+  value: Record<string, unknown>,
+): boolean {
+  const targets = value['targets']
+  const setAt = value['setAt']
+  if (targets === undefined && setAt === undefined) return true
+  return (
+    Array.isArray(targets) &&
+    targets.every(isUntilDoneTarget) &&
+    typeof setAt === 'string'
+  )
+}
+
 function isChatItem(value: unknown): value is ChatItem {
   if (!isRecord(value) || typeof value['type'] !== 'string') return false
   switch (value['type']) {
@@ -175,7 +204,8 @@ function isChatItem(value: unknown): value is ChatItem {
           value['kind'] === 'hook') &&
         typeof value['text'] === 'string' &&
         typeof value['failed'] === 'boolean' &&
-        hasValidOptionalTimestamp(value)
+        hasValidOptionalTimestamp(value) &&
+        hasValidOptionalUntilDoneTargets(value)
       )
     case 'file_attachment':
       return (

@@ -6,7 +6,7 @@ use chrono::DateTime;
 use super::blockers::{is_until_done_target, load_primary_task_id, targets_contain_task};
 use super::{LaterError, SessionStateStore, load_session};
 use crate::commands::agent::store;
-use crate::commands::agent::types::{Session, SessionStatus};
+use crate::commands::agent::types::{Engine, Session, SessionStatus};
 
 pub(super) async fn set_later(
     state: &SessionStateStore,
@@ -58,6 +58,17 @@ pub(super) async fn set_later(
                 .as_deref()
                 .is_some_and(|saved_targets| same_targets(saved_targets, &targets))
     }) {
+        let fresh_session = load_session(state, id).map_err(LaterError::from)?;
+        if fresh_session.engine == Engine::Claude
+            && let Err(error) = super::super::actions::later_until_done::resolve_pending_questions(
+                &fresh_session,
+                &sessions_dir,
+            )
+            .await
+        {
+            tracing::warn!(%error, session_id = %id, "failed to resolve pending questions for an existing Later wait");
+            return Err(LaterError::new(StatusCode::BAD_GATEWAY));
+        }
         return Ok(StatusCode::NO_CONTENT);
     }
 
@@ -103,9 +114,15 @@ pub(super) async fn set_later(
     if let Err(error) =
         (state.until_done_stopper)(fresh_session, sessions_dir.clone(), event_data).await
     {
-        tracing::warn!(%error, session_id = %id, "failed to send the Later until-done stop message");
-        restore_later_state(&sessions_dir, id, previous_state.as_ref());
-        rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
+        tracing::warn!(%error, session_id = %id, "failed to complete the Later until-done stop action");
+        if let super::UntilDoneStopError::PendingQuestionResolution(_) = error {
+            if let Some(enrichment) = &state.enrichment {
+                enrichment.seed_blockers_for_task(&task.id, &targets).await;
+            }
+        } else {
+            restore_later_state(&sessions_dir, id, previous_state.as_ref());
+            rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
+        }
         return Err(LaterError::new(StatusCode::BAD_GATEWAY));
     }
     if let Some(enrichment) = &state.enrichment {
@@ -117,6 +134,7 @@ pub(super) async fn set_later(
 
 fn normalize_targets(targets: &[String]) -> Result<Vec<String>, LaterError> {
     let mut normalized = Vec::with_capacity(targets.len());
+    let mut seen = HashSet::with_capacity(targets.len());
     for target in targets {
         let target = target.trim();
         if !is_until_done_target(target) {
@@ -125,7 +143,7 @@ fn normalize_targets(targets: &[String]) -> Result<Vec<String>, LaterError> {
                 "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL.",
             ));
         }
-        if !normalized.iter().any(|saved| saved == target) {
+        if seen.insert(target) {
             normalized.push(target.to_owned());
         }
     }

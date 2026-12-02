@@ -117,6 +117,15 @@ export type SessionLinkTarget = Pick<Session, 'id' | 'repo'> & {
   elapsedSeconds?: Session['elapsedSeconds'] | undefined
 }
 
+export type UntilDoneTarget = {
+  id: string
+  kind: 'tq_task' | 'github_issue' | 'github_pull_request'
+  reference: string
+  title: string
+  url: string | null
+  state: 'waiting' | 'resolved' | 'failed'
+}
+
 export type ChatItem =
   | {
       type: 'user'
@@ -166,6 +175,8 @@ export type ChatItem =
       text: string
       failed: boolean
       timestamp?: string
+      targets?: UntilDoneTarget[]
+      setAt?: string
     }
   | {
       type: 'file_attachment'

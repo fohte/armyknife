@@ -190,7 +190,7 @@ async fn failed_stop_delivery_leaves_a_pending_question_unanswered(action_contex
     assert_eq!(
         (delivery_result, question, prompts),
         (
-            Err("fixture delivery failed".to_owned()),
+            Err("stop-message delivery failed: fixture delivery failed".to_owned()),
             PermissionRequestWait::Pending,
             Vec::new(),
         ),

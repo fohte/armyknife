@@ -6,6 +6,7 @@ use anyhow::Result;
 use super::super::super::store;
 use super::super::super::types::{Engine, Session, SessionStatus};
 use super::super::messages::action_event;
+use super::super::session_state::UntilDoneStopError;
 use super::ActionRuntime;
 use super::messages::{QueuedPromptDelivery, send_queued_prompt};
 use super::runtime::LiveActionRuntime;
@@ -14,7 +15,7 @@ pub(in crate::commands::agent::watch_web) async fn send_stop_message(
     session: Session,
     sessions_dir: PathBuf,
     event_data: store::WatchWebActionEventData,
-) -> Result<()> {
+) -> Result<(), UntilDoneStopError> {
     send_stop_message_with_runtime(
         session,
         sessions_dir,
@@ -29,9 +30,11 @@ async fn send_stop_message_with_runtime(
     sessions_dir: PathBuf,
     event_data: store::WatchWebActionEventData,
     runtime: Arc<dyn ActionRuntime>,
-) -> Result<()> {
+) -> Result<(), UntilDoneStopError> {
     if session.sweep_signaled || session.status == SessionStatus::Ended {
-        anyhow::bail!("session is being stopped or has ended");
+        return Err(UntilDoneStopError::Delivery(anyhow::anyhow!(
+            "session is being stopped or has ended"
+        )));
     }
     let event_text = action_event::later_until_done_event_text(&event_data);
     if !matches!(
@@ -49,7 +52,9 @@ async fn send_stop_message_with_runtime(
                 &event_data,
             )
         })
-        .await??;
+        .await
+        .map_err(|error| UntilDoneStopError::Delivery(error.into()))?
+        .map_err(UntilDoneStopError::Delivery)?;
     } else {
         let marker = if session.engine == Engine::Claude {
             let marker_session_id = session.session_id.clone();
@@ -61,7 +66,9 @@ async fn send_stop_message_with_runtime(
                         &marker_session_id,
                     )
                 })
-                .await??,
+                .await
+                .map_err(|error| UntilDoneStopError::Delivery(error.into()))?
+                .map_err(UntilDoneStopError::Delivery)?,
             )
         } else {
             None
@@ -81,17 +88,20 @@ async fn send_stop_message_with_runtime(
             cleanup_attachments_on_failure: false,
         })
         .await
-        .map_err(|error| anyhow::anyhow!(error.message))?;
+        .map_err(|error| UntilDoneStopError::Delivery(anyhow::anyhow!(error.message)))?;
     }
-    if session.engine == Engine::Claude
-        && let Err(error) = resolve_pending_questions(&session, &sessions_dir).await
-    {
-        tracing::warn!(%error, session_id = %session.session_id, "failed to resolve pending questions after Later stop message delivery");
+    if session.engine == Engine::Claude {
+        resolve_pending_questions(&session, &sessions_dir)
+            .await
+            .map_err(UntilDoneStopError::PendingQuestionResolution)?;
     }
     Ok(())
 }
 
-async fn resolve_pending_questions(session: &Session, sessions_dir: &Path) -> Result<()> {
+pub(in crate::commands::agent::watch_web) async fn resolve_pending_questions(
+    session: &Session,
+    sessions_dir: &Path,
+) -> Result<()> {
     let pending_question_requests = session
         .pending_permission_request_ids
         .iter()

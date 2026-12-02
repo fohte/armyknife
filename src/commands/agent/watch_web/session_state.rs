@@ -33,10 +33,18 @@ type UntilDoneStopper = std::sync::Arc<
             Session,
             PathBuf,
             store::WatchWebActionEventData,
-        ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>
+        ) -> Pin<Box<dyn Future<Output = Result<(), UntilDoneStopError>> + Send>>
         + Send
         + Sync,
 >;
+
+#[derive(Debug, thiserror::Error)]
+pub(in crate::commands::agent::watch_web) enum UntilDoneStopError {
+    #[error("stop-message delivery failed: {0}")]
+    Delivery(#[source] anyhow::Error),
+    #[error("pending-question resolution failed after stop-message delivery: {0}")]
+    PendingQuestionResolution(#[source] anyhow::Error),
+}
 
 impl Default for SessionStateStore {
     fn default() -> Self {
@@ -528,6 +536,56 @@ mod tests {
         }
     }
 
+    struct FailingTargetResolution {
+        added: AddedBlockers,
+        removed: RemovedBlockers,
+    }
+
+    impl TqBlockerOperations for FailingTargetResolution {
+        fn find_task_for_session(
+            &self,
+            _session_id: String,
+            _primary_task_id: Option<String>,
+        ) -> TqOperation<Option<LinkedTqTask>> {
+            Box::pin(async {
+                Ok(Some(LinkedTqTask {
+                    id: "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
+                    number: 41,
+                }))
+            })
+        }
+
+        fn add_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<Vec<String>> {
+            let added = Arc::clone(&self.added);
+            Box::pin(async move {
+                added
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("recording tq blocker lock was poisoned"))?
+                    .push((task_id, targets.clone()));
+                Ok(targets)
+            })
+        }
+
+        fn resolve_targets(
+            &self,
+            _task_id: String,
+            _targets: Vec<String>,
+        ) -> TqOperation<Vec<store::WatchWebWaitTarget>> {
+            Box::pin(async { Err(anyhow::anyhow!("target metadata lookup failed")) })
+        }
+
+        fn remove_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<()> {
+            let removed = Arc::clone(&self.removed);
+            Box::pin(async move {
+                removed
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("recording tq blocker lock was poisoned"))?
+                    .push((task_id, targets));
+                Ok(())
+            })
+        }
+    }
+
     struct SessionStoppedDuringTq {
         sessions_dir: PathBuf,
     }
@@ -738,15 +796,22 @@ mod tests {
             }),
             ..SessionStateStore::default()
         });
-        let request = || {
+        let issue_url = "https://github.com/example-team/sample-repo/issues/18";
+        let request = |targets: &[&str]| {
             Request::post("/sessions/test-session/later")
                 .header("content-type", "application/json")
-                .body(Body::from(r#"{"preset":"until_done","targets":["42"]}"#))
+                .body(Body::from(
+                    serde_json::json!({ "preset": "until_done", "targets": targets }).to_string(),
+                ))
                 .unwrap()
         };
 
-        let first_response = app.clone().oneshot(request()).await.unwrap();
-        let second_response = app.oneshot(request()).await.unwrap();
+        let first_response = app
+            .clone()
+            .oneshot(request(&["42", issue_url]))
+            .await
+            .unwrap();
+        let second_response = app.oneshot(request(&[issue_url, "42"])).await.unwrap();
 
         assert_eq!(
             (
@@ -761,12 +826,12 @@ mod tests {
                 StatusCode::NO_CONTENT,
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                    vec!["42".to_owned()],
+                    vec!["42".to_owned(), issue_url.to_owned()],
                 )],
                 vec![(
                     "test-session".to_owned(),
                     store::WatchWebActionEventData {
-                        targets: vec![test_wait_target("42")],
+                        targets: vec![test_wait_target("42"), test_wait_target(issue_url),],
                         set_at: configured_at,
                     },
                 )],
@@ -777,7 +842,7 @@ mod tests {
                     until_activity: false,
                     blocker_later_disabled: false,
                     until_done_task_id: Some("a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned()),
-                    until_done_targets: Some(vec!["42".to_owned()]),
+                    until_done_targets: Some(vec!["42".to_owned(), issue_url.to_owned()]),
                     is_today: false,
                     is_compacting: false,
                     primary_task_id: None,
@@ -878,6 +943,151 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
+    async fn until_done_removes_new_blockers_when_target_metadata_resolution_fails(
+        saved_session_dir: TempDir,
+        session: Session,
+    ) {
+        let _ = session;
+        let dir = saved_session_dir.path();
+        let added: AddedBlockers = Arc::default();
+        let removed: RemovedBlockers = Arc::default();
+        let recorded_stops: RecordedStops = Arc::default();
+        let stops_for_sender = Arc::clone(&recorded_stops);
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(dir.to_path_buf()),
+            tq_blockers: Arc::new(FailingTargetResolution {
+                added: Arc::clone(&added),
+                removed: Arc::clone(&removed),
+            }),
+            until_done_stopper: Arc::new(move |session, _sessions_dir, event_data| {
+                stops_for_sender
+                    .lock()
+                    .unwrap()
+                    .push((session.session_id, event_data));
+                Box::pin(async { Ok(()) })
+            }),
+            ..SessionStateStore::default()
+        });
+
+        let response = app
+            .oneshot(
+                Request::post("/sessions/test-session/later")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"preset":"until_done","targets":["42"]}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            (
+                response.status(),
+                added.lock().unwrap().clone(),
+                removed.lock().unwrap().clone(),
+                recorded_stops.lock().unwrap().clone(),
+                store::watch_web_session_states_from(dir).unwrap(),
+            ),
+            (
+                StatusCode::BAD_GATEWAY,
+                vec![(
+                    "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
+                    vec!["42".to_owned()],
+                )],
+                vec![(
+                    "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
+                    vec!["42".to_owned()],
+                )],
+                Vec::new(),
+                Vec::new(),
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn until_done_retries_question_resolution_without_sending_again(
+        saved_session_dir: TempDir,
+        session: Session,
+    ) {
+        let dir = saved_session_dir.path();
+        let added: AddedBlockers = Arc::default();
+        let recorded_stops: RecordedStops = Arc::default();
+        let stops_for_sender = Arc::clone(&recorded_stops);
+        let configured_at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(dir.to_path_buf()),
+            clock: SessionClock::Fixed(configured_at),
+            tq_blockers: Arc::new(RecordingTqBlockers {
+                added: Arc::clone(&added),
+                removed: None,
+            }),
+            until_done_stopper: Arc::new(move |session, _sessions_dir, event_data| {
+                stops_for_sender
+                    .lock()
+                    .unwrap()
+                    .push((session.session_id, event_data));
+                Box::pin(async {
+                    Err(UntilDoneStopError::PendingQuestionResolution(
+                        anyhow::anyhow!("fixture question resolution failed"),
+                    ))
+                })
+            }),
+            ..SessionStateStore::default()
+        });
+        let request = || {
+            Request::post("/sessions/test-session/later")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"preset":"until_done","targets":["42"]}"#))
+                .unwrap()
+        };
+
+        let first_response = app.clone().oneshot(request()).await.unwrap();
+        let second_response = app.oneshot(request()).await.unwrap();
+        let mut stopped_events = recorded_stops.lock().unwrap().clone();
+        for (_, event_data) in &mut stopped_events {
+            event_data.set_at = configured_at;
+        }
+
+        assert_eq!(
+            (
+                first_response.status(),
+                second_response.status(),
+                added.lock().unwrap().clone(),
+                stopped_events,
+                store::watch_web_session_states_from(dir).unwrap(),
+            ),
+            (
+                StatusCode::BAD_GATEWAY,
+                StatusCode::NO_CONTENT,
+                vec![(
+                    "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
+                    vec!["42".to_owned()],
+                )],
+                vec![(
+                    "test-session".to_owned(),
+                    store::WatchWebActionEventData {
+                        targets: vec![test_wait_target("42")],
+                        set_at: configured_at,
+                    },
+                )],
+                vec![store::WatchWebSessionState {
+                    session_id: session.session_id,
+                    later_until: None,
+                    activity_snapshot: Some(session.updated_at),
+                    until_activity: false,
+                    blocker_later_disabled: false,
+                    until_done_task_id: Some("a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned()),
+                    until_done_targets: Some(vec!["42".to_owned()]),
+                    is_today: false,
+                    is_compacting: false,
+                    primary_task_id: None,
+                }],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
     async fn until_done_restores_later_state_and_removes_new_blockers_when_stop_delivery_fails(
         saved_session_dir: TempDir,
         session: Session,
@@ -911,7 +1121,11 @@ mod tests {
                     .lock()
                     .unwrap()
                     .push((session.session_id, event_data));
-                Box::pin(async { Err(anyhow::anyhow!("stop delivery failed")) })
+                Box::pin(async {
+                    Err(UntilDoneStopError::Delivery(anyhow::anyhow!(
+                        "stop delivery failed"
+                    )))
+                })
             }),
             ..SessionStateStore::default()
         });
