@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1062](https://github.com/fohte/armyknife/compare/v0.1.1061...v0.1.1062) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** unify repository shortening ([#2566](https://github.com/fohte/armyknife/issues/2566)) ([6b466bb](https://github.com/fohte/armyknife/commit/6b466bb6260b5d35de1d49691b920c28d5bd8945))
+
 ## [0.1.1061](https://github.com/fohte/armyknife/compare/v0.1.1060...v0.1.1061) (2026-12-02)
 
 
