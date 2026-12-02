@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use anyhow::{Context, Result};
@@ -391,6 +392,48 @@ pub(super) fn migrate_if_needed(connection: &mut Connection) -> Result<()> {
         && let Err(error) = MIGRATIONS.to_latest(connection)
     {
         accept_migration_error(connection, error)?;
+    }
+    ensure_review_document_queue_schema(connection)?;
+    Ok(())
+}
+
+fn ensure_review_document_queue_schema(connection: &Connection) -> Result<()> {
+    let mut statement = connection.prepare("PRAGMA table_info(agent_review_document_queue)")?;
+    let mut columns = statement
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<HashSet<_>>>()?;
+    drop(statement);
+    if columns.is_empty() {
+        return Ok(());
+    }
+
+    if columns.insert("queue_state".to_string()) {
+        connection.execute_batch(
+            "ALTER TABLE agent_review_document_queue
+                ADD COLUMN queue_state TEXT
+                CHECK(queue_state IN ('managed', 'unmanaged', 'unavailable'));
+             UPDATE agent_review_document_queue
+                SET queue_state = 'managed'
+                WHERE queue_state IS NULL;",
+        )?;
+    }
+    for (column, sql) in [
+        (
+            "pane_id",
+            "ALTER TABLE agent_review_document_queue ADD COLUMN pane_id TEXT;",
+        ),
+        (
+            "session_status",
+            "ALTER TABLE agent_review_document_queue ADD COLUMN session_status TEXT;",
+        ),
+        (
+            "socket_path",
+            "ALTER TABLE agent_review_document_queue ADD COLUMN socket_path TEXT;",
+        ),
+    ] {
+        if columns.insert(column.to_string()) {
+            connection.execute_batch(sql)?;
+        }
     }
     Ok(())
 }

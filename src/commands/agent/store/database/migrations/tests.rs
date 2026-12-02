@@ -969,3 +969,94 @@ fn deletes_review_document_queue_when_session_is_deleted(database_fixture: Datab
 
     assert_eq!(actual, (true, false));
 }
+
+#[rstest]
+#[case::initial_queue_table(42, false, false)]
+#[case::queue_state_column(43, true, false)]
+#[case::pane_metadata_columns(44, true, true)]
+fn upgrades_older_review_document_queue_schemas(
+    database_fixture: DatabaseFixture,
+    #[case] version: i64,
+    #[case] has_queue_state: bool,
+    #[case] has_pane_metadata: bool,
+) {
+    let DatabaseFixture { mut connection, .. } = database_fixture;
+    connection
+        .execute_batch(
+            "CREATE TABLE agent_review_document_queue (
+                session_id TEXT PRIMARY KEY,
+                shown_key TEXT
+             );
+             INSERT INTO agent_review_document_queue (session_id, shown_key)
+             VALUES ('fixture-session', 'fixture-review');",
+        )
+        .expect("prior review queue schema should be created");
+    if has_queue_state {
+        connection
+            .execute_batch(
+                "ALTER TABLE agent_review_document_queue
+                    ADD COLUMN queue_state TEXT NOT NULL DEFAULT 'managed'
+                    CHECK(queue_state IN ('managed', 'unmanaged', 'unavailable'));",
+            )
+            .expect("prior queue state column should be created");
+    }
+    if has_pane_metadata {
+        connection
+            .execute_batch(
+                "ALTER TABLE agent_review_document_queue ADD COLUMN pane_id TEXT;
+                 ALTER TABLE agent_review_document_queue ADD COLUMN session_status TEXT;",
+            )
+            .expect("prior pane metadata columns should be created");
+    }
+    connection
+        .pragma_update(None, "user_version", version)
+        .expect("prior migration version should be stored");
+
+    migrate_if_needed(&mut connection).expect("review queue schema should be compatible");
+
+    let mut statement = connection
+        .prepare("PRAGMA table_info(agent_review_document_queue)")
+        .expect("review queue columns should be queryable");
+    let columns = statement
+        .query_map([], |row| row.get::<_, String>(1))
+        .expect("review queue column names should be readable")
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .expect("review queue column names should be collected");
+    let queue_state = connection
+        .query_row(
+            "SELECT queue_state, shown_key, pane_id, session_status, socket_path
+             FROM agent_review_document_queue WHERE session_id = 'fixture-session'",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                ))
+            },
+        )
+        .expect("existing review queue state should be queryable");
+
+    assert_eq!(
+        (queue_state, columns),
+        (
+            (
+                "managed".to_string(),
+                Some("fixture-review".to_string()),
+                None,
+                None,
+                None,
+            ),
+            vec![
+                "session_id".to_string(),
+                "shown_key".to_string(),
+                "queue_state".to_string(),
+                "pane_id".to_string(),
+                "session_status".to_string(),
+                "socket_path".to_string(),
+            ],
+        ),
+    );
+}
