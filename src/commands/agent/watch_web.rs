@@ -214,7 +214,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
     let sessions_dir = store::sessions_dir()?;
     let session_store_watcher = SessionStoreWatcher::start_or_warn(&sessions_dir);
     let session_store_watcher_available = session_store_watcher.is_some();
-    let pending_bg_task_watcher = PendingBgTaskWatcher::start_or_warn();
+    let pending_bg_task_watcher = PendingBgTaskWatcher::start_or_warn().await;
 
     let executable = std::env::current_exe()?;
     let mut executable_identity = restart::ExecutableIdentity::read(&executable)?;

@@ -33,6 +33,9 @@ use crate::infra::tq::{TqClient, TqTaskDetails, TqTaskSearchResult, TqTaskSummar
 use crate::shared::config::Config;
 use crate::shared::config::{self, AgentConfig};
 
+mod pending_status;
+use pending_status::load_session_lists;
+
 mod category;
 mod question_preview;
 use self::category::{
@@ -888,18 +891,13 @@ fn load_snapshot(
     pending_session_ids: HashSet<String>,
     watcher_available: bool,
 ) -> anyhow::Result<SessionSnapshot> {
-    let (sessions, all_sessions) = if watcher_available {
-        sessions_with_pending_status(
-            store::list_sessions()?,
-            store::list_all_sessions()?,
-            &pending_session_ids,
-        )
-    } else {
-        sessions_with_registry_status(
-            session_status::list_sessions_with_bg_run_status()?,
-            store::list_all_sessions()?,
-        )
-    };
+    let (sessions, all_sessions) = load_session_lists(
+        &pending_session_ids,
+        watcher_available,
+        store::list_sessions,
+        store::list_all_sessions,
+        session_status::list_sessions_with_bg_run_status,
+    )?;
     let revision = store::session_store_revision()?;
     let title_by_id = all_sessions
         .iter()
@@ -949,46 +947,6 @@ fn load_snapshot(
             store::load_session_from(&vibe_sessions_dir, session_id)
         }),
     })
-}
-
-fn sessions_with_pending_status(
-    mut sessions: Vec<Session>,
-    mut all_sessions: Vec<Session>,
-    pending_session_ids: &HashSet<String>,
-) -> (Vec<Session>, Vec<Session>) {
-    for session in &mut sessions {
-        session_status::include_pending_status_from_ids(session, pending_session_ids);
-    }
-    let sessions_by_id = sessions
-        .iter()
-        .map(|session| (session.session_id.as_str(), session))
-        .collect::<HashMap<_, _>>();
-    for session in &mut all_sessions {
-        if let Some(active_session) = sessions_by_id.get(session.session_id.as_str()) {
-            *session = (*active_session).clone();
-        } else {
-            session_status::include_pending_status_from_ids(session, pending_session_ids);
-        }
-    }
-    (sessions, all_sessions)
-}
-
-fn sessions_with_registry_status(
-    sessions: Vec<Session>,
-    mut all_sessions: Vec<Session>,
-) -> (Vec<Session>, Vec<Session>) {
-    let sessions_by_id = sessions
-        .iter()
-        .map(|session| (session.session_id.as_str(), session))
-        .collect::<HashMap<_, _>>();
-    for session in &mut all_sessions {
-        if let Some(active_session) = sessions_by_id.get(session.session_id.as_str()) {
-            *session = (*active_session).clone();
-        } else {
-            session_status::include_pending_status(session);
-        }
-    }
-    (sessions, all_sessions)
 }
 
 fn session_tree_related_ids(sessions: &[Session]) -> HashSet<String> {
@@ -1084,24 +1042,37 @@ mod tests {
         let mut archived = session(SessionStatus::Stopped);
         archived.session_id = "fixture-archived-session".to_owned();
         let pending_session_ids = HashSet::from(["fixture-archived-session".to_owned()]);
-
-        let (sessions, all_sessions) = sessions_with_pending_status(
+        let mut expected_archived = archived.clone();
+        expected_archived
+            .pending_bg_task_ids
+            .insert(crate::commands::agent::types::BG_RUN_PENDING_TASK_MARKER.to_owned());
+        let expected = (
             vec![active.clone()],
-            vec![active, archived],
-            &pending_session_ids,
+            vec![active.clone(), expected_archived],
         );
-        let actual = (
-            sessions
-                .iter()
-                .map(|session| session.has_pending_bg_tasks())
-                .collect::<Vec<_>>(),
-            all_sessions
-                .iter()
-                .map(|session| session.has_pending_bg_tasks())
-                .collect::<Vec<_>>(),
-        );
+        let registry_scan_count = Arc::new(AtomicUsize::new(0));
+        let registry_scan_count_for_loader = Arc::clone(&registry_scan_count);
 
-        assert_eq!(actual, (vec![false], vec![false, true]));
+        let actual = load_session_lists(
+            &pending_session_ids,
+            true,
+            || Ok(vec![active.clone()]),
+            || Ok(vec![active.clone(), archived.clone()]),
+            move || {
+                registry_scan_count_for_loader.fetch_add(1, Ordering::Relaxed);
+                Ok(Vec::new())
+            },
+        )
+        .expect("snapshot sessions should load");
+        let actual_snapshot =
+            serde_json::to_value(actual).expect("snapshot sessions should serialize");
+        let expected_snapshot =
+            serde_json::to_value(expected).expect("expected sessions should serialize");
+
+        assert_eq!(
+            (actual_snapshot, registry_scan_count.load(Ordering::Relaxed),),
+            (expected_snapshot, 0),
+        );
     }
 
     #[derive(Clone)]

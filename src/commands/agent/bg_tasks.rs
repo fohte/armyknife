@@ -15,6 +15,13 @@ use serde::{Deserialize, Serialize};
 const UNREGISTERED_WORKER_GRACE: Duration = Duration::from_secs(5 * 60);
 const REDACTED_CREDENTIAL: &str = "[REDACTED]";
 
+mod pending_watch;
+pub(crate) use pending_watch::PendingWatchState;
+pub(crate) use pending_watch::pending_watch_state_in_excluding_pids;
+use pending_watch::{MarkerState, marker_is_pending};
+#[cfg(test)]
+pub(crate) use pending_watch::{pending_watch_state_in, pending_watch_state_in_with};
+
 #[derive(Deserialize, Serialize)]
 struct TaskRecord {
     parent_pid: Option<u32>,
@@ -413,73 +420,6 @@ pub(crate) fn scan_pending_in(tasks_root: &Path, session_id: &str) -> Result<Pen
         pending: !tasks.is_empty(),
         stale_cleared,
     })
-}
-
-enum MarkerState {
-    Pending(Option<TaskRecord>),
-    NotPending,
-    ClearedStale,
-}
-
-fn marker_is_pending(marker: &Path) -> Result<MarkerState> {
-    let metadata = match fs::metadata(marker) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(MarkerState::NotPending);
-        }
-        Err(error) => {
-            return Err(error).with_context(|| format!("failed to stat {}", marker.display()));
-        }
-    };
-    let age = metadata
-        .modified()
-        .ok()
-        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-        .unwrap_or_default();
-    let content = match fs::read_to_string(marker) {
-        Ok(content) => content,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(MarkerState::NotPending);
-        }
-        Err(_error) if age < UNREGISTERED_WORKER_GRACE => return Ok(MarkerState::Pending(None)),
-        Err(error) => {
-            tracing::warn!(
-                event = "agent.bg_run.task_marker_read_failed",
-                marker = %marker.display(),
-                error = %error,
-            );
-            fs::remove_file(marker)?;
-            return Ok(MarkerState::ClearedStale);
-        }
-    };
-    let record = match serde_json::from_str::<TaskRecord>(&content) {
-        Ok(record) => record,
-        Err(_error) if age < UNREGISTERED_WORKER_GRACE => return Ok(MarkerState::Pending(None)),
-        Err(error) => {
-            tracing::warn!(
-                event = "agent.bg_run.task_marker_invalid",
-                marker = %marker.display(),
-                error = %error,
-            );
-            fs::remove_file(marker)?;
-            return Ok(MarkerState::ClearedStale);
-        }
-    };
-
-    let pids = [record.parent_pid, record.worker_pid, record.command_pid];
-    if pids.into_iter().flatten().any(process::is_process_alive) {
-        return Ok(MarkerState::Pending(Some(record)));
-    }
-    if age < UNREGISTERED_WORKER_GRACE {
-        return Ok(MarkerState::Pending(Some(record)));
-    }
-
-    tracing::info!(
-        event = "agent.bg_run.stale_task_cleared",
-        marker = %marker.display(),
-    );
-    fs::remove_file(marker)?;
-    Ok(MarkerState::ClearedStale)
 }
 
 pub(crate) fn clear(session_id: &str, task_id: &str) -> Result<()> {
