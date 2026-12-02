@@ -16,6 +16,7 @@ use super::session_enrichment::{
     SessionEnrichmentCache, SessionPullRequestInfo, SessionTaskMetadata,
 };
 use crate::commands::agent::proposal::ProposalBody;
+use crate::commands::agent::review_queue::{ReviewQueueStateReader, SystemReviewQueueTmux};
 use crate::commands::agent::session_status;
 use crate::commands::agent::session_title::title_display_name;
 use crate::commands::agent::store;
@@ -310,6 +311,8 @@ pub(super) async fn session_vibe_modes(
 trait SessionSource: Clone + Send + Sync + 'static {
     fn load_snapshot(&self) -> impl Future<Output = anyhow::Result<SessionSnapshot>> + Send;
 
+    fn review_queue_state_reader(&self) -> Arc<dyn ReviewQueueStateReader>;
+
     fn question_previews(
         &self,
         _sessions: &[Session],
@@ -396,6 +399,10 @@ struct LiveSessionSource {
 impl SessionSource for LiveSessionSource {
     async fn load_snapshot(&self) -> anyhow::Result<SessionSnapshot> {
         tokio::task::spawn_blocking(load_snapshot).await?
+    }
+
+    fn review_queue_state_reader(&self) -> Arc<dyn ReviewQueueStateReader> {
+        Arc::new(SystemReviewQueueTmux)
     }
 
     async fn question_previews(
@@ -555,6 +562,7 @@ async fn list_sessions<S: SessionSource>(
         .collect::<HashMap<_, _>>();
     let sessions_for_review_documents = response_sessions.clone();
     let review_document_queues = snapshot.review_document_queues.clone();
+    let review_queue_state_reader = source.review_queue_state_reader();
     let review_document_states = tokio::task::spawn_blocking(move || {
         super::review_document::review_document_session_states(
             &sessions_for_review_documents,
@@ -562,6 +570,7 @@ async fn list_sessions<S: SessionSource>(
                 super::review_document_queue::resolve_state(
                     session,
                     review_document_queues.get(&session.session_id),
+                    review_queue_state_reader.as_ref(),
                 )
             },
         )
@@ -888,7 +897,6 @@ fn load_snapshot() -> anyhow::Result<SessionSnapshot> {
             session_status::include_pending_status(session);
         }
     }
-    let revision = store::session_store_revision()?;
     let title_by_id = all_sessions
         .iter()
         .map(|session| (session.session_id.clone(), title_display_name(session)))
@@ -898,9 +906,11 @@ fn load_snapshot() -> anyhow::Result<SessionSnapshot> {
     let sessions_dir = store::sessions_dir()?;
     let vibe_sessions_dir = sessions_dir.clone();
     let agent_response_timestamps = store::agent_response_timestamps_from(&sessions_dir)?;
-    let session_revisions = store::session_revisions_by_session_from(&sessions_dir)?;
-    let review_document_queues =
-        super::review_document_queue::queues_from_store(&sessions_dir, &all_sessions)?;
+    let review_document_queue_snapshot =
+        super::review_document_queue::snapshot_from_store(&sessions_dir, &all_sessions)?;
+    let revision = review_document_queue_snapshot.revision;
+    let session_revisions = review_document_queue_snapshot.session_revisions;
+    let review_document_queues = review_document_queue_snapshot.queues;
     let mut unanswered_proposal_titles = HashMap::new();
     let visible_session_ids = all_sessions
         .iter()
@@ -1056,6 +1066,8 @@ mod tests {
         pull_requests: HashMap<String, Vec<SessionPullRequestInfo>>,
         session_revisions: HashMap<String, i64>,
         session_store_dir: Option<PathBuf>,
+        review_queue_state_reader:
+            Arc<crate::commands::agent::test_support::CountingReviewQueueStateReader>,
         agent_response_timestamps: HashMap<String, DateTime<Utc>>,
         work_type_nav_labels: HashMap<String, String>,
         agent_statuses: HashMap<String, AgentStatusConfig>,
@@ -1067,24 +1079,37 @@ mod tests {
 
     impl SessionSource for TestSessionSource {
         async fn load_snapshot(&self) -> anyhow::Result<SessionSnapshot> {
-            let (revision, session_revisions) = match self.session_store_dir.as_deref() {
-                Some(sessions_dir) => (
-                    store::session_store_revision_from(sessions_dir)?,
-                    store::session_revisions_by_session_from(sessions_dir)?,
-                ),
-                None => (self.revision, self.session_revisions.clone()),
+            let review_document_queue_snapshot = match self.session_store_dir.as_deref() {
+                Some(sessions_dir) => {
+                    Some(super::super::review_document_queue::snapshot_from_store(
+                        sessions_dir,
+                        &self.all_sessions,
+                    )?)
+                }
+                None => None,
             };
+            let (revision, session_revisions, review_document_queues) =
+                review_document_queue_snapshot.map_or_else(
+                    || {
+                        (
+                            self.revision,
+                            self.session_revisions.clone(),
+                            HashMap::new(),
+                        )
+                    },
+                    |snapshot| {
+                        (
+                            snapshot.revision,
+                            snapshot.session_revisions,
+                            snapshot.queues,
+                        )
+                    },
+                );
             Ok(SessionSnapshot {
                 revision,
                 sessions: self.sessions.clone(),
                 all_sessions: self.all_sessions.clone(),
-                review_document_queues: match self.session_store_dir.as_deref() {
-                    Some(sessions_dir) => super::super::review_document_queue::queues_from_store(
-                        sessions_dir,
-                        &self.all_sessions,
-                    )?,
-                    None => HashMap::new(),
-                },
+                review_document_queues,
                 closed_session_ids: self.closed_session_ids.clone(),
                 web_states: self.web_states.clone(),
                 title_by_id: self.title_by_id.clone(),
@@ -1118,6 +1143,10 @@ mod tests {
                     Arc::new(move |session_id| Ok(archived_ancestors.get(session_id).cloned()))
                 },
             })
+        }
+
+        fn review_queue_state_reader(&self) -> Arc<dyn ReviewQueueStateReader> {
+            self.review_queue_state_reader.clone()
         }
 
         async fn question_previews(
@@ -1260,6 +1289,10 @@ mod tests {
                     .insert("child-session".to_string(), 1);
             }
             Ok(snapshot)
+        }
+
+        fn review_queue_state_reader(&self) -> Arc<dyn ReviewQueueStateReader> {
+            self.source.review_queue_state_reader()
         }
 
         async fn fetch_task_metadata(&self, sessions: &[Session]) -> SessionTaskMetadata {
@@ -1451,6 +1484,7 @@ mod tests {
             )]),
             session_revisions: HashMap::new(),
             session_store_dir: None,
+            review_queue_state_reader: Arc::default(),
             agent_response_timestamps: HashMap::new(),
             work_type_nav_labels: HashMap::new(),
             agent_statuses: HashMap::new(),
@@ -2941,7 +2975,7 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn sessions_route_uses_persisted_review_document_state_without_tmux(
+    async fn sessions_route_uses_unmanaged_review_document_fallback_without_tmux(
         mut source: TestSessionSource,
     ) {
         source.web_states[0].later_until = None;
@@ -2996,13 +3030,8 @@ mod tests {
             socket_path: Some("/fixture/tmux.sock".to_string()),
         });
         let sessions_dir = review_document_dir.path().join("sessions");
-        store::set_review_document_queue_from(
-            &sessions_dir,
-            &source.sessions[0].session_id,
-            &store::StoredReviewDocumentQueue::Managed(Some("queued-review".to_string())),
-        )
-        .expect("review queue state should be persisted");
         source.session_store_dir = Some(sessions_dir);
+        let tmux = Arc::clone(&source.review_queue_state_reader);
         source.all_sessions[0] = source.sessions[0].clone();
         source.sessions[0].work_type = Some("release-guide".to_string());
         source
@@ -3028,7 +3057,7 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
-        expected["revision"] = serde_json::json!(1);
+        expected["revision"] = serde_json::json!(0);
         expected["sessions"][0]["webUis"] = serde_json::json!([
             {
                 "name": "Editor",
@@ -3041,13 +3070,16 @@ mod tests {
                 "exposedUrl": "https://review.example.test/crit"
             }
         ]);
-        expected["sessions"][0]["reviewDocumentId"] = serde_json::json!("queued-review");
+        expected["sessions"][0]["reviewDocumentId"] = serde_json::json!("fixture-review");
         expected["sessions"][0]["reviewDocumentCount"] = serde_json::json!(2);
         expected["sessions"][0]["lastPromptedAt"] = serde_json::json!("1970-01-01T00:15:00Z");
         expected["sessions"][0]["isWaitingForCritReview"] = serde_json::json!(true);
         expected["sessions"][0]["preview"] = serde_json::json!("Check the sample page");
 
-        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
+        assert_eq!(
+            (sessions_response(source).await, tmux.call_count()),
+            ((StatusCode::OK, expected), 0),
+        );
     }
 
     #[rstest]

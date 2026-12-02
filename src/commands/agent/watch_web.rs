@@ -210,7 +210,22 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
     ensure_port_allowed(args.port, own_session_id.as_deref())?;
     let is_agent_session = own_session_id.is_some();
     let sessions_dir = store::sessions_dir()?;
-    review_document_queue::initialize(&sessions_dir)?;
+    let initialization_sessions_dir = sessions_dir.clone();
+    match tokio::task::spawn_blocking(move || {
+        review_document_queue::initialize(&initialization_sessions_dir)
+    })
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!(
+            event = "agent.watch_web.review_queue.initialize_failed",
+            error = %error,
+        ),
+        Err(error) => tracing::warn!(
+            event = "agent.watch_web.review_queue.initialize_task_failed",
+            error = %error,
+        ),
+    }
     let session_store_watcher = SessionStoreWatcher::start_or_warn(&sessions_dir);
     let session_store_watcher_available = session_store_watcher.is_some();
 

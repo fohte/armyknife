@@ -904,23 +904,31 @@ mod tests {
             pane_id: "%42".to_string(),
             socket_path: Some("/fixture/tmux.sock".to_string()),
         });
+        let tmux = crate::commands::agent::test_support::CountingReviewQueueStateReader::default();
 
         assert_eq!(
-            review_document_session_states(&[session], |session| {
-                review_document_queue(
-                    session,
-                    Some(StoredReviewDocumentQueue::Managed(Some(
-                        "fixture-review".to_string(),
-                    ))),
-                )
-            }),
-            HashMap::from([(
-                "fixture-session".to_string(),
-                super::ReviewDocumentSessionState {
-                    count: 1,
-                    editor_id: Some("fixture-review".to_string()),
-                },
-            )]),
+            (
+                review_document_session_states(&[session], |session| {
+                    review_document_queue(
+                        session,
+                        Some(StoredReviewDocumentQueue::Managed(Some(
+                            "fixture-review".to_string(),
+                        ))),
+                        &tmux,
+                    )
+                }),
+                tmux.call_count(),
+            ),
+            (
+                HashMap::from([(
+                    "fixture-session".to_string(),
+                    super::ReviewDocumentSessionState {
+                        count: 1,
+                        editor_id: Some("fixture-review".to_string()),
+                    },
+                )]),
+                0,
+            ),
         );
     }
 

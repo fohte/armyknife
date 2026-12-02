@@ -18,13 +18,13 @@ mod archive;
 mod database;
 mod peer_out_messages;
 mod queued_prompts;
+mod review_document_queue;
 mod todos;
 mod usage;
 
 pub(crate) use archive::{ArchiveLogContext, archive_codex_thread_before_delete_with};
 pub(crate) use database::AgentFile;
 pub(crate) use database::ProposalResolution;
-pub(crate) use database::StoredReviewDocumentQueue;
 pub(crate) use database::WithdrawalReason;
 pub(crate) use database::check_unreported_stop;
 pub(crate) use database::set_watch_web_compacting;
@@ -53,6 +53,11 @@ pub(crate) use queued_prompts::{
     set_watch_web_queued_prompt_resend_message_id_from, watch_web_launch_session_id,
     watch_web_queued_prompt_message_id_exists_from, watch_web_queued_prompt_resend_message_id_from,
     watch_web_queued_prompts_from,
+};
+pub(crate) use review_document_queue::{
+    ReviewDocumentQueueSnapshot, StoredReviewDocumentQueue, lock_review_document_queue_from,
+    review_document_queue_from, review_document_queue_snapshot_from, review_document_queues_from,
+    set_review_document_queue_from,
 };
 pub(crate) use todos::{resolve_agent_todo_at, resolve_agent_todo_from_at};
 pub(crate) use usage::{engine_quotas_from, record_usage_from, usage_snapshots_from};
@@ -558,41 +563,6 @@ pub(crate) fn closed_session_ids_from(sessions_dir: &Path) -> Result<HashSet<Str
 
 pub(crate) fn session_store_revision_from(sessions_dir: &Path) -> Result<i64> {
     database::session_store_revision(sessions_dir)
-}
-
-pub(crate) fn session_revisions_by_session_from(
-    sessions_dir: &Path,
-) -> Result<HashMap<String, i64>> {
-    database::session_revisions_by_session(sessions_dir)
-}
-
-pub(crate) fn review_document_queues_from(
-    sessions_dir: &Path,
-    session_ids: &[String],
-) -> Result<HashMap<String, database::StoredReviewDocumentQueue>> {
-    database::review_document_queues(sessions_dir, session_ids)
-}
-
-pub(crate) fn review_document_queue_from(
-    sessions_dir: &Path,
-    session_id: &str,
-) -> Result<Option<database::StoredReviewDocumentQueue>> {
-    database::review_document_queue(sessions_dir, session_id)
-}
-
-pub(crate) fn set_review_document_queue_from(
-    sessions_dir: &Path,
-    session_id: &str,
-    state: &database::StoredReviewDocumentQueue,
-) -> Result<()> {
-    database::set_review_document_queue(sessions_dir, session_id, state)
-}
-
-pub(crate) fn lock_review_document_queue_from(
-    sessions_dir: &Path,
-    session_id: &str,
-) -> Result<fs::File> {
-    database::lock_review_document_queue(sessions_dir, session_id)
 }
 
 pub(crate) fn add_permission_denied_from(

@@ -1,5 +1,7 @@
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+#[cfg(test)]
+use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
@@ -90,8 +92,9 @@ pub(crate) use replacements::{
     all_unreplaced_sessions, resolve_current_session_id, save_rewind_sessions,
 };
 pub(crate) use review_document_queue::{
-    StoredReviewDocumentQueue, lock_review_document_queue, review_document_queue,
-    review_document_queues, set_review_document_queue,
+    ReviewDocumentQueueSnapshot, StoredReviewDocumentQueue, lock_review_document_queue,
+    review_document_queue, review_document_queue_snapshot, review_document_queues,
+    set_review_document_queue,
 };
 pub(crate) use session_closures::{clear_session_closed, closed_session_ids, mark_session_closed};
 #[cfg(test)]
@@ -524,6 +527,7 @@ pub(crate) fn session_store_revision(sessions_dir: &Path) -> Result<i64> {
     read_revision(&connection)
 }
 
+#[cfg(test)]
 pub(crate) fn session_revisions_by_session(sessions_dir: &Path) -> Result<HashMap<String, i64>> {
     if !sessions_dir.exists() {
         return Ok(HashMap::new());

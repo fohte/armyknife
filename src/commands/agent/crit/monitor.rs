@@ -471,7 +471,7 @@ fn restore_pane_link(
         return;
     };
     let runtime = session.map_or_else(
-        LiveQueueRuntime::without_crit,
+        || LiveQueueRuntime::without_crit(session_id),
         LiveQueueRuntime::for_session,
     );
     // Other Crit reviews of the session keep the Crit slot of the queue.

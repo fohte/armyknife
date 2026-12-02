@@ -1,10 +1,49 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chrono::{TimeZone, Utc};
 use rstest::fixture;
 
+use super::review_queue::ReviewQueueStateReader;
 use super::types::{Engine, Session, SessionStatus};
+
+#[derive(Default)]
+pub(super) struct CountingReviewQueueStateReader {
+    calls: AtomicUsize,
+}
+
+impl CountingReviewQueueStateReader {
+    pub(super) fn call_count(&self) -> usize {
+        self.calls.load(Ordering::Relaxed)
+    }
+}
+
+impl ReviewQueueStateReader for CountingReviewQueueStateReader {
+    fn get_pane_option(&self, _pane_id: &str, _option: &str) -> Option<String> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        None
+    }
+
+    fn get_pane_option_for_socket(
+        &self,
+        _socket_path: Option<&str>,
+        _pane_id: &str,
+        _option: &str,
+    ) -> Option<String> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        None
+    }
+
+    fn is_pane_alive_for_socket(
+        &self,
+        _socket_path: Option<&str>,
+        _pane_id: &str,
+    ) -> anyhow::Result<bool> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        Ok(false)
+    }
+}
 
 pub(super) type AgentCardState = (
     Vec<(
