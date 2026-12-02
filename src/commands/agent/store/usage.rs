@@ -111,24 +111,6 @@ fn merge_rate_limits(current: RateLimits, previous: RateLimits) -> RateLimits {
     }
 }
 
-pub(crate) fn usage_snapshots_from(sessions_dir: &Path) -> Result<Vec<SessionUsage>> {
-    let connection = database::open_usage_connection(sessions_dir)?;
-    let mut statement =
-        connection.prepare("SELECT data FROM agent_session_usage ORDER BY session_id")?;
-    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-    rows.map(|row| serde_json::from_str(&row?).context("deserializing session usage"))
-        .collect()
-}
-
-pub(crate) fn engine_quotas_from(sessions_dir: &Path) -> Result<Vec<EngineQuota>> {
-    let connection = database::open_usage_connection(sessions_dir)?;
-    let mut statement =
-        connection.prepare("SELECT data FROM agent_engine_quota ORDER BY engine")?;
-    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-    rows.map(|row| serde_json::from_str(&row?).context("deserializing engine quota"))
-        .collect()
-}
-
 fn engine_name(engine: Engine) -> &'static str {
     match engine {
         Engine::Claude => "claude",
@@ -138,7 +120,8 @@ fn engine_name(engine: Engine) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{engine_quotas_from, record_usage_from, usage_snapshots_from};
+    use super::record_usage_from;
+    use crate::commands::agent::store::WatchWebReadStore;
     use crate::commands::agent::types::Engine;
     use crate::commands::agent::usage::model::{
         ContextUsage, RateLimitWindow, RateLimits, SessionUsage,
@@ -179,11 +162,12 @@ mod tests {
     #[rstest]
     fn records_and_reads_session_usage_and_latest_engine_quota(sessions_dir: TempDir) {
         record_usage_from(sessions_dir.path(), &usage()).expect("usage should be recorded");
+        let reader = WatchWebReadStore::open(sessions_dir.path());
 
         assert_eq!(
             (
-                usage_snapshots_from(sessions_dir.path()).expect("session usage should load"),
-                engine_quotas_from(sessions_dir.path()).expect("engine quota should load"),
+                reader.usage_snapshots().expect("session usage should load"),
+                reader.engine_quotas().expect("engine quota should load"),
             ),
             (
                 vec![usage()],
@@ -206,11 +190,12 @@ mod tests {
         record_usage_from(sessions_dir.path(), &update).expect("latest usage should be recorded");
         let mut expected_update = update;
         expected_update.rate_limits = usage().rate_limits;
+        let reader = WatchWebReadStore::open(sessions_dir.path());
 
         assert_eq!(
             (
-                usage_snapshots_from(sessions_dir.path()).expect("session usage should load"),
-                engine_quotas_from(sessions_dir.path()).expect("engine quota should load"),
+                reader.usage_snapshots().expect("session usage should load"),
+                reader.engine_quotas().expect("engine quota should load"),
             ),
             (
                 vec![expected_update],
@@ -236,11 +221,12 @@ mod tests {
         stale_update.observed_at -= chrono::Duration::seconds(1);
         record_usage_from(sessions_dir.path(), &stale_update)
             .expect("stale usage should not fail the record command");
+        let reader = WatchWebReadStore::open(sessions_dir.path());
 
         assert_eq!(
             (
-                usage_snapshots_from(sessions_dir.path()).expect("session usage should load"),
-                engine_quotas_from(sessions_dir.path()).expect("engine quota should load"),
+                reader.usage_snapshots().expect("session usage should load"),
+                reader.engine_quotas().expect("engine quota should load"),
             ),
             (
                 vec![usage()],

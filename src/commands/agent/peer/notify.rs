@@ -885,7 +885,8 @@ mod tests {
                 )
             },
         );
-        let records = store::watch_web_peer_out_messages_from(&sessions_dir, "child-session")
+        let records = store::WatchWebReadStore::open(&sessions_dir)
+            .watch_web_peer_out_messages("child-session")
             .expect("delivered peer message should be saved");
 
         assert_eq!(
