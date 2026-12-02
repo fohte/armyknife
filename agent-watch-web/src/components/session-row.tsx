@@ -15,6 +15,7 @@ import { memo } from 'react'
 import { BranchLabel, RepositoryLabel } from '#components/repository-label'
 import { useSessionElapsedStartedAt } from '#components/session-elapsed-context'
 import { VibeIndicator } from '#components/vibe-indicator'
+import { getPageClockTime } from '#page-clock'
 import { sessionKindIcon } from '#session-kind-label'
 import { formatLinkedTaskCount } from '#session-task-count'
 import type { Session, SessionTask } from '#types'
@@ -184,10 +185,17 @@ export const SessionRow = memo(function SessionRow({
     (session.waitingReason?.trim().length ?? 0) > 0
       ? session.waitingReason
       : null
-  const hasResumedUntilDoneResult =
-    session.untilDoneResult?.outcome === 'resumed'
-  const nowMs = usePageClockTime(1_000, 0, hasResumedUntilDoneResult)
   const untilDoneResult = session.untilDoneResult
+  const resumedUntilDoneResult =
+    untilDoneResult?.outcome === 'resumed' ? untilDoneResult : null
+  const tracksResumedUntilDoneResult =
+    resumedUntilDoneResult !== null &&
+    shouldShowUntilDoneResultPreview(
+      resumedUntilDoneResult,
+      session,
+      getPageClockTime(),
+    )
+  const nowMs = usePageClockTime(1_000, 0, tracksResumedUntilDoneResult)
   const untilDonePreview =
     untilDoneResult !== undefined &&
     shouldShowUntilDoneResultPreview(untilDoneResult, session, nowMs)
