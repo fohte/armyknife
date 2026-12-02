@@ -67,7 +67,7 @@ fn is_resolvable_session_id(session_id: &str) -> bool {
         && !session_id.contains("..")
 }
 
-pub(super) fn resolved_session_title(session: &Session) -> Option<String> {
+fn resolved_session_title(session: &Session) -> Option<String> {
     session
         .label
         .clone()

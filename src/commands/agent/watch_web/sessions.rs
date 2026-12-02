@@ -73,6 +73,10 @@ pub(super) use self::task_selection::primary_task_id;
 mod todo_summary;
 use self::todo_summary::{FoldedTodoSummary, summarize as summarize_todos};
 
+pub(super) fn cached_session_display_name(session: &Session) -> String {
+    session_display_name(title_cache(), session)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TqTaskView {

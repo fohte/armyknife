@@ -57,7 +57,9 @@ pub(super) use self::pending_permissions::{
 use self::questions::QuestionChoice;
 use self::questions::{QuestionPrompt, question_item_from_input};
 use self::routes::MessagesRouteState;
-pub(super) use self::routes::{RouteLoaders, routes_with_proposals_and_peer_out_messages};
+pub(super) use self::routes::{
+    PendingSessionCards, RouteLoaders, routes_with_proposals_and_peer_out_messages,
+};
 use self::withdrawal::session_ended_at;
 
 pub(in crate::commands::agent::watch_web) mod action_event;
@@ -2096,12 +2098,40 @@ mod tests {
             comment: None,
         }));
         let child_proposal = Arc::clone(&proposal);
+        let ended_proposal = AgentProposal {
+            session_id: "ended-child-session".to_string(),
+            seq: 3,
+            body: r#"{"title":"Ended request","summary":null,"options":[{"label":"Wait","description":null,"pros":[],"cons":[],"recommended":false}]}"#.to_string(),
+            created_at,
+            answer: None,
+            resolved_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        };
         let todo_created_at = created_at;
+        let todo = Arc::new(Mutex::new(AgentTodo {
+            session_id: "child-session".to_string(),
+            seq: 2,
+            title: "Verify the retry flow".to_string(),
+            detail: Some("Check that one retry reaches fallback.".to_string()),
+            folded: false,
+            added_folded: false,
+            created_at: todo_created_at,
+            completed_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        }));
+        let child_todo = Arc::clone(&todo);
         let mut child = stored_session();
         child.session_id = "child-session".to_string();
         child.label = Some("Update retry strategy".to_string());
         child.status = SessionStatus::Stopped;
         child.ancestor_session_ids = vec!["fixture-session".to_string()];
+        let mut ended_child = child.clone();
+        ended_child.session_id = "ended-child-session".to_string();
+        ended_child.status = SessionStatus::Ended;
         let router = routes_with_proposals_and_peer_out_messages(
             |id| Ok((id == "fixture-session").then(stored_session)),
             |_| Ok(None),
@@ -2110,40 +2140,38 @@ mod tests {
                 |_| Ok(Vec::new()),
                 |_, _| Ok(()),
                 move |id| {
-                    Ok((id == "child-session")
-                        .then(|| child_proposal.lock().unwrap().clone())
-                        .into_iter()
-                        .collect())
+                    let proposals = match id {
+                        "child-session" => vec![child_proposal.lock().unwrap().clone()],
+                        "ended-child-session" => vec![ended_proposal.clone()],
+                        _ => Vec::new(),
+                    };
+                    Ok(proposals)
                 },
             )
             .with_todo_loader(move |id| {
                 Ok((id == "child-session")
-                    .then(|| AgentTodo {
-                        session_id: "child-session".to_string(),
-                        seq: 2,
-                        title: "Verify the retry flow".to_string(),
-                        detail: Some("Check that one retry reaches fallback.".to_string()),
-                        folded: false,
-                        added_folded: false,
-                        created_at: todo_created_at,
-                        completed_at: None,
-                        resolution: None,
-                        withdrawal_reason: None,
-                        comment: None,
-                    })
+                    .then(|| child_todo.lock().unwrap().clone())
                     .into_iter()
                     .collect())
             })
-            .with_session_list_loader(move || Ok(vec![stored_session(), child.clone()])),
+            .with_session_list_loader(move || {
+                Ok(vec![stored_session(), child.clone(), ended_child.clone()])
+            }),
         );
 
         let pending = message_response(&router).await;
         proposal.lock().unwrap().resolved_at = Some(created_at);
         proposal.lock().unwrap().answer = Some(r#"{"choice":0,"comment":null}"#.to_string());
         let resolved = message_response(&router).await;
+        proposal.lock().unwrap().answer = None;
+        proposal.lock().unwrap().resolution = Some(ProposalResolution::Withdrawn);
+        proposal.lock().unwrap().comment = Some("No longer needed.".to_string());
+        let withdrawn = message_response(&router).await;
+        todo.lock().unwrap().completed_at = Some(created_at);
+        let completed = message_response(&router).await;
 
         assert_eq!(
-            (pending, resolved),
+            (pending, resolved, withdrawn, completed),
             (
                 (
                     StatusCode::OK,
@@ -2215,6 +2243,82 @@ mod tests {
                         "activeQuestionIndex": null
                     })
                 ),
+                (
+                    StatusCode::OK,
+                    Some("application/json".to_string()),
+                    json!({
+                        "messages": [],
+                        "pendingDescendantCards": [{
+                            "sessionId": "child-session",
+                            "sessionTitle": "Update retry strategy",
+                            "item": {
+                                "type": "todo",
+                                "seq": 2,
+                                "title": "Verify the retry flow",
+                                "detail": "Check that one retry reaches fallback.",
+                                "completed": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }],
+                        "backgroundTasks": [],
+                        "start": 0,
+                        "total": 0,
+                        "hasUnansweredProposal": false,
+                        "activeQuestionIndex": null
+                    })
+                ),
+                (
+                    StatusCode::OK,
+                    Some("application/json".to_string()),
+                    json!({
+                        "messages": [],
+                        "backgroundTasks": [],
+                        "start": 0,
+                        "total": 0,
+                        "hasUnansweredProposal": false,
+                        "activeQuestionIndex": null
+                    })
+                ),
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn descendant_card_load_failure_does_not_hide_parent_messages() {
+        let mut child = stored_session();
+        child.session_id = "child-session".to_string();
+        child.ancestor_session_ids = vec!["fixture-session".to_string()];
+        let router = routes_with_proposals_and_peer_out_messages(
+            |id| Ok((id == "fixture-session").then(stored_session)),
+            |_| Ok(None),
+            RouteLoaders::new(
+                |_| Ok(Vec::new()),
+                |_| Ok(Vec::new()),
+                |_, _| Ok(()),
+                |id| {
+                    if id == "child-session" {
+                        anyhow::bail!("proposal store unavailable");
+                    }
+                    Ok(Vec::new())
+                },
+            )
+            .with_session_list_loader(move || Ok(vec![stored_session(), child.clone()])),
+        );
+
+        assert_eq!(
+            message_response(&router).await,
+            (
+                StatusCode::OK,
+                Some("application/json".to_string()),
+                json!({
+                    "messages": [],
+                    "backgroundTasks": [],
+                    "start": 0,
+                    "total": 0,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null
+                })
             ),
         );
     }

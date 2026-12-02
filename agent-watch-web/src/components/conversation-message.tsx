@@ -37,6 +37,30 @@ import type {
 
 const EMPTY_IMAGE_SOURCES: Readonly<Record<string, string | null>> = {}
 
+function withDescendantSource(
+  card: ReactNode,
+  sourceSession: { id: string; title: string } | undefined,
+  onSelectSession: (id: string) => void,
+): ReactNode {
+  if (sourceSession === undefined) return card
+  return (
+    <div className="chat-descendant-card">
+      <p className="chat-descendant-card-source">
+        From{' '}
+        <button
+          type="button"
+          onClick={() => {
+            onSelectSession(sourceSession.id)
+          }}
+        >
+          {sourceSession.title}
+        </button>
+      </p>
+      {card}
+    </div>
+  )
+}
+
 export type ConversationMessageRowProps = {
   actions: SessionActions | null
   actionsReady: boolean
@@ -302,24 +326,7 @@ export function renderConversationMessage({
         }
       />
     )
-    return message.sourceSession === undefined ? (
-      card
-    ) : (
-      <div className="chat-descendant-card">
-        <p className="chat-descendant-card-source">
-          From{' '}
-          <button
-            type="button"
-            onClick={() => {
-              onSelectSession(message.sourceSession.id)
-            }}
-          >
-            {message.sourceSession.title}
-          </button>
-        </p>
-        {card}
-      </div>
-    )
+    return withDescendantSource(card, message.sourceSession, onSelectSession)
   }
   if (message.type === 'todo') {
     const cardSessionId = message.sourceSession?.id ?? sessionId
@@ -362,24 +369,7 @@ export function renderConversationMessage({
         }
       />
     )
-    return message.sourceSession === undefined ? (
-      card
-    ) : (
-      <div className="chat-descendant-card">
-        <p className="chat-descendant-card-source">
-          From{' '}
-          <button
-            type="button"
-            onClick={() => {
-              onSelectSession(message.sourceSession.id)
-            }}
-          >
-            {message.sourceSession.title}
-          </button>
-        </p>
-        {card}
-      </div>
-    )
+    return withDescendantSource(card, message.sourceSession, onSelectSession)
   }
   if (message.type === 'permission_denied') {
     const identity = { requestId: `permission-denied-${String(message.seq)}` }

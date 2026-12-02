@@ -178,9 +178,30 @@ impl WatchWebReadStore {
         })
     }
 
+    pub(crate) fn pending_agent_proposals_for_sessions(
+        &self,
+        session_ids: &[String],
+    ) -> Result<Vec<super::AgentProposal>> {
+        self.connection.with(|connection| {
+            super::proposals::pending_agent_proposals_for_sessions_from_connection(
+                connection,
+                session_ids,
+            )
+        })
+    }
+
     pub(crate) fn agent_todos(&self, session_id: &str) -> Result<Vec<super::AgentTodo>> {
         self.connection
             .with(|connection| super::todos::agent_todos_from_connection(connection, session_id))
+    }
+
+    pub(crate) fn pending_agent_todos_for_sessions(
+        &self,
+        session_ids: &[String],
+    ) -> Result<Vec<super::AgentTodo>> {
+        self.connection.with(|connection| {
+            super::todos::pending_agent_todos_for_sessions_from_connection(connection, session_ids)
+        })
     }
 
     pub(crate) fn permission_request_data(

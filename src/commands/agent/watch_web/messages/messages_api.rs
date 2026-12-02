@@ -10,6 +10,8 @@ use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
+use crate::commands::agent::types::SessionStatus;
+
 use super::ChatItem;
 use super::conversation::{
     load_conversation_with_initial_tail_window, load_conversation_with_queued_prompts,
@@ -152,7 +154,7 @@ pub(super) async fn get_messages(
         let Some(mut conversation) = conversation else {
             return Ok(None);
         };
-        let pending_descendant_cards = pending_descendant_cards(&session_id, &loaders)?;
+        let pending_descendant_cards = pending_descendant_cards(&session_id, &loaders);
         if pending_prompt_ids.is_empty() {
             conversation.confirmed_queued_prompt_ids.clear();
         } else {
@@ -228,35 +230,68 @@ struct PendingDescendantCard {
 fn pending_descendant_cards(
     session_id: &str,
     loaders: &super::RouteLoaders,
-) -> Result<Vec<PendingDescendantCard>> {
-    let mut descendants = loaders
-        .sessions()?
-        .into_iter()
-        .filter(|session| {
-            session.session_id != session_id
-                && session
-                    .ancestor_session_ids
-                    .iter()
-                    .any(|ancestor_id| ancestor_id == session_id)
-        })
-        .collect::<Vec<_>>();
+) -> Vec<PendingDescendantCard> {
+    let mut descendants = match loaders.sessions() {
+        Ok(sessions) => sessions,
+        Err(error) => {
+            tracing::warn!(%error, session_id, "failed to list descendant sessions for messages");
+            return Vec::new();
+        }
+    }
+    .into_iter()
+    .filter(|session| {
+        session.session_id != session_id
+            && session.status != SessionStatus::Ended
+            && session
+                .ancestor_session_ids
+                .iter()
+                .any(|ancestor_id| ancestor_id == session_id)
+    })
+    .collect::<Vec<_>>();
     descendants.sort_by_key(|session| (session.created_at, session.session_id.clone()));
+
+    let descendant_ids = descendants
+        .iter()
+        .map(|session| session.session_id.clone())
+        .collect::<Vec<_>>();
+    let mut batch_cards = match loaders.load_pending_descendant_cards(&descendant_ids) {
+        Ok(cards) => cards,
+        Err(error) => {
+            tracing::warn!(%error, session_id, "failed to batch-load descendant cards");
+            None
+        }
+    };
 
     let mut cards = Vec::new();
     for session in descendants {
-        let session_title = super::session_titles::resolved_session_title(&session)
-            .unwrap_or_else(|| session.session_id.clone());
-        for proposal in (loaders.proposals)(&session.session_id)? {
+        let session_title = super::super::sessions::cached_session_display_name(&session);
+        let session_cards = batch_cards
+            .as_mut()
+            .map(|cards_by_session| {
+                cards_by_session
+                    .remove(&session.session_id)
+                    .unwrap_or_default()
+            })
+            .unwrap_or_else(|| load_descendant_session_cards(&session.session_id, loaders));
+        for proposal in session_cards.proposals {
             if proposal.resolved_at.is_some() {
                 continue;
             }
-            cards.push(PendingDescendantCard {
-                session_id: session.session_id.clone(),
-                session_title: session_title.clone(),
-                item: proposal_chat_item(&proposal)?.item,
-            });
+            match proposal_chat_item(&proposal) {
+                Ok(proposal_card) => cards.push(PendingDescendantCard {
+                    session_id: session.session_id.clone(),
+                    session_title: session_title.clone(),
+                    item: proposal_card.item,
+                }),
+                Err(error) => tracing::warn!(
+                    %error,
+                    session_id = %session.session_id,
+                    seq = proposal.seq,
+                    "failed to parse descendant proposal card"
+                ),
+            }
         }
-        for todo in (loaders.todos)(&session.session_id)? {
+        for todo in session_cards.todos {
             if todo.completed_at.is_some() {
                 continue;
             }
@@ -277,7 +312,28 @@ fn pending_descendant_cards(
             });
         }
     }
-    Ok(cards)
+    cards
+}
+
+fn load_descendant_session_cards(
+    session_id: &str,
+    loaders: &super::RouteLoaders,
+) -> super::routes::PendingSessionCards {
+    let proposals = match (loaders.proposals)(session_id) {
+        Ok(proposals) => proposals,
+        Err(error) => {
+            tracing::warn!(%error, session_id, "failed to load descendant proposals");
+            Vec::new()
+        }
+    };
+    let todos = match (loaders.todos)(session_id) {
+        Ok(todos) => todos,
+        Err(error) => {
+            tracing::warn!(%error, session_id, "failed to load descendant todos");
+            Vec::new()
+        }
+    };
+    super::routes::PendingSessionCards { proposals, todos }
 }
 
 #[derive(Serialize)]

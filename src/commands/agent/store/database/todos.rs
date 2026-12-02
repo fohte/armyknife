@@ -6,7 +6,7 @@ use super::resolution_lock::lock_resolution_file;
 use super::{bump_session_revision, open_connection, validate_session_id};
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,6 +147,81 @@ pub(super) fn agent_todos_from_connection(
          FROM agent_todo WHERE session_id = ?1 ORDER BY seq",
     )?;
     let rows = statement.query_map([session_id], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            row.get::<_, bool>(4)?,
+            row.get::<_, bool>(5)?,
+            row.get::<_, String>(6)?,
+            row.get::<_, Option<String>>(7)?,
+            row.get::<_, Option<String>>(8)?,
+            row.get::<_, Option<String>>(9)?,
+            row.get::<_, Option<String>>(10)?,
+        ))
+    })?;
+    rows.map(|row| {
+        let (
+            session_id,
+            seq,
+            title,
+            detail,
+            folded,
+            added_folded,
+            created_at,
+            completed_at,
+            resolution,
+            withdrawal_reason,
+            comment,
+        ) = row?;
+        let resolution = TodoResolution::parse(resolution, completed_at.as_deref())?;
+        Ok(AgentTodo {
+            session_id,
+            seq,
+            title,
+            detail,
+            folded,
+            added_folded,
+            created_at: DateTime::parse_from_rfc3339(&created_at)
+                .context("parsing todo created_at")?
+                .with_timezone(&Utc),
+            completed_at: completed_at
+                .map(|value| {
+                    DateTime::parse_from_rfc3339(&value)
+                        .context("parsing todo completed_at")
+                        .map(|parsed| parsed.with_timezone(&Utc))
+                })
+                .transpose()?,
+            resolution,
+            withdrawal_reason: WithdrawalReason::parse(withdrawal_reason),
+            comment,
+        })
+    })
+    .collect()
+}
+
+pub(super) fn pending_agent_todos_for_sessions_from_connection(
+    connection: &Connection,
+    session_ids: &[String],
+) -> Result<Vec<AgentTodo>> {
+    if session_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    for session_id in session_ids {
+        validate_session_id(session_id)?;
+    }
+    let placeholders = (1..=session_ids.len())
+        .map(|index| format!("?{index}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let query = format!(
+        "SELECT session_id, seq, title, detail, folded, added_folded, created_at, completed_at, resolution, withdrawal_reason, comment
+         FROM agent_todo WHERE completed_at IS NULL AND session_id IN ({placeholders})
+         ORDER BY session_id, seq",
+    );
+    let mut statement = connection.prepare(&query)?;
+    let rows = statement.query_map(params_from_iter(session_ids.iter()), |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, i64>(1)?,
@@ -549,6 +624,83 @@ mod tests {
                     ("session-b".to_string(), "Other".to_string(), true),
                 ],
             ),
+        );
+    }
+
+    #[rstest]
+    fn loads_incomplete_todos_for_multiple_sessions(sessions_dir: TempDir) {
+        create_session(sessions_dir.path(), "session-a");
+        create_session(sessions_dir.path(), "session-b");
+        let completed_seq = add_agent_todo(
+            sessions_dir.path(),
+            "session-a",
+            "Finished task",
+            None,
+            false,
+        )
+        .expect("completed todo should save");
+        add_agent_todo(
+            sessions_dir.path(),
+            "session-a",
+            "Pending task",
+            Some("Task detail"),
+            false,
+        )
+        .expect("pending todo should save");
+        add_agent_todo(sessions_dir.path(), "session-b", "Other task", None, true)
+            .expect("other session todo should save");
+        resolve_agent_todo(
+            sessions_dir.path(),
+            "session-a",
+            completed_seq,
+            TodoResolution::Completed,
+            Some("Completed"),
+        )
+        .expect("todo should complete");
+
+        let actual = normalize_timestamps(
+            WatchWebReadStore::open(sessions_dir.path())
+                .pending_agent_todos_for_sessions(&[
+                    "session-a".to_string(),
+                    "session-b".to_string(),
+                ])
+                .expect("pending todos should load"),
+        );
+        let epoch = Utc
+            .timestamp_opt(0, 0)
+            .single()
+            .expect("epoch should be valid");
+
+        assert_eq!(
+            actual,
+            vec![
+                AgentTodo {
+                    session_id: "session-a".to_string(),
+                    seq: 2,
+                    title: "Pending task".to_string(),
+                    detail: Some("Task detail".to_string()),
+                    folded: false,
+                    added_folded: false,
+                    created_at: epoch,
+                    completed_at: None,
+                    resolution: None,
+                    withdrawal_reason: None,
+                    comment: None,
+                },
+                AgentTodo {
+                    session_id: "session-b".to_string(),
+                    seq: 1,
+                    title: "Other task".to_string(),
+                    detail: None,
+                    folded: true,
+                    added_folded: true,
+                    created_at: epoch,
+                    completed_at: None,
+                    resolution: None,
+                    withdrawal_reason: None,
+                    comment: None,
+                },
+            ],
         );
     }
 
