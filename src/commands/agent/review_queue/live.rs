@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use super::{CRIT_KEY, QueueRuntime, QueueState, Review, ReviewDocumentQueue};
 use crate::commands::agent::crit::toggle::{LiveCritPaneRuntime, show_review_pane};
 use crate::commands::agent::store;
-use crate::commands::agent::types::{Session, resolve_session_option};
+use crate::commands::agent::types::{Session, SessionStatus, resolve_session_option};
 use crate::commands::agent::{display_label, repo_name};
 use crate::infra::tmux;
 
@@ -26,21 +26,46 @@ pub(crate) struct LiveQueueRuntime {
 }
 
 pub(crate) fn review_document_queue(session: &Session) -> ReviewDocumentQueue {
+    review_document_queue_with(session, store::load_review_state)
+}
+
+fn review_document_queue_with(
+    session: &Session,
+    load_review_state: impl FnOnce(&str) -> anyhow::Result<Option<store::ReviewState>>,
+) -> ReviewDocumentQueue {
+    if session.archived_at.is_some() || session.status == SessionStatus::Ended {
+        return ReviewDocumentQueue::Unavailable;
+    }
+
     let Some(tmux_info) = session.tmux_info.as_ref() else {
         return ReviewDocumentQueue::Unmanaged;
     };
-    let socket_path = tmux_info.socket_path.as_deref();
-    let editors = tmux::get_pane_option_for_socket(socket_path, &tmux_info.pane_id, EDITORS_OPTION);
-    let shown = tmux::get_pane_option_for_socket(socket_path, &tmux_info.pane_id, SHOWN_OPTION);
+    let review_state = match load_review_state(&session.session_id) {
+        Ok(state) => state,
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.review_queue.state_load_failed",
+                session = %session.session_id,
+                error = %error,
+            );
+            None
+        }
+    };
 
-    if editors.is_some() || shown.is_some() {
-        return ReviewDocumentQueue::Managed(shown);
-    }
+    review_document_queue_for_state(&tmux_info.pane_id, review_state)
+}
 
-    if tmux::is_pane_alive_for_socket(socket_path, &tmux_info.pane_id).unwrap_or(false) {
-        ReviewDocumentQueue::Unmanaged
-    } else {
-        ReviewDocumentQueue::Unavailable
+fn review_document_queue_for_state(
+    current_pane_id: &str,
+    review_state: Option<store::ReviewState>,
+) -> ReviewDocumentQueue {
+    match review_state {
+        Some(state)
+            if state.pane_id == current_pane_id && (state.has_editors || state.shown.is_some()) =>
+        {
+            ReviewDocumentQueue::Managed(state.shown)
+        }
+        _ => ReviewDocumentQueue::Unmanaged,
     }
 }
 
@@ -220,10 +245,16 @@ impl QueueRuntime for LiveQueueRuntime {
 
 #[cfg(test)]
 mod tests {
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
 
-    use super::record_review_state;
-    use crate::commands::agent::types::TMUX_SESSION_OPTION;
+    use super::{ReviewDocumentQueue, record_review_state, review_document_queue_with};
+    use crate::commands::agent::store::ReviewState;
+    use crate::commands::agent::types::{Session, SessionStatus, TMUX_SESSION_OPTION, TmuxInfo};
+
+    #[fixture]
+    fn session() -> Session {
+        crate::commands::agent::test_support::deferred_stop_delegate()
+    }
 
     #[rstest]
     #[case::missing_session(None, None)]
@@ -251,5 +282,55 @@ mod tests {
         let expected =
             expected.map(|(session_id, pane_id)| (session_id.to_string(), pane_id.to_string()));
         assert_eq!(recorded, expected);
+    }
+
+    #[rstest]
+    #[case::missing_state(
+        None,
+        SessionStatus::Running,
+        false,
+        true,
+        ReviewDocumentQueue::Unmanaged
+    )]
+    #[case::different_pane(Some(("%7", true, None)), SessionStatus::Running, false, true, ReviewDocumentQueue::Unmanaged)]
+    #[case::empty_state(Some(("%8", false, None)), SessionStatus::Running, false, true, ReviewDocumentQueue::Unmanaged)]
+    #[case::registered_editor(Some(("%8", true, None)), SessionStatus::Running, false, true, ReviewDocumentQueue::Managed(None))]
+    #[case::shown_review(Some(("%8", false, Some("fixture-review"))), SessionStatus::Running, false, true, ReviewDocumentQueue::Managed(Some("fixture-review".to_string())))]
+    #[case::ended_session(Some(("%8", true, None)), SessionStatus::Ended, false, true, ReviewDocumentQueue::Unavailable)]
+    #[case::archived_session(Some(("%8", true, None)), SessionStatus::Running, true, true, ReviewDocumentQueue::Unavailable)]
+    #[case::missing_tmux_info(
+        None,
+        SessionStatus::Running,
+        false,
+        false,
+        ReviewDocumentQueue::Unmanaged
+    )]
+    fn resolves_review_document_queue_from_session_store_state(
+        mut session: Session,
+        #[case] state: Option<(&str, bool, Option<&str>)>,
+        #[case] status: SessionStatus,
+        #[case] archived: bool,
+        #[case] has_tmux_info: bool,
+        #[case] expected: ReviewDocumentQueue,
+    ) {
+        session.status = status;
+        session.archived_at = archived.then(chrono::Utc::now);
+        session.tmux_info = has_tmux_info.then(|| TmuxInfo {
+            session_name: "fixture-session".to_string(),
+            window_name: "fixture-window".to_string(),
+            window_index: 0,
+            pane_id: "%8".to_string(),
+            socket_path: None,
+        });
+
+        let actual = review_document_queue_with(&session, |_| {
+            Ok(state.map(|(pane_id, has_editors, shown)| ReviewState {
+                pane_id: pane_id.to_string(),
+                has_editors,
+                shown: shown.map(str::to_string),
+            }))
+        });
+
+        assert_eq!(actual, expected);
     }
 }

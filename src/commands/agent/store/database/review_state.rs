@@ -1,9 +1,42 @@
 use std::path::Path;
 
 use anyhow::Result;
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 use super::{open_connection, validate_session_id};
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ReviewState {
+    pub(crate) pane_id: String,
+    pub(crate) has_editors: bool,
+    pub(crate) shown: Option<String>,
+}
+
+pub(crate) fn load_review_state(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<Option<ReviewState>> {
+    validate_session_id(session_id)?;
+    if !sessions_dir.exists() {
+        return Ok(None);
+    }
+
+    let connection = open_connection(sessions_dir)?;
+    Ok(connection
+        .query_row(
+            "SELECT pane_id, has_editors, shown
+             FROM agent_review_state WHERE session_id = ?1",
+            [session_id],
+            |row| {
+                Ok(ReviewState {
+                    pane_id: row.get(0)?,
+                    has_editors: row.get(1)?,
+                    shown: row.get(2)?,
+                })
+            },
+        )
+        .optional()?)
+}
 
 pub(crate) fn record_review_state(
     sessions_dir: &Path,
@@ -48,7 +81,7 @@ mod tests {
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
-    use super::{record_review_editor_state, record_review_state};
+    use super::{ReviewState, load_review_state, record_review_editor_state, record_review_state};
     use crate::commands::agent::store::database::open_connection;
 
     #[fixture]
@@ -96,6 +129,32 @@ mod tests {
                 has_editors,
                 shown.map(str::to_string),
             ),
+        );
+    }
+
+    #[rstest]
+    #[case::missing_state(None, None)]
+    #[case::recorded_state(Some((true, Some("fixture-review"))), Some(ReviewState {
+        pane_id: "%8".to_string(),
+        has_editors: true,
+        shown: Some("fixture-review".to_string()),
+    }))]
+    fn loads_review_state(
+        sessions_dir: TempDir,
+        #[case] initial_state: Option<(bool, Option<&str>)>,
+        #[case] expected: Option<ReviewState>,
+    ) {
+        let session_id = "fixture-session";
+        if let Some((has_editors, shown)) = initial_state {
+            record_review_editor_state(sessions_dir.path(), session_id, "%8", has_editors)
+                .expect("editor presence should be recorded");
+            record_review_state(sessions_dir.path(), session_id, "%8", shown)
+                .expect("review state should be recorded");
+        }
+
+        assert_eq!(
+            load_review_state(sessions_dir.path(), session_id).expect("state should load"),
+            expected
         );
     }
 
