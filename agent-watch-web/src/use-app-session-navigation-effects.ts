@@ -1,0 +1,165 @@
+import type { Dispatch, SetStateAction } from 'react'
+import { useEffect, useRef } from 'react'
+
+import type { InboxSort } from '#inbox-sort'
+import type { SessionHistoryState } from '#session-history'
+import { useSessionKeyboardNavigation } from '#session-keyboard-navigation'
+import type { LaterPreset } from '#session-navigation'
+import type { Session } from '#types'
+
+type UseAppSessionNavigationEffectsOptions = {
+  isMobile: boolean
+  navigableSessions: readonly Session[]
+  sort: InboxSort
+  inboxFilterQuery: string
+  inProgressExpanded: boolean
+  mobileConversationOpen: boolean
+  selectedId: string | null
+  showAllInProgress: boolean
+  showAllWaiting: boolean
+  view: SessionHistoryState['view']
+  waitingExpanded: boolean
+  setWaitingExpanded: Dispatch<SetStateAction<boolean>>
+  selectedSession: Session | undefined
+  setLaterExpanded: Dispatch<SetStateAction<boolean>>
+  laterSessionId: string | null
+  laterSubmissionInFlight: { current: boolean }
+  closeLater: () => void
+  requestCloseSession: (sessionId: string) => void
+  submitLater: (sessionId: string, preset: LaterPreset) => void
+  openWaitPalette: (sessionId: string) => void
+  openLater: (sessionId: string) => void
+  navigate: (
+    update: (current: SessionHistoryState) => SessionHistoryState,
+    mode?: 'push' | 'replace',
+  ) => void
+  toggleInbox: () => void
+  toggleStatusPanel: () => void
+  focusComposer: () => boolean
+  newSessionMode: SessionHistoryState['newSessionMode']
+  openNewSession: (mode: 'form' | 'palette') => void
+}
+
+export function useAppSessionNavigationEffects({
+  isMobile,
+  navigableSessions,
+  sort,
+  inboxFilterQuery,
+  inProgressExpanded,
+  mobileConversationOpen,
+  selectedId,
+  showAllInProgress,
+  showAllWaiting,
+  view,
+  waitingExpanded,
+  setWaitingExpanded,
+  selectedSession,
+  setLaterExpanded,
+  laterSessionId,
+  laterSubmissionInFlight,
+  closeLater,
+  requestCloseSession,
+  submitLater,
+  openWaitPalette,
+  openLater,
+  navigate,
+  toggleInbox,
+  toggleStatusPanel,
+  focusComposer,
+  newSessionMode,
+  openNewSession,
+}: UseAppSessionNavigationEffectsOptions) {
+  const lastScrollContext = useRef<{
+    selectedId: string | null
+    sort: InboxSort
+    filterQuery: string
+    rowVisible: boolean
+  }>({
+    selectedId: null,
+    sort,
+    filterQuery: inboxFilterQuery,
+    rowVisible: false,
+  })
+  const selectedWaitingIndex = navigableSessions
+    .filter((session) => session.category === 'waiting')
+    .findIndex((session) => session.id === selectedId)
+
+  useEffect(() => {
+    if (isMobile && selectedWaitingIndex >= 0) {
+      setWaitingExpanded(true)
+    }
+  }, [isMobile, selectedId, selectedWaitingIndex, setWaitingExpanded])
+
+  useEffect(() => {
+    if (view !== 'inbox' || selectedId === null) {
+      lastScrollContext.current = {
+        selectedId: null,
+        sort,
+        filterQuery: inboxFilterQuery,
+        rowVisible: false,
+      }
+      return
+    }
+
+    const selectedRow = document.querySelector<HTMLButtonElement>(
+      '[data-session-row][aria-current="true"]',
+    )
+    const previousContext = lastScrollContext.current
+    const selectionChanged = previousContext.selectedId !== selectedId
+    const inboxQueryChanged =
+      previousContext.sort !== sort ||
+      previousContext.filterQuery !== inboxFilterQuery
+    const becameVisible = selectedRow !== null && !previousContext.rowVisible
+
+    if (
+      selectedRow !== null &&
+      (selectionChanged || inboxQueryChanged || becameVisible)
+    ) {
+      selectedRow.scrollIntoView({ block: 'nearest' })
+    }
+    lastScrollContext.current = {
+      selectedId,
+      sort,
+      filterQuery: inboxFilterQuery,
+      rowVisible: selectedRow !== null,
+    }
+  }, [
+    navigableSessions,
+    sort,
+    inboxFilterQuery,
+    inProgressExpanded,
+    mobileConversationOpen,
+    selectedId,
+    showAllInProgress,
+    showAllWaiting,
+    view,
+    waitingExpanded,
+  ])
+
+  useEffect(() => {
+    if (selectedSession?.category === 'later') {
+      setLaterExpanded(true)
+    }
+  }, [selectedSession?.category, setLaterExpanded])
+
+  useSessionKeyboardNavigation({
+    isMobile,
+    laterSessionId,
+    laterSubmissionInFlight,
+    closeLater,
+    closeSession: requestCloseSession,
+    submitLater,
+    openWaitPalette,
+    navigableSessions,
+    openLater,
+    selectedId,
+    view,
+    navigate,
+    toggleInbox,
+    toggleStatusPanel,
+    focusComposer,
+    openNewSession: () => {
+      if (newSessionMode === null) openNewSession('form')
+    },
+  })
+}

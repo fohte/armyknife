@@ -1,5 +1,5 @@
 import type { Result } from 'neverthrow'
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 
 import { type AsyncAction, useAsyncActionStarter } from '#async-action-feedback'
 import { useSessionConversationCache } from '#components/session-conversation-cache'
@@ -152,6 +152,8 @@ export function useSessionClose({
   >(null)
   const [discardSnapshot, setDiscardSnapshot] =
     useState<DiscardConfirmationSnapshot | null>(null)
+  const sessionsRef = useRef(sessions)
+  sessionsRef.current = sessions
   const sessionConversationCache = useSessionConversationCache()
   const startAsyncAction = useAsyncActionStarter((feedbackError) => {
     setError(feedbackError.message)
@@ -229,7 +231,9 @@ export function useSessionClose({
 
   const requestCloseSession = useCallback(
     (sessionId: string) => {
-      const session = sessions.find((candidate) => candidate.id === sessionId)
+      const session = sessionsRef.current.find(
+        (candidate) => candidate.id === sessionId,
+      )
       if (session === undefined) return
       if (session.category === 'done') {
         closeDoneSession(sessionId)
@@ -237,7 +241,7 @@ export function useSessionClose({
         setConfirmationSessionId(sessionId)
       }
     },
-    [closeDoneSession, sessions],
+    [closeDoneSession],
   )
 
   const cancelCloseConfirmation = useCallback(() => {

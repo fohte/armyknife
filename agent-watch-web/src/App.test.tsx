@@ -13,7 +13,13 @@ import type { Session, SessionsResponse } from '#types'
 
 const capturedFeed = vi.hoisted(() => ({
   onSessions: null as
-    ((response: unknown, changedSessionIds: readonly string[]) => void) | null,
+    | ((
+        response: unknown,
+        changedSessionIds: readonly string[],
+        changedSessions: readonly Session[],
+        removedSessionIds: readonly string[],
+      ) => void)
+    | null,
   onUpdateAvailable: null as ((version: string | null) => void) | null,
   onUsage: null as ((usage: AgentUsage) => void) | null,
   onUsageError: null as (() => void) | null,
@@ -24,6 +30,8 @@ vi.mock('#session-feed', () => ({
     onSessions: (
       response: unknown,
       changedSessionIds: readonly string[],
+      changedSessions: readonly Session[],
+      removedSessionIds: readonly string[],
     ) => void,
     _onError: (message: string | null) => void,
     dependencies?: {
@@ -1298,8 +1306,23 @@ function publishSessions(
     throw new Error('The session feed has not started')
   }
 
+  const changedSessionIdsSet = new Set(changedSessionIds)
+  const responseSessionIds = new Set(
+    response.sessions.map((session) => session.id),
+  )
+  const changedSessions = response.sessions.filter((session) =>
+    changedSessionIdsSet.has(session.id),
+  )
+  const removedSessionIds = changedSessionIds.filter(
+    (id) => !responseSessionIds.has(id),
+  )
   act(() => {
-    onSessions({ workTypeNavLabels: {}, ...response }, changedSessionIds)
+    onSessions(
+      { workTypeNavLabels: {}, ...response },
+      changedSessionIds,
+      changedSessions,
+      removedSessionIds,
+    )
   })
 }
 
@@ -9786,6 +9809,57 @@ it('advances elapsed time for all rows with one shared timer', async () => {
     afterUpdate: ['9s', '31s'],
     afterSecondTick: ['10s', '32s'],
     intervalCount: 1,
+  })
+})
+
+it('resets elapsed time only for sessions changed by a feed update', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-11-10T00:00:00.000Z'))
+
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-a', 'First session', 'needs_action', 8),
+      session('session-b', 'Working session', 'in_progress', 30),
+    ],
+  })
+  await act(async () => {
+    await document.fonts.ready
+    await vi.advanceTimersByTimeAsync(32)
+    await vi.advanceTimersByTimeAsync(1_000)
+  })
+
+  publishSessions(
+    {
+      revision: 2,
+      sessions: [
+        session('session-a', 'Updated session', 'needs_action', 20),
+        session('session-b', 'Working session', 'in_progress', 30),
+      ],
+    },
+    ['session-a'],
+  )
+  const afterUpdate = Array.from(
+    container.querySelectorAll<HTMLElement>('.session-age'),
+    (element) => element.textContent,
+  )
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1_968)
+  })
+
+  const snapshot = () => ({
+    afterUpdate,
+    afterTick: Array.from(
+      container.querySelectorAll<HTMLElement>('.session-age'),
+      (element) => element.textContent,
+    ),
+  })
+
+  expect(snapshot()).toEqual({
+    afterUpdate: ['20s', '31s'],
+    afterTick: ['21s', '33s'],
   })
 })
 
