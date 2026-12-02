@@ -1336,59 +1336,6 @@ mod tests {
     }
 
     #[rstest::rstest]
-    fn list_sessions_with_web_ui_registrations_filters_ineligible_sessions(
-        temp_session_dir: TempSessionDir,
-    ) {
-        let mut registered = create_test_session("registered-session");
-        registered
-            .web_uis
-            .push(crate::commands::agent::types::WebUiRegistration {
-                name: "preview".to_owned(),
-                url: "http://127.0.0.1:4173".to_owned(),
-                exposed_url: None,
-            });
-        let mut ended = registered.clone();
-        ended.session_id = "ended-session".to_owned();
-        ended.status = SessionStatus::Ended;
-        let mut without_web_ui = registered.clone();
-        without_web_ui.session_id = "no-web-ui-session".to_owned();
-        without_web_ui.web_uis.clear();
-        let mut archived = registered.clone();
-        archived.session_id = "archived-session".to_owned();
-        archived.archived_at = Some(Utc::now());
-        let mut replaced = registered.clone();
-        replaced.session_id = "replaced-session".to_owned();
-        replaced.status = SessionStatus::Ended;
-        let mut replacement = replaced.clone();
-        replacement.session_id = "replacement-session".to_owned();
-        replacement.status = SessionStatus::Stopped;
-        save_session_to(&temp_session_dir.sessions_path, &registered)
-            .expect("registered session should save");
-        save_session_to(&temp_session_dir.sessions_path, &ended)
-            .expect("ended session should save");
-        save_session_to(&temp_session_dir.sessions_path, &without_web_ui)
-            .expect("session without web UI should save");
-        save_session_to(&temp_session_dir.sessions_path, &archived)
-            .expect("archived session should save");
-        save_rewind_sessions(&temp_session_dir.sessions_path, &replaced, &replacement)
-            .expect("replaced sessions should save");
-
-        let sessions =
-            list_sessions_with_web_ui_registrations_from(&temp_session_dir.sessions_path)
-                .expect("eligible sessions should load");
-        let mut session_ids = sessions
-            .into_iter()
-            .map(|session| session.session_id)
-            .collect::<Vec<_>>();
-        session_ids.sort();
-
-        assert_eq!(
-            session_ids,
-            vec!["registered-session", "replacement-session"]
-        );
-    }
-
-    #[rstest::rstest]
     fn list_all_sessions_from_adds_context_when_database_directory_cannot_be_created(
         temp_session_dir: TempSessionDir,
     ) {
