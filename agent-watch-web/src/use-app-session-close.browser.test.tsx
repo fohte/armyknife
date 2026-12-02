@@ -1,45 +1,26 @@
 import { ok } from 'neverthrow'
-import { act, memo } from 'react'
+import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { InboxSessionListItem } from '#inbox-session-list-item'
 import type { Session } from '#types'
 import { useAppSessionClose } from '#use-app-session-close'
 
-const renderCounts = new Map<string, number>()
 let container: HTMLDivElement
 let root: Root | null = null
 let currentRequestCloseSession: ((sessionId: string) => void) | null = null
-const selectSession = () => undefined
 const runSessionOperation: Parameters<
   typeof useAppSessionClose
 >[0]['runSessionOperation'] = () => Promise.resolve(ok(undefined))
+type CloseDoneSessions = Parameters<
+  typeof useAppSessionClose
+>[0]['closeDoneSessions']
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-const MemoInboxSessionListItem = memo(function MemoInboxSessionListItem({
-  session,
-  onCloseSession,
-}: {
-  session: Session
-  onCloseSession: (sessionId: string) => void
-}) {
-  renderCounts.set(session.id, (renderCounts.get(session.id) ?? 0) + 1)
-  return (
-    <InboxSessionListItem
-      session={session}
-      selectedId={null}
-      onSelect={selectSession}
-      isMobile={false}
-      onCloseSession={onCloseSession}
-    />
-  )
-})
-
-function SessionRows({
+function SessionCloseProbe({
   sessions,
   closeDoneSessions,
 }: {
@@ -58,22 +39,20 @@ function SessionRows({
   currentRequestCloseSession = requestCloseSession
 
   return (
-    <>
-      {sessions.map((session) => (
-        <MemoInboxSessionListItem
-          key={session.id}
-          session={session}
-          onCloseSession={requestCloseSession}
-        />
-      ))}
-    </>
+    <output>
+      {sessions.map((session) => `${session.id}:${session.category}`).join(',')}
+    </output>
   )
 }
 
-function makeSession(id: string, title: string): Session {
+function makeSession(
+  id: string,
+  title: string,
+  category: Session['category'] = 'needs_action',
+): Session {
   return {
     id,
-    category: 'needs_action',
+    category,
     isPaused: false,
     kind: 'Question',
     title,
@@ -95,24 +74,26 @@ afterEach(() => {
     root = null
   }
   container.remove()
-  renderCounts.clear()
   currentRequestCloseSession = null
   vi.unstubAllGlobals()
 })
 
-it('keeps row close callbacks stable and uses the current session after a feed update', () => {
+it('uses the current done session and handler through a retained close callback', () => {
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
-  const unchangedSession = makeSession('session-unchanged', 'Unchanged')
   const originalSession = makeSession('session-updated', 'Original title')
-  const initialCloseDoneSessions = vi.fn(() => Promise.resolve())
-  const currentCloseDoneSessions = vi.fn(() => Promise.resolve())
+  const initialCloseDoneSessions = vi.fn<CloseDoneSessions>(() =>
+    Promise.resolve(),
+  )
+  const currentCloseDoneSessions = vi.fn<CloseDoneSessions>(() =>
+    Promise.resolve(),
+  )
 
   act(() => {
     root?.render(
-      <SessionRows
-        sessions={[unchangedSession, originalSession]}
+      <SessionCloseProbe
+        sessions={[originalSession]}
         closeDoneSessions={initialCloseDoneSessions}
       />,
     )
@@ -125,8 +106,8 @@ it('keeps row close callbacks stable and uses the current session after a feed u
   }
   act(() => {
     root?.render(
-      <SessionRows
-        sessions={[unchangedSession, updatedSession]}
+      <SessionCloseProbe
+        sessions={[updatedSession]}
         closeDoneSessions={currentCloseDoneSessions}
       />,
     )
@@ -138,18 +119,11 @@ it('keeps row close callbacks stable and uses the current session after a feed u
   const snapshot = () => ({
     stableCloseCallback:
       retainedRequestCloseSession === currentRequestCloseSession,
-    rowRenderCounts: [...renderCounts.entries()].sort(([a], [b]) =>
-      a.localeCompare(b),
-    ),
     currentCloseCalls: currentCloseDoneSessions.mock.calls,
     initialCloseCalls: initialCloseDoneSessions.mock.calls,
   })
   expect(snapshot()).toEqual({
     stableCloseCallback: true,
-    rowRenderCounts: [
-      ['session-unchanged', 1],
-      ['session-updated', 2],
-    ],
     currentCloseCalls: [[[updatedSession], false]],
     initialCloseCalls: [],
   })

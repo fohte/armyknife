@@ -1,7 +1,7 @@
 import { type Dispatch, type SetStateAction, useRef } from 'react'
 
 import { AppWorkspaceLaterOverlays } from '#app-workspace-later-overlays'
-import { AppWorkspaceUpdateNotice } from '#app-workspace-update-notice'
+import { AppWorkspaceSessionConfirmations } from '#app-workspace-session-confirmations'
 import type { BoardProject, WorkTypeNavGroup } from '#board-model'
 import type { PaletteItem } from '#command-palette-model'
 import type { CommandPaletteShortcut } from '#command-palette-shortcut'
@@ -13,8 +13,7 @@ import { MobileNavDrawer } from '#components/mobile-nav-drawer'
 import { NewSessionForm } from '#components/new-session-form'
 import { NewSessionPicker } from '#components/new-session-picker'
 import { ResizableColumns } from '#components/resizable-columns'
-import { SessionCloseConfirmation } from '#components/session-close-confirmation'
-import { SessionDiscardConfirmation } from '#components/session-discard-confirmation'
+import { UpdateNotice } from '#components/update-notice'
 import type { InboxSort } from '#inbox-sort'
 import type { LaunchSessionRequest } from '#new-session-api'
 import type { useSessionHistory } from '#session-history'
@@ -163,10 +162,13 @@ export function AppWorkspace({
   const closeConfirmationSession = state.closeConfirmationSession
   const mobileUpdateNotice =
     state.isMobile && updateNoticeVersion !== null ? (
-      <AppWorkspaceUpdateNotice
+      <UpdateNotice
         isMobile
         onDismiss={() => {
           actions.dismissUpdateNotice(updateNoticeVersion)
+        }}
+        onReload={() => {
+          window.location.reload()
         }}
         version={updateNoticeVersion}
       />
@@ -347,10 +349,13 @@ export function AppWorkspace({
       data-layout={state.isMobile ? 'mobile' : 'desktop'}
     >
       {!state.isMobile && updateNoticeVersion !== null ? (
-        <AppWorkspaceUpdateNotice
+        <UpdateNotice
           isMobile={false}
           onDismiss={() => {
             actions.dismissUpdateNotice(updateNoticeVersion)
+          }}
+          onReload={() => {
+            window.location.reload()
           }}
           version={updateNoticeVersion}
         />
@@ -470,29 +475,15 @@ export function AppWorkspace({
             state={newSession}
           />
         ) : null}
-        {closeConfirmationSession === undefined ? null : (
-          <SessionCloseConfirmation
-            session={closeConfirmationSession}
-            mobile={state.isMobile}
-            onCancel={actions.cancelCloseConfirmation}
-            onConfirm={() => {
-              actions.confirmCloseSession(closeConfirmationSession.id)
-            }}
-          />
-        )}
-        {state.discardConfirmation === undefined ? null : (
-          <SessionDiscardConfirmation
-            sessionName={state.discardConfirmation.sessionName}
-            branchName={state.discardConfirmation.branchName}
-            worktreePath={state.discardConfirmation.worktreePath}
-            changes={state.discardConfirmation.changes}
-            commits={state.discardConfirmation.commits}
-            reviewAgain={state.discardConfirmation.reviewAgain}
-            mobile={state.isMobile}
-            onCancel={actions.cancelDiscardConfirmation}
-            onDiscard={actions.confirmDiscardChanges}
-          />
-        )}
+        <AppWorkspaceSessionConfirmations
+          isMobile={state.isMobile}
+          closeConfirmationSession={closeConfirmationSession}
+          discardConfirmation={state.discardConfirmation}
+          onCancelClose={actions.cancelCloseConfirmation}
+          onConfirmClose={actions.confirmCloseSession}
+          onCancelDiscard={actions.cancelDiscardConfirmation}
+          onConfirmDiscard={actions.confirmDiscardChanges}
+        />
       </div>
     </div>
   )

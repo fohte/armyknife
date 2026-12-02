@@ -154,8 +154,6 @@ export function useSessionClose({
     useState<DiscardConfirmationSnapshot | null>(null)
   const sessionsRef = useRef(sessions)
   sessionsRef.current = sessions
-  const closeDoneSessionRef = useRef(closeDoneSession)
-  closeDoneSessionRef.current = closeDoneSession
   const sessionConversationCache = useSessionConversationCache()
   const startAsyncAction = useAsyncActionStarter((feedbackError) => {
     setError(feedbackError.message)
@@ -231,17 +229,20 @@ export function useSessionClose({
     ],
   )
 
-  const requestCloseSession = useCallback((sessionId: string) => {
-    const session = sessionsRef.current.find(
-      (candidate) => candidate.id === sessionId,
-    )
-    if (session === undefined) return
-    if (session.category === 'done') {
-      closeDoneSessionRef.current(sessionId)
-    } else {
-      setConfirmationSessionId(sessionId)
-    }
-  }, [])
+  const requestCloseSession = useCallback(
+    (sessionId: string) => {
+      const session = sessionsRef.current.find(
+        (candidate) => candidate.id === sessionId,
+      )
+      if (session === undefined) return
+      if (session.category === 'done') {
+        closeDoneSession(sessionId)
+      } else {
+        setConfirmationSessionId(sessionId)
+      }
+    },
+    [closeDoneSession],
+  )
 
   const cancelCloseConfirmation = useCallback(() => {
     setConfirmationSessionId(null)
