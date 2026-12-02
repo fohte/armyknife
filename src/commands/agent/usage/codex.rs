@@ -9,7 +9,7 @@ use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-use super::model::{ContextUsage, EngineQuota, RateLimitWindow, RateLimits, SessionUsage};
+use super::model::{ContextUsage, EngineQuota, RateLimitWindow, RateLimits};
 use crate::commands::agent::types::Engine;
 
 const INITIAL_QUOTA_READ_SIZE: usize = 8 * 1024;
@@ -28,198 +28,9 @@ struct CachedQuota {
 }
 
 static ROLLOUT_QUOTA_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedQuota>>> = OnceLock::new();
+mod transcript_cache;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct TranscriptFileIdentity {
-    #[cfg(unix)]
-    device: u64,
-    #[cfg(unix)]
-    inode: u64,
-    #[cfg(windows)]
-    volume_serial_number: Option<u32>,
-    #[cfg(windows)]
-    file_index: Option<u64>,
-    #[cfg(not(any(unix, windows)))]
-    created: Option<SystemTime>,
-}
-
-#[derive(Clone, Default)]
-struct TranscriptUsage {
-    model: Option<String>,
-    effort: Option<String>,
-    version: Option<String>,
-    context: Option<ContextUsage>,
-    rate_limits: RateLimits,
-    observed_at: Option<DateTime<Utc>>,
-}
-
-impl TranscriptUsage {
-    fn apply(&mut self, record: &Value) {
-        match record.get("type").and_then(Value::as_str) {
-            Some("turn_context") => {
-                if let Some(payload) = record.get("payload") {
-                    if let Some(value) = payload.get("model").and_then(Value::as_str) {
-                        self.model = Some(value.to_owned());
-                    }
-                    if let Some(value) = payload
-                        .get("effort")
-                        .or_else(|| payload.get("reasoning_effort"))
-                        .and_then(Value::as_str)
-                    {
-                        self.effort = Some(value.to_owned());
-                    }
-                }
-            }
-            Some("session_meta") => {
-                self.version = record
-                    .pointer("/payload/cli_version")
-                    .and_then(Value::as_str)
-                    .or_else(|| record.get("cli_version").and_then(Value::as_str))
-                    .map(str::to_owned)
-                    .or_else(|| self.version.clone());
-            }
-            Some("event_msg")
-                if record.pointer("/payload/type").and_then(Value::as_str)
-                    == Some("token_count") =>
-            {
-                let payload = record.get("payload");
-                let info = payload.and_then(|payload| payload.get("info"));
-                if let Some(info) = info
-                    && let Some(usage) = info
-                        .get("last_token_usage")
-                        .or_else(|| info.get("total_token_usage"))
-                {
-                    self.context = codex_context(usage, info.get("model_context_window"));
-                }
-                let parsed_rate_limits = codex_rate_limits(
-                    payload
-                        .and_then(|payload| payload.get("rate_limits"))
-                        .or_else(|| info.and_then(|info| info.get("rate_limits"))),
-                );
-                if parsed_rate_limits.has_any() {
-                    self.rate_limits = parsed_rate_limits;
-                }
-                self.observed_at = record
-                    .get("timestamp")
-                    .and_then(Value::as_str)
-                    .and_then(parse_timestamp);
-            }
-            _ => {}
-        }
-    }
-
-    fn session_usage(&self, session_id: &str) -> Option<SessionUsage> {
-        (self.model.is_some()
-            || self.effort.is_some()
-            || self.context.is_some()
-            || self.rate_limits.has_any()
-            || self.version.is_some())
-        .then(|| SessionUsage {
-            session_id: session_id.to_owned(),
-            engine: Engine::Codex,
-            model: self.model.clone(),
-            effort: self.effort.clone(),
-            context: self.context.clone(),
-            rate_limits: self.rate_limits.clone(),
-            version: self.version.clone(),
-            observed_at: self.observed_at.unwrap_or_else(Utc::now),
-        })
-    }
-}
-
-#[derive(Clone)]
-struct CachedTranscript {
-    identity: TranscriptFileIdentity,
-    offset: u64,
-    pending: Vec<u8>,
-    pending_record: Option<Value>,
-    usage: TranscriptUsage,
-}
-
-static ROLLOUT_TRANSCRIPT_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedTranscript>>> =
-    OnceLock::new();
-
-pub(crate) fn read_transcript(path: &Path, session_id: &str) -> Option<SessionUsage> {
-    let mut file = File::open(path).ok()?;
-    let metadata = file.metadata().ok()?;
-    let identity = transcript_file_identity(&metadata);
-    let mut cache = ROLLOUT_TRANSCRIPT_CACHE
-        .get_or_init(Default::default)
-        .lock()
-        .ok()?;
-    let cached = cache
-        .entry(path.to_path_buf())
-        .or_insert_with(|| CachedTranscript {
-            identity: identity.clone(),
-            offset: 0,
-            pending: Vec::new(),
-            pending_record: None,
-            usage: TranscriptUsage::default(),
-        });
-    if cached.identity != identity || metadata.len() < cached.offset {
-        *cached = CachedTranscript {
-            identity,
-            offset: 0,
-            pending: Vec::new(),
-            pending_record: None,
-            usage: TranscriptUsage::default(),
-        };
-    }
-
-    if metadata.len() > cached.offset {
-        file.seek(SeekFrom::Start(cached.offset)).ok()?;
-        let mut appended = Vec::new();
-        file.read_to_end(&mut appended).ok()?;
-        cached.offset = cached.offset.saturating_add(appended.len() as u64);
-        cached.pending.extend(appended);
-        let mut start = 0;
-        let line_ends = cached
-            .pending
-            .iter()
-            .enumerate()
-            .filter_map(|(index, byte)| (*byte == b'\n').then_some(index))
-            .collect::<Vec<_>>();
-        for end in line_ends {
-            if let Ok(record) = serde_json::from_slice::<Value>(&cached.pending[start..end]) {
-                cached.usage.apply(&record);
-            }
-            start = end + 1;
-        }
-        cached.pending.drain(..start);
-        cached.pending_record = serde_json::from_slice(&cached.pending).ok();
-    }
-
-    let mut usage = cached.usage.clone();
-    if let Some(record) = &cached.pending_record {
-        usage.apply(record);
-    }
-    usage.session_usage(session_id)
-}
-
-fn transcript_file_identity(metadata: &fs::Metadata) -> TranscriptFileIdentity {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        TranscriptFileIdentity {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        TranscriptFileIdentity {
-            volume_serial_number: metadata.volume_serial_number(),
-            file_index: metadata.file_index(),
-        }
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        TranscriptFileIdentity {
-            created: metadata.created().ok(),
-        }
-    }
-}
+pub(crate) use transcript_cache::{read_transcript, retain_transcript_cache};
 
 pub(crate) fn read_latest_quota_from(codex_home: &Path) -> Result<Option<EngineQuota>> {
     let mut paths = Vec::new();
@@ -547,6 +358,7 @@ fn parse_timestamp(value: &str) -> Option<DateTime<Utc>> {
 #[cfg(test)]
 mod tests {
     use std::fs::{self, File};
+    use std::io::Write;
     use std::time::{Duration, SystemTime};
 
     use chrono::{TimeZone, Utc};
@@ -584,10 +396,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn reads_only_appended_transcript_content() {
-        let directory = tempdir().expect("temporary directory should be created");
-        let transcript = directory.path().join("fixture-rollout.jsonl");
+    #[rstest]
+    fn reads_only_appended_transcript_content(rollout_directory: tempfile::TempDir) {
+        let transcript = rollout_directory.path().join("fixture-rollout.jsonl");
         fs::write(&transcript, transcript_record("model-one", "low"))
             .expect("fixture rollout should be written");
 
@@ -596,10 +407,7 @@ mod tests {
             Some(expected_transcript_usage("model-one", "low")),
         );
 
-        let first_record = transcript_record("model-two", "low");
-        fs::write(&transcript, first_record).expect("fixture prefix should be updated");
         let appended = "{\"type\":\"turn_context\",\"payload\":{\"effort\":\"high\"}}\n";
-        use std::io::Write;
         File::options()
             .append(true)
             .open(&transcript)
@@ -613,10 +421,31 @@ mod tests {
         );
     }
 
-    #[test]
-    fn rereads_transcript_after_file_replacement() {
-        let directory = tempdir().expect("temporary directory should be created");
-        let transcript = directory.path().join("fixture-rollout.jsonl");
+    #[rstest]
+    fn completes_a_partially_written_transcript_record(rollout_directory: tempfile::TempDir) {
+        let transcript = rollout_directory.path().join("fixture-rollout.jsonl");
+        let complete_record = transcript_record("model-one", "high");
+        let split_at = complete_record.find("\"timestamp\"").unwrap();
+        fs::write(&transcript, &complete_record[..split_at])
+            .expect("partial fixture rollout should be written");
+        let _ = read_transcript(&transcript, "fixture-session");
+
+        File::options()
+            .append(true)
+            .open(&transcript)
+            .expect("fixture rollout should open for append")
+            .write_all(&complete_record.as_bytes()[split_at..])
+            .expect("fixture record should be completed");
+
+        assert_eq!(
+            read_transcript(&transcript, "fixture-session"),
+            Some(expected_transcript_usage("model-one", "high")),
+        );
+    }
+
+    #[rstest]
+    fn rereads_transcript_after_file_replacement(rollout_directory: tempfile::TempDir) {
+        let transcript = rollout_directory.path().join("fixture-rollout.jsonl");
         fs::write(&transcript, transcript_record("model-one", "low"))
             .expect("fixture rollout should be written");
         assert_eq!(
@@ -624,7 +453,7 @@ mod tests {
             Some(expected_transcript_usage("model-one", "low")),
         );
 
-        let replacement = directory.path().join("replacement-rollout.jsonl");
+        let replacement = rollout_directory.path().join("replacement-rollout.jsonl");
         fs::write(&replacement, transcript_record("model-two", "high"))
             .expect("replacement rollout should be written");
         fs::remove_file(&transcript).expect("old rollout should be removed");
@@ -636,10 +465,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn rereads_transcript_after_truncation() {
-        let directory = tempdir().expect("temporary directory should be created");
-        let transcript = directory.path().join("fixture-rollout.jsonl");
+    #[rstest]
+    fn rereads_transcript_after_truncation(rollout_directory: tempfile::TempDir) {
+        let transcript = rollout_directory.path().join("fixture-rollout.jsonl");
         let long_record = transcript_record("fixture-model-amber", "low");
         fs::write(&transcript, format!("{long_record}{long_record}"))
             .expect("fixture rollout should be written");

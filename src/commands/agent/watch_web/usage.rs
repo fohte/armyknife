@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -283,6 +283,13 @@ fn usage_response(
     stored_quotas: Vec<EngineQuota>,
     codex_quota: Option<EngineQuota>,
 ) -> UsageResponse {
+    let transcript_paths = sessions
+        .iter()
+        .filter(|session| session.engine == Engine::Codex)
+        .filter_map(|session| session.transcript_path.clone())
+        .collect::<HashSet<_>>();
+    codex::retain_transcript_cache(&transcript_paths);
+
     let mut usage_by_session = stored_usage
         .into_iter()
         .map(|usage| (usage.session_id.clone(), usage))
