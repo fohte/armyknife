@@ -23,8 +23,16 @@ pub(in crate::commands::agent::codex_steer) fn latest_turn_status_and_error_mess
     thread_id: &str,
     request_id: u64,
 ) -> anyhow::Result<Option<(String, Option<String>)>> {
-    let (thread, _) = read_turns(socket, thread_id, request_id, 1, ItemsView::NotLoaded)
-        .map_err(super::super::request_error_to_anyhow)?;
+    latest_turn_status_and_error_message_raw(socket, thread_id, request_id)
+        .map_err(super::super::request_error_to_anyhow)
+}
+
+pub(in crate::commands::agent::codex_steer) fn latest_turn_status_and_error_message_raw(
+    socket: &mut WebSocket<UnixStream>,
+    thread_id: &str,
+    request_id: u64,
+) -> std::result::Result<Option<(String, Option<String>)>, super::super::RequestError> {
+    let (thread, _) = read_turns(socket, thread_id, request_id, 1, ItemsView::NotLoaded)?;
     Ok(latest_turn_record(&thread).map(|(_, status)| {
         (
             status.to_string(),

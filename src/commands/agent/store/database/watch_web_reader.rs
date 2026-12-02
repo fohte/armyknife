@@ -51,6 +51,11 @@ impl WatchWebReadStore {
         })
     }
 
+    pub(crate) fn load_review_state(&self, session_id: &str) -> Result<Option<super::ReviewState>> {
+        self.connection
+            .with(|connection| super::load_review_state_from_connection(connection, session_id))
+    }
+
     pub(crate) fn session_store_revision(&self) -> Result<i64> {
         self.connection.with(super::read_revision)
     }
@@ -310,6 +315,37 @@ mod tests {
         assert_eq!(
             (before_write, after_write),
             ((Vec::new(), Vec::new()), (vec![usage], vec![quota])),
+        );
+    }
+
+    #[rstest]
+    fn reads_review_state_from_the_same_long_lived_connection(sessions_dir: TempDir) {
+        let reader = WatchWebReadStore::open(sessions_dir.path());
+        let session_id = "fixture-session-cedar";
+        let before_write = reader
+            .load_review_state(session_id)
+            .expect("review state should be empty before a write");
+        database::record_review_state(
+            sessions_dir.path(),
+            session_id,
+            "%8",
+            Some("fixture-review-amber"),
+        )
+        .expect("review state should be recorded");
+        let after_write = reader
+            .load_review_state(session_id)
+            .expect("committed review state should be visible through the persistent reader");
+
+        assert_eq!(
+            (before_write, after_write),
+            (
+                None,
+                Some(database::ReviewState {
+                    pane_id: "%8".to_string(),
+                    has_editors: false,
+                    shown: Some("fixture-review-amber".to_string()),
+                }),
+            ),
         );
     }
 

@@ -73,34 +73,15 @@ fn queue_add_request(thread_id: &str, content: &str, request_id: u64) -> RpcRequ
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::net::UnixStream;
-
     use anyhow::anyhow;
-    use rstest::{fixture, rstest};
+    use rstest::rstest;
     use serde_json::{Value, json};
-    use tungstenite::{Message, WebSocket, client};
+    use tungstenite::Message;
 
-    use super::super::{Client, TURN_STATUS_READ_REQUEST_ID_START, test_support};
-
-    #[fixture]
-    fn connected_client_and_server() -> (Client, WebSocket<UnixStream>) {
-        let (client_stream, server_stream) = UnixStream::pair().expect("socket pair");
-        let server =
-            std::thread::spawn(move || test_support::accept_with_read_timeout(server_stream));
-        let (socket, _) = client("ws://localhost/rpc", client_stream).expect("WebSocket client");
-        let server = server
-            .join()
-            .expect("Codex app-server test thread")
-            .expect("WebSocket server");
-
-        (
-            Client {
-                socket,
-                next_request_id: TURN_STATUS_READ_REQUEST_ID_START,
-            },
-            server,
-        )
-    }
+    use super::super::TURN_STATUS_READ_REQUEST_ID_START;
+    use super::super::test_support::{
+        ConnectedClientAndServer, connected_client_and_server_fixture,
+    };
 
     fn request_value(message: Message) -> anyhow::Result<Value> {
         let text = message
@@ -113,10 +94,10 @@ mod tests {
     #[case::with_turns(true)]
     #[case::without_turns(false)]
     fn reads_subagent_thread_with_requested_turn_history(
+        connected_client_and_server_fixture: ConnectedClientAndServer,
         #[case] include_turns: bool,
-        connected_client_and_server: (Client, WebSocket<UnixStream>),
     ) {
-        let (mut client, mut server) = connected_client_and_server;
+        let (mut client, mut server) = connected_client_and_server_fixture;
         let server_thread = std::thread::spawn(move || {
             let request =
                 request_value(server.read().expect("thread/read request")).expect("request JSON");
@@ -156,9 +137,9 @@ mod tests {
 
     #[rstest]
     fn adds_a_message_with_the_queue_only_request(
-        connected_client_and_server: (Client, WebSocket<UnixStream>),
+        connected_client_and_server_fixture: ConnectedClientAndServer,
     ) {
-        let (mut client, mut server) = connected_client_and_server;
+        let (mut client, mut server) = connected_client_and_server_fixture;
         let server_thread = std::thread::spawn(move || {
             let mut request =
                 request_value(server.read().expect("queue/add request")).expect("request JSON");
@@ -211,11 +192,11 @@ mod tests {
         Err("Codex app-server `thread/queue/add` failed: queue rejected (code 409)".to_string()),
     )]
     fn reports_queue_add_failures(
+        connected_client_and_server_fixture: ConnectedClientAndServer,
         #[case] response: Value,
         #[case] expected_error: std::result::Result<(), String>,
-        connected_client_and_server: (Client, WebSocket<UnixStream>),
     ) {
-        let (mut client, mut server) = connected_client_and_server;
+        let (mut client, mut server) = connected_client_and_server_fixture;
         let server_thread = std::thread::spawn(move || {
             let mut request =
                 request_value(server.read().expect("queue/add request")).expect("request JSON");

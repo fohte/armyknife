@@ -4,10 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 
 use super::child;
-use super::{
-    CloseArgs, CloseRuntime, EnvVars, LiveCloseRuntime, Session, SessionStatus,
-    safety::validate_session_without_tmux_info,
-};
+use super::{CloseArgs, CloseRuntime, Engine, EnvVars, LiveCloseRuntime, Session, SessionStatus};
 use super::{prepare_close_session, worktree_delete};
 use crate::infra::git::GitRepo;
 
@@ -53,7 +50,14 @@ pub(super) async fn close_worktree(
             validate_worktree_session(session, force, current_pane_id, &LiveCloseRuntime)
         },
         super::super::store::load_session,
-        close_worktree_session,
+        |session, force, current_pane_id| {
+            close_validated_worktree_session_with_runtime(
+                session,
+                force,
+                current_pane_id,
+                &LiveCloseRuntime,
+            )
+        },
         |plan| async move { worktree_delete::execute(plan, skip_hooks).await },
     )
     .await
@@ -187,7 +191,10 @@ fn close_worktree_sessions(
 ) -> Result<()> {
     let mut closed_session_ids = Vec::new();
     for session in sessions {
-        if !should_gracefully_close_worktree_session(session, current_pane_id) {
+        // Validation may confirm a pane-less Codex session as orphaned and safe to end.
+        if !should_gracefully_close_worktree_session(session, current_pane_id)
+            && !should_end_paneless_codex_session_after_validation(session, force)
+        {
             continue;
         }
         if let Err(error) = close_session(session, force, current_pane_id) {
@@ -205,6 +212,26 @@ fn close_worktree_sessions(
         closed_session_ids.push(session.session_id.clone());
     }
     Ok(())
+}
+
+fn close_validated_worktree_session_with_runtime<R: CloseRuntime>(
+    session: &Session,
+    force: bool,
+    current_pane_id: Option<&str>,
+    runtime: &R,
+) -> Result<()> {
+    if should_end_paneless_codex_session_after_validation(session, force) {
+        super::mark_validated_orphaned_codex_session_ended(session, runtime)
+    } else {
+        close_worktree_session_with_runtime(session, force, current_pane_id, false, runtime)
+    }
+}
+
+fn should_end_paneless_codex_session_after_validation(session: &Session, force: bool) -> bool {
+    !force
+        && session.engine == Engine::Codex
+        && session.status == SessionStatus::Running
+        && session.tmux_info.is_none()
 }
 
 fn ensure_not_closing_current_session(
@@ -276,17 +303,16 @@ fn close_worktree_session_with_runtime<R: CloseRuntime>(
     }
 }
 
-fn validate_worktree_session(
+fn validate_worktree_session<R: CloseRuntime>(
     session: &Session,
     force: bool,
     current_pane_id: Option<&str>,
-    runtime: &LiveCloseRuntime,
+    runtime: &R,
 ) -> Result<()> {
     if needs_validation_without_tmux_info(session, force) {
         let mut session = session.clone();
         super::super::session_status::include_pending_status(&mut session);
-        return validate_session_without_tmux_info(&session, runtime.unknown_draft_timeout())
-            .map(|_| ());
+        return prepare_close_session(&session, force, false, runtime).map(|_| ());
     }
     if !should_gracefully_close_worktree_session(session, current_pane_id) {
         return Ok(());
@@ -352,9 +378,10 @@ mod tests {
     use indoc::indoc;
     use rstest::rstest;
 
+    use super::super::safety::validate_session_without_tmux_info;
     use super::super::test_support::{
-        FakeRuntime, draft_call, graceful_quit_call, kill_pane_call, pane_exists_call,
-        pane_session_call, resolve_pid_call, session,
+        FakeRuntime, draft_call, graceful_quit_call, kill_pane_call, orphaned_codex_session,
+        pane_exists_call, pane_session_call, resolve_pid_call, session,
     };
     use super::*;
 
@@ -462,6 +489,66 @@ mod tests {
                 runtime.calls.into_inner(),
             ),
             (Ok(()), vec![session.session_id], vec![]),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn closes_an_orphaned_codex_worktree_session_without_force(
+        orphaned_codex_session: Session,
+    ) {
+        let runtime = FakeRuntime {
+            orphaned_codex_session: Ok(true),
+            ..FakeRuntime::default()
+        };
+        let sessions = [&orphaned_codex_session];
+        let args = CloseArgs::default();
+        let context = WorktreeCloseContext {
+            args: &args,
+            sessions: &sessions,
+            worktree_root: &orphaned_codex_session.cwd,
+            child_parent_session_id: None,
+            caller_session_id: None,
+            caller_pane_id: None,
+        };
+        let result = close_worktree_with(
+            context,
+            false,
+            async { Ok::<(), anyhow::Error>(()) },
+            |session, force, current_pane_id| {
+                validate_worktree_session(session, force, current_pane_id, &runtime)
+            },
+            |_| Ok(Some(orphaned_codex_session.clone())),
+            |session, force, current_pane_id| {
+                close_validated_worktree_session_with_runtime(
+                    session,
+                    force,
+                    current_pane_id,
+                    &runtime,
+                )
+            },
+            |_| async { Ok(()) },
+        )
+        .await;
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                runtime.ended_sessions.into_inner(),
+                runtime.recheck_pending_work.into_inner(),
+                runtime.calls.into_inner(),
+            ),
+            (
+                Ok(()),
+                vec!["session-1".to_string()],
+                vec![true],
+                vec![
+                    super::super::test_support::Call::PendingBgRun("session-1".to_string()),
+                    super::super::test_support::Call::OrphanedCodexSession("session-1".to_string()),
+                    super::super::test_support::Call::PendingBgRun("session-1".to_string()),
+                    super::super::test_support::Call::OrphanedCodexSession("session-1".to_string()),
+                ],
+            ),
         );
     }
 
