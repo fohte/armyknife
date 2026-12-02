@@ -3,7 +3,21 @@ use std::io::Write;
 use anyhow::Result;
 
 use super::stop;
-use crate::commands::agent::types::{Engine, HookEvent};
+use crate::commands::agent::types::{Engine, HookEvent, Session};
+
+pub(super) fn clear_pending_tasks_for_new_process(
+    session: &mut Session,
+    source: Option<&str>,
+) -> bool {
+    if !matches!(source, Some("startup" | "resume")) {
+        return false;
+    }
+
+    let had_pending_tasks = session.has_pending_bg_tasks();
+    session.pending_bg_task_ids.clear();
+    session.pending_agent_task_ids.clear();
+    had_pending_tasks
+}
 
 pub(super) fn write_hook_response(
     event: HookEvent,

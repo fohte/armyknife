@@ -216,7 +216,10 @@ mod tests {
         1_700_000_000,
         15,
         10,
-        Some(chrono::DateTime::from_timestamp(1_700_000_001, 500_000_000).expect("timestamp")),
+        Some(
+            chrono::DateTime::<chrono::Utc>::from_timestamp(1_700_000_001, 500_000_000)
+                .expect("timestamp"),
+        ),
     )]
     #[case::zero_tick_rate(1_700_000_000, 15, 0, None)]
     fn linux_process_started_at_cases(
@@ -235,7 +238,10 @@ mod tests {
     #[case::microsecond_precision(
         1_700_000_000,
         123_456,
-        Some(chrono::DateTime::from_timestamp(1_700_000_000, 123_456_000).expect("timestamp")),
+        Some(
+            chrono::DateTime::<chrono::Utc>::from_timestamp(1_700_000_000, 123_456_000)
+                .expect("timestamp"),
+        ),
     )]
     #[case::invalid_microseconds(1_700_000_000, 1_000_000, None)]
     fn macos_process_started_at_cases(

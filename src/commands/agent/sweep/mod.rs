@@ -52,6 +52,7 @@ mod codex_turn_status;
 mod crit_cleanup;
 mod deferred_stop;
 mod merged_close;
+mod pending_tasks;
 mod service;
 mod undelivered_redelivery;
 
@@ -507,16 +508,14 @@ where
             continue;
         }
 
-        // `pending_bg_task_ids` / `pending_agent_task_ids` belong to the
-        // Claude process that last recorded them. A resumed process may not
-        // have run its `SessionStart` hook, so its start time also lets sweep
-        // identify ids left by an earlier process.
+        // A resumed process may miss `SessionStart`, so a process started
+        // after `session.updated_at` cannot own these pending task ids.
         if session.has_pending_bg_tasks() {
-            let stale_pending_tasks = match probe.resolve_pid(&session) {
-                Ok(None) => true,
-                Ok(Some(pid)) => probe
-                    .process_started_at(pid)
-                    .is_some_and(|started_at| started_at > session.updated_at),
+            let process = match probe.resolve_pid(&session) {
+                Ok(None) => pending_tasks::PendingTaskProcess::Missing,
+                Ok(Some(pid)) => {
+                    pending_tasks::PendingTaskProcess::Running(probe.process_started_at(pid))
+                }
                 Err(error) => {
                     tracing::warn!(
                         event = "agent.sweep.pane_query_failed",
@@ -527,40 +526,11 @@ where
                     continue;
                 }
             };
-
-            if stale_pending_tasks {
-                tracing::info!(
-                    event = "agent.sweep.stale_pending_tasks_cleared",
-                    session = %session.session_id,
-                    pending_bg_tasks = session.pending_bg_task_ids.len(),
-                    pending_agent_tasks = session.pending_agent_task_ids.len(),
-                );
-                if !dry_run {
-                    let expected_updated_at = session.updated_at;
-                    let expected_pending_bg_task_ids = session.pending_bg_task_ids.clone();
-                    let expected_pending_agent_task_ids = session.pending_agent_task_ids.clone();
-                    let mut updated_session = None;
-                    store::update_session_in(sessions_dir, &session.session_id, |current| {
-                        if current.status != SessionStatus::Stopped
-                            || current.updated_at != expected_updated_at
-                            || current.pending_bg_task_ids != expected_pending_bg_task_ids
-                            || current.pending_agent_task_ids != expected_pending_agent_task_ids
-                        {
-                            return false;
-                        }
-                        current.pending_bg_task_ids.clear();
-                        current.pending_agent_task_ids.clear();
-                        updated_session = Some(current.clone());
-                        true
-                    })?;
-                    let Some(updated_session) = updated_session else {
-                        continue;
-                    };
-                    session = updated_session;
-                } else {
-                    session.pending_bg_task_ids.clear();
-                    session.pending_agent_task_ids.clear();
-                }
+            if matches!(
+                pending_tasks::clear_if_stale(sessions_dir, &mut session, process, dry_run)?,
+                pending_tasks::ClearPendingTasksOutcome::SessionChanged,
+            ) {
+                continue;
             }
         }
 
@@ -840,6 +810,14 @@ mod tests {
 
     struct ResumingProbe {
         sessions_dir: PathBuf,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum PendingTaskProcessState {
+        Missing,
+        StartedBeforeRecord,
+        StartedAfterRecord,
+        StartTimeUnavailable,
     }
 
     impl FakeProbe {
@@ -2046,28 +2024,63 @@ mod tests {
     }
 
     #[rstest]
-    // The claude process backing this session is confirmed gone (no pid
-    // resolves), so a pending id left over from before it crashed/was killed
-    // is stale rather than evidence of an in-flight task -- `hook.rs` will
-    // never get another `Stop` for this session_id to refresh it. Sweep must
-    // clear the stale id and fall through to the normal pause decision
-    // instead of reporting `BgTaskPending` forever.
-    #[case::bash_bg_task(|s: &mut Session| { s.pending_bg_task_ids.insert("bg-1".to_string()); })]
-    #[case::agent_task(|s: &mut Session| {
-        s.pending_agent_task_ids.insert("agent-task-1".to_string());
-    })]
-    fn stale_pending_task_is_cleared_when_process_is_gone(
+    #[case::bash_task_process_missing(
+        |s: &mut Session| { s.pending_bg_task_ids.insert("bg-1".to_string()); },
+        PendingTaskProcessState::Missing,
+    )]
+    #[case::agent_task_process_missing(
+        |s: &mut Session| { s.pending_agent_task_ids.insert("agent-task-1".to_string()); },
+        PendingTaskProcessState::Missing,
+    )]
+    #[case::bash_task_started_before_record(
+        |s: &mut Session| { s.pending_bg_task_ids.insert("bg-1".to_string()); },
+        PendingTaskProcessState::StartedBeforeRecord,
+    )]
+    #[case::agent_task_started_before_record(
+        |s: &mut Session| { s.pending_agent_task_ids.insert("agent-task-1".to_string()); },
+        PendingTaskProcessState::StartedBeforeRecord,
+    )]
+    #[case::bash_task_started_after_record(
+        |s: &mut Session| { s.pending_bg_task_ids.insert("bg-1".to_string()); },
+        PendingTaskProcessState::StartedAfterRecord,
+    )]
+    #[case::agent_task_started_after_record(
+        |s: &mut Session| { s.pending_agent_task_ids.insert("agent-task-1".to_string()); },
+        PendingTaskProcessState::StartedAfterRecord,
+    )]
+    #[case::bash_task_start_time_unavailable(
+        |s: &mut Session| { s.pending_bg_task_ids.insert("bg-1".to_string()); },
+        PendingTaskProcessState::StartTimeUnavailable,
+    )]
+    #[case::agent_task_start_time_unavailable(
+        |s: &mut Session| { s.pending_agent_task_ids.insert("agent-task-1".to_string()); },
+        PendingTaskProcessState::StartTimeUnavailable,
+    )]
+    fn pending_tasks_are_cleared_only_for_stale_processes(
         test_dir: TestDir,
         #[case] populate: fn(&mut Session),
+        #[case] process_state: PendingTaskProcessState,
     ) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        let mut session = make_session("task-gone", SessionStatus::Stopped, old);
+        let updated_at = Utc::now() - TimeDelta::hours(1);
+        let mut session = make_session("task-pending", SessionStatus::Stopped, updated_at);
         populate(&mut session);
         save_session_to(&test_dir.path, &session).expect("save");
 
         let sender = RecordingSender::default();
-        // No resolvable pid -- the process has already exited.
-        let probe = FakeProbe::default();
+        let probe = match process_state {
+            PendingTaskProcessState::Missing => FakeProbe::default(),
+            PendingTaskProcessState::StartedBeforeRecord => {
+                FakeProbe::with_pids(&[("task-pending", 4242)])
+                    .with_process_start_times(&[(4242, updated_at - TimeDelta::minutes(1))])
+            }
+            PendingTaskProcessState::StartedAfterRecord => {
+                FakeProbe::with_pids(&[("task-pending", 4242)])
+                    .with_process_start_times(&[(4242, updated_at + TimeDelta::minutes(1))])
+            }
+            PendingTaskProcessState::StartTimeUnavailable => {
+                FakeProbe::with_pids(&[("task-pending", 4242)])
+            }
+        };
         let report = sweep_impl(
             &test_dir.path,
             Duration::from_secs(60),
@@ -2078,61 +2091,44 @@ mod tests {
         )
         .expect("sweep");
 
-        assert_eq!(
-            report,
-            SweepReport {
+        let reloaded = store::load_session_from(&test_dir.path, "task-pending")
+            .expect("load")
+            .expect("session exists");
+        let should_clear = matches!(
+            process_state,
+            PendingTaskProcessState::Missing | PendingTaskProcessState::StartedAfterRecord
+        );
+        let process_is_live = process_state != PendingTaskProcessState::Missing;
+        let expected_report = match process_state {
+            PendingTaskProcessState::Missing => SweepReport {
                 scanned: 1,
                 paused: 1,
                 signaled: 0,
                 waiting: 0,
                 active: 0,
-            }
-        );
-
-        let reloaded = store::load_session_from(&test_dir.path, "task-gone")
-            .expect("load")
-            .expect("session exists");
-        assert_eq!(
-            (
-                reloaded.status,
-                reloaded.pending_bg_task_ids,
-                reloaded.pending_agent_task_ids,
-            ),
-            (SessionStatus::Paused, BTreeSet::new(), BTreeSet::new()),
-        );
-    }
-
-    #[rstest]
-    #[case::bash_bg_task(|s: &mut Session| { s.pending_bg_task_ids.insert("bg-1".to_string()); })]
-    #[case::agent_task(|s: &mut Session| {
-        s.pending_agent_task_ids.insert("agent-task-1".to_string());
-    })]
-    fn stale_pending_task_is_cleared_when_process_started_after_record(
-        test_dir: TestDir,
-        #[case] populate: fn(&mut Session),
-    ) {
-        let updated_at = Utc::now() - TimeDelta::hours(1);
-        let process_started_at = updated_at + TimeDelta::minutes(1);
-        let mut session = make_session("task-restarted", SessionStatus::Stopped, updated_at);
-        populate(&mut session);
-        save_session_to(&test_dir.path, &session).expect("save");
-
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::with_pids(&[("task-restarted", 4242)])
-            .with_process_start_times(&[(4242, process_started_at)]);
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(60),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep");
-
-        let reloaded = store::load_session_from(&test_dir.path, "task-restarted")
-            .expect("load")
-            .expect("session exists");
+            },
+            PendingTaskProcessState::StartedAfterRecord => SweepReport {
+                scanned: 1,
+                paused: 0,
+                signaled: 1,
+                waiting: 0,
+                active: 0,
+            },
+            PendingTaskProcessState::StartedBeforeRecord
+            | PendingTaskProcessState::StartTimeUnavailable => SweepReport {
+                scanned: 1,
+                paused: 0,
+                signaled: 0,
+                waiting: 0,
+                active: 1,
+            },
+        };
+        let mut expected_session = make_session("task-pending", SessionStatus::Stopped, updated_at);
+        populate(&mut expected_session);
+        if should_clear {
+            expected_session.pending_bg_task_ids.clear();
+            expected_session.pending_agent_task_ids.clear();
+        }
         assert_eq!(
             (
                 report,
@@ -2143,18 +2139,20 @@ mod tests {
                 reloaded.sweep_signaled,
             ),
             (
-                SweepReport {
-                    scanned: 1,
-                    paused: 0,
-                    signaled: 1,
-                    waiting: 0,
-                    active: 0,
+                expected_report,
+                if process_state == PendingTaskProcessState::StartedAfterRecord {
+                    vec![(4242, libc::SIGTERM)]
+                } else {
+                    Vec::new()
                 },
-                vec![(4242, libc::SIGTERM)],
-                SessionStatus::Stopped,
-                BTreeSet::new(),
-                BTreeSet::new(),
-                true,
+                if process_is_live {
+                    SessionStatus::Stopped
+                } else {
+                    SessionStatus::Paused
+                },
+                expected_session.pending_bg_task_ids,
+                expected_session.pending_agent_task_ids,
+                process_state == PendingTaskProcessState::StartedAfterRecord,
             )
         );
     }

@@ -673,6 +673,10 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
             )?;
             let session_lock = initialized.lock;
             if let Some(mut existing_session) = initialized.existing_session {
+                let pending_tasks_cleared = session_start::clear_pending_tasks_for_new_process(
+                    &mut existing_session,
+                    input.source.as_deref(),
+                );
                 let transcript_path = transcript_path::for_hook(
                     input.engine,
                     input.agent_id.as_deref(),
@@ -688,7 +692,7 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
                 let metadata_changed = metadata_update
                     .apply(&mut existing_session.model, &mut existing_session.effort);
                 ensure_watch_web_user_marker(&session_lock, event, input.engine)?;
-                if metadata_changed {
+                if metadata_changed || pending_tasks_cleared {
                     existing_session.updated_at = Utc::now();
                     session_lock.save(&existing_session)?;
                 }
@@ -847,13 +851,8 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
 
     // Update session fields
     session.updated_at = now;
-
-    if event == HookEvent::SessionStart
-        && matches!(input.source.as_deref(), Some("startup" | "resume"))
-    {
-        // A new Claude process cannot continue background tasks from the process it replaces.
-        session.pending_bg_task_ids.clear();
-        session.pending_agent_task_ids.clear();
+    if event == HookEvent::SessionStart {
+        session_start::clear_pending_tasks_for_new_process(&mut session, input.source.as_deref());
     }
 
     // Any hook event other than SessionEnd means the process is still
