@@ -3552,15 +3552,24 @@ mod tests {
     }
 
     #[rstest]
-    #[case::user_prompt_submit(HookEvent::UserPromptSubmit, None, Vec::new())]
+    #[case::user_prompt_submit(HookEvent::UserPromptSubmit, None, None, Vec::new())]
+    #[case::subagent_prompt_submit(
+        HookEvent::UserPromptSubmit,
+        None,
+        Some("fixture-agent"),
+        vec!["until-done-session".to_owned()]
+    )]
     #[case::compact_session_start(
         HookEvent::SessionStart,
         Some("compact"),
+        None,
         vec!["until-done-session".to_owned()]
     )]
+    #[case::resume_session_start(HookEvent::SessionStart, Some("resume"), None, Vec::new())]
     fn until_done_needs_action_clears_for_user_prompts_but_survives_compaction(
         #[case] event: HookEvent,
         #[case] source: Option<&str>,
+        #[case] agent_id: Option<&str>,
         #[case] expected: Vec<String>,
         hook_status_sessions_dir: tempfile::TempDir,
     ) {
@@ -3577,6 +3586,7 @@ mod tests {
         .expect("needs-action state should save");
         let mut input =
             create_test_input_with_session_and_source("until-done-session", None, source);
+        input.agent_id = agent_id.map(str::to_owned);
         if event == HookEvent::UserPromptSubmit {
             input.prompt = Some("Continue with the sample task.".to_owned());
         }

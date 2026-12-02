@@ -40,21 +40,14 @@ pub(in crate::commands::agent::watch_web) async fn continue_until_done(
         runtime,
     } = continuation;
     let sessions_dir = sessions_dir.to_owned();
-    let requested_session_id = session.session_id.clone();
-    let current_session_id = tokio::task::spawn_blocking({
-        let sessions_dir = sessions_dir.clone();
-        move || store::resolve_current_session_id_from(&sessions_dir, &requested_session_id)
-    })
-    .await??;
-    let delivery_lock = tokio::task::spawn_blocking({
-        let sessions_dir = sessions_dir.clone();
-        let session_id = current_session_id.clone();
-        move || store::lock_watch_web_until_done_delivery_from(&sessions_dir, &session_id)
-    })
-    .await??;
-    let session_action_guard = Arc::new(Mutex::new(Some(
-        messages::lock_session_action(&current_session_id).await,
-    )));
+    let session_locks = super::super::session_id::lock_current_action_and_delivery(
+        &sessions_dir,
+        &session.session_id,
+    )
+    .await?;
+    let current_session_id = session_locks.session_id.clone();
+    let delivery_lock = session_locks.delivery_lock;
+    let session_action_guard = Arc::new(Mutex::new(Some(session_locks.session_action_guard)));
     let current_session =
         load_current_session_status(&sessions_dir, &current_session_id, Arc::clone(&runtime))
             .await?;

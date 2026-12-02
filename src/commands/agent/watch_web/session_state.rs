@@ -147,26 +147,35 @@ async fn set_later(
     RoutePath(id): RoutePath<String>,
     Json(request): Json<LaterRequest>,
 ) -> Result<StatusCode, LaterError> {
-    let id = if matches!(
+    let (id, _locks) = if matches!(
         request.preset,
         LaterPreset::UntilDone | LaterPreset::BackNow
     ) {
-        resolve_current_session_id(&state, &id)
+        let sessions_dir = match &state.sessions_dir {
+            Some(dir) => dir.clone(),
+            None => store::sessions_dir()
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+                .map_err(LaterError::from)?,
+        };
+        let session_locks = super::session_id::lock_current_action_and_delivery(&sessions_dir, &id)
             .await
-            .map_err(LaterError::from)?
+            .map_err(|error| {
+                if super::is_invalid_session_id_error(&error) {
+                    LaterError::new(StatusCode::NOT_FOUND)
+                } else {
+                    LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
+                }
+            })?;
+        let id = session_locks.session_id.clone();
+        (
+            id,
+            Some((
+                session_locks.delivery_lock,
+                session_locks.session_action_guard,
+            )),
+        )
     } else {
-        id
-    };
-    let _delivery_lock = lock_until_done_delivery(&state, &id, request.preset)
-        .await
-        .map_err(LaterError::from)?;
-    let _session_action_guard = if matches!(
-        request.preset,
-        LaterPreset::UntilDone | LaterPreset::BackNow
-    ) {
-        Some(super::actions::lock_session_action(&id).await)
-    } else {
-        None
+        (id, None)
     };
     let session = load_session(&state, &id).map_err(LaterError::from)?;
     if matches!(request.preset, LaterPreset::BackNow) {
@@ -201,45 +210,6 @@ async fn set_later(
         .map_err(LaterError::from)?;
     clear_until_done_needs_action(&state, &id).map_err(LaterError::from)?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-async fn lock_until_done_delivery(
-    state: &SessionStateStore,
-    session_id: &str,
-    preset: LaterPreset,
-) -> Result<Option<std::fs::File>, StatusCode> {
-    if !matches!(preset, LaterPreset::UntilDone | LaterPreset::BackNow) {
-        return Ok(None);
-    }
-    let sessions_dir = match &state.sessions_dir {
-        Some(dir) => dir.clone(),
-        None => store::sessions_dir().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-    };
-    let session_id = session_id.to_owned();
-    tokio::task::spawn_blocking(move || {
-        store::lock_watch_web_until_done_delivery_from(&sessions_dir, &session_id)
-    })
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-    .map(Some)
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
-}
-
-async fn resolve_current_session_id(
-    state: &SessionStateStore,
-    session_id: &str,
-) -> Result<String, StatusCode> {
-    let sessions_dir = match &state.sessions_dir {
-        Some(dir) => dir.clone(),
-        None => store::sessions_dir().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-    };
-    let session_id = session_id.to_owned();
-    tokio::task::spawn_blocking(move || {
-        store::resolve_current_session_id_from(&sessions_dir, &session_id)
-    })
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 #[derive(Serialize)]
@@ -2379,6 +2349,31 @@ mod tests {
                 }],
             ),
         );
+    }
+
+    #[rstest]
+    #[case::back_now(r#"{"preset":"back_now"}"#)]
+    #[case::until_done(r#"{"preset":"until_done","targets":[]}"#)]
+    #[tokio::test]
+    async fn until_done_later_routes_return_not_found_for_invalid_session_ids(
+        temp_dir: TempDir,
+        #[case] request_body: &str,
+    ) {
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(temp_dir.path().to_path_buf()),
+            ..SessionStateStore::default()
+        });
+        let response = app
+            .oneshot(
+                Request::post("/sessions/bad..id/later")
+                    .header("content-type", "application/json")
+                    .body(Body::from(request_body.to_owned()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
     fn local_time_as_utc(
