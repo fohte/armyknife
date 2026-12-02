@@ -195,6 +195,8 @@ async fn debounce_store_events(
     event_channel_open: &mut bool,
 ) -> bool {
     loop {
+        // Store events are coalesced by a one-shot deadline; subscriber changes can wake the select.
+        // ast-grep-ignore: no-polling-timer
         tokio::select! {
             () = time::sleep(USAGE_REFRESH_DEBOUNCE) => return *subscribers.borrow() > 0,
             changed = subscribers.changed() => {
@@ -220,6 +222,8 @@ async fn wait_for_refresh_interval(
 ) -> bool {
     let deadline = last_refresh_at + USAGE_MIN_REFRESH_INTERVAL;
     loop {
+        // A one-shot deadline enforces refresh spacing while store and subscriber changes wake the select.
+        // ast-grep-ignore: no-polling-timer
         tokio::select! {
             () = time::sleep_until(deadline) => return *subscribers.borrow() > 0,
             changed = subscribers.changed() => {

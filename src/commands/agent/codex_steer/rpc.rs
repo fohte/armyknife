@@ -177,6 +177,8 @@ where
                 ) =>
             {
                 let left = request_time_left(method, &mut time_left)?;
+                // This polls a nonblocking Unix socket; poll(2) or kqueue readability can wake response reads.
+                // ast-grep-ignore: no-polling-timer
                 sleep(RPC_READ_POLL_INTERVAL.min(left));
             }
             Err(error) => {

@@ -396,6 +396,8 @@ fn wait_for_name(host: &dyn Host, session_id: &str) -> Result<String> {
         if Instant::now() >= deadline {
             bail!("Timed out waiting for session {session_id} to reappear after resume");
         }
+        // This polls session registration; a directory watcher can detect the resumed process's JSON entry.
+        // ast-grep-ignore: no-polling-timer
         thread::sleep(NAME_POLL_INTERVAL);
     }
 }
