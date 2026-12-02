@@ -78,6 +78,7 @@
 }
 
 .chat-todo-heading h2 {
+  min-width: 0;
   margin: 0;
 }
 

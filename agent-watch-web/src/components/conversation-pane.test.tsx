@@ -8259,8 +8259,10 @@ it('answers a descendant proposal through its owning session and removes it afte
   })
   const sourceLinkReady = await waitForState(
     () =>
-      container.querySelector('.chat-proposal-heading a')?.textContent ===
-      childProposal.sessionTitle,
+      container
+        .querySelector('.chat-proposal-heading a')
+        ?.getAttribute('aria-label') ===
+      `Open session: ${childProposal.sessionTitle}`,
   )
   if (!sourceLinkReady) throw new Error('Expected the child session label')
   await userEvent.click(
