@@ -4334,6 +4334,7 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
+        expected_full["mode"] = serde_json::json!("full");
         expected_full["sessions"][0]["preview"] = serde_json::json!("Sample proposal");
         expected_full["sessions"][0]["isEnded"] = serde_json::json!(true);
         expected_full["sessions"][0]["pendingCardRevision"] =
