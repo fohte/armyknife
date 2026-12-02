@@ -90,7 +90,8 @@ pub(crate) use replacements::{
     all_unreplaced_sessions, resolve_current_session_id, save_rewind_sessions,
 };
 pub(crate) use review_document_queue::{
-    review_document_queue, review_document_queues, set_review_document_queue,
+    StoredReviewDocumentQueue, lock_review_document_queue, review_document_queue,
+    review_document_queues, set_review_document_queue,
 };
 pub(crate) use session_closures::{clear_session_closed, closed_session_ids, mark_session_closed};
 #[cfg(test)]

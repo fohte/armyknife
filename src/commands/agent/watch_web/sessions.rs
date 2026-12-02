@@ -16,7 +16,6 @@ use super::session_enrichment::{
     SessionEnrichmentCache, SessionPullRequestInfo, SessionTaskMetadata,
 };
 use crate::commands::agent::proposal::ProposalBody;
-use crate::commands::agent::review_queue::review_document_queue;
 use crate::commands::agent::session_status;
 use crate::commands::agent::session_title::title_display_name;
 use crate::commands::agent::store;
@@ -259,7 +258,7 @@ pub(super) struct SessionSnapshot {
     revision: i64,
     sessions: Vec<Session>,
     all_sessions: Vec<Session>,
-    review_document_queues: HashMap<String, Option<String>>,
+    review_document_queues: HashMap<String, store::StoredReviewDocumentQueue>,
     closed_session_ids: HashSet<String>,
     web_states: Vec<store::WatchWebSessionState>,
     title_by_id: HashMap<String, String>,
@@ -560,9 +559,9 @@ async fn list_sessions<S: SessionSource>(
         super::review_document::review_document_session_states(
             &sessions_for_review_documents,
             |session| {
-                review_document_queue(
+                super::review_document_queue::resolve_state(
                     session,
-                    review_document_queues.get(&session.session_id).cloned(),
+                    review_document_queues.get(&session.session_id),
                 )
             },
         )
@@ -900,7 +899,8 @@ fn load_snapshot() -> anyhow::Result<SessionSnapshot> {
     let vibe_sessions_dir = sessions_dir.clone();
     let agent_response_timestamps = store::agent_response_timestamps_from(&sessions_dir)?;
     let session_revisions = store::session_revisions_by_session_from(&sessions_dir)?;
-    let review_document_queues = store::review_document_queues_from(&sessions_dir)?;
+    let review_document_queues =
+        super::review_document_queue::queues_from_store(&sessions_dir, &all_sessions)?;
     let mut unanswered_proposal_titles = HashMap::new();
     let visible_session_ids = all_sessions
         .iter()
@@ -1079,7 +1079,10 @@ mod tests {
                 sessions: self.sessions.clone(),
                 all_sessions: self.all_sessions.clone(),
                 review_document_queues: match self.session_store_dir.as_deref() {
-                    Some(sessions_dir) => store::review_document_queues_from(sessions_dir)?,
+                    Some(sessions_dir) => super::super::review_document_queue::queues_from_store(
+                        sessions_dir,
+                        &self.all_sessions,
+                    )?,
                     None => HashMap::new(),
                 },
                 closed_session_ids: self.closed_session_ids.clone(),
@@ -2938,7 +2941,7 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn sessions_route_preserves_crit_exposed_url_from_alias_registration(
+    async fn sessions_route_uses_persisted_review_document_state_without_tmux(
         mut source: TestSessionSource,
     ) {
         source.web_states[0].later_until = None;
@@ -2981,10 +2984,26 @@ mod tests {
             review_document_path.display()
         ));
         source.sessions[0].pending_human_review_ids.insert(format!(
-            "queued-review\0v2\0{}\0{}\0",
+            "queued-review\0v2\0{}\0{}\0queued-review",
             43,
             queued_review_document_path.display()
         ));
+        source.sessions[0].tmux_info = Some(TmuxInfo {
+            session_name: "fixture-session".to_string(),
+            window_name: "fixture-window".to_string(),
+            window_index: 0,
+            pane_id: "%42".to_string(),
+            socket_path: Some("/fixture/tmux.sock".to_string()),
+        });
+        let sessions_dir = review_document_dir.path().join("sessions");
+        store::set_review_document_queue_from(
+            &sessions_dir,
+            &source.sessions[0].session_id,
+            &store::StoredReviewDocumentQueue::Managed(Some("queued-review".to_string())),
+        )
+        .expect("review queue state should be persisted");
+        source.session_store_dir = Some(sessions_dir);
+        source.all_sessions[0] = source.sessions[0].clone();
         source.sessions[0].work_type = Some("release-guide".to_string());
         source
             .work_type_nav_labels
@@ -3009,6 +3028,7 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
+        expected["revision"] = serde_json::json!(1);
         expected["sessions"][0]["webUis"] = serde_json::json!([
             {
                 "name": "Editor",
@@ -3021,7 +3041,7 @@ mod tests {
                 "exposedUrl": "https://review.example.test/crit"
             }
         ]);
-        expected["sessions"][0]["reviewDocumentId"] = serde_json::json!("fixture-review");
+        expected["sessions"][0]["reviewDocumentId"] = serde_json::json!("queued-review");
         expected["sessions"][0]["reviewDocumentCount"] = serde_json::json!(2);
         expected["sessions"][0]["lastPromptedAt"] = serde_json::json!("1970-01-01T00:15:00Z");
         expected["sessions"][0]["isWaitingForCritReview"] = serde_json::json!(true);

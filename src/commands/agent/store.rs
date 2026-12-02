@@ -24,6 +24,7 @@ mod usage;
 pub(crate) use archive::{ArchiveLogContext, archive_codex_thread_before_delete_with};
 pub(crate) use database::AgentFile;
 pub(crate) use database::ProposalResolution;
+pub(crate) use database::StoredReviewDocumentQueue;
 pub(crate) use database::WithdrawalReason;
 pub(crate) use database::check_unreported_stop;
 pub(crate) use database::set_watch_web_compacting;
@@ -567,24 +568,31 @@ pub(crate) fn session_revisions_by_session_from(
 
 pub(crate) fn review_document_queues_from(
     sessions_dir: &Path,
-) -> Result<HashMap<String, Option<String>>> {
-    database::review_document_queues(sessions_dir)
+    session_ids: &[String],
+) -> Result<HashMap<String, database::StoredReviewDocumentQueue>> {
+    database::review_document_queues(sessions_dir, session_ids)
 }
 
 pub(crate) fn review_document_queue_from(
     sessions_dir: &Path,
     session_id: &str,
-) -> Result<Option<Option<String>>> {
+) -> Result<Option<database::StoredReviewDocumentQueue>> {
     database::review_document_queue(sessions_dir, session_id)
 }
 
 pub(crate) fn set_review_document_queue_from(
     sessions_dir: &Path,
     session_id: &str,
-    managed: bool,
-    shown_key: Option<&str>,
+    state: &database::StoredReviewDocumentQueue,
 ) -> Result<()> {
-    database::set_review_document_queue(sessions_dir, session_id, managed, shown_key)
+    database::set_review_document_queue(sessions_dir, session_id, state)
+}
+
+pub(crate) fn lock_review_document_queue_from(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<fs::File> {
+    database::lock_review_document_queue(sessions_dir, session_id)
 }
 
 pub(crate) fn add_permission_denied_from(

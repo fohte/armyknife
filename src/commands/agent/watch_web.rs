@@ -16,6 +16,7 @@ mod model_options;
 mod paths;
 mod restart;
 mod review_document;
+mod review_document_queue;
 mod rewind;
 mod security;
 mod session_enrichment;
@@ -209,6 +210,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
     ensure_port_allowed(args.port, own_session_id.as_deref())?;
     let is_agent_session = own_session_id.is_some();
     let sessions_dir = store::sessions_dir()?;
+    review_document_queue::initialize(&sessions_dir)?;
     let session_store_watcher = SessionStoreWatcher::start_or_warn(&sessions_dir);
     let session_store_watcher_available = session_store_watcher.is_some();
 

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::fs::File;
 use std::path::Path;
 
 use anyhow::Result;
@@ -6,27 +7,65 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use super::{increment_revision, open_connection, validate_session_id};
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StoredReviewDocumentQueue {
+    Managed(Option<String>),
+    Unmanaged,
+    Unavailable {
+        pane_id: String,
+        session_status: String,
+    },
+}
+
 pub(crate) fn review_document_queues(
     sessions_dir: &Path,
-) -> Result<HashMap<String, Option<String>>> {
+    session_ids: &[String],
+) -> Result<HashMap<String, StoredReviewDocumentQueue>> {
     if !sessions_dir.exists() {
+        return Ok(HashMap::new());
+    }
+    if session_ids.is_empty() {
         return Ok(HashMap::new());
     }
 
     let connection = open_connection(sessions_dir)?;
-    let mut statement =
-        connection.prepare("SELECT session_id, shown_key FROM agent_review_document_queue")?;
-    let rows = statement.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-    })?;
-
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut queues = HashMap::new();
+    for session_ids in session_ids.chunks(500) {
+        let placeholders = vec!["?"; session_ids.len()].join(", ");
+        let query = format!(
+            "SELECT session_id, queue_state, shown_key, pane_id, session_status
+             FROM agent_review_document_queue
+             WHERE session_id IN ({placeholders})"
+        );
+        let mut statement = connection.prepare(&query)?;
+        let rows = statement.query_map(rusqlite::params_from_iter(session_ids), |row| {
+            let queue_state: String = row.get(1)?;
+            let state = match queue_state.as_str() {
+                "managed" => StoredReviewDocumentQueue::Managed(row.get(2)?),
+                "unmanaged" => StoredReviewDocumentQueue::Unmanaged,
+                "unavailable" => StoredReviewDocumentQueue::Unavailable {
+                    pane_id: row.get(3)?,
+                    session_status: row.get(4)?,
+                },
+                _ => {
+                    return Err(rusqlite::Error::InvalidColumnType(
+                        1,
+                        "queue_state".to_string(),
+                        rusqlite::types::Type::Text,
+                    ));
+                }
+            };
+            Ok((row.get::<_, String>(0)?, state))
+        })?;
+        queues.extend(rows.collect::<rusqlite::Result<HashMap<_, _>>>()?);
+    }
+    Ok(queues)
 }
 
 pub(crate) fn review_document_queue(
     sessions_dir: &Path,
     session_id: &str,
-) -> Result<Option<Option<String>>> {
+) -> Result<Option<StoredReviewDocumentQueue>> {
     if !sessions_dir.exists() {
         return Ok(None);
     }
@@ -34,9 +73,25 @@ pub(crate) fn review_document_queue(
     let connection = open_connection(sessions_dir)?;
     Ok(connection
         .query_row(
-            "SELECT shown_key FROM agent_review_document_queue WHERE session_id = ?1",
+            "SELECT queue_state, shown_key, pane_id, session_status
+             FROM agent_review_document_queue WHERE session_id = ?1",
             [session_id],
-            |row| row.get(0),
+            |row| {
+                let queue_state: String = row.get(0)?;
+                match queue_state.as_str() {
+                    "managed" => Ok(StoredReviewDocumentQueue::Managed(row.get(1)?)),
+                    "unmanaged" => Ok(StoredReviewDocumentQueue::Unmanaged),
+                    "unavailable" => Ok(StoredReviewDocumentQueue::Unavailable {
+                        pane_id: row.get(2)?,
+                        session_status: row.get(3)?,
+                    }),
+                    _ => Err(rusqlite::Error::InvalidColumnType(
+                        0,
+                        "queue_state".to_string(),
+                        rusqlite::types::Type::Text,
+                    )),
+                }
+            },
         )
         .optional()?)
 }
@@ -44,93 +99,134 @@ pub(crate) fn review_document_queue(
 pub(crate) fn set_review_document_queue(
     sessions_dir: &Path,
     session_id: &str,
-    managed: bool,
-    shown_key: Option<&str>,
+    state: &StoredReviewDocumentQueue,
 ) -> Result<()> {
     validate_session_id(session_id)?;
     let mut connection = open_connection(sessions_dir)?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-    if managed {
-        transaction.execute(
-            "INSERT INTO agent_review_document_queue (session_id, shown_key)
-             VALUES (?1, ?2)
-             ON CONFLICT(session_id) DO UPDATE SET shown_key = excluded.shown_key",
-            params![session_id, shown_key],
-        )?;
-    } else {
-        transaction.execute(
-            "DELETE FROM agent_review_document_queue WHERE session_id = ?1",
-            [session_id],
-        )?;
-    }
+    let (queue_state, shown_key, pane_id, session_status) = match state {
+        StoredReviewDocumentQueue::Managed(shown_key) => {
+            ("managed", shown_key.as_deref(), None, None)
+        }
+        StoredReviewDocumentQueue::Unmanaged => ("unmanaged", None, None, None),
+        StoredReviewDocumentQueue::Unavailable {
+            pane_id,
+            session_status,
+        } => (
+            "unavailable",
+            None,
+            Some(pane_id.as_str()),
+            Some(session_status.as_str()),
+        ),
+    };
+    transaction.execute(
+        "INSERT INTO agent_review_document_queue (
+            session_id, queue_state, shown_key, pane_id, session_status
+         ) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(session_id) DO UPDATE SET
+            queue_state = excluded.queue_state,
+            shown_key = excluded.shown_key,
+            pane_id = excluded.pane_id,
+            session_status = excluded.session_status",
+        params![session_id, queue_state, shown_key, pane_id, session_status],
+    )?;
 
     increment_revision(&transaction)?;
     transaction.commit()?;
     Ok(())
 }
 
+pub(crate) fn lock_review_document_queue(sessions_dir: &Path, session_id: &str) -> Result<File> {
+    validate_session_id(session_id)?;
+    super::resolution_lock::lock_resolution_file(
+        sessions_dir,
+        "review-document-queue-locks",
+        session_id,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
 
-    use rstest::{fixture, rstest};
+    use rstest::fixture;
     use tempfile::TempDir;
 
-    use super::{review_document_queue, review_document_queues, set_review_document_queue};
+    use super::{
+        StoredReviewDocumentQueue, review_document_queue, review_document_queues,
+        set_review_document_queue,
+    };
 
     #[fixture]
     fn sessions_dir() -> TempDir {
         TempDir::new().expect("sessions directory should be created")
     }
 
-    #[rstest]
-    #[case::shown(Some("fixture-review"), Some("fixture-review"))]
-    #[case::hidden(None, None)]
-    fn set_review_document_queue_records_managed_state(
-        sessions_dir: TempDir,
-        #[case] shown_key: Option<&str>,
-        #[case] expected_shown_key: Option<&str>,
-    ) {
-        set_review_document_queue(sessions_dir.path(), "fixture-session", true, shown_key)
-            .expect("managed review queue should be stored");
+    #[rstest::rstest]
+    fn updating_review_document_queue_records_latest_shown_key(sessions_dir: TempDir) {
+        set_review_document_queue(
+            sessions_dir.path(),
+            "fixture-session",
+            &StoredReviewDocumentQueue::Managed(Some("fixture-review-old".to_string())),
+        )
+        .expect("initial review queue should be stored");
+        set_review_document_queue(
+            sessions_dir.path(),
+            "fixture-session",
+            &StoredReviewDocumentQueue::Managed(Some("fixture-review".to_string())),
+        )
+        .expect("updated review queue should be stored");
 
         assert_eq!(
             (
-                review_document_queues(sessions_dir.path()).expect("review queues should load"),
+                review_document_queues(sessions_dir.path(), &["fixture-session".to_string()],)
+                    .expect("review queues should load"),
                 review_document_queue(sessions_dir.path(), "fixture-session")
                     .expect("review queue should load"),
             ),
             (
                 HashMap::from([(
                     "fixture-session".to_string(),
-                    expected_shown_key.map(str::to_string),
+                    StoredReviewDocumentQueue::Managed(Some("fixture-review".to_string())),
                 )]),
-                Some(expected_shown_key.map(str::to_string)),
+                Some(StoredReviewDocumentQueue::Managed(Some(
+                    "fixture-review".to_string(),
+                ))),
             ),
         );
     }
 
-    #[rstest]
-    fn unset_review_document_queue_removes_managed_state(sessions_dir: TempDir) {
+    #[rstest::rstest]
+    fn unset_review_document_queue_records_unmanaged_state(sessions_dir: TempDir) {
         set_review_document_queue(
             sessions_dir.path(),
             "fixture-session",
-            true,
-            Some("fixture-review"),
+            &StoredReviewDocumentQueue::Managed(Some("fixture-review".to_string())),
         )
         .expect("managed review queue should be stored");
 
-        set_review_document_queue(sessions_dir.path(), "fixture-session", false, None)
-            .expect("unmanaged review queue should be cleared");
+        set_review_document_queue(
+            sessions_dir.path(),
+            "fixture-session",
+            &StoredReviewDocumentQueue::Unmanaged,
+        )
+        .expect("unmanaged review queue should be stored");
 
         assert_eq!(
             (
-                review_document_queues(sessions_dir.path()).expect("review queues should load"),
+                review_document_queues(sessions_dir.path(), &["fixture-session".to_string()],)
+                    .expect("review queues should load"),
                 review_document_queue(sessions_dir.path(), "fixture-session")
                     .expect("review queue should load"),
             ),
-            (HashMap::new(), None),
+            (
+                HashMap::from([(
+                    "fixture-session".to_string(),
+                    StoredReviewDocumentQueue::Unmanaged,
+                )]),
+                Some(StoredReviewDocumentQueue::Unmanaged),
+            ),
         );
     }
 }

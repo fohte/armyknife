@@ -6,7 +6,10 @@ mod live;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-pub(crate) use live::{LiveQueueRuntime, load_review_document_queue, review_document_queue};
+pub(crate) use live::{
+    LiveQueueRuntime, import_review_document_queue, load_review_document_queue,
+    review_document_queue,
+};
 
 pub(crate) const CRIT_KEY: &str = "crit";
 
@@ -49,6 +52,14 @@ pub(crate) struct QueueState {
 }
 
 pub(crate) trait QueueRuntime {
+    fn with_queue_lock<T>(
+        &self,
+        _parent: &str,
+        operation: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        operation()
+    }
+
     /// Registered editor reviews in start order, including finished ones that
     /// have not been unregistered.
     fn editors(&self, parent: &str) -> Result<Vec<Review>>;
@@ -122,13 +133,17 @@ fn displayed_key(runtime: &impl QueueRuntime, parent: &str) -> Result<Option<Str
 }
 
 pub(crate) fn refresh(runtime: &impl QueueRuntime, parent: &str) -> Result<()> {
+    runtime.with_queue_lock(parent, || refresh_locked(runtime, parent))
+}
+
+fn refresh_locked(runtime: &impl QueueRuntime, parent: &str) -> Result<()> {
     let queue = ordered(runtime, parent, None)?;
     let shown = displayed_key(runtime, parent)?;
     let text = shown.as_deref().map(|key| render(&queue, Some(key)));
     runtime.set_labels(parent, text.as_deref(), queue.len())
 }
 
-fn show(runtime: &impl QueueRuntime, parent: &str, review: &Review) -> Result<()> {
+fn show_locked(runtime: &impl QueueRuntime, parent: &str, review: &Review) -> Result<()> {
     runtime.show(parent, review)?;
     runtime.set_state(
         parent,
@@ -137,11 +152,15 @@ fn show(runtime: &impl QueueRuntime, parent: &str, review: &Review) -> Result<()
             last: Some(review.key.clone()),
         },
     )?;
-    refresh(runtime, parent)
+    refresh_locked(runtime, parent)
 }
 
 /// alt-r: brings back the last review, or switches to the next one.
 pub(crate) fn cycle(runtime: &impl QueueRuntime, parent: &str) -> Result<()> {
+    runtime.with_queue_lock(parent, || cycle_locked(runtime, parent))
+}
+
+fn cycle_locked(runtime: &impl QueueRuntime, parent: &str) -> Result<()> {
     let queue = ordered(runtime, parent, None)?;
     ensure!(
         !queue.is_empty(),
@@ -151,7 +170,7 @@ pub(crate) fn cycle(runtime: &impl QueueRuntime, parent: &str) -> Result<()> {
     let target = match displayed_key(runtime, parent)? {
         Some(shown) => {
             let Some(next) = next_after(&queue, &shown).filter(|next| next.key != shown) else {
-                return refresh(runtime, parent);
+                return refresh_locked(runtime, parent);
             };
             next
         }
@@ -161,20 +180,28 @@ pub(crate) fn cycle(runtime: &impl QueueRuntime, parent: &str) -> Result<()> {
             .and_then(|last| queue.iter().find(|review| review.key == last))
             .unwrap_or(&queue[0]),
     };
-    show(runtime, parent, target)
+    show_locked(runtime, parent, target)
 }
 
 /// Brings Crit to the front, e.g. from a notification.
 pub(crate) fn show_crit(runtime: &impl QueueRuntime, parent: &str) -> Result<()> {
+    runtime.with_queue_lock(parent, || show_crit_locked(runtime, parent))
+}
+
+fn show_crit_locked(runtime: &impl QueueRuntime, parent: &str) -> Result<()> {
     ensure!(
         runtime.has_crit(),
         "No crit review is associated with this agent session"
     );
-    show(runtime, parent, &Review::crit())
+    show_locked(runtime, parent, &Review::crit())
 }
 
 /// alt-shift-r: closes the displayed review without ending it.
 pub(crate) fn hide(runtime: &impl QueueRuntime, parent: &str) -> Result<()> {
+    runtime.with_queue_lock(parent, || hide_locked(runtime, parent))
+}
+
+fn hide_locked(runtime: &impl QueueRuntime, parent: &str) -> Result<()> {
     let state = runtime.state(parent);
     let displayed = runtime.is_displayed(parent)?;
     if !displayed && state.shown.is_none() {
@@ -190,12 +217,20 @@ pub(crate) fn hide(runtime: &impl QueueRuntime, parent: &str) -> Result<()> {
             last: state.shown.or(state.last),
         },
     )?;
-    refresh(runtime, parent)
+    refresh_locked(runtime, parent)
 }
 
 /// Registers an editor review. The caller creates the session and calls
 /// `refresh` afterwards, because the session is not alive yet.
 pub(crate) fn editor_started(
+    runtime: &impl QueueRuntime,
+    parent: &str,
+    review: Review,
+) -> Result<Placement> {
+    runtime.with_queue_lock(parent, || editor_started_locked(runtime, parent, review))
+}
+
+fn editor_started_locked(
     runtime: &impl QueueRuntime,
     parent: &str,
     review: Review,
@@ -224,6 +259,10 @@ pub(crate) fn editor_started(
 
 /// Removes a finished review and, if it was on screen, shows the next one.
 pub(crate) fn review_finished(runtime: &impl QueueRuntime, parent: &str, key: &str) -> Result<()> {
+    runtime.with_queue_lock(parent, || review_finished_locked(runtime, parent, key))
+}
+
+fn review_finished_locked(runtime: &impl QueueRuntime, parent: &str, key: &str) -> Result<()> {
     let state = runtime.state(parent);
     let before = ordered(runtime, parent, Some(key))?;
     if key != CRIT_KEY {
@@ -235,7 +274,7 @@ pub(crate) fn review_finished(runtime: &impl QueueRuntime, parent: &str, key: &s
         runtime.set_editors(parent, &remaining)?;
     }
     if state.shown.as_deref() != Some(key) {
-        return refresh(runtime, parent);
+        return refresh_locked(runtime, parent);
     }
 
     if runtime.is_displayed(parent)? {
@@ -253,10 +292,10 @@ pub(crate) fn review_finished(runtime: &impl QueueRuntime, parent: &str, key: &s
         (None, _) => after.first(),
     };
     match next {
-        Some(next) => show(runtime, parent, next),
+        Some(next) => show_locked(runtime, parent, next),
         None => {
             runtime.set_state(parent, &QueueState::default())?;
-            refresh(runtime, parent)
+            refresh_locked(runtime, parent)
         }
     }
 }

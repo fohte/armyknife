@@ -925,3 +925,47 @@ fn adds_delivery_tracking_columns_to_version_thirty_six_database(
 
     assert_eq!(actual, ((true, true), current_version()));
 }
+
+#[rstest]
+fn deletes_review_document_queue_when_session_is_deleted(database_fixture: DatabaseFixture) {
+    let DatabaseFixture {
+        temp_dir,
+        connection,
+    } = database_fixture;
+    drop(connection);
+
+    let connection = super::super::open_connection(temp_dir.path())
+        .expect("review document queue schema should be initialized");
+    connection
+        .execute(
+            "INSERT INTO sessions (session_id, data, rev) VALUES ('fixture-session', '{}', 0)",
+            [],
+        )
+        .expect("session row should be inserted");
+    connection
+        .execute(
+            "INSERT INTO agent_review_document_queue (
+                session_id, queue_state, shown_key, pane_id, session_status
+             ) VALUES ('fixture-session', 'unmanaged', NULL, NULL, NULL)",
+            [],
+        )
+        .expect("review document queue row should be inserted");
+    connection
+        .execute(
+            "DELETE FROM sessions WHERE session_id = 'fixture-session'",
+            [],
+        )
+        .expect("session row should be deleted");
+
+    let actual = connection
+        .query_row(
+            "SELECT
+                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'agent_review_document_queue_delete_session'),
+                EXISTS(SELECT 1 FROM agent_review_document_queue WHERE session_id = 'fixture-session')",
+            [],
+            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
+        )
+        .expect("review document queue cleanup should be queryable");
+
+    assert_eq!(actual, (true, false));
+}

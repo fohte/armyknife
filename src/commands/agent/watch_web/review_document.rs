@@ -633,6 +633,7 @@ mod tests {
 
     use crate::commands::agent::review_queue::ReviewDocumentQueue;
     use crate::commands::agent::review_queue::review_document_queue;
+    use crate::commands::agent::store::StoredReviewDocumentQueue;
     use crate::commands::agent::types::{Engine, Session, SessionStatus, TmuxInfo};
     use crate::shared::human_in_the_loop::LockGuard;
 
@@ -906,7 +907,12 @@ mod tests {
 
         assert_eq!(
             review_document_session_states(&[session], |session| {
-                review_document_queue(session, Some(Some("fixture-review".to_string())))
+                review_document_queue(
+                    session,
+                    Some(StoredReviewDocumentQueue::Managed(Some(
+                        "fixture-review".to_string(),
+                    ))),
+                )
             }),
             HashMap::from([(
                 "fixture-session".to_string(),
