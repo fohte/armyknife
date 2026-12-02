@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1067](https://github.com/fohte/armyknife/compare/v0.1.1066...v0.1.1067) (2026-12-02)
+
+
+### Performance Improvements
+
+* **agent-watch-web:** scan only pending sessions ([#2577](https://github.com/fohte/armyknife/issues/2577)) ([dd1ee5c](https://github.com/fohte/armyknife/commit/dd1ee5c5045f7dbce86773258a06a1c485bb5a88))
+
 ## [0.1.1066](https://github.com/fohte/armyknife/compare/v0.1.1065...v0.1.1066) (2026-12-02)
 
 
