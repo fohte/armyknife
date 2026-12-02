@@ -21,6 +21,7 @@ mod peer_out_messages;
 mod queued_prompts;
 mod todos;
 mod usage;
+mod web_ui_sessions;
 
 pub(crate) use archive::{ArchiveLogContext, archive_codex_thread_before_delete_with};
 pub(crate) use database::AgentFile;
@@ -58,6 +59,7 @@ pub(crate) use todos::{resolve_agent_todo_at, resolve_agent_todo_from_at};
 pub(crate) use usage::record_usage_from;
 #[cfg(test)]
 pub(crate) use usage::{engine_quotas_from, usage_snapshots_from};
+pub(crate) use web_ui_sessions::list_sessions_with_web_ui_registrations_from;
 
 /// Threshold in seconds for sort stability.
 /// Sessions updated within this window are sorted by created_at instead,
