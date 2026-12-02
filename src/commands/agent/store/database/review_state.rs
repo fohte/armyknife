@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use anyhow::Result;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{open_connection, validate_session_id};
 
@@ -22,6 +22,14 @@ pub(crate) fn load_review_state(
     }
 
     let connection = open_connection(sessions_dir)?;
+    load_review_state_from_connection(&connection, session_id)
+}
+
+pub(crate) fn load_review_state_from_connection(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<Option<ReviewState>> {
+    validate_session_id(session_id)?;
     Ok(connection
         .query_row(
             "SELECT pane_id, has_editors, shown

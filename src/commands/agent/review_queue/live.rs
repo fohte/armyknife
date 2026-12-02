@@ -26,20 +26,19 @@ pub(crate) struct LiveQueueRuntime {
 }
 
 pub(crate) fn review_document_queue(session: &Session) -> ReviewDocumentQueue {
-    review_document_queue_with(session, store::load_review_state)
+    review_document_queue_with_state_reader(session, store::load_review_state)
 }
 
-fn review_document_queue_with(
+pub(crate) fn review_document_queue_with_state_reader(
     session: &Session,
     load_review_state: impl FnOnce(&str) -> anyhow::Result<Option<store::ReviewState>>,
 ) -> ReviewDocumentQueue {
-    if session.archived_at.is_some() || session.status == SessionStatus::Ended {
-        return ReviewDocumentQueue::Unavailable;
-    }
-
     let Some(tmux_info) = session.tmux_info.as_ref() else {
         return ReviewDocumentQueue::Unmanaged;
     };
+    if session.archived_at.is_some() || session.status == SessionStatus::Ended {
+        return ReviewDocumentQueue::Unavailable;
+    }
     let review_state = match load_review_state(&session.session_id) {
         Ok(state) => state,
         Err(error) => {
@@ -247,7 +246,9 @@ impl QueueRuntime for LiveQueueRuntime {
 mod tests {
     use rstest::{fixture, rstest};
 
-    use super::{ReviewDocumentQueue, record_review_state, review_document_queue_with};
+    use super::{
+        ReviewDocumentQueue, record_review_state, review_document_queue_with_state_reader,
+    };
     use crate::commands::agent::store::ReviewState;
     use crate::commands::agent::types::{Session, SessionStatus, TMUX_SESSION_OPTION, TmuxInfo};
 
@@ -305,6 +306,13 @@ mod tests {
         false,
         ReviewDocumentQueue::Unmanaged
     )]
+    #[case::ended_without_tmux_info(
+        None,
+        SessionStatus::Ended,
+        false,
+        false,
+        ReviewDocumentQueue::Unmanaged
+    )]
     fn resolves_review_document_queue_from_session_store_state(
         mut session: Session,
         #[case] state: Option<(&str, bool, Option<&str>)>,
@@ -323,7 +331,7 @@ mod tests {
             socket_path: None,
         });
 
-        let actual = review_document_queue_with(&session, |_| {
+        let actual = review_document_queue_with_state_reader(&session, |_| {
             Ok(state.map(|(pane_id, has_editors, shown)| ReviewState {
                 pane_id: pane_id.to_string(),
                 has_editors,
@@ -344,8 +352,9 @@ mod tests {
             socket_path: None,
         });
 
-        let actual =
-            review_document_queue_with(&session, |_| Err(anyhow::anyhow!("fixture error")));
+        let actual = review_document_queue_with_state_reader(&session, |_| {
+            Err(anyhow::anyhow!("fixture error"))
+        });
 
         assert_eq!(actual, ReviewDocumentQueue::Unavailable);
     }

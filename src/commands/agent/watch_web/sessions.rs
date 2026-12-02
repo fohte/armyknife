@@ -17,7 +17,9 @@ use super::session_enrichment::{
 };
 use crate::commands::agent::bg_tasks;
 use crate::commands::agent::proposal::ProposalBody;
-use crate::commands::agent::review_queue::{ReviewDocumentQueue, review_document_queue};
+use crate::commands::agent::review_queue::{
+    ReviewDocumentQueue, review_document_queue_with_state_reader,
+};
 use crate::commands::agent::session_status;
 use crate::commands::agent::store;
 #[cfg(test)]
@@ -452,7 +454,9 @@ impl SessionSource for LiveSessionSource {
     }
 
     fn review_document_queue(&self, session: &Session) -> ReviewDocumentQueue {
-        review_document_queue(session)
+        review_document_queue_with_state_reader(session, |session_id| {
+            self.store.load_review_state(session_id)
+        })
     }
 
     fn now(&self) -> DateTime<Utc> {

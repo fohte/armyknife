@@ -84,7 +84,8 @@ pub(crate) use replacements::{
     save_rewind_sessions, sessions_with_web_ui_registrations_from_connection,
 };
 pub(crate) use review_state::{
-    ReviewState, load_review_state, record_review_editor_state, record_review_state,
+    ReviewState, load_review_state, load_review_state_from_connection, record_review_editor_state,
+    record_review_state,
 };
 pub(crate) use session_closures::{clear_session_closed, mark_session_closed};
 #[cfg(test)]
