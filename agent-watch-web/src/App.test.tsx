@@ -9261,6 +9261,7 @@ it('keeps j and k on visible sessions when a wait group is folded', () => {
     ],
   })
   clickButton('.later-collapsed-row')
+  clickButton('[data-session-row].category-needs_action')
   const needsAction = readSelectedTitle()
 
   const selectedTitles = () => {
