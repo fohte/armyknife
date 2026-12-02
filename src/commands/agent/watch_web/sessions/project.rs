@@ -28,7 +28,7 @@ struct CachedRepoName {
 struct RepoIdentitySignature {
     git_dir: Option<PathBuf>,
     git_file_contents: Option<String>,
-    git_markers: Vec<(PathBuf, bool)>,
+    git_markers: Vec<PathBuf>,
     files: Vec<PathFingerprint>,
 }
 
@@ -104,9 +104,9 @@ fn repo_identity_signature(cwd: &Path) -> Option<RepoIdentitySignature> {
     for ancestor in cwd.ancestors() {
         let git_marker = ancestor.join(".git");
         match fs::symlink_metadata(&git_marker) {
-            Ok(_) => git_markers.push((git_marker.clone(), true)),
+            Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                git_markers.push((git_marker.clone(), false));
+                git_markers.push(git_marker.clone());
                 continue;
             }
             Err(_) => return None,
