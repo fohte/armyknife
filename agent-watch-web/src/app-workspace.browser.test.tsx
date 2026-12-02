@@ -276,6 +276,7 @@ it('keeps unchanged inbox rows from AppWorkspace from rendering on feed updates'
   const unchangedRow =
     container.querySelector<HTMLButtonElement>('[data-session-row]')
   if (unchangedRow === null) throw new Error('Expected an inbox session row')
+  // Swiping makes InboxSessionListItem read title, exposing memo regressions.
   act(() => {
     dispatchPointer(unchangedRow, 'pointerdown', 120)
     dispatchPointer(unchangedRow, 'pointermove', 40)
