@@ -12,6 +12,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use super::interrupted::interrupted_session_ids;
+use super::pending_bg_task_watcher::PendingBgTaskSessions;
 use super::session_enrichment::{
     SessionEnrichmentCache, SessionPullRequestInfo, SessionTaskMetadata,
 };
@@ -395,11 +396,13 @@ trait SessionSource: Clone + Send + Sync + 'static {
 struct LiveSessionSource {
     enrichment: SessionEnrichmentCache,
     message_loaders: super::messages::RouteLoaders,
+    pending_bg_task_sessions: PendingBgTaskSessions,
 }
 
 impl SessionSource for LiveSessionSource {
     async fn load_snapshot(&self) -> anyhow::Result<SessionSnapshot> {
-        tokio::task::spawn_blocking(load_snapshot).await?
+        let pending_session_ids = self.pending_bg_task_sessions.snapshot();
+        tokio::task::spawn_blocking(move || load_snapshot(pending_session_ids)).await?
     }
 
     async fn question_previews(
@@ -455,10 +458,12 @@ impl SessionSource for LiveSessionSource {
 pub(super) fn router(
     enrichment: SessionEnrichmentCache,
     message_loaders: super::messages::RouteLoaders,
+    pending_bg_task_sessions: PendingBgTaskSessions,
 ) -> Router {
     router_with_source(LiveSessionSource {
         enrichment,
         message_loaders,
+        pending_bg_task_sessions,
     })
 }
 
@@ -877,20 +882,11 @@ async fn list_sessions<S: SessionSource>(
     )?))
 }
 
-fn load_snapshot() -> anyhow::Result<SessionSnapshot> {
-    let sessions = session_status::list_sessions_with_bg_run_status()?;
-    let sessions_by_id = sessions
-        .iter()
-        .map(|session| (session.session_id.as_str(), session))
-        .collect::<HashMap<_, _>>();
-    let mut all_sessions = store::list_all_sessions()?;
-    for session in &mut all_sessions {
-        if let Some(active_session) = sessions_by_id.get(session.session_id.as_str()) {
-            *session = (*active_session).clone();
-        } else {
-            session_status::include_pending_status(session);
-        }
-    }
+fn load_snapshot(pending_session_ids: HashSet<String>) -> anyhow::Result<SessionSnapshot> {
+    let sessions = store::list_sessions()?;
+    let all_sessions = store::list_all_sessions()?;
+    let (sessions, all_sessions) =
+        sessions_with_pending_status(sessions, all_sessions, &pending_session_ids);
     let revision = store::session_store_revision()?;
     let title_by_id = all_sessions
         .iter()
@@ -940,6 +936,28 @@ fn load_snapshot() -> anyhow::Result<SessionSnapshot> {
             store::load_session_from(&vibe_sessions_dir, session_id)
         }),
     })
+}
+
+fn sessions_with_pending_status(
+    mut sessions: Vec<Session>,
+    mut all_sessions: Vec<Session>,
+    pending_session_ids: &HashSet<String>,
+) -> (Vec<Session>, Vec<Session>) {
+    for session in &mut sessions {
+        session_status::include_pending_status_from_ids(session, pending_session_ids);
+    }
+    let sessions_by_id = sessions
+        .iter()
+        .map(|session| (session.session_id.as_str(), session))
+        .collect::<HashMap<_, _>>();
+    for session in &mut all_sessions {
+        if let Some(active_session) = sessions_by_id.get(session.session_id.as_str()) {
+            *session = (*active_session).clone();
+        } else {
+            session_status::include_pending_status_from_ids(session, pending_session_ids);
+        }
+    }
+    (sessions, all_sessions)
 }
 
 fn session_tree_related_ids(sessions: &[Session]) -> HashSet<String> {
@@ -1026,6 +1044,33 @@ mod tests {
             model: None,
             effort: None,
         }
+    }
+
+    #[test]
+    fn snapshot_pending_status_uses_only_the_watched_session_id_set() {
+        let mut active = session(SessionStatus::Stopped);
+        active.session_id = "fixture-active-session".to_owned();
+        let mut archived = session(SessionStatus::Stopped);
+        archived.session_id = "fixture-archived-session".to_owned();
+        let pending_session_ids = HashSet::from(["fixture-archived-session".to_owned()]);
+
+        let (sessions, all_sessions) = sessions_with_pending_status(
+            vec![active.clone()],
+            vec![active, archived],
+            &pending_session_ids,
+        );
+        let actual = (
+            sessions
+                .iter()
+                .map(|session| session.has_pending_bg_tasks())
+                .collect::<Vec<_>>(),
+            all_sessions
+                .iter()
+                .map(|session| session.has_pending_bg_tasks())
+                .collect::<Vec<_>>(),
+        );
+
+        assert_eq!(actual, (vec![false], vec![false, true]));
     }
 
     #[derive(Clone)]

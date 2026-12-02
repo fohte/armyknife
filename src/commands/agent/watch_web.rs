@@ -14,6 +14,7 @@ mod limits;
 mod messages;
 mod model_options;
 mod paths;
+mod pending_bg_task_watcher;
 mod restart;
 mod review_document;
 mod rewind;
@@ -50,6 +51,7 @@ use crate::commands::agent::types::Session;
 use crate::commands::agent::watch_web::session_enrichment::SessionEnrichmentCache;
 use crate::infra::tq::{TqEvent, TqEventSubscription};
 use crate::shared::env_var::EnvVars;
+use pending_bg_task_watcher::PendingBgTaskWatcher;
 use session_store_watcher::SessionStoreWatcher;
 
 #[derive(Args, Clone, PartialEq, Eq)]
@@ -151,6 +153,7 @@ pub(super) struct EnrichmentUpdates {
 struct SessionStoreWatch {
     events: tokio::sync::broadcast::Receiver<()>,
     available: bool,
+    pending_bg_task_sessions: pending_bg_task_watcher::PendingBgTaskSessions,
 }
 
 trait TqEventReceiver: Send {
@@ -211,6 +214,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
     let sessions_dir = store::sessions_dir()?;
     let session_store_watcher = SessionStoreWatcher::start_or_warn(&sessions_dir);
     let session_store_watcher_available = session_store_watcher.is_some();
+    let pending_bg_task_watcher = PendingBgTaskWatcher::start_or_warn();
 
     let executable = std::env::current_exe()?;
     let mut executable_identity = restart::ExecutableIdentity::read(&executable)?;
@@ -238,6 +242,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
         let session_store_events =
             SessionStoreWatcher::subscribe_or_closed(session_store_watcher.as_ref());
         let relay_session_store_events = session_store_events.resubscribe();
+        let pending_bg_task_sessions = pending_bg_task_watcher.sessions();
         let watch_web_server = async move {
             let (relay_shutdown_sender, relay_shutdown_receiver) = watch::channel(false);
             // Relay registrations are shared, so a development process must not reconcile them.
@@ -256,6 +261,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
                     SessionStoreWatch {
                         events: session_store_events,
                         available: session_store_watcher_available,
+                        pending_bg_task_sessions,
                     },
                     output_shutdown_receiver,
                     crate::infra::tq::subscribe_events(),
@@ -420,6 +426,7 @@ fn app_with_assets_and_loader_and_restart_signal(
         SessionStoreWatch {
             events: tokio::sync::broadcast::channel(1).1,
             available: true,
+            pending_bg_task_sessions: pending_bg_task_watcher::PendingBgTaskSessions::empty(),
         },
         watch::channel(false).1,
         None,
@@ -443,6 +450,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     let SessionStoreWatch {
         events: session_store_events,
         available: session_store_watcher_available,
+        pending_bg_task_sessions,
     } = session_store_watch;
     let enrichment_updates = EnrichmentUpdates::new();
     let session_enrichment = SessionEnrichmentCache::new(enrichment_updates.clone());
@@ -456,7 +464,11 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     let api = Router::new()
         .merge(actions::router(loaders.clone(), enrichment_updates.clone()))
         .merge(session_state::router(session_enrichment.clone()))
-        .merge(sessions::router(session_enrichment, loaders.clone()))
+        .merge(sessions::router(
+            session_enrichment,
+            loaders.clone(),
+            pending_bg_task_sessions,
+        ))
         .merge(freeze_profiler::router())
         .merge(directories::router())
         .merge(model_options::router())
@@ -514,6 +526,7 @@ mod tests {
     use tower::ServiceExt;
 
     use super::messages::{BackgroundTask, BackgroundTaskKind, RouteLoaders};
+    use super::pending_bg_task_watcher;
     use super::{
         EnrichmentUpdates, LISTEN_PORT, SessionEnrichmentCache, SessionStoreWatch, app,
         app_with_assets, app_with_assets_and_loader,
@@ -813,6 +826,7 @@ mod tests {
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,
                 available: true,
+                pending_bg_task_sessions: pending_bg_task_watcher::PendingBgTaskSessions::empty(),
             },
             watch::channel(false).1,
             None,
@@ -917,6 +931,7 @@ mod tests {
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,
                 available: false,
+                pending_bg_task_sessions: pending_bg_task_watcher::PendingBgTaskSessions::empty(),
             },
             shutdown_signal,
             None,
@@ -1114,6 +1129,7 @@ mod tests {
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,
                 available: true,
+                pending_bg_task_sessions: pending_bg_task_watcher::PendingBgTaskSessions::empty(),
             },
             watch::channel(false).1,
             None,

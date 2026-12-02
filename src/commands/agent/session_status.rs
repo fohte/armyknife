@@ -1,4 +1,5 @@
 use anyhow::Result;
+use std::collections::HashSet;
 
 use super::bg_tasks;
 use super::store;
@@ -38,6 +39,15 @@ pub(crate) fn include_pending_status_in(session: &mut Session, tasks_root: &std:
         session,
         bg_tasks::has_pending_in(tasks_root, &session.session_id),
     );
+}
+
+pub(crate) fn include_pending_status_from_ids(
+    session: &mut Session,
+    pending_session_ids: &HashSet<String>,
+) {
+    if pending_session_ids.contains(&session.session_id) {
+        mark_pending_status(session);
+    }
 }
 
 /// Includes registry state on Stop without touching the session record while
