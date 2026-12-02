@@ -906,15 +906,6 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
         .filter(|session| session.is_living())
         .cloned()
         .collect::<Vec<_>>();
-    let sessions_by_id = sessions
-        .iter()
-        .map(|session| (session.session_id.as_str(), session))
-        .collect::<HashMap<_, _>>();
-    for session in &mut all_sessions {
-        if let Some(active_session) = sessions_by_id.get(session.session_id.as_str()) {
-            *session = (*active_session).clone();
-        }
-    }
     let revision = read_store.session_store_revision()?;
     let title_by_id = all_sessions
         .iter()
@@ -974,14 +965,23 @@ fn include_pending_status_for_snapshot(sessions: &mut [Session], tasks_root: &st
         .iter()
         .map(|session| session.session_id.as_str())
         .collect::<Vec<_>>();
-    let pending_sessions = bg_tasks::pending_marker_sessions_in(tasks_root, &session_ids);
-    for session in sessions {
-        match &pending_sessions {
-            Ok(pending_sessions) if pending_sessions.contains(&session.session_id) => {
+    match bg_tasks::pending_marker_sessions_in(tasks_root, &session_ids) {
+        Ok(pending_sessions) => {
+            for session in sessions {
+                if pending_sessions.contains(&session.session_id) {
+                    session_status::include_pending_status_in(session, tasks_root);
+                }
+            }
+        }
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.watch_web.pending_marker_scan_failed",
+                error = %error,
+                "failed to scan pending task markers; falling back to per-session checks"
+            );
+            for session in sessions {
                 session_status::include_pending_status_in(session, tasks_root);
             }
-            Ok(_) => {}
-            Err(_) => session_status::include_pending_status_in(session, tasks_root),
         }
     }
 }
@@ -1099,6 +1099,26 @@ mod tests {
         assert_eq!(
             (sessions[0].status, sessions[0].display_status()),
             (SessionStatus::Stopped, DisplayStatus::Background),
+        );
+    }
+
+    #[test]
+    fn snapshot_without_pending_markers_does_not_create_registry_lock() {
+        let tasks_root = tempfile::tempdir().expect("task registry directory should be created");
+        let mut session = session(SessionStatus::Stopped);
+        session.session_id = "fixture-session-without-pending-task".to_owned();
+        session.read_at = Some(session.updated_at);
+        let mut sessions = vec![session];
+
+        include_pending_status_for_snapshot(&mut sessions, tasks_root.path());
+
+        assert_eq!(
+            (
+                sessions[0].status,
+                sessions[0].display_status(),
+                tasks_root.path().join(".lock").exists(),
+            ),
+            (SessionStatus::Stopped, DisplayStatus::Stopped, false),
         );
     }
 
