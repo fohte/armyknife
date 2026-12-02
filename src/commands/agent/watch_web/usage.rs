@@ -23,6 +23,8 @@ pub(super) struct LiveUsageSource {
     rollout_index: Option<codex::RolloutQuotaIndex>,
     #[cfg(test)]
     sessions_dir: Option<std::path::PathBuf>,
+    #[cfg(test)]
+    codex_home: Option<std::path::PathBuf>,
 }
 
 impl LiveUsageSource {
@@ -32,6 +34,8 @@ impl LiveUsageSource {
             rollout_index,
             #[cfg(test)]
             sessions_dir: None,
+            #[cfg(test)]
+            codex_home: None,
         }
     }
 
@@ -44,6 +48,21 @@ impl LiveUsageSource {
             transcript_cache: Arc::default(),
             rollout_index,
             sessions_dir: Some(sessions_dir),
+            codex_home: None,
+        }
+    }
+
+    #[cfg(test)]
+    fn with_sessions_and_codex_dirs(
+        rollout_index: Option<codex::RolloutQuotaIndex>,
+        sessions_dir: std::path::PathBuf,
+        codex_home: std::path::PathBuf,
+    ) -> Self {
+        Self {
+            transcript_cache: Arc::default(),
+            rollout_index,
+            sessions_dir: Some(sessions_dir),
+            codex_home: Some(codex_home),
         }
     }
 }
@@ -56,12 +75,21 @@ impl UsageSource for LiveUsageSource {
         let sessions_dir = self.sessions_dir.clone();
         #[cfg(not(test))]
         let sessions_dir = None;
+        #[cfg(test)]
+        let codex_home = self.codex_home.clone();
+        #[cfg(not(test))]
+        let codex_home = crate::shared::dirs::codex_home_dir();
         tokio::task::spawn_blocking(move || {
             let sessions_dir = match sessions_dir {
                 Some(sessions_dir) => sessions_dir,
                 None => store::sessions_dir()?,
             };
-            load_usage_response(&sessions_dir, &transcript_cache, rollout_index.as_ref())
+            load_usage_response(
+                &sessions_dir,
+                codex_home.as_deref(),
+                &transcript_cache,
+                rollout_index.as_ref(),
+            )
         })
         .await?
     }
@@ -317,6 +345,7 @@ pub(super) fn no_updates_subscription() -> UsageSubscription {
 
 fn load_usage_response(
     sessions_dir: &Path,
+    codex_home: Option<&Path>,
     transcript_cache: &Mutex<codex::TranscriptCache>,
     rollout_index: Option<&codex::RolloutQuotaIndex>,
 ) -> anyhow::Result<UsageResponse> {
@@ -328,7 +357,7 @@ fn load_usage_response(
         sessions,
         stored_usage,
         stored_quotas,
-        crate::shared::dirs::codex_home_dir().as_deref(),
+        codex_home,
         rollout_index,
         &mut transcript_cache,
     )
@@ -343,7 +372,14 @@ fn usage_response_with_codex_quota_source(
     transcript_cache: &mut codex::TranscriptCache,
 ) -> anyhow::Result<UsageResponse> {
     let codex_quota = if let Some(rollout_index) = rollout_index {
-        rollout_index.latest_quota()?
+        if rollout_index.watcher_available() {
+            rollout_index.latest_quota()?
+        } else {
+            codex_home
+                .map(codex::read_latest_quota_from)
+                .transpose()?
+                .flatten()
+        }
     } else {
         codex_home
             .map(codex::read_latest_quota_from)
@@ -432,6 +468,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use indoc::indoc;
+    use rstest::{fixture, rstest};
 
     use super::{
         LiveUsageSource, UsageSource, recover_transcript_cache, usage_response,
@@ -444,6 +481,61 @@ mod tests {
         ContextUsage, EngineQuota, EngineQuotas, RateLimitWindow, RateLimits, SessionUsage,
         UsageResponse,
     };
+
+    struct UsageRolloutFixture {
+        _directory: tempfile::TempDir,
+        codex_home: PathBuf,
+        rollout: PathBuf,
+        sessions_dir: PathBuf,
+    }
+
+    #[fixture]
+    fn usage_rollout_fixture() -> UsageRolloutFixture {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let codex_home = directory.path().join("codex-home");
+        let rollout = codex_home.join("sessions/fixture/rollout-session.jsonl");
+        std::fs::create_dir_all(rollout.parent().expect("rollout should have a parent"))
+            .expect("rollout directory should be created");
+        std::fs::write(&rollout, usage_quota_record(22)).expect("rollout quota should be written");
+        let sessions_dir = directory.path().join("cc-sessions");
+        UsageRolloutFixture {
+            _directory: directory,
+            codex_home,
+            rollout,
+            sessions_dir,
+        }
+    }
+
+    fn usage_quota_record(used_percentage: u8) -> String {
+        let mut record = format!(
+            r#"{{"type":"event_msg","timestamp":"2026-11-16T12:00:00Z","payload":{{"type":"token_count","rate_limits":{{"primary":{{"used_percent":{used_percentage},"window_minutes":300,"resets_at":1794841200}}}}}}}}"#
+        );
+        record.push('\n');
+        record
+    }
+
+    fn expected_usage_response(used_percentage: f64) -> UsageResponse {
+        UsageResponse {
+            sessions: Vec::new(),
+            quotas: EngineQuotas {
+                claude: None,
+                codex: Some(EngineQuota {
+                    engine: Engine::Codex,
+                    rate_limits: RateLimits {
+                        five_hour: Some(RateLimitWindow {
+                            used_percentage,
+                            resets_at: Some(1794841200),
+                            window_seconds: 18_000,
+                        }),
+                        seven_day: None,
+                    },
+                    observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T12:00:00Z")
+                        .expect("fixture timestamp should parse")
+                        .to_utc(),
+                }),
+            },
+        }
+    }
 
     #[test]
     fn recovers_a_poisoned_transcript_cache() {
@@ -771,52 +863,25 @@ mod tests {
         );
     }
 
+    #[rstest]
     #[tokio::test]
-    async fn unchanged_usage_refresh_does_not_access_the_rollout_tree() {
-        let directory = tempfile::tempdir().expect("temporary directory should be created");
-        let codex_home = directory.path().join("codex-home");
-        let rollout = codex_home.join("sessions/fixture/rollout-session.jsonl");
-        std::fs::create_dir_all(rollout.parent().expect("rollout should have a parent"))
-            .expect("rollout directory should be created");
-        std::fs::write(
-            &rollout,
-            indoc! {r#"
-                {"type":"event_msg","timestamp":"2026-11-16T12:00:00Z","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":22,"window_minutes":300,"resets_at":1794841200}}}}
-            "#},
-        )
-        .expect("rollout quota should be written");
-        let sessions_dir = directory.path().join("cc-sessions");
-        let rollout_index = codex::RolloutQuotaIndex::empty(&codex_home);
+    async fn unchanged_usage_refresh_does_not_access_the_rollout_tree(
+        usage_rollout_fixture: UsageRolloutFixture,
+    ) {
+        let fixture = usage_rollout_fixture;
+        let rollout_index = codex::RolloutQuotaIndex::empty(&fixture.codex_home);
         rollout_index
             .rescan()
             .expect("rollout index should initialize");
-        let source = LiveUsageSource::with_sessions_dir(Some(rollout_index), sessions_dir);
-        let expected = UsageResponse {
-            sessions: Vec::new(),
-            quotas: EngineQuotas {
-                claude: None,
-                codex: Some(EngineQuota {
-                    engine: Engine::Codex,
-                    rate_limits: RateLimits {
-                        five_hour: Some(RateLimitWindow {
-                            used_percentage: 22.0,
-                            resets_at: Some(1794841200),
-                            window_seconds: 18_000,
-                        }),
-                        seven_day: None,
-                    },
-                    observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T12:00:00Z")
-                        .unwrap()
-                        .to_utc(),
-                }),
-            },
-        };
+        let source =
+            LiveUsageSource::with_sessions_dir(Some(rollout_index), fixture.sessions_dir.clone());
+        let expected = expected_usage_response(22.0);
         let initial = source.load().await.expect("initial usage should load");
 
-        let relocated_codex_home = directory.path().join("codex-home-relocated");
-        std::fs::rename(&codex_home, &relocated_codex_home)
+        let relocated_codex_home = fixture._directory.path().join("codex-home-relocated");
+        std::fs::rename(&fixture.codex_home, &relocated_codex_home)
             .expect("indexed rollout tree should be relocated");
-        std::fs::write(&codex_home, "fixture blocker")
+        std::fs::write(&fixture.codex_home, "fixture blocker")
             .expect("Codex home path should reject filesystem traversal");
         let refreshed = source
             .load()
@@ -824,5 +889,30 @@ mod tests {
             .expect("usage refresh should only read the indexed quota");
 
         assert_eq!([initial, refreshed], [expected.clone(), expected]);
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn usage_refresh_scans_when_rollout_watcher_is_unavailable(
+        usage_rollout_fixture: UsageRolloutFixture,
+    ) {
+        let fixture = usage_rollout_fixture;
+        let rollout_index = codex::RolloutQuotaIndex::empty(&fixture.codex_home);
+        rollout_index
+            .rescan()
+            .expect("rollout index should initialize");
+        rollout_index.set_watcher_available(false);
+        std::fs::write(&fixture.rollout, usage_quota_record(80))
+            .expect("rollout quota should change after the initial scan");
+        let source = LiveUsageSource::with_sessions_and_codex_dirs(
+            Some(rollout_index),
+            fixture.sessions_dir,
+            fixture.codex_home,
+        );
+
+        assert_eq!(
+            source.load().await.expect("fallback usage should load"),
+            expected_usage_response(80.0),
+        );
     }
 }

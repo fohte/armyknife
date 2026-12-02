@@ -56,8 +56,12 @@ fn spawn_index_rescan(
     let index = index.clone();
     let event_sender = event_sender.clone();
     drop(runtime.spawn_blocking(move || {
-        if let Err(error) = index.rescan() {
-            tracing::warn!(%error, "failed to rescan Codex rollouts after rollout roots changed");
+        match index.rescan() {
+            Ok(()) => index.set_watcher_available(true),
+            Err(error) => {
+                index.set_watcher_available(false);
+                tracing::warn!(%error, "failed to rescan Codex rollouts after rollout roots changed");
+            }
         }
         let _ = event_sender.send(());
     }));
@@ -82,6 +86,47 @@ fn forward_codex_home_event(
     runtime: &tokio::runtime::Handle,
     rollout_watchers: &RolloutWatchers,
 ) {
+    let mut watchers = match rollout_watchers.lock() {
+        Ok(watchers) => watchers,
+        Err(_) => {
+            index.set_watcher_available(false);
+            tracing::warn!("failed to update Codex rollout root watches: watcher lock is poisoned");
+            forward_rollout_event(event, index, event_sender);
+            return;
+        }
+    };
+    let mut registered_roots = watchers.keys().cloned().collect::<HashSet<_>>();
+    forward_codex_home_event_with(
+        event,
+        codex_home,
+        index,
+        event_sender,
+        &mut registered_roots,
+        |path, mode| match mode {
+            Some(mode) => {
+                let mut watcher = create_rollout_watcher(index, event_sender)?;
+                watcher.watch(path, mode)?;
+                watchers.insert(path.to_path_buf(), watcher);
+                Ok(())
+            }
+            None => {
+                watchers.remove(path);
+                Ok(())
+            }
+        },
+        || spawn_index_rescan(runtime, index, event_sender),
+    );
+}
+
+fn forward_codex_home_event_with(
+    event: notify::Result<notify::Event>,
+    codex_home: &Path,
+    index: &RolloutQuotaIndex,
+    event_sender: &broadcast::Sender<()>,
+    registered_roots: &mut HashSet<PathBuf>,
+    update_watch: impl FnMut(&Path, Option<RecursiveMode>) -> notify::Result<()>,
+    schedule_rescan: impl FnOnce(),
+) {
     let reconcile_roots = match &event {
         Ok(event) => event.need_rescan(),
         Err(_) => true,
@@ -91,38 +136,20 @@ fn forward_codex_home_event(
     } else {
         event.as_ref().ok()
     };
-    let root_update = rollout_watchers
-        .lock()
-        .map_err(|_| notify::Error::generic("Codex rollout watcher lock is poisoned"))
-        .and_then(|mut watchers| {
-            let mut registered_roots = watchers.keys().cloned().collect::<HashSet<_>>();
-            update_rollout_root_registrations(
-                codex_home,
-                root_event,
-                &mut registered_roots,
-                |path, mode| match mode {
-                    Some(mode) => {
-                        let mut watcher = create_rollout_watcher(index, event_sender)?;
-                        watcher.watch(path, mode)?;
-                        watchers.insert(path.to_path_buf(), watcher);
-                        Ok(())
-                    }
-                    None => {
-                        watchers.remove(path);
-                        Ok(())
-                    }
-                },
-            )
-        });
+    let root_update =
+        update_rollout_root_registrations(codex_home, root_event, registered_roots, update_watch);
 
     match root_update {
-        Ok(true) if !reconcile_roots => {
-            spawn_index_rescan(runtime, index, event_sender);
+        Ok(true) => {
+            index.set_watcher_available(false);
+            schedule_rescan();
             return;
         }
-        Ok(true) => {}
         Ok(false) => {}
-        Err(error) => tracing::warn!(%error, "failed to update Codex rollout root watches"),
+        Err(error) => {
+            index.set_watcher_available(false);
+            tracing::warn!(%error, "failed to update Codex rollout root watches");
+        }
     }
 
     forward_rollout_event(event, index, event_sender);
@@ -290,8 +317,8 @@ mod tests {
     use tokio::sync::broadcast;
 
     use super::{
-        canonical_codex_home, forward_rollout_event, register_rollout_watch_roots,
-        update_rollout_root_registrations,
+        canonical_codex_home, forward_codex_home_event_with, forward_rollout_event,
+        register_rollout_watch_roots, update_rollout_root_registrations,
     };
     use crate::commands::agent::types::Engine;
     use crate::commands::agent::usage::codex::RolloutQuotaIndex;
@@ -401,6 +428,128 @@ mod tests {
                 registered_roots.contains(&archived_sessions),
             ),
             (true, vec![(archived_sessions.clone(), true)], true,),
+        );
+    }
+
+    #[test]
+    fn root_creation_registers_rescans_and_notifies_usage_refreshes() {
+        let codex_home = tempdir().expect("temporary Codex home should be created");
+        let sessions = codex_home.path().join("sessions");
+        let rollout = sessions.join("fixture/rollout-session.jsonl");
+        fs::create_dir_all(rollout.parent().expect("rollout should have a parent"))
+            .expect("rollout directory should be created");
+        fs::write(
+            &rollout,
+            r#"{"type":"event_msg","timestamp":"2026-11-16T12:00:00Z","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":22,"window_minutes":300,"resets_at":1794841200}}}}"#,
+        )
+        .expect("rollout quota should be written");
+        let index = RolloutQuotaIndex::empty(codex_home.path());
+        index.rescan().expect("empty index should initialize");
+        let (event_sender, mut event_receiver) = broadcast::channel(1);
+        let mut registered_roots = HashSet::new();
+        let mut updates = Vec::new();
+        let event = Event::new(EventKind::Create(CreateKind::Folder)).add_path(sessions.clone());
+
+        forward_codex_home_event_with(
+            Ok(event),
+            codex_home.path(),
+            &index,
+            &event_sender,
+            &mut registered_roots,
+            |path, mode| {
+                updates.push((path.to_path_buf(), mode));
+                Ok(())
+            },
+            || {
+                index.rescan().expect("new rollout root should be indexed");
+                index.set_watcher_available(true);
+                let _ = event_sender.send(());
+            },
+        );
+
+        assert_eq!(
+            (
+                updates,
+                registered_roots.contains(&sessions),
+                index.watcher_available(),
+                index.latest_quota().expect("quota should be available"),
+                event_receiver.try_recv().is_ok(),
+            ),
+            (
+                vec![(sessions.clone(), Some(RecursiveMode::Recursive))],
+                true,
+                true,
+                Some(EngineQuota {
+                    engine: Engine::Codex,
+                    rate_limits: RateLimits {
+                        five_hour: Some(RateLimitWindow {
+                            used_percentage: 22.0,
+                            resets_at: Some(1794841200),
+                            window_seconds: 18000,
+                        }),
+                        seven_day: None,
+                    },
+                    observed_at: DateTime::parse_from_rfc3339("2026-11-16T12:00:00Z")
+                        .expect("fixture timestamp should parse")
+                        .to_utc(),
+                }),
+                true,
+            ),
+        );
+    }
+
+    #[test]
+    fn failed_root_registration_disables_indexed_usage_reads() {
+        let codex_home = tempdir().expect("temporary Codex home should be created");
+        let sessions = codex_home.path().join("sessions");
+        let rollout = sessions.join("fixture/rollout-session.jsonl");
+        fs::create_dir_all(rollout.parent().expect("rollout should have a parent"))
+            .expect("rollout directory should be created");
+        fs::write(
+            &rollout,
+            r#"{"type":"event_msg","timestamp":"2026-11-16T12:00:00Z","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":22,"window_minutes":300,"resets_at":1794841200}}}}"#,
+        )
+        .expect("rollout quota should be written");
+        let index = RolloutQuotaIndex::empty(codex_home.path());
+        index.rescan().expect("empty index should initialize");
+        let (event_sender, _) = broadcast::channel(1);
+        let mut registered_roots = HashSet::new();
+        let event = Event::new(EventKind::Create(CreateKind::Folder)).add_path(sessions);
+
+        forward_codex_home_event_with(
+            Ok(event),
+            codex_home.path(),
+            &index,
+            &event_sender,
+            &mut registered_roots,
+            |_, _| Err(notify::Error::generic("watch registration failed")),
+            || panic!("a failed registration must not schedule a rescan"),
+        );
+
+        assert_eq!(
+            (
+                index.watcher_available(),
+                index
+                    .latest_quota()
+                    .expect("event should still update the index"),
+            ),
+            (
+                false,
+                Some(EngineQuota {
+                    engine: Engine::Codex,
+                    rate_limits: RateLimits {
+                        five_hour: Some(RateLimitWindow {
+                            used_percentage: 22.0,
+                            resets_at: Some(1794841200),
+                            window_seconds: 18000,
+                        }),
+                        seven_day: None,
+                    },
+                    observed_at: DateTime::parse_from_rfc3339("2026-11-16T12:00:00Z")
+                        .expect("fixture timestamp should parse")
+                        .to_utc(),
+                }),
+            ),
         );
     }
 
