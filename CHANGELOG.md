@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1075](https://github.com/fohte/armyknife/compare/v0.1.1074...v0.1.1075) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show child cards in parent ([#2596](https://github.com/fohte/armyknife/issues/2596)) ([8a68bbc](https://github.com/fohte/armyknife/commit/8a68bbc81ab8acf7f6e7cefa5d40b4541f929b40))
+
 ## [0.1.1074](https://github.com/fohte/armyknife/compare/v0.1.1073...v0.1.1074) (2026-12-02)
 
 
