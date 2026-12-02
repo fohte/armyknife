@@ -252,15 +252,12 @@ it('requests deltas and restores the ordered full session response', async () =>
       },
     ],
   })
-  expect(responses[1]?.response.sessions[1]).toBe(
-    responses[2]?.response.sessions[1],
-  )
-  expect(responses[0]?.response.sessions[1]).not.toBe(
-    responses[1]?.response.sessions[1],
-  )
-  expect(responses[1]?.response.sessions[0]).not.toBe(
-    responses[2]?.response.sessions[0],
-  )
+  const sessionIdentity = () => [
+    responses[1]?.response.sessions[1] === responses[2]?.response.sessions[1],
+    responses[0]?.response.sessions[1] !== responses[1]?.response.sessions[1],
+    responses[1]?.response.sessions[0] !== responses[2]?.response.sessions[0],
+  ]
+  expect(sessionIdentity()).toEqual([true, true, true])
 })
 
 it('preserves ended-session metadata from the session feed', async () => {

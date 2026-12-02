@@ -94,5 +94,5 @@ export function useSessionElapsedStartedAt(sessionId?: string) {
     getNoStartedAt,
   )
 
-  return sessionStartedAt ?? fallbackStartedAt
+  return fallbackStartedAt ?? sessionStartedAt
 }

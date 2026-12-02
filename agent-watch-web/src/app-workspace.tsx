@@ -1,6 +1,7 @@
-import { type Dispatch, type SetStateAction, useCallback, useRef } from 'react'
+import { type Dispatch, type SetStateAction, useRef } from 'react'
 
 import { AppWorkspaceLaterOverlays } from '#app-workspace-later-overlays'
+import { AppWorkspaceUpdateNotice } from '#app-workspace-update-notice'
 import type { BoardProject, WorkTypeNavGroup } from '#board-model'
 import type { PaletteItem } from '#command-palette-model'
 import type { CommandPaletteShortcut } from '#command-palette-shortcut'
@@ -14,13 +15,13 @@ import { NewSessionPicker } from '#components/new-session-picker'
 import { ResizableColumns } from '#components/resizable-columns'
 import { SessionCloseConfirmation } from '#components/session-close-confirmation'
 import { SessionDiscardConfirmation } from '#components/session-discard-confirmation'
-import { UpdateNotice } from '#components/update-notice'
 import type { InboxSort } from '#inbox-sort'
 import type { LaunchSessionRequest } from '#new-session-api'
 import type { useSessionHistory } from '#session-history'
 import type { LaterPreset, LaterPresetTimes } from '#session-navigation'
 import type { SessionOperation } from '#session-operations'
 import type { Session } from '#types'
+import { useAppWorkspaceSessionCallbacks } from '#use-app-workspace-session-callbacks'
 import type { useNewSession } from '#use-new-session'
 import type { useSavedInboxViews } from '#use-saved-inbox-views'
 import type { SessionDiscardConfirmationState } from '#use-session-close'
@@ -154,27 +155,18 @@ export function AppWorkspace({
   paletteShortcut,
 }: AppWorkspaceProps) {
   const mainFocusRef = useRef<HTMLElement>(null)
-  const inboxSelectRef = useRef<(id: string) => void>(() => undefined)
-  inboxSelectRef.current = (id) => {
-    if (state.newSessionMode === 'form') {
-      actions.switchFromNewSessionToSession(id, true)
-      return
-    }
-    actions.openConversation(id)
-  }
-  const onSelectInboxSession = useCallback((id: string) => {
-    inboxSelectRef.current(id)
-  }, [])
+  const onSelectInboxSession = useAppWorkspaceSessionCallbacks({
+    newSessionMode: state.newSessionMode,
+    switchFromNewSessionToSession: actions.switchFromNewSessionToSession,
+    openConversation: actions.openConversation,
+  })
   const closeConfirmationSession = state.closeConfirmationSession
   const mobileUpdateNotice =
     state.isMobile && updateNoticeVersion !== null ? (
-      <UpdateNotice
+      <AppWorkspaceUpdateNotice
         isMobile
         onDismiss={() => {
           actions.dismissUpdateNotice(updateNoticeVersion)
-        }}
-        onReload={() => {
-          window.location.reload()
         }}
         version={updateNoticeVersion}
       />
@@ -355,13 +347,10 @@ export function AppWorkspace({
       data-layout={state.isMobile ? 'mobile' : 'desktop'}
     >
       {!state.isMobile && updateNoticeVersion !== null ? (
-        <UpdateNotice
+        <AppWorkspaceUpdateNotice
           isMobile={false}
           onDismiss={() => {
             actions.dismissUpdateNotice(updateNoticeVersion)
-          }}
-          onReload={() => {
-            window.location.reload()
           }}
           version={updateNoticeVersion}
         />
