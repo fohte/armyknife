@@ -152,6 +152,11 @@ impl WatchWebReadStore {
             .with(super::web_state::watch_web_session_states_from_connection)
     }
 
+    pub(crate) fn watch_web_until_done_waits(&self) -> Result<Vec<super::WatchWebUntilDoneWait>> {
+        self.connection
+            .with(super::until_done::watch_web_until_done_waits_from_connection)
+    }
+
     pub(crate) fn watch_web_queued_prompts(
         &self,
         session_id: &str,

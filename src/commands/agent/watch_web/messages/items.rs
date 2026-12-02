@@ -82,6 +82,15 @@ pub(super) enum ChatItem {
         timestamp: Option<String>,
     },
     #[serde(rename = "event")]
+    UntilDoneResultEvent {
+        kind: EventKind,
+        text: String,
+        failed: bool,
+        timestamp: Option<String>,
+        #[serde(rename = "untilDoneResult")]
+        result: crate::commands::agent::store::WatchWebUntilDoneResult,
+    },
+    #[serde(rename = "event")]
     LaterUntilDoneEvent {
         kind: EventKind,
         text: String,

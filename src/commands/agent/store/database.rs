@@ -31,6 +31,7 @@ mod review_state;
 mod session_closures;
 mod todos;
 mod unreported_stop_checks;
+mod until_done;
 mod vibe_setting_revision;
 mod wake;
 mod watch_web_reader;
@@ -91,7 +92,7 @@ pub(crate) use review_state::{
     ReviewState, load_review_state, load_review_state_from_connection, record_review_editor_state,
     record_review_state,
 };
-pub(crate) use session_closures::{clear_session_closed, mark_session_closed};
+pub(crate) use session_closures::{clear_session_closed, is_session_closed, mark_session_closed};
 #[cfg(test)]
 pub(crate) use todos::resolve_agent_todo;
 pub(crate) use todos::{AgentTodo, TodoResolution};
@@ -100,14 +101,24 @@ pub(crate) use todos::{
     resolve_agent_todo_at, resolve_agent_todo_at_with_reason, set_agent_todo_folded,
 };
 pub(crate) use unreported_stop_checks::check_unreported_stop;
+pub(crate) use until_done::{
+    WatchWebUntilDoneOutcome, WatchWebUntilDoneResult, WatchWebUntilDoneTarget,
+    WatchWebUntilDoneWait, claim_watch_web_until_done_delivery_id,
+    clear_watch_web_until_done_needs_action, clear_watch_web_until_done_wait,
+    finish_watch_web_until_done, lock_watch_web_until_done_delivery,
+    mark_watch_web_until_done_delivery_sent, set_watch_web_until_done_needs_action,
+    watch_web_latest_until_done_results, watch_web_until_done_delivery_sent_at,
+    watch_web_until_done_needs_action, watch_web_until_done_results,
+    watch_web_until_done_wait_matches,
+};
 pub(crate) use watch_web_reader::WatchWebReadStore;
 pub(crate) use web_state::WatchWebSessionState;
 pub(crate) use web_state::set_watch_web_compacting;
 pub(super) use web_state::{
-    clear_watch_web_later, clear_watch_web_later_after_back_now, clear_watch_web_until_done,
-    restore_watch_web_later, set_watch_web_later, set_watch_web_later_after_until_done,
-    set_watch_web_primary_task, set_watch_web_today, watch_web_session_start_generation,
-    watch_web_session_states, watch_web_user_marker,
+    clear_watch_web_later, clear_watch_web_later_after_back_now, restore_watch_web_later,
+    set_watch_web_later, set_watch_web_later_after_until_done, set_watch_web_primary_task,
+    set_watch_web_today, watch_web_session_start_generation, watch_web_session_states,
+    watch_web_user_marker,
 };
 pub(crate) use withdrawal_reason::WithdrawalReason;
 
@@ -346,9 +357,24 @@ impl SessionLock {
         self.pending_compacting.set(Some(is_compacting));
     }
 
-    pub(crate) fn record_watch_web_session_start(&self) -> Result<()> {
+    pub(crate) fn record_watch_web_session_start(
+        &self,
+        clear_until_done_needs_action: bool,
+    ) -> Result<()> {
         self.ensure_transaction()?;
-        web_state::record_watch_web_session_start_in_transaction(&self.connection, &self.session_id)
+        web_state::record_watch_web_session_start_in_transaction(
+            &self.connection,
+            &self.session_id,
+            clear_until_done_needs_action,
+        )
+    }
+
+    pub(crate) fn clear_watch_web_until_done_needs_action(&self) -> Result<()> {
+        self.ensure_transaction()?;
+        web_state::clear_watch_web_until_done_needs_action_in_transaction(
+            &self.connection,
+            &self.session_id,
+        )
     }
 
     pub(crate) fn save(&self, session: &Session) -> Result<()> {

@@ -20,10 +20,12 @@ mod review_document;
 mod rewind;
 mod security;
 mod session_enrichment;
+mod session_id;
 mod session_state;
 mod session_store_watcher;
 mod sessions;
 mod stale_session_cleanup;
+mod until_done;
 mod usage;
 mod web_ui_proxy;
 mod web_ui_relays;
@@ -32,8 +34,8 @@ use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::LazyLock;
-use tokio::sync::watch;
+use std::sync::{Arc, LazyLock};
+use tokio::sync::{broadcast, mpsc, watch};
 
 use anyhow::Result;
 use axum::Router;
@@ -173,19 +175,82 @@ impl TqEventReceiver for tokio::sync::mpsc::Receiver<TqEvent> {
 }
 
 async fn forward_tq_events<E: TqEventReceiver + 'static>(
+    events: E,
+    shutdown: watch::Receiver<bool>,
+    cache: SessionEnrichmentCache,
+    session_store_events: broadcast::Receiver<()>,
+    resume_pending: actions::PendingSessionResumes,
+) {
+    let runtime = actions::live_until_done_runtime();
+    forward_tq_events_with_handler(
+        events,
+        shutdown,
+        cache,
+        session_store_events,
+        resume_pending,
+        move |cache, session_store_events, resume_pending| {
+            let runtime = Arc::clone(&runtime);
+            async move {
+                until_done::handle_waits(&cache, session_store_events, resume_pending, runtime)
+                    .await;
+            }
+        },
+    )
+    .await;
+}
+
+async fn forward_tq_events_with_handler<E, H, Fut>(
     mut events: E,
     mut shutdown: watch::Receiver<bool>,
     cache: SessionEnrichmentCache,
-) {
+    mut session_store_events: broadcast::Receiver<()>,
+    resume_pending: actions::PendingSessionResumes,
+    handle_waits: H,
+) where
+    E: TqEventReceiver + 'static,
+    H: Fn(SessionEnrichmentCache, broadcast::Receiver<()>, actions::PendingSessionResumes) -> Fut
+        + Clone
+        + Send
+        + Sync
+        + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
     if *shutdown.borrow() {
         return;
     }
+    let (until_done_wakeup, mut until_done_wakeups) = mpsc::channel(1);
+    let until_done_cache = cache.clone();
+    let until_done_session_events = session_store_events.resubscribe();
+    let until_done_resume_pending = resume_pending;
+    let _until_done_worker = tokio::spawn(async move {
+        while until_done_wakeups.recv().await.is_some() {
+            handle_waits.clone()(
+                until_done_cache.clone(),
+                until_done_session_events.resubscribe(),
+                until_done_resume_pending.clone(),
+            )
+            .await;
+        }
+    });
+    let mut session_store_watcher_open = true;
     loop {
         tokio::select! {
             _ = shutdown.changed() => break,
             event = events.recv() => match event {
-                Some(event) => cache.apply_tq_event(&event).await,
+                Some(event) => {
+                    cache.apply_tq_event(&event).await;
+                    if until_done::should_handle_tq_event(&event) {
+                        until_done::invalidate_blockers_for_tq_event(&event, &cache).await;
+                        let _ = until_done_wakeup.try_send(());
+                    }
+                }
                 None => break,
+            },
+            store_event = session_store_events.recv(), if session_store_watcher_open => match store_event {
+                Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let _ = until_done_wakeup.try_send(());
+                }
+                Err(broadcast::error::RecvError::Closed) => session_store_watcher_open = false,
             },
         }
     }
@@ -374,6 +439,12 @@ fn app(
             },
             crate::infra::process::is_process_alive,
         )
+        .with_until_done_result_loader(|session_id| {
+            let sessions_dir = store::sessions_dir()?;
+            let session_ids = vec![session_id.to_owned()];
+            store::watch_web_until_done_results_from(&sessions_dir, &session_ids)
+                .map(|results| results.into_iter().map(|(_, result)| result).collect())
+        })
         .with_todo_loader(move |session_id| todo_store.agent_todos(session_id))
         .with_pending_descendant_cards_loader(move |session_ids| {
             let mut cards_by_session: HashMap<String, messages::PendingSessionCards> =
@@ -489,17 +560,21 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
         events: session_store_events,
         available: session_store_watcher_available,
     } = session_store_watch;
+    let until_done_session_store_events = session_store_events.resubscribe();
     let enrichment_updates = EnrichmentUpdates::new();
+    let resume_pending = actions::PendingSessionResumes::new(enrichment_updates.clone());
     let session_enrichment = SessionEnrichmentCache::new(enrichment_updates.clone());
     if let Some(tq_events) = tq_events {
         tokio::spawn(forward_tq_events(
             tq_events,
             output_shutdown_signal.clone(),
             session_enrichment.clone(),
+            until_done_session_store_events,
+            resume_pending.clone(),
         ));
     }
     let api = Router::new()
-        .merge(actions::router(loaders.clone(), enrichment_updates.clone()))
+        .merge(actions::router(loaders.clone(), resume_pending))
         .merge(session_state::router(session_enrichment.clone()))
         .merge(sessions::router(
             read_store.clone(),
@@ -569,8 +644,9 @@ mod tests {
         EnrichmentUpdates, LISTEN_PORT, SessionEnrichmentCache, SessionStoreWatch, app,
         app_with_assets, app_with_assets_and_loader,
         app_with_assets_and_queued_prompt_loaders_and_restart_signal, bind_listener,
-        compression_layer, ensure_port_allowed, forward_tq_events, open_browser_on_startup,
-        restart_args_with_port, start_web_ui_relay_manager_if_allowed, watch_web_url,
+        compression_layer, ensure_port_allowed, forward_tq_events_with_handler,
+        open_browser_on_startup, restart_args_with_port, start_web_ui_relay_manager_if_allowed,
+        watch_web_url,
     };
     use crate::cli::{Cli, Commands};
     use crate::commands::agent::AgentCommands;
@@ -602,21 +678,44 @@ mod tests {
         let mut receiver = updates.subscribe();
         let cache = SessionEnrichmentCache::new(updates);
         let (event_sender, event_receiver) = tokio::sync::mpsc::channel(1);
+        let (waits_sender, mut waits_receiver) = tokio::sync::mpsc::channel(1);
+        let (_store_event_sender, store_event_receiver) = tokio::sync::broadcast::channel(1);
         let (shutdown_sender, shutdown_receiver) = tokio::sync::watch::channel(false);
-        let consumer = tokio::spawn(forward_tq_events(event_receiver, shutdown_receiver, cache));
+        let consumer = tokio::spawn(forward_tq_events_with_handler(
+            event_receiver,
+            shutdown_receiver,
+            cache,
+            store_event_receiver,
+            super::actions::PendingSessionResumes::new(EnrichmentUpdates::new()),
+            move |_, _, _| {
+                let waits_sender = waits_sender.clone();
+                async move {
+                    let _ = waits_sender.send(()).await;
+                }
+            },
+        ));
 
         let event_sent = event_sender.send(TqEvent::Connected).await.is_ok();
         let event_applied = tokio::time::timeout(Duration::from_secs(1), receiver.changed())
             .await
             .is_ok_and(|changed| changed.is_ok());
+        let wait_handler_called =
+            tokio::time::timeout(Duration::from_secs(1), waits_receiver.recv())
+                .await
+                .is_ok_and(|received| received == Some(()));
         shutdown_sender.send_replace(true);
         let consumer_stopped = tokio::time::timeout(Duration::from_secs(1), consumer)
             .await
             .is_ok_and(|result| result.is_ok());
 
         assert_eq!(
-            (event_sent, event_applied, consumer_stopped),
-            (true, true, true),
+            (
+                event_sent,
+                event_applied,
+                wait_handler_called,
+                consumer_stopped,
+            ),
+            (true, true, true, true),
         );
     }
 

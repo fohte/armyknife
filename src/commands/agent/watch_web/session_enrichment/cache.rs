@@ -69,6 +69,32 @@ impl SessionEnrichmentCache {
         drop(state);
         self.blockers.updates.notify();
     }
+
+    pub(in crate::commands::agent::watch_web) async fn invalidate_blocker_parents_for_reference(
+        &self,
+        reference: &str,
+    ) {
+        let mut state = self.blockers.state.lock().await;
+        let task_ids = state
+            .value
+            .iter()
+            .filter(|(_, blockers)| {
+                blockers
+                    .iter()
+                    .any(|blocker| blocker.references.iter().any(|value| value == reference))
+            })
+            .map(|(task_id, _)| task_id.clone())
+            .collect::<Vec<_>>();
+        for task_id in task_ids {
+            invalidate_key(&mut state, &task_id);
+        }
+        drop(state);
+        self.blockers.updates.notify();
+    }
+
+    pub(in crate::commands::agent::watch_web) async fn invalidate_all_blockers(&self) {
+        self.blockers.invalidate(false).await;
+    }
 }
 
 pub(super) async fn fetch_task_blockers(
@@ -385,6 +411,7 @@ pub(super) fn prune_session_task_metadata(
 mod tests {
     use super::*;
     use crate::commands::agent::types::Session;
+    use crate::commands::agent::watch_web::blockers::{SessionBlockerKind, SessionBlockerState};
     use crate::infra::github::{PrCiState, PrInfo, PrProgressInfo, PrState};
     use crate::infra::tq::TqGithubLink;
     use rstest::{fixture, rstest};
@@ -411,6 +438,64 @@ mod tests {
         #[case] expected: Duration,
     ) {
         assert_eq!(blocker_fetch_timeout(task_count), expected);
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn blocker_change_invalidates_cached_parent_tasks_that_reference_it(
+        updates_and_receiver: (EnrichmentUpdates, watch::Receiver<()>),
+    ) {
+        let (updates, _receiver) = updates_and_receiver;
+        let task_fetcher: TaskMetadataFetcher =
+            Arc::new(|session_ids, _, _| Box::pin(async move { Ok(metadata(session_ids)) }));
+        let pull_request_fetcher: PullRequestFetcher =
+            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
+        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let mut state = cache.blockers.state.lock().await;
+        state.value.insert(
+            "task-parent".to_owned(),
+            vec![SessionBlockerView {
+                kind: SessionBlockerKind::TqTask,
+                title: "Sample prerequisite".to_owned(),
+                url: None,
+                state: SessionBlockerState::Waiting,
+                references: vec!["task-target".to_owned()],
+            }],
+        );
+        state.value.insert("task-other".to_owned(), Vec::new());
+        state
+            .attempted_at
+            .insert("task-parent".to_owned(), tokio::time::Instant::now());
+        state
+            .attempted_at
+            .insert("task-other".to_owned(), tokio::time::Instant::now());
+        drop(state);
+
+        cache
+            .invalidate_blocker_parents_for_reference("task-target")
+            .await;
+
+        let state = cache.blockers.state.lock().await;
+        assert_eq!(
+            (
+                state.attempted_at.contains_key("task-parent"),
+                state.attempted_at.contains_key("task-other"),
+                state.value.get("task-parent"),
+                state.value.get("task-other"),
+            ),
+            (
+                false,
+                true,
+                Some(&vec![SessionBlockerView {
+                    kind: SessionBlockerKind::TqTask,
+                    title: "Sample prerequisite".to_owned(),
+                    url: None,
+                    state: SessionBlockerState::Waiting,
+                    references: vec!["task-target".to_owned()],
+                }]),
+                Some(&Vec::new()),
+            ),
+        );
     }
 
     fn head_info(number: u64, title: impl Into<String>, url: impl Into<String>) -> PrProgressInfo {

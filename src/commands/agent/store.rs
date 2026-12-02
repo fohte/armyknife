@@ -46,6 +46,10 @@ pub(crate) use database::{AgentTodo, TodoResolution};
 pub(crate) use database::{
     DeferredStop, clear_deferred_stop, record_deferred_stop, take_mature_deferred_stops,
 };
+pub(crate) use database::{
+    WatchWebUntilDoneOutcome, WatchWebUntilDoneResult, WatchWebUntilDoneTarget,
+    WatchWebUntilDoneWait,
+};
 pub(crate) use peer_out_messages::insert_watch_web_peer_out_message_from;
 pub(crate) use peer_out_messages::{
     insert_watch_web_peer_out_message, mark_watch_web_peer_out_message_delivered_from,
@@ -64,6 +68,123 @@ pub(crate) use queued_prompts::{
 pub(crate) use review_state::{load_review_state, record_review_editor_state, record_review_state};
 pub(crate) use todos::{resolve_agent_todo_at, resolve_agent_todo_from_at};
 pub(crate) use usage::record_usage_from;
+
+pub(crate) fn watch_web_until_done_results_from(
+    sessions_dir: &Path,
+    session_ids: &[String],
+) -> Result<Vec<(String, WatchWebUntilDoneResult)>> {
+    database::watch_web_until_done_results(sessions_dir, session_ids)
+}
+
+pub(crate) fn lock_watch_web_until_done_delivery_from(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<fs::File> {
+    database::lock_watch_web_until_done_delivery(sessions_dir, session_id)
+}
+
+pub(crate) fn mark_watch_web_until_done_delivery_sent_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+    message_id: &str,
+    sent_at: DateTime<Utc>,
+) -> Result<bool> {
+    database::mark_watch_web_until_done_delivery_sent(
+        sessions_dir,
+        session_id,
+        task_id,
+        targets,
+        message_id,
+        sent_at,
+    )
+}
+
+pub(crate) fn watch_web_latest_until_done_results_from(
+    sessions_dir: &Path,
+    session_ids: &[String],
+) -> Result<Vec<(String, WatchWebUntilDoneResult)>> {
+    database::watch_web_latest_until_done_results(sessions_dir, session_ids)
+}
+
+pub(crate) fn claim_watch_web_until_done_delivery_id_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+) -> Result<Option<String>> {
+    database::claim_watch_web_until_done_delivery_id(sessions_dir, session_id, task_id, targets)
+}
+
+pub(crate) fn watch_web_until_done_delivery_sent_at_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+) -> Result<Option<DateTime<Utc>>> {
+    database::watch_web_until_done_delivery_sent_at(sessions_dir, session_id, message_id)
+}
+
+pub(crate) fn watch_web_until_done_needs_action_from(
+    sessions_dir: &Path,
+    session_ids: &[String],
+) -> Result<Vec<String>> {
+    database::watch_web_until_done_needs_action(sessions_dir, session_ids)
+}
+
+pub(crate) fn set_watch_web_until_done_needs_action_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    needs_action: bool,
+) -> Result<bool> {
+    database::set_watch_web_until_done_needs_action(sessions_dir, session_id, task_id, needs_action)
+}
+
+pub(crate) fn clear_watch_web_until_done_needs_action_from(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<bool> {
+    database::clear_watch_web_until_done_needs_action(sessions_dir, session_id)
+}
+
+pub(crate) fn finish_watch_web_until_done_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    expected_targets: Option<&[String]>,
+    result: Option<&WatchWebUntilDoneResult>,
+    needs_action: bool,
+) -> Result<bool> {
+    database::finish_watch_web_until_done(
+        sessions_dir,
+        session_id,
+        task_id,
+        expected_targets,
+        result,
+        needs_action,
+    )
+}
+
+pub(crate) fn clear_watch_web_until_done_wait_from(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<bool> {
+    database::clear_watch_web_until_done_wait(sessions_dir, session_id)
+}
+
+pub(crate) fn watch_web_until_done_wait_matches_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+) -> Result<bool> {
+    database::watch_web_until_done_wait_matches(sessions_dir, session_id, task_id, targets)
+}
+
+pub(crate) fn is_session_closed_from(sessions_dir: &Path, session_id: &str) -> Result<bool> {
+    database::is_session_closed(sessions_dir, session_id)
+}
 
 /// Threshold in seconds for sort stability.
 /// Sessions updated within this window are sorted by created_at instead,
@@ -850,15 +971,6 @@ pub(crate) fn restore_watch_web_later_in(
     previous: Option<&WatchWebSessionState>,
 ) -> Result<bool> {
     database::restore_watch_web_later(sessions_dir, session_id, previous)
-}
-
-pub(crate) fn clear_watch_web_until_done_in(
-    sessions_dir: &Path,
-    session_id: &str,
-    task_id: &str,
-    targets: &[String],
-) -> Result<bool> {
-    database::clear_watch_web_until_done(sessions_dir, session_id, task_id, targets)
 }
 
 pub(crate) fn clear_watch_web_later(session_id: &str) -> Result<bool> {

@@ -82,8 +82,15 @@ pub(super) async fn resolve_current_session_id(
 ) -> Result<String, ApiError> {
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
-    let session_id = session_id.to_string();
-    run_blocking(move || store::resolve_current_session_id_from(&sessions_dir, &session_id)).await
+    super::super::session_id::resolve_current(&sessions_dir, session_id)
+        .await
+        .map_err(|error| {
+            if super::super::is_invalid_session_id_error(&error) {
+                ApiError::not_found()
+            } else {
+                ApiError::internal(error)
+            }
+        })
 }
 
 pub(super) async fn send_claude_escape(

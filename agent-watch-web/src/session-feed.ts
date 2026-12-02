@@ -1,6 +1,10 @@
 import { err, errAsync, ok, Result, ResultAsync } from 'neverthrow'
 
 import { type AgentUsage, isAgentUsage } from '#agent-usage'
+import {
+  isUntilDone,
+  isUntilDoneResult,
+} from '#components/conversation-pane-response'
 import { createEventSourceReconnectScheduler } from '#session-feed/reconnect'
 import { isPullRequest, isSessionTask } from '#session-record-validation'
 import {
@@ -112,6 +116,9 @@ function isSession(value: unknown): value is Session {
       (typeof value['reviewDocumentCount'] === 'number' &&
         Number.isInteger(value['reviewDocumentCount']) &&
         value['reviewDocumentCount'] >= 0)) &&
+    (value['untilDone'] === undefined || isUntilDone(value['untilDone'])) &&
+    (value['untilDoneResult'] === undefined ||
+      isUntilDoneResult(value['untilDoneResult'])) &&
     (value['workType'] === undefined ||
       value['workType'] === null ||
       typeof value['workType'] === 'string') &&

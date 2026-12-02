@@ -17,7 +17,7 @@ use tokio::sync::watch;
 
 use crate::commands::agent::store::{
     AgentFile, AgentProposal, AgentTodo, PermissionDeniedOperation, PermissionRequestData,
-    WatchWebPeerOutMessage, WatchWebQueuedPrompt,
+    WatchWebPeerOutMessage, WatchWebQueuedPrompt, WatchWebUntilDoneResult,
 };
 use crate::commands::agent::types::{Engine, Session};
 
@@ -33,6 +33,8 @@ pub(super) type QueuedPromptLoader =
 pub(super) type PeerOutMessageLoader =
     Arc<dyn Fn(&str) -> Result<Vec<WatchWebPeerOutMessage>> + Send + Sync>;
 pub(super) type QueuedPromptUpdater = Arc<dyn Fn(&str, &[i64]) -> Result<()> + Send + Sync>;
+pub(super) type UntilDoneResultLoader =
+    Arc<dyn Fn(&str) -> Result<Vec<WatchWebUntilDoneResult>> + Send + Sync>;
 pub(super) type CurrentPeerPidLoader = Arc<dyn Fn(&str) -> Option<u32> + Send + Sync>;
 pub(super) type ProcessLivenessLoader = Arc<dyn Fn(u32) -> bool + Send + Sync>;
 pub(super) type ProposalLoader = Arc<dyn Fn(&str) -> Result<Vec<AgentProposal>> + Send + Sync>;
@@ -80,6 +82,7 @@ struct SkillSuggestionsResponse {
 #[derive(Clone)]
 pub(in crate::commands::agent::watch_web) struct RouteLoaders {
     pub(super) queued_prompts: QueuedPromptLoader,
+    pub(super) until_done_results: UntilDoneResultLoader,
     pub(super) current_peer_pid: CurrentPeerPidLoader,
     pub(super) process_is_alive: ProcessLivenessLoader,
     pub(super) peer_out_messages: PeerOutMessageLoader,
@@ -140,6 +143,7 @@ impl RouteLoaders {
     ) -> Self {
         Self {
             queued_prompts: Arc::new(load_queued_prompts),
+            until_done_results: Arc::new(|_| Ok(Vec::new())),
             current_peer_pid: Arc::new(|_| None),
             process_is_alive: Arc::new(|_| false),
             peer_out_messages: Arc::new(load_peer_out_messages),
@@ -161,6 +165,14 @@ impl RouteLoaders {
             message_cache: MessageCache::default(),
             question_preview_cache: question_preview::QuestionPreviewCache::default(),
         }
+    }
+
+    pub(in crate::commands::agent::watch_web) fn with_until_done_result_loader(
+        mut self,
+        load_results: impl Fn(&str) -> Result<Vec<WatchWebUntilDoneResult>> + Send + Sync + 'static,
+    ) -> Self {
+        self.until_done_results = Arc::new(load_results);
+        self
     }
 
     pub(in crate::commands::agent::watch_web) fn with_shutdown_signal(
