@@ -2070,6 +2070,7 @@ mod tests {
                     (
                         HashSet::from(["session-first".to_string(), "session-second".to_string(),]),
                         TqRefreshPlan {
+                            refresh_session_links: true,
                             task_ids: HashSet::from(["task-sample".to_string()]),
                             ..TqRefreshPlan::default()
                         },
@@ -2169,10 +2170,12 @@ mod tests {
             (
                 vec![
                     TqRefreshPlan {
+                        refresh_session_links: true,
                         task_ids: HashSet::from(["task-a".to_string()]),
                         ..TqRefreshPlan::default()
                     },
                     TqRefreshPlan {
+                        refresh_session_links: true,
                         task_ids: HashSet::from(["task-a".to_string(), "task-b".to_string()]),
                         ..TqRefreshPlan::default()
                     }
@@ -2248,6 +2251,7 @@ mod tests {
         wait_for_refresh(&mut receiver).await;
 
         let mut retry_plan = TqRefreshPlan::full();
+        retry_plan.refresh_session_links = true;
         retry_plan.refresh_projects = first_plan.refresh_projects;
         retry_plan.task_ids.insert("task-b".to_string());
         assert_eq!(
