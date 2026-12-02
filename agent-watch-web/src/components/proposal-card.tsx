@@ -264,13 +264,16 @@ export function ProposalCard({
           `Proposal · ${status}`
         ) : (
           <>
-            <span>Proposal · {status} · From</span>
-            <ConversationParentLink
-              parent={sourceSession}
-              isMobile={isMobile}
-              onSelectSession={onSelectSession}
-              ariaLabel={`Open session: ${sourceSession.title}`}
-            />
+            <span>Proposal · {status} ·</span>
+            <span className="chat-proposal-source">
+              <span>From</span>
+              <ConversationParentLink
+                parent={sourceSession}
+                isMobile={isMobile}
+                onSelectSession={onSelectSession}
+                ariaLabel={`Open session: ${sourceSession.title}`}
+              />
+            </span>
           </>
         )}
       </h2>
