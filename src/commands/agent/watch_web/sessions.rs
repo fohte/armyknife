@@ -18,7 +18,6 @@ use super::session_enrichment::{
 use crate::commands::agent::proposal::ProposalBody;
 use crate::commands::agent::review_queue::{ReviewDocumentQueue, review_document_queue};
 use crate::commands::agent::session_status;
-use crate::commands::agent::session_title::title_display_name;
 use crate::commands::agent::store;
 #[cfg(test)]
 use crate::commands::agent::tq_session_tasks::SessionTask as LinkedSessionTask;
@@ -53,6 +52,8 @@ use self::project::{
     repo_name_cache, resolve_parent_project, resolve_project, resolve_repo,
     resolve_repos_for_sessions,
 };
+mod title_cache;
+use self::title_cache::{display_name as session_display_name, title_cache};
 mod vibe;
 use self::vibe::{VibeAncestorLoader, states_for_sessions};
 mod feed;
@@ -894,7 +895,12 @@ fn load_snapshot() -> anyhow::Result<SessionSnapshot> {
     let revision = store::session_store_revision()?;
     let title_by_id = all_sessions
         .iter()
-        .map(|session| (session.session_id.clone(), title_display_name(session)))
+        .map(|session| {
+            (
+                session.session_id.clone(),
+                session_display_name(title_cache(), session),
+            )
+        })
         .collect();
     let repo_by_id =
         resolve_repos_for_sessions(&sessions, &all_sessions, repo_name_cache(), resolve_repo);
