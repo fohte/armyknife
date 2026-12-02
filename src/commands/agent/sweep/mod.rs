@@ -816,6 +816,7 @@ mod tests {
     enum PendingTaskProcessState {
         Missing,
         StartedBeforeRecord,
+        StartedWithinGrace,
         StartedAfterRecord,
         StartTimeUnavailable,
     }
@@ -2040,6 +2041,14 @@ mod tests {
         |s: &mut Session| { s.pending_agent_task_ids.insert("agent-task-1".to_string()); },
         PendingTaskProcessState::StartedBeforeRecord,
     )]
+    #[case::bash_task_started_within_clock_grace(
+        |s: &mut Session| { s.pending_bg_task_ids.insert("bg-1".to_string()); },
+        PendingTaskProcessState::StartedWithinGrace,
+    )]
+    #[case::agent_task_started_within_clock_grace(
+        |s: &mut Session| { s.pending_agent_task_ids.insert("agent-task-1".to_string()); },
+        PendingTaskProcessState::StartedWithinGrace,
+    )]
     #[case::bash_task_started_after_record(
         |s: &mut Session| { s.pending_bg_task_ids.insert("bg-1".to_string()); },
         PendingTaskProcessState::StartedAfterRecord,
@@ -2075,7 +2084,11 @@ mod tests {
             }
             PendingTaskProcessState::StartedAfterRecord => {
                 FakeProbe::with_pids(&[("task-pending", 4242)])
-                    .with_process_start_times(&[(4242, updated_at + TimeDelta::minutes(1))])
+                    .with_process_start_times(&[(4242, updated_at + TimeDelta::minutes(2))])
+            }
+            PendingTaskProcessState::StartedWithinGrace => {
+                FakeProbe::with_pids(&[("task-pending", 4242)])
+                    .with_process_start_times(&[(4242, updated_at + TimeDelta::seconds(30))])
             }
             PendingTaskProcessState::StartTimeUnavailable => {
                 FakeProbe::with_pids(&[("task-pending", 4242)])
@@ -2115,6 +2128,7 @@ mod tests {
                 active: 0,
             },
             PendingTaskProcessState::StartedBeforeRecord
+            | PendingTaskProcessState::StartedWithinGrace
             | PendingTaskProcessState::StartTimeUnavailable => SweepReport {
                 scanned: 1,
                 paused: 0,

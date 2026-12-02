@@ -6,6 +6,9 @@ use chrono::{DateTime, Utc};
 use super::super::types::{Session, SessionStatus};
 use super::store;
 
+// Leave room for wall-clock corrections shortly after process startup.
+const PROCESS_START_TIME_GRACE_SECONDS: i64 = 60;
+
 pub(super) enum PendingTaskProcess {
     Missing,
     Running(Option<DateTime<Utc>>),
@@ -25,7 +28,10 @@ pub(super) fn clear_if_stale(
 ) -> Result<ClearPendingTasksOutcome> {
     let stale = match process {
         PendingTaskProcess::Missing => true,
-        PendingTaskProcess::Running(Some(started_at)) => started_at > session.updated_at,
+        PendingTaskProcess::Running(Some(started_at)) => {
+            started_at
+                > session.updated_at + chrono::TimeDelta::seconds(PROCESS_START_TIME_GRACE_SECONDS)
+        }
         PendingTaskProcess::Running(None) => false,
     };
     if !stale {

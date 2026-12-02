@@ -675,6 +675,7 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
             if let Some(mut existing_session) = initialized.existing_session {
                 let pending_tasks_cleared = session_start::clear_pending_tasks_for_new_process(
                     &mut existing_session,
+                    input.engine,
                     input.source.as_deref(),
                 );
                 let transcript_path = transcript_path::for_hook(
@@ -852,7 +853,11 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
     // Update session fields
     session.updated_at = now;
     if event == HookEvent::SessionStart {
-        session_start::clear_pending_tasks_for_new_process(&mut session, input.source.as_deref());
+        session_start::clear_pending_tasks_for_new_process(
+            &mut session,
+            input.engine,
+            input.source.as_deref(),
+        );
     }
 
     // Any hook event other than SessionEnd means the process is still
@@ -5229,12 +5234,25 @@ mod tests {
     }
 
     #[rstest]
-    #[case::startup_clears_old_tasks("startup", false)]
-    #[case::resume_clears_old_tasks("resume", false)]
-    #[case::compact_preserves_live_tasks("compact", true)]
+    #[case::claude_startup_clears_persisted_tasks(Engine::Claude, "startup", &[], &[])]
+    #[case::claude_resume_clears_persisted_tasks(Engine::Claude, "resume", &[], &[])]
+    #[case::claude_compact_preserves_live_tasks(
+        Engine::Claude,
+        "compact",
+        &["bg-1"],
+        &["agent-task-1"],
+    )]
+    #[case::codex_resume_preserves_pending_tasks(
+        Engine::Codex,
+        "resume",
+        &["bg-1"],
+        &["agent-task-1"],
+    )]
     fn session_start_handles_pending_tasks_for_process_source(
+        #[case] engine: Engine,
         #[case] source: &str,
-        #[case] expected_pending: bool,
+        #[case] expected_pending_bg_task_ids: &[&str],
+        #[case] expected_pending_agent_task_ids: &[&str],
     ) {
         let temp_dir = tempfile::TempDir::new().expect("temp dir");
         let sessions_dir = temp_dir.path();
@@ -5242,11 +5260,15 @@ mod tests {
         let mut existing = create_test_session(None);
         existing.pending_bg_task_ids.insert("bg-1".to_string());
         existing
+            .pending_bg_task_ids
+            .insert(crate::commands::agent::types::BG_RUN_PENDING_TASK_MARKER.to_string());
+        existing
             .pending_agent_task_ids
             .insert("agent-task-1".to_string());
         store::save_session_to(sessions_dir, &existing).expect("save");
 
-        let input = create_test_input_with_source(None, Some(source));
+        let mut input = create_test_input_with_source(None, Some(source));
+        input.engine = engine;
         process_hook_event_impl(
             HookEvent::SessionStart,
             input,
@@ -5258,20 +5280,45 @@ mod tests {
         let reloaded = store::load_session_from(sessions_dir, &existing.session_id)
             .expect("load")
             .expect("session exists");
-        let expected_pending_bg_task_ids = expected_pending
-            .then(|| set_of(&["bg-1"]))
-            .unwrap_or_default();
-        let expected_pending_agent_task_ids = expected_pending
-            .then(|| set_of(&["agent-task-1"]))
-            .unwrap_or_default();
         assert_eq!(
             (
                 reloaded.pending_bg_task_ids,
                 reloaded.pending_agent_task_ids,
             ),
             (
-                expected_pending_bg_task_ids,
-                expected_pending_agent_task_ids,
+                set_of(expected_pending_bg_task_ids),
+                set_of(expected_pending_agent_task_ids),
+            ),
+        );
+    }
+
+    #[test]
+    fn clearing_claude_tasks_preserves_detached_bg_run_marker() {
+        let mut session = create_test_session(None);
+        session.pending_bg_task_ids.insert("bg-1".to_string());
+        session
+            .pending_bg_task_ids
+            .insert(crate::commands::agent::types::BG_RUN_PENDING_TASK_MARKER.to_string());
+        session
+            .pending_agent_task_ids
+            .insert("agent-task-1".to_string());
+
+        let cleared = session_start::clear_pending_tasks_for_new_process(
+            &mut session,
+            Engine::Claude,
+            Some("resume"),
+        );
+
+        assert_eq!(
+            (
+                cleared,
+                session.pending_bg_task_ids,
+                session.pending_agent_task_ids,
+            ),
+            (
+                true,
+                set_of(&[crate::commands::agent::types::BG_RUN_PENDING_TASK_MARKER]),
+                BTreeSet::new(),
             ),
         );
     }
