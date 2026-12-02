@@ -24,7 +24,7 @@ CREATE TRIGGER agent_file_delete_session
         DELETE FROM agent_file WHERE session_id = OLD.session_id;
     END;";
 
-static MIGRATION_ENTRIES: [M<'static>; 43] = [
+static MIGRATION_ENTRIES: [M<'static>; 46] = [
     M::up(
         "CREATE TABLE sessions (
             session_id TEXT PRIMARY KEY,
@@ -360,6 +360,44 @@ static MIGRATION_ENTRIES: [M<'static>; 43] = [
          ADD COLUMN until_done_targets TEXT;",
     ),
     M::up("ALTER TABLE watch_web_queued_prompt ADD COLUMN action_event_data TEXT;"),
+    M::up(
+        "CREATE TABLE watch_web_until_done_result (
+            id INTEGER PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            outcome TEXT NOT NULL,
+            targets TEXT NOT NULL,
+            occurred_at TEXT NOT NULL,
+            reason TEXT
+        );
+        CREATE INDEX watch_web_until_done_result_session_id_id
+            ON watch_web_until_done_result (session_id, id);
+        CREATE TRIGGER watch_web_until_done_result_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM watch_web_until_done_result WHERE session_id = OLD.session_id;
+            END;
+        CREATE TABLE watch_web_until_done_needs_action (
+            session_id TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL
+        );
+        CREATE TRIGGER watch_web_until_done_needs_action_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM watch_web_until_done_needs_action WHERE session_id = OLD.session_id;
+            END;",
+    ),
+    M::up(
+        "ALTER TABLE watch_web_session_state
+         ADD COLUMN until_done_message_id TEXT;
+         CREATE INDEX watch_web_session_state_until_done_task_id
+            ON watch_web_session_state (until_done_task_id)
+            WHERE until_done_task_id IS NOT NULL;",
+    ),
+    M::up(
+        "ALTER TABLE watch_web_session_state
+         ADD COLUMN until_done_message_sent_at TEXT;",
+    ),
     M::up(
         "CREATE TABLE agent_review_state (
             session_id TEXT PRIMARY KEY,
