@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1074](https://github.com/fohte/armyknife/compare/v0.1.1073...v0.1.1074) (2026-12-02)
+
+
+### Features
+
+* **agent-watch-web:** resume when blockers finish ([#2593](https://github.com/fohte/armyknife/issues/2593)) ([d4813f0](https://github.com/fohte/armyknife/commit/d4813f0e47ee8c0239424ff591d3ba7a5a5840fc))
+
 ## [0.1.1073](https://github.com/fohte/armyknife/compare/v0.1.1072...v0.1.1073) (2026-12-02)
 
 
