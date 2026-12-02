@@ -18,6 +18,7 @@ use super::messages::RouteLoaders;
 use crate::infra::process::SHELL_COMMANDS;
 use crate::shared::config::{self, Config};
 
+mod action_events;
 mod answer_question;
 mod api_error;
 mod bang_commands;
@@ -25,6 +26,7 @@ mod close;
 mod close_checks;
 mod interrupt_locks;
 mod keyed_mutex_registry;
+pub(super) mod later_until_done;
 mod launch_sessions;
 mod merge_pull_request;
 mod messages;
@@ -33,29 +35,38 @@ mod permission_denied;
 mod permission_denied_locks;
 mod proposal_answer_locks;
 mod proposals;
+mod queued_prompts;
 mod request_fields;
-mod resume;
-mod rewind;
+pub(super) mod resume;
+pub(super) mod rewind;
 mod runtime;
 mod support;
 mod title;
 mod todos;
+mod until_done;
 mod vibe;
 
 pub(super) use api_error::ApiError;
 use interrupt_locks::InterruptLocks;
 use keyed_mutex_registry::KeyedMutexRegistry;
+pub(super) use messages::lock_session_action;
 use permission_denied_locks::PermissionDeniedLocks;
 use proposal_answer_locks::ProposalAnswerLocks;
+pub(super) use resume::PendingSessionResumes;
 use runtime::LiveActionRuntime;
 use support::{
     Success, load_session, load_session_start_generation, require_tmux, resolve_current_session_id,
     resolve_sessions_dir, run_blocking, send_claude_escape,
 };
+pub(super) use until_done::{UntilDoneContinuation, continue_until_done};
+
+pub(super) fn live_until_done_runtime() -> Arc<dyn ActionRuntime> {
+    Arc::new(LiveActionRuntime)
+}
 
 pub(super) fn router(
     message_loaders: RouteLoaders,
-    resume_updates: super::EnrichmentUpdates,
+    resume_pending: PendingSessionResumes,
 ) -> Router {
     router_with_state(ActionState {
         sessions_dir: None,
@@ -68,7 +79,12 @@ pub(super) fn router(
         bang_command_locks: KeyedMutexRegistry::default(),
         interrupt_locks: InterruptLocks::default(),
         resume_locks: KeyedMutexRegistry::default(),
-        resume_pending: resume::PendingSessionResumes::new(resume_updates),
+        resume_pending,
+        process_is_alive: Arc::new(crate::infra::process::is_process_alive),
+        current_peer_pid: Arc::new(|session_id| {
+            crate::commands::agent::claude_registry::load_peer_connection(session_id)
+                .map(|connection| connection.pid)
+        }),
         message_loaders,
         close_checks_inspector: Arc::new(|session, stop_and_close| {
             Box::pin(
@@ -83,11 +99,20 @@ fn router_with_state(state: ActionState) -> Router {
         .route("/sessions/{id}/actions", get(actions))
         .route("/sessions/{id}/pane", get(pane::get_pane_snapshot))
         .route("/sessions/{id}/resume", post(resume::resume_session))
+        .route("/sessions/{id}/resume/retry", post(resume::retry_resume))
         .route("/sessions/{id}/vibe", post(vibe::set_vibe))
         .route(
             "/sessions/{id}/messages",
             post(messages::send_message)
                 .layer(DefaultBodyLimit::max(messages::MAX_MESSAGE_BODY_BYTES)),
+        )
+        .route(
+            "/sessions/{id}/queued-prompts/{message_id}/discard",
+            post(queued_prompts::discard),
+        )
+        .route(
+            "/sessions/{id}/queued-prompts/{message_id}/resend",
+            post(queued_prompts::resend),
         )
         .route("/sessions/{id}/rewind", post(rewind::rewind))
         .route(
@@ -156,7 +181,12 @@ struct ActionState {
     interrupt_locks: InterruptLocks,
     resume_locks: KeyedMutexRegistry<String>,
     resume_pending: resume::PendingSessionResumes,
+    process_is_alive: ProcessLiveness,
+    current_peer_pid: CurrentPeerPidResolver,
 }
+
+type ProcessLiveness = Arc<dyn Fn(u32) -> bool + Send + Sync>;
+type CurrentPeerPidResolver = Arc<dyn Fn(&str) -> Option<u32> + Send + Sync>;
 
 type RepoIdentityResolver = Arc<dyn Fn(&Path) -> Option<(String, String)> + Send + Sync>;
 type VibeConfigLoader = Arc<dyn Fn() -> Config + Send + Sync>;
@@ -167,16 +197,22 @@ type CloseChecksInspector = Arc<
 >;
 
 #[derive(Clone)]
-struct CommandResult {
-    exit_code: i32,
-    stdout: String,
-    stderr: String,
-    timed_out: bool,
+pub(super) struct CommandResult {
+    pub(super) exit_code: i32,
+    pub(super) stdout: String,
+    pub(super) stderr: String,
+    pub(super) timed_out: bool,
 }
 
-trait ActionRuntime: Send + Sync {
+pub(super) trait ActionRuntime: Send + Sync {
+    fn include_pending_status(&self, session: &mut Session);
     fn resume_session(&self, session: &Session) -> Result<Option<String>>;
-    fn send_message(&self, session: &Session, content: &str) -> Result<()>;
+    fn retry_resume(
+        &self,
+        session: &Session,
+        check_generation: &mut dyn FnMut() -> std::result::Result<bool, resume::RetryResumeError>,
+    ) -> std::result::Result<resume::RetryResumeOutcome, resume::RetryResumeError>;
+    fn send_message(&self, session: &Session, content: &str) -> Result<Option<u32>>;
     fn execute_command(&self, cwd: &std::path::Path, command: &str) -> Result<CommandResult>;
     fn rewind_session(
         &self,
@@ -199,6 +235,7 @@ trait ActionRuntime: Send + Sync {
         session: &'a Session,
         keep_worktree: bool,
         stop_and_close: bool,
+        discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
     fn merge_pull_request<'a>(
         &'a self,
@@ -540,6 +577,9 @@ mod tests {
     #[path = "send_message.rs"]
     mod send_message;
 
+    #[path = "queued_prompts.rs"]
+    mod queued_prompts;
+
     #[path = "vibe.rs"]
     mod vibe;
 
@@ -572,11 +612,12 @@ mod tests {
         DirtyWorktree,
         ActiveProcesses,
         UnmergedWorktree,
+        DiscardMismatch,
         Operation(String),
     }
 
-    struct FakeRuntime {
-        calls: Mutex<Vec<Value>>,
+    pub(super) struct FakeRuntime {
+        pub(super) calls: Mutex<Vec<Value>>,
         message_error: Mutex<Option<String>>,
         rewind_not_available: Mutex<bool>,
         after_message: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -593,6 +634,8 @@ mod tests {
             )>,
         >,
         pane_command: Mutex<Option<String>>,
+        retry_resume_matches_pane: Mutex<bool>,
+        retry_resume_before_generation_check: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         pane_snapshot: Mutex<Option<String>>,
         pane_snapshot_error: Mutex<Option<String>>,
         pane_has_agent_process: Mutex<bool>,
@@ -620,6 +663,8 @@ mod tests {
                 message_gate: Mutex::new(None),
                 command_gate: Mutex::new(None),
                 pane_command: Mutex::new(Some("claude".to_string())),
+                retry_resume_matches_pane: Mutex::new(true),
+                retry_resume_before_generation_check: Mutex::new(None),
                 pane_snapshot: Mutex::new(None),
                 pane_snapshot_error: Mutex::new(None),
                 pane_has_agent_process: Mutex::new(true),
@@ -635,6 +680,8 @@ mod tests {
     }
 
     impl ActionRuntime for FakeRuntime {
+        fn include_pending_status(&self, _session: &mut Session) {}
+
         fn resume_session(&self, session: &Session) -> Result<Option<String>> {
             self.calls.lock().unwrap().push(json!({
                 "kind": "resume",
@@ -644,7 +691,38 @@ mod tests {
             Ok((session.status == SessionStatus::Ended).then(|| "%18".to_string()))
         }
 
-        fn send_message(&self, session: &Session, content: &str) -> Result<()> {
+        fn retry_resume(
+            &self,
+            session: &Session,
+            check_generation: &mut dyn FnMut() -> std::result::Result<
+                bool,
+                super::resume::RetryResumeError,
+            >,
+        ) -> std::result::Result<super::resume::RetryResumeOutcome, super::resume::RetryResumeError>
+        {
+            if !*self.retry_resume_matches_pane.lock().unwrap() {
+                return Ok(super::resume::RetryResumeOutcome::PaneMismatch);
+            }
+            let before_generation_check = self
+                .retry_resume_before_generation_check
+                .lock()
+                .unwrap()
+                .take();
+            if let Some(before_generation_check) = before_generation_check {
+                before_generation_check();
+            }
+            if !check_generation()? {
+                return Ok(super::resume::RetryResumeOutcome::StartupChanged);
+            }
+            self.calls.lock().unwrap().push(json!({
+                "kind": "retry-resume",
+                "sessionId": session.session_id,
+                "status": session.status,
+            }));
+            Ok(super::resume::RetryResumeOutcome::Retried)
+        }
+
+        fn send_message(&self, session: &Session, content: &str) -> Result<Option<u32>> {
             self.calls.lock().unwrap().push(json!({
                 "kind": "message",
                 "sessionId": session.session_id,
@@ -660,7 +738,7 @@ mod tests {
             if let Some(message) = self.message_error.lock().unwrap().clone() {
                 return Err(anyhow::anyhow!(message));
             }
-            Ok(())
+            Ok((session.engine == Engine::Claude).then_some(4242))
         }
 
         fn execute_command(&self, cwd: &std::path::Path, command: &str) -> Result<CommandResult> {
@@ -784,16 +862,21 @@ mod tests {
             session: &'a Session,
             keep_worktree: bool,
             stop_and_close: bool,
+            discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
         ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
             let close_error = self.close_error.lock().unwrap().clone();
             let sessions_dir = self.sessions_dir.lock().unwrap().clone();
             let session_id = session.session_id.clone();
-            self.calls.lock().unwrap().push(json!({
+            let mut call = json!({
                 "kind": "close",
                 "sessionId": session.session_id,
                 "keepWorktree": keep_worktree,
                 "stopAndClose": stop_and_close,
-            }));
+            });
+            if let Some(discard) = discard {
+                call["discard"] = serde_json::to_value(discard).unwrap();
+            }
+            self.calls.lock().unwrap().push(call);
             Box::pin(async move {
                 if let Some(error) = close_error {
                     return Err(match error {
@@ -816,6 +899,11 @@ mod tests {
                             crate::shared::worktree_delete::UnmergedWorktreeError::new(
                                 "sample-branch",
                                 "not merged",
+                            ),
+                        ),
+                        FakeCloseFailure::DiscardMismatch => anyhow::Error::new(
+                            crate::shared::worktree_delete::discard::DiscardMismatchError::new(
+                                crate::shared::worktree_delete::discard::DiscardVerificationError::TargetChanged,
                             ),
                         ),
                         FakeCloseFailure::Operation(error) => anyhow::anyhow!(error),
@@ -860,13 +948,24 @@ mod tests {
         }
     }
 
-    struct ActionContext {
-        temp_dir: TempDir,
-        runtime: Arc<FakeRuntime>,
+    pub(super) struct ActionContext {
+        pub(super) temp_dir: TempDir,
+        pub(super) runtime: Arc<FakeRuntime>,
         resume_updates: super::super::EnrichmentUpdates,
+        process_is_alive: Arc<Mutex<bool>>,
+        current_peer_pid: Arc<Mutex<Option<u32>>>,
     }
 
     impl ActionContext {
+        fn process_resolvers(&self) -> (ProcessLiveness, CurrentPeerPidResolver) {
+            let is_alive = self.process_is_alive.clone();
+            let current_peer_pid = self.current_peer_pid.clone();
+            (
+                Arc::new(move |_| *is_alive.lock().unwrap()),
+                Arc::new(move |_| *current_peer_pid.lock().unwrap()),
+            )
+        }
+
         fn router(&self) -> Router {
             self.router_with_proposal_answer_locks().0
         }
@@ -889,6 +988,7 @@ mod tests {
             vibe_config: impl Fn() -> Config + Send + Sync + 'static,
             repo_identity: impl Fn(&Path) -> Option<(String, String)> + Send + Sync + 'static,
         ) -> Router {
+            let (process_is_alive, current_peer_pid) = self.process_resolvers();
             router_with_state(ActionState {
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
@@ -904,12 +1004,15 @@ mod tests {
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
+                process_is_alive,
+                current_peer_pid,
                 message_loaders: empty_message_loaders(),
             })
         }
 
         fn router_with_permission_denied_locks(&self) -> (Router, PermissionDeniedLocks) {
             let permission_denied_locks = PermissionDeniedLocks::default();
+            let (process_is_alive, current_peer_pid) = self.process_resolvers();
             let router = router_with_state(ActionState {
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
@@ -925,6 +1028,8 @@ mod tests {
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
+                process_is_alive,
+                current_peer_pid,
                 message_loaders: empty_message_loaders(),
             });
             (router, permission_denied_locks)
@@ -935,6 +1040,7 @@ mod tests {
             message_loaders: super::super::messages::RouteLoaders,
         ) -> (Router, ProposalAnswerLocks) {
             let proposal_answer_locks = ProposalAnswerLocks::default();
+            let (process_is_alive, current_peer_pid) = self.process_resolvers();
             let router = router_with_state(ActionState {
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
@@ -950,19 +1056,21 @@ mod tests {
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
+                process_is_alive,
+                current_peer_pid,
                 message_loaders,
             });
             (router, proposal_answer_locks)
         }
 
-        fn save_session(&self, session: &Session) {
+        pub(super) fn save_session(&self, session: &Session) {
             store::save_session_to(&self.temp_dir.path().join("sessions"), session).unwrap();
         }
 
         fn record_session_start(&self, session: &Session) {
             let sessions_dir = self.temp_dir.path().join("sessions");
             let lock = store::lock_session_for_update(&sessions_dir, &session.session_id).unwrap();
-            lock.record_watch_web_session_start().unwrap();
+            lock.record_watch_web_session_start(true).unwrap();
             lock.save(session).unwrap();
         }
 
@@ -982,7 +1090,7 @@ mod tests {
             );
         }
 
-        fn save_pending_permission_request_with_input(
+        pub(super) fn save_pending_permission_request_with_input(
             &self,
             session: &mut Session,
             agent_key: &str,
@@ -1003,7 +1111,7 @@ mod tests {
             lock.save(session).unwrap();
         }
 
-        fn load_session(&self, session_id: &str) -> Session {
+        pub(super) fn load_session(&self, session_id: &str) -> Session {
             store::load_session_from(&self.temp_dir.path().join("sessions"), session_id)
                 .unwrap()
                 .unwrap()
@@ -1029,7 +1137,7 @@ mod tests {
             *self.runtime.pane_command_matches.lock().unwrap() = matches;
         }
 
-        fn set_message_error(&self, message: &str) {
+        pub(super) fn set_message_error(&self, message: &str) {
             *self.runtime.message_error.lock().unwrap() = Some(message.to_string());
         }
 
@@ -1057,7 +1165,7 @@ mod tests {
             *self.runtime.close_error.lock().unwrap() = Some(error);
         }
 
-        fn set_after_message(&self, callback: impl FnOnce() + Send + 'static) {
+        pub(super) fn set_after_message(&self, callback: impl FnOnce() + Send + 'static) {
             *self.runtime.after_message.lock().unwrap() = Some(Box::new(callback));
         }
 
@@ -1099,7 +1207,7 @@ mod tests {
     }
 
     #[fixture]
-    fn action_context() -> ActionContext {
+    pub(super) fn action_context() -> ActionContext {
         let temp_dir = TempDir::new().unwrap();
         let runtime = Arc::new(FakeRuntime::default());
         *runtime.sessions_dir.lock().unwrap() = Some(temp_dir.path().join("sessions"));
@@ -1107,6 +1215,8 @@ mod tests {
             temp_dir,
             runtime,
             resume_updates: super::super::EnrichmentUpdates::new(),
+            process_is_alive: Arc::new(Mutex::new(false)),
+            current_peer_pid: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -1119,7 +1229,7 @@ mod tests {
         )
     }
 
-    fn session(session_id: &str) -> Session {
+    pub(super) fn session(session_id: &str) -> Session {
         Session {
             launch_id: None,
             session_id: session_id.to_string(),
@@ -2396,6 +2506,9 @@ mod tests {
                     later_until: None,
                     activity_snapshot: None,
                     until_activity: false,
+                    blocker_later_disabled: false,
+                    until_done_task_id: None,
+                    until_done_targets: None,
                     is_today: false,
                     is_compacting: false,
                     primary_task_id: Some("sample-task".to_string()),
@@ -2543,6 +2656,43 @@ mod tests {
                 }] }),
                 normalize_session(session),
             ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn close_resolves_replaced_session_before_locking_and_closing(
+        action_context: ActionContext,
+    ) {
+        let mut replaced = session("replaced-session");
+        replaced.status = SessionStatus::Ended;
+        let mut current = session("current-session");
+        current.status = SessionStatus::Stopped;
+        store::save_rewind_sessions(
+            &action_context.temp_dir.path().join("sessions"),
+            &replaced,
+            &current,
+        )
+        .unwrap();
+
+        let response = action_context
+            .router()
+            .oneshot(post_empty("/sessions/replaced-session/close"))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            response_snapshot(response, &action_context).await,
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true },
+                "calls": [{
+                    "kind": "close",
+                    "sessionId": "current-session",
+                    "keepWorktree": false,
+                    "stopAndClose": false,
+                }],
+            }),
         );
     }
 
@@ -2867,6 +3017,77 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
+    async fn close_forwards_confirmed_discard_to_common_close(action_context: ActionContext) {
+        action_context.save_session(&session("sample-session"));
+        let discard = json!({
+            "path": "/fictional/worktree",
+            "branch": "feature/fictional",
+            "changes": [{ "status": "M", "path": "src/fictional.rs" }],
+            "commits": ["sha-a"],
+        });
+        let response = action_context
+            .router()
+            .oneshot(post(
+                "/sessions/sample-session/close",
+                json!({ "discard": discard }),
+            ))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            response_snapshot(response, &action_context).await,
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true },
+                "calls": [{
+                    "kind": "close",
+                    "sessionId": "sample-session",
+                    "keepWorktree": false,
+                    "stopAndClose": false,
+                    "discard": {
+                        "path": "/fictional/worktree",
+                        "branch": "feature/fictional",
+                        "changes": [{ "status": "M", "path": "src/fictional.rs" }],
+                        "commits": ["sha-a"],
+                    },
+                }],
+            }),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn close_rejects_keep_worktree_with_discard(action_context: ActionContext) {
+        action_context.save_session(&session("sample-session"));
+        let response = action_context
+            .router()
+            .oneshot(post(
+                "/sessions/sample-session/close",
+                json!({
+                    "keepWorktree": true,
+                    "discard": {
+                        "path": "/fictional/worktree",
+                        "branch": "feature/fictional",
+                        "changes": [],
+                        "commits": [],
+                    },
+                }),
+            ))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            response_snapshot(response, &action_context).await,
+            json!({
+                "status": StatusCode::BAD_REQUEST.as_u16(),
+                "body": { "error": "keepWorktree cannot be combined with discard" },
+                "calls": [],
+            }),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
     async fn close_returns_unmerged_worktree_choice_with_the_reason(action_context: ActionContext) {
         action_context.save_session(&session("sample-session"));
         action_context.set_close_unmerged_worktree(true);
@@ -2924,6 +3145,13 @@ mod tests {
         false,
         "Worktree '/fictional/worktree' contains running processes: 23456 (fictional-worker). Stop them and retry, or close the session while keeping the worktree.",
         "worktree_process_guard"
+    )]
+    #[case::discard_confirmation_mismatch(
+        FakeCloseFailure::DiscardMismatch,
+        false,
+        false,
+        "Worktree changed since discard confirmation; review the current close checks and retry",
+        "close_checks_changed"
     )]
     #[case::stop_and_close_dirty_preflight_keeps_the_session_agent(
         FakeCloseFailure::DirtyWorktree,

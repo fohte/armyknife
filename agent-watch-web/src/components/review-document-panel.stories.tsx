@@ -639,6 +639,24 @@ export const UnsavedChangesAreVisible: Story = {
   decorators: [desktopViewport],
 }
 
+export const NewerDraftVersionIsAvailable: Story = {
+  name: 'The panel keeps edits when a newer draft version is available',
+  args: { summary: prDraft, newerVersionAvailable: true },
+  decorators: [desktopViewport],
+}
+
+export const DraftRefreshFails: Story = {
+  name: 'The panel keeps the draft when checking for updates fails',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    frontmatter: { title: 'Make the retry limit configurable' },
+    body: englishPrDraftBody,
+    refreshError: 'The server could not be reached.',
+  },
+  decorators: [desktopViewport],
+}
+
 export const MobileEditing: Story = {
   name: 'The mobile review document shows its editor',
   args: {
@@ -656,6 +674,245 @@ export const MobilePreview: Story = {
     summary: issueComment,
     summaries: [issueComment],
     view: 'preview',
+    isMobile: true,
+  },
+  decorators: [phoneViewport],
+}
+
+const latestConflictDocument = {
+  id: prDraft.id,
+  revision: 'fixture-latest-revision',
+  frontmatter: {
+    title: 'Make the retry delay configurable',
+    steps: { 'ready-for-translation': false, submit: false },
+  },
+  body: `${englishPrDraftBody}\n\n- Add a configurable delay`,
+}
+
+const openedConflictDocument = {
+  id: prDraft.id,
+  revision: 'fixture-opened-revision',
+  frontmatter: {
+    title: 'Automate retry scheduling',
+    steps: { 'ready-for-translation': false, submit: false },
+  },
+  body: englishPrDraftBody,
+}
+
+const previousConflictEdits = [
+  { field: 'PR title', value: 'Make the retry limit configurable' },
+  {
+    field: '## What',
+    before: '\n- Make the limit configurable with the retry setting',
+    value:
+      '\n- Make the limit configurable with the retry setting\n- Add a configurable limit',
+    isBodySection: true,
+  },
+]
+
+export const DraftHasNoConflict: Story = {
+  name: 'The panel shows the draft without a conflict notice.',
+  args: { summary: prDraft, summaries: [prDraft] },
+  decorators: [desktopViewport],
+}
+
+export const DraftWasSynced: Story = {
+  name: 'The panel shows that it synced to the agent’s latest draft.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    conflict: 'synced',
+    syncedAt: '2026-11-29T09:35:00.000Z',
+  },
+  decorators: [desktopViewport],
+}
+
+export const PhoneDraftWasSynced: Story = {
+  name: 'The phone panel shows that it synced to the agent’s latest draft.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    conflict: 'synced',
+    syncedAt: '2026-11-29T09:35:00.000Z',
+    isMobile: true,
+  },
+  decorators: [phoneViewport],
+}
+
+export const AgentRewriteKeepsMyEdits: Story = {
+  name: 'The panel keeps your edits and shows the agent rewrite band.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    frontmatter: { title: 'Make the retry limit configurable' },
+    body: `${englishPrDraftBody}\n\n- Add a configurable limit`,
+    conflict: 'band',
+    latestDocument: latestConflictDocument,
+    conflictUpdatedAt: '2026-11-29T05:20:00.000Z',
+    unsavedChanges: true,
+  },
+  decorators: [desktopViewport],
+}
+
+export const PhoneAgentRewriteKeepsMyEdits: Story = {
+  name: 'The phone panel keeps your edits and shows the agent rewrite band.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    frontmatter: { title: 'Make the retry limit configurable' },
+    body: `${englishPrDraftBody}\n\n- Add a configurable limit`,
+    conflict: 'band',
+    latestDocument: latestConflictDocument,
+    conflictUpdatedAt: '2026-11-29T05:20:00.000Z',
+    unsavedChanges: true,
+    isMobile: true,
+  },
+  decorators: [phoneViewport],
+}
+
+export const DraftConflictShowsFieldDifferences: Story = {
+  name: 'The comparison marks whether you or the agent changed a field.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    baseDocument: openedConflictDocument,
+    frontmatter: { title: 'Make the retry limit configurable' },
+    body: `${englishPrDraftBody}\n\n- Add a configurable limit`,
+    conflict: 'compare',
+    latestDocument: latestConflictDocument,
+    conflictUpdatedAt: '2026-11-29T05:20:00.000Z',
+    unsavedChanges: true,
+  },
+  decorators: [desktopViewport],
+}
+
+export const PhoneDraftConflictShowsFieldDifferences: Story = {
+  name: 'The phone comparison marks changes from both versions.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    baseDocument: openedConflictDocument,
+    frontmatter: { title: 'Make the retry limit configurable' },
+    body: `${englishPrDraftBody}\n\n- Add a configurable limit`,
+    conflict: 'compare',
+    latestDocument: latestConflictDocument,
+    conflictUpdatedAt: '2026-11-29T05:20:00.000Z',
+    unsavedChanges: true,
+    isMobile: true,
+  },
+  decorators: [phoneViewport],
+}
+
+export const LatestDraftKeepsPreviousEditsAvailable: Story = {
+  name: 'The latest draft lists your previous edits with copy buttons.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    frontmatter: latestConflictDocument.frontmatter,
+    body: latestConflictDocument.body,
+    conflict: 'reedit',
+    previousEdits: previousConflictEdits,
+    reeditLoadedAt: '2026-11-29T05:21:00.000Z',
+  },
+  decorators: [desktopViewport],
+}
+
+export const PhoneLatestDraftKeepsPreviousEditsAvailable: Story = {
+  name: 'The phone panel lists your previous edits with copy buttons.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    frontmatter: latestConflictDocument.frontmatter,
+    body: latestConflictDocument.body,
+    conflict: 'reedit',
+    previousEdits: previousConflictEdits,
+    reeditLoadedAt: '2026-11-29T05:21:00.000Z',
+    isMobile: true,
+  },
+  decorators: [phoneViewport],
+}
+
+export const ReorderedSectionsRemainVisibleWhenASectionWasAdded: Story = {
+  name: 'The re-edit card records section order when you also add a section.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    frontmatter: latestConflictDocument.frontmatter,
+    body: latestConflictDocument.body,
+    conflict: 'reedit',
+    previousEdits: [
+      {
+        field: '## New',
+        before: '',
+        value: 'Novel.',
+        isBodySection: true,
+        sectionOrder: ['## What', '## Why', '## New'],
+      },
+    ],
+    reeditLoadedAt: '2026-11-29T05:21:00.000Z',
+  },
+  decorators: [desktopViewport],
+}
+
+export const PhoneReorderedSectionsRemainVisibleWhenASectionWasAdded: Story = {
+  name: 'The phone re-edit card records section order after a section was added.',
+  args: {
+    ...ReorderedSectionsRemainVisibleWhenASectionWasAdded.args,
+    isMobile: true,
+  },
+  decorators: [phoneViewport],
+}
+
+export const RewriteDuringReeditShowsTheConflictBand: Story = {
+  name: 'A second rewrite shows the conflict band while keeping previous edits.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    frontmatter: {
+      ...latestConflictDocument.frontmatter,
+      title: 'My updated retry limit draft',
+    },
+    body: `${latestConflictDocument.body}\n\nI edited the latest draft.`,
+    conflict: 'reedit',
+    newerVersionAvailable: true,
+    reeditLoadedAt: '2026-11-29T05:21:00.000Z',
+    conflictUpdatedAt: '2026-11-29T05:22:00.000Z',
+    latestDocument: {
+      ...latestConflictDocument,
+      revision: 'fixture-second-agent-revision',
+      frontmatter: {
+        ...latestConflictDocument.frontmatter,
+        title: 'The agent updated the retry limit again',
+      },
+    },
+    previousEdits: previousConflictEdits,
+  },
+  decorators: [desktopViewport],
+}
+
+export const PhoneRewriteDuringReeditShowsTheConflictBand: Story = {
+  name: 'The phone panel shows a second rewrite and keeps previous edits.',
+  args: {
+    summary: prDraft,
+    summaries: [prDraft],
+    frontmatter: {
+      ...latestConflictDocument.frontmatter,
+      title: 'My updated retry limit draft',
+    },
+    body: `${latestConflictDocument.body}\n\nI edited the latest draft.`,
+    conflict: 'reedit',
+    newerVersionAvailable: true,
+    reeditLoadedAt: '2026-11-29T05:21:00.000Z',
+    conflictUpdatedAt: '2026-11-29T05:22:00.000Z',
+    latestDocument: {
+      ...latestConflictDocument,
+      revision: 'fixture-second-agent-revision',
+      frontmatter: {
+        ...latestConflictDocument.frontmatter,
+        title: 'The agent updated the retry limit again',
+      },
+    },
+    previousEdits: previousConflictEdits,
     isMobile: true,
   },
   decorators: [phoneViewport],

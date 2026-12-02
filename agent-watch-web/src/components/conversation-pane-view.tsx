@@ -1,190 +1,134 @@
 import '#components/conversation-pane.css'
 import '#components/conversation-pane-view.css'
 
-import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
+import { Button } from '@fohte/ui/button'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   isAsyncActionFailureStatus,
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
 import { useAgentUsageContext } from '#components/agent-usage-context'
-import type {
-  CommandOutputRefresh,
-  CommandOutputStart,
-} from '#components/command-result-message'
+import { ConversationLinkMissingNotice } from '#components/conversation-link-missing-notice'
 import { ConversationPaneHeader } from '#components/conversation-pane-header'
-import type { EditorReviewDocumentState } from '#components/conversation-pane-response'
+import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
 import { ConversationSelectionReply } from '#components/conversation-selection-reply'
 import { ConversationStatusBand } from '#components/conversation-status-band'
-import { getConversationStatusBandState } from '#components/conversation-status-band-state'
 import { ConversationTimeline } from '#components/conversation-timeline'
-import { EndedSessionBanner } from '#components/ended-session-banner'
 import { FileDropIndicator } from '#components/file-drop-indicator'
 import { MessageComposer } from '#components/message-composer'
-import type {
-  PendingPermissionActions,
-  PermissionRequestIdentity,
-} from '#components/permission-card'
 import { renderConversationAsyncActionItems } from '#components/render-conversation-async-action-items'
 import { scrollToConversationStatusCard } from '#components/scroll-to-conversation-status-card'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import { SessionUsageRow } from '#components/session-usage-row'
-import { useConversationCommandOutputHighlight } from '#components/use-conversation-command-output-highlight'
-import { useConversationMessageElements } from '#components/use-conversation-message-elements'
+import { useConversationLifecycleBand } from '#components/use-conversation-lifecycle-band'
 import { useConversationPaneComposer } from '#components/use-conversation-pane-composer'
 import { useConversationPaneInput } from '#components/use-conversation-pane-input'
 import { useConversationPaneScrolling } from '#components/use-conversation-pane-scrolling'
+import { useConversationPaneTimeline } from '#components/use-conversation-pane-timeline'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
-import { useSessionResume } from '#components/use-session-resume'
 import { useSessionLinkTargets } from '#session-link-targets'
-import type {
-  BackgroundTask,
-  ChatItem,
-  OpenInTerminalStatus,
-  RewindMode,
-  Session,
-  SessionActions,
-  SessionLinkTarget,
-  SkillSuggestion,
-  VibeMode,
-} from '#types'
+import type { RewindMode } from '#types'
 
-type ConversationPaneViewProps = {
-  session: Session
-  actionTimelineIndex?: number | undefined
-  vibeMode?: VibeMode | undefined
-  sessions?: readonly Session[]
-  sessionLinkTargets?: readonly SessionLinkTarget[]
-  messages: readonly ChatItem[]
-  messageImageSources?: Record<string, Record<string, string | null>>
-  start?: number
-  epoch?: string | undefined
-  olderCursor?: string | undefined
-  hasUnansweredProposal?: boolean
-  loadingOlder?: boolean
-  onLoadOlder?: () => void
-  onPruneOldMessages?: () => void
-  backgroundTasks?: readonly BackgroundTask[]
-  skills?: readonly SkillSuggestion[]
-  actions: SessionActions | null
-  actionsReady?: boolean
-  actionsSettled?: boolean
-  isResuming?: boolean
-  pendingPermissionActions?: PendingPermissionActions | undefined
-  openInTerminalStatus?: OpenInTerminalStatus
-  loading: boolean
-  sending?: boolean
-  interruptPending?: boolean
-  error: string | null
-  onClearError?: () => void
-  onAction: (
-    action: string,
-    payload?: Record<string, unknown>,
-    permissionIdentity?: PermissionRequestIdentity,
-  ) => Promise<boolean>
-  onCommandExecuted?: CommandOutputRefresh
-  onCommandStarted?: CommandOutputStart
-  onRewind?: (
-    messageId: string,
-    mode: RewindMode,
-    draft: string,
-    timelineIndex?: number,
-  ) => Promise<boolean>
-  onOpenInTerminal?: () => void
-  onSelectSession: (id: string) => void
-  onReviewInCrit?: () => void
-  onOpenDrafts?: () => void
-  editorReviewDocument?: EditorReviewDocumentState | null
-  isMobile?: boolean
-  statusPanelOpen?: boolean
-  mobileStatusPanel?: ReactNode
-  pullRequestListTarget?: HTMLElement | null
-  mobileWebUi?: ReactNode
-  mobileUpdateNotice?: ReactNode
-  onToggleStatusPanel?: () => void
-  onOpenTasks?: () => void
-  fileDropActive?: boolean
-  onBack?: () => void
-  onOpenNavigation?: () => void
-  mobileNavOpen?: boolean
-  onLater?: () => void
-  onClose?: () => void
-  isToday?: boolean
-  onToggleToday?: (isToday: boolean) => void
-  composerFocusRequestId?: number | null
-  onComposerFocusRequestHandled?: (requestId: number) => void
-}
-
-export function ConversationPaneView({
-  session,
-  actionTimelineIndex,
-  vibeMode = session.vibeMode,
-  sessions = [],
-  sessionLinkTargets: providedSessionLinkTargets,
-  messages,
-  messageImageSources,
-  start = 0,
-  epoch,
-  olderCursor,
-  hasUnansweredProposal: responseHasUnansweredProposal,
-  loadingOlder = false,
-  onLoadOlder = () => undefined,
-  onPruneOldMessages = () => undefined,
-  backgroundTasks = [],
-  skills = [],
-  actions,
-  actionsReady = true,
-  actionsSettled = true,
-  isResuming = false,
-  pendingPermissionActions = {},
-  openInTerminalStatus = null,
-  loading,
-  sending = false,
-  interruptPending = false,
-  error,
-  onClearError = () => undefined,
-  onAction,
-  onCommandExecuted,
-  onCommandStarted,
-  onRewind,
-  onOpenInTerminal,
-  onSelectSession,
-  onReviewInCrit,
-  onOpenDrafts,
-  editorReviewDocument,
-  isMobile = false,
-  statusPanelOpen = false,
-  mobileStatusPanel = null,
-  pullRequestListTarget = null,
-  mobileWebUi = null,
-  mobileUpdateNotice,
-  onToggleStatusPanel = () => undefined,
-  onOpenTasks = () => undefined,
-  fileDropActive = false,
-  onBack,
-  onOpenNavigation,
-  mobileNavOpen = false,
-  onLater,
-  onClose,
-  isToday = false,
-  onToggleToday,
-  composerFocusRequestId = null,
-  onComposerFocusRequestHandled = () => undefined,
-}: ConversationPaneViewProps) {
+export function ConversationPaneView(props: ConversationPaneViewProps) {
+  const {
+    session,
+    actionTimelineIndex,
+    vibeMode = session.vibeMode,
+    sessions = [],
+    sessionLinkTargets: providedSessionLinkTargets,
+    latestStart = 0,
+    linkedWindowOlderCursor,
+    gapLoading = false,
+    gapLoadingCount,
+    onLoadNewer = () => undefined,
+    linkedWindow = false,
+    onBackToLatest = () => undefined,
+    linkedMessageMissing = false,
+    onDismissLinkedMessageMissing = () => undefined,
+    linkedMessageLookupFailed = false,
+    start = 0,
+    epoch,
+    olderCursor,
+    loadingOlder = false,
+    backgroundTasks = [],
+    skills = [],
+    actions,
+    actionsSettled = true,
+    isResuming = false,
+    openInTerminalStatus = null,
+    loading,
+    sending = false,
+    interruptPending = false,
+    error,
+    onClearError = () => undefined,
+    onAction,
+    onCommandExecuted,
+    onCommandStarted,
+    onRewind,
+    onOpenInTerminal,
+    onSelectSession,
+    onReviewInCrit,
+    onOpenDrafts,
+    isMobile = false,
+    statusPanelOpen = false,
+    mobileStatusPanel = null,
+    pullRequestListTarget = null,
+    mobileWebUi = null,
+    mobileUpdateNotice,
+    onToggleStatusPanel = () => undefined,
+    onOpenTasks = () => undefined,
+    fileDropActive = false,
+    onBack,
+    onOpenNavigation,
+    mobileNavOpen = false,
+    onLater,
+    onClose,
+    isToday = false,
+    onToggleToday,
+    composerFocusRequestId = null,
+    onComposerFocusRequestHandled = () => undefined,
+    onRetryStuckResume = () => Promise.resolve(false),
+    retryPending = false,
+    sessionRefreshKey = 0,
+  } = props
   const actionFeedback = useOptionalAsyncActionFeedback()
   const { usage } = useAgentUsageContext()
   const [mergeBandTarget, setMergeBandTarget] = useState<HTMLDivElement | null>(
     null,
   )
+  const [mobileMessageActionsIndex, setMobileMessageActionsIndex] = useState<
+    number | null
+  >(null)
   const sessionUsage =
     usage?.sessions.find((entry) => entry.sessionId === session.id) ?? null
   const isEnded = actions?.message === false
-  const { isPending: isResumePending, resume } = useSessionResume(
-    session.id,
+  const {
+    lifecycleBand,
+    onLifecycleAction,
+    openInTerminal,
+    resume,
+    isResumePending,
+  } = useConversationLifecycleBand({
+    sessionId: session.id,
+    sessionRefreshKey,
+    startup: actions?.startup,
+    startupAt: actions?.startupAt,
     isEnded,
     isResuming,
+    endedAt: session.updatedAt,
+    canResume: actions?.resume !== false,
+    resumeDisabledReason: actions?.resumeDisabledReason,
+    canOpenInTerminal: actions?.openInTerminal ?? false,
+    isMobile,
+    retryPending,
     onAction,
-  )
+    onOpenInTerminal,
+    onRetryStuckResume,
+    onClose,
+  })
+  const isSessionResuming =
+    isResuming || actions?.startup === 'pending' || isResumePending
   const currentDate = new Date()
   const currentYear = currentDate.getFullYear()
   const currentMonth = currentDate.getMonth()
@@ -208,7 +152,7 @@ export function ConversationPaneView({
     sessionId: session.id,
     messageEnabled: actions?.message !== false,
     externalSending: sending,
-    onAction,
+    onAction: onLifecycleAction,
   })
   const {
     focusDraft,
@@ -219,24 +163,16 @@ export function ConversationPaneView({
   const {
     loadOlder,
     onScroll,
+    resumeFollowingLatest,
     scrollRef: conversationScrollRef,
-  } = useConversationPaneScrolling({
-    messages,
-    loadingOlder,
-    onLoadOlder,
-    onPruneOldMessages,
-    sessionId: session.id,
-    start,
-    epoch,
-    olderCursor,
-    isMobile,
-  })
-  useConversationCommandOutputHighlight({
-    loading,
-    messages,
-    scrollRef: conversationScrollRef,
-    sessionId: session.id,
-  })
+  } = useConversationPaneScrolling(props)
+  useEffect(() => {
+    if (linkedMessageMissing) resumeFollowingLatest()
+  }, [linkedMessageMissing, resumeFollowingLatest])
+  const handleBackToLatest = useCallback(() => {
+    resumeFollowingLatest()
+    onBackToLatest()
+  }, [onBackToLatest, resumeFollowingLatest])
   const sessionLinkTargets = useSessionLinkTargets(
     sessions,
     providedSessionLinkTargets,
@@ -254,13 +190,31 @@ export function ConversationPaneView({
   const selectLinkedSession = useCallback((id: string) => {
     onSelectSessionRef.current(id)
   }, [])
-  const openInTerminal = useCallback(() => {
-    if (onOpenInTerminal === undefined) {
-      void onAction('focus')
-    } else {
-      onOpenInTerminal()
+  const toggleMobileMessageActions = useCallback((index: number | null) => {
+    setMobileMessageActionsIndex((activeIndex) =>
+      index === null || activeIndex === index ? null : index,
+    )
+  }, [])
+  useEffect(() => {
+    if (!isMobile || mobileMessageActionsIndex === null) return
+    const closeOnOutsidePointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (
+        !(target instanceof Element) ||
+        target.closest('.message-actions-toolbar') === null
+      ) {
+        setMobileMessageActionsIndex(null)
+      }
     }
-  }, [onAction, onOpenInTerminal])
+    document.addEventListener('pointerdown', closeOnOutsidePointerDown, true)
+    return () => {
+      document.removeEventListener(
+        'pointerdown',
+        closeOnOutsidePointerDown,
+        true,
+      )
+    }
+  }, [isMobile, mobileMessageActionsIndex])
   const rewindMessage = useCallback(
     (
       messageId: string,
@@ -275,46 +229,26 @@ export function ConversationPaneView({
   const {
     activeTool,
     conversationMessageCount,
-    conversationMessageIndices,
-    elements: conversationMessageElements,
+    conversationTimelineMessages,
+    descendantTimelineMessages,
     hasUnansweredProposal,
-  } = useConversationMessageElements({
-    messages,
-    ...(messageImageSources === undefined ? {} : { messageImageSources }),
-    start,
-    ...(responseHasUnansweredProposal === undefined
-      ? {}
-      : { hasUnansweredProposal: responseHasUnansweredProposal }),
-    sessionCategory: session.category,
-    sessionId: session.id,
-    isCompacting: session.isCompacting === true,
-    sessionEngine: session.engine,
-    actions,
-    actionsReady,
-    isMobile,
-    onAction,
-    ...(onCommandExecuted === undefined ? {} : { onCommandExecuted }),
-    ...(onCommandStarted === undefined ? {} : { onCommandStarted }),
-    onOpenInTerminal: openInTerminal,
-    openInTerminalStatus,
-    onSelectSession: selectLinkedSession,
-    onRewind: rewindMessage,
-    pendingActions: pendingPermissionActions,
-    sessions: sessionLinkTargets,
+    newerGapCount,
+    newerTimelineMessages,
+    statusBandState,
+    timelineActions,
+    timelineStart,
+  } = useConversationPaneTimeline({
+    viewProps: props,
+    resume,
+    isEnded,
+    isSessionResuming,
+    openInTerminal,
+    sessionLinkTargets,
     now,
-  })
-  const conversationTimelineMessages = conversationMessageElements.flatMap(
-    (element, offset) => {
-      const index = conversationMessageIndices[offset]
-      return [{ element, ...(index === undefined ? {} : { index }) }]
-    },
-  )
-  const statusBandState = getConversationStatusBandState({
-    session,
-    messages,
-    backgroundTasks,
-    ...(activeTool === undefined ? {} : { activeTool }),
-    editorReviewDocument: editorReviewDocument ?? null,
+    mobileMessageActionsIndex,
+    onMobileMessageTap: toggleMobileMessageActions,
+    onRewind: rewindMessage,
+    actions: actionFeedback?.actions ?? [],
   })
   const returnToRequestCard = () => {
     scrollToConversationStatusCard(
@@ -343,7 +277,13 @@ export function ConversationPaneView({
     sendMessage,
   })
   const displayedError =
-    attachmentError !== null && attachmentError !== '' ? attachmentError : error
+    attachmentError !== null && attachmentError !== ''
+      ? attachmentError
+      : error !== null && error !== ''
+        ? error
+        : linkedMessageLookupFailed
+          ? 'Could not open the linked message. Reopen the link to retry.'
+          : null
 
   const conversationPane = (
     <section
@@ -396,49 +336,76 @@ export function ConversationPaneView({
       />
       {isMobile ? mobileUpdateNotice : null}
 
-      <ConversationTimeline
-        actions={actionFeedback?.actions ?? []}
-        hasActiveTool={activeTool != null}
-        hasOlderMessages={
-          start > 0 || (epoch !== undefined && olderCursor != null)
-        }
-        loading={loading}
-        loadingOlder={loadingOlder}
-        messageCount={conversationMessageCount}
-        messages={conversationTimelineMessages}
-        onLoadOlder={loadOlder}
-        onScroll={() => {
-          dismissSelectionReply()
-          onScroll()
-        }}
-        scrollRef={conversationScrollRef}
-        sessionId={session.id}
-        sessionTitle={session.title}
-        start={start}
-        trailingActions={renderConversationAsyncActionItems({
-          feedback: actionFeedback,
-          sessionId: session.id,
-        })}
-        {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
-        {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
-        {...(actionFeedback === null ? {} : { onRetry: actionFeedback.retry })}
-      />
+      <div
+        className="conversation-timeline-area"
+        data-linked-message-missing={linkedMessageMissing ? 'true' : undefined}
+      >
+        {linkedMessageMissing ? (
+          <ConversationLinkMissingNotice
+            onDismiss={onDismissLinkedMessageMissing}
+          />
+        ) : null}
+        <ConversationTimeline
+          actions={timelineActions}
+          hasActiveTool={activeTool != null}
+          hasOlderMessages={
+            linkedWindow
+              ? linkedWindowOlderCursor != null
+              : start > 0 || (epoch !== undefined && olderCursor != null)
+          }
+          loading={loading}
+          loadingOlder={loadingOlder}
+          isMobile={isMobile}
+          messageCount={conversationMessageCount}
+          messages={conversationTimelineMessages}
+          trailingMessages={descendantTimelineMessages}
+          newerMessages={newerTimelineMessages}
+          gapCount={newerGapCount}
+          gapStart={linkedWindow ? latestStart : 0}
+          gapLoading={gapLoading}
+          {...(gapLoadingCount === undefined ? {} : { gapLoadingCount })}
+          onLoadNewer={onLoadNewer}
+          onLoadOlder={loadOlder}
+          onScroll={() => {
+            dismissSelectionReply()
+            onScroll()
+          }}
+          {...(linkedMessageMissing
+            ? { onUserScroll: onDismissLinkedMessageMissing }
+            : {})}
+          scrollRef={conversationScrollRef}
+          sessionId={session.id}
+          sessionTitle={session.title}
+          start={timelineStart}
+          trailingActions={renderConversationAsyncActionItems({
+            feedback: actionFeedback,
+            sessionId: session.id,
+          })}
+          {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
+          {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
+          {...(actionFeedback === null
+            ? {}
+            : { onRetry: actionFeedback.retry })}
+        />
+        {linkedWindow ? (
+          <Button
+            className="conversation-back-to-latest"
+            type="button"
+            variant="outline"
+            onClick={handleBackToLatest}
+          >
+            Back to latest ↓
+          </Button>
+        ) : null}
+      </div>
 
       <div className="conversation-merge-band-slot" ref={setMergeBandTarget} />
-      {isEnded ? (
-        <EndedSessionBanner
-          endedAt={session.updatedAt}
-          isMobile={isMobile}
-          isResuming={isResumePending}
-          canResume={actions.resume !== false}
-          resumeDisabledReason={actions.resumeDisabledReason}
-          onResume={resume}
-        />
-      ) : (
+      {lifecycleBand ?? (
         <>
           <ConversationStatusBand
             state={statusBandState}
             elapsedSeconds={session.elapsedSeconds}
+            sessionId={session.id}
             activeTool={activeTool}
             backgroundTasks={backgroundTasks}
             isMobile={isMobile}

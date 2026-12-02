@@ -25,7 +25,7 @@ use snapshot::list_process_cwds;
 pub use ancestry::get_parent_pid;
 pub(crate) use ancestry::{ProcessInfo, get_process_info};
 pub(crate) use exit_wait::{Wake, dir_entry_names, wait_for_exit_or_dir_change};
-pub(crate) use identity::{process_start_time, process_start_time_matches};
+pub(crate) use identity::{process_start_time, process_start_time_matches, process_started_at};
 
 pub(crate) use output_tail::{
     DrainDeadlineCheck, OutputTail, OutputTailOptions, read_output_tail, set_nonblocking,
@@ -73,6 +73,8 @@ pub fn wait_for_process_exit(pid: u32, timeout: Duration) -> bool {
         if Instant::now() >= deadline {
             return false;
         }
+        // This polls kill(pid, 0); the kqueue process-exit wait in exit_wait can wake on macOS.
+        // ast-grep-ignore: no-polling-timer
         thread::sleep(Duration::from_millis(50));
     }
     true
@@ -131,6 +133,8 @@ pub fn run_with_timeout(mut command: Command, timeout: Duration) -> io::Result<O
                 format!("command timed out after {timeout:?}"),
             ));
         }
+        // This polls Child::try_wait; Child::wait on a helper thread and a deadline channel can wake on exit.
+        // ast-grep-ignore: no-polling-timer
         thread::sleep(poll_interval);
         poll_interval = std::cmp::min(poll_interval * 2, MAX_POLL_INTERVAL);
     };

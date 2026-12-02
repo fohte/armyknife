@@ -5,7 +5,7 @@ import { Composer } from '#components/composer'
 const imagePreview =
   'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs='
 
-const meta = {
+const meta: Meta<typeof Composer> = {
   component: Composer,
   args: {
     children: <textarea aria-label="Message" placeholder="Write a message" />,
@@ -92,6 +92,24 @@ export const SendButtonOff: Story = {
     sendState: 'off',
     statusText: 'Choose a directory to start a session.',
   },
+}
+
+export const ErrorStatus: Story = {
+  name: 'The composer reports an error in its status line',
+  args: {
+    statusRole: 'alert',
+    statusText: 'The session could not be started.',
+  },
+}
+
+export const AttachmentButtonIsDisabled: Story = {
+  name: 'The attachment button is disabled while the session starts',
+  args: { addDisabled: true },
+}
+
+export const AttachmentsAreNotSupported: Story = {
+  name: 'The attachment button is hidden when attachments are not supported',
+  args: { onAddAttachments: undefined },
 }
 
 export const IPhoneComposer: Story = {

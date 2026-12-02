@@ -24,6 +24,13 @@
   overflow: hidden;
 }
 
+.review-document-refresh-error {
+  margin: 0;
+  padding: 8px 18px;
+  color: var(--aw-color-error);
+  font-size: 12px;
+}
+
 .review-document-panel--issue-draft[data-view='edit'] .review-document-content {
   overflow-y: auto;
 }
@@ -259,49 +266,6 @@
   flex: 1 0 auto;
   min-height: auto;
   overflow: visible;
-}
-
-.review-document-editor {
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-}
-
-.review-document-editor .cm-editor {
-  height: 100%;
-  min-height: 0;
-  max-height: none;
-  color: #d4d4d8;
-  background: transparent;
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 12.5px;
-  line-height: 1.6;
-}
-
-.review-document-editor .cm-scroller {
-  height: 100%;
-  overflow: auto;
-}
-
-.review-document-editor .cm-content {
-  padding: 10px 12px;
-  caret-color: #fafafa;
-}
-
-.review-document-editor .cm-line {
-  overflow-wrap: anywhere;
-}
-
-.review-document-editor .cm-line span {
-  color: #d4d4d8;
-  font-style: normal;
-  font-weight: 400;
-  text-decoration: none;
-}
-
-.review-document-editor .cm-focused {
-  outline: 2px solid #3f3f46;
-  outline-offset: -2px;
 }
 
 .review-document-preview-column {

@@ -36,6 +36,29 @@ export type PullRequest = {
   isCurrentBranch?: boolean
 }
 
+export type UntilDoneTarget = {
+  id: string
+  kind: 'tq_task' | 'github_issue' | 'github_pull_request'
+  reference: string
+  title: string
+  url: string | null
+  state: 'waiting' | 'resolved' | 'failed'
+}
+
+export type UntilDone = {
+  waiting: boolean
+  taskId?: string
+  targets: UntilDoneTarget[]
+}
+
+export type UntilDoneResult = {
+  outcome: 'resumed' | 'failed'
+  taskId: string
+  targets: UntilDoneTarget[]
+  occurredAt: string
+  reason?: string
+}
+
 type ParentSession = {
   id: string
   title: string | null
@@ -47,6 +70,7 @@ export type Session = {
   engine?: 'claude' | 'codex'
   workType?: string | null
   category: SessionCategory
+  isEnded?: boolean
   isPaused: boolean
   activityStatus?: 'working' | 'waiting' | 'stopped'
   waitingReason?: string | null
@@ -65,6 +89,7 @@ export type Session = {
   repo: string
   vibeMode?: VibeMode
   branch?: string | null
+  worktreePath?: string | null
   canOpenInTerminal?: boolean
   project: string
   parent: ParentSession | null
@@ -81,6 +106,9 @@ export type Session = {
   isToday?: boolean
   todoLaterCount?: number
   todoLaterTitle?: string | null
+  pendingCardRevision?: string
+  untilDone?: UntilDone
+  untilDoneResult?: UntilDoneResult
 }
 
 export type SessionTreeNode = {
@@ -119,6 +147,7 @@ export type SessionLinkTarget = Pick<Session, 'id' | 'repo'> & {
 export type ChatItem =
   | {
       type: 'user'
+      id?: string
       text: string
       rewindId?: string
       queuedPromptId?: string
@@ -129,11 +158,13 @@ export type ChatItem =
       type: 'queued_user'
       content: UserContentPart[]
       queuedPromptId?: string
+      undelivered?: boolean
       from?: string
       timestamp?: string
     }
   | {
       type: 'user_with_content'
+      id?: string
       content: UserContentPart[]
       rewindId?: string
       queuedPromptId?: string
@@ -162,6 +193,9 @@ export type ChatItem =
       text: string
       failed: boolean
       timestamp?: string
+      untilDoneResult?: UntilDoneResult
+      targets?: UntilDoneTarget[]
+      setAt?: string
     }
   | {
       type: 'file_attachment'
@@ -184,7 +218,7 @@ export type ChatItem =
       caption: string | null
       timestamp?: string
     }
-  | { type: 'assistant'; text: string }
+  | { type: 'assistant'; id?: string; text: string }
   | { type: 'narration'; text: string; thinkingDurationMs?: number }
   | { type: 'thinking'; text: string; thinkingDurationMs?: number }
   | {
@@ -214,7 +248,9 @@ export type ChatItem =
       answer: ProposalAnswer | null
       resolved: boolean
       resolution: 'withdrawn' | null
+      sessionEndedAt?: string
       comment: string | null
+      sourceSession?: { id: string; title: string }
     }
   | {
       type: 'todo'
@@ -225,7 +261,9 @@ export type ChatItem =
       addedFolded?: boolean
       completed: boolean
       resolution: 'completed' | 'rejected' | 'withdrawn' | null
+      sessionEndedAt?: string
       comment: string | null
+      sourceSession?: { id: string; title: string }
     }
   | {
       type: 'permission'
@@ -309,6 +347,7 @@ export type SkillSuggestion = {
 
 export type ConversationResponse = {
   messages: ChatItem[]
+  pendingDescendantCards?: PendingDescendantCard[]
   messageImageSources?: Record<string, Record<string, string | null>>
   confirmedQueuedPromptIds?: string[]
   backgroundTasks: BackgroundTask[]
@@ -316,6 +355,7 @@ export type ConversationResponse = {
   skills?: SkillSuggestion[]
   epoch?: string
   olderCursor?: string
+  newerCount?: number
   epochReset?: boolean
   start: number
   total: number
@@ -324,6 +364,13 @@ export type ConversationResponse = {
   stableDigest?: string | undefined
   hasUnansweredProposal: boolean
   activeQuestionIndex: number | null
+}
+
+export type PendingDescendantCard = {
+  sessionId: string
+  sessionTitle: string
+  item: Extract<ChatItem, { type: 'proposal' | 'todo' }>
+  imageSources?: Record<string, string | null>
 }
 
 export type VibeMode =
@@ -336,6 +383,8 @@ export type SessionActions = {
   message: boolean
   answerQuestion: boolean
   resume?: boolean
+  startup?: 'pending' | 'stuck'
+  startupAt?: string
   resumeDisabledReason?: 'noTmux' | 'workingDirectoryMissing'
   permission?: { approve: boolean; reject: boolean }
   interrupt: boolean

@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -56,13 +58,18 @@ pub(crate) fn register(
     stdout_path: &Path,
 ) -> Result<()> {
     let tasks_root = tasks_dir()?;
-    register_in(
+    let sessions_dir = store::sessions_dir()?;
+    register_if_active_in(
         &tasks_root,
         session_id,
         task_id,
         description,
         command,
         stdout_path,
+        || {
+            Ok(store::load_session_from(&sessions_dir, session_id)?
+                .is_some_and(|session| session.status == super::types::SessionStatus::Ended))
+        },
     )?;
     if let Err(error) = store::touch_session(session_id) {
         let _ = clear_in(&tasks_root, session_id, task_id);
@@ -71,7 +78,32 @@ pub(crate) fn register(
     Ok(())
 }
 
-fn register_in(
+fn register_if_active_in(
+    tasks_root: &Path,
+    session_id: &str,
+    task_id: &str,
+    description: &str,
+    command: &[String],
+    stdout_path: &Path,
+    is_ended: impl FnOnce() -> Result<bool>,
+) -> Result<()> {
+    with_registry_lock(tasks_root, || {
+        // The caller's initial status check can become stale while registration waits here.
+        if is_ended()? {
+            anyhow::bail!("session {session_id} has ended");
+        }
+        register_locked(
+            tasks_root,
+            session_id,
+            task_id,
+            description,
+            command,
+            stdout_path,
+        )
+    })
+}
+
+fn register_locked(
     tasks_root: &Path,
     session_id: &str,
     task_id: &str,
@@ -90,29 +122,27 @@ fn register_in(
         )
     })?;
 
-    with_registry_lock(tasks_root, || {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&marker)
-            .with_context(|| format!("failed to register background task: {}", marker.display()))?;
-        serde_json::to_writer(
-            &mut file,
-            &TaskRecord {
-                parent_pid: Some(std::process::id()),
-                worker_pid: None,
-                command_pid: None,
-                stdout_path: Some(stdout_path.to_path_buf()),
-                description: Some(description.to_owned()),
-                command: Some(command.to_vec()),
-                started_at: Some(Utc::now()),
-            },
-        )?;
-        file.write_all(b"\n")?;
-        file.sync_all()?;
-        Ok(())
-    })
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&marker)
+        .with_context(|| format!("failed to register background task: {}", marker.display()))?;
+    serde_json::to_writer(
+        &mut file,
+        &TaskRecord {
+            parent_pid: Some(std::process::id()),
+            worker_pid: None,
+            command_pid: None,
+            stdout_path: Some(stdout_path.to_path_buf()),
+            description: Some(description.to_owned()),
+            command: Some(command.to_vec()),
+            started_at: Some(Utc::now()),
+        },
+    )?;
+    file.write_all(b"\n")?;
+    file.sync_all()?;
+    Ok(())
 }
 
 pub(crate) fn set_worker_pid(session_id: &str, task_id: &str, pid: u32) -> Result<()> {
@@ -166,6 +196,72 @@ pub(crate) fn has_pending_in(tasks_root: &Path, session_id: &str) -> Result<bool
         store::touch_session(session_id)?;
     }
     Ok(scan.pending)
+}
+
+pub(crate) fn pending_marker_sessions_in(
+    tasks_root: &Path,
+    session_ids: &[&str],
+) -> Result<HashSet<String>> {
+    let session_dirs = session_ids
+        .iter()
+        .map(|session_id| {
+            (
+                OsString::from(crate::shared::hex::encode(session_id.as_bytes())),
+                *session_id,
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    let entries = match fs::read_dir(tasks_root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(HashSet::new()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", tasks_root.display()));
+        }
+    };
+
+    let mut candidates = Vec::new();
+    for entry in entries {
+        let entry = entry
+            .with_context(|| format!("failed to read an entry in {}", tasks_root.display()))?;
+        if let Some(session_id) = session_dirs.get(&entry.file_name()) {
+            match fs::metadata(entry.path()) {
+                Ok(metadata) if metadata.is_dir() => candidates.push(*session_id),
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("failed to inspect {}", entry.path().display()));
+                }
+            }
+        }
+    }
+
+    let mut pending_sessions = HashSet::new();
+    for session_id in candidates {
+        let dir = session_tasks_dir(tasks_root, session_id);
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(error).with_context(|| format!("failed to read {}", dir.display()));
+            }
+        };
+        for entry in entries {
+            let entry =
+                entry.with_context(|| format!("failed to read an entry in {}", dir.display()))?;
+            if entry.file_type()?.is_file()
+                && entry
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension == "pending")
+            {
+                pending_sessions.insert(session_id.to_owned());
+                break;
+            }
+        }
+    }
+
+    Ok(pending_sessions)
 }
 
 pub(crate) struct PendingScan {
@@ -338,73 +434,80 @@ fn pending_tasks_in(tasks_root: &Path, session_id: &str) -> Result<(Vec<PendingT
         return Ok((Vec::new(), false));
     }
     with_registry_lock(tasks_root, || {
-        let dir = session_tasks_dir(tasks_root, session_id);
-        let entries = match fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok((Vec::new(), false));
-            }
-            Err(error) => {
-                return Err(error).with_context(|| format!("failed to read {}", dir.display()));
-            }
-        };
-
-        let mut tasks = Vec::new();
-        let mut stale_cleared = false;
-        for entry in entries {
-            let entry =
-                entry.with_context(|| format!("failed to read an entry in {}", dir.display()))?;
-            let path = entry.path();
-            if !entry.file_type()?.is_file()
-                || !path
-                    .extension()
-                    .is_some_and(|extension| extension == "pending")
-            {
-                continue;
-            }
-
-            match marker_is_pending(&path)? {
-                MarkerState::Pending(record) => {
-                    let Some(task_id) = path.file_stem().and_then(|stem| stem.to_str()) else {
-                        continue;
-                    };
-                    bg_storage::task_id(task_id)?;
-                    let modified = fs::metadata(&path)
-                        .ok()
-                        .and_then(|metadata| metadata.modified().ok());
-                    let elapsed_seconds = modified
-                        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-                        .unwrap_or_default()
-                        .as_secs();
-                    let started_at = record
-                        .as_ref()
-                        .and_then(|record| record.started_at)
-                        .or_else(|| modified.map(DateTime::<Utc>::from))
-                        .unwrap_or_else(Utc::now);
-                    let description = record
-                        .as_ref()
-                        .and_then(|record| record.description.clone())
-                        .unwrap_or_else(|| "Background command".to_owned());
-                    let command = record.as_ref().and_then(|record| record.command.clone());
-                    let stdout_path = record
-                        .and_then(|record| record.stdout_path)
-                        .unwrap_or_else(|| super::bg::stdout_path(task_id));
-                    tasks.push(PendingTask {
-                        id: task_id.to_owned(),
-                        description,
-                        command,
-                        started_at,
-                        elapsed_seconds,
-                        stdout_path,
-                    });
-                }
-                MarkerState::ClearedStale => stale_cleared = true,
-                MarkerState::NotPending => {}
-            }
-        }
-        tasks.sort_by(|left, right| left.id.cmp(&right.id));
-        Ok((tasks, stale_cleared))
+        pending_tasks_locked_in(tasks_root, session_id)
     })
+}
+
+fn pending_tasks_locked_in(
+    tasks_root: &Path,
+    session_id: &str,
+) -> Result<(Vec<PendingTask>, bool)> {
+    let dir = session_tasks_dir(tasks_root, session_id);
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((Vec::new(), false));
+        }
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", dir.display()));
+        }
+    };
+
+    let mut tasks = Vec::new();
+    let mut stale_cleared = false;
+    for entry in entries {
+        let entry =
+            entry.with_context(|| format!("failed to read an entry in {}", dir.display()))?;
+        let path = entry.path();
+        if !entry.file_type()?.is_file()
+            || !path
+                .extension()
+                .is_some_and(|extension| extension == "pending")
+        {
+            continue;
+        }
+
+        match marker_is_pending(&path)? {
+            MarkerState::Pending(record) => {
+                let Some(task_id) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                    continue;
+                };
+                bg_storage::task_id(task_id)?;
+                let modified = fs::metadata(&path)
+                    .ok()
+                    .and_then(|metadata| metadata.modified().ok());
+                let elapsed_seconds = modified
+                    .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+                    .unwrap_or_default()
+                    .as_secs();
+                let started_at = record
+                    .as_ref()
+                    .and_then(|record| record.started_at)
+                    .or_else(|| modified.map(DateTime::<Utc>::from))
+                    .unwrap_or_else(Utc::now);
+                let description = record
+                    .as_ref()
+                    .and_then(|record| record.description.clone())
+                    .unwrap_or_else(|| "Background command".to_owned());
+                let command = record.as_ref().and_then(|record| record.command.clone());
+                let stdout_path = record
+                    .and_then(|record| record.stdout_path)
+                    .unwrap_or_else(|| super::bg::stdout_path(task_id));
+                tasks.push(PendingTask {
+                    id: task_id.to_owned(),
+                    description,
+                    command,
+                    started_at,
+                    elapsed_seconds,
+                    stdout_path,
+                });
+            }
+            MarkerState::ClearedStale => stale_cleared = true,
+            MarkerState::NotPending => {}
+        }
+    }
+    tasks.sort_by(|left, right| left.id.cmp(&right.id));
+    Ok((tasks, stale_cleared))
 }
 
 pub(crate) fn scan_pending_in(tasks_root: &Path, session_id: &str) -> Result<PendingScan> {
@@ -412,6 +515,21 @@ pub(crate) fn scan_pending_in(tasks_root: &Path, session_id: &str) -> Result<Pen
     Ok(PendingScan {
         pending: !tasks.is_empty(),
         stale_cleared,
+    })
+}
+
+/// Keeps the pending-task check and its lifecycle action atomic with task registration.
+pub(crate) fn with_pending_scan_in<T>(
+    tasks_root: &Path,
+    session_id: &str,
+    operation: impl FnOnce(PendingScan) -> Result<T>,
+) -> Result<T> {
+    with_registry_lock(tasks_root, || {
+        let (tasks, stale_cleared) = pending_tasks_locked_in(tasks_root, session_id)?;
+        operation(PendingScan {
+            pending: !tasks.is_empty(),
+            stale_cleared,
+        })
     })
 }
 
@@ -531,6 +649,8 @@ fn with_registry_lock<T>(tasks_root: &Path, operation: impl FnOnce() -> Result<T
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use std::path::PathBuf;
 
     use chrono::{DateTime, Utc};
@@ -538,8 +658,87 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::{PendingTask, REDACTED_CREDENTIAL, marker_path, pending_tasks_in, register_in};
+    use super::{
+        PendingTask, REDACTED_CREDENTIAL, marker_path, pending_marker_sessions_in,
+        pending_tasks_in, register_if_active_in,
+    };
     use crate::shared::hex;
+
+    #[test]
+    fn registration_rechecks_session_status_before_writing_marker() {
+        let tasks_root = TempDir::new().expect("task registry directory should be created");
+        let session_id = "fixture-session";
+        let task_id = uuid::Uuid::new_v4().to_string();
+        let stdout_path = PathBuf::from("/fixture/background.stdout");
+
+        let result = register_if_active_in(
+            tasks_root.path(),
+            session_id,
+            &task_id,
+            "Run synthetic task",
+            &["synthetic-command".to_owned()],
+            &stdout_path,
+            || Ok(true),
+        );
+        let marker = marker_path(tasks_root.path(), session_id, &task_id)
+            .expect("task marker path should be valid");
+
+        assert_eq!(
+            (result.map_err(|error| error.to_string()), marker.exists()),
+            (Err("session fixture-session has ended".to_owned()), false),
+        );
+    }
+
+    #[test]
+    fn pending_marker_scan_returns_only_sessions_with_pending_files() {
+        let tasks_root = TempDir::new().expect("task registry directory should be created");
+        let pending_session = "fixture-pending-session";
+        let empty_session = "fixture-empty-session";
+        let missing_session = "fixture-missing-session";
+        let symlink_session = "fixture-symlink-session";
+        let dangling_symlink_session = "fixture-dangling-symlink-session";
+        let pending_dir = tasks_root
+            .path()
+            .join(hex::encode(pending_session.as_bytes()));
+        let empty_dir = tasks_root
+            .path()
+            .join(hex::encode(empty_session.as_bytes()));
+        std::fs::create_dir_all(&pending_dir).expect("pending session directory should be created");
+        std::fs::create_dir_all(&empty_dir).expect("empty session directory should be created");
+        std::fs::write(pending_dir.join("fixture-task.pending"), "{}")
+            .expect("marker should be written");
+        std::fs::write(empty_dir.join("fixture-task.json"), "{}")
+            .expect("non-marker file should be written");
+        std::os::unix::fs::symlink(
+            &pending_dir,
+            tasks_root
+                .path()
+                .join(hex::encode(symlink_session.as_bytes())),
+        )
+        .expect("session directory symlink should be created");
+        std::os::unix::fs::symlink(
+            tasks_root.path().join("fixture-missing-target"),
+            tasks_root
+                .path()
+                .join(hex::encode(dangling_symlink_session.as_bytes())),
+        )
+        .expect("dangling session directory symlink should be created");
+
+        assert_eq!(
+            pending_marker_sessions_in(
+                tasks_root.path(),
+                &[
+                    pending_session,
+                    empty_session,
+                    missing_session,
+                    symlink_session,
+                    dangling_symlink_session,
+                ],
+            )
+            .expect("pending markers should be scanned"),
+            HashSet::from([pending_session.to_owned(), symlink_session.to_owned()]),
+        );
+    }
 
     #[test]
     fn pending_task_listing_returns_registered_task_details() {
@@ -547,13 +746,14 @@ mod tests {
         let session_id = "fixture-session";
         let task_id = uuid::Uuid::new_v4().to_string();
         let stdout_path = PathBuf::from("/fixture/background.stdout");
-        register_in(
+        register_if_active_in(
             tasks_root.path(),
             session_id,
             &task_id,
             "Run synthetic task",
             &["synthetic-command".to_owned(), "--flag".to_owned()],
             &stdout_path,
+            || Ok(false),
         )
         .expect("background task should be registered");
 

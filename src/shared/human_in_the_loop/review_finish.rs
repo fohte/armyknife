@@ -202,6 +202,8 @@ pub(crate) fn wait_for_finish_ack(reader: &mut File, timeout: Duration) -> io::R
                 "review process did not acknowledge the finish request",
             ));
         }
+        // This polls the FIFO for the ack byte; poll(2) or kqueue readiness can wake the read.
+        // ast-grep-ignore: no-polling-timer
         std::thread::sleep(super::FIFO_POLL_INTERVAL);
     }
 }

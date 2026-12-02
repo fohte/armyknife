@@ -6,36 +6,41 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use serde_json::Value;
 
+use crate::commands::agent::error::CcError;
 #[cfg(test)]
 use crate::commands::agent::store::{WatchWebPeerOutMessage, WatchWebQueuedPrompt};
-use crate::commands::agent::types::Engine;
-#[cfg(test)]
-use crate::commands::agent::types::Session;
+use crate::commands::agent::types::{Engine, Session};
 #[cfg(test)]
 use axum::Router;
 
 pub(super) mod answer_images;
+mod around;
 mod background_task_outputs;
 mod background_tasks;
 mod command_source;
 mod conversation;
+mod epoch_cursor;
 mod incremental;
 mod items;
+mod messages_api;
 mod parser;
 mod pending_permissions;
 mod proposals;
 mod question_preview;
 mod questions;
 pub(in crate::commands::agent::watch_web) mod queued_prompt;
+pub(in crate::commands::agent::watch_web) mod queued_prompt_delivery;
 mod range;
 mod routes;
 mod skill_suggestions;
 mod subagent_reports;
 mod transcript_path;
+mod withdrawal;
 
 pub(super) use self::conversation::conversation_contains_markdown_source;
-#[cfg(test)]
-use self::conversation::load_conversation_with_queued_prompts;
+use self::conversation::{
+    load_conversation_with_initial_tail_window, load_conversation_with_queued_prompts,
+};
 use self::items::FileAttachmentOrigin;
 pub(super) use self::items::{BackgroundTask, BackgroundTaskKind, SkillSuggestion};
 use self::items::{
@@ -52,7 +57,10 @@ pub(super) use self::pending_permissions::{
 use self::questions::QuestionChoice;
 use self::questions::{QuestionPrompt, question_item_from_input};
 use self::routes::MessagesRouteState;
-pub(super) use self::routes::{RouteLoaders, routes_with_proposals_and_peer_out_messages};
+pub(super) use self::routes::{
+    PendingSessionCards, RouteLoaders, routes_with_proposals_and_peer_out_messages,
+};
+use self::withdrawal::session_ended_at;
 
 pub(in crate::commands::agent::watch_web) mod action_event;
 mod cache;
@@ -124,6 +132,93 @@ fn load_messages_with(
         load_conversation_with_queued_prompts(session_id, load_session, |_| Ok(None), &loaders)?
             .map(|conversation| conversation.messages),
     )
+}
+
+pub(super) fn last_message_id(session_id: &str, user_message: bool) -> Result<Option<String>> {
+    let sessions_dir = crate::commands::agent::store::sessions_dir()?;
+    last_message_id_from(&sessions_dir, session_id, user_message)
+}
+
+fn last_message_id_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    user_message: bool,
+) -> Result<Option<String>> {
+    last_message_id_with(
+        session_id,
+        |id| crate::commands::agent::store::load_session_from(sessions_dir, id),
+        |id| crate::commands::agent::store::watch_web_user_marker_from(sessions_dir, id),
+        user_message,
+    )
+}
+
+fn last_message_id_with(
+    session_id: &str,
+    mut load_session: impl FnMut(&str) -> Result<Option<Session>>,
+    load_user_marker: impl FnOnce(&str) -> Result<Option<String>>,
+    user_message: bool,
+) -> Result<Option<String>> {
+    let session =
+        load_session(session_id)?.ok_or_else(|| CcError::SessionNotFound(session_id.to_owned()))?;
+    let user_marker = if session.engine == Engine::Claude {
+        load_user_marker(session_id)?
+    } else {
+        None
+    };
+    let loaders = RouteLoaders::new(
+        |_| Ok(Vec::new()),
+        |_| Ok(Vec::new()),
+        |_, _| Ok(()),
+        |_| Ok(Vec::new()),
+    );
+    let cached_session = session.clone();
+    let mut session_loader = |id: &str| {
+        if id == session_id {
+            Ok(Some(cached_session.clone()))
+        } else {
+            load_session(id)
+        }
+    };
+    let conversation = load_conversation_with_initial_tail_window(
+        session_id,
+        &mut session_loader,
+        |_| Ok(user_marker.clone()),
+        &loaders,
+        range::INITIAL_EPOCH_MESSAGE_COUNT,
+    )?;
+
+    if let Some(message_id) = conversation
+        .as_ref()
+        .and_then(|conversation| latest_message_id(&conversation.messages, user_message))
+    {
+        return Ok(message_id);
+    }
+    if session.engine != Engine::Claude {
+        return Ok(None);
+    }
+
+    let conversation = load_conversation_with_queued_prompts(
+        session_id,
+        &mut session_loader,
+        |_| Ok(user_marker.clone()),
+        &loaders,
+    )?;
+    Ok(conversation
+        .and_then(|conversation| latest_message_id(&conversation.messages, user_message))
+        .flatten())
+}
+
+fn latest_message_id(messages: &[ChatItem], user_message: bool) -> Option<Option<String>> {
+    messages
+        .iter()
+        .rev()
+        .find_map(|item| match (user_message, item) {
+            (true, ChatItem::User { id, .. } | ChatItem::UserWithContent { id, .. }) => {
+                Some(id.clone())
+            }
+            (false, ChatItem::Assistant { id, .. }) => Some(id.clone()),
+            _ => None,
+        })
 }
 
 pub(in crate::commands::agent::watch_web::messages) struct TranscriptInput<'a> {
@@ -232,15 +327,15 @@ mod tests {
     use super::cache::{MessageCache, TranscriptChange};
     use super::{
         ChatItem, MAX_PERMISSION_COMMAND_BYTES, QuestionChoice, QuestionPrompt, RouteLoaders,
-        load_conversation_with_queued_prompts, load_messages_with,
-        routes_with_proposals_and_peer_out_messages,
+        last_message_id_from, last_message_id_with, load_conversation_with_queued_prompts,
+        load_messages_with, routes_with_proposals_and_peer_out_messages,
         routes_with_queued_prompts_and_peer_out_messages,
     };
     use crate::commands::agent::store::{
         AgentFile, AgentProposal, AgentTodo, PermissionDeniedOperation, PermissionRequestData,
         ProposalResolution, TodoResolution, WatchWebPeerOutMessage, WatchWebQueuedPrompt,
     };
-    use crate::commands::agent::types::{Engine, MAIN_THREAD_AGENT_KEY, Session};
+    use crate::commands::agent::types::{Engine, MAIN_THREAD_AGENT_KEY, Session, SessionStatus};
     use crate::shared::config::Config;
 
     fn stored_session() -> Session {
@@ -263,6 +358,189 @@ mod tests {
             |_, _| Ok(()),
             |_| Ok(Vec::new()),
         )
+    }
+
+    struct MessageLinkFixture {
+        _directory: tempfile::TempDir,
+        session: Session,
+    }
+
+    #[fixture]
+    fn message_link_fixture(#[default(Engine::Claude)] engine: Engine) -> MessageLinkFixture {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = directory.path().join("fixture-transcript.jsonl");
+        let transcript = match engine {
+            Engine::Claude => indoc::indoc! {r#"
+                {"type":"user","uuid":"fixture-user-first","origin":{"kind":"human"},"timestamp":"2026-01-01T00:00:01Z","message":{"content":"First request."}}
+                {"type":"assistant","uuid":"fixture-assistant-first","timestamp":"2026-01-01T00:00:02Z","message":{"content":[{"type":"text","text":"First response."}]}}
+                {"type":"user","uuid":"fixture-user-last","origin":{"kind":"human"},"timestamp":"2026-01-01T00:00:03Z","message":{"content":"Latest request."}}
+                {"type":"assistant","uuid":"fixture-assistant-last","timestamp":"2026-01-01T00:00:04Z","message":{"content":[{"type":"text","text":"Latest response."},{"type":"text","text":"More response."}]}}
+            "#},
+            Engine::Codex => indoc::indoc! {r#"
+                {"type":"turn_context","payload":{"turn_id":"fixture-turn-first"}}
+                {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":"First request."}}}
+                {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"First response."}]}}
+                {"type":"turn_context","payload":{"turn_id":"fixture-turn-last"}}
+                {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":"Latest request."}}}
+                {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Latest response."}]}}
+            "#},
+        };
+        std::fs::write(&transcript_path, transcript).unwrap();
+
+        MessageLinkFixture {
+            _directory: directory,
+            session: Session {
+                engine,
+                transcript_path: Some(transcript_path),
+                ..stored_session()
+            },
+        }
+    }
+
+    #[rstest]
+    #[case::claude_latest_assistant(Engine::Claude, false, "fixture-assistant-last:1")]
+    #[case::claude_latest_user(Engine::Claude, true, "fixture-user-last")]
+    #[case::codex_latest_assistant(Engine::Codex, false, "fixture-turn-last:1")]
+    #[case::codex_latest_user(Engine::Codex, true, "fixture-turn-last:0")]
+    fn message_link_uses_watch_web_message_ids(
+        #[case] engine: Engine,
+        #[case] user_message: bool,
+        #[case] expected_id: &str,
+    ) {
+        let fixture = message_link_fixture(engine);
+        let actual = last_message_id_with(
+            "fixture-session",
+            |id| Ok((id == "fixture-session").then(|| fixture.session.clone())),
+            |_| Ok(None),
+            user_message,
+        )
+        .unwrap();
+
+        assert_eq!(actual, Some(expected_id.to_owned()));
+    }
+
+    #[test]
+    fn message_link_does_not_fall_back_from_a_newest_message_without_id() {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = directory.path().join("fixture-transcript.jsonl");
+        let transcript = indoc::indoc! {r#"
+            {"type":"turn_context","payload":{"turn_id":"fixture-turn-earlier"}}
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Earlier response."}]}}
+            {"type":"turn_context","payload":{}}
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Latest response without an ID."}]}}
+        "#};
+        std::fs::write(&transcript_path, transcript).unwrap();
+        let session = Session {
+            engine: Engine::Codex,
+            transcript_path: Some(transcript_path),
+            ..stored_session()
+        };
+
+        let actual = last_message_id_with(
+            "fixture-session",
+            |id| Ok((id == "fixture-session").then(|| session.clone())),
+            |_| Ok(None),
+            false,
+        )
+        .unwrap();
+
+        assert_eq!(actual, None);
+    }
+
+    #[test]
+    fn message_link_includes_marked_peer_deliveries_as_user_messages() {
+        let fixture = message_link_fixture(Engine::Claude);
+        crate::commands::agent::store::save_session_to(fixture._directory.path(), &fixture.session)
+            .unwrap();
+        let user_marker = crate::commands::agent::store::ensure_watch_web_user_marker_from(
+            fixture._directory.path(),
+            "fixture-session",
+        )
+        .unwrap();
+        let transcript = json!({
+            "type": "user",
+            "uuid": "fixture-watch-web-user",
+            "parentUuid": null,
+            "isMeta": true,
+            "origin": {"kind": "peer", "from": "unknown"},
+            "timestamp": "2026-01-01T00:00:01Z",
+            "message": {
+                "content": crate::commands::agent::watch_web_user_marker::prefix_message(
+                    &user_marker,
+                    "Latest request from watch-web.",
+                ),
+            },
+        })
+        .to_string();
+        std::fs::write(
+            fixture.session.transcript_path.as_ref().unwrap(),
+            transcript,
+        )
+        .unwrap();
+
+        let actual =
+            last_message_id_from(fixture._directory.path(), "fixture-session", true).unwrap();
+
+        assert_eq!(actual, Some("fixture-watch-web-user".to_owned()));
+    }
+
+    #[test]
+    fn message_link_falls_back_to_full_claude_transcript_when_user_is_outside_tail_window() {
+        let fixture = message_link_fixture(Engine::Claude);
+        let mut records = vec![
+            json!({
+                "type": "user",
+                "uuid": "fixture-user-outside-tail",
+                "parentUuid": null,
+                "origin": {"kind": "human"},
+                "timestamp": "2026-01-01T00:00:00Z",
+                "message": {"content": "Earlier request."},
+            })
+            .to_string(),
+        ];
+        let mut parent_uuid = "fixture-user-outside-tail".to_owned();
+        for index in 0..super::range::INITIAL_EPOCH_MESSAGE_COUNT {
+            let uuid = format!("fixture-assistant-{index}");
+            records.push(
+                json!({
+                    "type": "assistant",
+                    "uuid": uuid,
+                    "parentUuid": parent_uuid,
+                    "timestamp": "2026-01-01T00:00:01Z",
+                    "message": {
+                        "content": [{
+                            "type": "text",
+                            "text": format!("Assistant response {index}."),
+                        }],
+                    },
+                })
+                .to_string(),
+            );
+            parent_uuid = uuid;
+        }
+        std::fs::write(
+            fixture.session.transcript_path.as_ref().unwrap(),
+            records.join("\n"),
+        )
+        .unwrap();
+
+        let actual = last_message_id_with(
+            "fixture-session",
+            |id| Ok((id == "fixture-session").then(|| fixture.session.clone())),
+            |_| Ok(None),
+            true,
+        )
+        .unwrap();
+
+        assert_eq!(actual, Some("fixture-user-outside-tail".to_owned()));
+    }
+
+    #[test]
+    fn message_link_reports_when_session_does_not_exist() {
+        let error =
+            last_message_id_with("fixture-session", |_| Ok(None), |_| Ok(None), false).unwrap_err();
+
+        assert_eq!(error.to_string(), "Session not found: fixture-session");
     }
 
     struct OlderPageFixture {
@@ -390,6 +668,7 @@ mod tests {
         assert_eq!(
             conversation.messages,
             vec![ChatItem::Assistant {
+                id: None,
                 text: "Recovered conversation.".to_string(),
             }],
         );
@@ -1046,11 +1325,29 @@ mod tests {
         writeln!(transcript, "{appended_record}").unwrap();
         let appended = message_response(&router).await;
 
+        let expected_first_message = if use_codex_transcript {
+            json!({"type": "assistant", "text": "First response."})
+        } else {
+            json!({
+                "type": "assistant",
+                "id": "fixture-first-record",
+                "text": "First response.",
+            })
+        };
+        let expected_appended_message = if use_codex_transcript {
+            json!({"type": "assistant", "text": "Appended response."})
+        } else {
+            json!({
+                "type": "assistant",
+                "id": "fixture-appended-record",
+                "text": "Appended response.",
+            })
+        };
         let expected_first = (
             StatusCode::OK,
             Some("application/json".to_string()),
             json!({
-                "messages": [{"type": "assistant", "text": "First response."}],
+                "messages": [expected_first_message.clone()],
                 "backgroundTasks": [],
                 "start": 0,
                 "total": 1,
@@ -1063,8 +1360,8 @@ mod tests {
             Some("application/json".to_string()),
             json!({
                 "messages": [
-                    {"type": "assistant", "text": "First response."},
-                    {"type": "assistant", "text": "Appended response."},
+                    expected_first_message,
+                    expected_appended_message,
                 ],
                 "backgroundTasks": [],
                 "start": 0,
@@ -1718,6 +2015,7 @@ mod tests {
             answer: None,
             resolved_at: None,
             resolution: None,
+            withdrawal_reason: None,
             comment: None,
         }));
         let proposal_loader = Arc::clone(&proposal);
@@ -1779,6 +2077,352 @@ mod tests {
                     Some("application/json".to_string()),
                     json!({"messages":[{"type":"proposal","seq":1,"title":"Sample proposal","summary":null,"options":[{"label":"Option A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Option B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":true,"resolution":"withdrawn","comment":"The decision changed."}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null})
                 ),
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn parent_messages_show_pending_cards_from_stopped_descendants_until_resolved() {
+        let created_at = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let proposal = Arc::new(Mutex::new(AgentProposal {
+            session_id: "child-session".to_string(),
+            seq: 1,
+            body: r#"{"title":"Choose a retry policy","summary":null,"options":[{"label":"Retry once","description":null,"pros":[],"cons":[],"recommended":false}]}"#.to_string(),
+            created_at,
+            answer: None,
+            resolved_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        }));
+        let child_proposal = Arc::clone(&proposal);
+        let todo_created_at = created_at;
+        let todo = Arc::new(Mutex::new(AgentTodo {
+            session_id: "child-session".to_string(),
+            seq: 2,
+            title: "Verify the retry flow".to_string(),
+            detail: Some("Check that one retry reaches fallback.".to_string()),
+            folded: false,
+            added_folded: false,
+            created_at: todo_created_at,
+            completed_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        }));
+        let child_todo = Arc::clone(&todo);
+        let mut child = stored_session();
+        child.session_id = "child-session".to_string();
+        child.label = Some("Update retry strategy".to_string());
+        child.status = SessionStatus::Stopped;
+        child.ancestor_session_ids = vec!["fixture-session".to_string()];
+        let router = routes_with_proposals_and_peer_out_messages(
+            |id| Ok((id == "fixture-session").then(stored_session)),
+            |_| Ok(None),
+            RouteLoaders::new(
+                |_| Ok(Vec::new()),
+                |_| Ok(Vec::new()),
+                |_, _| Ok(()),
+                move |id| {
+                    let proposals = match id {
+                        "child-session" => vec![child_proposal.lock().unwrap().clone()],
+                        _ => Vec::new(),
+                    };
+                    Ok(proposals)
+                },
+            )
+            .with_todo_loader(move |id| {
+                Ok((id == "child-session")
+                    .then(|| child_todo.lock().unwrap().clone())
+                    .into_iter()
+                    .collect())
+            })
+            .with_session_list_loader(move || Ok(vec![stored_session(), child.clone()])),
+        );
+
+        let pending = message_response(&router).await;
+        proposal.lock().unwrap().resolved_at = Some(created_at);
+        proposal.lock().unwrap().answer = Some(r#"{"choice":0,"comment":null}"#.to_string());
+        let resolved = message_response(&router).await;
+        proposal.lock().unwrap().answer = None;
+        proposal.lock().unwrap().resolution = Some(ProposalResolution::Withdrawn);
+        proposal.lock().unwrap().comment = Some("No longer needed.".to_string());
+        let withdrawn = message_response(&router).await;
+        todo.lock().unwrap().completed_at = Some(created_at);
+        let completed = message_response(&router).await;
+
+        assert_eq!(
+            (pending, resolved, withdrawn, completed),
+            (
+                (
+                    StatusCode::OK,
+                    Some("application/json".to_string()),
+                    json!({
+                        "messages": [],
+                        "pendingDescendantCards": [{
+                            "sessionId": "child-session",
+                            "sessionTitle": "Update retry strategy",
+                            "item": {
+                                "type": "proposal",
+                                "seq": 1,
+                                "title": "Choose a retry policy",
+                                "summary": null,
+                                "options": [{
+                                    "label": "Retry once",
+                                    "description": null,
+                                    "pros": [],
+                                    "cons": [],
+                                    "recommended": false
+                                }],
+                                "answer": null,
+                                "resolved": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }, {
+                            "sessionId": "child-session",
+                            "sessionTitle": "Update retry strategy",
+                            "item": {
+                                "type": "todo",
+                                "seq": 2,
+                                "title": "Verify the retry flow",
+                                "detail": "Check that one retry reaches fallback.",
+                                "completed": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }],
+                        "backgroundTasks": [],
+                        "start": 0,
+                        "total": 0,
+                        "hasUnansweredProposal": false,
+                        "activeQuestionIndex": null
+                    })
+                ),
+                (
+                    StatusCode::OK,
+                    Some("application/json".to_string()),
+                    json!({
+                        "messages": [],
+                        "pendingDescendantCards": [{
+                            "sessionId": "child-session",
+                            "sessionTitle": "Update retry strategy",
+                            "item": {
+                                "type": "todo",
+                                "seq": 2,
+                                "title": "Verify the retry flow",
+                                "detail": "Check that one retry reaches fallback.",
+                                "completed": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }],
+                        "backgroundTasks": [],
+                        "start": 0,
+                        "total": 0,
+                        "hasUnansweredProposal": false,
+                        "activeQuestionIndex": null
+                    })
+                ),
+                (
+                    StatusCode::OK,
+                    Some("application/json".to_string()),
+                    json!({
+                        "messages": [],
+                        "pendingDescendantCards": [{
+                            "sessionId": "child-session",
+                            "sessionTitle": "Update retry strategy",
+                            "item": {
+                                "type": "todo",
+                                "seq": 2,
+                                "title": "Verify the retry flow",
+                                "detail": "Check that one retry reaches fallback.",
+                                "completed": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }],
+                        "backgroundTasks": [],
+                        "start": 0,
+                        "total": 0,
+                        "hasUnansweredProposal": false,
+                        "activeQuestionIndex": null
+                    })
+                ),
+                (
+                    StatusCode::OK,
+                    Some("application/json".to_string()),
+                    json!({
+                        "messages": [],
+                        "backgroundTasks": [],
+                        "start": 0,
+                        "total": 0,
+                        "hasUnansweredProposal": false,
+                        "activeQuestionIndex": null
+                    })
+                ),
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn descendant_card_load_failure_does_not_hide_parent_messages() {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = directory.path().join("parent.jsonl");
+        std::fs::write(
+            &transcript_path,
+            br#"{"type":"assistant","message":{"content":[{"type":"text","text":"Parent conversation remains visible."}]}}"#,
+        )
+        .unwrap();
+        let mut parent = stored_session();
+        parent.transcript_path = Some(transcript_path);
+        let mut child = stored_session();
+        child.session_id = "child-session".to_string();
+        child.ancestor_session_ids = vec!["fixture-session".to_string()];
+        let parent_for_lookup = parent.clone();
+        let parent_for_list = parent.clone();
+        let router = routes_with_proposals_and_peer_out_messages(
+            move |id| Ok((id == "fixture-session").then(|| parent_for_lookup.clone())),
+            |_| Ok(None),
+            RouteLoaders::new(
+                |_| Ok(Vec::new()),
+                |_| Ok(Vec::new()),
+                |_, _| Ok(()),
+                |id| {
+                    if id == "child-session" {
+                        anyhow::bail!("proposal store unavailable");
+                    }
+                    Ok(Vec::new())
+                },
+            )
+            .with_session_list_loader(move || Ok(vec![parent_for_list.clone(), child.clone()])),
+        );
+
+        assert_eq!(
+            message_response(&router).await,
+            (
+                StatusCode::OK,
+                Some("application/json".to_string()),
+                json!({
+                    "messages": [{
+                        "type": "assistant",
+                        "text": "Parent conversation remains visible."
+                    }],
+                    "backgroundTasks": [],
+                    "start": 0,
+                    "total": 1,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null
+                })
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn parent_messages_include_pending_cards_from_ended_descendants() {
+        let created_at = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let proposal = AgentProposal {
+            session_id: "ended-child-session".to_string(),
+            seq: 4,
+            body: r#"{"title":"Review the final report","summary":null,"options":[{"label":"Share","description":null,"pros":[],"cons":[],"recommended":false}]}"#.to_string(),
+            created_at,
+            answer: None,
+            resolved_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        };
+        let todo = AgentTodo {
+            session_id: "ended-child-session".to_string(),
+            seq: 5,
+            title: "Check the final report".to_string(),
+            detail: Some("Verify the summary before sharing it.".to_string()),
+            folded: false,
+            added_folded: false,
+            created_at,
+            completed_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        };
+        let mut ended_child = stored_session();
+        ended_child.session_id = "ended-child-session".to_string();
+        ended_child.label = Some("Prepare the final report".to_string());
+        ended_child.status = SessionStatus::Ended;
+        ended_child.ancestor_session_ids = vec!["fixture-session".to_string()];
+        let router = routes_with_proposals_and_peer_out_messages(
+            |id| Ok((id == "fixture-session").then(stored_session)),
+            |_| Ok(None),
+            RouteLoaders::new(
+                |_| Ok(Vec::new()),
+                |_| Ok(Vec::new()),
+                |_, _| Ok(()),
+                move |id| {
+                    Ok((id == "ended-child-session")
+                        .then(|| proposal.clone())
+                        .into_iter()
+                        .collect())
+                },
+            )
+            .with_todo_loader(move |id| {
+                Ok((id == "ended-child-session")
+                    .then(|| todo.clone())
+                    .into_iter()
+                    .collect())
+            })
+            .with_session_list_loader(move || Ok(vec![stored_session(), ended_child.clone()])),
+        );
+
+        assert_eq!(
+            message_response(&router).await,
+            (
+                StatusCode::OK,
+                Some("application/json".to_string()),
+                json!({
+                    "messages": [],
+                    "pendingDescendantCards": [{
+                            "sessionId": "ended-child-session",
+                            "sessionTitle": "Prepare the final report",
+                            "item": {
+                                "type": "proposal",
+                                "seq": 4,
+                                "title": "Review the final report",
+                                "summary": null,
+                                "options": [{
+                                    "label": "Share",
+                                    "description": null,
+                                    "pros": [],
+                                    "cons": [],
+                                    "recommended": false
+                                }],
+                                "answer": null,
+                                "resolved": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }, {
+                        "sessionId": "ended-child-session",
+                        "sessionTitle": "Prepare the final report",
+                        "item": {
+                            "type": "todo",
+                            "seq": 5,
+                            "title": "Check the final report",
+                            "detail": "Verify the summary before sharing it.",
+                            "completed": false,
+                            "resolution": null,
+                            "comment": null
+                        }
+                    }],
+                    "backgroundTasks": [],
+                    "start": 0,
+                    "total": 0,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null
+                })
             ),
         );
     }
@@ -1855,6 +2499,7 @@ mod tests {
             answer: resolved.then(|| r#"{"choice":0,"comment":"Keep option A."}"#.to_string()),
             resolved_at: resolved.then_some(created_at),
             resolution: None,
+            withdrawal_reason: None,
             comment: None,
         };
 
@@ -1926,6 +2571,7 @@ mod tests {
                 created_at: epoch,
                 completed_at: None,
                 resolution: None,
+                withdrawal_reason: None,
                 comment: None,
             },
             AgentTodo {
@@ -1938,6 +2584,7 @@ mod tests {
                 created_at: epoch,
                 completed_at: Some(epoch),
                 resolution: Some(TodoResolution::Completed),
+                withdrawal_reason: None,
                 comment: Some("Done".to_string()),
             },
         ]));
@@ -2130,6 +2777,135 @@ mod tests {
         (status, content_type, serde_json::from_str(&body).unwrap())
     }
 
+    fn expected_transcript_messages(indices: std::ops::Range<usize>) -> Vec<serde_json::Value> {
+        indices
+            .map(|index| {
+                let turn = index / 2;
+                if index.is_multiple_of(2) {
+                    let id = format!("fixture-user-{turn}");
+                    json!({
+                        "type": "user",
+                        "id": id,
+                        "rewindId": id,
+                        "text": format!("Fixture user message {turn}"),
+                    })
+                } else {
+                    json!({
+                        "type": "assistant",
+                        "id": format!("fixture-assistant-{turn}"),
+                        "text": format!("Fixture assistant message {turn}"),
+                    })
+                }
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn messages_route_returns_around_window_for_message_outside_initial_tail() {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = directory.path().join("fixture.jsonl");
+        let mut previous_id = None;
+        let mut records = Vec::new();
+        for turn in 0..125 {
+            let user_id = format!("fixture-user-{turn}");
+            records.push(
+                json!({
+                    "type": "user",
+                    "uuid": user_id,
+                    "parentUuid": previous_id,
+                    "origin": {"kind": "human"},
+                    "message": {"content": format!("Fixture user message {turn}")},
+                })
+                .to_string(),
+            );
+            let assistant_id = format!("fixture-assistant-{turn}");
+            records.push(
+                json!({
+                    "type": "assistant",
+                    "uuid": assistant_id,
+                    "parentUuid": user_id,
+                    "message": {"content": [{"type": "text", "text": format!("Fixture assistant message {turn}")}]},
+                })
+                .to_string(),
+            );
+            previous_id = Some(assistant_id);
+        }
+        std::fs::write(&transcript_path, records.join("\n")).unwrap();
+
+        let mut session = stored_session();
+        session.engine = Engine::Claude;
+        session.transcript_path = Some(transcript_path);
+        let router = routes_with_queued_prompts_and_peer_out_messages(
+            move |id| Ok((id == "fixture-session").then(|| session.clone())),
+            |_| Ok(None),
+            |_| Ok(Vec::new()),
+            |_| Ok(Vec::new()),
+            |_, _| Ok(()),
+        );
+        let (status, content_type, mut response) =
+            message_response_with_query(&router, "?around=fixture-user-25").await;
+        let epoch_token = response["epoch"].as_str().unwrap().to_owned();
+        let epoch = response["epoch"].as_str().map(|_| "epoch");
+        let older_cursor = response["olderCursor"].as_str().map(|_| "epoch");
+        let stable_digest = response["stableDigest"].as_str().map(|_| "digest");
+        response["epoch"] = json!(epoch);
+        response["olderCursor"] = json!(older_cursor);
+        response["stableDigest"] = json!(stable_digest);
+        let expected_messages = expected_transcript_messages(30..71);
+
+        assert_eq!(
+            (status, content_type, response),
+            (
+                StatusCode::OK,
+                Some("application/json".to_owned()),
+                json!({
+                    "messages": expected_messages,
+                    "backgroundTasks": [],
+                    "start": 0,
+                    "total": 220,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                    "stableStart": 0,
+                    "stableEnd": 21,
+                    "stableDigest": "digest",
+                    "epoch": "epoch",
+                    "olderCursor": "epoch",
+                    "newerCount": 179,
+                }),
+            ),
+        );
+
+        let (newer_status, newer_content_type, mut newer_response) =
+            message_response_with_query(&router, &format!("?from=41&limit=10&epoch={epoch_token}"))
+                .await;
+        let newer_epoch = newer_response["epoch"].as_str().map(|_| "epoch");
+        let newer_older_cursor = newer_response["olderCursor"].as_str().map(|_| "epoch");
+        let newer_stable_digest = newer_response["stableDigest"].as_str().map(|_| "digest");
+        newer_response["epoch"] = json!(newer_epoch);
+        newer_response["olderCursor"] = json!(newer_older_cursor);
+        newer_response["stableDigest"] = json!(newer_stable_digest);
+        let newer_messages = expected_transcript_messages(71..81);
+
+        assert_eq!(
+            (newer_status, newer_content_type, newer_response),
+            (
+                StatusCode::OK,
+                Some("application/json".to_owned()),
+                json!({
+                    "messages": newer_messages,
+                    "backgroundTasks": [],
+                    "start": 41,
+                    "total": 220,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                    "stableDigest": null,
+                    "epoch": "epoch",
+                    "olderCursor": "epoch",
+                }),
+            ),
+        );
+    }
+
     #[rstest]
     #[case::before_requires_limit("/sessions/fixture-session/messages?before=2")]
     #[case::from_rejects_limit("/sessions/fixture-session/messages?from=2&limit=1")]
@@ -2142,6 +2918,16 @@ mod tests {
     #[case::stable_end_must_not_precede_start(
         "/sessions/fixture-session/messages?from=1&stableStart=1&stableEnd=0&stableDigest=fixture"
     )]
+    #[case::around_rejects_range_parameters(
+        "/sessions/fixture-session/messages?around=fixture-message&limit=20"
+    )]
+    #[case::around_rejects_from_epoch(
+        "/sessions/fixture-session/messages?around=fixture-message&from=2&epoch=fixture-epoch"
+    )]
+    #[case::around_rejects_epoch_older_cursor(
+        "/sessions/fixture-session/messages?around=fixture-message&limit=20&epoch=fixture-epoch&olderCursor=fixture-epoch"
+    )]
+    #[case::around_rejects_empty_id("/sessions/fixture-session/messages?around=")]
     #[tokio::test]
     async fn messages_route_rejects_incompatible_range_parameters(#[case] uri: &str) {
         let session = stored_session();
@@ -2169,8 +2955,10 @@ mod tests {
             message_id: Some(format!("fixture-message-{id}")),
             content: content.to_string(),
             action_event_kind: None,
+            action_event_data: None,
             attachments: vec![],
             resolved: false,
+            receiver_pid: None,
             sent_at: chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
                 .unwrap()
                 .with_timezone(&chrono::Utc),
@@ -3385,6 +4173,7 @@ mod tests {
             answer: None,
             resolved_at: None,
             resolution: None,
+            withdrawal_reason: None,
             comment: None,
         };
         let pending_todo = AgentTodo {
@@ -3397,6 +4186,7 @@ mod tests {
             created_at: old_created_at,
             completed_at: None,
             resolution: None,
+            withdrawal_reason: None,
             comment: None,
         };
         let pending_denial = PermissionDeniedOperation {
@@ -4378,6 +5168,7 @@ mod tests {
                 "messages": [
                     {
                         "type": "user",
+                        "id": "fixture-prompt-row",
                         "text": "Watch the fixture build.",
                         "rewindId": "fixture-prompt-row",
                     },

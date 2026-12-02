@@ -50,8 +50,10 @@ mod side_effects;
 mod stop;
 mod title_generation;
 mod tmux_cleanup_hooks;
+mod transcript_path;
 mod unreported_stop;
 mod vibe;
+mod watch_web;
 mod work_type;
 
 /// Delay between retries when waiting for transcript to be updated.
@@ -239,8 +241,12 @@ pub(super) fn mark_session_ended_after_close(session_id: &str) -> Result<()> {
 
 pub(super) fn mark_session_ended_after_close_if_unchanged(
     expected_session: &Session,
+    recheck_pending_work: bool,
 ) -> Result<bool> {
-    session_lifecycle::mark_session_ended_after_close_if_unchanged(expected_session)
+    session_lifecycle::mark_session_ended_after_close_if_unchanged(
+        expected_session,
+        recheck_pending_work,
+    )
 }
 
 /// Ends prior sessions attached to `pane_id` when another session takes it.
@@ -348,7 +354,12 @@ fn new_session_record(
         web_uis: Vec::new(),
         pending_human_review_ids: Default::default(),
         cwd: input.cwd.clone(),
-        transcript_path: input.transcript_path.clone(),
+        transcript_path: transcript_path::for_hook(
+            input.engine,
+            input.agent_id.as_deref(),
+            input.transcript_path.as_deref(),
+            None,
+        ),
         tty: None,
         tmux_info,
         status,
@@ -632,12 +643,14 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
                 |cwd| {
                     let mut model = None;
                     let mut effort = None;
-                    let metadata_update = session_metadata::collect(
-                        event,
-                        &input,
-                        None,
+                    let transcript_path = transcript_path::for_hook(
+                        input.engine,
+                        input.agent_id.as_deref(),
                         input.transcript_path.as_deref(),
+                        None,
                     );
+                    let metadata_update =
+                        session_metadata::collect(event, &input, None, transcript_path.as_deref());
                     if !metadata_update.apply(&mut model, &mut effort) && !is_watch_web_launch {
                         return None;
                     }
@@ -660,24 +673,32 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
             )?;
             let session_lock = initialized.lock;
             if let Some(mut existing_session) = initialized.existing_session {
-                let transcript_path = input
-                    .transcript_path
-                    .as_deref()
-                    .or(existing_session.transcript_path.as_deref());
+                let pending_tasks_cleared = session_start::clear_pending_tasks_for_new_process(
+                    &mut existing_session,
+                    input.engine,
+                    input.source.as_deref(),
+                );
+                let transcript_path = transcript_path::for_hook(
+                    input.engine,
+                    input.agent_id.as_deref(),
+                    input.transcript_path.as_deref(),
+                    existing_session.transcript_path.as_deref(),
+                );
                 let metadata_update = session_metadata::collect(
                     event,
                     &input,
                     existing_session.model.as_deref(),
-                    transcript_path,
+                    transcript_path.as_deref(),
                 );
                 let metadata_changed = metadata_update
                     .apply(&mut existing_session.model, &mut existing_session.effort);
                 ensure_watch_web_user_marker(&session_lock, event, input.engine)?;
-                if metadata_changed {
+                if metadata_changed || pending_tasks_cleared {
                     existing_session.updated_at = Utc::now();
                     session_lock.save(&existing_session)?;
                 }
                 drop(session_lock);
+                watch_web::claim_launch_prompt(sessions_dir, &existing_session);
                 return Ok(ProcessResult::Skipped);
             }
 
@@ -718,6 +739,7 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
             ensure_watch_web_user_marker(&session_lock, event, input.engine)?;
             session_lock.save(&session)?;
             drop(session_lock);
+            watch_web::claim_launch_prompt(sessions_dir, &session);
             return Ok(ProcessResult::SessionSaved);
         }
 
@@ -760,12 +782,16 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
     let current_model = stored_session
         .as_ref()
         .and_then(|session| session.model.as_deref());
-    let transcript_path = input.transcript_path.as_deref().or_else(|| {
+    let transcript_path = transcript_path::for_hook(
+        input.engine,
+        input.agent_id.as_deref(),
+        input.transcript_path.as_deref(),
         stored_session
             .as_ref()
-            .and_then(|session| session.transcript_path.as_deref())
-    });
-    let metadata_update = session_metadata::collect(event, &input, current_model, transcript_path);
+            .and_then(|session| session.transcript_path.as_deref()),
+    );
+    let metadata_update =
+        session_metadata::collect(event, &input, current_model, transcript_path.as_deref());
     let initialized =
         session_init::load_or_capture(sessions_dir, &input.session_id, &input.cwd, |cwd| {
             let pr_context = side_effects
@@ -826,6 +852,13 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
 
     // Update session fields
     session.updated_at = now;
+    if event == HookEvent::SessionStart {
+        session_start::clear_pending_tasks_for_new_process(
+            &mut session,
+            input.engine,
+            input.source.as_deref(),
+        );
+    }
 
     // Any hook event other than SessionEnd means the process is still
     // responding, so a sweep marker (see `Session::sweep_signaled`) is no
@@ -1017,9 +1050,12 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
     if tmux_info.is_some() {
         session.tmux_info = tmux_info;
     }
-    if input.transcript_path.is_some() {
-        session.transcript_path.clone_from(&input.transcript_path);
-    }
+    session.transcript_path = transcript_path::for_hook(
+        input.engine,
+        input.agent_id.as_deref(),
+        input.transcript_path.as_deref(),
+        session.transcript_path.as_deref(),
+    );
     metadata_update.apply(&mut session.model, &mut session.effort);
 
     let preserve_main_permission_tool = input.agent_id.is_some()
@@ -1093,7 +1129,10 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
     }
 
     if event == HookEvent::SessionStart && input.agent_id.is_none() {
-        session_lock.record_watch_web_session_start()?;
+        session_lock.record_watch_web_session_start(input.source.as_deref() != Some("compact"))?;
+    }
+    if event == HookEvent::UserPromptSubmit && input.agent_id.is_none() {
+        session_lock.clear_watch_web_until_done_needs_action()?;
     }
 
     if vibe_setting_requested {
@@ -1566,7 +1605,8 @@ where
             return current;
         }
 
-        // Message is still unchanged, wait before retrying.
+        // This retries the response read after the stop hook; a transcript watcher can detect the final append.
+        // ast-grep-ignore: no-polling-timer
         thread::sleep(retry_delay);
     }
 
@@ -1925,6 +1965,66 @@ mod tests {
         side_effects: &SideEffects,
     ) -> Result<ProcessResult> {
         process_hook_event_impl_with_instruction(event, input, sessions_dir, side_effects, None)
+    }
+
+    #[rstest]
+    #[case::parent_then_two_subagents(
+        vec![
+            (None, "/fixture/parent.jsonl"),
+            (Some("fixture-agent-a"), "/fixture/child-a.jsonl"),
+            (Some("fixture-agent-b"), "/fixture/child-b.jsonl"),
+            (None, "/fixture/parent.jsonl"),
+        ],
+        vec![
+            Some("/fixture/parent.jsonl"),
+            Some("/fixture/parent.jsonl"),
+            Some("/fixture/parent.jsonl"),
+            Some("/fixture/parent.jsonl"),
+        ]
+    )]
+    #[case::subagent_first_does_not_set_path(
+        vec![(Some("fixture-agent-a"), "/fixture/child-a.jsonl")],
+        vec![None]
+    )]
+    fn codex_subagent_hooks_do_not_change_stored_transcript_path(
+        #[case] steps: Vec<(Option<&str>, &str)>,
+        #[case] expected_paths: Vec<Option<&str>>,
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("session directory should be created");
+        let sessions_dir = temp_dir.path();
+        let mut stored_paths = Vec::new();
+
+        for (agent_id, transcript_path) in steps {
+            let mut input = create_test_input(None);
+            input.engine = Engine::Codex;
+            input.agent_id = agent_id.map(str::to_owned);
+            input.transcript_path = Some(PathBuf::from(transcript_path));
+
+            process_hook_event_impl(
+                HookEvent::UserPromptSubmit,
+                input,
+                sessions_dir,
+                &SideEffects::none(),
+            )
+            .expect("hook should save the session");
+
+            let session = store::load_session_from(sessions_dir, "test-123")
+                .expect("session should load")
+                .expect("session should exist");
+            stored_paths.push(
+                session
+                    .transcript_path
+                    .map(|path| path.to_string_lossy().into_owned()),
+            );
+        }
+
+        assert_eq!(
+            stored_paths,
+            expected_paths
+                .into_iter()
+                .map(|path| path.map(str::to_owned))
+                .collect::<Vec<_>>(),
+        );
     }
 
     #[rstest]
@@ -2360,15 +2460,22 @@ mod tests {
     fn expected_session_end_card_state(withdrawn: bool) -> ExpectedSessionEndCardState {
         let todo_resolution = withdrawn.then_some(store::TodoResolution::Withdrawn);
         let proposal_resolution = withdrawn.then_some(store::ProposalResolution::Withdrawn);
+        let withdrawal_reason = withdrawn.then_some(store::WithdrawalReason::SessionEnded);
         let comment = withdrawn.then(|| "Withdrawn because the session ended.".to_string());
         (
             vec![
-                (1, Some(store::TodoResolution::Completed), None),
-                (2, todo_resolution, comment.clone()),
+                (1, Some(store::TodoResolution::Completed), None, None),
+                (2, todo_resolution, withdrawal_reason, comment.clone()),
             ],
             vec![
-                (1, None, true, None),
-                (2, proposal_resolution, withdrawn, comment),
+                (1, None, true, None, None),
+                (
+                    2,
+                    proposal_resolution,
+                    withdrawn,
+                    withdrawal_reason,
+                    comment,
+                ),
             ],
         )
     }
@@ -3457,6 +3564,59 @@ mod tests {
     }
 
     #[rstest]
+    #[case::user_prompt_submit(HookEvent::UserPromptSubmit, None, None, Vec::new())]
+    #[case::subagent_prompt_submit(
+        HookEvent::UserPromptSubmit,
+        None,
+        Some("fixture-agent"),
+        vec!["until-done-session".to_owned()]
+    )]
+    #[case::compact_session_start(
+        HookEvent::SessionStart,
+        Some("compact"),
+        None,
+        vec!["until-done-session".to_owned()]
+    )]
+    #[case::resume_session_start(HookEvent::SessionStart, Some("resume"), None, Vec::new())]
+    fn until_done_needs_action_clears_for_user_prompts_but_survives_compaction(
+        #[case] event: HookEvent,
+        #[case] source: Option<&str>,
+        #[case] agent_id: Option<&str>,
+        #[case] expected: Vec<String>,
+        hook_status_sessions_dir: tempfile::TempDir,
+    ) {
+        let sessions_dir = hook_status_sessions_dir.path();
+        save_test_session(sessions_dir, "until-done-session", |session| {
+            session.status = SessionStatus::Stopped;
+        });
+        store::set_watch_web_until_done_needs_action_from(
+            sessions_dir,
+            "until-done-session",
+            "sample-task-id",
+            true,
+        )
+        .expect("needs-action state should save");
+        let mut input =
+            create_test_input_with_session_and_source("until-done-session", None, source);
+        input.agent_id = agent_id.map(str::to_owned);
+        if event == HookEvent::UserPromptSubmit {
+            input.prompt = Some("Continue with the sample task.".to_owned());
+        }
+
+        process_hook_event_without_instruction(event, input, sessions_dir, &SideEffects::none())
+            .expect("hook should save the session");
+
+        assert_eq!(
+            store::watch_web_until_done_needs_action_from(
+                sessions_dir,
+                &["until-done-session".to_owned()],
+            )
+            .expect("needs-action state should load"),
+            expected,
+        );
+    }
+
+    #[rstest]
     fn idle_compaction_preserves_stopped_session_status(
         hook_status_sessions_dir: tempfile::TempDir,
     ) {
@@ -4484,7 +4644,8 @@ mod tests {
         )?;
 
         let finished_at = Utc::now();
-        let actual = store::agent_response_timestamps_from(sessions_dir)?
+        let actual = store::WatchWebReadStore::open(sessions_dir)
+            .agent_response_timestamps()?
             .into_iter()
             .map(|(session_id, timestamp)| {
                 (
@@ -4523,7 +4684,8 @@ mod tests {
         let actual = (
             session.status,
             session.current_tool_name,
-            store::agent_response_timestamps_from(sessions_dir)?
+            store::WatchWebReadStore::open(sessions_dir)
+                .agent_response_timestamps()?
                 .get("test-123")
                 .is_some_and(|timestamp| *timestamp >= started_at && *timestamp <= finished_at),
         );
@@ -4576,7 +4738,8 @@ mod tests {
         )?;
 
         let finished_at = Utc::now();
-        let actual = store::agent_response_timestamps_from(sessions_dir)?
+        let actual = store::WatchWebReadStore::open(sessions_dir)
+            .agent_response_timestamps()?
             .into_iter()
             .map(|(session_id, timestamp)| {
                 (
@@ -4616,7 +4779,7 @@ mod tests {
         )?;
 
         assert_eq!(
-            store::agent_response_timestamps_from(sessions_dir)?,
+            store::WatchWebReadStore::open(sessions_dir).agent_response_timestamps()?,
             std::collections::HashMap::from([("test-123".to_string(), responded_at)]),
         );
         Ok(())
@@ -5123,6 +5286,96 @@ mod tests {
                 reloaded.pending_agent_task_ids
             ),
             (set_of(&["bg-1"]), set_of(&["task-1"])),
+        );
+    }
+
+    #[rstest]
+    #[case::claude_startup_clears_persisted_tasks(Engine::Claude, "startup", &[], &[])]
+    #[case::claude_resume_clears_persisted_tasks(Engine::Claude, "resume", &[], &[])]
+    #[case::claude_compact_preserves_live_tasks(
+        Engine::Claude,
+        "compact",
+        &["bg-1"],
+        &["agent-task-1"],
+    )]
+    #[case::codex_resume_preserves_pending_tasks(
+        Engine::Codex,
+        "resume",
+        &["bg-1"],
+        &["agent-task-1"],
+    )]
+    fn session_start_handles_pending_tasks_for_process_source(
+        #[case] engine: Engine,
+        #[case] source: &str,
+        #[case] expected_pending_bg_task_ids: &[&str],
+        #[case] expected_pending_agent_task_ids: &[&str],
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        let sessions_dir = temp_dir.path();
+
+        let mut existing = create_test_session(None);
+        existing.pending_bg_task_ids.insert("bg-1".to_string());
+        existing
+            .pending_bg_task_ids
+            .insert(crate::commands::agent::types::BG_RUN_PENDING_TASK_MARKER.to_string());
+        existing
+            .pending_agent_task_ids
+            .insert("agent-task-1".to_string());
+        store::save_session_to(sessions_dir, &existing).expect("save");
+
+        let mut input = create_test_input_with_source(None, Some(source));
+        input.engine = engine;
+        process_hook_event_impl(
+            HookEvent::SessionStart,
+            input,
+            sessions_dir,
+            &SideEffects::none(),
+        )
+        .expect("session start should succeed");
+
+        let reloaded = store::load_session_from(sessions_dir, &existing.session_id)
+            .expect("load")
+            .expect("session exists");
+        assert_eq!(
+            (
+                reloaded.pending_bg_task_ids,
+                reloaded.pending_agent_task_ids,
+            ),
+            (
+                set_of(expected_pending_bg_task_ids),
+                set_of(expected_pending_agent_task_ids),
+            ),
+        );
+    }
+
+    #[test]
+    fn clearing_claude_tasks_preserves_detached_bg_run_marker() {
+        let mut session = create_test_session(None);
+        session.pending_bg_task_ids.insert("bg-1".to_string());
+        session
+            .pending_bg_task_ids
+            .insert(crate::commands::agent::types::BG_RUN_PENDING_TASK_MARKER.to_string());
+        session
+            .pending_agent_task_ids
+            .insert("agent-task-1".to_string());
+
+        let cleared = session_start::clear_pending_tasks_for_new_process(
+            &mut session,
+            Engine::Claude,
+            Some("resume"),
+        );
+
+        assert_eq!(
+            (
+                cleared,
+                session.pending_bg_task_ids,
+                session.pending_agent_task_ids,
+            ),
+            (
+                true,
+                set_of(&[crate::commands::agent::types::BG_RUN_PENDING_TASK_MARKER]),
+                BTreeSet::new(),
+            ),
         );
     }
 
@@ -5637,7 +5890,9 @@ mod tests {
                     .expect("session should load")
                     .expect("session should exist")
                     .status,
-                store::closed_session_ids_from(sessions_dir).expect("close markers should load"),
+                store::WatchWebReadStore::open(sessions_dir)
+                    .closed_session_ids()
+                    .expect("close markers should load"),
             ),
             (SessionStatus::Stopped, std::collections::HashSet::new()),
         );
@@ -7220,6 +7475,7 @@ mod tests {
                         "owner": "sample-owner",
                         "repo": "sample-repo",
                         "branch": "sample-branch",
+                        "worktree_path": "/workspace/sample-worktree",
                         "checklist_item_id": "sample-item"
                     },
                     "cwd": "/tmp/test",

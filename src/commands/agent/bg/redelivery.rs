@@ -130,6 +130,8 @@ fn redeliver_messages(
                     if remaining.is_zero() {
                         break Err(error);
                     }
+                    // Each delay follows a failed peer send; no state is polled during this retry backoff.
+                    // ast-grep-ignore: no-polling-timer
                     sleep(RETRY_INTERVAL.min(remaining));
                     if now() >= deadline {
                         break Err(error);

@@ -43,6 +43,8 @@ fn message_contains_markdown_source(message: &ChatItem, expected: &str) -> bool 
             detail, comment, ..
         } => detail.as_deref() == Some(expected) || comment.as_deref() == Some(expected),
         ChatItem::Event { .. }
+        | ChatItem::UntilDoneResultEvent { .. }
+        | ChatItem::LaterUntilDoneEvent { .. }
         | ChatItem::FileAttachment { .. }
         | ChatItem::Thinking { .. }
         | ChatItem::ToolSummary { .. }
@@ -74,6 +76,7 @@ mod tests {
     fn finds_markdown_source_in_rendered_message_and_card_fields() {
         let messages = vec![
             ChatItem::Assistant {
+                id: None,
                 text: "assistant text".to_string(),
             },
             ChatItem::Narration {
@@ -85,6 +88,7 @@ mod tests {
                 thinking_duration_ms: Some(58),
             },
             ChatItem::User {
+                id: None,
                 text: "user text".to_string(),
                 rewind_id: None,
                 queued_prompt_id: None,
@@ -138,6 +142,7 @@ mod tests {
                 }),
                 resolved: true,
                 resolution: Some(ProposalResolution::Withdrawn),
+                session_ended_at: None,
                 comment: Some("proposal withdrawal".to_string()),
             },
             ChatItem::Todo {
@@ -148,6 +153,7 @@ mod tests {
                 added_folded: false,
                 completed: false,
                 resolution: None,
+                session_ended_at: None,
                 comment: Some("todo comment".to_string()),
             },
         ];

@@ -1,5 +1,7 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+#[cfg(test)]
+use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -18,39 +20,172 @@ mod archive;
 mod database;
 mod peer_out_messages;
 mod queued_prompts;
+mod review_state;
 mod todos;
 mod usage;
 
 pub(crate) use archive::{ArchiveLogContext, archive_codex_thread_before_delete_with};
 pub(crate) use database::AgentFile;
+pub(crate) use database::IncompleteAgentTodo;
 pub(crate) use database::ProposalResolution;
+pub(crate) use database::ReviewState;
+pub(crate) use database::WatchWebReadStore;
+pub(crate) use database::WithdrawalReason;
 pub(crate) use database::check_unreported_stop;
 pub(crate) use database::set_watch_web_compacting;
 pub(crate) use database::{
-    AgentDecision, AgentDecisionCounts, AgentProposal, PermissionDeniedOperation,
-    PermissionDeniedResolution, PermissionRequestData, PermissionRequestDecision,
-    PermissionRequestResolution, PermissionRequestWait, PermissionRequestWaiter, SessionLock,
-    SessionStoreChanges, WakeLock, WatchWebActionEventKind, WatchWebPeerOutMessage,
-    WatchWebQueuedAttachment, WatchWebQueuedPrompt, WatchWebSessionState, permission_request_data,
-    resolve_permission_request, resolve_permission_request_with_answers, serialize_session,
+    AgentProposal, PermissionDeniedOperation, PermissionDeniedResolution, PermissionRequestData,
+    PermissionRequestDecision, PermissionRequestResolution, PermissionRequestWait,
+    PermissionRequestWaiter, SessionLock, SessionStoreChanges, WakeLock, WatchWebActionEventData,
+    WatchWebActionEventKind, WatchWebPeerOutMessage, WatchWebQueuedAttachment,
+    WatchWebQueuedPrompt, WatchWebSessionState, WatchWebWaitTarget, WatchWebWaitTargetKind,
+    permission_request_data, permission_request_data_for_agents, resolve_permission_request,
+    resolve_permission_request_with_answers, resolve_permission_requests_with_answers,
+    serialize_session,
 };
 pub(crate) use database::{AgentTodo, TodoResolution};
 pub(crate) use database::{
     DeferredStop, clear_deferred_stop, record_deferred_stop, take_mature_deferred_stops,
 };
+pub(crate) use database::{
+    WatchWebUntilDoneOutcome, WatchWebUntilDoneResult, WatchWebUntilDoneTarget,
+    WatchWebUntilDoneWait,
+};
 pub(crate) use peer_out_messages::insert_watch_web_peer_out_message_from;
 pub(crate) use peer_out_messages::{
     insert_watch_web_peer_out_message, mark_watch_web_peer_out_message_delivered_from,
-    watch_web_peer_out_messages_from,
 };
 pub(crate) use queued_prompts::{
-    delete_watch_web_queued_prompts_from, ensure_watch_web_user_marker_from,
+    claim_watch_web_launch_prompt_from, delete_watch_web_queued_prompts_from,
+    ensure_watch_web_user_marker_from, insert_watch_web_later_until_done_event_from,
     insert_watch_web_queued_prompt_from, mark_watch_web_queued_prompts_resolved,
-    mark_watch_web_queued_prompts_resolved_from, watch_web_queued_prompt_message_id_exists_from,
-    watch_web_queued_prompts_from,
+    mark_watch_web_queued_prompts_resolved_from,
+    record_watch_web_later_until_done_event_delivery_from,
+    set_watch_web_queued_prompt_receiver_pid_from,
+    set_watch_web_queued_prompt_resend_message_id_from, watch_web_later_until_done_events_from,
+    watch_web_launch_session_id, watch_web_queued_prompt_message_id_exists_from,
+    watch_web_queued_prompt_resend_message_id_from, watch_web_queued_prompts_from,
 };
+pub(crate) use review_state::{load_review_state, record_review_editor_state, record_review_state};
 pub(crate) use todos::{resolve_agent_todo_at, resolve_agent_todo_from_at};
-pub(crate) use usage::{engine_quotas_from, record_usage_from, usage_snapshots_from};
+pub(crate) use usage::record_usage_from;
+
+pub(crate) fn watch_web_until_done_results_from(
+    sessions_dir: &Path,
+    session_ids: &[String],
+) -> Result<Vec<(String, WatchWebUntilDoneResult)>> {
+    database::watch_web_until_done_results(sessions_dir, session_ids)
+}
+
+pub(crate) fn lock_watch_web_until_done_delivery_from(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<fs::File> {
+    database::lock_watch_web_until_done_delivery(sessions_dir, session_id)
+}
+
+pub(crate) fn mark_watch_web_until_done_delivery_sent_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+    message_id: &str,
+    sent_at: DateTime<Utc>,
+) -> Result<bool> {
+    database::mark_watch_web_until_done_delivery_sent(
+        sessions_dir,
+        session_id,
+        task_id,
+        targets,
+        message_id,
+        sent_at,
+    )
+}
+
+pub(crate) fn watch_web_latest_until_done_results_from(
+    sessions_dir: &Path,
+    session_ids: &[String],
+) -> Result<Vec<(String, WatchWebUntilDoneResult)>> {
+    database::watch_web_latest_until_done_results(sessions_dir, session_ids)
+}
+
+pub(crate) fn claim_watch_web_until_done_delivery_id_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+) -> Result<Option<String>> {
+    database::claim_watch_web_until_done_delivery_id(sessions_dir, session_id, task_id, targets)
+}
+
+pub(crate) fn watch_web_until_done_delivery_sent_at_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+) -> Result<Option<DateTime<Utc>>> {
+    database::watch_web_until_done_delivery_sent_at(sessions_dir, session_id, message_id)
+}
+
+pub(crate) fn watch_web_until_done_needs_action_from(
+    sessions_dir: &Path,
+    session_ids: &[String],
+) -> Result<Vec<String>> {
+    database::watch_web_until_done_needs_action(sessions_dir, session_ids)
+}
+
+pub(crate) fn set_watch_web_until_done_needs_action_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    needs_action: bool,
+) -> Result<bool> {
+    database::set_watch_web_until_done_needs_action(sessions_dir, session_id, task_id, needs_action)
+}
+
+pub(crate) fn clear_watch_web_until_done_needs_action_from(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<bool> {
+    database::clear_watch_web_until_done_needs_action(sessions_dir, session_id)
+}
+
+pub(crate) fn finish_watch_web_until_done_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    expected_targets: Option<&[String]>,
+    result: Option<&WatchWebUntilDoneResult>,
+    needs_action: bool,
+) -> Result<bool> {
+    database::finish_watch_web_until_done(
+        sessions_dir,
+        session_id,
+        task_id,
+        expected_targets,
+        result,
+        needs_action,
+    )
+}
+
+pub(crate) fn clear_watch_web_until_done_wait_from(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<bool> {
+    database::clear_watch_web_until_done_wait(sessions_dir, session_id)
+}
+
+pub(crate) fn watch_web_until_done_wait_matches_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+) -> Result<bool> {
+    database::watch_web_until_done_wait_matches(sessions_dir, session_id, task_id, targets)
+}
+
+pub(crate) fn is_session_closed_from(sessions_dir: &Path, session_id: &str) -> Result<bool> {
+    database::is_session_closed(sessions_dir, session_id)
+}
 
 /// Threshold in seconds for sort stability.
 /// Sessions updated within this window are sorted by created_at instead,
@@ -164,12 +299,6 @@ pub(crate) fn set_has_parent_agent_process_from(
     database::set_has_parent_agent_process(sessions_dir, session_id, has_parent_agent)
 }
 
-pub(crate) fn agent_response_timestamps_from(
-    sessions_dir: &Path,
-) -> Result<HashMap<String, DateTime<Utc>>> {
-    database::agent_response_timestamps(sessions_dir)
-}
-
 pub(crate) fn mark_pending_initial_prompt(session_id: &str) -> Result<()> {
     mark_pending_initial_prompt_from(&sessions_dir()?, session_id)
 }
@@ -230,58 +359,6 @@ pub(crate) fn watch_web_user_marker_from(
     session_id: &str,
 ) -> Result<Option<String>> {
     database::watch_web_user_marker(sessions_dir, session_id)
-}
-
-pub(crate) fn insert_agent_decision(
-    sessions_dir: &Path,
-    session_id: &str,
-    title: &str,
-    why: &str,
-    considered: &[String],
-    easy_to_change: &str,
-) -> Result<i64> {
-    database::insert_agent_decision(
-        sessions_dir,
-        session_id,
-        title,
-        why,
-        considered,
-        easy_to_change,
-    )
-}
-
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Part of the persisted agent decision API.")
-)]
-pub(crate) fn agent_decisions_from(
-    sessions_dir: &Path,
-    session_id: &str,
-) -> Result<Vec<AgentDecision>> {
-    database::agent_decisions(sessions_dir, session_id)
-}
-
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Part of the persisted agent decision API.")
-)]
-pub(crate) fn agent_decision_counts_by_session_from(
-    sessions_dir: &Path,
-) -> Result<HashMap<String, AgentDecisionCounts>> {
-    database::agent_decision_counts_by_session(sessions_dir)
-}
-
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Part of the persisted agent decision API.")
-)]
-pub(crate) fn set_agent_decision_review_from(
-    sessions_dir: &Path,
-    session_id: &str,
-    seq: i64,
-    review: &str,
-) -> Result<()> {
-    database::set_agent_decision_review(sessions_dir, session_id, seq, review)
 }
 
 /// Acquires the exclusive session lock ahead of a load-mutate-save round
@@ -511,8 +588,7 @@ pub fn sort_sessions(sessions: &mut [Session]) {
 /// Lists current active sessions from disk, excluding ended and replaced sessions.
 pub fn list_sessions() -> Result<Vec<Session>> {
     let mut sessions = database::all_unreplaced_sessions(&sessions_dir()?)?;
-    sessions.retain(|session| session.archived_at.is_none());
-    sessions.retain(|s| s.status != SessionStatus::Ended);
+    sessions.retain(Session::is_living);
     sort_sessions(&mut sessions);
     Ok(sessions)
 }
@@ -526,10 +602,15 @@ pub fn list_all_sessions() -> Result<Vec<Session>> {
 
 /// Lists every non-archived, unreplaced session from a directory, including ended ones.
 pub(crate) fn list_all_sessions_from(sessions_dir: &Path) -> Result<Vec<Session>> {
-    let mut sessions = database::all_unreplaced_sessions(sessions_dir)?;
+    Ok(sort_and_filter_all_sessions(
+        database::all_unreplaced_sessions(sessions_dir)?,
+    ))
+}
+
+fn sort_and_filter_all_sessions(mut sessions: Vec<Session>) -> Vec<Session> {
     sessions.retain(|session| session.archived_at.is_none());
     sort_sessions(&mut sessions);
-    Ok(sessions)
+    sessions
 }
 
 pub(crate) fn all_session_rows_from(sessions_dir: &Path) -> Result<Vec<Session>> {
@@ -548,18 +629,8 @@ pub(crate) fn clear_session_closed_from(sessions_dir: &Path, session_id: &str) -
     database::clear_session_closed(sessions_dir, session_id)
 }
 
-pub(crate) fn closed_session_ids_from(sessions_dir: &Path) -> Result<HashSet<String>> {
-    database::closed_session_ids(sessions_dir)
-}
-
 pub(crate) fn session_store_revision_from(sessions_dir: &Path) -> Result<i64> {
     database::session_store_revision(sessions_dir)
-}
-
-pub(crate) fn session_revisions_by_session_from(
-    sessions_dir: &Path,
-) -> Result<HashMap<String, i64>> {
-    database::session_revisions_by_session(sessions_dir)
 }
 
 pub(crate) fn add_permission_denied_from(
@@ -668,19 +739,6 @@ pub(crate) fn edit_agent_proposal_from(
     database::edit_agent_proposal(sessions_dir, session_id, seq, body)
 }
 
-pub(crate) fn unanswered_agent_proposal_bodies(
-    session_ids: &[String],
-) -> Result<Vec<(String, String)>> {
-    unanswered_agent_proposal_bodies_from(&sessions_dir()?, session_ids)
-}
-
-pub(crate) fn unanswered_agent_proposal_bodies_from(
-    sessions_dir: &Path,
-    session_ids: &[String],
-) -> Result<Vec<(String, String)>> {
-    database::unanswered_agent_proposal_bodies(sessions_dir, session_ids)
-}
-
 pub(crate) fn agent_proposals(session_id: &str) -> Result<Vec<AgentProposal>> {
     agent_proposals_from(&sessions_dir()?, session_id)
 }
@@ -711,6 +769,7 @@ pub(crate) fn write_agent_proposal_answer_at_from(
     database::write_agent_proposal_answer_at(sessions_dir, session_id, seq, answer, resolved_at)
 }
 
+#[cfg(test)]
 pub(crate) fn resolve_agent_proposal_from(
     sessions_dir: &Path,
     session_id: &str,
@@ -718,6 +777,23 @@ pub(crate) fn resolve_agent_proposal_from(
     comment: Option<&str>,
 ) -> Result<bool> {
     database::resolve_agent_proposal(sessions_dir, session_id, seq, comment)
+}
+
+pub(crate) fn resolve_agent_proposal_from_with_reason(
+    sessions_dir: &Path,
+    session_id: &str,
+    seq: i64,
+    comment: Option<&str>,
+    withdrawal_reason: WithdrawalReason,
+) -> Result<bool> {
+    database::resolve_agent_proposal_with_reason(
+        sessions_dir,
+        session_id,
+        seq,
+        comment,
+        Some(withdrawal_reason),
+        Utc::now(),
+    )
 }
 
 pub(crate) fn lock_agent_proposal_resolution_from(
@@ -757,27 +833,12 @@ pub(crate) fn agent_todos(session_id: &str) -> Result<Vec<AgentTodo>> {
     agent_todos_from(&sessions_dir()?, session_id)
 }
 
-pub(crate) fn agent_files_from(sessions_dir: &Path, session_id: &str) -> Result<Vec<AgentFile>> {
-    database::agent_files(sessions_dir, session_id)
-}
-
-pub(crate) fn agent_files(session_id: &str) -> Result<Vec<AgentFile>> {
-    agent_files_from(&sessions_dir()?, session_id)
-}
-
 pub(crate) fn agent_file_from(
     sessions_dir: &Path,
     session_id: &str,
     file_id: &str,
 ) -> Result<Option<AgentFile>> {
     database::agent_file(sessions_dir, session_id, file_id)
-}
-
-pub(crate) fn incomplete_agent_todo_titles_from(
-    sessions_dir: &Path,
-    session_ids: &[String],
-) -> Result<Vec<(String, String, bool)>> {
-    database::incomplete_agent_todo_titles(sessions_dir, session_ids)
 }
 
 pub(crate) fn set_agent_todo_folded_from(
@@ -793,6 +854,7 @@ pub(crate) fn set_agent_todo_folded(session_id: &str, seq: i64, folded: bool) ->
     set_agent_todo_folded_from(&sessions_dir()?, session_id, seq, folded)
 }
 
+#[cfg(test)]
 pub(crate) fn resolve_agent_todo_from(
     sessions_dir: &Path,
     session_id: &str,
@@ -801,6 +863,25 @@ pub(crate) fn resolve_agent_todo_from(
     comment: Option<&str>,
 ) -> Result<bool> {
     database::resolve_agent_todo(sessions_dir, session_id, seq, resolution, comment)
+}
+
+pub(crate) fn resolve_agent_todo_from_with_reason(
+    sessions_dir: &Path,
+    session_id: &str,
+    seq: i64,
+    resolution: TodoResolution,
+    comment: Option<&str>,
+    withdrawal_reason: WithdrawalReason,
+) -> Result<bool> {
+    database::resolve_agent_todo_at_with_reason(
+        sessions_dir,
+        session_id,
+        seq,
+        resolution,
+        comment,
+        Some(withdrawal_reason),
+        Utc::now(),
+    )
 }
 
 pub(crate) fn lock_agent_todo_resolution(
@@ -854,12 +935,62 @@ pub(crate) fn set_watch_web_later_in(
     )
 }
 
+pub(crate) fn set_watch_web_later_after_until_done(
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+    activity_snapshot: DateTime<Utc>,
+) -> Result<bool> {
+    database::set_watch_web_later_after_until_done(
+        &sessions_dir()?,
+        session_id,
+        task_id,
+        targets,
+        activity_snapshot,
+    )
+}
+
+pub(crate) fn set_watch_web_later_after_until_done_in(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+    activity_snapshot: DateTime<Utc>,
+) -> Result<bool> {
+    database::set_watch_web_later_after_until_done(
+        sessions_dir,
+        session_id,
+        task_id,
+        targets,
+        activity_snapshot,
+    )
+}
+
+pub(crate) fn restore_watch_web_later_in(
+    sessions_dir: &Path,
+    session_id: &str,
+    previous: Option<&WatchWebSessionState>,
+) -> Result<bool> {
+    database::restore_watch_web_later(sessions_dir, session_id, previous)
+}
+
 pub(crate) fn clear_watch_web_later(session_id: &str) -> Result<bool> {
     database::clear_watch_web_later(&sessions_dir()?, session_id)
 }
 
 pub(crate) fn clear_watch_web_later_in(sessions_dir: &Path, session_id: &str) -> Result<bool> {
     database::clear_watch_web_later(sessions_dir, session_id)
+}
+
+pub(crate) fn clear_watch_web_later_after_back_now(session_id: &str) -> Result<bool> {
+    database::clear_watch_web_later_after_back_now(&sessions_dir()?, session_id)
+}
+
+pub(crate) fn clear_watch_web_later_after_back_now_in(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<bool> {
+    database::clear_watch_web_later_after_back_now(sessions_dir, session_id)
 }
 
 pub(crate) fn set_watch_web_today(session_id: &str, is_today: bool) -> Result<bool> {
@@ -2437,7 +2568,9 @@ mod tests {
                 )
                 .expect("attachment record should be inserted");
 
-            let stored_files = agent_files_from(&temp_session_dir.sessions_path, session_id)
+            let read_store = WatchWebReadStore::open(&temp_session_dir.sessions_path);
+            let stored_files = read_store
+                .agent_files(session_id)
                 .expect("file records should load");
             let removed = archive::cleanup_stale_sessions_in_with_archive_at_and_storage(
                 &temp_session_dir.sessions_path,
@@ -2448,7 +2581,8 @@ mod tests {
                 |_| Ok(()),
             )
             .expect("cleanup should succeed");
-            let remaining_files = agent_files_from(&temp_session_dir.sessions_path, session_id)
+            let remaining_files = read_store
+                .agent_files(session_id)
                 .expect("file records should load");
 
             assert_eq!(

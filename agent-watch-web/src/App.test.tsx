@@ -5,12 +5,21 @@ import { userEvent } from 'vitest/browser'
 
 import type { AgentUsage } from '#agent-usage'
 import { App } from '#App'
+import { formatMessageTime } from '#components/message-time'
+import { NEW_SESSION_DRAFT_STORAGE_KEY } from '#new-session-draft'
 import { readSavedInboxViews } from '#saved-inbox-views'
+import { useSessionHistory } from '#session-history'
 import type { Session, SessionsResponse } from '#types'
 
 const capturedFeed = vi.hoisted(() => ({
   onSessions: null as
-    ((response: unknown, changedSessionIds: readonly string[]) => void) | null,
+    | ((
+        response: unknown,
+        changedSessionIds: readonly string[],
+        changedSessions: readonly Session[],
+        removedSessionIds: readonly string[],
+      ) => void)
+    | null,
   onUpdateAvailable: null as ((version: string | null) => void) | null,
   onUsage: null as ((usage: AgentUsage) => void) | null,
   onUsageError: null as (() => void) | null,
@@ -21,6 +30,8 @@ vi.mock('#session-feed', () => ({
     onSessions: (
       response: unknown,
       changedSessionIds: readonly string[],
+      changedSessions: readonly Session[],
+      removedSessionIds: readonly string[],
     ) => void,
     _onError: (message: string | null) => void,
     dependencies?: {
@@ -44,6 +55,7 @@ vi.mock('#session-feed', () => ({
 
 let container: HTMLDivElement
 let root: Root | null = null
+let directoryRequestCount = 0
 let mobileViewportMatches = false
 const nativeMatchMedia = window.matchMedia.bind(window)
 const mediaQueries = new Set<MediaQueryList>()
@@ -109,6 +121,53 @@ function session(
     ancestorSessionIds,
     pullRequest: null,
   }
+}
+
+function SessionHistoryProbe() {
+  const history = useSessionHistory()
+  return (
+    <>
+      <output
+        data-history-state={JSON.stringify({
+          selectedId: history.selectedId,
+          messageId: history.messageId,
+          conversationOpen: history.conversationOpen,
+        })}
+      />
+      <button
+        data-serialize-link="true"
+        onClick={() => {
+          history.navigate(
+            (current) => ({ ...current, view: 'board' }),
+            'replace',
+          )
+        }}
+        type="button"
+      >
+        Serialize linked message
+      </button>
+      <button
+        data-switch-session="true"
+        onClick={() => {
+          history.navigate(
+            (current) => ({ ...current, selectedId: 'fixture-next-session' }),
+            'replace',
+          )
+        }}
+        type="button"
+      >
+        Switch session
+      </button>
+    </>
+  )
+}
+
+function renderSessionHistoryProbe() {
+  const appRoot = createRoot(container)
+  root = appRoot
+  act(() => {
+    appRoot.render(<SessionHistoryProbe />)
+  })
 }
 
 function projectSessions(): Session[] {
@@ -177,6 +236,64 @@ const openSessionCases = [
   },
 ] as const
 
+it('reads and serializes the linked message URL parameter', () => {
+  window.history.replaceState(
+    null,
+    '',
+    '/?session=fixture-session&message=fixture-message',
+  )
+  renderSessionHistoryProbe()
+  const parsedState = container
+    .querySelector('output')
+    ?.getAttribute('data-history-state')
+  const serializeButton = container.querySelector<HTMLButtonElement>(
+    '[data-serialize-link="true"]',
+  )
+  act(() => {
+    serializeButton?.click()
+  })
+
+  const snapshot = () => ({
+    parsedState,
+    serializedUrl: window.location.search,
+  })
+
+  expect(snapshot()).toEqual({
+    parsedState:
+      '{"selectedId":"fixture-session","messageId":"fixture-message","conversationOpen":true}',
+    serializedUrl:
+      '?session=fixture-session&message=fixture-message&view=board&screen=conversation',
+  })
+})
+
+it('clears the linked message when the selected session changes', () => {
+  window.history.replaceState(
+    null,
+    '',
+    '/?session=fixture-session&message=fixture-message',
+  )
+  renderSessionHistoryProbe()
+  const switchButton = container.querySelector<HTMLButtonElement>(
+    '[data-switch-session="true"]',
+  )
+  act(() => {
+    switchButton?.click()
+  })
+
+  const snapshot = () => ({
+    state: container
+      .querySelector('output')
+      ?.getAttribute('data-history-state'),
+    url: window.location.search,
+  })
+
+  expect(snapshot()).toEqual({
+    state:
+      '{"selectedId":"fixture-next-session","messageId":null,"conversationOpen":true}',
+    url: '?session=fixture-next-session&screen=conversation',
+  })
+})
+
 it('keeps the Board updated from the session feed while it is active', () => {
   renderApp()
   publishSessions({
@@ -222,6 +339,46 @@ it('keeps the Board updated from the session feed while it is active', () => {
     updatedCardTitles: ['New session', 'Updated session'],
     activeView: 'Board',
   })
+})
+
+it('keeps ended sessions out of Board projects and work-type navigation', () => {
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      {
+        ...session(
+          'ended-session',
+          'Ended session',
+          'needs_action',
+          8,
+          'ended project',
+          null,
+          [],
+          'ended-work-type',
+        ),
+        isEnded: true,
+      },
+    ],
+    workTypeNavLabels: { 'ended-work-type': 'Ended type' },
+  })
+
+  act(() => {
+    dispatchKey(window, 'B', { shiftKey: true })
+  })
+
+  const snapshot = () => ({
+    boardProjects: Array.from(
+      container.querySelectorAll<HTMLElement>('.board-project'),
+      (project) => project.getAttribute('aria-label'),
+    ),
+    workTypeSessionTitles: Array.from(
+      container.querySelectorAll('.work-type-nav .session-title'),
+      (title) => title.textContent,
+    ),
+  })
+
+  expect(snapshot()).toEqual({ boardProjects: [], workTypeSessionTitles: [] })
 })
 
 it('hides quiet projects by default and lets the filter reveal them', () => {
@@ -535,6 +692,7 @@ function createSessionLaunchFetcher(
   return vi.fn<typeof fetch>((input, init) => {
     const url = requestUrl(input)
     if (url === '/api/directories') {
+      directoryRequestCount += 1
       return Promise.resolve(
         jsonResponse({ directories: [exampleLaunchDirectory] }),
       )
@@ -548,7 +706,9 @@ function createSessionLaunchFetcher(
 
 async function waitForDirectoryResults() {
   await act(async () => {
-    await new Promise<void>((resolve) => window.setTimeout(resolve, 200))
+    await vi.waitFor(() => {
+      expect(directoryRequestCount).toBeGreaterThan(0)
+    })
   })
 }
 
@@ -564,9 +724,17 @@ async function clickButtonAndFlush(selector: string) {
 async function startNewSessionFromForm() {
   clickButton('[aria-label="New session"]')
   await waitForDirectoryResults()
-  clickButton('.new-session-directory-button')
   clickButton('[aria-label="Select directory /Users/example/work/service"]')
-  await clickButtonAndFlush('.new-session-start')
+  await clickButtonAndFlush('[aria-label="Start session"]')
+}
+
+function pressEscapeInNewSessionInput() {
+  const input = container.querySelector<HTMLTextAreaElement>(
+    '.new-session-view textarea',
+  )
+  if (input === null) throw new Error('New session input was not rendered')
+  input.focus()
+  dispatchKey(input, 'Escape')
 }
 
 function requestPath(input: RequestInfo | URL) {
@@ -692,6 +860,61 @@ it('keeps waiting sessions from the feed visible in the Inbox', () => {
   ).toEqual(['Wait for the build'])
 })
 
+it.each([
+  ['desktop', renderApp],
+  ['mobile', renderMobileApp],
+])('keeps ended sessions out of the %s Inbox', (_device, render) => {
+  render()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      {
+        ...session('ended-session', 'Ended session'),
+        isEnded: true,
+        lastPromptedAt: '2026-01-01T00:00:00Z',
+      },
+    ],
+  })
+
+  expect(
+    Array.from(
+      container.querySelectorAll('.inbox-view .session-title'),
+      (title) => title.textContent,
+    ),
+  ).toEqual([])
+})
+
+it('keeps an ended starred session in Recent instead of Today', () => {
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      {
+        ...session('ended-session', 'Ended session'),
+        isEnded: true,
+        isToday: true,
+        lastPromptedAt: '2026-01-01T00:00:00Z',
+      },
+    ],
+  })
+
+  const snapshot = () => ({
+    todayTitles: Array.from(
+      container.querySelectorAll('.today-nav .session-title'),
+      (title) => title.textContent,
+    ),
+    recentTitles: Array.from(
+      container.querySelectorAll('.recent-nav .session-title'),
+      (title) => title.textContent,
+    ),
+  })
+
+  expect(snapshot()).toEqual({
+    todayTitles: [],
+    recentTitles: ['Ended session'],
+  })
+})
+
 it('reveals a selected Waiting session beyond the Inbox row limit', () => {
   window.history.replaceState(null, '', '/?session=session-waiting-three')
   renderApp()
@@ -768,6 +991,30 @@ function readActiveView() {
 
   const label = active.textContent.trim()
   return label.startsWith('Inbox') ? 'Inbox' : label
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function readStoredNewSessionDraft() {
+  const raw = window.localStorage.getItem(NEW_SESSION_DRAFT_STORAGE_KEY)
+  if (raw === null) return null
+  const draft: unknown = JSON.parse(raw)
+  if (!isRecord(draft)) return null
+  return { ...draft, savedAt: '<saved-at>' }
+}
+
+function readNewSessionDraftTime() {
+  const raw = window.localStorage.getItem(NEW_SESSION_DRAFT_STORAGE_KEY)
+  if (raw === null) throw new Error('Expected the new session draft')
+  const draft: unknown = JSON.parse(raw)
+  if (!isRecord(draft) || typeof draft['savedAt'] !== 'string') {
+    throw new Error('Expected the saved time')
+  }
+  const time = formatMessageTime(draft['savedAt'])
+  if (time === null) throw new Error('Expected a valid saved time')
+  return time
 }
 
 function renderApp() {
@@ -1059,8 +1306,23 @@ function publishSessions(
     throw new Error('The session feed has not started')
   }
 
+  const changedSessionIdsSet = new Set(changedSessionIds)
+  const responseSessionIds = new Set(
+    response.sessions.map((session) => session.id),
+  )
+  const changedSessions = response.sessions.filter((session) =>
+    changedSessionIdsSet.has(session.id),
+  )
+  const removedSessionIds = changedSessionIds.filter(
+    (id) => !responseSessionIds.has(id),
+  )
   act(() => {
-    onSessions({ workTypeNavLabels: {}, ...response }, changedSessionIds)
+    onSessions(
+      { workTypeNavLabels: {}, ...response },
+      changedSessionIds,
+      changedSessions,
+      removedSessionIds,
+    )
   })
 }
 
@@ -1530,6 +1792,999 @@ it('opens the session and screen encoded in a mobile URL', () => {
   })
 })
 
+it('clears a pending message link when returning to the mobile inbox', () => {
+  window.history.replaceState(
+    {
+      agentWatchSessionHistory: {
+        previousNavigation: {
+          selectedId: 'fixture-session',
+          messageId: 'fixture-previous-message',
+          view: 'inbox',
+          conversationOpen: false,
+          newSessionMode: null,
+        },
+      },
+    },
+    '',
+    '/?session=fixture-session&message=fixture-message',
+  )
+  mobileViewportMatches = true
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('fixture-session', 'Linked session')],
+  })
+  const backButton = container.querySelector<HTMLButtonElement>(
+    '[aria-label="Back to Inbox"]',
+  )
+  act(() => {
+    backButton?.click()
+  })
+
+  const snapshot = () => ({
+    screen: container
+      .querySelector('.agent-watch-shell')
+      ?.getAttribute('data-mobile-screen'),
+    url: window.location.search,
+  })
+
+  expect(snapshot()).toEqual({
+    screen: 'inbox',
+    url: '?session=fixture-session',
+  })
+})
+
+it.each([
+  {
+    role: 'user',
+    mobile: false,
+    message: {
+      type: 'user' as const,
+      id: 'fixture-user-message',
+      text: 'A linked user message.',
+    },
+  },
+  {
+    role: 'user',
+    mobile: true,
+    message: {
+      type: 'user' as const,
+      id: 'fixture-user-message',
+      text: 'A linked user message.',
+    },
+  },
+  {
+    role: 'assistant',
+    mobile: false,
+    message: {
+      type: 'assistant' as const,
+      id: 'fixture-assistant-message',
+      text: 'A linked assistant message.',
+    },
+  },
+  {
+    role: 'assistant',
+    mobile: true,
+    message: {
+      type: 'assistant' as const,
+      id: 'fixture-assistant-message',
+      text: 'A linked assistant message.',
+    },
+  },
+])(
+  'lands on a loaded $role message for mobile=$mobile',
+  async ({ mobile, message }) => {
+    window.history.replaceState(
+      null,
+      '',
+      `/?session=fixture-session&message=${message.id}`,
+    )
+    mobileViewportMatches = mobile
+    const initialResponse = {
+      messages: [message],
+      backgroundTasks: [],
+      start: 0,
+      total: 1,
+      hasUnansweredProposal: false,
+      activeQuestionIndex: null,
+      stableStart: 0,
+      stableEnd: 1,
+      stableDigest: 'fixture-digest',
+    }
+    const fetcher = vi.fn<typeof fetch>((input) => {
+      const url = requestUrl(input)
+      if (
+        url === `/api/sessions/fixture-session/messages?around=${message.id}`
+      ) {
+        return Promise.resolve(jsonResponse(initialResponse))
+      }
+      if (url === '/api/sessions/fixture-session/messages?limit=100') {
+        return Promise.resolve(jsonResponse(initialResponse))
+      }
+      if (url === '/api/sessions/fixture-session/actions') {
+        return Promise.resolve(
+          jsonResponse({
+            message: true,
+            answerQuestion: true,
+            permission: { approve: true, reject: true },
+            openInTerminal: true,
+            interrupt: true,
+            rewind: false,
+          }),
+        )
+      }
+      return mockPendingResponse()
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const scrollIntoView = vi
+      .spyOn(HTMLElement.prototype, 'scrollIntoView')
+      .mockImplementation(() => undefined)
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [session('fixture-session', 'Linked session')],
+    })
+    await vi.waitFor(() => {
+      if (window.location.search.includes('message=')) {
+        throw new Error('Linked message has not been consumed')
+      }
+    })
+
+    const target = container.querySelector<HTMLElement>(
+      `[data-message-id="${message.id}"]`,
+    )
+    const scrollOptions = scrollIntoView.mock.calls.flatMap(
+      ([options], index) =>
+        scrollIntoView.mock.contexts[index] === target ? [options] : [],
+    )
+    const snapshot = () => ({
+      targetLoaded: target !== null,
+      highlighted:
+        target?.getAttribute('data-conversation-message-highlighted') ?? null,
+      scrollOptions,
+      url: window.location.search,
+      mobileScreen:
+        container
+          .querySelector('.agent-watch-shell')
+          ?.getAttribute('data-mobile-screen') ?? null,
+    })
+
+    expect(snapshot()).toEqual({
+      targetLoaded: true,
+      highlighted: 'true',
+      scrollOptions: [{ block: 'center', behavior: 'instant' }],
+      url: '?session=fixture-session&screen=conversation',
+      mobileScreen: mobile ? 'conversation' : 'inbox',
+    })
+  },
+)
+
+it.each([
+  { lookupResult: '404 response' },
+  { lookupResult: '200 response without the target ID' },
+])(
+  'opens the latest messages when the link target is outside the loaded page ($lookupResult)',
+  async ({ lookupResult }) => {
+    window.history.replaceState(
+      null,
+      '',
+      '/?session=fixture-session&message=fixture-not-loaded',
+    )
+    const latestMessage = {
+      type: 'assistant' as const,
+      id: 'fixture-latest-message',
+      text: 'The latest loaded message.',
+    }
+    const latestConversation = {
+      messages: [latestMessage],
+      backgroundTasks: [],
+      start: 0,
+      total: 101,
+      hasUnansweredProposal: false,
+      activeQuestionIndex: null,
+      stableStart: 0,
+      stableEnd: 1,
+      stableDigest: 'fixture-digest',
+    }
+    const linkedLookupResponse = () =>
+      lookupResult === '404 response'
+        ? jsonResponse({ error: 'message_not_found' }, 404)
+        : jsonResponse({ ...latestConversation, messages: [] })
+    let aroundRequestCount = 0
+    const reopenedLookup: {
+      resolve: ((response: Response) => void) | null
+    } = { resolve: null }
+    const fetcher = vi.fn<typeof fetch>((input) => {
+      const url = requestUrl(input)
+      const parsedUrl = new URL(url, 'http://localhost')
+      if (
+        parsedUrl.pathname === '/api/sessions/fixture-session/messages' &&
+        parsedUrl.searchParams.get('around') === 'fixture-not-loaded'
+      ) {
+        aroundRequestCount += 1
+        if (aroundRequestCount === 2) {
+          return new Promise<Response>((resolve) => {
+            reopenedLookup.resolve = resolve
+          })
+        }
+        return Promise.resolve(linkedLookupResponse())
+      }
+      if (
+        url === '/api/sessions/fixture-session/messages?limit=100' ||
+        url ===
+          '/api/sessions/fixture-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=fixture-digest'
+      ) {
+        return Promise.resolve(jsonResponse(latestConversation))
+      }
+      if (url === '/api/sessions/fixture-session/actions') {
+        return Promise.resolve(
+          jsonResponse({
+            message: true,
+            answerQuestion: true,
+            permission: { approve: true, reject: true },
+            openInTerminal: true,
+            interrupt: true,
+            rewind: false,
+          }),
+        )
+      }
+      return mockPendingResponse()
+    })
+    vi.stubGlobal('fetch', fetcher)
+    const scrollIntoView = vi
+      .spyOn(HTMLElement.prototype, 'scrollIntoView')
+      .mockImplementation(() => undefined)
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [session('fixture-session', 'Linked session')],
+    })
+    await vi.waitFor(() => {
+      if (window.location.search.includes('message=')) {
+        throw new Error('Unavailable linked message has not been consumed')
+      }
+    })
+
+    const latestTarget = container.querySelector<HTMLElement>(
+      `[data-message-id="${latestMessage.id}"]`,
+    )
+    const scrollOptions = scrollIntoView.mock.calls.flatMap(
+      ([options], index) =>
+        scrollIntoView.mock.contexts[index] === latestTarget ? [options] : [],
+    )
+    const snapshot = () => ({
+      latestMessageVisible:
+        latestTarget?.querySelector('.markdown-message')?.textContent,
+      linkedMessageLoaded:
+        container.querySelector('[data-message-id="fixture-not-loaded"]') !==
+        null,
+      missingMessageNotice:
+        container.querySelector('.conversation-link-missing-notice')
+          ?.textContent ?? null,
+      composerAvailable:
+        container.querySelector<HTMLTextAreaElement>('[aria-label="Message"]')
+          ?.disabled === false,
+      highlighted:
+        latestTarget?.getAttribute('data-conversation-message-highlighted') ??
+        null,
+      scrollOptions,
+      url: window.location.search,
+    })
+
+    expect(snapshot()).toEqual({
+      latestMessageVisible: 'The latest loaded message.',
+      linkedMessageLoaded: false,
+      missingMessageNotice:
+        'The linked message is no longer in this sessionShowing the latest messages.',
+      composerAvailable: true,
+      highlighted: null,
+      scrollOptions: [],
+      url: '?session=fixture-session&screen=conversation',
+    })
+
+    const dismissButton = container.querySelector<HTMLButtonElement>(
+      '.conversation-link-missing-dismiss',
+    )
+    if (dismissButton === null) {
+      throw new Error('The missing message notice has no dismiss button')
+    }
+    await userEvent.click(dismissButton)
+    window.history.pushState(
+      null,
+      '',
+      '/?session=fixture-session&message=fixture-not-loaded',
+    )
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await vi.waitFor(() => {
+      expect(aroundRequestCount).toBe(2)
+    })
+    const pendingLookupSnapshot = () => ({
+      aroundRequestCount,
+      notice:
+        container.querySelector('.conversation-link-missing-notice')
+          ?.textContent ?? null,
+      url: window.location.search,
+    })
+    expect(pendingLookupSnapshot()).toEqual({
+      aroundRequestCount: 2,
+      notice: null,
+      url: '?session=fixture-session&message=fixture-not-loaded',
+    })
+
+    const resolveLookup = reopenedLookup.resolve
+    if (resolveLookup === null) {
+      throw new Error('The reopened message lookup has no pending response')
+    }
+    act(() => {
+      resolveLookup(linkedLookupResponse())
+    })
+    await vi.waitFor(() => {
+      expect(window.location.search).toBe(
+        '?session=fixture-session&screen=conversation',
+      )
+    })
+    await vi.waitFor(() => {
+      expect(
+        container.querySelector('.conversation-link-missing-notice'),
+      ).not.toBeNull()
+    })
+
+    const reopenedSnapshot = () => ({
+      aroundRequestCount,
+      missingMessageNotice:
+        container.querySelector('.conversation-link-missing-notice')
+          ?.textContent ?? null,
+      url: window.location.search,
+    })
+    expect(reopenedSnapshot()).toEqual({
+      aroundRequestCount: 2,
+      missingMessageNotice:
+        'The linked message is no longer in this sessionShowing the latest messages.',
+      url: '?session=fixture-session&screen=conversation',
+    })
+  },
+)
+
+it('clears the missing linked message notice when switching sessions', async () => {
+  const firstSession = session('fixture-first-session', 'First session')
+  const secondSession = session('fixture-second-session', 'Second session')
+  const firstMessage = {
+    type: 'assistant' as const,
+    id: 'fixture-first-message',
+    text: 'Message in the first session.',
+  }
+  const secondMessage = {
+    type: 'assistant' as const,
+    id: 'fixture-second-message',
+    text: 'Message in the second session.',
+  }
+  const firstConversation = {
+    messages: [firstMessage],
+    backgroundTasks: [],
+    start: 0,
+    total: 1,
+    hasUnansweredProposal: false,
+    activeQuestionIndex: null,
+    stableStart: 0,
+    stableEnd: 1,
+    stableDigest: 'first-session-digest',
+  }
+  const secondConversation = {
+    messages: [secondMessage],
+    backgroundTasks: [],
+    start: 0,
+    total: 1,
+    hasUnansweredProposal: false,
+    activeQuestionIndex: null,
+    stableStart: 0,
+    stableEnd: 1,
+    stableDigest: 'second-session-digest',
+  }
+  window.history.replaceState(
+    null,
+    '',
+    '/?session=fixture-first-session&message=fixture-missing-message',
+  )
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (
+      url ===
+      '/api/sessions/fixture-first-session/messages?around=fixture-missing-message'
+    ) {
+      return Promise.resolve(jsonResponse({ error: 'message_not_found' }, 404))
+    }
+    if (
+      url === '/api/sessions/fixture-first-session/messages?limit=100' ||
+      url ===
+        '/api/sessions/fixture-first-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=first-session-digest'
+    ) {
+      return Promise.resolve(jsonResponse(firstConversation))
+    }
+    if (
+      url === '/api/sessions/fixture-second-session/messages?limit=100' ||
+      url ===
+        '/api/sessions/fixture-second-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=second-session-digest'
+    ) {
+      return Promise.resolve(jsonResponse(secondConversation))
+    }
+    if (
+      url === '/api/sessions/fixture-first-session/actions' ||
+      url === '/api/sessions/fixture-second-session/actions'
+    ) {
+      return Promise.resolve(
+        jsonResponse({
+          message: true,
+          answerQuestion: true,
+          permission: { approve: true, reject: true },
+          openInTerminal: true,
+          interrupt: true,
+          rewind: false,
+        }),
+      )
+    }
+    return mockPendingResponse()
+  })
+  vi.stubGlobal('fetch', fetcher)
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [firstSession, secondSession],
+  })
+  await vi.waitFor(() => {
+    if (container.querySelector('.conversation-link-missing-notice') === null) {
+      throw new Error('The missing linked message notice has not appeared')
+    }
+  })
+
+  window.history.pushState(
+    null,
+    '',
+    '/?session=fixture-second-session&screen=conversation',
+  )
+  act(() => {
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+  await vi.waitFor(() => {
+    if (
+      container.querySelector(
+        `[data-message-id="${secondMessage.id}"] .markdown-message`,
+      ) === null ||
+      container.querySelector('.conversation-link-missing-notice') !== null
+    ) {
+      throw new Error(
+        'The second session has not settled without a stale notice',
+      )
+    }
+  })
+
+  const snapshot = () => ({
+    secondSessionMessage:
+      container.querySelector(
+        `[data-message-id="${secondMessage.id}"] .markdown-message`,
+      )?.textContent ?? null,
+    missingMessageNotice:
+      container.querySelector('.conversation-link-missing-notice')
+        ?.textContent ?? null,
+    url: window.location.search,
+  })
+  expect(snapshot()).toEqual({
+    secondSessionMessage: 'Message in the second session.',
+    missingMessageNotice: null,
+    url: '?session=fixture-second-session&screen=conversation',
+  })
+})
+
+it('retries a failed message lookup when the same link is opened again', async () => {
+  const linkedMessageId = 'fixture-retried-linked-message'
+  window.history.replaceState(
+    null,
+    '',
+    `/?session=fixture-session&message=${linkedMessageId}`,
+  )
+  const linkedMessage = {
+    type: 'assistant' as const,
+    id: linkedMessageId,
+    text: 'The linked message is available now.',
+  }
+  const latestMessages = Array.from({ length: 100 }, (_, index) => ({
+    type: 'assistant' as const,
+    id: `fixture-retry-latest-${String(index)}`,
+    text: `Latest message ${String(index)}.`,
+  }))
+  const epoch = 'fixture-retry-message-epoch'
+  const latestResponse = {
+    messages: latestMessages,
+    backgroundTasks: [],
+    start: 1,
+    total: 101,
+    hasUnansweredProposal: false,
+    activeQuestionIndex: null,
+    epoch,
+    stableStart: 1,
+    stableEnd: 101,
+    stableDigest: 'fixture-retry-message-digest',
+  }
+  let aroundRequestCount = 0
+  let latestPollCount = 0
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.endsWith(`/messages?around=${linkedMessageId}`)) {
+      aroundRequestCount += 1
+      return Promise.resolve(
+        aroundRequestCount === 1
+          ? jsonResponse({ error: 'Temporary lookup failure.' }, 503)
+          : jsonResponse({
+              messages: [linkedMessage],
+              backgroundTasks: [],
+              start: 0,
+              total: 101,
+              newerCount: 100,
+              hasUnansweredProposal: false,
+              activeQuestionIndex: null,
+              epoch,
+            }),
+      )
+    }
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(jsonResponse(latestResponse))
+    }
+    if (url.includes('stableDigest=fixture-retry-message-digest')) {
+      latestPollCount += 1
+      return Promise.resolve(jsonResponse(latestResponse))
+    }
+    if (url === '/api/sessions/fixture-session/actions') {
+      return Promise.resolve(
+        jsonResponse({
+          message: true,
+          answerQuestion: true,
+          permission: { approve: true, reject: true },
+          openInTerminal: true,
+          interrupt: true,
+          rewind: false,
+        }),
+      )
+    }
+    return mockPendingResponse()
+  })
+  vi.stubGlobal('fetch', fetcher)
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('fixture-session', 'Linked session')],
+  })
+  await vi.waitFor(() => {
+    if (
+      aroundRequestCount !== 1 ||
+      !window.location.search.includes(`message=${linkedMessageId}`)
+    ) {
+      throw new Error('The initial lookup failure has not settled')
+    }
+  })
+
+  publishSessions({
+    revision: 2,
+    sessions: [session('fixture-session', 'Linked session')],
+  })
+  await vi.waitFor(() => {
+    if (latestPollCount === 0) throw new Error('The latest poll has not run')
+  })
+  const aroundRequestCountAfterPoll = aroundRequestCount
+  const alertAfterPoll =
+    container.querySelector('[role="alert"]')?.textContent ?? null
+
+  window.history.pushState(null, '', window.location.href)
+  act(() => {
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+  await vi.waitFor(() => {
+    if (
+      aroundRequestCount !== 2 ||
+      window.location.search.includes('message=') ||
+      container.querySelector(`[data-message-id="${linkedMessageId}"]`) === null
+    ) {
+      throw new Error('Reopening the link has not completed its lookup')
+    }
+  })
+
+  const snapshot = () => ({
+    aroundRequestCountAfterPoll,
+    alertAfterPoll,
+    aroundRequestCount,
+    linkedMessageVisible:
+      container.querySelector(`[data-message-id="${linkedMessageId}"]`) !==
+      null,
+    linkedMessageHighlighted:
+      container
+        .querySelector(`[data-message-id="${linkedMessageId}"]`)
+        ?.getAttribute('data-conversation-message-highlighted') ?? null,
+    alert: container.querySelector('[role="alert"]')?.textContent ?? null,
+    url: window.location.search,
+  })
+  expect(snapshot()).toEqual({
+    aroundRequestCountAfterPoll: 1,
+    alertAfterPoll:
+      'Could not open the linked message. Reopen the link to retry.',
+    aroundRequestCount: 2,
+    linkedMessageVisible: true,
+    linkedMessageHighlighted: 'true',
+    alert: null,
+    url: '?session=fixture-session&screen=conversation',
+  })
+})
+
+it.each([{ mobile: false }, { mobile: true }])(
+  'opens an older linked message, fills the gap, and returns to latest for mobile=$mobile',
+  async ({ mobile }) => {
+    window.history.replaceState(
+      null,
+      '',
+      '/?session=fixture-session&message=fixture-linked-message',
+    )
+    mobileViewportMatches = mobile
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const linkedMessages = Array.from({ length: 41 }, (_, index) =>
+      index === 20
+        ? {
+            type: 'user' as const,
+            id: 'fixture-linked-message',
+            text: 'Please keep this decision in view.',
+          }
+        : {
+            type: 'assistant' as const,
+            text: `Context message ${String(index)}.`,
+          },
+    )
+    const tailMessages = Array.from({ length: 100 }, (_, index) => ({
+      type: index === 1 ? ('user' as const) : ('assistant' as const),
+      id: `fixture-latest-${String(index)}`,
+      text: `Latest context ${String(index)}.`,
+    }))
+    const latestMessage = {
+      type: 'assistant' as const,
+      id: 'fixture-latest-new',
+      text: 'A new message arrived while the gap was open.',
+    }
+    const polledMessages = [
+      ...Array.from({ length: 100 }, (_, index) => ({
+        type: 'assistant' as const,
+        id: `fixture-polled-${String(index)}`,
+        text: `Polled message ${String(index)}.`,
+      })),
+      latestMessage,
+    ]
+    let hasPolledNewMessage = false
+    const olderMessages = Array.from({ length: 20 }, (_, index) => ({
+      type: 'assistant' as const,
+      id: `fixture-older-${String(index)}`,
+      text: `Older context ${String(index)}.`,
+    }))
+    const gapMessages = Array.from({ length: 39 }, (_, index) => ({
+      type: 'assistant' as const,
+      id: `fixture-gap-${String(index)}`,
+      text: `Gap message ${String(index)}.`,
+    }))
+    const fetcher = vi.fn<typeof fetch>((input) => {
+      const url = requestUrl(input)
+      if (
+        url ===
+        '/api/sessions/fixture-session/messages?around=fixture-linked-message'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: linkedMessages,
+            backgroundTasks: [],
+            start: 0,
+            total: 180,
+            newerCount: 139,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-epoch',
+            olderCursor: 'fixture-older-cursor',
+          }),
+        )
+      }
+      if (url === '/api/sessions/fixture-session/messages?limit=100') {
+        return Promise.resolve(
+          jsonResponse({
+            messages: tailMessages,
+            backgroundTasks: [],
+            start: 80,
+            total: 180,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-epoch',
+            stableStart: 80,
+            stableEnd: 180,
+            stableDigest: 'fixture-latest-digest',
+          }),
+        )
+      }
+      if (
+        url ===
+        '/api/sessions/fixture-session/messages?from=41&limit=100&epoch=fixture-epoch'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: gapMessages,
+            backgroundTasks: [],
+            start: 41,
+            total: 180,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-epoch',
+          }),
+        )
+      }
+      if (
+        url ===
+        '/api/sessions/fixture-session/messages?olderCursor=fixture-older-cursor&limit=100&epoch=fixture-epoch'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: olderMessages,
+            backgroundTasks: [],
+            start: 0,
+            total: 200,
+            olderCursor: 'fixture-older-cursor-next',
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-older-epoch',
+          }),
+        )
+      }
+      if (
+        url.startsWith(
+          '/api/sessions/fixture-session/messages?from=80&epoch=fixture-epoch',
+        ) &&
+        url.includes('stableDigest=fixture-latest-digest')
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: hasPolledNewMessage
+              ? [...tailMessages, ...polledMessages]
+              : tailMessages,
+            backgroundTasks: [],
+            start: 80,
+            total: hasPolledNewMessage ? 281 : 180,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-epoch',
+            stableStart: 80,
+            stableEnd: hasPolledNewMessage ? 281 : 180,
+            stableDigest: hasPolledNewMessage
+              ? 'fixture-latest-digest-after'
+              : 'fixture-latest-digest',
+          }),
+        )
+      }
+      if (url === '/api/sessions/fixture-session/actions') {
+        return Promise.resolve(
+          jsonResponse({
+            message: true,
+            answerQuestion: true,
+            permission: { approve: true, reject: true },
+            openInTerminal: true,
+            interrupt: true,
+            rewind: false,
+          }),
+        )
+      }
+      return mockPendingResponse()
+    })
+    vi.stubGlobal('fetch', fetcher)
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [session('fixture-session', 'Linked session')],
+    })
+    await vi.waitFor(() => {
+      if (window.location.search.includes('message=')) {
+        throw new Error('Linked message has not been consumed')
+      }
+    })
+    const target = container.querySelector<HTMLElement>(
+      '[data-message-id="fixture-linked-message"]',
+    )
+    const landedState = () => ({
+      highlighted:
+        target?.getAttribute('data-conversation-message-highlighted') ?? null,
+      gap: container.querySelector('.conversation-message-gap')?.textContent,
+      backToLatest: container.querySelector('.conversation-back-to-latest')
+        ?.textContent,
+      mobileScreen:
+        container
+          .querySelector('.agent-watch-shell')
+          ?.getAttribute('data-mobile-screen') ?? null,
+    })
+    const landed = landedState()
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('.conversation-load-older')
+        ?.click()
+    })
+    await vi.waitFor(() => {
+      if (
+        container.querySelector('[data-message-id="fixture-older-0"]') === null
+      ) {
+        throw new Error('The older page has not been loaded')
+      }
+    })
+    const gapAfterLoadingOlderPage =
+      container.querySelector('.conversation-message-gap')?.textContent ?? null
+
+    const gap = container.querySelector<HTMLElement>(
+      '.conversation-message-gap',
+    )
+    const scrollRoot = gap?.closest('.conversation-scroll')
+    if (gap === null || scrollRoot === null || scrollRoot === undefined) {
+      throw new Error('The conversation gap is not mounted')
+    }
+    vi.spyOn(gap, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 120, 20, 100),
+    )
+    vi.spyOn(scrollRoot, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 200, 100),
+    )
+    act(() => {
+      scrollRoot.dispatchEvent(new Event('scroll'))
+    })
+    await vi.waitFor(() => {
+      if (container.querySelector('.conversation-message-gap') !== null) {
+        throw new Error('The message gap has not been loaded')
+      }
+    })
+    const loadedGapMessages = Array.from(
+      container.querySelectorAll('[data-message-id^="fixture-gap-"]'),
+      (element) => element.getAttribute('data-message-id'),
+    )
+
+    hasPolledNewMessage = true
+    publishSessions({
+      revision: 2,
+      sessions: [session('fixture-session', 'Linked session')],
+    })
+    const polledState = () => {
+      const polledMessageIds = [
+        ...Array.from(
+          container.querySelectorAll('[data-message-id^="fixture-polled-"]'),
+          (element) => element.getAttribute('data-message-id'),
+        ),
+        ...(container.querySelector('[data-message-id="fixture-latest-new"]')
+          ? ['fixture-latest-new']
+          : []),
+      ]
+      return {
+        gap:
+          container.querySelector('.conversation-message-gap')?.textContent ??
+          null,
+        newMessage: container.querySelector(
+          '[data-message-id="fixture-latest-new"] .markdown-message',
+        )?.textContent,
+        tailMessageIds: Array.from(
+          container.querySelectorAll('[data-message-id^="fixture-latest-"]'),
+          (element) => element.getAttribute('data-message-id'),
+        ),
+        polledMessageIds,
+        uniquePolledMessageCount: new Set(polledMessageIds).size,
+        loadedGapMessageIds: Array.from(
+          container.querySelectorAll('[data-message-id^="fixture-gap-"]'),
+          (element) => element.getAttribute('data-message-id'),
+        ),
+        olderMessageIds: Array.from(
+          container.querySelectorAll('[data-message-id^="fixture-older-"]'),
+          (element) => element.getAttribute('data-message-id'),
+        ),
+        aroundRequestCount: fetcher.mock.calls.filter(([input]) =>
+          requestUrl(input).includes('messages?around='),
+        ).length,
+      }
+    }
+    await vi.waitFor(
+      () => {
+        const state = polledState()
+        if (state.newMessage !== latestMessage.text) {
+          const messageRequests = fetcher.mock.calls
+            .map(([input]) => requestUrl(input))
+            .filter((url) => url.includes('/messages?'))
+            .slice(-8)
+          const renderedMessageIds = Array.from(
+            container.querySelectorAll(
+              '.conversation-scroll [data-message-id]',
+            ),
+            (element) => element.getAttribute('data-message-id'),
+          )
+          const conversationError = container.querySelector(
+            '.conversation-pane [role="alert"]',
+          )?.textContent
+          throw new Error(
+            `The linked conversation did not poll the new message: ${JSON.stringify({ messageRequests, renderedMessageIds, conversationError })}`,
+          )
+        }
+        if (state.gap !== null) {
+          throw new Error('The linked conversation lost a loaded message range')
+        }
+        if (state.polledMessageIds.length !== polledMessages.length) {
+          throw new Error('The linked conversation did not load the full tail')
+        }
+      },
+      { timeout: 5_000 },
+    )
+    const afterPoll = polledState()
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('.conversation-back-to-latest')
+        ?.click()
+    })
+    await vi.waitFor(() => {
+      if (
+        container.querySelector(
+          '[data-message-id="fixture-linked-message"]',
+        ) !== null ||
+        container.querySelector('[data-message-id="fixture-latest-new"]') ===
+          null
+      ) {
+        throw new Error('The latest conversation has not loaded')
+      }
+    })
+    const latestState = () => ({
+      linkedMessageVisible:
+        container.querySelector(
+          '[data-message-id="fixture-linked-message"]',
+        ) !== null,
+      remainingGapMessageCount: container.querySelectorAll(
+        '[data-message-id^="fixture-gap-"]',
+      ).length,
+      latestMessages: Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-message-id^="fixture-latest-"], [data-message-id^="fixture-polled-"]',
+        ),
+        (element) => element.dataset['messageId'],
+      ),
+    })
+    const afterBackToLatest = latestState()
+    const finalState = () => ({
+      landed,
+      gapAfterLoadingOlderPage,
+      loadedGapMessages,
+      afterPoll,
+      afterBackToLatest,
+    })
+    expect(finalState()).toEqual({
+      landed: {
+        highlighted: 'true',
+        gap: '39 messages not loaded · they load when you scroll here',
+        backToLatest: 'Back to latest ↓',
+        mobileScreen: mobile ? 'conversation' : 'inbox',
+      },
+      gapAfterLoadingOlderPage:
+        '39 messages not loaded · they load when you scroll here',
+      loadedGapMessages: gapMessages.map(({ id }) => id),
+      afterPoll: {
+        gap: null,
+        newMessage: latestMessage.text,
+        tailMessageIds: [...tailMessages.map(({ id }) => id), latestMessage.id],
+        polledMessageIds: polledMessages.map(({ id }) => id),
+        uniquePolledMessageCount: polledMessages.length,
+        loadedGapMessageIds: gapMessages.map(({ id }) => id),
+        olderMessageIds: olderMessages.map(({ id }) => id),
+        aroundRequestCount: 1,
+      },
+      afterBackToLatest: {
+        linkedMessageVisible: false,
+        remainingGapMessageCount: 0,
+        latestMessages: [
+          ...tailMessages.map(({ id }) => id),
+          ...polledMessages.map(({ id }) => id),
+        ],
+      },
+    })
+  },
+)
+
 it('uses browser back when Inbox is the previous entry for the same session', async () => {
   window.history.replaceState(null, '', '/?session=session-b')
   window.history.pushState(null, '', '/?session=session-a')
@@ -1623,9 +2878,11 @@ beforeEach(() => {
   vi.stubGlobal('matchMedia', matchMediaMock)
   setPlatform('Linux x86_64')
   mobileViewportMatches = false
+  directoryRequestCount = 0
   window.history.replaceState(null, '', '/')
   window.localStorage.removeItem('agent-watch-web:inbox-sort')
   window.localStorage.removeItem('agent-watch-web:saved-inbox-views')
+  window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
   mediaQueries.clear()
   container = document.createElement('div')
   document.body.append(container)
@@ -1643,8 +2900,10 @@ afterEach(() => {
     })
   }
   root = null
+  window.localStorage.removeItem('agentWatchRecentSessionIds')
   window.localStorage.removeItem('agent-watch:navigation-width')
   window.localStorage.removeItem('agent-watch-web:inbox-sort')
+  window.localStorage.removeItem(NEW_SESSION_DRAFT_STORAGE_KEY)
   container.remove()
   window.localStorage.removeItem('agent-watch-web:saved-inbox-views')
   vi.useRealTimers()
@@ -2622,6 +3881,106 @@ it('resizes the mobile shell with the visual viewport', () => {
   })
 })
 
+it('resets the mobile viewport after an editable element loses focus', () => {
+  const visualViewport = window.visualViewport
+  if (visualViewport === null) {
+    throw new Error('Expected a visual viewport')
+  }
+  let viewportHeight = 420
+  let viewportTop = 180
+  let scrollY = 320
+  let focusOutFrame: FrameRequestCallback | null = null
+  const requestAnimationFrame = vi
+    .spyOn(window, 'requestAnimationFrame')
+    .mockImplementation((callback) => {
+      focusOutFrame = callback
+      return 1
+    })
+  vi.spyOn(visualViewport, 'height', 'get').mockImplementation(
+    () => viewportHeight,
+  )
+  vi.spyOn(visualViewport, 'offsetTop', 'get').mockImplementation(
+    () => viewportTop,
+  )
+  vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => scrollY)
+  const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation((_x, y) => {
+    scrollY = y
+  })
+  renderApp()
+  act(() => {
+    setMobileViewport(true)
+  })
+
+  const input = document.createElement('textarea')
+  const nextInput = document.createElement('input')
+  document.body.append(input)
+  document.body.append(nextInput)
+  const staleViewport = {
+    top: document.documentElement.style.getPropertyValue(
+      '--mobile-viewport-top',
+    ),
+    height: document.documentElement.style.getPropertyValue(
+      '--mobile-viewport-height',
+    ),
+  }
+  act(() => {
+    input.dispatchEvent(
+      new FocusEvent('focusout', {
+        bubbles: true,
+        relatedTarget: nextInput,
+      }),
+    )
+  })
+  const focusTransfer = {
+    scrollY: window.scrollY,
+    scheduledFrames: requestAnimationFrame.mock.calls.length,
+    viewport: {
+      top: document.documentElement.style.getPropertyValue(
+        '--mobile-viewport-top',
+      ),
+      height: document.documentElement.style.getPropertyValue(
+        '--mobile-viewport-height',
+      ),
+    },
+  }
+  viewportHeight = 800
+  viewportTop = 0
+  act(() => {
+    input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+  })
+  act(() => {
+    focusOutFrame?.(0)
+  })
+
+  const snapshot = () => ({
+    staleViewport,
+    focusTransfer,
+    scrollY: window.scrollY,
+    scrollTo: scrollTo.mock.calls,
+    viewport: {
+      top: document.documentElement.style.getPropertyValue(
+        '--mobile-viewport-top',
+      ),
+      height: document.documentElement.style.getPropertyValue(
+        '--mobile-viewport-height',
+      ),
+    },
+  })
+  expect(snapshot()).toEqual({
+    staleViewport: { top: '180px', height: '420px' },
+    focusTransfer: {
+      scrollY: 320,
+      scheduledFrames: 0,
+      viewport: { top: '180px', height: '420px' },
+    },
+    scrollY: 0,
+    scrollTo: [[0, 0]],
+    viewport: { top: '0px', height: '800px' },
+  })
+  input.remove()
+  nextInput.remove()
+})
+
 it('opens a Later session from its mobile Starred chip', () => {
   renderApp()
   publishSessions({
@@ -3055,7 +4414,7 @@ it('opens the new-session form with c when no field has focus', () => {
     shortcutEvent = dispatchKey(window, 'c')
   })
   const firstMessage = container.querySelector<HTMLTextAreaElement>(
-    '.new-session-view [aria-label="First message"]',
+    '.new-session-view textarea',
   )
 
   let typingEvent: KeyboardEvent | null = null
@@ -3735,7 +5094,9 @@ it('returns to the previous screen after closing a new-session form from Inbox',
 it('clears a directly loaded new-session form without leaving the page', () => {
   window.history.replaceState(null, '', '/?newSession=form')
   renderApp()
-  clickButton('[aria-label="Close new session"]')
+  act(() => {
+    pressEscapeInNewSessionInput()
+  })
 
   const snapshot = () => ({
     newSessionFormOpen: container.querySelector('.new-session-view') !== null,
@@ -3820,6 +5181,7 @@ it('opens an existing conversation after selecting it from the open new-session 
   vi.stubGlobal('fetch', (input: RequestInfo | URL) => {
     const url = requestUrl(input)
     if (url === '/api/directories') {
+      directoryRequestCount += 1
       return Promise.resolve(
         jsonResponse({ directories: [exampleLaunchDirectory] }),
       )
@@ -3886,11 +5248,21 @@ it('opens the session when its launch ID appears in the feed', async () => {
       },
     ],
   })
+  await act(async () => {
+    await flushAsyncState()
+  })
 
   const launchedSession = {
     newSessionFormOpen: container.querySelector('.new-session-view') !== null,
+    storedDraft: window.localStorage.getItem(NEW_SESSION_DRAFT_STORAGE_KEY),
     selectedTitle: readSelectedTitle(),
     selectedId: new URLSearchParams(window.location.search).get('session'),
+    toasts: Array.from(
+      container.querySelectorAll(
+        '.async-action-toast-stack .async-action-item',
+      ),
+      (toast) => toast.textContent,
+    ),
   }
 
   await act(async () => {
@@ -3907,13 +5279,232 @@ it('opens the session when its launch ID appears in the feed', async () => {
   expect(snapshot()).toEqual({
     launchedSession: {
       newSessionFormOpen: false,
+      storedDraft: null,
       selectedTitle: 'Created session',
       selectedId: 'session-launched',
+      toasts: [],
     },
     returnedToPreviousSession: {
       selectedTitle: 'Previous session',
       url: '?session=session-before',
     },
+  })
+})
+
+it('restores the first message and notice after closing and reopening the form', async () => {
+  vi.stubGlobal('fetch', createSessionLaunchFetcher(mockPendingResponse()))
+  renderApp()
+  publishSessions({ revision: 1, sessions: [] })
+  clickButton('[aria-label="New session"]')
+  await waitForDirectoryResults()
+  clickButton('[aria-label="Select directory /Users/example/work/service"]')
+  const messageInput = container.querySelector<HTMLTextAreaElement>(
+    '.new-session-view textarea',
+  )
+  if (messageInput === null) {
+    throw new Error('First message field was not rendered')
+  }
+  await act(async () => {
+    await userEvent.type(messageInput, 'Continue the unfinished setup.')
+  })
+  const closedForm = waitForPopState()
+  pressEscapeInNewSessionInput()
+  await act(async () => {
+    await closedForm
+  })
+  clickButton('[aria-label="New session"]')
+
+  const restoredTime = readNewSessionDraftTime()
+  const storedDraft = readStoredNewSessionDraft()
+  const restoredMessage = container.querySelector<HTMLTextAreaElement>(
+    '.new-session-view textarea',
+  )
+  const snapshot = () => ({
+    directory: container.querySelector('.new-session-panel-directory-chip span')
+      ?.textContent,
+    initialMessage: restoredMessage?.value,
+    notice: container.querySelector('.new-session-restored-notice')
+      ?.textContent,
+    storedDraft,
+  })
+  expect(snapshot()).toEqual({
+    directory: 'service',
+    initialMessage: 'Continue the unfinished setup.',
+    notice: `Restored your draft from ${restoredTime}Clear`,
+    storedDraft: {
+      version: 1,
+      savedAt: '<saved-at>',
+      directory: { path: '/Users/example/work/service', source: 'repo' },
+      directoryQuery: '',
+      engine: 'claude',
+      selections: {
+        claude: { model: null, effort: null },
+        codex: { model: null, effort: null },
+      },
+      worktree: false,
+      initialMessage: 'Continue the unfinished setup.',
+    },
+  })
+})
+
+it('restores a draft after switching to another session', async () => {
+  vi.stubGlobal('fetch', createSessionLaunchFetcher(mockPendingResponse()))
+  window.history.replaceState(null, '', '/?session=session-before')
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('session-before', 'Previous session')],
+  })
+  clickButton('[aria-label="New session"]')
+  await waitForDirectoryResults()
+  clickButton('[aria-label="Select directory /Users/example/work/service"]')
+  const messageInput = container.querySelector<HTMLTextAreaElement>(
+    '.new-session-view textarea',
+  )
+  if (messageInput === null) {
+    throw new Error('First message field was not rendered')
+  }
+  await act(async () => {
+    await userEvent.type(messageInput, 'Switch back to this draft.')
+  })
+  clickButton('[data-session-row]')
+  clickButton('[aria-label="New session"]')
+
+  const restoredTime = readNewSessionDraftTime()
+  const restoredMessage = container.querySelector<HTMLTextAreaElement>(
+    '.new-session-view textarea',
+  )
+  const snapshot = () => ({
+    directory: container.querySelector('.new-session-panel-directory-chip span')
+      ?.textContent,
+    initialMessage: restoredMessage?.value,
+    notice: container.querySelector('.new-session-restored-notice')
+      ?.textContent,
+  })
+  expect(snapshot()).toEqual({
+    directory: 'service',
+    initialMessage: 'Switch back to this draft.',
+    notice: `Restored your draft from ${restoredTime}Clear`,
+  })
+})
+
+it('posts once when Enter is pressed twice before the launch state rerenders', async () => {
+  let resolveLaunchResponse: (response: Response) => void = () => undefined
+  const launchResponse = new Promise<Response>((resolve) => {
+    resolveLaunchResponse = resolve
+  })
+  const fetcher = createSessionLaunchFetcher(launchResponse)
+  vi.stubGlobal('fetch', fetcher)
+  renderApp()
+  publishSessions({ revision: 1, sessions: [] })
+  clickButton('[aria-label="New session"]')
+  await waitForDirectoryResults()
+  clickButton('[aria-label="Select directory /Users/example/work/service"]')
+  const initialMessage = container.querySelector<HTMLTextAreaElement>(
+    '.new-session-view textarea',
+  )
+  if (initialMessage === null) {
+    throw new Error('Initial message was not rendered')
+  }
+  act(() => {
+    dispatchKey(initialMessage, 'Enter')
+    dispatchKey(initialMessage, 'Enter')
+  })
+
+  const snapshot = () => ({
+    postCount: fetcher.mock.calls.filter(
+      ([input, init]) =>
+        requestUrl(input) === '/api/sessions' && init?.method === 'POST',
+    ).length,
+    formOpen: container.querySelector('.new-session-view') !== null,
+    toasts: Array.from(
+      container.querySelectorAll(
+        '.async-action-toast-stack .async-action-item',
+      ),
+      (toast) => toast.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    postCount: 1,
+    formOpen: true,
+    toasts: [],
+  })
+
+  await act(async () => {
+    resolveLaunchResponse(jsonResponse({ launchId: 'launch-fixture' }))
+    await launchResponse
+    await flushAsyncState()
+  })
+  publishSessions({
+    revision: 2,
+    sessions: [
+      {
+        ...session('session-launched', 'Created session'),
+        launchId: 'launch-fixture',
+      },
+    ],
+  })
+  await act(async () => {
+    await flushAsyncState()
+  })
+})
+
+it('opens a launch when its feed entry arrives before the POST response', async () => {
+  let resolveLaunchResponse: (response: Response) => void = () => undefined
+  const launchResponse = new Promise<Response>((resolve) => {
+    resolveLaunchResponse = resolve
+  })
+  vi.stubGlobal('fetch', createSessionLaunchFetcher(launchResponse))
+  renderApp()
+  publishSessions({ revision: 1, sessions: [] })
+  await startNewSessionFromForm()
+  publishSessions({
+    revision: 2,
+    sessions: [
+      {
+        ...session('session-launched', 'Created session'),
+        launchId: 'launch-fixture',
+      },
+    ],
+  })
+
+  const beforeResponse = () => ({
+    formOpen: container.querySelector('.new-session-view') !== null,
+    conversationOpen: container.querySelector('.conversation-pane') !== null,
+    toasts: Array.from(
+      container.querySelectorAll(
+        '.async-action-toast-stack .async-action-item',
+      ),
+      (toast) => toast.textContent,
+    ),
+  })
+  expect(beforeResponse()).toEqual({
+    formOpen: true,
+    conversationOpen: false,
+    toasts: [],
+  })
+
+  await act(async () => {
+    resolveLaunchResponse(jsonResponse({ launchId: 'launch-fixture' }))
+    await launchResponse
+    await flushAsyncState()
+  })
+  const afterResponse = () => ({
+    formOpen: container.querySelector('.new-session-view') !== null,
+    conversationOpen: container.querySelector('.conversation-pane') !== null,
+    selectedTitle: readSelectedTitle(),
+    toasts: Array.from(
+      container.querySelectorAll(
+        '.async-action-toast-stack .async-action-item',
+      ),
+      (toast) => toast.textContent,
+    ),
+  })
+  expect(afterResponse()).toEqual({
+    formOpen: false,
+    conversationOpen: true,
+    selectedTitle: 'Created session',
+    toasts: [],
   })
 })
 
@@ -3926,8 +5517,8 @@ it('opens a launched session from a new-session palette on the Board', async () 
   renderApp()
   publishSessions({ revision: 1, sessions: [] })
   await waitForDirectoryResults()
-  clickButton('[aria-label="Select directory /Users/example/work/service"]')
-  await clickButtonAndFlush('.new-session-picker-start-desktop')
+  await act(async () => userEvent.keyboard('{Tab}'))
+  await clickButtonAndFlush('[aria-label="Start session"]')
   publishSessions({
     revision: 2,
     sessions: [
@@ -3936,6 +5527,9 @@ it('opens a launched session from a new-session palette on the Board', async () 
         launchId: 'launch-fixture',
       },
     ],
+  })
+  await act(async () => {
+    await flushAsyncState()
   })
 
   const snapshot = () => ({
@@ -3943,53 +5537,121 @@ it('opens a launched session from a new-session palette on the Board', async () 
     pickerOpen: container.querySelector('.new-session-picker') !== null,
     selectedTitle: readSelectedTitle(),
     selectedId: new URLSearchParams(window.location.search).get('session'),
+    toasts: Array.from(
+      container.querySelectorAll(
+        '.async-action-toast-stack .async-action-item',
+      ),
+      (toast) => toast.textContent,
+    ),
   })
   expect(snapshot()).toEqual({
     view: 'Inbox',
     pickerOpen: false,
     selectedTitle: 'Created session',
     selectedId: 'session-launched',
+    toasts: [],
   })
 })
 
-it('keeps the selected session when a launched session appears after returning from the new-session form', async () => {
-  const fetcher = createSessionLaunchFetcher(
-    jsonResponse({ launchId: 'launch-fixture' }),
-  )
-  vi.stubGlobal('fetch', fetcher)
-  window.history.replaceState(null, '', '/?session=session-before')
-  renderApp()
-  publishSessions({
-    revision: 1,
-    sessions: [session('session-before', 'Previous session')],
-  })
-  await startNewSessionFromForm()
-  await act(async () => {
-    await changeHistory('back')
-  })
+it.each([
+  ['history back', 'back'],
+  ['another session', 'session'],
+] as const)(
+  'keeps the launch in Activity after leaving by %s',
+  async (_method, leaveBy) => {
+    vi.stubGlobal(
+      'fetch',
+      createSessionLaunchFetcher(jsonResponse({ launchId: 'launch-fixture' })),
+    )
+    window.history.replaceState(null, '', '/?session=session-before')
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [session('session-before', 'Previous session')],
+    })
+    clickButton('[aria-label="New session"]')
+    await waitForDirectoryResults()
+    clickButton('[aria-label="Select directory /Users/example/work/service"]')
+    const initialMessage = container.querySelector<HTMLTextAreaElement>(
+      '.new-session-view textarea',
+    )
+    if (initialMessage === null) {
+      throw new Error('Initial message was not rendered')
+    }
+    await act(async () => {
+      await userEvent.type(initialMessage, 'Hi from the launch fixture')
+    })
+    await clickButtonAndFlush('[aria-label="Start session"]')
+    if (leaveBy === 'back') {
+      await act(async () => {
+        await changeHistory('back')
+      })
+    } else {
+      clickButton('[data-session-row]')
+      await waitForComposerActions()
+    }
+    publishSessions({
+      revision: 2,
+      sessions: [
+        session('session-before', 'Previous session'),
+        {
+          ...session('session-launched', 'Created session'),
+          launchId: 'launch-fixture',
+        },
+      ],
+    })
+    await act(async () => {
+      await flushAsyncState()
+    })
+    const selectionSnapshot = () => ({
+      selectedTitle: readSelectedTitle(),
+      selectedId: new URLSearchParams(window.location.search).get('session'),
+    })
+    expect(selectionSnapshot()).toEqual({
+      selectedTitle: 'Previous session',
+      selectedId: 'session-before',
+    })
+    clickButton('.async-action-activity-button')
 
-  publishSessions({
-    revision: 2,
-    sessions: [
-      session('session-before', 'Previous session'),
-      {
-        ...session('session-launched', 'Created session'),
-        launchId: 'launch-fixture',
-      },
-    ],
-  })
+    const row = container.querySelector<HTMLElement>(
+      '.async-action-activity-list .async-action-item',
+    )
+    const timeText = row?.querySelector('time')?.textContent ?? ''
+    const rowSnapshot = () => ({
+      text: (row?.textContent ?? '').replace(timeText, ''),
+      launchMessage: row?.querySelector('.async-action-launch-message')
+        ?.textContent,
+      repo: row?.querySelector('.async-action-launch-repo')?.textContent,
+      buttons: Array.from(
+        row?.querySelectorAll('button') ?? [],
+        (button) => button.textContent,
+      ),
+    })
+    expect(rowSnapshot()).toEqual({
+      text: 'Session startedHi from the launch fixture/Users/example/work/serviceOpen',
+      launchMessage: 'Hi from the launch fixture',
+      repo: '/Users/example/work/service',
+      buttons: ['Open'],
+    })
 
-  const snapshot = () => ({
-    newSessionFormOpen: container.querySelector('.new-session-view') !== null,
-    selectedTitle: readSelectedTitle(),
-    selectedId: new URLSearchParams(window.location.search).get('session'),
-  })
-  expect(snapshot()).toEqual({
-    newSessionFormOpen: false,
-    selectedTitle: 'Previous session',
-    selectedId: 'session-before',
-  })
-})
+    await act(async () => {
+      row?.querySelector<HTMLButtonElement>('button')?.click()
+      await flushAsyncState()
+    })
+    const snapshot = () => ({
+      newSessionFormOpen: container.querySelector('.new-session-view') !== null,
+      selectedTitle: readSelectedTitle(),
+      selectedId: new URLSearchParams(window.location.search).get('session'),
+      activityOpen: container.querySelector('[aria-label="Activity"]') !== null,
+    })
+    expect(snapshot()).toEqual({
+      newSessionFormOpen: false,
+      selectedTitle: 'Created session',
+      selectedId: 'session-launched',
+      activityOpen: false,
+    })
+  },
+)
 
 it('keeps the Board active and closes a completed form launch', async () => {
   vi.stubGlobal(
@@ -4014,6 +5676,9 @@ it('keeps the Board active and closes a completed form launch', async () => {
         launchId: 'launch-fixture',
       },
     ],
+  })
+  await act(async () => {
+    await flushAsyncState()
   })
 
   const boardAfterLaunch = {
@@ -4054,18 +5719,39 @@ it('shows a launch failure and allows another attempt', async () => {
   await startNewSessionFromForm()
 
   const snapshot = () => ({
-    error: container.querySelector('.new-session-launch-status')?.textContent,
-    startDisabled:
-      container.querySelector<HTMLButtonElement>('.new-session-start')
-        ?.disabled,
+    error: container.querySelector('.composer-status')?.textContent,
+    startDisabled: container.querySelector<HTMLButtonElement>(
+      '[aria-label="Start session"]',
+    )?.disabled,
+    storedDraft: readStoredNewSessionDraft(),
+    toasts: Array.from(
+      container.querySelectorAll(
+        '.async-action-toast-stack .async-action-item',
+      ),
+      (toast) => toast.textContent,
+    ),
   })
   expect(snapshot()).toEqual({
     error: 'The session could not be started.',
     startDisabled: false,
+    storedDraft: {
+      version: 1,
+      savedAt: '<saved-at>',
+      directory: { path: '/Users/example/work/service', source: 'repo' },
+      directoryQuery: '',
+      engine: 'claude',
+      selections: {
+        claude: { model: null, effort: null },
+        codex: { model: null, effort: null },
+      },
+      worktree: false,
+      initialMessage: '',
+    },
+    toasts: [],
   })
 })
 
-it('ignores a launch response after the new session form is closed', async () => {
+it('keeps a launch in Activity when the form closes during the POST', async () => {
   let resolveLaunchResponse: (response: Response) => void = () => undefined
   const launchResponse = new Promise<Response>((resolve) => {
     resolveLaunchResponse = resolve
@@ -4076,40 +5762,270 @@ it('ignores a launch response after the new session form is closed', async () =>
   publishSessions({ revision: 1, sessions: [] })
   clickButton('[aria-label="New session"]')
   await waitForDirectoryResults()
-  clickButton('.new-session-directory-button')
   clickButton('[aria-label="Select directory /Users/example/work/service"]')
-  clickButton('.new-session-start')
+  clickButton('[aria-label="Start session"]')
   const closedForm = waitForPopState()
-  clickButton('.new-session-close')
+  pressEscapeInNewSessionInput()
   await act(async () => {
     await closedForm
   })
-  clickButton('[aria-label="New session"]')
-
+  clickButton('.async-action-activity-button')
+  const runningRow = container.querySelector<HTMLElement>(
+    '.async-action-activity-list .async-action-item',
+  )
+  const runningTimeText = runningRow?.querySelector('time')?.textContent ?? ''
+  const beforeResponse = () => ({
+    formOpen: container.querySelector('.new-session-view') !== null,
+    toast: Array.from(
+      container.querySelectorAll(
+        '.async-action-toast-stack .async-action-item',
+      ),
+      (toast) => toast.textContent,
+    ),
+    activityText: (runningRow?.textContent ?? '').replace(runningTimeText, ''),
+    postCount: fetcher.mock.calls.filter(
+      ([input, init]) =>
+        requestUrl(input) === '/api/sessions' && init?.method === 'POST',
+    ).length,
+  })
+  expect(beforeResponse()).toEqual({
+    formOpen: false,
+    toast: ['Starting session/Users/example/work/service'],
+    activityText: 'Starting session/Users/example/work/service',
+    postCount: 1,
+  })
   await act(async () => {
-    resolveLaunchResponse(jsonResponse({ launchId: 'launch-stale' }))
+    resolveLaunchResponse(jsonResponse({ launchId: 'launch-fixture' }))
     await launchResponse
-    await new Promise<void>((resolve) => window.setTimeout(resolve, 0))
+    await flushAsyncState()
   })
   publishSessions({
     revision: 2,
     sessions: [
-      { ...session('session-stale', 'Old session'), launchId: 'launch-stale' },
+      {
+        ...session('session-launched', 'Created session'),
+        launchId: 'launch-fixture',
+      },
     ],
+  })
+  await act(async () => {
+    await flushAsyncState()
   })
 
   const snapshot = () => ({
     newSessionFormOpen: container.querySelector('.new-session-view') !== null,
-    placeholder: container.querySelector('.new-session-placeholder')
-      ?.textContent,
-    startDisabled:
-      container.querySelector<HTMLButtonElement>('.new-session-start')
-        ?.disabled,
+    conversationScreen: new URLSearchParams(window.location.search).get(
+      'screen',
+    ),
+    toast: Array.from(
+      container.querySelectorAll(
+        '.async-action-toast-stack .async-action-item',
+      ),
+      (toast) => toast.textContent,
+    ),
+    activityRow: (() => {
+      const row = container.querySelector<HTMLElement>(
+        '.async-action-activity-list .async-action-item',
+      )
+      const timeText = row?.querySelector('time')?.textContent ?? ''
+      return (row?.textContent ?? '').replace(timeText, '')
+    })(),
   })
   expect(snapshot()).toEqual({
-    newSessionFormOpen: true,
-    placeholder: 'The conversation opens here when the session starts.',
-    startDisabled: true,
+    newSessionFormOpen: false,
+    conversationScreen: null,
+    toast: ['Session started/Users/example/work/serviceOpen'],
+    activityRow: 'Session started/Users/example/work/serviceOpen',
+  })
+})
+
+it('resets the form when history back hands a launch to Activity', async () => {
+  let resolveLaunchResponse: (response: Response) => void = () => undefined
+  const launchResponse = new Promise<Response>((resolve) => {
+    resolveLaunchResponse = resolve
+  })
+  const fetcher = createSessionLaunchFetcher(launchResponse)
+  vi.stubGlobal('fetch', fetcher)
+  window.history.replaceState(null, '', '/?session=session-before')
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('session-before', 'Previous session')],
+  })
+  clickButton('[aria-label="New session"]')
+  await waitForDirectoryResults()
+  clickButton('[aria-label="Select directory /Users/example/work/service"]')
+  const initialMessage = container.querySelector<HTMLTextAreaElement>(
+    '.new-session-view textarea',
+  )
+  if (initialMessage === null) {
+    throw new Error('Initial message was not rendered')
+  }
+  await act(async () => {
+    await userEvent.type(initialMessage, 'Keep this message out of history')
+  })
+  clickButton('[aria-label="Start session"]')
+
+  await act(async () => {
+    await changeHistory('back')
+  })
+  await act(async () => {
+    await changeHistory('forward')
+  })
+
+  const restoredMessage = container.querySelector<HTMLTextAreaElement>(
+    '.new-session-view textarea',
+  )
+  const restoredDirectory = container.querySelector<HTMLElement>(
+    '.new-session-panel-directory-chip span',
+  )
+  const snapshot = () => ({
+    formOpen: container.querySelector('.new-session-view') !== null,
+    directory: restoredDirectory?.textContent,
+    initialMessage: restoredMessage?.value,
+    postCount: fetcher.mock.calls.filter(
+      ([input, init]) =>
+        requestUrl(input) === '/api/sessions' && init?.method === 'POST',
+    ).length,
+    toasts: Array.from(
+      container.querySelectorAll(
+        '.async-action-toast-stack .async-action-item',
+      ),
+      (toast) => toast.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    formOpen: true,
+    directory: undefined,
+    initialMessage: '',
+    postCount: 1,
+    toasts: [
+      'Starting sessionKeep this message out of history/Users/example/work/service',
+    ],
+  })
+
+  await act(async () => {
+    resolveLaunchResponse(jsonResponse({ launchId: 'launch-fixture' }))
+    await launchResponse
+    await flushAsyncState()
+  })
+  publishSessions({
+    revision: 2,
+    sessions: [
+      session('session-before', 'Previous session'),
+      {
+        ...session('session-launched', 'Created session'),
+        launchId: 'launch-fixture',
+      },
+    ],
+  })
+  await act(async () => {
+    await flushAsyncState()
+  })
+})
+
+it('shows a background launch failure and retries the POST', async () => {
+  let resolveLaunchResponse: (response: Response) => void = () => undefined
+  const launchResponse = new Promise<Response>((resolve) => {
+    resolveLaunchResponse = resolve
+  })
+  let postCount = 0
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
+    const url = requestUrl(input)
+    if (url === '/api/directories') {
+      directoryRequestCount += 1
+      return Promise.resolve(
+        jsonResponse({ directories: [exampleLaunchDirectory] }),
+      )
+    }
+    if (url === '/api/sessions' && init?.method === 'POST') {
+      postCount += 1
+      return postCount === 1
+        ? launchResponse
+        : Promise.resolve(jsonResponse({ launchId: 'launch-retry' }))
+    }
+    return mockPendingResponse()
+  })
+  vi.stubGlobal('fetch', fetcher)
+  renderApp()
+  publishSessions({ revision: 1, sessions: [] })
+  clickButton('[aria-label="New session"]')
+  await waitForDirectoryResults()
+  clickButton('[aria-label="Select directory /Users/example/work/service"]')
+  clickButton('[aria-label="Start session"]')
+  const closedForm = waitForPopState()
+  pressEscapeInNewSessionInput()
+  await act(async () => {
+    await closedForm
+  })
+  await act(async () => {
+    resolveLaunchResponse(
+      jsonResponse({ error: 'The session could not be started.' }, 400),
+    )
+    await launchResponse
+    await flushAsyncState()
+  })
+
+  const failureSnapshot = () => ({
+    formOpen: container.querySelector('.new-session-view') !== null,
+    postCount,
+    toast: Array.from(
+      container.querySelectorAll(
+        '.async-action-toast-stack .async-action-item',
+      ),
+      (item) => item.textContent,
+    ),
+  })
+  expect(failureSnapshot()).toEqual({
+    formOpen: false,
+    postCount: 1,
+    toast: [
+      'Could not start session/Users/example/work/serviceThe session could not be started.RetryDetails',
+    ],
+  })
+
+  await act(async () => {
+    container
+      .querySelector<HTMLButtonElement>(
+        '.async-action-toast-stack .async-action-controls button',
+      )
+      ?.click()
+    await flushAsyncState()
+  })
+  publishSessions({
+    revision: 2,
+    sessions: [
+      {
+        ...session('session-retried', 'Retried session'),
+        launchId: 'launch-retry',
+      },
+    ],
+  })
+  await act(async () => {
+    await flushAsyncState()
+  })
+
+  clickButton('.async-action-activity-button')
+  const retrySnapshot = () => ({
+    postCount,
+    toast: Array.from(
+      container.querySelectorAll(
+        '.async-action-toast-stack .async-action-item',
+      ),
+      (item) => item.textContent,
+    ),
+    activityRow: (() => {
+      const row = container.querySelector<HTMLElement>(
+        '.async-action-activity-list .async-action-item',
+      )
+      const timeText = row?.querySelector('time')?.textContent ?? ''
+      return (row?.textContent ?? '').replace(timeText, '')
+    })(),
+  })
+  expect(retrySnapshot()).toEqual({
+    postCount: 2,
+    toast: ['Session started/Users/example/work/serviceOpen'],
+    activityRow: 'Session started/Users/example/work/serviceOpen',
   })
 })
 
@@ -4716,6 +6632,321 @@ it('shows every close check in Activity and opens the failed worktree in a termi
   })
 })
 
+it('requires a new review when the worktree changes during discard confirmation', async () => {
+  const confirmedChecks = {
+    path: '/worktrees/sample-discard',
+    files: ['src/sample.ts'],
+    changes: [{ status: 'M', path: 'src/sample.ts' }],
+    commits: [
+      {
+        sha: '1111111111111111111111111111111111111111',
+        subject: 'add sample behavior',
+      },
+    ],
+    branch: 'feature/sample-discard',
+    merged: false,
+    reason: 'The sample branch has not merged yet.',
+    processes: [],
+    commitInspectionUnavailable: false,
+    processInspectionUnavailable: false,
+  }
+  const changedChecks = {
+    ...confirmedChecks,
+    files: ['src/sample.ts', 'tmp/new-output.log'],
+    changes: [
+      { status: 'M', path: 'src/sample.ts' },
+      { status: '??', path: 'tmp/new-output.log' },
+    ],
+    commits: [
+      ...confirmedChecks.commits,
+      {
+        sha: '2222222222222222222222222222222222222222',
+        subject: 'add another sample behavior',
+      },
+    ],
+  }
+  const closeBodies: unknown[] = []
+  const actionLabels = () => ({
+    toast: Array.from(
+      container.querySelectorAll(
+        '.async-action-toast-stack .async-action-item-content strong',
+      ),
+      (element) => element.textContent,
+    ),
+    conversation: Array.from(
+      container.querySelectorAll(
+        '.conversation-pane .async-action-item--line .async-action-item-content strong',
+      ),
+      (element) => element.textContent,
+    ),
+  })
+  const fetchMock = vi.fn<typeof fetch>().mockImplementation((input, init) => {
+    if (!requestUrl(input).endsWith('/close')) {
+      return mockSessionActionFetch(input)
+    }
+    const body =
+      typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : null
+    closeBodies.push(body)
+    if (closeBodies.length === 1) {
+      return Promise.resolve(
+        Response.json(
+          {
+            error: 'The worktree still contains local changes.',
+            code: 'dirty_worktree',
+            checks: confirmedChecks,
+          },
+          { status: 409 },
+        ),
+      )
+    }
+    if (closeBodies.length === 2) {
+      return Promise.resolve(
+        Response.json(
+          {
+            error: 'The worktree changed after confirmation.',
+            code: 'close_checks_changed',
+            checks: changedChecks,
+          },
+          { status: 409 },
+        ),
+      )
+    }
+    return Promise.resolve(new Response(null, { status: 204 }))
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('session-sample-discard', 'Review sample changes')],
+  })
+  act(() => {
+    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
+    dispatchKey(window, 'e')
+  })
+  await act(async () => {
+    document
+      .querySelector<HTMLButtonElement>('.confirm-dialog-confirm')
+      ?.click()
+    await flushAsyncState()
+  })
+
+  const discardButton = Array.from(
+    container.querySelectorAll<HTMLButtonElement>(
+      '.async-action-toast-stack button',
+    ),
+  ).find((button) => button.textContent === 'Discard changes…')
+  if (discardButton === undefined) {
+    throw new Error('The close failure did not offer discard')
+  }
+  await act(async () => {
+    discardButton.click()
+    await flushAsyncState()
+  })
+  await act(async () => {
+    document
+      .querySelector<HTMLButtonElement>('.confirm-dialog-confirm')
+      ?.click()
+    await flushAsyncState()
+  })
+  expect(actionLabels()).toEqual({
+    toast: ['Did not delete worktree'],
+    conversation: ['Did not delete worktree'],
+  })
+
+  const reviewAgainButton = Array.from(
+    container.querySelectorAll<HTMLButtonElement>(
+      '.async-action-toast-stack button',
+    ),
+  ).find((button) => button.textContent === 'Review again')
+  if (reviewAgainButton === undefined) {
+    throw new Error('The changed discard did not offer another review')
+  }
+  await act(async () => {
+    reviewAgainButton.click()
+    await flushAsyncState()
+  })
+
+  const reviewDialog = document.querySelector<HTMLElement>(
+    '.session-discard-confirmation',
+  )
+  const reviewSnapshot = () => ({
+    title: reviewDialog?.querySelector('h2')?.textContent,
+    description: reviewDialog?.querySelector(
+      '.session-discard-confirmation__description',
+    )?.textContent,
+    newItems: Array.from(
+      reviewDialog?.querySelectorAll(
+        '.session-discard-confirmation__new-badge',
+      ) ?? [],
+      (badge) => badge.textContent,
+    ),
+  })
+  expect(reviewSnapshot()).toEqual({
+    title: 'Review the changes again',
+    description:
+      'Nothing was deleted: 1 new file and 1 new commit appeared after you confirmed. Discarding deletes these too.',
+    newItems: ['New', 'New'],
+  })
+
+  await act(async () => {
+    reviewDialog
+      ?.querySelector<HTMLButtonElement>('.confirm-dialog-confirm')
+      ?.click()
+    await flushAsyncState()
+  })
+  expect(actionLabels()).toEqual({
+    toast: ['Closed session and deleted worktree'],
+    conversation: ['Closed session and deleted worktree'],
+  })
+  expect(closeBodies).toEqual([
+    { keepWorktree: false, stopAndClose: true },
+    {
+      keepWorktree: false,
+      stopAndClose: true,
+      discard: {
+        path: '/worktrees/sample-discard',
+        branch: 'feature/sample-discard',
+        changes: [{ status: 'M', path: 'src/sample.ts' }],
+        commits: ['1111111111111111111111111111111111111111'],
+      },
+    },
+    {
+      keepWorktree: false,
+      stopAndClose: true,
+      discard: {
+        path: '/worktrees/sample-discard',
+        branch: 'feature/sample-discard',
+        changes: [
+          { status: 'M', path: 'src/sample.ts' },
+          { status: '??', path: 'tmp/new-output.log' },
+        ],
+        commits: [
+          '1111111111111111111111111111111111111111',
+          '2222222222222222222222222222222222222222',
+        ],
+      },
+    },
+  ])
+})
+
+it('offers retry and terminal access when a process blocks discard', async () => {
+  const clearChecks = {
+    path: '/worktrees/sample-process-guard',
+    files: ['src/sample.ts'],
+    changes: [{ status: 'M', path: 'src/sample.ts' }],
+    commits: [],
+    branch: 'feature/sample-process-guard',
+    merged: true,
+    reason: null,
+    processes: [],
+    commitInspectionUnavailable: false,
+    processInspectionUnavailable: false,
+  }
+  const blockedChecks = {
+    ...clearChecks,
+    processes: [{ pid: 23456, name: 'sample-server' }],
+  }
+  const closeBodies: unknown[] = []
+  const fetchMock = vi.fn<typeof fetch>().mockImplementation((input, init) => {
+    if (!requestUrl(input).endsWith('/close')) {
+      return mockSessionActionFetch(input)
+    }
+    closeBodies.push(
+      typeof init?.body === 'string'
+        ? (JSON.parse(init.body) as unknown)
+        : null,
+    )
+    return Promise.resolve(
+      Response.json(
+        closeBodies.length === 1
+          ? {
+              error: 'The worktree contains uncommitted changes.',
+              code: 'dirty_worktree',
+              checks: clearChecks,
+            }
+          : {
+              error: 'The worktree still has a running process.',
+              code: 'worktree_process_guard',
+              checks: blockedChecks,
+            },
+        { status: 409 },
+      ),
+    )
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('session-process-guard', 'Review sample process guard')],
+  })
+  act(() => {
+    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
+    dispatchKey(window, 'e')
+  })
+  await act(async () => {
+    document
+      .querySelector<HTMLButtonElement>('.confirm-dialog-confirm')
+      ?.click()
+    await flushAsyncState()
+  })
+
+  const discardButton = Array.from(
+    container.querySelectorAll<HTMLButtonElement>(
+      '.async-action-toast-stack button',
+    ),
+  ).find((button) => button.textContent === 'Discard changes…')
+  if (discardButton === undefined) {
+    throw new Error('The close failure did not offer discard')
+  }
+  await act(async () => {
+    discardButton.click()
+    await flushAsyncState()
+  })
+  await act(async () => {
+    document
+      .querySelector<HTMLButtonElement>('.confirm-dialog-confirm')
+      ?.click()
+    await flushAsyncState()
+  })
+
+  const blockedAction = Array.from(
+    container.querySelectorAll('.async-action-item--toast'),
+  ).find(
+    (item) =>
+      item.querySelector('strong')?.textContent === 'Did not delete worktree',
+  )
+  const content = blockedAction?.querySelector('.async-action-item-content')
+  const controls = blockedAction?.querySelector(
+    '.async-action-controls--discard',
+  )
+  const snapshot = () => ({
+    message: content?.textContent ?? null,
+    actions: Array.from(
+      controls?.querySelectorAll('button') ?? [],
+      (button) => button.textContent,
+    ),
+    closeBodies,
+  })
+  expect(snapshot()).toEqual({
+    message:
+      'Did not delete worktreeReview sample process guardRunning in the worktree: 23456 (sample-server). Stop it, then Retry.RetryOpen in terminal',
+    actions: ['Retry', 'Open in terminal'],
+    closeBodies: [
+      { keepWorktree: false, stopAndClose: true },
+      {
+        keepWorktree: false,
+        stopAndClose: true,
+        discard: {
+          path: '/worktrees/sample-process-guard',
+          branch: 'feature/sample-process-guard',
+          changes: [{ status: 'M', path: 'src/sample.ts' }],
+          commits: [],
+        },
+      },
+    ],
+  })
+})
+
 it('offers a keep-worktree retry after a non-Done session close fails', async () => {
   const message =
     'Branch `sample-branch` is not merged (pull request is open); close the session while keeping its worktree to continue'
@@ -4782,7 +7013,7 @@ it('offers a keep-worktree retry after a non-Done session close fails', async ()
   expect(initialFailure).toEqual({
     error: null,
     toast:
-      'Close failedAnswer a questionLeft in the worktree: branch not mergedClose and keep worktreeRetryDetails',
+      'Close failedAnswer a questionLeft in the worktree: branch not mergedClose anywayKeep worktreeDiscard changes…RetryDetails',
   })
   await act(async () => {
     container
@@ -4798,7 +7029,7 @@ it('offers a keep-worktree retry after a non-Done session close fails', async ()
     initialFailure: {
       error: null,
       toast:
-        'Close failedAnswer a questionLeft in the worktree: branch not mergedClose and keep worktreeRetryDetails',
+        'Close failedAnswer a questionLeft in the worktree: branch not mergedClose anywayKeep worktreeDiscard changes…RetryDetails',
     },
     closeBodies: [
       { keepWorktree: false, stopAndClose: true },
@@ -5368,6 +7599,7 @@ it('opens Later with L and selects a preset with its number key', async () => {
       'TomorrowTue 9:003',
       'Next weekMon 3/114',
       'Until it changesnext activity5',
+      'Until something else is done…A tq task, issue, PR or session6',
     ],
     requests: [
       ['/api/sessions/later-options'],
@@ -5380,6 +7612,1007 @@ it('opens Later with L and selects a preset with its number key', async () => {
         },
       ],
     ],
+  })
+})
+
+it('renders candidate metadata and saves selected wait references', async () => {
+  const candidates = {
+    related: [
+      {
+        kind: 'task',
+        reference: 'fixture-target-task',
+        title: 'Complete a sample dependency',
+        state: 'in_progress',
+        isResolved: false,
+        number: 43,
+        priority: 1,
+        parentTaskNumber: 48,
+      },
+      {
+        kind: 'task',
+        reference: 'fixture-child-task',
+        title: 'Review a child session',
+        state: 'todo',
+        isResolved: false,
+      },
+      {
+        kind: 'issue',
+        reference: 'https://github.com/example-org/sample-repo/issues/29',
+        title: 'Track a sample concern',
+        state: 'open',
+        isResolved: false,
+      },
+    ],
+    search: [],
+  }
+  const fetchMock = vi.fn<typeof fetch>((input, init) => {
+    if (requestUrl(input) === '/api/sessions/session-a/wait-candidates') {
+      return Promise.resolve(jsonResponse(candidates))
+    }
+    if (
+      requestUrl(input) === '/api/sessions/session-a/later' &&
+      init?.method === 'POST'
+    ) {
+      return Promise.resolve(new Response(null, { status: 204 }))
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const currentSession = {
+    ...session('session-a', 'Prepare a sample feature'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare a sample feature',
+      priority: null,
+    },
+  }
+  const childSession = {
+    ...session(
+      'session-b',
+      'Review a child session',
+      'in_progress',
+      8,
+      'sample project',
+      { id: 'session-a', title: 'Prepare a sample feature' },
+    ),
+    task: {
+      id: 'fixture-child-task',
+      number: 42,
+      title: 'Review a child session',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [currentSession, childSession],
+  })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+
+  const candidateRows = Array.from(
+    container.querySelectorAll<HTMLElement>('.wait-palette-row[role="option"]'),
+    (row) => ({
+      title: row.getAttribute('aria-label'),
+      detail:
+        row.querySelector('.wait-palette-row-detail')?.textContent ?? null,
+    }),
+  )
+  expect(candidateRows).toEqual([
+    {
+      title: '#43 Complete a sample dependency',
+      detail: 'tq task · P1 · subtask of #48 · waits until it is closed',
+    },
+    {
+      title: 'issue #29 Track a sample concern',
+      detail: 'issue · waits until it is closed',
+    },
+    { title: 'Review a child session', detail: null },
+  ])
+  const taskRow = Array.from(
+    container.querySelectorAll<HTMLElement>('.wait-palette-row[role="option"]'),
+  ).find(
+    (row) =>
+      row
+        .getAttribute('aria-label')
+        ?.endsWith('Complete a sample dependency') === true,
+  )
+  if (taskRow === undefined) {
+    throw new Error('The related task candidate was not rendered')
+  }
+  await act(async () => {
+    taskRow.click()
+    await flushAsyncState()
+  })
+  await act(async () => {
+    const waitButton =
+      container.querySelector<HTMLButtonElement>('.wait-palette-wait')
+    if (waitButton === null) throw new Error('Wait action was not rendered')
+    waitButton.click()
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    focusReturnedToMain:
+      document.activeElement === container.querySelector('.agent-watch-main'),
+    paletteOpen: container.querySelector('.wait-palette') !== null,
+    requests: fetchMock.mock.calls.filter(([input, init]) => {
+      const url = requestUrl(input)
+      return (
+        url.includes('/wait-candidates') ||
+        (url === '/api/sessions/session-a/later' && init?.method === 'POST')
+      )
+    }),
+  })
+  expect(snapshot()).toEqual({
+    focusReturnedToMain: true,
+    paletteOpen: false,
+    requests: [
+      ['/api/sessions/session-a/wait-candidates'],
+      [
+        '/api/sessions/session-a/later',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{"preset":"until_done","targets":["fixture-target-task"]}',
+        },
+      ],
+    ],
+  })
+})
+
+it('omits matching sessions that share the current tq task', async () => {
+  const fetchMock = vi.fn<typeof fetch>((input) => {
+    if (requestUrl(input).includes('/wait-candidates')) {
+      return Promise.resolve(jsonResponse({ related: [], search: [] }))
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  window.localStorage.removeItem('agentWatchRecentSessionIds')
+  const currentSession = {
+    ...session('session-current', 'Prepare the sample release'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare the sample release',
+      priority: null,
+    },
+  }
+  const matchingSession = {
+    ...session('session-matching', 'Review the sample release'),
+    task: currentSession.task,
+  }
+  const unrelatedSession = {
+    ...session('session-unrelated', 'Sample unrelated session'),
+    task: {
+      id: 'fixture-other-task',
+      number: 42,
+      title: 'Sample unrelated task',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [currentSession, matchingSession, unrelatedSession],
+  })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  const valueSetter = Reflect.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value',
+  )?.set
+  if (valueSetter === undefined) throw new Error('Input value setter not found')
+  await act(async () => {
+    Reflect.apply(valueSetter, input, ['sample'])
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 200))
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    matchingTitles: Array.from(
+      container.querySelectorAll(
+        '.wait-palette-group[aria-label="SESSIONS"] .wait-palette-row[role="option"]',
+      ),
+      (row) => row.getAttribute('aria-label'),
+    ),
+  })
+  expect(snapshot()).toEqual({
+    matchingTitles: ['Sample unrelated session'],
+  })
+})
+
+it('omits resolved work and done sessions from WaitPalette candidates', async () => {
+  const candidates = {
+    related: [
+      {
+        kind: 'task',
+        reference: 'fixture-related-task',
+        title: 'Complete a sample dependency',
+        state: 'in_progress',
+        isResolved: false,
+      },
+      {
+        kind: 'task',
+        reference: 'fixture-resolved-task',
+        title: 'Finish an old dependency',
+        state: 'done',
+        isResolved: true,
+      },
+    ],
+    search: [
+      {
+        kind: 'pull_request',
+        reference: 'https://github.com/example-org/sample-repo/pull/37',
+        title: 'Merge the sample update',
+        state: 'merged',
+        isResolved: true,
+      },
+      {
+        kind: 'issue',
+        reference: 'https://github.com/example-org/sample-repo/issues/42',
+        title: 'Track a sample concern',
+        state: 'open',
+        isResolved: false,
+      },
+    ],
+  }
+  const fetchMock = vi.fn<typeof fetch>((input) => {
+    if (requestUrl(input).includes('/wait-candidates')) {
+      return Promise.resolve(jsonResponse(candidates))
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  window.localStorage.setItem(
+    'agentWatchRecentSessionIds',
+    JSON.stringify(['session-recent-done', 'session-recent-active']),
+  )
+  const currentSession = {
+    ...session('session-current', 'Prepare the sample release'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare the sample release',
+      priority: null,
+    },
+  }
+  const relatedDoneSession = {
+    ...session(
+      'session-related-done',
+      'Finish a sample child session',
+      'done',
+      8,
+      'sample project',
+      { id: 'session-current', title: 'Prepare the sample release' },
+    ),
+    task: {
+      id: 'fixture-related-done-task',
+      number: 42,
+      title: 'Finish a sample child session',
+      priority: null,
+    },
+  }
+  const recentDoneSession = session(
+    'session-recent-done',
+    'Finish a recent sample session',
+    'done',
+  )
+  const recentActiveSession = session(
+    'session-recent-active',
+    'Recent active session',
+    'in_progress',
+  )
+  const matchingDoneSession = session(
+    'session-matching-done',
+    'Finish a sample search session',
+    'done',
+  )
+  const matchingActiveSession = session(
+    'session-matching-active',
+    'Sample active search session',
+    'in_progress',
+  )
+  const linkedToClosedTaskSession = {
+    ...session(
+      'session-closed-task',
+      'Sample session with a closed task',
+      'in_progress',
+    ),
+    task: {
+      id: 'fixture-closed-task',
+      number: 43,
+      title: 'Finish a sample task',
+      priority: null,
+      isClosed: true,
+    },
+  }
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      currentSession,
+      relatedDoneSession,
+      recentDoneSession,
+      recentActiveSession,
+      matchingDoneSession,
+      matchingActiveSession,
+      linkedToClosedTaskSession,
+    ],
+  })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  const valueSetter = Reflect.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value',
+  )?.set
+  if (valueSetter === undefined) throw new Error('Input value setter not found')
+  await act(async () => {
+    Reflect.apply(valueSetter, input, ['sample'])
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 200))
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    candidateTitles: Array.from(
+      container.querySelectorAll('.wait-palette-row[role="option"]'),
+      (row) => row.getAttribute('aria-label'),
+    ),
+  })
+  expect(snapshot()).toEqual({
+    candidateTitles: [
+      'Complete a sample dependency',
+      'issue #42 Track a sample concern',
+      'Sample active search session',
+    ],
+  })
+})
+
+it('shows task matches after the WaitPalette search debounce', async () => {
+  const candidates = {
+    related: [],
+    search: [
+      {
+        kind: 'task',
+        reference: 'fixture-search-task',
+        title: 'Find a sample task',
+        state: 'todo',
+        isResolved: false,
+      },
+    ],
+  }
+  const fetchMock = vi.fn<typeof fetch>((input) => {
+    if (
+      requestUrl(input).startsWith('/api/sessions/session-a/wait-candidates')
+    ) {
+      const hasQuery = new URL(
+        requestUrl(input),
+        'http://localhost',
+      ).searchParams.has('q')
+      return Promise.resolve(
+        jsonResponse({
+          related: [],
+          search: hasQuery ? candidates.search : [],
+        }),
+      )
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const currentSession = {
+    ...session('session-a', 'Prepare a sample feature'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare a sample feature',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({ revision: 1, sessions: [currentSession] })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  const valueSetter = Reflect.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value',
+  )?.set
+  if (valueSetter === undefined) throw new Error('Input value setter not found')
+  await act(async () => {
+    Reflect.apply(valueSetter, input, ['sample'])
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 200))
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    candidateTitles: Array.from(
+      container.querySelectorAll('.wait-palette-row[role="option"]'),
+      (row) => row.getAttribute('aria-label'),
+    ),
+    requests: fetchMock.mock.calls
+      .map(([request]) => requestUrl(request))
+      .filter((url) => url.includes('/wait-candidates')),
+  })
+  expect(snapshot()).toEqual({
+    candidateTitles: ['Find a sample task'],
+    requests: [
+      '/api/sessions/session-a/wait-candidates',
+      '/api/sessions/session-a/wait-candidates?q=sample',
+    ],
+  })
+})
+
+it('filters to tq tasks when the search starts with #', async () => {
+  const fetchMock = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.startsWith('/api/sessions/session-current/wait-candidates')) {
+      const hasQuery = new URL(url, 'http://localhost').searchParams.has('q')
+      return Promise.resolve(
+        jsonResponse({
+          related: [
+            {
+              kind: 'task',
+              reference: 'fixture-related-task',
+              title: 'Sketch an imaginary plan',
+              state: 'todo',
+              isResolved: false,
+            },
+            {
+              kind: 'issue',
+              reference:
+                'https://github.com/fictional-team/paper-boat/issues/97',
+              title: 'Build an imaginary tracker',
+              state: 'open',
+              isResolved: false,
+            },
+          ],
+          search: hasQuery
+            ? [
+                {
+                  kind: 'task',
+                  reference: 'fixture-search-task',
+                  title: 'Inspect an imaginary task',
+                  state: 'todo',
+                  isResolved: false,
+                },
+              ]
+            : [],
+        }),
+      )
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const currentSession = {
+    ...session('session-current', 'Prepare an imagined feature'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare an imagined feature',
+      priority: null,
+    },
+  }
+  const matchingSession = {
+    ...session('session-matching', 'Imagined active session'),
+    task: {
+      id: 'fixture-matching-task',
+      number: 42,
+      title: 'Imagined active task',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({ revision: 1, sessions: [currentSession, matchingSession] })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  const valueSetter = Reflect.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value',
+  )?.set
+  if (valueSetter === undefined) throw new Error('Input value setter not found')
+  await act(async () => {
+    Reflect.apply(valueSetter, input, ['#imaginary'])
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 200))
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    groups: Array.from(
+      container.querySelectorAll<HTMLElement>('.wait-palette-group'),
+      (group) => ({
+        title: group.getAttribute('aria-label'),
+        candidateNames: Array.from(
+          group.querySelectorAll<HTMLElement>(
+            '.wait-palette-row[role="option"]',
+          ),
+          (row) => row.getAttribute('aria-label'),
+        ),
+      }),
+    ),
+    filterHint:
+      container.querySelector('.wait-palette-filter-hint')?.textContent ?? null,
+    requests: fetchMock.mock.calls
+      .map(([request]) => requestUrl(request))
+      .filter((url) => url.includes('/wait-candidates')),
+  })
+  expect(snapshot()).toEqual({
+    groups: [
+      {
+        title: 'TQ TASKS',
+        candidateNames: [
+          'Sketch an imaginary plan',
+          'Inspect an imaginary task',
+        ],
+      },
+    ],
+    filterHint: '# tq task',
+    requests: [
+      '/api/sessions/session-current/wait-candidates',
+      '/api/sessions/session-current/wait-candidates?q=imaginary',
+    ],
+  })
+})
+
+it('keeps the selection and palette open when saving wait conditions fails', async () => {
+  const candidates = {
+    related: [
+      {
+        kind: 'task',
+        reference: 'fixture-target-task',
+        title: 'Complete a sample dependency',
+        state: 'in_progress',
+        isResolved: false,
+      },
+    ],
+    search: [],
+  }
+  const fetchMock = vi.fn<typeof fetch>((input, init) => {
+    if (requestUrl(input) === '/api/sessions/session-a/wait-candidates') {
+      return Promise.resolve(jsonResponse(candidates))
+    }
+    if (
+      requestUrl(input) === '/api/sessions/session-a/later' &&
+      init?.method === 'POST'
+    ) {
+      return Promise.resolve(jsonResponse({ error: 'Request failed' }, 500))
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const currentSession = {
+    ...session('session-a', 'Prepare a sample feature'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare a sample feature',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({ revision: 1, sessions: [currentSession] })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+  const taskRow = container.querySelector<HTMLElement>(
+    '.wait-palette-row[role="option"]',
+  )
+  if (taskRow === null)
+    throw new Error('The related task candidate was not rendered')
+  await act(async () => {
+    taskRow.click()
+    await flushAsyncState()
+  })
+  await act(async () => {
+    const waitButton =
+      container.querySelector<HTMLButtonElement>('.wait-palette-wait')
+    if (waitButton === null) throw new Error('Wait action was not rendered')
+    waitButton.click()
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    alert: container.querySelector('[role="alert"]')?.textContent ?? null,
+    paletteOpen: container.querySelector('.wait-palette') !== null,
+    selectedCandidateTitles: Array.from(
+      container.querySelectorAll('.wait-palette-chip-title'),
+      (title) => title.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    alert: 'Could not save the wait conditions.',
+    paletteOpen: true,
+    selectedCandidateTitles: ['Complete a sample dependency'],
+  })
+})
+
+it('keeps WaitPalette open and disables Wait while saving', async () => {
+  const candidates = {
+    related: [
+      {
+        kind: 'task',
+        reference: 'fixture-target-task',
+        title: 'Complete a sample dependency',
+        state: 'in_progress',
+        isResolved: false,
+      },
+    ],
+    search: [],
+  }
+  let resolveWaitPost!: (response: Response) => void
+  const waitPost = new Promise<Response>((resolve) => {
+    resolveWaitPost = resolve
+  })
+  const fetchMock = vi.fn<typeof fetch>((input, init) => {
+    if (requestUrl(input) === '/api/sessions/session-a/wait-candidates') {
+      return Promise.resolve(jsonResponse(candidates))
+    }
+    if (
+      requestUrl(input) === '/api/sessions/session-a/later' &&
+      init?.method === 'POST'
+    ) {
+      return waitPost
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const currentSession = {
+    ...session('session-a', 'Prepare a sample feature'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare a sample feature',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({ revision: 1, sessions: [currentSession] })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+  const taskRow = container.querySelector<HTMLElement>(
+    '.wait-palette-row[role="option"]',
+  )
+  if (taskRow === null)
+    throw new Error('The related task candidate was not rendered')
+  await act(async () => {
+    taskRow.click()
+    await flushAsyncState()
+  })
+  await act(async () => {
+    const waitButton =
+      container.querySelector<HTMLButtonElement>('.wait-palette-wait')
+    if (waitButton === null) throw new Error('Wait action was not rendered')
+    waitButton.click()
+    await flushAsyncState()
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  await act(async () => {
+    dispatchKey(input, 'Escape')
+    await flushAsyncState()
+  })
+
+  const snapshot = () => {
+    const waitButton =
+      container.querySelector<HTMLButtonElement>('.wait-palette-wait')
+    return {
+      paletteOpen: container.querySelector('.wait-palette') !== null,
+      waitButtonDisabled: waitButton?.disabled ?? null,
+      waitButtonLabel: waitButton?.textContent ?? null,
+    }
+  }
+  expect(snapshot()).toEqual({
+    paletteOpen: true,
+    waitButtonDisabled: true,
+    waitButtonLabel: 'Saving…⌘ ↵',
+  })
+
+  await act(async () => {
+    resolveWaitPost(new Response(null, { status: 204 }))
+    await flushAsyncState()
+  })
+})
+
+it('selects a WaitPalette candidate with the keyboard', async () => {
+  const candidates = {
+    related: [
+      {
+        kind: 'task',
+        reference: 'fixture-target-task',
+        title: 'Complete a sample dependency',
+        state: 'in_progress',
+        isResolved: false,
+      },
+    ],
+    search: [],
+  }
+  const fetchMock = vi.fn<typeof fetch>((input) => {
+    if (requestUrl(input) === '/api/sessions/session-a/wait-candidates') {
+      return Promise.resolve(jsonResponse(candidates))
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const currentSession = {
+    ...session('session-a', 'Prepare a sample feature'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare a sample feature',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({ revision: 1, sessions: [currentSession] })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  await act(async () => {
+    dispatchKey(input, 'ArrowDown')
+    await flushAsyncState()
+  })
+  const activeRow = container.querySelector<HTMLElement>(
+    '.wait-palette-row[data-active="true"]',
+  )
+  if (activeRow === null)
+    throw new Error('Active candidate row was not rendered')
+  await act(async () => {
+    dispatchKey(input, ' ')
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    activeCandidateTitles: Array.from(
+      container.querySelectorAll<HTMLElement>(
+        '.wait-palette-row[data-active="true"]',
+      ),
+      (row) => row.getAttribute('aria-label'),
+    ),
+    selectedCandidateTitles: Array.from(
+      container.querySelectorAll('.wait-palette-chip-title'),
+      (title) => title.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    activeCandidateTitles: ['Complete a sample dependency'],
+    selectedCandidateTitles: ['Complete a sample dependency'],
+  })
+})
+
+it('shows candidate loading and save errors together', async () => {
+  const candidates = {
+    related: [
+      {
+        kind: 'task',
+        reference: 'fixture-target-task',
+        title: 'Complete a sample dependency',
+        state: 'in_progress',
+        isResolved: false,
+      },
+    ],
+    search: [],
+  }
+  const fetchMock = vi.fn<typeof fetch>((input, init) => {
+    const url = requestUrl(input)
+    if (url.startsWith('/api/sessions/session-a/wait-candidates')) {
+      const hasQuery = new URL(url, 'http://localhost').searchParams.has('q')
+      return Promise.resolve(
+        hasQuery
+          ? jsonResponse({ error: 'Request failed' }, 500)
+          : jsonResponse(candidates),
+      )
+    }
+    if (url === '/api/sessions/session-a/later' && init?.method === 'POST') {
+      return Promise.resolve(jsonResponse({ error: 'Request failed' }, 500))
+    }
+    return mockSessionActionFetch(input)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const currentSession = {
+    ...session('session-a', 'Prepare a sample feature'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'Prepare a sample feature',
+      priority: null,
+    },
+  }
+  renderApp()
+  publishSessions({ revision: 1, sessions: [currentSession] })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  await act(async () => {
+    dispatchKey(window, '6')
+    await flushAsyncState()
+  })
+  const candidate = Array.from(
+    container.querySelectorAll<HTMLElement>('.wait-palette-row[role="option"]'),
+  ).find(
+    (row) =>
+      row
+        .getAttribute('aria-label')
+        ?.endsWith('Complete a sample dependency') === true,
+  )
+  if (candidate === undefined) {
+    throw new Error('The related task candidate was not rendered')
+  }
+  await act(async () => {
+    candidate.click()
+    await flushAsyncState()
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  const valueSetter = Reflect.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value',
+  )?.set
+  if (valueSetter === undefined) throw new Error('Input value setter not found')
+  await act(async () => {
+    Reflect.apply(valueSetter, input, ['unmatched'])
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 200))
+    await flushAsyncState()
+  })
+  await act(async () => {
+    const waitButton =
+      container.querySelector<HTMLButtonElement>('.wait-palette-wait')
+    if (waitButton === null) throw new Error('Wait action was not rendered')
+    waitButton.click()
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    alerts: Array.from(
+      container.querySelectorAll('.wait-palette [role="alert"]'),
+      (alert) => alert.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    alerts: [
+      'Could not load wait candidates.',
+      'Could not save the wait conditions.',
+    ],
+  })
+})
+
+it('returns focus to the Later wait action after Escape closes WaitPalette', async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockImplementation(mockSessionActionFetch)
+  vi.stubGlobal('fetch', fetchMock)
+  renderApp()
+  const currentSession = {
+    ...session('session-a', 'First session'),
+    task: {
+      id: 'fixture-current-task',
+      number: 41,
+      title: 'First session',
+      priority: null,
+    },
+  }
+  publishSessions({
+    revision: 1,
+    sessions: [currentSession],
+  })
+
+  await act(async () => {
+    dispatchKey(window, 'l')
+    await flushAsyncState()
+  })
+  const laterWaitAction =
+    container.querySelector<HTMLButtonElement>('.later-menu-until')
+  if (laterWaitAction === null)
+    throw new Error('Later wait action was not rendered')
+  await act(async () => {
+    laterWaitAction.click()
+    await flushAsyncState()
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Search sessions, tasks, issues, and pull requests"]',
+  )
+  if (input === null) throw new Error('WaitPalette search was not rendered')
+  await act(async () => {
+    dispatchKey(input, 'Escape')
+    await flushAsyncState()
+  })
+
+  const currentWaitAction =
+    container.querySelector<HTMLButtonElement>('.later-menu-until')
+  const snapshot = () => ({
+    focusReturnedToLater: document.activeElement === currentWaitAction,
+    laterMenuOpen: container.querySelector('.later-menu') !== null,
+    waitPaletteOpen: container.querySelector('.wait-palette') !== null,
+  })
+  expect(snapshot()).toEqual({
+    focusReturnedToLater: true,
+    laterMenuOpen: true,
+    waitPaletteOpen: false,
   })
 })
 
@@ -5522,7 +8755,7 @@ it('disables Back now and preset shortcuts while a Later request is pending', as
   })
 
   expect(snapshot()).toEqual({
-    menuItemsDisabled: [true, true, true, true, true, true],
+    menuItemsDisabled: [true, true, true, true, true, true, true],
     requests: [
       [
         '/api/sessions/session-later/later',
@@ -5674,7 +8907,7 @@ it('accepts a new Later preset after a failed request reloads its menu', async (
   })
   expect(menuSnapshot()).toEqual({
     isOpen: true,
-    disabledItems: [false, false, false, false, false],
+    disabledItems: [false, false, false, false, false, false],
   })
   await act(async () => {
     dispatchKey(window, '2')
@@ -5806,7 +9039,7 @@ it.each([
 
   expect(snapshot()).toEqual({
     message: 'Could not load return times.',
-    disabled: [true, true, true, true, true],
+    disabled: [true, true, true, true, true, false],
   })
 })
 
@@ -6676,6 +9909,57 @@ it('advances elapsed time for all rows with one shared timer', async () => {
     afterUpdate: ['9s', '31s'],
     afterSecondTick: ['10s', '32s'],
     intervalCount: 1,
+  })
+})
+
+it('resets elapsed time only for sessions changed by a feed update', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-11-10T00:00:00.000Z'))
+
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-a', 'First session', 'needs_action', 8),
+      session('session-b', 'Working session', 'in_progress', 30),
+    ],
+  })
+  await act(async () => {
+    await document.fonts.ready
+    await vi.advanceTimersByTimeAsync(32)
+    await vi.advanceTimersByTimeAsync(1_000)
+  })
+
+  publishSessions(
+    {
+      revision: 2,
+      sessions: [
+        session('session-a', 'Updated session', 'needs_action', 20),
+        session('session-b', 'Working session', 'in_progress', 30),
+      ],
+    },
+    ['session-a'],
+  )
+  const afterUpdate = Array.from(
+    container.querySelectorAll<HTMLElement>('.session-age'),
+    (element) => element.textContent,
+  )
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1_968)
+  })
+
+  const snapshot = () => ({
+    afterUpdate,
+    afterTick: Array.from(
+      container.querySelectorAll<HTMLElement>('.session-age'),
+      (element) => element.textContent,
+    ),
+  })
+
+  expect(snapshot()).toEqual({
+    afterUpdate: ['20s', '31s'],
+    afterTick: ['21s', '33s'],
   })
 })
 

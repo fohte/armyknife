@@ -25,8 +25,17 @@ pub(crate) async fn close_session_value_from_watch_web(
     session: &Session,
     keep_worktree: bool,
     stop_and_close: bool,
+    discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
 ) -> Result<()> {
     let linked_worktree_root = super::worktree::linked_worktree_root(&session.cwd);
+    if discard.is_some() && linked_worktree_root.is_none() {
+        return Err(
+            crate::shared::worktree_delete::discard::DiscardMismatchError::new(
+                crate::shared::worktree_delete::discard::DiscardVerificationError::TargetChanged,
+            )
+            .into(),
+        );
+    }
     let runtime = super::LiveCloseRuntime;
     let runtime_ref = &runtime;
 
@@ -37,6 +46,26 @@ pub(crate) async fn close_session_value_from_watch_web(
         linked_worktree_root,
         runtime_ref,
         |worktree_root, unmerged_policy| async move {
+            let prepare_worktree_root = worktree_root.clone();
+            let prepare = async move {
+                match discard {
+                    Some(confirmed) => {
+                        crate::shared::worktree_delete::discard::prepare_discard(
+                            &prepare_worktree_root,
+                            confirmed,
+                        )
+                        .await
+                    }
+                    None => {
+                        crate::shared::worktree_delete::prepare(
+                            &prepare_worktree_root,
+                            false,
+                            unmerged_policy,
+                        )
+                        .await
+                    }
+                }
+            };
             close_session_value_with_worktree(
                 SessionWorktreeContext {
                     session,
@@ -45,9 +74,9 @@ pub(crate) async fn close_session_value_from_watch_web(
                     worktree_root: &worktree_root,
                 },
                 find_shared_worktree_session_ids,
-                crate::shared::worktree_delete::prepare(&worktree_root, false, unmerged_policy),
+                prepare,
                 |session, force| {
-                    super::close_tracked_session_with_runtime_and_stop(
+                    super::close_tracked_session_with_runtime_and_stop_under_delivery_lock(
                         session,
                         force,
                         stop_and_close,
@@ -55,7 +84,7 @@ pub(crate) async fn close_session_value_from_watch_web(
                     )
                 },
                 || {
-                    super::worktree::close_worktree_session_with_stop(
+                    super::worktree::close_worktree_session_with_stop_under_delivery_lock(
                         session,
                         false,
                         None,
@@ -95,9 +124,12 @@ where
         session,
         &args,
         None,
-        linked_worktree_root,
-        runtime,
-        stop_and_close,
+        CloseSessionDependencies {
+            linked_worktree_root,
+            runtime,
+            delivery_lock_held: true,
+            stop_and_close,
+        },
         |worktree_root| {
             close_with_worktree(
                 worktree_root,
@@ -121,9 +153,12 @@ async fn close_session_value_with_policy(
         session,
         args,
         child_parent_session_id,
-        linked_worktree_root,
-        &runtime,
-        false,
+        CloseSessionDependencies {
+            linked_worktree_root,
+            runtime: &runtime,
+            delivery_lock_held: false,
+            stop_and_close: false,
+        },
         |worktree_root| async move {
             close_session_value_with_worktree(
                 SessionWorktreeContext {
@@ -156,13 +191,18 @@ async fn close_session_value_with_policy(
     .await
 }
 
+struct CloseSessionDependencies<'a, R> {
+    linked_worktree_root: Option<PathBuf>,
+    runtime: &'a R,
+    delivery_lock_held: bool,
+    stop_and_close: bool,
+}
+
 async fn close_session_value_with_dependencies<R, Fut>(
     session: &Session,
     args: &CloseArgs,
     child_parent_session_id: Option<&str>,
-    linked_worktree_root: Option<PathBuf>,
-    runtime: &R,
-    stop_and_close: bool,
+    dependencies: CloseSessionDependencies<'_, R>,
     close_with_worktree: impl FnOnce(PathBuf) -> Fut,
 ) -> Result<()>
 where
@@ -171,19 +211,28 @@ where
 {
     route_session_close(
         args,
-        linked_worktree_root,
+        dependencies.linked_worktree_root,
         || {
             close_session_value_without_worktree(
                 session,
                 args,
                 child_parent_session_id,
                 |session, force| {
-                    super::close_tracked_session_with_runtime_and_stop(
-                        session,
-                        force,
-                        stop_and_close,
-                        runtime,
-                    )
+                    if dependencies.delivery_lock_held {
+                        super::close_tracked_session_with_runtime_and_stop_under_delivery_lock(
+                            session,
+                            force,
+                            dependencies.stop_and_close,
+                            dependencies.runtime,
+                        )
+                    } else {
+                        super::close_tracked_session_with_runtime_and_stop(
+                            session,
+                            force,
+                            dependencies.stop_and_close,
+                            dependencies.runtime,
+                        )
+                    }
                 },
             )
         },
@@ -463,9 +512,12 @@ mod tests {
             &session,
             &args,
             None,
-            Some(PathBuf::from("/tmp/worktrees/feature")),
-            &runtime,
-            false,
+            CloseSessionDependencies {
+                linked_worktree_root: Some(PathBuf::from("/tmp/worktrees/feature")),
+                runtime: &runtime,
+                delivery_lock_held: false,
+                stop_and_close: false,
+            },
             |_| async {
                 calls.borrow_mut().push("prepare or delete worktree");
                 Ok(())
@@ -514,9 +566,12 @@ mod tests {
             &session,
             &args,
             None,
-            Some(PathBuf::from("/tmp/worktrees/feature")),
-            &runtime,
-            false,
+            CloseSessionDependencies {
+                linked_worktree_root: Some(PathBuf::from("/tmp/worktrees/feature")),
+                runtime: &runtime,
+                delivery_lock_held: false,
+                stop_and_close: false,
+            },
             |_| async {
                 calls.borrow_mut().push("prepare or delete worktree");
                 Ok(())
@@ -580,6 +635,47 @@ mod tests {
             (
                 Err("Branch `feature` is not merged (pull request is still open); close the session while keeping its worktree to continue".to_string()),
                 vec![true],
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn watch_web_linked_worktree_close_reuses_the_delivery_lock() {
+        let session = session();
+        let runtime = FakeRuntime::default();
+        let worktree_close_calls = RefCell::new(Vec::new());
+
+        let result = close_session_value_from_watch_web_with_dependencies(
+            &session,
+            false,
+            false,
+            Some(PathBuf::from("/tmp/worktrees/feature")),
+            &runtime,
+            |worktree_root, unmerged_policy| {
+                let result =
+                    super::super::worktree::close_worktree_session_with_runtime_under_delivery_lock(
+                        &session, false, None, false, &runtime,
+                    );
+                worktree_close_calls.borrow_mut().push((
+                    worktree_root,
+                    unmerged_policy
+                        == crate::shared::worktree_delete::UnmergedWorktreePolicy::Reject,
+                ));
+                async move { result }
+            },
+        )
+        .await;
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                worktree_close_calls.into_inner(),
+                runtime.delivery_lock_requests.into_inner(),
+            ),
+            (
+                Ok(()),
+                vec![(PathBuf::from("/tmp/worktrees/feature"), true)],
+                Vec::new(),
             ),
         );
     }

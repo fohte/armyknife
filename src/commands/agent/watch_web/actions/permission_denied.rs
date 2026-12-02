@@ -97,10 +97,12 @@ pub(super) async fn retry_permission_denied(
         marker: Some(marker),
         message_id: None,
         action_event_kind: None,
+        action_event_data: None,
         queued_content: queue_content.clone(),
         message_content: queue_content,
         queued_attachments: Vec::new(),
         attachment_paths: Vec::new(),
+        cleanup_attachments_on_failure: true,
     })
     .await;
     if let Err(error) = delivery {

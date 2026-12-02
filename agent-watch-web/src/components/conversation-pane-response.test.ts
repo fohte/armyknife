@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import {
   isConversationResponse,
   isReviewDocumentResponse,
+  isSessionActions,
   isSessionTreeResponse,
 } from '#components/conversation-pane-response'
 
@@ -36,6 +37,102 @@ const groupedToolSummary = (items: unknown[]) => ({
   summary: 'Read ×1',
   operations: [{ tool: 'Read', target: 'fixture/source.rs', failed: false }],
   items,
+})
+
+it.each([
+  {
+    name: 'accepts an assistant without an ID',
+    message: { type: 'assistant', text: 'A fictional response.' },
+    expected: true,
+  },
+  {
+    name: 'rejects a non-string assistant ID',
+    message: { type: 'assistant', id: 42, text: 'A fictional response.' },
+    expected: false,
+  },
+  {
+    name: 'accepts a user without an ID',
+    message: { type: 'user', text: 'A fictional request.' },
+    expected: true,
+  },
+  {
+    name: 'rejects a non-string user ID',
+    message: { type: 'user', id: 42, text: 'A fictional request.' },
+    expected: false,
+  },
+  {
+    name: 'accepts a user with content without an ID',
+    message: {
+      type: 'user_with_content',
+      content: [{ type: 'text', text: 'A fictional request.' }],
+    },
+    expected: true,
+  },
+  {
+    name: 'rejects a non-string ID on a user with content',
+    message: {
+      type: 'user_with_content',
+      id: 42,
+      content: [{ type: 'text', text: 'A fictional request.' }],
+    },
+    expected: false,
+  },
+])('validates optional message IDs: $name', ({ message, expected }) => {
+  expect(isConversationResponse(response(message))).toEqual(expected)
+})
+
+it.each([
+  {
+    name: 'accepts stuck startup details',
+    actions: {
+      message: false,
+      answerQuestion: false,
+      interrupt: false,
+      openInTerminal: true,
+      rewind: false,
+      startup: 'stuck',
+      startupAt: '2026-01-01T05:32:00.000Z',
+    },
+    expected: true,
+  },
+  {
+    name: 'accepts pending startup details',
+    actions: {
+      message: true,
+      answerQuestion: false,
+      interrupt: false,
+      openInTerminal: true,
+      rewind: false,
+      startup: 'pending',
+      startupAt: '2026-01-01T05:32:00.000Z',
+    },
+    expected: true,
+  },
+  {
+    name: 'accepts legacy actions without startup details',
+    actions: {
+      message: true,
+      answerQuestion: false,
+      interrupt: false,
+      openInTerminal: false,
+      rewind: false,
+    },
+    expected: true,
+  },
+  {
+    name: 'rejects an unknown startup state',
+    actions: {
+      message: true,
+      answerQuestion: false,
+      interrupt: false,
+      openInTerminal: false,
+      rewind: false,
+      startup: 'starting',
+    },
+    expected: false,
+  },
+])('$name', ({ actions, expected }) => {
+  expect(isSessionActions(actions)).toEqual(expected)
 })
 
 it.each([
@@ -95,6 +192,120 @@ it('accepts a compact boundary event from the conversation API', () => {
       activeQuestionIndex: null,
     }),
   ).toBe(true)
+})
+
+it.each([
+  {
+    name: 'accepts a structured until-done result',
+    result: {
+      outcome: 'failed',
+      taskId: 'sample-task-id',
+      targets: [
+        {
+          id: 'sample-target-id',
+          kind: 'tq_task',
+          reference: 'sample-target-reference',
+          title: 'Sample task',
+          url: null,
+          state: 'failed',
+        },
+      ],
+      occurredAt: '2025-01-02T12:34:56Z',
+      reason: 'Waiting target failure: Sample task was not completed',
+    },
+    expected: true,
+  },
+  {
+    name: 'rejects an unknown until-done target state',
+    result: {
+      outcome: 'failed',
+      taskId: 'sample-task-id',
+      targets: [
+        {
+          id: 'sample-target-id',
+          kind: 'tq_task',
+          reference: 'sample-target-reference',
+          title: 'Sample task',
+          url: null,
+          state: 'pending',
+        },
+      ],
+      occurredAt: '2025-01-02T12:34:56Z',
+      reason: 'Waiting target failure: Sample task was not completed',
+    },
+    expected: false,
+  },
+])('$name', ({ result, expected }) => {
+  expect(
+    isConversationResponse(
+      response({
+        type: 'event',
+        kind: 'armyknife',
+        text: 'Sample task was not completed · needs action',
+        failed: true,
+        timestamp: '2025-01-02T12:34:56Z',
+        untilDoneResult: result,
+      }),
+    ),
+  ).toEqual(expected)
+})
+
+it.each([
+  {
+    name: 'complete Later target metadata',
+    event: {
+      type: 'event',
+      kind: 'armyknife',
+      text: 'Later until Fixture task',
+      failed: false,
+      targets: [
+        {
+          id: 'fixture-task-id',
+          kind: 'tq_task',
+          reference: 'fixture-task-id',
+          title: 'Fixture task',
+          url: null,
+          state: 'waiting',
+        },
+      ],
+      setAt: '2026-01-02T03:04:05+00:00',
+    },
+    expected: true,
+  },
+  {
+    name: 'partial Later target metadata',
+    event: {
+      type: 'event',
+      kind: 'armyknife',
+      text: 'Later until Fixture task',
+      failed: false,
+      targets: [],
+    },
+    expected: false,
+  },
+  {
+    name: 'malformed populated Later target metadata',
+    event: {
+      type: 'event',
+      kind: 'armyknife',
+      text: 'Later until Fixture task',
+      failed: false,
+      targets: [
+        {
+          id: 'fixture-task-id',
+          kind: 'tq_task',
+          reference: 'fixture-task-id',
+          title: 'Fixture task',
+          url: null,
+          state: 'unknown',
+        },
+      ],
+      setAt: '2026-01-02T03:04:05+00:00',
+    },
+    expected: false,
+  },
+])('validates $name in event items', ({ event, expected }) => {
+  expect(isConversationResponse(response(event))).toEqual(expected)
 })
 
 it.each([
@@ -327,6 +538,70 @@ it('accepts todo cards with completion metadata', () => {
     ),
   ).toBe(true)
 })
+
+it.each([
+  {
+    name: 'a string session end time',
+    sessionEndedAt: '2026-11-21T14:32:00.000Z',
+    expected: true,
+  },
+  {
+    name: 'a numeric session end time',
+    sessionEndedAt: 42,
+    expected: false,
+  },
+])(
+  'validates to-do session end times as $name',
+  ({ sessionEndedAt, expected }) => {
+    expect(
+      isConversationResponse(
+        response({
+          type: 'todo',
+          seq: 1,
+          title: 'Check the page',
+          detail: null,
+          completed: true,
+          resolution: 'withdrawn',
+          comment: null,
+          sessionEndedAt,
+        }),
+      ),
+    ).toEqual(expected)
+  },
+)
+
+it.each([
+  {
+    name: 'a string session end time',
+    sessionEndedAt: '2026-11-21T14:32:00.000Z',
+    expected: true,
+  },
+  {
+    name: 'a numeric session end time',
+    sessionEndedAt: 42,
+    expected: false,
+  },
+])(
+  'validates proposal session end times as $name',
+  ({ sessionEndedAt, expected }) => {
+    expect(
+      isConversationResponse(
+        response({
+          type: 'proposal',
+          seq: 1,
+          title: 'Choose a setting',
+          summary: null,
+          options: [],
+          answer: null,
+          resolved: true,
+          resolution: 'withdrawn',
+          comment: null,
+          sessionEndedAt,
+        }),
+      ),
+    ).toEqual(expected)
+  },
+)
 
 it('accepts a queued prompt ID on a delivered user message', () => {
   expect(

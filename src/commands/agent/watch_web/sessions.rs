@@ -10,15 +10,18 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use super::interrupted::interrupted_session_ids;
 use super::session_enrichment::{
     SessionEnrichmentCache, SessionPullRequestInfo, SessionTaskMetadata,
 };
+use crate::commands::agent::bg_tasks;
 use crate::commands::agent::proposal::ProposalBody;
-use crate::commands::agent::review_queue::{ReviewDocumentQueue, review_document_queue};
+use crate::commands::agent::review_queue::{
+    ReviewDocumentQueue, review_document_queue_with_state_reader,
+};
 use crate::commands::agent::session_status;
-use crate::commands::agent::session_title::title_display_name;
 use crate::commands::agent::store;
 #[cfg(test)]
 use crate::commands::agent::tq_session_tasks::SessionTask as LinkedSessionTask;
@@ -28,6 +31,7 @@ use crate::commands::agent::types::{
 use crate::commands::agent::user_turn::{UserTurnKind, user_turns};
 use crate::commands::agent::vibe::VibeState;
 use crate::infra::github::{PrCiState, PrState};
+use crate::infra::tq::{TqClient, TqTaskDetails, TqTaskSearchResult, TqTaskSummary};
 use crate::shared::config::Config;
 use crate::shared::config::{self, AgentConfig};
 
@@ -35,10 +39,18 @@ mod category;
 mod question_preview;
 use self::category::{
     SessionCategory, SessionKind, TodoLaterCategoryContext, categories_for_with_todo_later,
-    kind_for_with_todo,
+    categories_with_blockers, kind_for_with_todo,
+};
+mod blocker_summary;
+use self::blocker_summary::{
+    SessionBlockerSummary, summarize_target_blockers, summarize_task_blockers,
+    until_done_targets_for_session,
 };
 mod sorting;
 use self::sorting::sort_session_views;
+mod recent_ended;
+use self::recent_ended::recent_ended_session_ids;
+use super::blockers::SessionBlockerView;
 mod project;
 #[cfg(test)]
 use self::project::RepoNameCache;
@@ -46,18 +58,27 @@ use self::project::{
     repo_name_cache, resolve_parent_project, resolve_project, resolve_repo,
     resolve_repos_for_sessions,
 };
+mod title_cache;
+use self::title_cache::{display_name as session_display_name, title_cache};
 mod vibe;
 use self::vibe::{VibeAncestorLoader, states_for_sessions};
 mod feed;
 mod task_selection;
 mod tree;
+mod until_done;
+mod wait_candidates;
 use self::feed::{
     SessionSnapshotCache, SessionsFeedResponse, SessionsQuery, session_feed_response,
 };
 use self::question_preview::question_previews;
-use self::task_selection::primary_task_id;
+pub(super) use self::task_selection::primary_task_id;
+use self::until_done::{SessionUntilDoneView, UntilDoneState};
 mod todo_summary;
 use self::todo_summary::{FoldedTodoSummary, summarize as summarize_todos};
+
+pub(super) fn cached_session_display_name(session: &Session) -> String {
+    session_display_name(title_cache(), session)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -182,6 +203,8 @@ struct SessionView {
     #[serde(flatten)]
     row: SessionRowView,
     is_paused: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_ended: Option<bool>,
     activity_status: SessionActivityStatus,
     waiting_reason: Option<String>,
     waiting_for_background_tasks: bool,
@@ -192,6 +215,7 @@ struct SessionView {
     unread: bool,
     tasks: Vec<TqTaskView>,
     branch: Option<String>,
+    worktree_path: Option<String>,
     can_open_in_terminal: bool,
     project: String,
     parent: Option<ParentSessionView>,
@@ -205,12 +229,20 @@ struct SessionView {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     web_uis: Vec<WebUiRegistration>,
     later_until: Option<DateTime<Utc>>,
+    #[serde(flatten)]
+    until_done: SessionUntilDoneView,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    blockers: Vec<SessionBlockerView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    waiting_for_blocker_count: Option<usize>,
     is_today: bool,
     is_compacting: bool,
     #[serde(skip_serializing_if = "is_zero")]
     todo_later_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     todo_later_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pending_card_revision: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     review_document_id: Option<String>,
     #[serde(skip_serializing_if = "is_zero")]
@@ -255,6 +287,7 @@ pub(super) struct SessionSnapshot {
     unanswered_proposal_titles: HashMap<String, String>,
     unanswered_todo_titles: HashMap<String, String>,
     folded_todo_summaries: HashMap<String, FoldedTodoSummary>,
+    pending_card_revisions: HashMap<String, String>,
     agent_config: AgentConfig,
     vibe_config: Arc<Config>,
     vibe_ancestor_loader: VibeAncestorLoader,
@@ -309,11 +342,65 @@ trait SessionSource: Clone + Send + Sync + 'static {
         sessions: &[Session],
     ) -> impl Future<Output = SessionTaskMetadata> + Send;
 
+    fn fetch_task_metadata_with_fresh_blocker_ids<'a>(
+        &'a self,
+        sessions: &'a [Session],
+    ) -> impl Future<Output = (SessionTaskMetadata, HashSet<String>)> + Send + 'a {
+        async move { (self.fetch_task_metadata(sessions).await, HashSet::new()) }
+    }
+
+    fn until_done_state<'a>(
+        &'a self,
+        _session_ids: &'a [String],
+    ) -> impl Future<Output = anyhow::Result<UntilDoneState>> + Send + 'a {
+        async { Ok(UntilDoneState::default()) }
+    }
+
     fn fetch_pull_requests(
         &self,
         sessions: &[Session],
         task_metadata: &SessionTaskMetadata,
     ) -> impl Future<Output = HashMap<String, Vec<SessionPullRequestInfo>>> + Send;
+
+    fn fetch_wait_task_details<'a>(
+        &'a self,
+        task_id: &'a str,
+    ) -> impl Future<Output = anyhow::Result<TqTaskDetails>> + Send + 'a {
+        async move {
+            let client = tokio::task::spawn_blocking(TqClient::detect)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("tq CLI is unavailable"))?;
+            Ok(client.task_details(task_id).await?)
+        }
+    }
+
+    fn search_wait_tasks<'a>(
+        &'a self,
+        query: &'a str,
+    ) -> impl Future<Output = anyhow::Result<Vec<TqTaskSearchResult>>> + Send + 'a {
+        async move {
+            let client = tokio::task::spawn_blocking(TqClient::detect)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("tq CLI is unavailable"))?;
+            Ok(client.search_tasks(query).await?)
+        }
+    }
+
+    fn fetch_wait_task_summaries(
+        &self,
+        task_ids: &HashSet<String>,
+    ) -> impl Future<Output = anyhow::Result<Vec<TqTaskSummary>>> + Send + '_ {
+        let task_ids = task_ids.clone();
+        async move {
+            if task_ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            let client = tokio::task::spawn_blocking(TqClient::detect)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("tq CLI is unavailable"))?;
+            Ok(client.list_tasks(&task_ids).await?)
+        }
+    }
 
     fn review_document_queue(&self, _session: &Session) -> ReviewDocumentQueue {
         ReviewDocumentQueue::Unmanaged
@@ -324,13 +411,15 @@ trait SessionSource: Clone + Send + Sync + 'static {
 
 #[derive(Clone)]
 struct LiveSessionSource {
+    store: store::WatchWebReadStore,
     enrichment: SessionEnrichmentCache,
     message_loaders: super::messages::RouteLoaders,
 }
 
 impl SessionSource for LiveSessionSource {
     async fn load_snapshot(&self) -> anyhow::Result<SessionSnapshot> {
-        tokio::task::spawn_blocking(load_snapshot).await?
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || load_snapshot(&store)).await?
     }
 
     async fn question_previews(
@@ -346,6 +435,19 @@ impl SessionSource for LiveSessionSource {
         self.enrichment.task_metadata(sessions).await
     }
 
+    async fn fetch_task_metadata_with_fresh_blocker_ids(
+        &self,
+        sessions: &[Session],
+    ) -> (SessionTaskMetadata, HashSet<String>) {
+        self.enrichment
+            .task_metadata_with_fresh_blocker_task_ids(sessions)
+            .await
+    }
+
+    async fn until_done_state(&self, session_ids: &[String]) -> anyhow::Result<UntilDoneState> {
+        until_done::load_state(session_ids).await
+    }
+
     async fn fetch_pull_requests(
         &self,
         sessions: &[Session],
@@ -355,7 +457,9 @@ impl SessionSource for LiveSessionSource {
     }
 
     fn review_document_queue(&self, session: &Session) -> ReviewDocumentQueue {
-        review_document_queue(session)
+        review_document_queue_with_state_reader(session, |session_id| {
+            self.store.load_review_state(session_id)
+        })
     }
 
     fn now(&self) -> DateTime<Utc> {
@@ -364,10 +468,12 @@ impl SessionSource for LiveSessionSource {
 }
 
 pub(super) fn router(
+    store: store::WatchWebReadStore,
     enrichment: SessionEnrichmentCache,
     message_loaders: super::messages::RouteLoaders,
 ) -> Router {
     router_with_source(LiveSessionSource {
+        store,
         enrichment,
         message_loaders,
     })
@@ -387,6 +493,10 @@ fn router_with_source_and_cache<S: SessionSource>(
     Router::new()
         .route("/sessions", get(list_sessions::<S>))
         .route("/sessions/{session_id}/tree", get(tree::session_tree::<S>))
+        .route(
+            "/sessions/{session_id}/wait-candidates",
+            get(wait_candidates::wait_candidates::<S>),
+        )
         .layer(Extension(snapshot_cache))
         .with_state(source)
 }
@@ -409,6 +519,8 @@ async fn list_sessions<S: SessionSource>(
         .iter()
         .map(|session| session.session_id.clone())
         .collect::<HashSet<_>>();
+    let recent_ended_session_ids =
+        recent_ended_session_ids(&snapshot.all_sessions, &snapshot.closed_session_ids);
     response_sessions.extend(
         snapshot
             .all_sessions
@@ -416,9 +528,13 @@ async fn list_sessions<S: SessionSource>(
             .filter(|session| {
                 session.status == SessionStatus::Ended
                     && !snapshot.closed_session_ids.contains(&session.session_id)
-                    && (snapshot
-                        .unanswered_todo_titles
-                        .contains_key(&session.session_id)
+                    && (recent_ended_session_ids.contains(&session.session_id)
+                        || snapshot
+                            .unanswered_proposal_titles
+                            .contains_key(&session.session_id)
+                        || snapshot
+                            .unanswered_todo_titles
+                            .contains_key(&session.session_id)
                         || snapshot
                             .folded_todo_summaries
                             .contains_key(&session.session_id))
@@ -426,6 +542,7 @@ async fn list_sessions<S: SessionSource>(
             .filter(|session| response_session_ids.insert(session.session_id.clone()))
             .cloned(),
     );
+    let until_done_state = until_done::load_state_or_default(&source, &response_sessions).await;
 
     let sessions_to_check = response_sessions
         .iter()
@@ -436,7 +553,9 @@ async fn list_sessions<S: SessionSource>(
         .collect::<Vec<_>>();
     let interrupted_sessions =
         tokio::task::spawn_blocking(move || interrupted_session_ids(sessions_to_check));
-    let task_metadata = source.fetch_task_metadata(&response_sessions).await;
+    let (task_metadata, _fresh_blocker_task_ids) = source
+        .fetch_task_metadata_with_fresh_blocker_ids(&response_sessions)
+        .await;
     let (pull_requests, question_previews) = tokio::join!(
         source.fetch_pull_requests(&response_sessions, &task_metadata),
         source.question_previews(&response_sessions),
@@ -480,11 +599,13 @@ async fn list_sessions<S: SessionSource>(
         .collect::<HashMap<_, _>>();
     let unanswered_proposal_titles = snapshot.unanswered_proposal_titles;
     let unanswered_todo_titles = snapshot.unanswered_todo_titles;
+    let pending_card_revisions = snapshot.pending_card_revisions;
     let tree_related_session_ids = session_tree_related_ids(&snapshot.all_sessions);
     let mut sessions = response_sessions
         .iter()
         .zip(vibe_modes)
         .map(|(session, vibe_mode)| {
+            let until_done_state = until_done_state.for_session(&session.session_id);
             let tasks = task_metadata
                 .links
                 .get(&session.session_id)
@@ -551,12 +672,32 @@ async fn list_sessions<S: SessionSource>(
                 .agent_status
                 .as_ref()
                 .map(|status| snapshot.agent_config.status_state(&status.kind));
-            let agent_is_waiting = session.status == SessionStatus::Stopped
-                && agent_status_state == Some(config::AgentStatusState::Waiting);
+            let agent_is_waiting = matches!(
+                session.status,
+                SessionStatus::Stopped | SessionStatus::Paused
+            ) && agent_status_state
+                == Some(config::AgentStatusState::Waiting);
             let proposal_title = unanswered_proposal_titles.get(&session.session_id);
             let todo_title = unanswered_todo_titles.get(&session.session_id);
             let folded_todo_summary = snapshot.folded_todo_summaries.get(&session.session_id);
-            let needs_action = interrupted || proposal_title.is_some() || todo_title.is_some();
+            let needs_action = interrupted
+                || proposal_title.is_some()
+                || todo_title.is_some()
+                || until_done_state.needs_action;
+            let blocker_summary = summarize_task_blockers(
+                task.as_ref().map(|task| task.id.as_str()),
+                &task_metadata.blockers,
+            );
+            let until_done_targets =
+                until_done_targets_for_session(state, task.as_ref().map(|task| task.id.as_str()));
+            let category_blocker_summary = until_done_targets
+                .map(|targets| summarize_target_blockers(&blocker_summary.blockers, targets))
+                .unwrap_or_else(|| SessionBlockerSummary {
+                    blockers: Vec::new(),
+                    waiting_count: None,
+                    failed_count: 0,
+                });
+            let waiting_for_blocker_count = blocker_summary.waiting_count;
             let (category, category_when_not_later) = categories_for_with_todo_later(
                 session,
                 TodoLaterCategoryContext {
@@ -569,6 +710,25 @@ async fn list_sessions<S: SessionSource>(
                     state,
                     now,
                 },
+            );
+            let blocker_needs_action = needs_action
+                || turn.is_some_and(|kind| {
+                    kind != UserTurnKind::AgentStatus
+                        || agent_status_state == Some(config::AgentStatusState::User)
+                })
+                || session.is_current_tool_named("ExitPlanMode");
+            let (mut category, mut category_when_not_later) = categories_with_blockers(
+                category,
+                category_when_not_later,
+                &category_blocker_summary,
+                blocker_needs_action,
+                until_done_targets.is_some(),
+                state.is_some_and(|state| state.blocker_later_disabled),
+            );
+            (category, category_when_not_later) = until_done::needs_action_categories(
+                category,
+                category_when_not_later,
+                until_done_state.needs_action,
             );
             let waiting = agent_is_waiting && category_when_not_later == SessionCategory::Waiting;
             let crit_url = session.crit_urls.last().cloned();
@@ -635,6 +795,7 @@ async fn list_sessions<S: SessionSource>(
                     },
                 ),
                 is_paused: session.status == SessionStatus::Paused,
+                is_ended: (session.status == SessionStatus::Ended).then_some(true),
                 activity_status: if matches!(
                     display_status,
                     DisplayStatus::Running | DisplayStatus::Background
@@ -671,6 +832,10 @@ async fn list_sessions<S: SessionSource>(
                     .pr_context
                     .as_ref()
                     .map(|context| context.branch.clone()),
+                worktree_path: session
+                    .pr_context
+                    .as_ref()
+                    .and_then(|context| context.worktree_path.clone()),
                 can_open_in_terminal: session.tmux_info.is_some(),
                 project: resolve_project(parent_project, task_project.map(String::as_str), &repo),
                 parent,
@@ -683,6 +848,13 @@ async fn list_sessions<S: SessionSource>(
                 is_waiting_for_crit_review,
                 web_uis,
                 later_until: state.and_then(|state| state.later_until),
+                until_done: SessionUntilDoneView::new(
+                    state,
+                    &task_metadata.blockers,
+                    until_done_state.result,
+                ),
+                blockers: blocker_summary.blockers,
+                waiting_for_blocker_count,
                 is_today: state.is_some_and(|state| state.is_today),
                 is_compacting: state.is_some_and(|state| state.is_compacting),
                 todo_later_count: snapshot
@@ -693,6 +865,7 @@ async fn list_sessions<S: SessionSource>(
                     .folded_todo_summaries
                     .get(&session.session_id)
                     .and_then(|summary| summary.first_title.clone()),
+                pending_card_revision: pending_card_revisions.get(&session.session_id).cloned(),
                 review_document_id: review_document_states
                     .get(&session.session_id)
                     .and_then(|state| state.editor_id.clone()),
@@ -734,46 +907,56 @@ async fn list_sessions<S: SessionSource>(
     )?))
 }
 
-fn load_snapshot() -> anyhow::Result<SessionSnapshot> {
-    let sessions = session_status::list_sessions_with_bg_run_status()?;
-    let sessions_by_id = sessions
-        .iter()
-        .map(|session| (session.session_id.as_str(), session))
-        .collect::<HashMap<_, _>>();
-    let mut all_sessions = store::list_all_sessions()?;
-    for session in &mut all_sessions {
-        if let Some(active_session) = sessions_by_id.get(session.session_id.as_str()) {
-            *session = (*active_session).clone();
-        } else {
-            session_status::include_pending_status(session);
+fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<SessionSnapshot> {
+    let mut all_sessions = read_store.list_all_sessions()?;
+    match bg_tasks::tasks_dir() {
+        Ok(tasks_root) => include_pending_status_for_snapshot(&mut all_sessions, &tasks_root),
+        Err(_) => {
+            for session in &mut all_sessions {
+                session_status::include_pending_status(session);
+            }
         }
     }
-    let revision = store::session_store_revision()?;
+    let sessions = all_sessions
+        .iter()
+        .filter(|session| session.is_living())
+        .cloned()
+        .collect::<Vec<_>>();
+    let revision = read_store.session_store_revision()?;
     let title_by_id = all_sessions
         .iter()
-        .map(|session| (session.session_id.clone(), title_display_name(session)))
+        .map(|session| {
+            (
+                session.session_id.clone(),
+                session_display_name(title_cache(), session),
+            )
+        })
         .collect();
     let repo_by_id =
         resolve_repos_for_sessions(&sessions, &all_sessions, repo_name_cache(), resolve_repo);
-    let sessions_dir = store::sessions_dir()?;
-    let vibe_sessions_dir = sessions_dir.clone();
-    let agent_response_timestamps = store::agent_response_timestamps_from(&sessions_dir)?;
-    let session_revisions = store::session_revisions_by_session_from(&sessions_dir)?;
+    let agent_response_timestamps = read_store.agent_response_timestamps()?;
+    let session_revisions = read_store.session_revisions_by_session()?;
     let mut unanswered_proposal_titles = HashMap::new();
     let visible_session_ids = all_sessions
         .iter()
         .map(|session| session.session_id.clone())
         .collect::<Vec<_>>();
-    for (session_id, body) in store::unanswered_agent_proposal_bodies(&visible_session_ids)? {
-        let proposal: ProposalBody = serde_json::from_str(&body)?;
+    let unanswered_proposals = read_store.unanswered_agent_proposals(&visible_session_ids)?;
+    for (session_id, _seq, body) in &unanswered_proposals {
+        let proposal: ProposalBody = serde_json::from_str(body)?;
         unanswered_proposal_titles
-            .entry(session_id)
+            .entry(session_id.clone())
             .or_insert(proposal.title);
     }
+    let incomplete_todos = read_store.incomplete_agent_todos(&visible_session_ids)?;
     let (unanswered_todo_titles, folded_todo_summaries) = summarize_todos(
-        store::incomplete_agent_todo_titles_from(&sessions_dir, &visible_session_ids)?,
+        incomplete_todos
+            .iter()
+            .map(|todo| (todo.session_id.clone(), todo.title.clone(), todo.folded)),
     );
-    let closed_session_ids = store::closed_session_ids_from(&sessions_dir)?;
+    let pending_card_revisions =
+        build_pending_card_revisions(&unanswered_proposals, &incomplete_todos);
+    let closed_session_ids = read_store.closed_session_ids()?;
 
     let mut config = config::load_config_or_default();
     let agent_config = std::mem::take(&mut config.agent);
@@ -783,7 +966,7 @@ fn load_snapshot() -> anyhow::Result<SessionSnapshot> {
         sessions,
         all_sessions,
         closed_session_ids,
-        web_states: store::watch_web_session_states_from(&store::sessions_dir()?)?,
+        web_states: read_store.watch_web_session_states()?,
         title_by_id,
         repo_by_id,
         session_revisions,
@@ -791,12 +974,78 @@ fn load_snapshot() -> anyhow::Result<SessionSnapshot> {
         unanswered_proposal_titles,
         unanswered_todo_titles,
         folded_todo_summaries,
+        pending_card_revisions,
         agent_config,
         vibe_config: Arc::new(config),
-        vibe_ancestor_loader: Arc::new(move |session_id| {
-            store::load_session_from(&vibe_sessions_dir, session_id)
-        }),
+        vibe_ancestor_loader: {
+            let read_store = read_store.clone();
+            Arc::new(move |session_id| read_store.load_session(session_id))
+        },
     })
+}
+
+fn build_pending_card_revisions(
+    proposals: &[(String, i64, String)],
+    todos: &[store::IncompleteAgentTodo],
+) -> HashMap<String, String> {
+    let mut revisions = HashMap::<String, Sha256>::new();
+    for (session_id, seq, body) in proposals {
+        let revision = revisions.entry(session_id.clone()).or_default();
+        revision.update(b"proposal\0");
+        revision.update((*seq).to_be_bytes());
+        revision.update((body.len() as u64).to_be_bytes());
+        revision.update(body.as_bytes());
+    }
+    for todo in todos {
+        let revision = revisions.entry(todo.session_id.clone()).or_default();
+        revision.update(b"todo\0");
+        revision.update(todo.seq.to_be_bytes());
+        revision.update((todo.title.len() as u64).to_be_bytes());
+        revision.update(todo.title.as_bytes());
+        match &todo.detail {
+            Some(detail) => {
+                revision.update([1]);
+                revision.update((detail.len() as u64).to_be_bytes());
+                revision.update(detail.as_bytes());
+            }
+            None => revision.update([0]),
+        }
+        revision.update([u8::from(todo.folded)]);
+        revision.update([u8::from(todo.added_folded)]);
+    }
+    revisions
+        .into_iter()
+        .map(|(session_id, revision)| {
+            let digest = revision.finalize();
+            (session_id, crate::shared::hex::encode(&digest))
+        })
+        .collect()
+}
+
+fn include_pending_status_for_snapshot(sessions: &mut [Session], tasks_root: &std::path::Path) {
+    let session_ids = sessions
+        .iter()
+        .map(|session| session.session_id.as_str())
+        .collect::<Vec<_>>();
+    match bg_tasks::pending_marker_sessions_in(tasks_root, &session_ids) {
+        Ok(pending_sessions) => {
+            for session in sessions {
+                if pending_sessions.contains(&session.session_id) {
+                    session_status::include_pending_status_in(session, tasks_root);
+                }
+            }
+        }
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.watch_web.pending_marker_scan_failed",
+                error = %error,
+                "failed to scan pending task markers; falling back to per-session checks"
+            );
+            for session in sessions {
+                session_status::include_pending_status_in(session, tasks_root);
+            }
+        }
+    }
 }
 
 fn session_tree_related_ids(sessions: &[Session]) -> HashSet<String> {
@@ -824,6 +1073,10 @@ fn session_tree_related_ids(sessions: &[Session]) -> HashSet<String> {
 mod tests {
     use super::*;
     use crate::commands::agent::types::{AgentStatus, MAIN_THREAD_AGENT_KEY, TmuxInfo};
+    use crate::commands::agent::watch_web::blockers::{SessionBlockerKind, SessionBlockerState};
+    use crate::infra::tq::{
+        TqGithubLink, TqSubtask, TqTaskDetails, TqTaskSearchResult, TqTaskSummary,
+    };
     use crate::shared::config::{
         AgentStatusConfig, AgentStatusState, AgentWorkTypeColor, AgentWorkTypeConfig,
         AgentWorkTypeNamedColor,
@@ -880,6 +1133,56 @@ mod tests {
         }
     }
 
+    #[test]
+    fn snapshot_pending_marker_marks_the_session_as_background() {
+        let tasks_root = tempfile::tempdir().expect("task registry directory should be created");
+        let session_id = "fixture-session-with-pending-task";
+        let task_id = "00000000-0000-4000-8000-000000000001";
+        let session_dir = tasks_root
+            .path()
+            .join(crate::shared::hex::encode(session_id.as_bytes()));
+        std::fs::create_dir_all(&session_dir).expect("session task directory should be created");
+        std::fs::write(
+            session_dir.join(format!("{task_id}.pending")),
+            serde_json::to_vec(&serde_json::json!({
+                "parent_pid": std::process::id(),
+                "worker_pid": null,
+                "command_pid": null,
+            }))
+            .expect("task marker should serialize"),
+        )
+        .expect("task marker should be written");
+        let mut sessions = vec![session(SessionStatus::Stopped)];
+        sessions[0].session_id = session_id.to_owned();
+
+        include_pending_status_for_snapshot(&mut sessions, tasks_root.path());
+
+        assert_eq!(
+            (sessions[0].status, sessions[0].display_status()),
+            (SessionStatus::Stopped, DisplayStatus::Background),
+        );
+    }
+
+    #[test]
+    fn snapshot_without_pending_markers_does_not_create_registry_lock() {
+        let tasks_root = tempfile::tempdir().expect("task registry directory should be created");
+        let mut session = session(SessionStatus::Stopped);
+        session.session_id = "fixture-session-without-pending-task".to_owned();
+        session.read_at = Some(session.updated_at);
+        let mut sessions = vec![session];
+
+        include_pending_status_for_snapshot(&mut sessions, tasks_root.path());
+
+        assert_eq!(
+            (
+                sessions[0].status,
+                sessions[0].display_status(),
+                tasks_root.path().join(".lock").exists(),
+            ),
+            (SessionStatus::Stopped, DisplayStatus::Stopped, false),
+        );
+    }
+
     #[derive(Clone)]
     struct TestSessionSource {
         revision: i64,
@@ -893,11 +1196,21 @@ mod tests {
         unanswered_proposal_titles: HashMap<String, String>,
         unanswered_todo_titles: HashMap<String, String>,
         folded_todo_summaries: HashMap<String, FoldedTodoSummary>,
+        pending_card_revisions: HashMap<String, String>,
         task_links: HashMap<String, Vec<LinkedSessionTask>>,
         task_updated_at: HashMap<String, DateTime<Utc>>,
         task_priorities: HashMap<String, Option<i32>>,
         task_priority_order: HashMap<String, usize>,
         task_projects: HashMap<String, String>,
+        task_blockers: HashMap<String, Vec<SessionBlockerView>>,
+        until_done_results: HashMap<String, store::WatchWebUntilDoneResult>,
+        until_done_needs_action: HashSet<String>,
+        until_done_state_error: bool,
+        wait_task_details: HashMap<String, TqTaskDetails>,
+        wait_task_search_results: Vec<TqTaskSearchResult>,
+        wait_task_search_queries: Arc<Mutex<Vec<String>>>,
+        wait_task_summaries: Vec<TqTaskSummary>,
+        wait_task_summary_error: bool,
         pull_requests: HashMap<String, Vec<SessionPullRequestInfo>>,
         session_revisions: HashMap<String, i64>,
         session_store_dir: Option<PathBuf>,
@@ -914,13 +1227,30 @@ mod tests {
 
     impl SessionSource for TestSessionSource {
         async fn load_snapshot(&self) -> anyhow::Result<SessionSnapshot> {
-            let (revision, session_revisions) = match self.session_store_dir.as_deref() {
-                Some(sessions_dir) => (
-                    store::session_store_revision_from(sessions_dir)?,
-                    store::session_revisions_by_session_from(sessions_dir)?,
-                ),
-                None => (self.revision, self.session_revisions.clone()),
-            };
+            let (revision, session_revisions, pending_card_revisions) =
+                match self.session_store_dir.as_deref() {
+                    Some(sessions_dir) => {
+                        let read_store = store::WatchWebReadStore::open(sessions_dir);
+                        let visible_session_ids = self
+                            .all_sessions
+                            .iter()
+                            .map(|session| session.session_id.clone())
+                            .collect::<Vec<_>>();
+                        let proposals =
+                            read_store.unanswered_agent_proposals(&visible_session_ids)?;
+                        let todos = read_store.incomplete_agent_todos(&visible_session_ids)?;
+                        (
+                            read_store.session_store_revision()?,
+                            read_store.session_revisions_by_session()?,
+                            build_pending_card_revisions(&proposals, &todos),
+                        )
+                    }
+                    None => (
+                        self.revision,
+                        self.session_revisions.clone(),
+                        self.pending_card_revisions.clone(),
+                    ),
+                };
             Ok(SessionSnapshot {
                 revision,
                 sessions: self.sessions.clone(),
@@ -934,6 +1264,7 @@ mod tests {
                 unanswered_proposal_titles: self.unanswered_proposal_titles.clone(),
                 unanswered_todo_titles: self.unanswered_todo_titles.clone(),
                 folded_todo_summaries: self.folded_todo_summaries.clone(),
+                pending_card_revisions,
                 agent_config: AgentConfig {
                     work_types: self
                         .work_type_nav_labels
@@ -979,9 +1310,46 @@ mod tests {
                 priorities: self.task_priorities.clone(),
                 priority_order: self.task_priority_order.clone(),
                 task_projects: self.task_projects.clone(),
+                task_project_ids: HashMap::new(),
                 project_names: HashMap::new(),
                 github_links: HashMap::new(),
+                blockers: self.task_blockers.clone(),
+                refreshed_task_ids: None,
+                task_details_refresh_failed: false,
             }
+        }
+
+        async fn fetch_task_metadata_with_fresh_blocker_ids(
+            &self,
+            sessions: &[Session],
+        ) -> (SessionTaskMetadata, HashSet<String>) {
+            let metadata = self.fetch_task_metadata(sessions).await;
+            let fresh_task_ids = metadata.blockers.keys().cloned().collect();
+            (metadata, fresh_task_ids)
+        }
+
+        async fn until_done_state(&self, session_ids: &[String]) -> anyhow::Result<UntilDoneState> {
+            if self.until_done_state_error {
+                anyhow::bail!("synthetic until-done state failure");
+            }
+            let session_ids = session_ids
+                .iter()
+                .map(String::as_str)
+                .collect::<HashSet<_>>();
+            Ok(UntilDoneState {
+                results: self
+                    .until_done_results
+                    .iter()
+                    .filter(|(session_id, _)| session_ids.contains(session_id.as_str()))
+                    .map(|(session_id, result)| (session_id.clone(), result.clone()))
+                    .collect(),
+                needs_action: self
+                    .until_done_needs_action
+                    .iter()
+                    .filter(|session_id| session_ids.contains(session_id.as_str()))
+                    .cloned()
+                    .collect(),
+            })
         }
 
         async fn fetch_pull_requests(
@@ -990,6 +1358,49 @@ mod tests {
             _task_metadata: &SessionTaskMetadata,
         ) -> HashMap<String, Vec<SessionPullRequestInfo>> {
             self.pull_requests.clone()
+        }
+
+        fn fetch_wait_task_details<'a>(
+            &'a self,
+            task_id: &'a str,
+        ) -> impl Future<Output = anyhow::Result<TqTaskDetails>> + Send + 'a {
+            let details = self.wait_task_details.get(task_id).cloned();
+            async move { details.ok_or_else(|| anyhow::anyhow!("fixture task details are unavailable")) }
+        }
+
+        fn search_wait_tasks<'a>(
+            &'a self,
+            query: &'a str,
+        ) -> impl Future<Output = anyhow::Result<Vec<TqTaskSearchResult>>> + Send + 'a {
+            let query = query.to_string();
+            let queries = Arc::clone(&self.wait_task_search_queries);
+            let results = self.wait_task_search_results.clone();
+            async move {
+                queries
+                    .lock()
+                    .expect("wait search query lock should not be poisoned")
+                    .push(query);
+                Ok(results)
+            }
+        }
+
+        fn fetch_wait_task_summaries(
+            &self,
+            task_ids: &HashSet<String>,
+        ) -> impl Future<Output = anyhow::Result<Vec<TqTaskSummary>>> + Send + '_ {
+            let should_fail = self.wait_task_summary_error;
+            let summaries = self
+                .wait_task_summaries
+                .iter()
+                .filter(|task| task_ids.contains(&task.id))
+                .cloned()
+                .collect::<Vec<_>>();
+            async move {
+                if should_fail {
+                    anyhow::bail!("fixture wait task summary lookup failed")
+                }
+                Ok(summaries)
+            }
         }
 
         fn review_document_queue(&self, _session: &Session) -> ReviewDocumentQueue {
@@ -1012,6 +1423,7 @@ mod tests {
     struct UpdatingTestSessionSource {
         source: TestSessionSource,
         snapshot_count: Arc<AtomicUsize>,
+        resolved_proposal_session_id: Option<String>,
     }
 
     impl SessionSource for UpdatingTestSessionSource {
@@ -1036,6 +1448,10 @@ mod tests {
                 snapshot
                     .session_revisions
                     .insert("child-session".to_string(), 1);
+                if let Some(session_id) = &self.resolved_proposal_session_id {
+                    snapshot.unanswered_proposal_titles.remove(session_id);
+                    snapshot.pending_card_revisions.remove(session_id);
+                }
             }
             Ok(snapshot)
         }
@@ -1059,6 +1475,27 @@ mod tests {
             self.source
                 .fetch_pull_requests(sessions, task_metadata)
                 .await
+        }
+
+        fn fetch_wait_task_details<'a>(
+            &'a self,
+            task_id: &'a str,
+        ) -> impl Future<Output = anyhow::Result<TqTaskDetails>> + Send + 'a {
+            self.source.fetch_wait_task_details(task_id)
+        }
+
+        fn search_wait_tasks<'a>(
+            &'a self,
+            query: &'a str,
+        ) -> impl Future<Output = anyhow::Result<Vec<TqTaskSearchResult>>> + Send + 'a {
+            self.source.search_wait_tasks(query)
+        }
+
+        fn fetch_wait_task_summaries(
+            &self,
+            task_ids: &HashSet<String>,
+        ) -> impl Future<Output = anyhow::Result<Vec<TqTaskSummary>>> + Send + '_ {
+            self.source.fetch_wait_task_summaries(task_ids)
         }
 
         fn now(&self) -> DateTime<Utc> {
@@ -1085,6 +1522,7 @@ mod tests {
             owner: "example-org".to_string(),
             repo: "example-repo".to_string(),
             branch: "feature-example".to_string(),
+            worktree_path: None,
             checklist_item_id: None,
         });
         child_session.created_pr_urls =
@@ -1110,6 +1548,9 @@ mod tests {
                 later_until: Some(Utc.timestamp_opt(4_700, 0).unwrap()),
                 activity_snapshot: Some(Utc.timestamp_opt(1_000, 0).unwrap()),
                 until_activity: false,
+                blocker_later_disabled: false,
+                until_done_task_id: None,
+                until_done_targets: None,
                 is_today: true,
                 is_compacting: false,
                 primary_task_id: None,
@@ -1131,6 +1572,7 @@ mod tests {
             unanswered_proposal_titles: HashMap::new(),
             unanswered_todo_titles: HashMap::new(),
             folded_todo_summaries: HashMap::new(),
+            pending_card_revisions: HashMap::new(),
             task_links: HashMap::from([
                 (
                     "child-session".to_string(),
@@ -1160,6 +1602,15 @@ mod tests {
                 ("parent-task-id".to_string(), "parent project".to_string()),
                 ("task-id".to_string(), "task project".to_string()),
             ]),
+            task_blockers: HashMap::new(),
+            until_done_results: HashMap::new(),
+            until_done_needs_action: HashSet::new(),
+            until_done_state_error: false,
+            wait_task_details: HashMap::new(),
+            wait_task_search_results: Vec::new(),
+            wait_task_search_queries: Arc::default(),
+            wait_task_summaries: Vec::new(),
+            wait_task_summary_error: false,
             pull_requests: HashMap::from([(
                 "child-session".to_string(),
                 vec![
@@ -1215,6 +1666,249 @@ mod tests {
     }
 
     #[rstest]
+    #[tokio::test]
+    async fn sessions_feed_exposes_blockers_and_waiting_count_after_activity(
+        mut source: TestSessionSource,
+    ) {
+        source.sessions[0].updated_at = Utc.timestamp_opt(2_000, 0).unwrap();
+        source.all_sessions[0] = source.sessions[0].clone();
+        source.web_states[0].later_until = None;
+        source.web_states[0].activity_snapshot = Some(Utc.timestamp_opt(1_000, 0).unwrap());
+        source.web_states[0].until_activity = true;
+        source.web_states[0].until_done_task_id = Some("task-id".to_string());
+        source.web_states[0].until_done_targets = Some(vec![
+            "sample-task-id".to_string(),
+            "https://github.com/sample-org/demo-repo/pull/18".to_string(),
+        ]);
+        source.task_blockers.insert(
+            "task-id".to_string(),
+            vec![
+                SessionBlockerView {
+                    kind: SessionBlockerKind::TqTask,
+                    title: "Sample prerequisite".to_string(),
+                    url: None,
+                    state: SessionBlockerState::Waiting,
+                    references: vec!["sample-task-id".to_string()],
+                },
+                SessionBlockerView {
+                    kind: SessionBlockerKind::GithubPullRequest,
+                    title: "Sample change".to_string(),
+                    url: Some("https://github.com/sample-org/demo-repo/pull/18".to_string()),
+                    state: SessionBlockerState::Failed,
+                    references: vec!["https://github.com/sample-org/demo-repo/pull/18".to_string()],
+                },
+            ],
+        );
+
+        let mut expected = expected_response(
+            "later",
+            None,
+            true,
+            ExpectedSessionDetails {
+                kind: Some("Stopped"),
+                category_when_not_later: "needs_action",
+                is_paused: false,
+                unread: true,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:33:20Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+        expected["sessions"][0]["blockers"] = serde_json::json!([
+            {"kind": "tq_task", "title": "Sample prerequisite", "state": "waiting"},
+            {
+                "kind": "github_pull_request",
+                "title": "Sample change",
+                "url": "https://github.com/sample-org/demo-repo/pull/18",
+                "state": "failed"
+            }
+        ]);
+        expected["sessions"][0]["waitingForBlockerCount"] = serde_json::json!(1);
+        expected["sessions"][0]["untilDone"] = serde_json::json!({
+            "waiting": true,
+            "taskId": "task-id",
+            "targets": [
+                {
+                    "id": "sample-task-id",
+                    "kind": "tq_task",
+                    "reference": "sample-task-id",
+                    "title": "Sample prerequisite",
+                    "url": null,
+                    "state": "waiting"
+                },
+                {
+                    "id": "https://github.com/sample-org/demo-repo/pull/18",
+                    "kind": "github_pull_request",
+                    "reference": "https://github.com/sample-org/demo-repo/pull/18",
+                    "title": "Sample change",
+                    "url": "https://github.com/sample-org/demo-repo/pull/18",
+                    "state": "failed"
+                }
+            ]
+        });
+
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn sessions_feed_exposes_resolved_targets_until_the_event_handler_resumes_the_session(
+        mut source: TestSessionSource,
+    ) {
+        let target = "https://github.com/sample-org/sample-repo/issues/18".to_string();
+        source.web_states[0].later_until = None;
+        source.web_states[0].activity_snapshot = Some(Utc.timestamp_opt(900, 0).unwrap());
+        source.web_states[0].until_activity = false;
+        source.web_states[0].until_done_task_id = Some("task-id".to_string());
+        source.web_states[0].until_done_targets = Some(vec![target.clone()]);
+        source.task_blockers.insert(
+            "task-id".to_string(),
+            vec![
+                SessionBlockerView {
+                    kind: SessionBlockerKind::GithubIssue,
+                    title: "Resolved issue".to_string(),
+                    url: Some(target.clone()),
+                    state: SessionBlockerState::Resolved,
+                    references: vec![target.clone()],
+                },
+                SessionBlockerView {
+                    kind: SessionBlockerKind::TqTask,
+                    title: "Unrelated task prerequisite".to_string(),
+                    url: None,
+                    state: SessionBlockerState::Waiting,
+                    references: vec!["unrelated-task-id".to_string(), "52".to_string()],
+                },
+            ],
+        );
+        let (status, response) = sessions_response(source).await;
+        let mut expected = expected_response(
+            "needs_action",
+            None,
+            true,
+            ExpectedSessionDetails {
+                kind: Some("Stopped"),
+                category_when_not_later: "needs_action",
+                is_paused: false,
+                unread: true,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+        expected["sessions"][0]["blockers"] = serde_json::json!([
+            {
+                "kind": "github_issue",
+                "title": "Resolved issue",
+                "url": target.clone(),
+                "state": "resolved"
+            },
+            {
+                "kind": "tq_task",
+                "title": "Unrelated task prerequisite",
+                "state": "waiting"
+            }
+        ]);
+        expected["sessions"][0]["waitingForBlockerCount"] = serde_json::json!(1);
+        expected["sessions"][0]["untilDone"] = serde_json::json!({
+            "waiting": true,
+            "taskId": "task-id",
+            "targets": [{
+                "id": target.clone(),
+                "kind": "github_issue",
+                "reference": target.clone(),
+                "title": "Resolved issue",
+                "url": target.clone(),
+                "state": "resolved"
+            }]
+        });
+
+        assert_eq!((status, response), (StatusCode::OK, expected));
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn sessions_feed_exposes_the_persistent_until_done_failure(
+        mut source: TestSessionSource,
+    ) {
+        let target = store::WatchWebUntilDoneTarget {
+            id: "https://github.com/sample-org/sample-repo/pull/18".to_owned(),
+            kind: "github_pull_request".to_owned(),
+            reference: "https://github.com/sample-org/sample-repo/pull/18".to_owned(),
+            title: "Sample change".to_owned(),
+            url: Some("https://github.com/sample-org/sample-repo/pull/18".to_owned()),
+            state: "failed".to_owned(),
+        };
+        source.sessions[0].status = SessionStatus::Running;
+        source.all_sessions[0].status = SessionStatus::Running;
+        source.web_states[0].later_until = None;
+        source
+            .until_done_needs_action
+            .insert("child-session".to_owned());
+        source.until_done_results.insert(
+            "child-session".to_owned(),
+            store::WatchWebUntilDoneResult {
+                outcome: store::WatchWebUntilDoneOutcome::Failed,
+                task_id: "task-id".to_owned(),
+                targets: vec![target],
+                occurred_at: Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
+                reason: Some("Sample change was closed without merging".to_owned()),
+            },
+        );
+
+        let (status, response) = sessions_response(source).await;
+        let mut expected = expected_response(
+            "needs_action",
+            None,
+            true,
+            ExpectedSessionDetails {
+                kind: None,
+                category_when_not_later: "needs_action",
+                is_paused: false,
+                unread: true,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+        expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
+        expected["sessions"][0]["unread"] = serde_json::json!(false);
+        expected["sessions"][0]["untilDoneResult"] = serde_json::json!({
+            "outcome": "failed",
+            "taskId": "task-id",
+            "targets": [{
+                "id": "https://github.com/sample-org/sample-repo/pull/18",
+                "kind": "github_pull_request",
+                "reference": "https://github.com/sample-org/sample-repo/pull/18",
+                "title": "Sample change",
+                "url": "https://github.com/sample-org/sample-repo/pull/18",
+                "state": "failed"
+            }],
+            "occurredAt": "2023-11-14T22:13:20Z",
+            "reason": "Sample change was closed without merging"
+        });
+
+        assert_eq!((status, response), (StatusCode::OK, expected));
+    }
+
+    #[rstest]
     fn submitted_pr_does_not_replace_current_branch_pr(source: TestSessionSource) {
         let submitted_prs = source
             .pull_requests
@@ -1236,6 +1930,80 @@ mod tests {
             object.remove("token");
         }
         (status, response)
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn sessions_feed_omits_until_done_state_when_loading_it_fails(
+        mut source: TestSessionSource,
+    ) {
+        source
+            .until_done_needs_action
+            .insert("child-session".to_owned());
+        source.until_done_results.insert(
+            "child-session".to_owned(),
+            store::WatchWebUntilDoneResult {
+                outcome: store::WatchWebUntilDoneOutcome::Failed,
+                task_id: "task-id".to_owned(),
+                targets: Vec::new(),
+                occurred_at: Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
+                reason: Some("Fixture target failed".to_owned()),
+            },
+        );
+        let mut fallback_source = source.clone();
+        fallback_source.until_done_needs_action.clear();
+        fallback_source.until_done_results.clear();
+        let expected = sessions_response(fallback_source).await;
+        source.until_done_state_error = true;
+
+        assert_eq!(sessions_response(source).await, expected);
+    }
+
+    #[rstest]
+    #[case::worktree_session(Some("/workspace/example-worktree"))]
+    #[case::non_worktree_session(None)]
+    #[tokio::test]
+    async fn sessions_feed_includes_worktree_path_for_worktree_sessions(
+        mut source: TestSessionSource,
+        #[case] worktree_path: Option<&str>,
+    ) {
+        if let Some(worktree_path) = worktree_path {
+            source.sessions[0]
+                .pr_context
+                .as_mut()
+                .expect("fixture session has a worktree context")
+                .worktree_path = Some(worktree_path.to_string());
+        } else {
+            source.sessions[0].pr_context = None;
+        }
+        source.all_sessions[0] = source.sessions[0].clone();
+
+        let mut expected = expected_response(
+            "later",
+            Some("1970-01-01T01:18:20Z"),
+            true,
+            ExpectedSessionDetails {
+                kind: Some("Stopped"),
+                category_when_not_later: "needs_action",
+                is_paused: false,
+                unread: true,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+        if worktree_path.is_none() {
+            expected["sessions"][0]["branch"] = serde_json::Value::Null;
+        }
+        expected["sessions"][0]["worktreePath"] = serde_json::json!(worktree_path);
+
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected),);
     }
 
     #[rstest]
@@ -1492,6 +2260,268 @@ mod tests {
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let value = serde_json::from_slice::<serde_json::Value>(&body).unwrap();
         (status, value)
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn wait_candidates_route_returns_task_details_and_child_session_tasks(
+        mut source: TestSessionSource,
+    ) {
+        let mut child_session = session(SessionStatus::Stopped);
+        child_session.session_id = "nested-session".to_string();
+        child_session.ancestor_session_ids =
+            vec!["parent-session".to_string(), "child-session".to_string()];
+        source.all_sessions.push(child_session);
+        source.task_links.insert(
+            "nested-session".to_string(),
+            vec![LinkedSessionTask {
+                task_id: "task-nested".to_string(),
+                task_number: 21,
+                task_title: "Inspect a sample result".to_string(),
+                parent_task_id: None,
+                is_closed: false,
+            }],
+        );
+        source.wait_task_details.insert(
+            "task-id".to_string(),
+            TqTaskDetails {
+                id: "task-id".to_string(),
+                number: 17,
+                blocked_by: Vec::new(),
+                blocked_by_github_refs: Vec::new(),
+                github_blockers: Vec::new(),
+                github_links: vec![
+                    TqGithubLink {
+                        id: "link-1".to_string(),
+                        kind: Some("pull_request".to_string()),
+                        owner: Some("fictional-team".to_string()),
+                        repo: Some("paper-boat".to_string()),
+                        number: Some(82),
+                        title: Some("Ship an imaginary release".to_string()),
+                        url: Some(
+                            "https://github.com/fictional-team/paper-boat/pull/82".to_string(),
+                        ),
+                        state: Some("open".to_string()),
+                    },
+                    TqGithubLink {
+                        id: "link-2".to_string(),
+                        kind: Some("issue".to_string()),
+                        owner: Some("example-owner".to_string()),
+                        repo: Some("sample-repository".to_string()),
+                        number: Some(31),
+                        title: Some("Track a sample concern".to_string()),
+                        url: Some(
+                            "https://github.com/example-owner/sample-repository/issues/31"
+                                .to_string(),
+                        ),
+                        state: Some("open".to_string()),
+                    },
+                ],
+                subtasks: vec![TqSubtask {
+                    id: "task-subtask".to_string(),
+                    number: 18,
+                    title: "Complete a sample step".to_string(),
+                    status: "completed".to_string(),
+                }],
+            },
+        );
+        source.wait_task_summaries = vec![
+            TqTaskSummary {
+                id: "task-nested".to_string(),
+                number: 21,
+                title: "Inspect a sample result".to_string(),
+                status: Some("in_progress".to_string()),
+                updated_at: None,
+                priority: Some(2),
+                project_id: None,
+                github_links: Vec::new(),
+            },
+            TqTaskSummary {
+                id: "task-subtask".to_string(),
+                number: 18,
+                title: "Complete a sample step".to_string(),
+                status: Some("todo".to_string()),
+                updated_at: None,
+                priority: Some(1),
+                project_id: None,
+                github_links: Vec::new(),
+            },
+        ];
+        source.pull_requests.insert(
+            "child-session".to_string(),
+            vec![SessionPullRequestInfo {
+                owner: "fictional-team".to_string(),
+                repo: "paper-boat".to_string(),
+                progress: crate::infra::github::PrProgressInfo {
+                    pull_request: crate::infra::github::PrInfo {
+                        number: 82,
+                        title: "Ship an imaginary release".to_string(),
+                        state: PrState::Open,
+                        url: "https://github.com/fictional-team/paper-boat/pull/82".to_string(),
+                    },
+                    ci_state: PrCiState::InProgress,
+                    head_sha: None,
+                },
+                from_cwd_branch: false,
+            }],
+        );
+        let router = Router::new().nest("/api", router_with_source(source));
+
+        assert_eq!(
+            sessions_request(&router, "/api/sessions/child-session/wait-candidates",).await,
+            (
+                StatusCode::OK,
+                serde_json::json!({
+                    "related": [
+                        {
+                            "kind": "task",
+                            "reference": "task-subtask",
+                            "title": "Complete a sample step",
+                            "state": "completed",
+                            "isResolved": true,
+                            "number": 18,
+                            "priority": 1,
+                            "parentTaskNumber": 17,
+                        },
+                        {
+                            "kind": "pull_request",
+                            "reference": "https://github.com/fictional-team/paper-boat/pull/82",
+                            "title": "Ship an imaginary release",
+                            "state": "open",
+                            "isResolved": false,
+                            "number": 82,
+                            "repository": "paper-boat",
+                            "ciState": "InProgress",
+                        },
+                        {
+                            "kind": "issue",
+                            "reference": "https://github.com/example-owner/sample-repository/issues/31",
+                            "title": "Track a sample concern",
+                            "state": "open",
+                            "isResolved": false,
+                            "number": 31,
+                            "repository": "sample-repository",
+                        },
+                        {
+                            "kind": "task",
+                            "reference": "task-nested",
+                            "title": "Inspect a sample result",
+                            "state": "in_progress",
+                            "isResolved": false,
+                            "number": 21,
+                            "priority": 2,
+                        },
+                    ],
+                    "search": [],
+                }),
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn wait_candidates_route_returns_search_results_for_the_query(
+        mut source: TestSessionSource,
+    ) {
+        source.wait_task_details.insert(
+            "task-id".to_string(),
+            TqTaskDetails {
+                id: "task-id".to_string(),
+                number: 17,
+                blocked_by: Vec::new(),
+                blocked_by_github_refs: Vec::new(),
+                github_blockers: Vec::new(),
+                github_links: Vec::new(),
+                subtasks: Vec::new(),
+            },
+        );
+        source.wait_task_search_results = vec![
+            TqTaskSearchResult {
+                id: "task-id".to_string(),
+                number: 17,
+                title: "task title".to_string(),
+                status: "todo".to_string(),
+            },
+            TqTaskSearchResult {
+                id: "task-search".to_string(),
+                number: 22,
+                title: "Find a sample task".to_string(),
+                status: "todo".to_string(),
+            },
+        ];
+        let router = Router::new().nest("/api", router_with_source(source.clone()));
+
+        let response = sessions_request(
+            &router,
+            "/api/sessions/child-session/wait-candidates?q=%20sample%20",
+        )
+        .await;
+        let received_queries = source
+            .wait_task_search_queries
+            .lock()
+            .expect("wait search query lock should not be poisoned")
+            .clone();
+
+        assert_eq!(
+            (response, received_queries),
+            (
+                (
+                    StatusCode::OK,
+                    serde_json::json!({
+                        "related": [],
+                        "search": [{
+                            "kind": "task",
+                            "reference": "task-search",
+                            "title": "Find a sample task",
+                            "state": "todo",
+                            "isResolved": false,
+                            "number": 22,
+                        }],
+                    }),
+                ),
+                vec!["sample".to_string()],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn wait_candidates_route_keeps_candidates_when_task_summaries_fail(
+        mut source: TestSessionSource,
+    ) {
+        let mut candidate_session = session(SessionStatus::Stopped);
+        candidate_session.session_id = "wait-candidate-summary-error".to_string();
+        source.all_sessions.push(candidate_session);
+        source.wait_task_summary_error = true;
+        source.wait_task_search_results = vec![TqTaskSearchResult {
+            id: "task-search-result".to_string(),
+            number: 29,
+            title: "Review a sample dependency".to_string(),
+            status: "todo".to_string(),
+        }];
+        let router = Router::new().nest("/api", router_with_source(source));
+
+        assert_eq!(
+            sessions_request(
+                &router,
+                "/api/sessions/wait-candidate-summary-error/wait-candidates?q=sample",
+            )
+            .await,
+            (
+                StatusCode::OK,
+                serde_json::json!({
+                    "related": [],
+                    "search": [{
+                        "kind": "task",
+                        "reference": "task-search-result",
+                        "title": "Review a sample dependency",
+                        "state": "todo",
+                        "isResolved": false,
+                        "number": 29,
+                    }],
+                }),
+            ),
+        );
     }
 
     async fn session_delta(
@@ -1778,6 +2808,21 @@ mod tests {
     }
 
     #[test]
+    fn session_snapshot_title_reflects_manual_label_changes() {
+        let cache = title_cache();
+        let mut session = session(SessionStatus::Running);
+        session.label = Some("initial title".to_string());
+        let initial_title = session_display_name(cache, &session);
+        session.label = Some("updated title".to_string());
+        let updated_title = session_display_name(cache, &session);
+
+        assert_eq!(
+            (initial_title, updated_title),
+            ("initial title".to_string(), "updated title".to_string()),
+        );
+    }
+
+    #[test]
     fn repo_lookup_deduplicates_worktrees_and_reuses_the_cache_across_snapshots() {
         let mut active = session(SessionStatus::Running);
         active.session_id = "active-session".to_string();
@@ -1839,6 +2884,17 @@ mod tests {
         is_paused: bool,
         unread: bool,
         crit_url: Option<&'a str>,
+    }
+
+    struct AgentStatusInboxCase<'a> {
+        session_status: SessionStatus,
+        state: Option<AgentStatusState>,
+        status_kind: Option<&'a str>,
+        category: &'a str,
+        activity_status: &'a str,
+        waiting_reason: Option<&'a str>,
+        kind: Option<&'a str>,
+        is_paused: bool,
     }
 
     struct ExpectedSessionResponse<'a> {
@@ -1914,6 +2970,7 @@ mod tests {
                 }],
                 "repo": "example-org/example-repo",
                 "branch": "feature-example",
+                "worktreePath": null,
                 "canOpenInTerminal": response.can_open_in_terminal,
                 "project": "parent project",
                 "parent": {
@@ -1926,6 +2983,7 @@ mod tests {
                 "pullRequest": current_pull_request.clone(),
                 "pullRequests": [current_pull_request, submitted_pull_request],
                 "laterUntil": later_until,
+                "untilDone": { "waiting": false, "targets": [] },
                 "isToday": is_today,
                 "isCompacting": false,
                 "critUrl": details.crit_url,
@@ -2474,6 +3532,7 @@ mod tests {
             router_with_source(UpdatingTestSessionSource {
                 source,
                 snapshot_count: Arc::new(AtomicUsize::new(0)),
+                resolved_proposal_session_id: None,
             }),
         );
 
@@ -2732,9 +3791,28 @@ mod tests {
             "sessionOrder": session_order,
         });
         let expected_deltas = (1..=13)
-            .map(|offset| {
+            .zip([
+                None,
+                None,
+                None,
+                None,
+                Some("826ccc5fc8f2f807b4a3f054c9b44d80d7d6dd934516c77f80140f4a9597d6e8"),
+                Some("94272bd77da0076ea9569bc71ec32c88726b78d00eaf938148d74040cf12feb7"),
+                Some("24837dff397c9fa77573075d1ddca4a3ec87bb4cf444485a7993be98164064fe"),
+                Some("826ccc5fc8f2f807b4a3f054c9b44d80d7d6dd934516c77f80140f4a9597d6e8"),
+                None,
+                Some("5370e174336ce09c26f7e7bf4ad94a215c137720e768ee2e25b38c4608ee65e4"),
+                Some("c7a3b6c978e669e5a35acab8546aec055cd350918bb2d6483f681957393d804b"),
+                Some("f3adb597a32eaabe60e9eaca0d7044c94ed27d0a6f291104a4a13491c32af3ec"),
+                None,
+            ])
+            .map(|(offset, pending_card_revision)| {
                 let mut delta = changed_delta.clone();
                 delta["revision"] = serde_json::json!(initial_revision + offset);
+                if let Some(pending_card_revision) = pending_card_revision {
+                    delta["updatedSessions"][0]["pendingCardRevision"] =
+                        serde_json::json!(pending_card_revision);
+                }
                 (StatusCode::OK, delta)
             })
             .chain(std::iter::once((StatusCode::OK, unchanged_delta)))
@@ -3118,6 +4196,7 @@ mod tests {
         expected["sessions"][0]["todoLaterCount"] = serde_json::json!(1);
         expected["sessions"][0]["todoLaterTitle"] = serde_json::json!("Check the alert sound");
         expected["sessions"][0]["preview"] = serde_json::json!("Check the alert sound");
+        expected["sessions"][0]["isEnded"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -3200,6 +4279,115 @@ mod tests {
             },
         );
         expected["sessions"][0]["preview"] = serde_json::json!("Check the page");
+        expected["sessions"][0]["isEnded"] = serde_json::json!(true);
+
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn ended_session_with_pending_proposal_updates_feed_after_resolution(
+        mut source: TestSessionSource,
+    ) {
+        source.sessions.clear();
+        source.all_sessions.truncate(1);
+        source.all_sessions[0].status = SessionStatus::Ended;
+        source
+            .unanswered_proposal_titles
+            .insert("child-session".to_string(), "Sample proposal".to_string());
+        source.pending_card_revisions.insert(
+            "child-session".to_string(),
+            "pending-proposal-signature".to_string(),
+        );
+
+        let router = Router::new().nest(
+            "/api",
+            router_with_source(UpdatingTestSessionSource {
+                source,
+                snapshot_count: Arc::new(AtomicUsize::new(0)),
+                resolved_proposal_session_id: Some("child-session".to_string()),
+            }),
+        );
+        let (full_status, full) = sessions_request(&router, "/api/sessions").await;
+        let token = full["token"].as_str().unwrap().to_string();
+        let (delta_status, _, _, delta) = session_delta(&router, &token).await;
+        let mut full_without_token = full.clone();
+        full_without_token.as_object_mut().unwrap().remove("token");
+
+        let mut expected_full = expected_response(
+            "later",
+            Some("1970-01-01T01:18:20Z"),
+            true,
+            ExpectedSessionDetails {
+                kind: Some("Proposal"),
+                category_when_not_later: "needs_action",
+                is_paused: false,
+                unread: false,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 101,
+                can_open_in_terminal: true,
+            },
+        );
+        expected_full["mode"] = serde_json::json!("full");
+        expected_full["sessions"][0]["preview"] = serde_json::json!("Sample proposal");
+        expected_full["sessions"][0]["isEnded"] = serde_json::json!(true);
+        expected_full["sessions"][0]["pendingCardRevision"] =
+            serde_json::json!("pending-proposal-signature");
+
+        assert_eq!(
+            (full_status, full_without_token, delta_status, delta),
+            (
+                StatusCode::OK,
+                expected_full,
+                StatusCode::OK,
+                serde_json::json!({
+                    "mode": "delta",
+                    "revision": 8,
+                    "workTypeNavLabels": {"fixture-work-type": "Synthetic label"},
+                    "updatedSessions": [],
+                    "removedSessionIds": ["child-session"],
+                    "sessionOrder": [],
+                }),
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn recently_ended_sessions_remain_in_the_session_feed(mut source: TestSessionSource) {
+        source.sessions.clear();
+        source.all_sessions.truncate(1);
+        source.all_sessions[0].status = SessionStatus::Ended;
+        source.all_sessions[0].last_prompted_at = Some(Utc.timestamp_opt(1_050, 0).unwrap());
+
+        let mut expected = expected_response(
+            "later",
+            Some("1970-01-01T01:18:20Z"),
+            true,
+            ExpectedSessionDetails {
+                kind: None,
+                category_when_not_later: "done",
+                is_paused: false,
+                unread: false,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 50,
+                can_open_in_terminal: true,
+            },
+        );
+        expected["sessions"][0]["lastPromptedAt"] = serde_json::json!("1970-01-01T00:17:30Z");
+        expected["sessions"][0]["isEnded"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -3325,6 +4513,9 @@ mod tests {
             } else {
                 "stopped"
             });
+        if status == SessionStatus::Ended {
+            expected["sessions"][0]["isEnded"] = serde_json::json!(true);
+        }
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -3424,6 +4615,108 @@ mod tests {
         expected["sessions"][0]["activityStatus"] = serde_json::json!("waiting");
         expected["sessions"][0]["waitingReason"] =
             serde_json::json!("waiting for an external build");
+
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
+    }
+
+    #[rstest]
+    #[case::waiting(AgentStatusInboxCase {
+        session_status: SessionStatus::Paused,
+        state: Some(AgentStatusState::Waiting),
+        status_kind: Some("external_wait"),
+        category: "waiting",
+        activity_status: "waiting",
+        waiting_reason: Some("waiting for an external build"),
+        kind: None,
+        is_paused: true,
+    })]
+    #[case::user(AgentStatusInboxCase {
+        session_status: SessionStatus::Paused,
+        state: Some(AgentStatusState::User),
+        status_kind: Some("needs_user"),
+        category: "needs_action",
+        activity_status: "stopped",
+        waiting_reason: None,
+        kind: Some("Stopped"),
+        is_paused: true,
+    })]
+    #[case::done(AgentStatusInboxCase {
+        session_status: SessionStatus::Paused,
+        state: Some(AgentStatusState::Done),
+        status_kind: Some("work_finished"),
+        category: "done",
+        activity_status: "stopped",
+        waiting_reason: None,
+        kind: None,
+        is_paused: true,
+    })]
+    #[case::without_status(AgentStatusInboxCase {
+        session_status: SessionStatus::Paused,
+        state: None,
+        status_kind: None,
+        category: "done",
+        activity_status: "stopped",
+        waiting_reason: None,
+        kind: None,
+        is_paused: true,
+    })]
+    #[case::ended_user_status(AgentStatusInboxCase {
+        session_status: SessionStatus::Ended,
+        state: Some(AgentStatusState::User),
+        status_kind: Some("needs_user"),
+        category: "done",
+        activity_status: "stopped",
+        waiting_reason: None,
+        kind: None,
+        is_paused: false,
+    })]
+    #[tokio::test]
+    async fn paused_and_ended_sessions_use_agent_status_for_inbox_category_and_waiting_reason(
+        mut source: TestSessionSource,
+        #[case] case: AgentStatusInboxCase<'static>,
+    ) {
+        source.sessions[0].status = case.session_status;
+        source.web_states[0].later_until = None;
+        if let Some(status_kind) = case.status_kind {
+            source.sessions[0].agent_status = Some(AgentStatus {
+                kind: status_kind.to_string(),
+                note: "waiting for an external build".to_string(),
+            });
+            source.agent_statuses.insert(
+                status_kind.to_string(),
+                AgentStatusConfig {
+                    state: case.state.expect("status kind has a state"),
+                },
+            );
+        }
+
+        let mut expected = expected_response(
+            case.category,
+            None,
+            true,
+            ExpectedSessionDetails {
+                kind: case.kind,
+                category_when_not_later: case.category,
+                is_paused: case.is_paused,
+                unread: false,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+        expected["sessions"][0]["activityStatus"] = serde_json::json!(case.activity_status);
+        if let Some(waiting_reason) = case.waiting_reason {
+            expected["sessions"][0]["waitingReason"] = serde_json::json!(waiting_reason);
+        }
+        if case.session_status == SessionStatus::Ended {
+            expected["sessions"][0]["isEnded"] = serde_json::json!(true);
+        }
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }

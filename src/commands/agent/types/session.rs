@@ -258,6 +258,8 @@ pub struct SessionPrContext {
     pub repo: String,
     pub branch: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checklist_item_id: Option<String>,
 }
 
@@ -270,6 +272,11 @@ mod tests {
         // Existing on-disk sessions predate these fields and must still load.
         let json = serde_json::json!({
             "session_id": "legacy",
+            "pr_context": {
+                "owner": "legacy-owner",
+                "repo": "legacy-repo",
+                "branch": "legacy-branch"
+            },
             "cwd": "/tmp/legacy",
             "transcript_path": null,
             "tmux_info": null,
@@ -316,7 +323,22 @@ mod tests {
                     false,
                     BTreeSet::new(),
                 ),
-                (None, false, false, None, Vec::new(), None, None, Vec::new()),
+                (
+                    None,
+                    false,
+                    false,
+                    Some(SessionPrContext {
+                        owner: "legacy-owner".to_string(),
+                        repo: "legacy-repo".to_string(),
+                        branch: "legacy-branch".to_string(),
+                        worktree_path: None,
+                        checklist_item_id: None,
+                    }),
+                    Vec::new(),
+                    None,
+                    None,
+                    Vec::new(),
+                ),
             )
         );
     }

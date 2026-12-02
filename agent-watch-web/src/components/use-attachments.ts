@@ -277,6 +277,10 @@ export function useAttachments(scopeId: string) {
     return succeeded
   }
 
+  const clearError = useCallback(() => {
+    setError(null)
+  }, [])
+
   return {
     attachments: state.attachments,
     error: limitError ?? error,
@@ -286,5 +290,6 @@ export function useAttachments(scopeId: string) {
     removeAttachment,
     removeAttachments,
     sendWithAttachments,
+    clearError,
   }
 }

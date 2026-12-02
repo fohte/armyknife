@@ -1,0 +1,217 @@
+import type { Meta, StoryObj } from '@storybook/react-vite'
+
+import { type WaitCandidate, WaitPalette } from '#components/wait-palette'
+
+const currentTask: WaitCandidate = {
+  id: 'task-imaginary-launch',
+  kind: 'task',
+  number: 52,
+  title: 'Prepare a fictional launch',
+}
+
+const relatedTask: WaitCandidate = {
+  id: 'task-imaginary-system',
+  kind: 'task',
+  number: 73,
+  title: 'Map an imaginary system',
+  priority: 1,
+  parentTaskNumber: 61,
+}
+
+const relatedPullRequest: WaitCandidate = {
+  id: 'pr-paper-boat-release',
+  kind: 'pull-request',
+  number: 82,
+  title: 'Ship an imaginary release',
+  repository: 'paper-boat',
+  ciState: 'InProgress',
+}
+
+const relatedSession: WaitCandidate = {
+  id: 'session-imaginary-review',
+  kind: 'session',
+  title: 'Review the imaginary system',
+  waitsForTask: 'waits for tq #73',
+  sessionDetails: {
+    title: 'Review the imaginary system',
+    category: 'in_progress',
+    kind: null,
+    elapsedSeconds: 1800,
+    preview: null,
+    task: {
+      id: 'task-imaginary-system',
+      number: 73,
+      title: 'Map an imaginary system',
+      priority: 1,
+    },
+    repo: 'paper-boat',
+    branch: null,
+    engine: 'claude',
+    workType: 'development',
+  },
+}
+
+const related: WaitCandidate[] = [
+  relatedTask,
+  relatedPullRequest,
+  relatedSession,
+]
+
+const permissionsTask: WaitCandidate = {
+  id: 'task-fictional-permissions',
+  kind: 'task',
+  number: 96,
+  title: 'Redraw fictional permissions',
+  repository: 'paper-boat',
+  priority: 2,
+}
+
+const candidates: WaitCandidate[] = [
+  permissionsTask,
+  {
+    id: 'pr-fictional-release',
+    kind: 'pull-request',
+    number: 103,
+    title: 'Clarify an imaginary process',
+    repository: 'paper-boat',
+    ciState: 'Successful',
+  },
+  {
+    id: 'issue-fictional-layout',
+    kind: 'issue',
+    number: 116,
+    title: 'Improve an imaginary layout',
+    repository: 'paper-boat',
+  },
+]
+
+const recent: WaitCandidate[] = [
+  {
+    id: 'session-imaginary-setup',
+    kind: 'session',
+    title: 'Review an imagined setup',
+    detail: 'paper-boat',
+  },
+  {
+    id: 'task-fictitious-search',
+    kind: 'task',
+    number: 127,
+    title: 'Improve fictional search',
+    repository: 'paper-boat',
+  },
+]
+
+const meta = {
+  component: WaitPalette,
+  args: {
+    sessionTitle: 'Prepare an imaginary announcement',
+    sessionCategory: 'in_progress',
+    sessionTask: currentTask,
+    candidates,
+    relatedCandidates: related,
+    recentCandidates: recent,
+    selectedCandidates: [],
+    query: '',
+    activeCandidateId: 'task-imaginary-system',
+    onQueryChange: () => {},
+    onActiveCandidateChange: () => {},
+    onToggleCandidate: () => {},
+    onRemoveCandidate: () => {},
+    onWait: () => {},
+    onCancel: () => {},
+  },
+} satisfies Meta<typeof WaitPalette>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+export const DesktopShowsRelatedAndRecentCandidates: Story = {
+  name: 'The desktop palette groups related and recent work',
+}
+
+export const DesktopShowsSelectedChips: Story = {
+  name: 'The desktop palette shows selected items and the wait summary',
+  args: {
+    selectedCandidates: [relatedPullRequest, relatedTask],
+  },
+}
+
+export const DesktopSearchGroupsCandidatesByType: Story = {
+  name: 'The desktop palette groups search results by type',
+  args: { query: 'imaginary' },
+}
+
+export const DesktopLoadsCandidates: Story = {
+  name: 'The desktop palette shows a loading state while candidates arrive',
+  args: { isLoading: true },
+}
+
+export const DesktopHasNoCandidates: Story = {
+  name: 'The desktop palette explains when no candidates match',
+  args: {
+    candidates: [],
+    relatedCandidates: [],
+    recentCandidates: [],
+  },
+}
+
+export const DesktopCannotLoadCandidates: Story = {
+  name: 'The desktop palette reports when candidates cannot be loaded',
+  args: {
+    errors: [{ type: 'load', message: 'Could not load wait candidates.' }],
+  },
+}
+
+export const DesktopExplainsWaitRequiresLinkedTask: Story = {
+  name: 'The desktop palette explains that this session has no tq task',
+  args: {
+    sessionTask: null,
+    candidates: [],
+    relatedCandidates: [],
+    recentCandidates: [],
+  },
+}
+
+export const IPhoneShowsTheWaitPicker: Story = {
+  name: 'The iPhone picker shows its session chip and related work',
+  args: { isMobile: true },
+  parameters: { viewport: { defaultViewport: 'mobile1' } },
+  decorators: [
+    (Story) => (
+      <div
+        className="story-mobile-layout"
+        data-layout="mobile"
+        style={{
+          width: 'min(390px, 100vw)',
+          height: 'min(844px, 100vh)',
+          position: 'relative',
+        }}
+      >
+        <Story />
+      </div>
+    ),
+  ],
+}
+
+export const IPhoneShowsSelectedChips: Story = {
+  name: 'The iPhone picker shows selected chips and the wait summary',
+  args: {
+    isMobile: true,
+    selectedCandidates: [relatedPullRequest, relatedTask],
+  },
+  decorators: IPhoneShowsTheWaitPicker.decorators ?? [],
+  parameters: IPhoneShowsTheWaitPicker.parameters ?? {},
+}
+
+export const IPhoneExplainsWaitRequiresLinkedTask: Story = {
+  name: 'The iPhone picker keeps Cancel visible without a search field',
+  args: {
+    isMobile: true,
+    sessionTask: null,
+    candidates: [],
+    relatedCandidates: [],
+    recentCandidates: [],
+  },
+  decorators: IPhoneShowsTheWaitPicker.decorators ?? [],
+  parameters: IPhoneShowsTheWaitPicker.parameters ?? {},
+}

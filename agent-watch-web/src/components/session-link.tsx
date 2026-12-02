@@ -8,6 +8,7 @@ import {
   getCommandPaletteShortcut,
 } from '#command-palette-shortcut'
 import { formatElapsedTime } from '#components/format-elapsed-time'
+import { RepositoryLabel } from '#components/repository-label'
 import { useSessionElapsedStartedAt } from '#components/session-elapsed-context'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import type { SessionLinkTarget } from '#types'
@@ -18,6 +19,7 @@ export type SessionLinkProps = {
   onSelectSession?: ((id: string) => void) | undefined
   open?: boolean
   session: SessionLinkTarget
+  title?: string | undefined
 }
 
 function SessionLinkCard({
@@ -70,6 +72,7 @@ function SessionLinkCard({
           <SessionLinkStatusDetails
             preview={session.preview}
             elapsedSeconds={elapsedSeconds}
+            sessionId={session.id}
             leadingSeparator
           />
         </div>
@@ -80,11 +83,15 @@ function SessionLinkCard({
           <SessionLinkStatusDetails
             preview={session.preview}
             elapsedSeconds={elapsedSeconds}
+            sessionId={session.id}
           />
         </div>
       ) : elapsedSeconds !== undefined ? (
         <div className="session-link-card-status">
-          <SessionLinkStatusDetails elapsedSeconds={elapsedSeconds} />
+          <SessionLinkStatusDetails
+            elapsedSeconds={elapsedSeconds}
+            sessionId={session.id}
+          />
         </div>
       ) : null}
       {session.task !== null || session.repo.length > 0 ? (
@@ -105,7 +112,10 @@ function SessionLinkCard({
             </div>
           ) : null}
           {session.repo.length > 0 ? (
-            <span className="session-link-card-repo">{session.repo}</span>
+            <RepositoryLabel
+              className="session-link-card-repo"
+              repository={session.repo}
+            />
           ) : null}
         </div>
       ) : null}
@@ -119,13 +129,15 @@ function SessionLinkCard({
 function SessionLinkStatusDetails({
   preview,
   elapsedSeconds,
+  sessionId,
   leadingSeparator = false,
 }: {
   preview?: string | null | undefined
   elapsedSeconds?: number | undefined
+  sessionId: string
   leadingSeparator?: boolean
 }) {
-  const startedAt = useSessionElapsedStartedAt()
+  const startedAt = useSessionElapsedStartedAt(sessionId)
   const hasPreview =
     preview !== null && preview !== undefined && preview.length > 0
   const hasElapsed = elapsedSeconds !== undefined
@@ -163,6 +175,7 @@ export function SessionLink({
   onSelectSession,
   open,
   session,
+  title,
 }: SessionLinkProps) {
   const [internalOpen, setInternalOpen] = useState(false)
   const isOpen = open ?? internalOpen
@@ -178,6 +191,7 @@ export function SessionLink({
           <a
             className="session-link-trigger"
             href={`?session=${encodeURIComponent(session.id)}`}
+            title={title}
             rel={
               onSelectSession === undefined ? undefined : 'noopener noreferrer'
             }

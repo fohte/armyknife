@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -6,12 +6,9 @@ use std::sync::{Arc, Mutex};
 use anyhow::Result;
 use axum::Json;
 use axum::Router;
-use axum::body::Body;
-use axum::extract::Path as AxumPath;
 use axum::extract::Query;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use futures_util::Stream;
@@ -20,16 +17,11 @@ use tokio::sync::watch;
 
 use crate::commands::agent::store::{
     AgentFile, AgentProposal, AgentTodo, PermissionDeniedOperation, PermissionRequestData,
-    WatchWebPeerOutMessage, WatchWebQueuedPrompt,
+    WatchWebPeerOutMessage, WatchWebQueuedPrompt, WatchWebUntilDoneResult,
 };
 use crate::commands::agent::types::{Engine, Session};
 
 use super::cache::MessageCache;
-use super::conversation::{
-    load_conversation_with_initial_tail_window, load_conversation_with_queued_prompts,
-    load_conversation_with_queued_prompts_for_range,
-};
-use super::range::MessageRange;
 use super::{BackgroundTask, SkillSuggestion, background_task_outputs, question_preview};
 
 pub(super) type SessionLoader = Arc<dyn Fn(&str) -> Result<Option<Session>> + Send + Sync>;
@@ -41,8 +33,14 @@ pub(super) type QueuedPromptLoader =
 pub(super) type PeerOutMessageLoader =
     Arc<dyn Fn(&str) -> Result<Vec<WatchWebPeerOutMessage>> + Send + Sync>;
 pub(super) type QueuedPromptUpdater = Arc<dyn Fn(&str, &[i64]) -> Result<()> + Send + Sync>;
+pub(super) type UntilDoneResultLoader =
+    Arc<dyn Fn(&str) -> Result<Vec<WatchWebUntilDoneResult>> + Send + Sync>;
+pub(super) type CurrentPeerPidLoader = Arc<dyn Fn(&str) -> Option<u32> + Send + Sync>;
+pub(super) type ProcessLivenessLoader = Arc<dyn Fn(u32) -> bool + Send + Sync>;
 pub(super) type ProposalLoader = Arc<dyn Fn(&str) -> Result<Vec<AgentProposal>> + Send + Sync>;
 pub(super) type TodoLoader = Arc<dyn Fn(&str) -> Result<Vec<AgentTodo>> + Send + Sync>;
+type PendingDescendantCardsLoader =
+    Arc<dyn Fn(&[String]) -> Result<HashMap<String, PendingSessionCards>> + Send + Sync>;
 pub(super) type PermissionRequestDataLoader =
     Arc<dyn Fn(&str, &str) -> Result<Option<PermissionRequestData>> + Send + Sync>;
 pub(super) type PermissionDeniedLoader =
@@ -55,13 +53,19 @@ pub(in crate::commands::agent::watch_web) type BackgroundTaskOutputEventStream =
     Pin<Box<dyn Stream<Item = notify::Result<notify::Event>> + Send>>;
 type BackgroundTaskOutputEventStreamFactory =
     Arc<dyn Fn(PathBuf) -> Result<BackgroundTaskOutputEventStream> + Send + Sync>;
-type RepoIdentityLoader = Arc<dyn Fn(&Path) -> Option<(String, String)> + Send + Sync>;
-type VibeConfigLoader = Arc<dyn Fn() -> crate::shared::config::Config + Send + Sync>;
+pub(super) type RepoIdentityLoader = Arc<dyn Fn(&Path) -> Option<(String, String)> + Send + Sync>;
+pub(super) type VibeConfigLoader = Arc<dyn Fn() -> crate::shared::config::Config + Send + Sync>;
 type SkillListingCache = Arc<Mutex<HashMap<String, CachedSkillListing>>>;
 
 struct CachedSkillListing {
     fingerprint: String,
     listing: Option<Vec<super::SkillSuggestion>>,
+}
+
+#[derive(Default)]
+pub(in crate::commands::agent::watch_web) struct PendingSessionCards {
+    pub(in crate::commands::agent::watch_web) proposals: Vec<AgentProposal>,
+    pub(in crate::commands::agent::watch_web) todos: Vec<AgentTodo>,
 }
 
 #[derive(Deserialize)]
@@ -75,27 +79,17 @@ struct SkillSuggestionsResponse {
     skills: Vec<SkillSuggestion>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct MessagesQuery {
-    limit: Option<usize>,
-    before: Option<usize>,
-    from: Option<usize>,
-    stable_start: Option<usize>,
-    stable_end: Option<usize>,
-    stable_digest: Option<String>,
-    epoch: Option<String>,
-    older_cursor: Option<String>,
-    pending_prompt_ids: Option<String>,
-}
-
 #[derive(Clone)]
 pub(in crate::commands::agent::watch_web) struct RouteLoaders {
     pub(super) queued_prompts: QueuedPromptLoader,
+    pub(super) until_done_results: UntilDoneResultLoader,
+    pub(super) current_peer_pid: CurrentPeerPidLoader,
+    pub(super) process_is_alive: ProcessLivenessLoader,
     pub(super) peer_out_messages: PeerOutMessageLoader,
     pub(super) mark_queued_prompts_resolved: QueuedPromptUpdater,
     pub(super) proposals: ProposalLoader,
     pub(super) todos: TodoLoader,
+    pending_descendant_cards: Option<PendingDescendantCardsLoader>,
     pub(super) permission_request_data: PermissionRequestDataLoader,
     pub(super) permission_denials: PermissionDeniedLoader,
     pub(super) agent_files: AgentFileLoader,
@@ -105,8 +99,8 @@ pub(in crate::commands::agent::watch_web) struct RouteLoaders {
     pub(super) shutdown_signal: Option<watch::Receiver<bool>>,
     session_list: SessionListLoader,
     skill_listing_cache: SkillListingCache,
-    vibe_config: Option<VibeConfigLoader>,
-    repo_identity: Option<RepoIdentityLoader>,
+    pub(super) vibe_config: Option<VibeConfigLoader>,
+    pub(super) repo_identity: Option<RepoIdentityLoader>,
     pub(super) message_cache: MessageCache,
     pub(super) question_preview_cache: question_preview::QuestionPreviewCache,
 }
@@ -149,10 +143,14 @@ impl RouteLoaders {
     ) -> Self {
         Self {
             queued_prompts: Arc::new(load_queued_prompts),
+            until_done_results: Arc::new(|_| Ok(Vec::new())),
+            current_peer_pid: Arc::new(|_| None),
+            process_is_alive: Arc::new(|_| false),
             peer_out_messages: Arc::new(load_peer_out_messages),
             mark_queued_prompts_resolved: Arc::new(mark_queued_prompts_resolved),
             proposals: Arc::new(load_proposals),
             todos: Arc::new(|_| Ok(Vec::new())),
+            pending_descendant_cards: None,
             permission_request_data: Arc::new(|_, _| Ok(None)),
             permission_denials: Arc::new(|_| Ok(Vec::new())),
             agent_files: Arc::new(|_| Ok(Vec::new())),
@@ -169,6 +167,14 @@ impl RouteLoaders {
         }
     }
 
+    pub(in crate::commands::agent::watch_web) fn with_until_done_result_loader(
+        mut self,
+        load_results: impl Fn(&str) -> Result<Vec<WatchWebUntilDoneResult>> + Send + Sync + 'static,
+    ) -> Self {
+        self.until_done_results = Arc::new(load_results);
+        self
+    }
+
     pub(in crate::commands::agent::watch_web) fn with_shutdown_signal(
         mut self,
         shutdown_signal: watch::Receiver<bool>,
@@ -182,6 +188,27 @@ impl RouteLoaders {
         load_todos: impl Fn(&str) -> Result<Vec<AgentTodo>> + Send + Sync + 'static,
     ) -> Self {
         self.todos = Arc::new(load_todos);
+        self
+    }
+
+    pub(in crate::commands::agent::watch_web) fn with_pending_descendant_cards_loader(
+        mut self,
+        load_cards: impl Fn(&[String]) -> Result<HashMap<String, PendingSessionCards>>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.pending_descendant_cards = Some(Arc::new(load_cards));
+        self
+    }
+
+    pub(in crate::commands::agent::watch_web) fn with_process_liveness_loaders(
+        mut self,
+        load_current_peer_pid: impl Fn(&str) -> Option<u32> + Send + Sync + 'static,
+        is_process_alive: impl Fn(u32) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.current_peer_pid = Arc::new(load_current_peer_pid);
+        self.process_is_alive = Arc::new(is_process_alive);
         self
     }
 
@@ -257,6 +284,16 @@ impl RouteLoaders {
         (self.session_list)()
     }
 
+    pub(super) fn load_pending_descendant_cards(
+        &self,
+        session_ids: &[String],
+    ) -> Result<Option<HashMap<String, PendingSessionCards>>> {
+        self.pending_descendant_cards
+            .as_ref()
+            .map(|loader| loader(session_ids))
+            .transpose()
+    }
+
     pub(super) fn cached_skill_listing(
         &self,
         session: &Session,
@@ -309,7 +346,10 @@ pub(in crate::commands::agent::watch_web) fn routes_with_proposals_and_peer_out_
             "/sessions/{id}/background-tasks/{task_id}/output/events",
             get(background_task_outputs::get_background_task_output_events),
         )
-        .route("/sessions/{id}/messages", get(get_messages))
+        .route(
+            "/sessions/{id}/messages",
+            get(super::messages_api::get_messages),
+        )
         .route("/skill-suggestions", get(get_skill_suggestions))
         .with_state((
             load_session,
@@ -342,173 +382,4 @@ async fn get_skill_suggestions(
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
-}
-
-async fn get_messages(
-    State((load_session, load_user_marker, loaders)): State<MessagesRouteState>,
-    AxumPath(session_id): AxumPath<String>,
-    Query(query): Query<MessagesQuery>,
-) -> Response {
-    let range = MessageRange {
-        limit: query.limit,
-        before: query.before,
-        from: query.from,
-        stable_start: query.stable_start,
-        stable_end: query.stable_end,
-        stable_digest: query.stable_digest,
-        epoch: query.epoch,
-        older_cursor: query.older_cursor,
-    };
-    if !range.is_valid() {
-        return StatusCode::BAD_REQUEST.into_response();
-    }
-    let mut pending_prompt_ids = Vec::new();
-    let mut seen_prompt_ids = HashSet::new();
-    for message_id in query
-        .pending_prompt_ids
-        .as_deref()
-        .into_iter()
-        .flat_map(|ids| ids.split(','))
-        .filter(|id| !id.is_empty())
-    {
-        let message_id = message_id.to_owned();
-        if seen_prompt_ids.insert(message_id.clone()) {
-            pending_prompt_ids.push(message_id);
-        }
-    }
-    let tail_window_limit = range.initial_tail_window_limit();
-    let requested_epoch = range.requested_epoch().map(str::to_owned);
-    let older_page_limit = range.older_page_limit();
-    let require_full_history = range.requires_full_history();
-
-    match tokio::task::spawn_blocking(move || -> Result<Option<(
-        super::ConversationResponse,
-        Option<crate::commands::agent::vibe::VibeState>,
-    )>> {
-        let Some(session) = load_session(&session_id)? else {
-            return Ok(None);
-        };
-        let vibe_mode = match (&loaders.vibe_config, &loaders.repo_identity) {
-            (Some(config_loader), Some(repo_identity)) => {
-                let config = config_loader();
-                let repo = repo_identity(&session.cwd);
-                let identity = repo
-                    .as_ref()
-                    .map(|(owner, repo)| (owner.as_str(), repo.as_str()));
-                let initial_state = crate::commands::agent::vibe::state_for(
-                    &session,
-                    identity,
-                    &config,
-                    &[],
-                );
-                if session.vibe_enabled
-                    || !session.launched_with_vibe
-                    || matches!(
-                        initial_state,
-                        crate::commands::agent::vibe::VibeState::RepoDisabled
-                    )
-                {
-                    Some(initial_state)
-                } else {
-                    crate::commands::agent::vibe::state_for_with_ancestor_loader(
-                        &session,
-                        identity,
-                        &config,
-                        |ancestor_id| load_session(ancestor_id),
-                    )
-                    .ok()
-                }
-            }
-            _ => None,
-        };
-        let conversation = match tail_window_limit {
-            Some(limit) => load_conversation_with_initial_tail_window(
-                &session_id,
-                |id| load_session(id),
-                |id| load_user_marker(id),
-                &loaders,
-                limit,
-            ),
-            None if requested_epoch.is_none() && !require_full_history => {
-                load_conversation_with_queued_prompts(
-                    &session_id,
-                    |id| load_session(id),
-                    |id| load_user_marker(id),
-                    &loaders,
-                )
-            }
-            None => load_conversation_with_queued_prompts_for_range(
-                &session_id,
-                |id| load_session(id),
-                |id| load_user_marker(id),
-                &loaders,
-                requested_epoch.as_deref(),
-                older_page_limit,
-                require_full_history,
-            ),
-        }?;
-        let Some(mut conversation) = conversation else {
-            return Ok(None);
-        };
-        if pending_prompt_ids.is_empty() {
-            conversation.confirmed_queued_prompt_ids.clear();
-        } else {
-            let parser_confirmed_ids = conversation
-                .confirmed_queued_prompt_ids
-                .iter()
-                .map(String::as_str)
-                .collect::<HashSet<_>>();
-            let queued_prompts = (loaders.queued_prompts)(&session_id)?;
-            conversation.confirmed_queued_prompt_ids = pending_prompt_ids
-                .into_iter()
-                .filter(|message_id| {
-                    parser_confirmed_ids.contains(message_id.as_str())
-                        || queued_prompts.iter().any(|prompt| {
-                            prompt.resolved
-                                && prompt.message_id.as_deref() == Some(message_id.as_str())
-                        })
-                })
-                .collect();
-        }
-        Ok(Some((conversation, vibe_mode)))
-    })
-    .await
-    {
-        Ok(Ok(Some((mut conversation, vibe_mode)))) => {
-            conversation.apply_range(range);
-            match serde_json::to_vec(&ConversationApiResponse {
-                conversation: &conversation,
-                vibe_mode,
-            }) {
-                Ok(body) => (
-                    StatusCode::OK,
-                    [(CONTENT_TYPE, "application/json")],
-                    Body::from(body),
-                )
-                    .into_response(),
-                Err(error) => {
-                    tracing::warn!(%error, "failed to serialize agent session messages");
-                    StatusCode::INTERNAL_SERVER_ERROR.into_response()
-                }
-            }
-        }
-        Ok(Ok(None)) => StatusCode::NOT_FOUND.into_response(),
-        Ok(Err(error)) => {
-            tracing::warn!(%error, "failed to read agent session messages");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
-        Err(error) => {
-            tracing::error!(%error, "agent session message worker failed");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ConversationApiResponse<'a> {
-    #[serde(flatten)]
-    conversation: &'a super::ConversationResponse,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    vibe_mode: Option<crate::commands::agent::vibe::VibeState>,
 }

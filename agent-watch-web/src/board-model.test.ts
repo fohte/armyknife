@@ -235,3 +235,35 @@ it('keeps Nav category order and sorts unknown categories after Done', () => {
     },
   ])
 })
+
+it('sorts Nav sessions by their elapsed anchors after sparse updates', () => {
+  const sessions = [
+    {
+      ...session('session-a', 'sample project', 'in_progress'),
+      elapsedSeconds: 10,
+      workType: 'release-guide',
+    },
+    {
+      ...session('session-b', 'sample project', 'in_progress'),
+      elapsedSeconds: 50,
+      workType: 'release-guide',
+    },
+  ] as const
+  const elapsedAnchors = new Map([
+    ['session-a', 1_000],
+    ['session-b', 100_000],
+  ])
+
+  expect(
+    buildWorkTypeNavGroups(
+      sessions,
+      { 'release-guide': 'Guides' },
+      (sessionId) => elapsedAnchors.get(sessionId) ?? null,
+    ),
+  ).toEqual([
+    {
+      label: 'Guides',
+      sessions: [sessions[1], sessions[0]],
+    },
+  ])
+})

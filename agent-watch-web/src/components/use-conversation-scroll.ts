@@ -375,6 +375,16 @@ export function useConversationScroll({
     onLoadOlder()
   }, [epoch, loadingOlder, onLoadOlder, olderCursor, start])
 
+  const resumeFollowingLatest = useCallback(() => {
+    followLatestRef.current = true
+    const scrollContainer = scrollRef.current
+    if (scrollContainer === null) return
+    const scrollTop =
+      scrollContainer.scrollHeight - scrollContainer.clientHeight
+    setAnchoredScrollTop(scrollContainer, scrollTop)
+    previousScrollTopRef.current = scrollTop
+  }, [setAnchoredScrollTop])
+
   const onScroll = useCallback(() => {
     const scrollContainer = scrollRef.current
     if (scrollContainer === null) return
@@ -431,5 +441,5 @@ export function useConversationScroll({
     if (scrollContainer.scrollTop <= 120) loadOlder()
   }, [loadOlder, onPruneOldMessages, setAnchoredScrollTop])
 
-  return { loadOlder, onScroll, scrollRef }
+  return { loadOlder, onScroll, resumeFollowingLatest, scrollRef }
 }

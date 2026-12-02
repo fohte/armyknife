@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 
 use super::{
-    Result, SessionTasks, TqError, TqTaskSummary, parse_session_list, parse_task_list,
-    run_tq_command,
+    Result, SessionTasks, TqError, TqTaskSearchResult, TqTaskSummary, parse_session_list,
+    parse_task_list, run_tq_command,
 };
 
 const SESSION_LIST_ARGS: &[&str] = &["session", "list", "--limit", "unlimited"];
@@ -20,6 +20,7 @@ const TASK_LIST_ARGS: &[&str] = &[
     "--sort-by",
     "priority",
 ];
+const TASK_SEARCH_ARGS: &[&str] = &["task", "search"];
 
 /// Keep variable query parameters below common reverse-proxy request-line
 /// limits while reserving space for the endpoint and fixed filters.
@@ -61,6 +62,29 @@ pub(super) fn build_task_list_args(task_ids: &[String]) -> Vec<String> {
     args.push("--ids".to_string());
     args.push(task_ids.join(","));
     args
+}
+
+pub(super) fn build_task_search_args(query: &str) -> Vec<String> {
+    let mut args = TASK_SEARCH_ARGS
+        .iter()
+        .map(|arg| arg.to_string())
+        .collect::<Vec<_>>();
+    args.extend([
+        "--context".to_string(),
+        "all".to_string(),
+        "--status".to_string(),
+        "all".to_string(),
+        "--limit".to_string(),
+        "50".to_string(),
+        "--".to_string(),
+        query.to_string(),
+    ]);
+    args
+}
+
+pub(super) fn run_task_search(args: &[String]) -> Result<Vec<TqTaskSearchResult>> {
+    let output = run_tq_command(args)?;
+    Ok(serde_json::from_slice(&output.stdout)?)
 }
 
 pub(super) fn run_task_list(task_ids: &[String]) -> Result<Vec<TqTaskSummary>> {
@@ -305,6 +329,7 @@ mod tests {
             id: id.to_string(),
             number: 1,
             title: id.to_string(),
+            status: None,
             updated_at: None,
             priority,
             project_id: None,
@@ -359,6 +384,17 @@ mod tests {
                 "task-one,task-two",
             ],
         );
+    }
+
+    #[rstest]
+    #[case::query("sample query", vec![
+        "task", "search", "--context", "all", "--status", "all", "--limit", "50", "--", "sample query",
+    ])]
+    #[case::leading_option_like_query("-foo", vec![
+        "task", "search", "--context", "all", "--status", "all", "--limit", "50", "--", "-foo",
+    ])]
+    fn builds_task_search_args(#[case] query: &str, #[case] expected: Vec<&str>) {
+        assert_eq!(build_task_search_args(query), expected);
     }
 
     #[test]

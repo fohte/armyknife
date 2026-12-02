@@ -434,10 +434,12 @@ fn render_parser(
                 &mut messages,
                 input.additions.queued_prompts,
             );
+            let transcript_timestamps = parser.transcript_timestamps_by_message_id()?;
             super::queued_prompt::append_unresolved_prompts(
                 &mut messages,
                 input.additions.queued_prompts,
                 &resolved_ids,
+                &transcript_timestamps,
             );
             Ok((
                 ConversationResponse {
@@ -466,6 +468,13 @@ pub(super) fn render_claude_parser(
     if let Some(path) = input.path {
         subagent_reports::add_descriptions(path, &mut messages);
     }
+    let transcript_timestamps = parser.transcript_timestamps_by_uuid();
+    super::queued_prompt::append_recorded_later_events(
+        &mut messages,
+        input.additions.queued_prompts,
+        &resolved_ids,
+        &transcript_timestamps,
+    );
     Ok((
         ConversationResponse {
             messages,
@@ -540,10 +549,13 @@ mod tests {
                 message_id: Some((*message_id).to_owned()),
                 content: "Repeat this request.".to_owned(),
                 action_event_kind: None,
+                action_event_data: None,
                 attachments: vec![WatchWebQueuedAttachment::File {
                     name: (*filename).to_owned(),
+                    path: None,
                 }],
                 resolved: false,
+                receiver_pid: None,
                 sent_at,
             })
             .collect::<Vec<_>>();
@@ -573,6 +585,7 @@ mod tests {
         let subsequent_parse = parse(&resolved_prompts);
         let expected_messages = vec![
             ChatItem::User {
+                id: None,
                 rewind_id: None,
                 text: "Old message.".to_owned(),
                 from: None,
@@ -580,6 +593,7 @@ mod tests {
                 queued_prompt_id: None,
             },
             ChatItem::UserWithContent {
+                id: None,
                 rewind_id: None,
                 content: vec![
                     UserContentPart::Text {
@@ -594,6 +608,7 @@ mod tests {
                 queued_prompt_id: Some("fixture-message-cyan".to_owned()),
             },
             ChatItem::UserWithContent {
+                id: None,
                 rewind_id: None,
                 content: vec![
                     UserContentPart::Text {
@@ -748,6 +763,12 @@ mod tests {
         );
     }
 
+    fn normalize_background_task_elapsed_seconds(tasks: &mut [super::super::BackgroundTask]) {
+        for task in tasks {
+            task.elapsed_seconds = 0;
+        }
+    }
+
     #[rstest::rstest]
     fn cached_tail_window_rebuild_restores_pending_task_state_after_a_branch_switch() {
         let directory = tempfile::tempdir().unwrap();
@@ -834,7 +855,7 @@ mod tests {
         let fingerprint = transcript_fingerprint(Engine::Claude, Some(&path))
             .unwrap()
             .unwrap();
-        let (actual, _, _) = super::tail_window::parse_initial_or_full_for_range(
+        let (mut actual, _, _) = super::tail_window::parse_initial_or_full_for_range(
             "fixture-session",
             epoch_input(&path),
             None,
@@ -844,7 +865,10 @@ mod tests {
             super::TranscriptRangeContext::default(),
         )
         .unwrap();
-        let (expected, _) = parse_session_transcript(epoch_input(&path)).unwrap();
+        let (mut expected, _) = parse_session_transcript(epoch_input(&path)).unwrap();
+
+        normalize_background_task_elapsed_seconds(&mut actual.background_tasks);
+        normalize_background_task_elapsed_seconds(&mut expected.background_tasks);
 
         assert_eq!(
             (

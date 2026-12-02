@@ -1,7 +1,7 @@
 import '#components/attachment-preview-list.css'
 
 import { Button } from '@fohte/ui/button'
-import type { ClipboardEvent } from 'react'
+import type { ChangeEvent, ClipboardEvent } from 'react'
 
 import { ImageLightbox } from '#components/image-lightbox'
 import { formatFileSize } from '#lib/format-file-size'
@@ -21,6 +21,17 @@ export function handleAttachmentPaste(
   if (files.length === 0) return
   event.preventDefault()
   onPasteFiles(files)
+}
+
+export function handleAttachmentFileInputChange(
+  event: ChangeEvent<HTMLInputElement>,
+  onAddFiles: (files: File[]) => void,
+  focusTarget: Pick<HTMLElement, 'focus'> | null,
+) {
+  const files = Array.from(event.currentTarget.files ?? [])
+  if (files.length > 0) onAddFiles(files)
+  event.currentTarget.value = ''
+  if (files.length > 0) focusTarget?.focus()
 }
 
 type AttachmentPreviewListProps = {

@@ -10,6 +10,7 @@ import type { SessionLinkTarget } from '#types'
 export type MarkdownComponentContextValue = {
   sessionsById: ReadonlyMap<string, SessionLinkTarget>
   onSelectSession?: (id: string) => void
+  onSelectMessage?: (sessionId: string, messageId: string) => void
   webUis: readonly WebUiLinkTarget[]
   imageSources?: Readonly<Record<string, string | null>>
   unmappedImagePathsAreLocal?: boolean

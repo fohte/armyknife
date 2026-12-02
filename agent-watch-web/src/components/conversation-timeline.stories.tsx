@@ -114,14 +114,53 @@ const mergedMessages: ChatItem[] = [
   },
 ]
 
+const descendantProposal: ChatItem = {
+  type: 'proposal',
+  seq: 7,
+  title: 'Choose the validation window',
+  summary: 'The child session is waiting for a decision.',
+  options: [
+    {
+      label: 'Brief window',
+      description: null,
+      pros: [],
+      cons: [],
+      recommended: false,
+    },
+    {
+      label: 'Extended window',
+      description: null,
+      pros: [],
+      cons: [],
+      recommended: true,
+    },
+  ],
+  answer: null,
+  resolved: false,
+  resolution: null,
+  comment: null,
+  sourceSession: {
+    id: 'child-session-validation',
+    title: 'Validate the rollout',
+  },
+}
+
 function ConversationTimelineStory({
   actions,
+  gapCount = 0,
+  gapLoading = false,
+  gapLoadingCount = gapCount,
   isMobile,
   messages,
+  trailingMessages = [],
 }: {
   actions: readonly AsyncAction[]
+  gapCount?: number
+  gapLoading?: boolean
+  gapLoadingCount?: number
   isMobile: boolean
   messages: readonly ChatItem[]
+  trailingMessages?: readonly ChatItem[]
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const messageRows = messages.map((message, index) => ({
@@ -146,6 +185,25 @@ function ConversationTimelineStory({
       </Fragment>
     ),
   }))
+  const trailingMessageElements = trailingMessages.map((message, index) => (
+    <Fragment key={`trailing-message-${String(index)}`}>
+      <ConversationMessageRow
+        actions={sessionActions}
+        actionsReady
+        isMobile={isMobile}
+        message={message}
+        pendingAction={null}
+        openInTerminalStatus={null}
+        onAction={() => Promise.resolve(true)}
+        onOpenInTerminal={() => undefined}
+        onSelectSession={() => undefined}
+        sessionEngine="claude"
+        sessionId={sessionId}
+        sessions={[]}
+        now={new Date('2034-03-19T10:20:00.000Z')}
+      />
+    </Fragment>
+  ))
 
   return (
     <div
@@ -158,8 +216,14 @@ function ConversationTimelineStory({
         hasOlderMessages={false}
         loading={false}
         loadingOlder={false}
+        isMobile={isMobile}
         messageCount={messageRows.length}
         messages={messageRows}
+        gapCount={gapCount}
+        gapStart={messageRows.length + 1}
+        gapLoading={gapLoading}
+        gapLoadingCount={gapLoadingCount}
+        onLoadNewer={() => undefined}
         onLoadOlder={() => undefined}
         onRetry={() => undefined}
         onScroll={() => undefined}
@@ -167,6 +231,7 @@ function ConversationTimelineStory({
         sessionId={sessionId}
         sessionTitle={sessionTitle}
         start={0}
+        trailingMessages={trailingMessageElements}
       />
     </div>
   )
@@ -231,6 +296,15 @@ export const DesktopConversationShowsTheRunningCommandAtItsStartPosition: Story 
     args: { actions: [runningCommand] },
   }
 
+export const ConversationShowsAChildCardAfterItsTimelineActions: Story = {
+  name: 'A child proposal follows the parent timeline actions',
+  args: {
+    actions: [mergeFailure],
+    messages: failedMessages,
+    trailingMessages: [descendantProposal],
+  },
+}
+
 export const IPhoneConversationShowsTheRunningCommandAtItsStartPosition: Story =
   {
     name: 'The iPhone conversation keeps the running command above later messages',
@@ -250,3 +324,30 @@ export const IPhoneConversationShowsMergedResultsAtTheirStartPositions: Story =
     args: { actions: mergedActions, isMobile: true, messages: mergedMessages },
     decorators: [iPhoneViewportDecorator],
   }
+
+export const DesktopConversationShowsMessagesNotLoadedInTheGap: Story = {
+  name: 'The conversation marks messages that are missing from the gap',
+  args: { gapCount: 34 },
+}
+
+export const DesktopConversationShowsTheGapLoading: Story = {
+  name: 'The conversation shows the current page count while loading the gap',
+  args: { gapCount: 101, gapLoading: true, gapLoadingCount: 100 },
+}
+
+export const IPhoneConversationShowsMessagesNotLoadedInTheGap: Story = {
+  name: 'The iPhone conversation marks messages missing from the gap',
+  args: { gapCount: 34, isMobile: true },
+  decorators: [iPhoneViewportDecorator],
+}
+
+export const IPhoneConversationShowsTheGapLoading: Story = {
+  name: 'The iPhone conversation shows the current page count while loading',
+  args: {
+    gapCount: 101,
+    gapLoading: true,
+    gapLoadingCount: 100,
+    isMobile: true,
+  },
+  decorators: [iPhoneViewportDecorator],
+}

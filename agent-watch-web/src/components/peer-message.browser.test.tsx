@@ -1,3 +1,5 @@
+import '#index.css'
+
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -5,8 +7,9 @@ import { userEvent } from 'vitest/browser'
 
 import { formatMessageTime } from '#components/message-time'
 import { PeerMessage } from '#components/peer-message'
+import { longPeerSessionTitle } from '#components/peer-message-fixtures.test'
 import { getImageLightboxState } from '#image-lightbox-state.test'
-import type { ChatItem } from '#types'
+import type { ChatItem, SessionLinkTarget } from '#types'
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -66,6 +69,111 @@ it('shows the send time in the peer card header', () => {
     dateTime: timestamp,
   })
 })
+
+const linkedLongSession: SessionLinkTarget = {
+  id: 'fixture-linked-peer-session',
+  title: longPeerSessionTitle,
+  task: null,
+  repo: 'example/project',
+}
+
+it.each([
+  {
+    name: 'linked destination',
+    direction: 'to',
+    sessionId: linkedLongSession.id,
+    sessions: [linkedLongSession],
+    sessionTitle: undefined,
+    expectedTitle: longPeerSessionTitle,
+    expectedLabelHeight: 32,
+  },
+  {
+    name: 'untracked destination',
+    direction: 'to',
+    sessionId: 'fixture-untracked-peer-session',
+    sessions: [],
+    sessionTitle: longPeerSessionTitle,
+    expectedTitle: `${longPeerSessionTitle} (ended)`,
+    expectedLabelHeight: 32,
+  },
+  {
+    name: 'incoming source',
+    direction: 'from',
+    sessionId: linkedLongSession.id,
+    sessions: [linkedLongSession],
+    sessionTitle: undefined,
+    expectedTitle: longPeerSessionTitle,
+    expectedLabelHeight: 31,
+  },
+] as const)(
+  'keeps a long peer session name on one line for a $name at 390px',
+  ({
+    direction,
+    sessionId,
+    sessions,
+    sessionTitle,
+    expectedTitle,
+    expectedLabelHeight,
+  }) => {
+    container.style.width = '390px'
+    root = createRoot(container)
+    const timestamp = '2026-06-01T12:00:00Z'
+    act(() => {
+      root?.render(
+        <PeerMessage
+          message={{
+            type: 'peer',
+            direction,
+            session_id: sessionId,
+            ...(sessionTitle === undefined
+              ? {}
+              : { session_title: sessionTitle }),
+            timestamp,
+            content: [{ type: 'text', text: 'A fictional peer message.' }],
+          }}
+          onSelectSession={() => undefined}
+          sessions={sessions}
+          now={new Date(2026, 5, 2, 0, 3)}
+        />,
+      )
+    })
+
+    const label = container.querySelector<HTMLElement>('.chat-peer-label')
+    const name = label?.querySelector<HTMLElement>(
+      '.session-link-trigger, .chat-peer-session-name',
+    )
+    const time = label?.querySelector('time')
+    const labelBounds = label?.getBoundingClientRect()
+    const timeBounds = time?.getBoundingClientRect()
+    const nameStyles =
+      name === null || name === undefined ? null : getComputedStyle(name)
+
+    const getLayoutState = () => ({
+      labelHeight:
+        labelBounds === undefined ? null : Math.round(labelBounds.height),
+      nameEllipsized:
+        name !== null &&
+        name !== undefined &&
+        nameStyles !== null &&
+        nameStyles.textOverflow === 'ellipsis' &&
+        nameStyles.whiteSpace === 'nowrap' &&
+        name.scrollWidth > name.clientWidth,
+      nameTitle: name?.getAttribute('title') ?? null,
+      timeVisible:
+        timeBounds !== undefined &&
+        labelBounds !== undefined &&
+        timeBounds.width > 0 &&
+        timeBounds.left >= labelBounds.left &&
+        timeBounds.right <= labelBounds.right,
+    })
+    expect(getLayoutState()).toEqual({
+      labelHeight: expectedLabelHeight,
+      nameEllipsized: true,
+      nameTitle: expectedTitle,
+      timeVisible: true,
+    })
+  },
+)
 
 it('shows a failed result with its destination and message body', () => {
   root = createRoot(container)

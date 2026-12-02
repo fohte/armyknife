@@ -48,9 +48,15 @@ export function PeerMessage({
           </span>
         )}
         {foundTarget === undefined ? (
-          <span>{sessionName}</span>
+          <span className="chat-peer-session-name" title={sessionName}>
+            {sessionName}
+          </span>
         ) : (
-          <SessionLink session={foundTarget} onSelectSession={onSelectSession}>
+          <SessionLink
+            session={foundTarget}
+            onSelectSession={onSelectSession}
+            title={sessionName}
+          >
             {sessionName}
           </SessionLink>
         )}

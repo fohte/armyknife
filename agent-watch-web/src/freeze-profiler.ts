@@ -13,6 +13,7 @@ const ROTATION_INTERVAL_MS = 30_000
 const RETAINED_PROFILE_MS = 120_000
 const MIN_LONG_TASK_MS = 1_000
 const MAX_PENDING_LONG_TASKS = 10
+const ENABLED_STORAGE_KEY = 'agent-watch-web:freeze-profiler-enabled'
 
 type ProfilerInstance = {
   stop(): Promise<ProfilerTrace>
@@ -36,10 +37,18 @@ export type LongTaskReport = {
 }
 
 export function startFreezeProfiler() {
-  if (
-    typeof window === 'undefined' ||
-    typeof PerformanceObserver === 'undefined'
-  ) {
+  if (typeof window === 'undefined') {
+    return () => undefined
+  }
+
+  const enabled = Result.fromThrowable(
+    () => window.localStorage.getItem(ENABLED_STORAGE_KEY) === 'true',
+    toError,
+  )().match(
+    (isEnabled) => isEnabled,
+    () => false,
+  )
+  if (!enabled || typeof PerformanceObserver === 'undefined') {
     return () => undefined
   }
 

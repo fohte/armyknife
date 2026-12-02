@@ -4,11 +4,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { NewSessionForm } from '#components/new-session-form'
+import type { LaunchSessionRequest } from '#new-session-api'
 import {
   exampleModelOptions,
   exampleSessionDirectories,
 } from '#new-session-story-fixtures.test'
 import type { NewSessionState } from '#use-new-session'
+import type { PendingLaunchView } from '#use-session-launch'
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -23,50 +25,120 @@ function makeState(overrides: Partial<NewSessionState> = {}): NewSessionState {
   return {
     directoryQuery: '',
     directories: exampleSessionDirectories,
-    selectedDirectory: null,
+    selectedDirectory: exampleSessionDirectories[0] ?? null,
     engine: 'claude',
-    modelOptions: exampleModelOptions,
-    isLoadingModelOptions: false,
-    modelOptionsError: null,
-    selectedModel: null,
-    selectedEffort: null,
-    activeModelOption: exampleModelOptions.models[0],
+    engineOptions: {
+      claude: {
+        modelOptions: exampleModelOptions,
+        isLoading: false,
+        error: null,
+        selectedModel: null,
+        selectedEffort: null,
+        activeModelOption: exampleModelOptions.models[0],
+      },
+      codex: {
+        modelOptions: exampleModelOptions,
+        isLoading: false,
+        error: null,
+        selectedModel: null,
+        selectedEffort: null,
+        activeModelOption: exampleModelOptions.models[0],
+      },
+    },
     worktree: false,
     initialMessage: '',
+    attachments: [],
+    attachmentError: null,
+    isProcessingAttachments: false,
+    isPreparingLaunch: false,
+    restoredAt: null,
     skillSuggestions: [],
     isLoadingDirectories: false,
-    isStarting: false,
     error: null,
+    setLaunchError: () => undefined,
     setDirectoryQuery: () => undefined,
     chooseDirectory: () => undefined,
     setEngine: () => undefined,
-    chooseModel: () => undefined,
-    setSelectedEffort: () => undefined,
+    chooseModelFor: () => undefined,
+    chooseEffortFor: () => undefined,
     setWorktree: () => undefined,
     setInitialMessage: () => undefined,
+    addAttachments: () => undefined,
+    removeAttachment: () => undefined,
     start: () => Promise.resolve(),
+    clearDraft: () => undefined,
     reset: () => undefined,
     ...overrides,
   }
 }
 
-function renderForm(
-  state: NewSessionState,
-  onLaunched = vi.fn(),
-  launchPending = false,
-) {
-  root = createRoot(container)
+function dispatchFileEvent(target: Element, type: string, file: File) {
+  const event = new Event(type, { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'dataTransfer', {
+    value: { types: ['Files'], files: [file], dropEffect: 'none' },
+  })
   act(() => {
-    root?.render(
+    target.dispatchEvent(event)
+  })
+  return event
+}
+
+function makePendingLaunch(
+  requestOverrides: Partial<LaunchSessionRequest> = {},
+): PendingLaunchView {
+  return {
+    request: {
+      directory: exampleSessionDirectories[0]?.path ?? '',
+      engine: 'claude',
+      worktree: false,
+      initialMessage: 'A sent first message',
+      ...requestOverrides,
+    },
+    startedAt: new Date('2026-05-06T12:03:00Z').getTime(),
+  }
+}
+
+function PendingLaunchFocusForm() {
+  const [pendingLaunch, setPendingLaunch] = useState<PendingLaunchView | null>(
+    null,
+  )
+  const [error, setError] = useState<string | null>(null)
+  const { request } = makePendingLaunch()
+  const state = makeState({
+    initialMessage: request.initialMessage ?? '',
+    error,
+    setLaunchError: setError,
+    start: (onStart) => {
+      onStart(request)
+      return Promise.resolve()
+    },
+  })
+
+  return (
+    <>
       <NewSessionForm
         state={state}
-        launchPending={launchPending}
+        pendingLaunch={pendingLaunch}
         onClose={() => undefined}
-        onLaunched={onLaunched}
-      />,
-    )
-  })
-  return { onLaunched }
+        onStart={(launchRequest) => {
+          setPendingLaunch({
+            request: launchRequest,
+            startedAt: new Date('2026-05-06T12:03:00Z').getTime(),
+          })
+        }}
+      />
+      <button
+        className="test-fail-launch"
+        onClick={() => {
+          setPendingLaunch(null)
+          setError('The session could not be started.')
+        }}
+        type="button"
+      >
+        Fail launch
+      </button>
+    </>
+  )
 }
 
 function StatefulSkillForm() {
@@ -83,30 +155,7 @@ function StatefulSkillForm() {
     <NewSessionForm
       state={state}
       onClose={() => undefined}
-      onLaunched={() => undefined}
-    />
-  )
-}
-
-function StatefulKeyboardForm({
-  start,
-  isMobile = false,
-}: {
-  start: NewSessionState['start']
-  isMobile?: boolean
-}) {
-  const [initialMessage, setInitialMessage] = useState('')
-  return (
-    <NewSessionForm
-      state={makeState({
-        initialMessage,
-        selectedDirectory: exampleSessionDirectories[0] ?? null,
-        setInitialMessage,
-        start,
-      })}
-      isMobile={isMobile}
-      onClose={() => undefined}
-      onLaunched={() => undefined}
+      onStart={() => undefined}
     />
   )
 }
@@ -125,49 +174,263 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('requires a directory before the session can start', () => {
-  renderForm(makeState())
-
-  expect(
-    container.querySelector<HTMLButtonElement>('.new-session-start')?.disabled,
-  ).toBe(true)
-})
-
-it('warns before leaving while the first message is unsent', () => {
-  renderForm(makeState({ initialMessage: 'An unsent first message' }))
-  const event = new Event('beforeunload', { cancelable: true })
-
+it.each([
+  {
+    name: 'PC header shows only New session',
+    isMobile: false,
+    expected: [{ label: null, text: 'New session' }],
+  },
+  {
+    name: 'iPhone header shows Back to Inbox and New session',
+    isMobile: true,
+    expected: [
+      { label: 'Back to Inbox', text: '' },
+      { label: null, text: 'New session' },
+    ],
+  },
+])('$name', ({ isMobile, expected }) => {
+  root = createRoot(container)
   act(() => {
-    window.dispatchEvent(event)
+    root?.render(
+      <NewSessionForm
+        state={makeState()}
+        isMobile={isMobile}
+        mobileUpdateNotice={<div className="mobile-update-notice">Update</div>}
+        onClose={() => undefined}
+        onStart={() => undefined}
+      />,
+    )
   })
 
-  expect(event.defaultPrevented).toBe(true)
+  const header = container.querySelector('header')
+  if (header === null) throw new Error('New session header was not rendered')
+  const headerContents = Array.from(header.children, (element) => ({
+    label: element.getAttribute('aria-label'),
+    text: element.textContent.trim(),
+  }))
+  expect(headerContents).toEqual(expected)
 })
 
-it('does not warn before leaving when the first message is empty', () => {
-  renderForm(makeState())
-  const event = new Event('beforeunload', { cancelable: true })
-
+it.each([
+  {
+    name: 'PC pane focuses the input when it opens',
+    isMobile: false,
+    expectedFocused: true,
+  },
+  {
+    name: 'iPhone pane leaves the input unfocused when it opens',
+    isMobile: true,
+    expectedFocused: false,
+  },
+])('$name', ({ isMobile, expectedFocused }) => {
+  root = createRoot(container)
   act(() => {
-    window.dispatchEvent(event)
+    root?.render(
+      <NewSessionForm
+        state={makeState()}
+        isMobile={isMobile}
+        onClose={() => undefined}
+        onStart={() => undefined}
+      />,
+    )
   })
 
-  expect(event.defaultPrevented).toBe(false)
-})
-
-it('does not warn before leaving after the first message is sent', () => {
-  renderForm(
-    makeState({ initialMessage: 'A sent first message' }),
-    vi.fn(),
-    true,
+  const input = container.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="First message"]',
   )
-  const event = new Event('beforeunload', { cancelable: true })
+  const snapshot = () => ({ isFocused: document.activeElement === input })
+  expect(snapshot()).toEqual({ isFocused: expectedFocused })
+})
 
-  act(() => {
-    window.dispatchEvent(event)
+it.each([
+  {
+    name: 'dragging files over the + screen shows the drop overlay',
+    isMobile: false,
+    pendingLaunch: null,
+    isPreparingLaunch: false,
+    events: ['dragenter'],
+    expected: {
+      overlay: 'Drop images to attach to the first message',
+      attachments: [],
+      dragoverPrevented: null,
+      dropPrevented: null,
+    },
+  },
+  {
+    name: "dropping files adds them to the first message's attachments",
+    isMobile: false,
+    pendingLaunch: null,
+    isPreparingLaunch: false,
+    events: ['dragenter', 'dragover', 'drop'],
+    expected: {
+      overlay: null,
+      attachments: [{ name: 'diagram.png', type: 'image/png' }],
+      dragoverPrevented: true,
+      dropPrevented: true,
+    },
+  },
+  {
+    name: 'dragging leaves hide the overlay',
+    isMobile: false,
+    pendingLaunch: null,
+    isPreparingLaunch: false,
+    events: ['dragenter', 'dragleave'],
+    expected: {
+      overlay: null,
+      attachments: [],
+      dragoverPrevented: null,
+      dropPrevented: null,
+    },
+  },
+  {
+    name: 'iPhone ignores dropped files',
+    isMobile: true,
+    pendingLaunch: null,
+    isPreparingLaunch: false,
+    events: ['dragenter', 'drop'],
+    expected: {
+      overlay: null,
+      attachments: [],
+      dragoverPrevented: null,
+      dropPrevented: false,
+    },
+  },
+  {
+    name: 'dropping while the session starts is ignored',
+    isMobile: false,
+    pendingLaunch: makePendingLaunch(),
+    isPreparingLaunch: false,
+    events: ['dragenter', 'drop'],
+    expected: {
+      overlay: null,
+      attachments: [],
+      dragoverPrevented: null,
+      dropPrevented: false,
+    },
+  },
+  {
+    name: 'dropping while attachment encoding is pending is ignored',
+    isMobile: false,
+    pendingLaunch: null,
+    isPreparingLaunch: true,
+    events: ['dragenter', 'drop'],
+    expected: {
+      overlay: null,
+      attachments: [],
+      dragoverPrevented: null,
+      dropPrevented: false,
+    },
+  },
+])(
+  '$name',
+  ({ isMobile, pendingLaunch, isPreparingLaunch, events, expected }) => {
+    const file = new File(['image'], 'diagram.png', { type: 'image/png' })
+    const addAttachments = vi.fn<(files: File[]) => void>()
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <NewSessionForm
+          state={makeState({ addAttachments, isPreparingLaunch })}
+          isMobile={isMobile}
+          pendingLaunch={pendingLaunch}
+          onClose={() => undefined}
+          onStart={() => undefined}
+        />,
+      )
+    })
+
+    const view = container.querySelector('.new-session-view')
+    if (view === null) throw new Error('Expected new session view')
+    let dragOverEvent: Event | null = null
+    let dropEvent: Event | null = null
+    for (const type of events) {
+      const event = dispatchFileEvent(view, type, file)
+      if (type === 'dragover') dragOverEvent = event
+      if (type === 'drop') dropEvent = event
+    }
+
+    const snapshot = () => ({
+      overlay:
+        container.querySelector('.new-session-drop-target')?.textContent ??
+        null,
+      attachments: addAttachments.mock.calls.flatMap(([files]) =>
+        files.map(({ name, type }) => ({ name, type })),
+      ),
+      dragoverPrevented: dragOverEvent?.defaultPrevented ?? null,
+      dropPrevented: dropEvent?.defaultPrevented ?? null,
+    })
+    expect(snapshot()).toEqual(expected)
+  },
+)
+
+async function startSessionFromInput() {
+  root = createRoot(container)
+  act(() => root?.render(<PendingLaunchFocusForm />))
+
+  const input = container.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="First message"]',
+  )
+  if (input === null) throw new Error('Expected first message field')
+  input.focus()
+  await act(async () => {
+    await userEvent.click(requireButton('[aria-label="Start session"]'))
   })
+}
 
-  expect(event.defaultPrevented).toBe(false)
+it('shows the sent message and starting status after using the send button', async () => {
+  await startSessionFromInput()
+  const line = container.querySelector('.async-action-item--line')
+  const snapshot = () => ({
+    message: container.querySelector('.chat-user-message')?.textContent ?? null,
+    line: Array.from(line?.querySelectorAll('strong, span') ?? [])
+      .map((element) => element.textContent)
+      .join(' '),
+    replyPlaceholder: container.querySelector<HTMLTextAreaElement>(
+      '[aria-label="Message"]',
+    )?.placeholder,
+    replyDisabled: container.querySelector<HTMLTextAreaElement>(
+      '[aria-label="Message"]',
+    )?.disabled,
+    startButton: container.querySelector('[aria-label="Start session"]'),
+  })
+  expect(snapshot()).toEqual({
+    message: 'A sent first message',
+    line: 'Starting Claude Code in /Users/example/work/service… You can leave this page. We’ll let you know when it starts.',
+    replyPlaceholder: 'Reply once the session starts',
+    replyDisabled: true,
+    startButton: null,
+  })
+})
+
+it('focuses the starting view after using the send button', async () => {
+  await startSessionFromInput()
+  const timeline = container.querySelector<HTMLElement>(
+    '.new-session-starting-timeline',
+  )
+  const snapshot = () => ({
+    isFocused: document.activeElement === timeline,
+    tabIndex: timeline?.tabIndex ?? null,
+  })
+  expect(snapshot()).toEqual({ isFocused: true, tabIndex: -1 })
+})
+
+it('restores input focus after a launch failure', async () => {
+  await startSessionFromInput()
+
+  await act(async () => {
+    await userEvent.click(requireButton('.test-fail-launch'))
+  })
+  const restoredInput = container.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="First message"]',
+  )
+  const snapshot = () => ({
+    isFocused: document.activeElement === restoredInput,
+    message: restoredInput?.value ?? null,
+  })
+  expect(snapshot()).toEqual({
+    isFocused: true,
+    message: 'A sent first message',
+  })
 })
 
 it('suggests and inserts skills in the first message field', async () => {
@@ -175,7 +438,7 @@ it('suggests and inserts skills in the first message field', async () => {
   act(() => root?.render(<StatefulSkillForm />))
 
   const textarea = container.querySelector<HTMLTextAreaElement>(
-    '[aria-label="First message"]',
+    'textarea[aria-label="First message"]',
   )
   if (textarea === null) throw new Error('Expected first message field')
   await act(async () => {
@@ -185,281 +448,12 @@ it('suggests and inserts skills in the first message field', async () => {
 
   const snapshot = () => ({
     draft: textarea.value,
-    optionCount: container.querySelectorAll('[role="option"]').length,
-    expanded: textarea.getAttribute('aria-expanded'),
+    skillOptionCount: container.querySelectorAll(
+      '[aria-label="Available skills"] [role="option"]',
+    ).length,
   })
   expect(snapshot()).toEqual({
     draft: '/debug-flow ',
-    optionCount: 0,
-    expanded: 'false',
-  })
-})
-
-it('uses the reply keyboard behavior for the first message', async () => {
-  const start = vi.fn<NewSessionState['start']>(() => Promise.resolve())
-  root = createRoot(container)
-  act(() => root?.render(<StatefulKeyboardForm start={start} />))
-  const textarea = container.querySelector<HTMLTextAreaElement>(
-    '[aria-label="First message"]',
-  )
-  if (textarea === null) throw new Error('First message field was not rendered')
-  await act(async () => {
-    textarea.focus()
-    await userEvent.keyboard('{Shift>}{Enter}{/Shift}{Alt>}{Enter}{/Alt}')
-  })
-  const afterNewlines = {
-    message: textarea.value,
-    starts: start.mock.calls.length,
-  }
-  await act(async () => {
-    await userEvent.keyboard('{Enter}')
-  })
-
-  const snapshot = () => ({
-    afterNewlines,
-    starts: start.mock.calls.map(([onLaunched]) => typeof onLaunched),
-  })
-  expect(snapshot()).toEqual({
-    afterNewlines: { message: '\n\n', starts: 0 },
-    starts: ['function'],
-  })
-})
-
-it('keeps Enter as a newline in the mobile first message', async () => {
-  const start = vi.fn<NewSessionState['start']>(() => Promise.resolve())
-  root = createRoot(container)
-  act(() => root?.render(<StatefulKeyboardForm isMobile start={start} />))
-  const textarea = container.querySelector<HTMLTextAreaElement>(
-    '[aria-label="First message"]',
-  )
-  if (textarea === null) throw new Error('First message field was not rendered')
-  await act(async () => {
-    textarea.focus()
-    await userEvent.keyboard('{Enter}')
-  })
-
-  const snapshot = () => ({
-    message: textarea.value,
-    starts: start.mock.calls,
-  })
-  expect(snapshot()).toEqual({ message: '\n', starts: [] })
-})
-
-it('opens directory suggestions and selects the clicked directory', async () => {
-  const chooseDirectory = vi.fn()
-  renderForm(makeState({ chooseDirectory }))
-  await act(async () => {
-    await userEvent.click(requireButton('.new-session-directory-button'))
-  })
-  await act(async () => {
-    await userEvent.click(
-      requireButton(
-        '[aria-label="Select directory /Users/example/work/service"]',
-      ),
-    )
-  })
-
-  expect(chooseDirectory.mock.calls).toEqual([[exampleSessionDirectories[0]]])
-})
-
-it('closes directory suggestions when clicking the open trigger', async () => {
-  renderForm(makeState())
-  const directoryButton = requireButton('.new-session-directory-button')
-
-  await act(async () => {
-    await userEvent.click(directoryButton)
-  })
-  const opened = {
-    expanded: directoryButton.getAttribute('aria-expanded'),
-    dialogCount: container.querySelectorAll('[aria-label="Choose a directory"]')
-      .length,
-  }
-
-  await act(async () => {
-    await userEvent.click(directoryButton)
-  })
-  const closed = {
-    expanded: directoryButton.getAttribute('aria-expanded'),
-    dialogCount: container.querySelectorAll('[aria-label="Choose a directory"]')
-      .length,
-  }
-
-  const snapshot = () => ({ opened, closed })
-  expect(snapshot()).toEqual({
-    opened: { expanded: 'true', dialogCount: 1 },
-    closed: { expanded: 'false', dialogCount: 0 },
-  })
-})
-
-it('closes directory suggestions when clicking the header outside its control', () => {
-  renderForm(makeState())
-  const directoryButton = requireButton('.new-session-directory-button')
-  const heading = container.querySelector('h1')
-  if (heading === null) throw new Error('Expected new session heading')
-
-  act(() => {
-    directoryButton.click()
-  })
-  const opened = {
-    expanded: directoryButton.getAttribute('aria-expanded'),
-    dialogCount: container.querySelectorAll('[aria-label="Choose a directory"]')
-      .length,
-  }
-
-  act(() => {
-    heading.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
-  })
-  const closed = {
-    expanded: directoryButton.getAttribute('aria-expanded'),
-    dialogCount: container.querySelectorAll('[aria-label="Choose a directory"]')
-      .length,
-  }
-
-  const snapshot = () => ({ opened, closed })
-  expect(snapshot()).toEqual({
-    opened: { expanded: 'true', dialogCount: 1 },
-    closed: { expanded: 'false', dialogCount: 0 },
-  })
-})
-
-it('closes new session popovers after a click outside each control', () => {
-  renderForm(makeState())
-  const outside = container.querySelector<HTMLTextAreaElement>(
-    '[aria-label="First message"]',
-  )
-  if (outside === null) throw new Error('Expected first message field')
-
-  act(() => {
-    requireButton('.new-session-directory-button').click()
-  })
-  act(() => {
-    outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
-  })
-  const directoryClosed = requireButton(
-    '.new-session-directory-button',
-  ).getAttribute('aria-expanded')
-
-  act(() => {
-    requireButton('.new-session-engine-control button').click()
-  })
-  act(() => {
-    outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
-  })
-  const engineClosed = container
-    .querySelector('[aria-haspopup="menu"]')
-    ?.getAttribute('aria-expanded')
-
-  act(() => {
-    requireButton('.new-session-model-trigger').click()
-  })
-  act(() => {
-    outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
-  })
-
-  const snapshot = () => ({
-    directoryClosed,
-    engineClosed,
-    modelClosed: requireButton('.new-session-model-trigger').getAttribute(
-      'aria-expanded',
-    ),
-  })
-  expect(snapshot()).toEqual({
-    directoryClosed: 'false',
-    engineClosed: 'false',
-    modelClosed: 'false',
-  })
-})
-
-it('closes skill suggestions after a click outside the composer', async () => {
-  root = createRoot(container)
-  act(() => root?.render(<StatefulSkillForm />))
-  const heading = container.querySelector('h1')
-  if (heading === null) throw new Error('Expected new session heading')
-  const opened = {
-    optionCount: container.querySelectorAll('[role="option"]').length,
-    expanded: container
-      .querySelector('[aria-label="First message"]')
-      ?.getAttribute('aria-expanded'),
-  }
-
-  await act(async () => {
-    await userEvent.click(heading)
-  })
-
-  const closed = () => ({
-    optionCount: container.querySelectorAll('[role="option"]').length,
-    expanded: container
-      .querySelector('[aria-label="First message"]')
-      ?.getAttribute('aria-expanded'),
-  })
-  const snapshot = () => ({ opened, closed: closed() })
-  expect(snapshot()).toEqual({
-    opened: { optionCount: 2, expanded: 'true' },
-    closed: { optionCount: 0, expanded: 'false' },
-  })
-})
-
-it('selects a model and supported effort from the model chip', async () => {
-  const chooseModel = vi.fn()
-  const setSelectedEffort = vi.fn()
-  renderForm(
-    makeState({
-      chooseModel,
-      setSelectedEffort,
-    }),
-  )
-  await act(async () => {
-    await userEvent.click(
-      requireButton('[aria-label="Model and reasoning effort"]'),
-    )
-  })
-  const modelOption = Array.from(
-    container.querySelectorAll<HTMLButtonElement>('.new-session-model-option'),
-  ).find((option) => option.textContent.includes('Comet'))
-  if (modelOption === undefined) throw new Error('Expected the Comet model')
-  const effortOption = Array.from(
-    container.querySelectorAll<HTMLButtonElement>('.new-session-effort-option'),
-  ).find((option) => option.textContent === 'high')
-  if (effortOption === undefined) throw new Error('Expected high effort')
-
-  await act(async () => {
-    await userEvent.click(modelOption)
-    await userEvent.click(effortOption)
-  })
-
-  const snapshot = () => ({
-    modelCalls: chooseModel.mock.calls,
-    effortCalls: setSelectedEffort.mock.calls,
-  })
-  expect(snapshot()).toEqual({
-    modelCalls: [['fixture-model-comet']],
-    effortCalls: [['high']],
-  })
-})
-
-it('starts the session and reports the returned launch ID', async () => {
-  const onLaunched = vi.fn()
-  const start = vi.fn((callback: (launchId: string) => void) => {
-    callback('launch-fixture')
-    return Promise.resolve()
-  })
-  renderForm(
-    makeState({
-      selectedDirectory: exampleSessionDirectories[0] ?? null,
-      start,
-    }),
-    onLaunched,
-  )
-  await act(async () => {
-    await userEvent.click(requireButton('.new-session-start'))
-  })
-
-  const snapshot = () => ({
-    startCalls: start.mock.calls.length,
-    launched: onLaunched.mock.calls,
-  })
-  expect(snapshot()).toEqual({
-    startCalls: 1,
-    launched: [['launch-fixture']],
+    skillOptionCount: 0,
   })
 })

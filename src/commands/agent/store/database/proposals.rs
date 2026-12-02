@@ -1,11 +1,12 @@
 use std::fs::File;
 use std::path::Path;
 
+use super::WithdrawalReason;
 use super::resolution_lock::lock_resolution_file;
 use super::{bump_session_revision, open_connection, validate_session_id};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use rusqlite::{TransactionBehavior, params, params_from_iter};
+use rusqlite::{Connection, TransactionBehavior, params, params_from_iter};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AgentProposal {
@@ -16,7 +17,59 @@ pub(crate) struct AgentProposal {
     pub(crate) answer: Option<String>,
     pub(crate) resolved_at: Option<DateTime<Utc>>,
     pub(crate) resolution: Option<ProposalResolution>,
+    pub(crate) withdrawal_reason: Option<WithdrawalReason>,
     pub(crate) comment: Option<String>,
+}
+
+struct StoredAgentProposal {
+    session_id: String,
+    seq: i64,
+    body: String,
+    created_at: String,
+    answer: Option<String>,
+    resolved_at: Option<String>,
+    resolution: Option<String>,
+    withdrawal_reason: Option<String>,
+    comment: Option<String>,
+}
+
+fn stored_agent_proposal_from_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<StoredAgentProposal> {
+    Ok(StoredAgentProposal {
+        session_id: row.get(0)?,
+        seq: row.get(1)?,
+        body: row.get(2)?,
+        created_at: row.get(3)?,
+        answer: row.get(4)?,
+        resolved_at: row.get(5)?,
+        resolution: row.get(6)?,
+        withdrawal_reason: row.get(7)?,
+        comment: row.get(8)?,
+    })
+}
+
+fn decode_agent_proposal(stored: StoredAgentProposal) -> Result<AgentProposal> {
+    Ok(AgentProposal {
+        session_id: stored.session_id,
+        seq: stored.seq,
+        body: stored.body,
+        created_at: DateTime::parse_from_rfc3339(&stored.created_at)
+            .context("parsing proposal created_at")?
+            .with_timezone(&Utc),
+        answer: stored.answer,
+        resolved_at: stored
+            .resolved_at
+            .map(|value| {
+                DateTime::parse_from_rfc3339(&value)
+                    .context("parsing proposal resolved_at")
+                    .map(|parsed| parsed.with_timezone(&Utc))
+            })
+            .transpose()?,
+        resolution: ProposalResolution::parse(stored.resolution)?,
+        withdrawal_reason: WithdrawalReason::parse(stored.withdrawal_reason),
+        comment: stored.comment,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -98,31 +151,6 @@ pub(crate) fn edit_agent_proposal(
     Ok(changed > 0)
 }
 
-pub(crate) fn unanswered_agent_proposal_bodies(
-    sessions_dir: &Path,
-    session_ids: &[String],
-) -> Result<Vec<(String, String)>> {
-    if !sessions_dir.exists() || session_ids.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let connection = open_connection(sessions_dir)?;
-    let placeholders = (1..=session_ids.len())
-        .map(|index| format!("?{index}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let query = format!(
-        "SELECT session_id, body FROM agent_proposal
-         WHERE resolved_at IS NULL AND session_id IN ({placeholders})
-         ORDER BY session_id, seq"
-    );
-    let mut statement = connection.prepare(&query)?;
-    let rows = statement.query_map(params_from_iter(session_ids.iter()), |row| {
-        Ok((row.get(0)?, row.get(1)?))
-    })?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-}
-
 pub(crate) fn agent_proposals(sessions_dir: &Path, session_id: &str) -> Result<Vec<AgentProposal>> {
     validate_session_id(session_id)?;
     if !sessions_dir.exists() {
@@ -130,63 +158,79 @@ pub(crate) fn agent_proposals(sessions_dir: &Path, session_id: &str) -> Result<V
     }
 
     let connection = open_connection(sessions_dir)?;
-    let mut statement = connection.prepare(
-        "SELECT session_id, seq, body, created_at, answer, resolved_at, resolution, comment
-         FROM agent_proposal WHERE session_id = ?1 ORDER BY seq",
-    )?;
-    let rows = statement.query_map([session_id], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
-            row.get::<_, Option<String>>(4)?,
-            row.get::<_, Option<String>>(5)?,
-            row.get::<_, Option<String>>(6)?,
-            row.get::<_, Option<String>>(7)?,
-        ))
-    })?;
-    rows.map(|row| {
-        let (session_id, seq, body, created_at, answer, resolved_at, resolution, comment) = row?;
-        Ok(AgentProposal {
-            session_id,
-            seq,
-            body,
-            created_at: DateTime::parse_from_rfc3339(&created_at)
-                .context("parsing proposal created_at")?
-                .with_timezone(&Utc),
-            answer,
-            resolved_at: resolved_at
-                .map(|value| {
-                    DateTime::parse_from_rfc3339(&value)
-                        .context("parsing proposal resolved_at")
-                        .map(|parsed| parsed.with_timezone(&Utc))
-                })
-                .transpose()?,
-            resolution: ProposalResolution::parse(resolution)?,
-            comment,
-        })
-    })
-    .collect()
+    agent_proposals_from_connection(&connection, session_id)
 }
 
+pub(super) fn agent_proposals_from_connection(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<Vec<AgentProposal>> {
+    validate_session_id(session_id)?;
+    let mut statement = connection.prepare(
+        "SELECT session_id, seq, body, created_at, answer, resolved_at, resolution, withdrawal_reason, comment
+         FROM agent_proposal WHERE session_id = ?1 ORDER BY seq",
+    )?;
+    let rows = statement.query_map([session_id], stored_agent_proposal_from_row)?;
+    rows.map(|row| decode_agent_proposal(row?)).collect()
+}
+
+pub(super) fn pending_agent_proposals_for_sessions_from_connection(
+    connection: &Connection,
+    session_ids: &[String],
+) -> Result<Vec<AgentProposal>> {
+    if session_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    for session_id in session_ids {
+        validate_session_id(session_id)?;
+    }
+    let placeholders = (1..=session_ids.len())
+        .map(|index| format!("?{index}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let query = format!(
+        "SELECT session_id, seq, body, created_at, answer, resolved_at, resolution, withdrawal_reason, comment
+         FROM agent_proposal WHERE resolved_at IS NULL AND session_id IN ({placeholders})
+         ORDER BY session_id, seq",
+    );
+    let mut statement = connection.prepare(&query)?;
+    let rows = statement.query_map(
+        params_from_iter(session_ids.iter()),
+        stored_agent_proposal_from_row,
+    )?;
+    rows.map(|row| decode_agent_proposal(row?)).collect()
+}
+
+#[cfg(test)]
 pub(crate) fn resolve_agent_proposal(
     sessions_dir: &Path,
     session_id: &str,
     seq: i64,
     comment: Option<&str>,
 ) -> Result<bool> {
+    resolve_agent_proposal_with_reason(sessions_dir, session_id, seq, comment, None, Utc::now())
+}
+
+pub(crate) fn resolve_agent_proposal_with_reason(
+    sessions_dir: &Path,
+    session_id: &str,
+    seq: i64,
+    comment: Option<&str>,
+    withdrawal_reason: Option<WithdrawalReason>,
+    resolved_at: DateTime<Utc>,
+) -> Result<bool> {
     validate_session_id(session_id)?;
     let mut connection = open_connection(sessions_dir)?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let changed = transaction.execute(
         "UPDATE agent_proposal
-         SET resolution = ?1, comment = ?2, resolved_at = ?3
-         WHERE session_id = ?4 AND seq = ?5 AND answer IS NULL AND resolved_at IS NULL",
+         SET resolution = ?1, comment = ?2, resolved_at = ?3, withdrawal_reason = ?4
+         WHERE session_id = ?5 AND seq = ?6 AND answer IS NULL AND resolved_at IS NULL",
         params![
             ProposalResolution::Withdrawn.as_str(),
             comment,
-            Utc::now().to_rfc3339(),
+            resolved_at.to_rfc3339(),
+            withdrawal_reason.map(WithdrawalReason::as_str),
             session_id,
             seq
         ],
@@ -227,10 +271,12 @@ mod tests {
     use rusqlite::{Connection, params};
     use tempfile::TempDir;
 
+    use super::super::WithdrawalReason;
     use super::{
         AgentProposal, add_agent_proposal, agent_proposals, lock_agent_proposal_resolution,
-        unanswered_agent_proposal_bodies, write_agent_proposal_answer_at,
+        resolve_agent_proposal_with_reason, write_agent_proposal_answer_at,
     };
+    use crate::commands::agent::store::WatchWebReadStore;
     #[fixture]
     fn sessions_dir() -> TempDir {
         let sessions_dir =
@@ -260,6 +306,57 @@ mod tests {
             proposal.resolved_at = proposal.resolved_at.map(|_| epoch);
         });
         proposals
+    }
+
+    #[rstest]
+    #[case::session_ended(WithdrawalReason::SessionEnded)]
+    #[case::worktree_cleanup(WithdrawalReason::WorktreeCleanup)]
+    #[case::manual(WithdrawalReason::Manual)]
+    fn proposal_withdrawal_persists_its_reason(
+        sessions_dir: TempDir,
+        #[case] reason: WithdrawalReason,
+    ) {
+        let seq = add_agent_proposal(sessions_dir.path(), "session-a", "Proposal body")
+            .expect("proposal should be stored");
+        let resolved_at = Utc
+            .timestamp_opt(100, 0)
+            .single()
+            .expect("time should be valid");
+
+        resolve_agent_proposal_with_reason(
+            sessions_dir.path(),
+            "session-a",
+            seq,
+            Some("Withdrawal note"),
+            Some(reason),
+            resolved_at,
+        )
+        .expect("proposal should be withdrawn");
+
+        let mut actual = agent_proposals(sessions_dir.path(), "session-a")
+            .expect("proposal should load")
+            .remove(0);
+        actual.created_at = Utc
+            .timestamp_opt(0, 0)
+            .single()
+            .expect("epoch should be valid");
+        assert_eq!(
+            actual,
+            AgentProposal {
+                session_id: "session-a".to_string(),
+                seq: 1,
+                body: "Proposal body".to_string(),
+                created_at: Utc
+                    .timestamp_opt(0, 0)
+                    .single()
+                    .expect("epoch should be valid"),
+                answer: None,
+                resolved_at: Some(resolved_at),
+                resolution: Some(super::ProposalResolution::Withdrawn),
+                withdrawal_reason: Some(reason),
+                comment: Some("Withdrawal note".to_string()),
+            },
+        );
     }
 
     #[rstest]
@@ -297,11 +394,9 @@ mod tests {
         let proposals = normalize_timestamps(
             agent_proposals(sessions_dir.path(), "session-a").expect("proposals should load"),
         );
-        let unanswered_bodies = unanswered_agent_proposal_bodies(
-            sessions_dir.path(),
-            &["session-a".to_string(), "session-b".to_string()],
-        )
-        .expect("unanswered proposal bodies should load");
+        let unanswered_bodies = WatchWebReadStore::open(sessions_dir.path())
+            .unanswered_agent_proposal_bodies(&["session-a".to_string(), "session-b".to_string()])
+            .expect("unanswered proposal bodies should load");
         let epoch = Utc
             .timestamp_opt(0, 0)
             .single()
@@ -320,6 +415,7 @@ mod tests {
                         answer: None,
                         resolved_at: None,
                         resolution: None,
+                        withdrawal_reason: None,
                         comment: None,
                     },
                     AgentProposal {
@@ -330,6 +426,7 @@ mod tests {
                         answer: None,
                         resolved_at: None,
                         resolution: None,
+                        withdrawal_reason: None,
                         comment: None,
                     },
                 ],
@@ -339,6 +436,69 @@ mod tests {
                     ("session-b".to_string(), "other body".to_string()),
                 ],
             ),
+        );
+    }
+
+    #[rstest]
+    fn loads_unresolved_proposals_for_multiple_sessions(sessions_dir: TempDir) {
+        add_agent_proposal(sessions_dir.path(), "session-a", "first body")
+            .expect("first proposal should save");
+        let resolved_seq = add_agent_proposal(sessions_dir.path(), "session-a", "closed body")
+            .expect("resolved proposal should save");
+        add_agent_proposal(sessions_dir.path(), "session-b", "other body")
+            .expect("other session proposal should save");
+        let resolved_at = Utc
+            .timestamp_opt(100, 0)
+            .single()
+            .expect("time should be valid");
+        write_agent_proposal_answer_at(
+            sessions_dir.path(),
+            "session-a",
+            resolved_seq,
+            "{\"choice\":0}",
+            resolved_at,
+        )
+        .expect("proposal should resolve");
+
+        let actual = normalize_timestamps(
+            WatchWebReadStore::open(sessions_dir.path())
+                .pending_agent_proposals_for_sessions(&[
+                    "session-a".to_string(),
+                    "session-b".to_string(),
+                ])
+                .expect("pending proposals should load"),
+        );
+        let epoch = Utc
+            .timestamp_opt(0, 0)
+            .single()
+            .expect("epoch should be valid");
+
+        assert_eq!(
+            actual,
+            vec![
+                AgentProposal {
+                    session_id: "session-a".to_string(),
+                    seq: 1,
+                    body: "first body".to_string(),
+                    created_at: epoch,
+                    answer: None,
+                    resolved_at: None,
+                    resolution: None,
+                    withdrawal_reason: None,
+                    comment: None,
+                },
+                AgentProposal {
+                    session_id: "session-b".to_string(),
+                    seq: 1,
+                    body: "other body".to_string(),
+                    created_at: epoch,
+                    answer: None,
+                    resolved_at: None,
+                    resolution: None,
+                    withdrawal_reason: None,
+                    comment: None,
+                },
+            ],
         );
     }
 
@@ -403,9 +563,9 @@ mod tests {
             )
             .expect("resolution timestamp should save");
 
-        let actual =
-            unanswered_agent_proposal_bodies(sessions_dir.path(), &["session-a".to_string()])
-                .expect("unanswered proposal bodies should load");
+        let actual = WatchWebReadStore::open(sessions_dir.path())
+            .unanswered_agent_proposal_bodies(&["session-a".to_string()])
+            .expect("unanswered proposal bodies should load");
 
         assert_eq!(actual, Vec::new());
     }
@@ -424,7 +584,8 @@ mod tests {
         assert_eq!(
             (
                 agent_proposals(sessions_dir.path(), "session-a").expect("proposals should load"),
-                unanswered_agent_proposal_bodies(sessions_dir.path(), &["session-a".to_string()],)
+                WatchWebReadStore::open(sessions_dir.path())
+                    .unanswered_agent_proposal_bodies(&["session-a".to_string()])
                     .expect("unanswered proposal bodies should load"),
             ),
             (Vec::new(), Vec::new()),

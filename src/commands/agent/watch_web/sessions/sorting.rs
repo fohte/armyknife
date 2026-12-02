@@ -61,6 +61,7 @@ mod tests {
                 vibe_mode: crate::commands::agent::vibe::VibeState::RepoDisabled,
             },
             is_paused: false,
+            is_ended: None,
             activity_status: if category == SessionCategory::InProgress {
                 SessionActivityStatus::Working
             } else {
@@ -74,6 +75,7 @@ mod tests {
             unread: false,
             tasks: task.into_iter().collect(),
             branch: None,
+            worktree_path: None,
             can_open_in_terminal: false,
             project: "Unsorted".to_string(),
             parent: None,
@@ -82,14 +84,22 @@ mod tests {
             launch_id: None,
             pull_request: None,
             pull_requests: Vec::new(),
+            blockers: Vec::new(),
+            waiting_for_blocker_count: None,
             crit_url: None,
             is_waiting_for_crit_review: false,
             web_uis: Vec::new(),
             later_until: None,
+            until_done: super::super::until_done::SessionUntilDoneView::new(
+                None,
+                &std::collections::HashMap::new(),
+                None,
+            ),
             is_today: false,
             is_compacting: false,
             todo_later_count: 0,
             todo_later_title: None,
+            pending_card_revision: None,
             review_document_id: None,
             review_document_count: 0,
             rev: 0,

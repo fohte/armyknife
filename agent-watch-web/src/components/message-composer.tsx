@@ -7,6 +7,7 @@ import { useLayoutEffect, useRef } from 'react'
 
 import {
   type AttachmentPreview,
+  handleAttachmentFileInputChange,
   handleAttachmentPaste,
 } from '#components/attachment-preview-list'
 import { Composer } from '#components/composer'
@@ -234,10 +235,11 @@ export function MessageComposer({
         hidden
         multiple
         onChange={(event) => {
-          const files = Array.from(event.currentTarget.files ?? [])
-          if (files.length > 0) onPasteFiles(files)
-          event.currentTarget.value = ''
-          if (files.length > 0) skillCompletion.textareaRef.current?.focus()
+          handleAttachmentFileInputChange(
+            event,
+            onPasteFiles,
+            skillCompletion.textareaRef.current,
+          )
         }}
       />
     </form>

@@ -67,6 +67,8 @@ fn wait_for_socket(server: &mut AppServerProcess) -> anyhow::Result<UnixStream> 
                 if Instant::now() >= deadline {
                     bail!("Timed out waiting for Codex app-server socket: {error}");
                 }
+                // This polls for socket creation; kqueue on the parent directory or child exit can wake startup.
+                // ast-grep-ignore: no-polling-timer
                 thread::sleep(RETRY_INTERVAL);
             }
         }

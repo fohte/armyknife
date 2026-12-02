@@ -122,6 +122,9 @@ jobs:
 
       - name: Regenerate config schema
         run: cargo run -p config-schema-gen -- docs/config-schema.json
+      - name: Run Rust Clippy
+        if: ${{ !cancelled() && steps.lefthook.outcome != 'skipped' }}
+        run: cargo clippy --all-targets -- -D warnings
 
   unit-test-run:
     if: "!contains(github.event.head_commit.added, '.github/workflows/bootstrap.yml')"

@@ -10,8 +10,8 @@ use futures_util::stream::{self, Stream, StreamExt};
 use tokio::sync::{broadcast, watch};
 use tokio::time;
 
+use super::draft_document_watcher::DraftDocumentWatcher;
 use super::{EnrichmentUpdates, SERVER_INSTANCE_ID, SERVER_VERSION, usage};
-use crate::commands::agent::store;
 
 const WATCHER_DEBOUNCE: Duration = Duration::from_millis(150);
 const REVISION_RETRY_INITIAL_DELAY: Duration = Duration::from_millis(200);
@@ -25,27 +25,36 @@ struct EventUpdates {
     revisions: RevisionMonitor,
     usage: usage::UsageMonitor,
     restart: watch::Receiver<bool>,
+    draft_documents: Arc<DraftDocumentWatcher>,
 }
 
 pub(super) fn router(
+    store: crate::commands::agent::store::WatchWebReadStore,
     updates: EnrichmentUpdates,
     restart: watch::Receiver<bool>,
     session_store_events: broadcast::Receiver<()>,
     session_store_watcher_available: bool,
 ) -> Router {
-    let usage =
-        usage::UsageMonitor::new(usage::LiveUsageSource, session_store_events.resubscribe());
+    #[cfg(not(test))]
+    let draft_documents = DraftDocumentWatcher::start_or_warn();
+    #[cfg(test)]
+    let draft_documents = DraftDocumentWatcher::without_watcher();
+    let usage = usage::UsageMonitor::new(
+        usage::LiveUsageSource::new(store.clone()),
+        session_store_events.resubscribe(),
+    );
     Router::new()
         .route("/events", get(events))
         .with_state(EventUpdates {
             enrichment: updates,
             revisions: RevisionMonitor::new(
-                current_revision,
+                move || store.session_store_revision(),
                 session_store_events,
                 session_store_watcher_available,
             ),
             usage,
             restart,
+            draft_documents,
         })
 }
 
@@ -59,6 +68,7 @@ async fn events(
         updates.usage.subscribe(),
         updates.enrichment.subscribe(),
         updates.restart,
+        updates.draft_documents.subscribe(),
     );
 
     Sse::new(stream).keep_alive(
@@ -75,6 +85,7 @@ fn event_stream(
     usage: usage::UsageSubscription,
     enrichment_updates: watch::Receiver<()>,
     restart_signal: watch::Receiver<bool>,
+    draft_document_updates: watch::Receiver<u64>,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     stream::once(async move { Ok(Event::default().event("instance").data(instance_id)) })
         .chain(stream::once(async move {
@@ -85,6 +96,7 @@ fn event_stream(
             usage,
             enrichment_updates,
             restart_signal,
+            draft_document_updates,
         ))
 }
 
@@ -207,6 +219,8 @@ async fn run_revision_monitor(
             if *subscriber_receiver.borrow() == 0 {
                 break;
             }
+            // Session-store bursts are debounced; subscriber changes can interrupt this wait.
+            // ast-grep-ignore: no-polling-timer
             tokio::select! {
                 changed = subscriber_receiver.changed() => {
                     if changed.is_err() {
@@ -308,6 +322,8 @@ async fn publish_revision_with_retries(
             return PublishRevisionOutcome::RetriesExhausted;
         }
 
+        // A failed revision read triggers capped backoff; subscriber changes cancel the delay.
+        // ast-grep-ignore: no-polling-timer
         let sleep = time::sleep(retry_delay);
         tokio::pin!(sleep);
         loop {
@@ -323,10 +339,6 @@ async fn publish_revision_with_retries(
         retry_delay = retry_delay.saturating_mul(2);
     }
     PublishRevisionOutcome::RetriesExhausted
-}
-
-fn current_revision() -> anyhow::Result<i64> {
-    store::session_store_revision()
 }
 
 struct RevisionStreamState {
@@ -348,6 +360,8 @@ struct RevisionStreamState {
     restart_channel_open: bool,
     restart_event_pending: bool,
     restart_event_sent: bool,
+    draft_document_updates: watch::Receiver<u64>,
+    draft_document_channel_open: bool,
 }
 
 fn revision_stream(
@@ -355,6 +369,7 @@ fn revision_stream(
     usage_subscription: usage::UsageSubscription,
     enrichment_updates: watch::Receiver<()>,
     restart_signal: watch::Receiver<bool>,
+    draft_document_updates: watch::Receiver<u64>,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     stream::unfold(
         RevisionStreamState {
@@ -374,6 +389,8 @@ fn revision_stream(
             restart_channel_open: true,
             restart_event_pending: false,
             restart_event_sent: false,
+            draft_document_updates,
+            draft_document_channel_open: true,
         },
         |mut state| async move {
             if *state.restart_signal.borrow() {
@@ -414,32 +431,44 @@ fn revision_stream(
             }
 
             loop {
-                let (revision_update, enrichment_update, restart_received, usage_update) = tokio::select! {
+                let (
+                    revision_update,
+                    enrichment_update,
+                    restart_received,
+                    usage_update,
+                    draft_document_update,
+                ) = tokio::select! {
                     update = state.revisions.changed(), if state.revision_channel_open => {
                         if update.is_err() {
                             state.revision_channel_open = false;
                         }
-                        (update.is_ok(), false, false, false)
+                        (update.is_ok(), false, false, false, false)
                     }
                     update = state.enrichment_updates.changed(), if state.enrichment_channel_open => {
                         if update.is_err() {
                             state.enrichment_channel_open = false;
                         }
-                        (false, update.is_ok(), false, false)
+                        (false, update.is_ok(), false, false, false)
                     }
                     update = state.restart_signal.changed(), if state.restart_channel_open => {
                         if update.is_err() {
                             state.restart_channel_open = false;
-                            (false, false, false, false)
+                            (false, false, false, false, false)
                         } else {
-                            (false, false, *state.restart_signal.borrow(), false)
+                            (false, false, *state.restart_signal.borrow(), false, false)
                         }
                     }
                     update = state.usage_updates.changed(), if state.usage_channel_open => {
                         if update.is_err() {
                             state.usage_channel_open = false;
                         }
-                        (false, false, false, update.is_ok())
+                        (false, false, false, update.is_ok(), false)
+                    }
+                    update = state.draft_document_updates.changed(), if state.draft_document_channel_open => {
+                        if update.is_err() {
+                            state.draft_document_channel_open = false;
+                        }
+                        (false, false, false, false, update.is_ok())
                     }
                 };
                 if restart_received {
@@ -452,6 +481,13 @@ fn revision_stream(
                         state.initial_usage_event_pending = false;
                         return Some((Ok(usage::usage_event(snapshot)), state));
                     }
+                }
+                if draft_document_update {
+                    let _ = state.draft_document_updates.borrow_and_update();
+                    return Some((
+                        Ok(Event::default().event("review-documents").data("changed")),
+                        state,
+                    ));
                 }
                 state.enrichment_update_pending |= enrichment_update;
 
@@ -577,6 +613,7 @@ mod tests {
             usage_subscription,
             enrichment_updates,
             restart_signal,
+            watch::channel(0).1,
         ))
         .into_response()
         .into_body()
@@ -688,6 +725,7 @@ mod tests {
             usage::no_updates_subscription(),
             enrichment_rx,
             restart_rx,
+            watch::channel(0).1,
         ))
         .into_response()
         .into_body();
@@ -1148,6 +1186,7 @@ mod tests {
             usage::no_updates_subscription(),
             enrichment_rx,
             restart_rx,
+            watch::channel(0).1,
         );
         let body = Sse::new(stream).into_response().into_body();
         let mut chunks = body.into_data_stream();
@@ -1180,6 +1219,46 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn emits_a_review_document_event_after_a_draft_changes() {
+        let (_event_sender, event_receiver) = broadcast::channel(1);
+        let revisions = RevisionMonitor::new(|| Ok(12), event_receiver, true);
+        let (_enrichment_tx, enrichment_rx) = watch::channel(());
+        let (_restart_tx, restart_rx) = watch::channel(false);
+        let (draft_update_sender, draft_update_receiver) = watch::channel(0);
+        let stream = revision_stream(
+            revisions.subscribe(),
+            usage::no_updates_subscription(),
+            enrichment_rx,
+            restart_rx,
+            draft_update_receiver,
+        );
+        let body = Sse::new(stream).into_response().into_body();
+        let mut chunks = body.into_data_stream();
+        let initial = next_chunk(&mut chunks).await;
+
+        draft_update_sender.send_replace(1);
+        let draft_update = next_chunk(&mut chunks).await;
+
+        assert_eq!(
+            (initial, draft_update),
+            (
+                indoc! {"
+                    event: sessions
+                    data: 12
+
+                "}
+                .to_string(),
+                indoc! {"
+                    event: review-documents
+                    data: changed
+
+                "}
+                .to_string(),
+            ),
+        );
+    }
+
     fn test_revision_stream(
         revisions: RevisionSubscription,
         enrichment_updates: watch::Receiver<()>,
@@ -1190,6 +1269,7 @@ mod tests {
             usage::no_updates_subscription(),
             enrichment_updates,
             restart_signal,
+            watch::channel(0).1,
         )
     }
 

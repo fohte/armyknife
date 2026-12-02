@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::{self, BufRead};
 
 use chrono::{DateTime, Utc};
@@ -6,19 +7,21 @@ use serde_json::Value;
 use super::super::ChatItem;
 use super::super::ParentSession;
 use super::super::SkillSuggestion;
+use super::super::parser::cards::TimedCard;
 #[cfg(test)]
 use super::super::parser::cards::cards_from_sources;
-use super::super::parser::cards::{CardKind, CardTimeline, TimedCard};
-use super::super::parser::classifier;
 use super::super::parser::jsonl::JsonlLineBuffer;
 use super::super::parser::{
-    CodexToolSummaryRecord, ToolSummary, append_text, append_user_text_with_rewind_id,
-    codex_edited_file_paths, codex_tool_summary_record, operation_target, record_timestamp,
+    CodexToolSummaryRecord, codex_edited_file_paths, codex_tool_summary_record, record_timestamp,
 };
 use crate::commands::agent::store::PermissionRequestData;
 #[cfg(test)]
 use crate::commands::agent::store::{AgentTodo, WatchWebPeerOutMessage};
-use crate::commands::agent::watch_web::messages::EventKind;
+
+mod message_ids;
+mod render;
+
+use self::message_ids::CodexMessageIds;
 
 #[cfg(test)]
 fn parse(reader: impl BufRead, parent: Option<&ParentSession>) -> std::io::Result<Vec<ChatItem>> {
@@ -55,7 +58,7 @@ struct TimedCodexEvent {
 enum CodexEffect {
     AssistantMessage {
         text: CodexText,
-        timestamp: Option<DateTime<Utc>>,
+        turn_id: Option<String>,
     },
     UserMessage {
         text: CodexText,
@@ -125,6 +128,34 @@ impl CodexParserState {
         self.lines = lines;
         read_result?;
         parser_error.map_or(Ok(()), Err)
+    }
+
+    pub(in crate::commands::agent::watch_web::messages) fn transcript_timestamps_by_message_id(
+        &self,
+    ) -> io::Result<HashMap<String, DateTime<Utc>>> {
+        let mut parser = self.clone();
+        if let Ok(record) = serde_json::from_slice::<Value>(parser.lines.pending()) {
+            parser.process_record(record)?;
+        }
+        let mut message_ids = CodexMessageIds::default();
+        let mut timestamps = HashMap::new();
+        for event in &parser.events {
+            for effect in &event.effects {
+                let CodexEffect::AssistantMessage { text, turn_id } = effect else {
+                    continue;
+                };
+                if text.decode()?.trim().is_empty() {
+                    continue;
+                }
+                if let (Some(id), Some(timestamp)) =
+                    (message_ids.candidate(turn_id.as_deref()), event.timestamp)
+                {
+                    timestamps.insert(id, timestamp);
+                }
+                message_ids.record(turn_id.as_deref());
+            }
+        }
+        Ok(timestamps)
     }
 
     #[cfg(test)]
@@ -218,7 +249,7 @@ impl CodexParserState {
                             if !text.is_empty() {
                                 effects.push(CodexEffect::AssistantMessage {
                                     text: CodexText::new(text)?,
-                                    timestamp,
+                                    turn_id: self.current_turn_id.clone(),
                                 });
                             }
                         }
@@ -372,137 +403,6 @@ impl CodexParserState {
         self.events.push(TimedCodexEvent { timestamp, effects });
         Ok(())
     }
-
-    fn render_events(
-        &self,
-        parent: Option<&ParentSession>,
-        cards: &[TimedCard],
-        pending_permission: Option<&PermissionRequestData>,
-    ) -> io::Result<(Vec<ChatItem>, Vec<SkillSuggestion>)> {
-        let mut items = Vec::new();
-        let mut tools = ToolSummary::default();
-        let mut card_timeline = CardTimeline::new(cards);
-        let mut has_seen_user_message = false;
-        for event in &self.events {
-            card_timeline.insert_before_record(event.timestamp, &mut items, &mut tools);
-            for effect in &event.effects {
-                match effect {
-                    CodexEffect::AssistantMessage { text, timestamp } => {
-                        tools.flush_into(&mut items);
-                        append_text(&mut items, text.decode()?, false, None, *timestamp);
-                    }
-                    CodexEffect::UserMessage {
-                        text,
-                        timestamp,
-                        rewind_id,
-                    } => {
-                        tools.flush_into(&mut items);
-                        let text = text.decode()?;
-                        let is_initial_user_message = !has_seen_user_message;
-                        has_seen_user_message = true;
-                        append_user_text_with_rewind_id(
-                            &mut items,
-                            text,
-                            is_initial_user_message,
-                            parent,
-                            *timestamp,
-                            rewind_id.clone(),
-                        );
-                    }
-                    CodexEffect::Thinking { text } => {
-                        tools.record_thinking(text.decode()?, None);
-                    }
-                    CodexEffect::TurnFailed { reason, timestamp } => {
-                        tools.flush_into(&mut items);
-                        let text = match reason {
-                            Some(reason) => format!(
-                                "Codex turn failed: {}",
-                                classifier::one_line(&reason.decode()?),
-                            ),
-                            None => "Codex turn failed.".to_string(),
-                        };
-                        items.push(ChatItem::Event {
-                            kind: EventKind::System,
-                            text,
-                            failed: true,
-                            timestamp: timestamp.map(|timestamp| timestamp.to_rfc3339()),
-                        });
-                    }
-                    CodexEffect::ToolAction(action) => {
-                        tools.record_codex_action(action.clone());
-                    }
-                    CodexEffect::EditedFiles(paths) => {
-                        tools.record_codex_edited_files(paths.clone());
-                    }
-                }
-            }
-        }
-        let pending_tool_call = pending_permission.and_then(|permission| {
-            permission.tool_name.as_deref().and_then(|name| {
-                self.pending_tool_calls.iter().rev().find(|pending| {
-                    pending.name == name && pending.input.as_ref() == Some(&permission.tool_input)
-                })
-            })
-        });
-        let active_tool = pending_tool_call
-            .map(|pending| {
-                let command = super::super::permission_request_command(
-                    Some(&pending.name),
-                    pending.input.as_ref(),
-                );
-                let waiting_message = operation_target(&pending.name, pending.input.as_ref())
-                    .map(|target| format!("{}: {target}", pending.name))
-                    .unwrap_or_else(|| pending.name.clone());
-                let description = if command.is_some() {
-                    String::new()
-                } else {
-                    super::super::permission_request_description(
-                        Some(&pending.name),
-                        pending.input.as_ref(),
-                        command.as_deref(),
-                        &waiting_message,
-                    )
-                };
-                (
-                    ChatItem::Permission {
-                        request_id: None,
-                        tool: pending.name.clone(),
-                        description,
-                        command,
-                    },
-                    pending.started_at,
-                )
-            })
-            .or_else(|| {
-                self.pending_tool_calls.last().map(|pending| {
-                    (
-                        ChatItem::ToolInProgress {
-                            tool: pending.name.clone(),
-                            target: operation_target(&pending.name, pending.input.as_ref()),
-                        },
-                        pending.started_at,
-                    )
-                })
-            });
-        tools.flush_into(&mut items);
-        if let Some((item, timestamp)) = active_tool {
-            if matches!(item, ChatItem::Permission { .. }) {
-                if !card_timeline.update_pending(CardKind::Permission, 0, timestamp, item.clone()) {
-                    card_timeline.push(TimedCard::new(
-                        CardKind::Permission,
-                        timestamp,
-                        i64::MAX,
-                        true,
-                        item,
-                    ));
-                }
-            } else {
-                items.push(item);
-            }
-        }
-        card_timeline.append_remaining(&mut items);
-        Ok((items, self.skills.clone()))
-    }
 }
 
 #[derive(Clone)]
@@ -605,6 +505,38 @@ mod tests {
         ToolOperation, UserContentPart, queued_prompt,
     };
 
+    #[rstest]
+    fn assistant_texts_get_distinct_ordinals_within_a_turn() {
+        let transcript = indoc! {r#"
+            {"type":"turn_context","payload":{"turn_id":"fixture-turn"}}
+            {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":"A fictional request."}}}
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"First fictional response."}]}}
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Second fictional response."}]}}
+        "#};
+
+        assert_eq!(
+            parse(Cursor::new(transcript), None).unwrap(),
+            vec![
+                ChatItem::User {
+                    id: Some("fixture-turn:0".to_owned()),
+                    text: "A fictional request.".to_owned(),
+                    rewind_id: Some("fixture-turn".to_owned()),
+                    queued_prompt_id: None,
+                    timestamp: None,
+                    from: None,
+                },
+                ChatItem::Assistant {
+                    id: Some("fixture-turn:1".to_owned()),
+                    text: "First fictional response.".to_owned(),
+                },
+                ChatItem::Assistant {
+                    id: Some("fixture-turn:2".to_owned()),
+                    text: "Second fictional response.".to_owned(),
+                },
+            ],
+        );
+    }
+
     #[test]
     fn groups_codex_reasoning_summary_with_the_following_tool_call() {
         let transcript = indoc! {r#"
@@ -646,6 +578,7 @@ mod tests {
         assert_eq!(
             parse(Cursor::new(transcript), None).unwrap(),
             vec![ChatItem::Assistant {
+                id: None,
                 text: "Fixture response.".to_string(),
             }],
         );
@@ -699,6 +632,7 @@ mod tests {
                     .with_timezone(&Utc),
             ),
             resolution: Some(TodoResolution::Completed),
+            withdrawal_reason: None,
             comment: Some("The sample is ready.".to_string()),
         }
     }
@@ -755,6 +689,51 @@ mod tests {
     }
 
     #[test]
+    fn incremental_appends_keep_codex_message_ids_equal_to_a_full_parse() {
+        let prefix = indoc! {r#"
+            {"type":"turn_context","payload":{"turn_id":"fixture-turn"}}
+            {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":"A fictional request."}}}
+        "#};
+        let suffix = indoc! {r#"
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"First fictional response."}]}}
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Second fictional response."}]}}
+        "#};
+        let transcript = format!("{prefix}{suffix}");
+        let mut parser = CodexParserState::new();
+        parser.append(Cursor::new(prefix)).unwrap();
+        parser.append(Cursor::new(suffix)).unwrap();
+        let expected = (
+            vec![
+                ChatItem::User {
+                    id: Some("fixture-turn:0".to_owned()),
+                    text: "A fictional request.".to_owned(),
+                    rewind_id: Some("fixture-turn".to_owned()),
+                    queued_prompt_id: None,
+                    timestamp: None,
+                    from: None,
+                },
+                ChatItem::Assistant {
+                    id: Some("fixture-turn:1".to_owned()),
+                    text: "First fictional response.".to_owned(),
+                },
+                ChatItem::Assistant {
+                    id: Some("fixture-turn:2".to_owned()),
+                    text: "Second fictional response.".to_owned(),
+                },
+            ],
+            Vec::new(),
+        );
+
+        assert_eq!(
+            (
+                parser.render(None).unwrap(),
+                parse_with_skills(Cursor::new(transcript), None, &[]).unwrap()
+            ),
+            (expected.clone(), expected),
+        );
+    }
+
+    #[test]
     fn large_message_text_preserves_the_conversation_output() {
         let text = "A fictional transcript paragraph with repeated details. ".repeat(16);
         let record = json!({
@@ -771,7 +750,10 @@ mod tests {
         parser.append(Cursor::new(transcript.as_bytes())).unwrap();
 
         let output = parser.render(None).unwrap();
-        assert_eq!(output, (vec![ChatItem::Assistant { text }], Vec::new()));
+        assert_eq!(
+            output,
+            (vec![ChatItem::Assistant { id: None, text }], Vec::new())
+        );
     }
 
     #[test]
@@ -784,7 +766,8 @@ mod tests {
         assert_eq!(
             parse(Cursor::new(transcript), None).unwrap(),
             vec![ChatItem::User {
-                rewind_id: Some("fixture-turn-id".to_string()),
+                id: Some("fixture-turn-id:0".to_owned()),
+                rewind_id: Some("fixture-turn-id".to_owned()),
                 text: "Selected request.".to_string(),
                 timestamp: Some("2026-06-01T12:05:00+00:00".to_string()),
                 from: None,
@@ -812,9 +795,11 @@ mod tests {
                 (
                     vec![
                         ChatItem::Assistant {
+                            id: None,
                             text: "Before the todo.".to_string(),
                         },
                         ChatItem::User {
+                            id: None,
                             rewind_id: None,
                             text: "After the todo.".to_string(),
                             timestamp: Some("2026-06-01T12:05:00+00:00".to_string()),
@@ -827,6 +812,7 @@ mod tests {
                 (
                     vec![
                         ChatItem::Assistant {
+                            id: None,
                             text: "Before the todo.".to_string(),
                         },
                         ChatItem::Todo {
@@ -837,9 +823,11 @@ mod tests {
                             added_folded: false,
                             completed: true,
                             resolution: Some(TodoResolution::Completed),
+                            session_ended_at: None,
                             comment: Some("The sample is ready.".to_string()),
                         },
                         ChatItem::User {
+                            id: None,
                             rewind_id: None,
                             text: "After the todo.".to_string(),
                             timestamp: Some("2026-06-01T12:05:00+00:00".to_string()),
@@ -936,6 +924,7 @@ mod tests {
             {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":"Please inspect this fictional issue.\n\n<session-context>\n- Working directory: /fictional/project\n- Branch: fixture/branch\n- Base: origin/main\n- Parent working directory: /fictional\n</session-context>"}}}
         "#},
         vec![ChatItem::User {
+            id: None,
             rewind_id: None,
             text: "Please inspect this fictional issue.".to_string(),
             timestamp: None,
@@ -949,7 +938,8 @@ mod tests {
             {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":"<task>Review the fictional change.</task>\n\n<session-context>\n- Working directory: /fictional/project\n- Parent working directory: /fictional\n</session-context>"}}}
         "#},
         vec![ChatItem::User {
-            rewind_id: Some("fixture-turn-id".to_string()),
+            id: Some("fixture-turn-id:0".to_owned()),
+            rewind_id: Some("fixture-turn-id".to_owned()),
             text: "<task>Review the fictional change.</task>".to_string(),
             timestamp: None,
             from: None,
@@ -961,6 +951,7 @@ mod tests {
             {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":"<session-context>\nUser-authored note.\n</session-context>\n\n<session-context>\n- Working directory: /fictional/project\n- Parent working directory: /fictional\n</session-context>"}}}
         "#},
         vec![ChatItem::User {
+            id: None,
             rewind_id: None,
             text: indoc! {"
                 <session-context>
@@ -977,6 +968,7 @@ mod tests {
             {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":"<session-context>\nUser-authored note.\n</session-context>\n\nPlease inspect this fictional issue.\n\n<session-context>\n- Working directory: /fictional/project\n- Parent working directory: /fictional\n</session-context>"}}}
         "#},
         vec![ChatItem::User {
+            id: None,
             rewind_id: None,
             text: indoc! {"
                 <session-context>
@@ -1019,6 +1011,7 @@ mod tests {
         "#},
         vec![
             ChatItem::User {
+                id: None,
                 rewind_id: None,
                 text: "Earlier fictional prompt.".to_string(),
                 timestamp: None,
@@ -1026,9 +1019,11 @@ mod tests {
                 queued_prompt_id: None,
             },
             ChatItem::Assistant {
+                id: None,
                 text: "Fictional response.".to_string(),
             },
             ChatItem::User {
+                id: None,
                 rewind_id: None,
                 text: indoc! {"
                     Keep this later context.
@@ -1088,6 +1083,7 @@ mod tests {
             (
                 vec![
                     ChatItem::Assistant {
+                        id: None,
                         text: "before".to_string(),
                     },
                     ChatItem::Todo {
@@ -1098,9 +1094,11 @@ mod tests {
                         added_folded: false,
                         completed: true,
                         resolution: Some(TodoResolution::Completed),
+                        session_ended_at: None,
                         comment: Some("The sample is ready.".to_string()),
                     },
                     ChatItem::User {
+                        id: None,
                         rewind_id: None,
                         text: "after".to_string(),
                         timestamp: Some("2026-06-01T12:05:00+00:00".to_string()),
@@ -1134,9 +1132,11 @@ mod tests {
             (
                 vec![
                     ChatItem::Assistant {
+                        id: None,
                         text: "before".to_string(),
                     },
                     ChatItem::User {
+                        id: None,
                         rewind_id: None,
                         text: "after".to_string(),
                         timestamp: Some("2026-06-01T12:05:00+00:00".to_string()),
@@ -1151,6 +1151,7 @@ mod tests {
                         added_folded: false,
                         completed: false,
                         resolution: None,
+                        session_ended_at: None,
                         comment: None,
                     },
                     ChatItem::Todo {
@@ -1161,6 +1162,7 @@ mod tests {
                         added_folded: false,
                         completed: false,
                         resolution: None,
+                        session_ended_at: None,
                         comment: None,
                     },
                 ],
@@ -1192,6 +1194,7 @@ mod tests {
         assert_eq!(
             parse(Cursor::new(transcript), None).unwrap(),
             vec![ChatItem::User {
+                id: None,
                 rewind_id: None,
                 text: format!("<{tag}>{body}</{tag}>\n{queued_prompt_marker}"),
                 queued_prompt_id: None,
@@ -1210,6 +1213,7 @@ mod tests {
         assert_eq!(
             parse(Cursor::new(transcript), None).unwrap(),
             vec![ChatItem::User {
+                id: None,
                 rewind_id: None,
                 text:
                     "<armyknife-vibe-mode-on>Here is user-authored text.</armyknife-vibe-mode-on>"
@@ -1231,6 +1235,7 @@ mod tests {
         assert_eq!(
             parse(Cursor::new(transcript), None).unwrap(),
             vec![ChatItem::User {
+                id: Some("fixture-turn-id:0".to_owned()),
                 rewind_id: Some("fixture-turn-id".to_owned()),
                 text: "<armyknife-vibe-mode-on>watch-web からユーザーが vibe mode を on にしました。</armyknife-vibe-mode-on>"
                     .to_owned(),
@@ -1260,8 +1265,10 @@ mod tests {
             message_id: Some(message_id.to_owned()),
             content: content.to_owned(),
             action_event_kind: None,
+            action_event_data: None,
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: false,
+            receiver_pid: None,
             sent_at: Utc::now(),
         }];
         let mut messages = parse(Cursor::new(transcript), None).unwrap();
@@ -1272,6 +1279,7 @@ mod tests {
             (messages, resolved_ids),
             (
                 vec![ChatItem::User {
+                    id: Some("fixture-turn-id:0".to_owned()),
                     rewind_id: Some("fixture-turn-id".to_owned()),
                     text: content.to_owned(),
                     timestamp: Some("2026-06-01T12:05:00+00:00".to_owned()),
@@ -1321,8 +1329,10 @@ mod tests {
             message_id: Some(message_id.to_owned()),
             content: expected_text.to_owned(),
             action_event_kind: Some(action_event_kind),
+            action_event_data: None,
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: false,
+            receiver_pid: None,
             sent_at: Utc::now(),
         }];
         let resolved_prompt_ids =
@@ -1366,6 +1376,7 @@ mod tests {
             parse(Cursor::new(transcript), Some(&parent)).unwrap(),
             vec![
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Summarize these settings.".to_string(),
                     timestamp: None,
@@ -1377,6 +1388,7 @@ mod tests {
                     operations: vec![operation("exec", Some("printf 'fictional command output'"))],
                 },
                 ChatItem::Assistant {
+                    id: None,
                     text: "The settings now use the shared parser.".to_string(),
                 },
                 ChatItem::Peer {
@@ -1404,6 +1416,7 @@ mod tests {
             parse(Cursor::new(transcript), None).unwrap(),
             vec![
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Human request.".to_string(),
                     from: None,
@@ -1411,9 +1424,30 @@ mod tests {
                     queued_prompt_id: None,
                 },
                 ChatItem::Assistant {
+                    id: None,
                     text: "Assistant response.".to_string(),
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn records_timestamps_for_assistant_message_ids() {
+        let transcript = indoc! {r#"
+            {"type":"turn_context","payload":{"turn_id":"fixture-turn"}}
+            {"type":"response_item","timestamp":"2026-06-03T08:09:10Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Fixture response."}]}}
+        "#};
+        let mut parser = CodexParserState::new();
+        parser.append(Cursor::new(transcript)).unwrap();
+
+        assert_eq!(
+            parser.transcript_timestamps_by_message_id().unwrap(),
+            std::collections::HashMap::from([(
+                "fixture-turn:0".to_owned(),
+                DateTime::parse_from_rfc3339("2026-06-03T08:09:10Z")
+                    .unwrap()
+                    .with_timezone(&Utc),
+            )]),
         );
     }
 

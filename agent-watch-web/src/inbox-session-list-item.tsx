@@ -1,6 +1,7 @@
 import { Button } from '@fohte/ui/button'
 import { Clock3, X } from 'lucide-react'
 import {
+  memo,
   type PointerEvent as ReactPointerEvent,
   useEffect,
   useRef,
@@ -12,7 +13,7 @@ import { AsyncActionItem } from '#components/async-action-item'
 import { SessionRow } from '#components/session-row'
 import type { Session } from '#types'
 
-export function InboxSessionListItem({
+export const InboxSessionListItem = memo(function InboxSessionListItem({
   session,
   selectedId,
   onSelect,
@@ -56,7 +57,9 @@ export function InboxSessionListItem({
   const suppressClick = useRef(false)
   const feedback = useOptionalAsyncActionFeedback()
   const closeAction = feedback?.actions.find(
-    (action) => action.kind === 'close' && action.sessionId === session.id,
+    (action) =>
+      (action.kind === 'close' || action.kind === 'discard') &&
+      action.sessionId === session.id,
   )
   const canShowActions =
     isMobile &&
@@ -249,9 +252,15 @@ export function InboxSessionListItem({
           onCloseKeepWorktree={() =>
             feedback?.closeWithWorktree(closeAction.id)
           }
+          onDiscardChanges={() => feedback?.discardChanges(closeAction.id)}
+          onReviewDiscardAgain={() =>
+            feedback?.reviewDiscardAgain(closeAction.id)
+          }
+          onOpenInTerminal={() => feedback?.openInTerminal(closeAction.id)}
+          onDetails={() => feedback?.openActivity(closeAction.id)}
           onRetry={() => feedback?.retry(closeAction.id)}
         />
       )}
     </li>
   )
-}
+})

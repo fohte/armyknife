@@ -14,6 +14,11 @@ pub(super) trait SessionProbe: DraftProbe {
     /// state could not be determined from the available identity data.
     fn resolve_pids(&self, session: &Session) -> Result<Option<Vec<u32>>>;
 
+    /// Returns when a process started, when the OS exposes it.
+    fn process_started_at(&self, _pid: u32) -> Option<DateTime<Utc>> {
+        None
+    }
+
     /// A fresh negative result takes precedence over a snapshot that may retain a dead child.
     fn resolve_pids_for_pause(
         &self,
@@ -100,6 +105,10 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
                 &tmux_info.pane_id,
             )?)
         })
+    }
+
+    fn process_started_at(&self, pid: u32) -> Option<DateTime<Utc>> {
+        crate::infra::process::process_started_at(pid)
     }
 }
 

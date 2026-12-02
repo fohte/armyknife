@@ -32,6 +32,7 @@ it('requests composer focus through shared session-opening actions', () => {
   const expandedStates: boolean[] = []
   const initialState: SessionHistoryState = {
     selectedId: null,
+    messageId: null,
     view: 'inbox',
     conversationOpen: false,
     newSessionMode: null,
@@ -47,6 +48,7 @@ it('requests composer focus through shared session-opening actions', () => {
     navigate: (update, mode) => {
       navigations.push({ state: update(initialState), mode })
     },
+    navigateToMessage: () => undefined,
     setLaterExpanded: (expanded) => expandedStates.push(expanded),
     toggleToday: () => undefined,
   })
@@ -68,6 +70,7 @@ it('requests composer focus through shared session-opening actions', () => {
       {
         state: {
           selectedId: 'sample-conversation-session',
+          messageId: null,
           view: 'inbox',
           conversationOpen: true,
           newSessionMode: null,
@@ -77,6 +80,7 @@ it('requests composer focus through shared session-opening actions', () => {
       {
         state: {
           selectedId: 'sample-linked-session',
+          messageId: null,
           view: 'inbox',
           conversationOpen: false,
           newSessionMode: null,
@@ -86,6 +90,7 @@ it('requests composer focus through shared session-opening actions', () => {
       {
         state: {
           selectedId: 'sample-inbox-session',
+          messageId: null,
           view: 'inbox',
           conversationOpen: true,
           newSessionMode: null,
@@ -95,6 +100,7 @@ it('requests composer focus through shared session-opening actions', () => {
       {
         state: {
           selectedId: 'sample-later-session',
+          messageId: null,
           view: 'inbox',
           conversationOpen: true,
           newSessionMode: null,
@@ -102,6 +108,31 @@ it('requests composer focus through shared session-opening actions', () => {
         mode: undefined,
       },
     ],
+    expandedStates: [true],
+  })
+})
+
+it('opens a linked message in its session and focuses the composer', () => {
+  const focusRequests: string[] = []
+  const messageNavigations: Array<[string, string]> = []
+  const expandedStates: boolean[] = []
+  const actions = createSessionNavigationActions({
+    sessions: [session('later-session', 'later')],
+    requestComposerFocus: (sessionId) => focusRequests.push(sessionId),
+    navigate: () => undefined,
+    navigateToMessage: (sessionId, messageId) => {
+      messageNavigations.push([sessionId, messageId])
+    },
+    setLaterExpanded: (expanded) => expandedStates.push(expanded),
+    toggleToday: () => undefined,
+  })
+
+  actions.openMessageInInbox('later-session', 'message-fixture')
+
+  const snapshot = () => ({ focusRequests, messageNavigations, expandedStates })
+  expect(snapshot()).toEqual({
+    focusRequests: ['later-session'],
+    messageNavigations: [['later-session', 'message-fixture']],
     expandedStates: [true],
   })
 })

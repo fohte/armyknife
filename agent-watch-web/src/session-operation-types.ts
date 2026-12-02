@@ -12,6 +12,8 @@ const REVIEW_DOCUMENT_ACTIONS = [
 
 export type ReviewDocumentAction = (typeof REVIEW_DOCUMENT_ACTIONS)[number]
 
+export type NonEmptyStringArray = readonly [string, ...string[]]
+
 export type ExpectedPullRequestTarget =
   { kind: 'new' } | { kind: 'existing'; number: number } | { kind: 'unknown' }
 
@@ -32,15 +34,22 @@ export type SessionOperation =
       preset: LaterPreset
       expectedDeadline: string | null
     }
+  | {
+      type: 'later_until_done'
+      sessionId: string
+      targets: NonEmptyStringArray
+    }
   | { type: 'back_now'; sessionId: string }
   | {
       type: 'close'
       sessionId: string
       keepWorktree: boolean
       stopAndClose?: boolean
+      discard?: ConfirmedDiscard
     }
   | { type: 'focus'; sessionId: string }
   | { type: 'resume'; sessionId: string }
+  | { type: 'resume_retry'; sessionId: string }
   | { type: 'interrupt'; sessionId: string }
   | { type: 'vibe'; sessionId: string; enabled: boolean }
   | { type: 'title'; sessionId: string; title: string }
@@ -135,6 +144,13 @@ export type SessionOperation =
 
 export type CloseChangeStatus = 'M' | 'A' | 'D' | 'R' | '??'
 
+type ConfirmedDiscard = {
+  path: string
+  branch: string | null
+  changes: { status: CloseChangeStatus; path: string }[]
+  commits: string[]
+}
+
 export type CloseWorktreeChecks = {
   path: string
   files: string[]
@@ -172,6 +188,12 @@ function operationKey(operation: SessionOperation) {
   }
   if (operation.type === 'later') {
     return `${operation.sessionId}:later:${operation.preset}:${operation.expectedDeadline ?? 'none'}`
+  }
+  if (operation.type === 'later_until_done') {
+    const targets = [
+      ...new Set(operation.targets.map((target) => target.trim())),
+    ].sort()
+    return `${operation.sessionId}:later_until_done:${JSON.stringify(targets)}`
   }
   if (operation.type === 'primary_task') {
     return `${operation.sessionId}:primary_task:${operation.taskId}`

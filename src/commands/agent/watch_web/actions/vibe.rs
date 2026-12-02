@@ -108,10 +108,12 @@ pub(super) async fn set_vibe(
         marker,
         message_id: Some(new_action_message_id()),
         action_event_kind: Some(action_event_kind),
+        action_event_data: None,
         queued_content,
         message_content: event_message,
         queued_attachments: Vec::<store::WatchWebQueuedAttachment>::new(),
         attachment_paths: Vec::new(),
+        cleanup_attachments_on_failure: true,
     })
     .await;
     let queued_prompt_id = match delivery {

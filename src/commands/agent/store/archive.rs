@@ -181,9 +181,11 @@ where
                 .is_some_and(|info| is_pane_alive(info) == Some(false));
         let orphaned = session.status != SessionStatus::Ended && !cwd_exists(&session.cwd);
 
-        if stale_pane || orphaned {
-            changed_any |=
-                archive_stale_session(dir, session_id, session, stale_pane, now, &cwd_exists);
+        if (stale_pane || orphaned)
+            && archive_stale_session(dir, session_id, session, stale_pane, now, &cwd_exists)
+        {
+            changed_any = true;
+            crate::shared::cleanup::withdraw_ended_session_cards(dir, session_id);
         }
     }
 
@@ -306,6 +308,14 @@ fn archive_stale_session<G>(
 where
     G: Fn(&Path) -> bool,
 {
+    let _delivery_lock = match super::database::lock_watch_web_until_done_delivery(dir, session_id)
+    {
+        Ok(lock) => lock,
+        Err(error) => {
+            warn_cleanup_entry_failure(session_id, "lock_until_done_delivery", &error);
+            return false;
+        }
+    };
     let Some((session_lock, mut current)) =
         lock_and_load_session_for_cleanup(dir, session_id, "archive")
     else {
@@ -328,6 +338,9 @@ where
     if let Err(error) = session_lock.save(&current) {
         warn_cleanup_entry_failure(session_id, "save_archive_state", &error);
         return false;
+    }
+    if let Err(error) = super::database::clear_watch_web_until_done_wait(dir, session_id) {
+        warn_cleanup_entry_failure(session_id, "clear_until_done_wait", &error);
     }
     true
 }
@@ -389,6 +402,7 @@ fn is_expired_ended(session: &Session, now: DateTime<Utc>, retention: TimeDelta)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::agent::test_support::{agent_card_state, session_end_cards};
     use crate::commands::agent::types::{SessionStatus, TmuxInfo};
     use chrono::Utc;
     use rstest::{fixture, rstest};
@@ -498,6 +512,126 @@ mod tests {
             model: None,
             effort: None,
         }
+    }
+
+    #[rstest]
+    #[case::pane_gone(false, true, true)]
+    #[case::cwd_gone(true, false, true)]
+    #[case::live_session(true, true, false)]
+    fn stale_session_cleanup_withdraws_unanswered_cards(
+        test_session_dir: TestSessionDir,
+        #[case] pane_is_alive: bool,
+        #[case] cwd_exists: bool,
+        #[case] is_archived: bool,
+    ) {
+        let TestSessionDir { sessions_dir, .. } = test_session_dir;
+        let now = Utc::now();
+        let session_id = "session-with-cards";
+        let mut session = make_session(session_id, Engine::Claude);
+        session.updated_at = now;
+        super::super::save_session_to(&sessions_dir, &session)
+            .expect("session save should succeed");
+        session_end_cards().add_to(&sessions_dir, session_id);
+
+        cleanup_stale_sessions_in_with_archive_at(
+            &sessions_dir,
+            |_| Some(pane_is_alive),
+            |_| cwd_exists,
+            now,
+            |_| Ok(()),
+        )
+        .expect("stale session cleanup should succeed");
+
+        let archived_at = super::super::load_session_from(&sessions_dir, session_id)
+            .expect("session lookup should succeed")
+            .expect("session should remain stored")
+            .archived_at;
+        let withdrawn_comment =
+            is_archived.then_some("Withdrawn because the session ended.".to_string());
+        let withdrawal_reason = is_archived.then_some(super::super::WithdrawalReason::SessionEnded);
+        assert_eq!(
+            (
+                archived_at,
+                agent_card_state(&sessions_dir, session_id).expect("agent cards should load"),
+            ),
+            (
+                is_archived.then_some(now),
+                (
+                    vec![
+                        (1, Some(super::super::TodoResolution::Completed), None, None),
+                        (
+                            2,
+                            is_archived.then_some(super::super::TodoResolution::Withdrawn),
+                            withdrawal_reason,
+                            withdrawn_comment.clone(),
+                        ),
+                    ],
+                    vec![
+                        (1, None, true, None, None),
+                        (
+                            2,
+                            is_archived.then_some(super::super::ProposalResolution::Withdrawn),
+                            is_archived,
+                            withdrawal_reason,
+                            withdrawn_comment,
+                        ),
+                    ],
+                ),
+            ),
+        );
+    }
+
+    #[rstest]
+    fn archiving_a_stale_session_clears_its_until_done_state(test_session_dir: TestSessionDir) {
+        let now = Utc::now();
+        let session_id = "session-with-until-done-wait";
+        let mut session = make_session(session_id, Engine::Claude);
+        session.updated_at = now;
+        super::super::save_session_to(&test_session_dir.sessions_dir, &session)
+            .expect("session save should succeed");
+        let targets = vec!["https://github.com/sample-org/sample-repo/pull/23".to_owned()];
+        super::super::database::set_watch_web_later_after_until_done(
+            &test_session_dir.sessions_dir,
+            session_id,
+            "sample-task",
+            &targets,
+            session.updated_at,
+        )
+        .expect("until-done wait should save");
+        super::super::database::set_watch_web_until_done_needs_action(
+            &test_session_dir.sessions_dir,
+            session_id,
+            "sample-task",
+            true,
+        )
+        .expect("needs-action state should save");
+
+        let archived = archive_stale_session(
+            &test_session_dir.sessions_dir,
+            session_id,
+            &session,
+            false,
+            now,
+            &|_| false,
+        );
+
+        assert_eq!(
+            (
+                archived,
+                super::super::load_session_from(&test_session_dir.sessions_dir, session_id)
+                    .expect("session lookup should succeed")
+                    .and_then(|session| session.archived_at),
+                super::super::WatchWebReadStore::open(&test_session_dir.sessions_dir)
+                    .watch_web_until_done_waits()
+                    .expect("waits should load"),
+                super::super::database::watch_web_until_done_needs_action(
+                    &test_session_dir.sessions_dir,
+                    &[session_id.to_owned()],
+                )
+                .expect("needs-action state should load"),
+            ),
+            (true, Some(now), Vec::new(), Vec::new()),
+        );
     }
 
     #[rstest]

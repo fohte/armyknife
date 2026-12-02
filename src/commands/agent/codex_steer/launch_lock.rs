@@ -33,6 +33,8 @@ pub fn acquire_launch_lock_with_timeout(cwd: &Path, timeout: Duration) -> anyhow
                         "timed out waiting for another Codex launch in the same directory"
                     ));
                 }
+                // This retries try_lock to enforce a deadline; File::lock would block past that deadline.
+                // ast-grep-ignore: no-polling-timer
                 std::thread::sleep(remaining.min(Duration::from_millis(50)));
             }
             Err(TryLockError::Error(error)) => {

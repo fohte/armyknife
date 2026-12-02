@@ -8,6 +8,7 @@ import {
   isSessionOperationConfirmed,
   requiresStateConfirmation,
   type SessionOperation,
+  type SessionOperationError,
   sessionOperationKey,
   submitSessionOperation,
 } from '#session-operations'
@@ -129,6 +130,25 @@ const requests: {
     },
   },
   {
+    name: 'wait for selected blockers before returning a session',
+    operation: {
+      type: 'later_until_done',
+      sessionId: 'test-session',
+      targets: [
+        'task-dependency',
+        'https://github.com/example-org/sample-repository/pull/23',
+      ],
+    },
+    path: 'later',
+    body: {
+      preset: 'until_done',
+      targets: [
+        'task-dependency',
+        'https://github.com/example-org/sample-repository/pull/23',
+      ],
+    },
+  },
+  {
     name: 'return session now',
     operation: { type: 'back_now', sessionId: 'test-session' },
     path: 'later',
@@ -145,6 +165,32 @@ const requests: {
     body: { keepWorktree: false },
   },
   {
+    name: 'discard a confirmed worktree snapshot while closing a session',
+    operation: {
+      type: 'close',
+      sessionId: 'test-session',
+      keepWorktree: false,
+      stopAndClose: true,
+      discard: {
+        path: '/workspace/sample-worktree',
+        branch: 'feature/sample-change',
+        changes: [{ status: 'M', path: 'src/sample.ts' }],
+        commits: ['sample-sha'],
+      },
+    },
+    path: 'close',
+    body: {
+      keepWorktree: false,
+      stopAndClose: true,
+      discard: {
+        path: '/workspace/sample-worktree',
+        branch: 'feature/sample-change',
+        changes: [{ status: 'M', path: 'src/sample.ts' }],
+        commits: ['sample-sha'],
+      },
+    },
+  },
+  {
     name: 'focus terminal',
     operation: { type: 'focus', sessionId: 'test-session' },
     path: 'focus',
@@ -153,6 +199,11 @@ const requests: {
     name: 'resume session',
     operation: { type: 'resume', sessionId: 'test-session' },
     path: 'resume',
+  },
+  {
+    name: 'retry a stuck session resume',
+    operation: { type: 'resume_retry', sessionId: 'test-session' },
+    path: 'resume/retry',
   },
   {
     name: 'interrupt session',
@@ -589,6 +640,25 @@ const operationFactories: [
     },
   ],
   [
+    'Later until done',
+    'later',
+    {
+      preset: 'until_done',
+      targets: [
+        'task-dependency',
+        'https://github.com/example-org/sample-repository/pull/23',
+      ],
+    },
+    {
+      type: 'later_until_done',
+      sessionId: session.id,
+      targets: [
+        'task-dependency',
+        'https://github.com/example-org/sample-repository/pull/23',
+      ],
+    },
+  ],
+  [
     'Back now',
     'later',
     { preset: 'back_now' },
@@ -602,6 +672,12 @@ const operationFactories: [
   ],
   ['terminal focus', 'focus', {}, { type: 'focus', sessionId: session.id }],
   ['resume', 'resume', {}, { type: 'resume', sessionId: session.id }],
+  [
+    'retry resume',
+    'resume/retry',
+    {},
+    { type: 'resume_retry', sessionId: session.id },
+  ],
   ['interrupt', 'interrupt', {}, { type: 'interrupt', sessionId: session.id }],
   [
     'title change',
@@ -863,6 +939,22 @@ it.each(operationFactories)(
   },
 )
 
+it.each([
+  { name: 'empty', targets: [] },
+  { name: 'blank', targets: ['   '] },
+  { name: 'non-string', targets: [42] },
+])('rejects Later until done with $name targets', ({ targets }) => {
+  const actual = createSessionOperation(session.id, 'later', {
+    preset: 'until_done',
+    targets,
+  }).match(
+    (operation) => ({ operation }),
+    (error) => ({ error: error.message }),
+  )
+
+  expect(actual).toEqual({ error: 'Invalid Later until done operation' })
+})
+
 it('keeps confirmation waiters distinct for different target values', () => {
   const taskA: SessionOperation = {
     type: 'primary_task',
@@ -904,6 +996,28 @@ it('keeps confirmation waiters distinct for different target values', () => {
     ...previewA,
     commands: ['printf b'],
   }
+  const waitTargetsA: SessionOperation = {
+    type: 'later_until_done',
+    sessionId: session.id,
+    targets: [
+      'task-a',
+      'https://github.com/example-org/sample-repository/pull/23',
+    ],
+  }
+  const waitTargetsSameInDifferentOrder: SessionOperation = {
+    ...waitTargetsA,
+    targets: [
+      'https://github.com/example-org/sample-repository/pull/23',
+      'task-a',
+    ],
+  }
+  const waitTargetsB: SessionOperation = {
+    ...waitTargetsA,
+    targets: [
+      'task-b',
+      'https://github.com/example-org/sample-repository/pull/23',
+    ],
+  }
   const keys = () => [
     sessionOperationKey(taskA),
     sessionOperationKey(taskB),
@@ -915,6 +1029,9 @@ it('keeps confirmation waiters distinct for different target values', () => {
     sessionOperationKey(unfoldedTodo),
     sessionOperationKey(previewA),
     sessionOperationKey(previewB),
+    sessionOperationKey(waitTargetsA),
+    sessionOperationKey(waitTargetsSameInDifferentOrder),
+    sessionOperationKey(waitTargetsB),
   ]
 
   expect(keys()).toEqual([
@@ -928,6 +1045,9 @@ it('keeps confirmation waiters distinct for different target values', () => {
     'test-session:todo_fold:4:false',
     'test-session:command_preview:["Run `! printf a`.",["printf a"]]',
     'test-session:command_preview:["Run `! printf a`.",["printf b"]]',
+    `${session.id}:later_until_done:["https://github.com/example-org/sample-repository/pull/23","task-a"]`,
+    `${session.id}:later_until_done:["https://github.com/example-org/sample-repository/pull/23","task-a"]`,
+    `${session.id}:later_until_done:["https://github.com/example-org/sample-repository/pull/23","task-b"]`,
   ])
 })
 
@@ -1010,6 +1130,88 @@ it.each(requests.filter(({ response }) => response !== undefined))(
   },
 )
 
+it('returns current close checks when a confirmed discard no longer matches', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json(
+        {
+          error: 'The worktree changed after confirmation.',
+          code: 'close_checks_changed',
+          checks: {
+            path: '/workspace/sample-worktree',
+            files: ['src/sample.ts', 'tmp/new-output.log'],
+            changes: [
+              { status: 'M', path: 'src/sample.ts' },
+              { status: '??', path: 'tmp/new-output.log' },
+            ],
+            commits: [
+              { sha: 'sample-sha', subject: 'add sample behavior' },
+              { sha: 'new-sample-sha', subject: 'add another sample behavior' },
+            ],
+            commitInspectionUnavailable: false,
+            branch: 'feature/sample-change',
+            merged: true,
+            reason: null,
+            processes: [],
+            processInspectionUnavailable: false,
+          },
+        },
+        { status: 409 },
+      ),
+    ),
+  )
+
+  const result = await submitSessionOperation({
+    type: 'close',
+    sessionId: session.id,
+    keepWorktree: false,
+    stopAndClose: true,
+    discard: {
+      path: '/workspace/sample-worktree',
+      branch: 'feature/sample-change',
+      changes: [{ status: 'M', path: 'src/sample.ts' }],
+      commits: ['sample-sha'],
+    },
+  })
+  const actual = result.match(
+    () => ({ type: 'success' as const }),
+    (error) => {
+      const operationError = error as SessionOperationError
+      return {
+        type: 'error' as const,
+        message: operationError.message,
+        code: operationError.code,
+        checks: operationError.checks,
+      }
+    },
+  )
+
+  expect(actual).toEqual({
+    type: 'error',
+    message: 'The worktree changed after confirmation.',
+    code: 'close_checks_changed',
+    checks: {
+      path: '/workspace/sample-worktree',
+      files: ['src/sample.ts', 'tmp/new-output.log'],
+      changes: [
+        { status: 'M', path: 'src/sample.ts' },
+        { status: '??', path: 'tmp/new-output.log' },
+      ],
+      commits: [
+        { sha: 'sample-sha', subject: 'add sample behavior' },
+        { sha: 'new-sample-sha', subject: 'add another sample behavior' },
+      ],
+      commitInspectionUnavailable: false,
+      branch: 'feature/sample-change',
+      merged: true,
+      reason: null,
+      processes: [],
+      processInspectionUnavailable: false,
+    },
+  })
+})
+
 it('returns a direct review action failure with its updated revision', async () => {
   const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
     Response.json({
@@ -1047,6 +1249,101 @@ it('returns a direct review action failure with its updated revision', async () 
     revision: 'fixture-updated-revision',
   })
 })
+
+it.each([
+  {
+    code: 'review_document_changed',
+    responseError:
+      'This draft changed after it was opened. Refresh the draft and try the action again.',
+    expected:
+      'This draft changed after it was opened. Refresh the draft and try the action again.',
+  },
+  {
+    code: 'review_action_conflict',
+    responseError:
+      'This review action conflicts with the current action state. Wait for it to finish, then retry.',
+    expected:
+      'This review action conflicts with the current action state. Wait for it to finish, then retry.',
+  },
+])('explains a review document action conflict ($code)', async (testCase) => {
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        Response.json(
+          { code: testCase.code, error: testCase.responseError },
+          { status: 409 },
+        ),
+      ),
+  )
+
+  const result = await submitSessionOperation({
+    type: 'review_document_action',
+    sessionId: session.id,
+    id: 'fixture-review-document',
+    revision: 'fixture-original-revision',
+    frontmatter: { submit: true },
+    body: 'Example pull request',
+    action: 'create_pr',
+  })
+  const actual = result.match(
+    () => ({ type: 'success' as const }),
+    (error) => ({ type: 'error' as const, message: error.message }),
+  )
+
+  expect(actual).toEqual({ type: 'error', message: testCase.expected })
+})
+
+it.each([
+  {
+    name: 'save',
+    type: 'review_document_save' as const,
+  },
+  {
+    name: 'finish',
+    type: 'review_document_finish' as const,
+  },
+])(
+  'preserves the revision conflict code when $name fails',
+  async ({ type }) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockResolvedValue(
+        Response.json(
+          {
+            code: 'review_document_changed',
+            error: 'The saved draft has a newer revision.',
+          },
+          { status: 409 },
+        ),
+      ),
+    )
+
+    const result = await submitSessionOperation({
+      type,
+      sessionId: session.id,
+      id: 'fixture-review-document',
+      revision: 'fixture-original-revision',
+      frontmatter: { submit: true },
+      body: 'Example draft',
+    })
+    const actual = result.match(
+      () => ({ type: 'success' as const }),
+      (error) => ({
+        type: 'error' as const,
+        code: 'code' in error ? (error.code ?? null) : null,
+        message: error.message,
+      }),
+    )
+
+    expect(actual).toEqual({
+      type: 'error',
+      code: 'review_document_changed',
+      message: 'The saved draft has a newer revision.',
+    })
+  },
+)
 
 it('marks a stale PR target failure as non-retryable', async () => {
   vi.stubGlobal(
@@ -1123,6 +1420,23 @@ const sessionReducerCases: [
     ],
   ],
   [
+    'waits in Later until selected blockers are resolved',
+    {
+      type: 'later_until_done',
+      sessionId: session.id,
+      targets: ['task-dependency'],
+    },
+    [session],
+    [
+      {
+        ...session,
+        category: 'later',
+        categoryWhenNotLater: 'needs_action',
+        laterUntil: null,
+      },
+    ],
+  ],
+  [
     'returns from Later',
     { type: 'back_now', sessionId: session.id },
     [
@@ -1173,6 +1487,22 @@ it.each(sessionReducerCases)(
     expect(applySessionOperation(base, operation)).toEqual(expected)
   },
 )
+
+it('keeps unaffected session objects during an optimistic session operation', () => {
+  const untouchedSession = { ...session, id: 'untouched-session' }
+  const sessions = [session, untouchedSession]
+  const projectedSessions = applySessionOperation(sessions, {
+    type: 'title',
+    sessionId: session.id,
+    title: 'Updated task',
+  })
+
+  const identity = () => [
+    projectedSessions[0] === sessions[0],
+    projectedSessions[1] === sessions[1],
+  ]
+  expect(identity()).toEqual([false, true])
+})
 
 const conversationReducerCases: [
   string,
@@ -1659,6 +1989,33 @@ const sessionListConfirmationCases: [
     false,
   ],
   [
+    'confirms Later until done from a session with no deadline',
+    {
+      type: 'later_until_done',
+      sessionId: session.id,
+      targets: ['task-dependency'],
+    },
+    [
+      {
+        ...session,
+        category: 'later',
+        categoryWhenNotLater: 'needs_action',
+        laterUntil: null,
+      },
+    ],
+    true,
+  ],
+  [
+    'keeps Later until done pending while the session remains active',
+    {
+      type: 'later_until_done',
+      sessionId: session.id,
+      targets: ['task-dependency'],
+    },
+    [session],
+    false,
+  ],
+  [
     'confirms Back now after the session leaves Later',
     { type: 'back_now', sessionId: session.id },
     [session],
@@ -1738,6 +2095,16 @@ it('does not wait for state confirmation when clearing a manual title', () => {
       title: '  ',
     }),
   ).toEqual(false)
+})
+
+it('waits for session list confirmation when applying Later until done', () => {
+  expect(
+    requiresStateConfirmation({
+      type: 'later_until_done',
+      sessionId: session.id,
+      targets: ['task-dependency'],
+    }),
+  ).toEqual(true)
 })
 
 it.each([

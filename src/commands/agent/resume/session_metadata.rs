@@ -182,6 +182,7 @@ mod tests {
             owner: "concurrent-owner".to_string(),
             repo: "concurrent-repo".to_string(),
             branch: "concurrent-branch".to_string(),
+            worktree_path: None,
             checklist_item_id: None,
         }
     }
@@ -196,6 +197,7 @@ mod tests {
             owner: "captured-owner".to_string(),
             repo: "captured-repo".to_string(),
             branch: "captured-branch".to_string(),
+            worktree_path: None,
             checklist_item_id: None,
         })
     }
@@ -265,6 +267,7 @@ mod tests {
                     "owner": "sample-owner",
                     "repo": "sample-repo",
                     "branch": "sample-branch",
+                    "worktree_path": "/workspace/sample-worktree",
                     "checklist_item_id": "sample-item"
                 },
                 "cwd": "/workspace/resume",

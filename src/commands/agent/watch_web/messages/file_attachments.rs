@@ -76,8 +76,77 @@ fn chat_item_timestamp(message: &ChatItem) -> Option<DateTime<FixedOffset>> {
         | ChatItem::UserWithContent { timestamp, .. }
         | ChatItem::Peer { timestamp, .. }
         | ChatItem::Event { timestamp, .. }
+        | ChatItem::LaterUntilDoneEvent { timestamp, .. }
         | ChatItem::FileAttachment { timestamp, .. } => timestamp.as_deref(),
         _ => None,
     }?;
     DateTime::parse_from_rfc3339(timestamp).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{TimeZone, Utc};
+    use rstest::rstest;
+
+    use super::super::super::file_attachments::ChatFile;
+    use super::super::FileAttachmentOrigin;
+    use super::merge_stored_files;
+    use crate::commands::agent::file_attachment_support::FilePreviewType;
+    use crate::commands::agent::store::AgentFile;
+    use crate::commands::agent::watch_web::messages::{ChatItem, UserContentPart};
+
+    #[rstest]
+    #[case::user(ChatItem::User {
+        id: Some("fixture-user-record".to_owned()),
+        text: "A fictional request.".to_owned(),
+        rewind_id: Some("fixture-user-record".to_owned()),
+        from: None,
+        timestamp: Some("2026-06-01T12:05:00+00:00".to_owned()),
+        queued_prompt_id: None,
+    })]
+    #[case::user_with_content(ChatItem::UserWithContent {
+        content: vec![UserContentPart::Text {
+            text: "A fictional request.".to_owned(),
+        }],
+        id: Some("fixture-user-record".to_owned()),
+        rewind_id: Some("fixture-user-record".to_owned()),
+        from: None,
+        timestamp: Some("2026-06-01T12:05:00+00:00".to_owned()),
+        queued_prompt_id: None,
+    })]
+    fn stored_files_precede_id_bearing_user_messages(#[case] message: ChatItem) {
+        let file_created_at = Utc.with_ymd_and_hms(2026, 6, 1, 12, 4, 0).single().unwrap();
+        let file = AgentFile {
+            id: "fixture-file-id".to_owned(),
+            position: 0,
+            name: "fixture.txt".to_owned(),
+            caption: None,
+            mime_type: None,
+            size: 14,
+            created_at: file_created_at,
+        };
+        let mut messages = vec![message.clone()];
+
+        merge_stored_files("fixture-session", &[file], None, &mut messages);
+
+        assert_eq!(
+            messages,
+            vec![
+                ChatItem::FileAttachment {
+                    files: vec![ChatFile {
+                        name: "fixture.txt".to_owned(),
+                        source: "/api/sessions/fixture-session/files/fixture-file-id".to_owned(),
+                        size: 14,
+                        is_image: false,
+                        preview_type: FilePreviewType::Download,
+                        available: true,
+                    }],
+                    caption: None,
+                    origin: FileAttachmentOrigin::Stored,
+                    timestamp: Some(file_created_at.to_rfc3339()),
+                },
+                message,
+            ],
+        );
+    }
 }

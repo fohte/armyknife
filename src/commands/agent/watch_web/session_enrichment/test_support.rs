@@ -28,7 +28,7 @@ pub(super) fn cache_with_fetchers(
 }
 
 pub(super) fn metadata(session_ids: HashSet<String>) -> SessionTaskMetadata {
-    let links = session_ids
+    let links: HashMap<String, Vec<SessionTask>> = session_ids
         .into_iter()
         .map(|session_id| {
             let task_id = format!("task-{session_id}");
@@ -41,8 +41,12 @@ pub(super) fn metadata(session_ids: HashSet<String>) -> SessionTaskMetadata {
         priorities: HashMap::new(),
         priority_order: HashMap::new(),
         task_projects: HashMap::new(),
+        task_project_ids: HashMap::new(),
         project_names: HashMap::new(),
         github_links: HashMap::new(),
+        blockers: HashMap::new(),
+        refreshed_task_ids: None,
+        task_details_refresh_failed: false,
     }
 }
 
@@ -112,6 +116,7 @@ pub(super) fn session_with_branch_name(session_id: &str, branch: &str) -> Sessio
             owner: "example-owner".to_string(),
             repo: "example-repository".to_string(),
             branch: branch.to_string(),
+            worktree_path: None,
             checklist_item_id: None,
         }),
     )

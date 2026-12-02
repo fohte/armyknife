@@ -34,7 +34,9 @@ pub enum ProposalCommands {
 
 The title and each option label are required. There must be 2 to 9 options,
 and at most one option may be recommended. Optional fields are summary,
-description, pros, cons, and recommended."#
+description, pros, cons, and recommended.
+
+The summary and option descriptions shown on the card can embed local PNG, JPEG, GIF, or WebP images using `![](<absolute path>)`."#
     )]
     Add(AddArgs),
     /// Replace one of this session's pending proposals from JSON read from stdin
@@ -143,7 +145,13 @@ fn withdraw_proposal(
     let comment = comment.map(str::trim).filter(|comment| !comment.is_empty());
     let _proposal_lock = store::lock_agent_proposal_resolution_from(sessions_dir, session_id, seq)?;
     ensure!(
-        store::resolve_agent_proposal_from(sessions_dir, session_id, seq, comment)?,
+        store::resolve_agent_proposal_from_with_reason(
+            sessions_dir,
+            session_id,
+            seq,
+            comment,
+            store::WithdrawalReason::Manual,
+        )?,
         "proposal is already resolved or does not exist"
     );
     Ok(())

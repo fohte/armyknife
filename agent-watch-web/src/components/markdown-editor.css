@@ -1,0 +1,35 @@
+.review-document-editor {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.review-document-editor .cm-editor {
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  color: #e1e4e8;
+  background: transparent;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.review-document-editor .cm-scroller {
+  height: 100%;
+  overflow: auto;
+}
+
+.review-document-editor .cm-content {
+  padding: 10px 12px;
+  caret-color: #fafafa;
+}
+
+.review-document-editor .cm-line {
+  overflow-wrap: anywhere;
+}
+
+.review-document-editor .cm-focused {
+  outline: 2px solid #3f3f46;
+  outline-offset: -2px;
+}

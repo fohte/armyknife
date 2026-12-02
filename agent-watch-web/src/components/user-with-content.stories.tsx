@@ -28,6 +28,24 @@ export const ImageAppearsBetweenUserText: Story = {
   name: 'The user message shows an image between its text',
 }
 
+export const FirstMessageShowsBoundedImage: Story = {
+  name: 'The first message shows a large attached image as a bounded thumbnail below its text',
+  args: {
+    message: {
+      type: 'user_with_content',
+      content: [
+        { type: 'text', text: 'Inspect this screenshot.' },
+        {
+          type: 'image',
+          source:
+            'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221200%22 height=%22900%22%3E%3Crect width=%221200%22 height=%22900%22 fill=%22%23dbeafe%22/%3E%3C/svg%3E',
+          available: true,
+        },
+      ],
+    },
+  },
+}
+
 export const ExpiredImageIsExplained: Story = {
   name: 'The user message explains that its image is no longer available',
   args: {
@@ -53,6 +71,39 @@ export const TextOnlyMessageIsDisplayed: Story = {
       text: 'Please rerun the example check.',
     },
   },
+}
+
+export const UserMessageActionsAreVisible: Story = {
+  name: 'The user toolbar stays above a full-width first line',
+  args: {
+    message: {
+      type: 'user',
+      id: 'message-fixture',
+      text: 'A fictional user message continues across the conversation column so its first line reaches the far right edge without losing any characters.',
+    },
+    sessionId: 'session-fixture',
+    messageActionsOpen: true,
+  },
+}
+
+export const PhoneUserMessageActionsAreVisible: Story = {
+  name: 'The phone user message shows its copy menu after a tap',
+  args: {
+    isMobile: true,
+    message: {
+      type: 'user',
+      id: 'message-fixture',
+      text: 'Please inspect the example output.',
+    },
+    sessionId: 'session-fixture',
+    messageActionsOpen: true,
+    messageActionsIndex: 0,
+  },
+  render: (args) => (
+    <div style={{ padding: '54px 10px 10px' }}>
+      <UserWithContent {...args} />
+    </div>
+  ),
 }
 
 export const NavigationTargetIsHighlighted: Story = {
@@ -133,6 +184,218 @@ export const QueuedPromptShowsItsImage: Story = {
           available: true,
         },
       ],
+    },
+  },
+}
+
+export const UndeliveredResend: Story = {
+  name: 'An undelivered message offers resend and discard',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-undelivered-message',
+      undelivered: true,
+    },
+    undelivered: {
+      state: 'resend',
+      messageIds: ['fixture-undelivered-message'],
+      onResend: () => undefined,
+      onDiscard: () => undefined,
+    },
+  },
+}
+
+export const NoUndeliveredPrompt: Story = {
+  name: 'A queued message without an undelivered marker keeps its queued label',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+    },
+    undelivered: { state: 'no' },
+  },
+}
+
+export const UndeliveredResumeAndResend: Story = {
+  name: 'An ended session offers resume and resend together',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-undelivered-message',
+      undelivered: true,
+    },
+    undelivered: {
+      state: 'resumeResend',
+      messageIds: ['fixture-undelivered-message'],
+      onResend: () => undefined,
+      onDiscard: () => undefined,
+    },
+  },
+}
+
+export const UndeliveredSessionCannotResume: Story = {
+  name: 'An ended session without resume capability keeps discard available',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-undelivered-message',
+      undelivered: true,
+    },
+    undelivered: {
+      state: 'resumeResend',
+      canResume: false,
+      messageIds: ['fixture-undelivered-message'],
+      onDiscard: () => undefined,
+    },
+  },
+}
+
+export const UndeliveredResending: Story = {
+  name: 'An undelivered message shows that resend is in progress',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-undelivered-message',
+      undelivered: true,
+    },
+    undelivered: { state: 'resending' },
+  },
+}
+
+export const EarlierUndeliveredMessageIsGrouped: Story = {
+  name: 'An earlier undelivered message leaves actions under the final message',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-undelivered-message',
+      undelivered: true,
+    },
+    undelivered: { state: 'grouped', count: 2 },
+  },
+}
+
+export const UndeliveredGroupResend: Story = {
+  name: 'The final undelivered message offers actions for two messages',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-last-message-id',
+      undelivered: true,
+    },
+    undelivered: {
+      state: 'resumeResend',
+      count: 2,
+      messageIds: ['fixture-first-message-id', 'fixture-last-message-id'],
+      onResend: () => undefined,
+      onDiscard: () => undefined,
+    },
+  },
+}
+
+export const UndeliveredError: Story = {
+  name: 'An undelivered message shows its resend error',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-undelivered-message',
+      undelivered: true,
+    },
+    undelivered: {
+      state: 'resend',
+      messageIds: ['fixture-undelivered-message'],
+      error: 'The attachment is unavailable.',
+      onResend: () => undefined,
+      onDiscard: () => undefined,
+    },
+  },
+}
+
+export const UndeliveredPhoneError: Story = {
+  name: 'The phone message shows its resend error between the text and the actions',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-undelivered-message',
+      undelivered: true,
+    },
+    isMobile: true,
+    undelivered: {
+      state: 'resend',
+      messageIds: ['fixture-undelivered-message'],
+      error: 'The attachment is unavailable.',
+      onResend: () => undefined,
+      onDiscard: () => undefined,
+    },
+  },
+}
+
+export const UndeliveredGroupResendStopped: Story = {
+  name: 'A grouped resend shows how many messages were not sent',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-last-message-id',
+      undelivered: true,
+    },
+    undelivered: {
+      state: 'resend',
+      count: 3,
+      messageIds: [
+        'fixture-first-message-id',
+        'fixture-middle-message-id',
+        'fixture-last-message-id',
+      ],
+      error:
+        'Resend stopped at message 2 of 3; 2 messages were not sent: The attachment is unavailable.',
+      onResend: () => undefined,
+      onDiscard: () => undefined,
+    },
+  },
+}
+
+export const UndeliveredPhoneActions: Story = {
+  name: 'The phone message gives resend and discard 44 pixel targets',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-undelivered-message',
+      undelivered: true,
+    },
+    isMobile: true,
+    undelivered: {
+      state: 'resumeResend',
+      messageIds: ['fixture-undelivered-message'],
+      onResend: () => undefined,
+      onDiscard: () => undefined,
+    },
+  },
+}
+
+export const UndeliveredPhoneDiscardOnly: Story = {
+  name: 'A phone message keeps one discard action full width',
+  args: {
+    message: {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Please rerun the fixture check.' }],
+      queuedPromptId: 'fixture-undelivered-message',
+      undelivered: true,
+    },
+    isMobile: true,
+    undelivered: {
+      state: 'resumeResend',
+      canResume: false,
+      messageIds: ['fixture-undelivered-message'],
+      onDiscard: () => undefined,
     },
   },
 }

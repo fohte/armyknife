@@ -1,59 +1,158 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import {
+  clearSessionAttachments,
+  useAttachments,
+} from '#components/use-attachments'
+import { useDraft } from '#components/use-composer-draft'
+import {
   getSessionDirectories,
-  getSessionModelOptions,
   getSessionSkillSuggestions,
-  launchSession,
+  type LaunchSessionRequest,
   type SessionDirectory,
   type SessionEngine,
-  type SessionModelOptions,
 } from '#new-session-api'
 import {
-  defaultEffortModelOption,
-  type NewSessionModelSelection,
-  reconcileModelSelection,
-} from '#new-session-selection'
+  decodeNewSessionDraft,
+  emptyNewSessionDraftFields,
+  encodeNewSessionDraft,
+  isDefaultNewSessionDraft,
+  NEW_SESSION_DRAFT_STORAGE_KEY,
+  type NewSessionDraftFields,
+} from '#new-session-draft'
+import type { NewSessionModelSelection } from '#new-session-selection'
 import type { SkillSuggestion } from '#types'
+import { useNewSessionModelOptions } from '#use-new-session-model-options'
+
+const NEW_SESSION_ATTACHMENT_SCOPE = 'new-session'
 
 export function useNewSession(active: boolean) {
-  const [directoryQuery, setDirectoryQuery] = useState('')
+  const {
+    attachments,
+    error: attachmentError,
+    hasLimitError,
+    isProcessingAttachments,
+    onPasteFiles,
+    removeAttachment,
+    sendWithAttachments,
+    clearError: clearAttachmentError,
+  } = useAttachments(NEW_SESSION_ATTACHMENT_SCOPE)
+  const [isPreparingLaunch, setIsPreparingLaunch] = useState(false)
+  const isPreparingLaunchRef = useRef(false)
+  const { draft: storedDraft, updateDraft } = useDraft(
+    NEW_SESSION_DRAFT_STORAGE_KEY,
+  )
+  const [initialDraft] = useState(() => decodeNewSessionDraft(storedDraft))
+  const [directoryQuery, setDirectoryQuery] = useState(
+    () => initialDraft?.directoryQuery ?? '',
+  )
   const [directories, setDirectories] = useState<SessionDirectory[]>([])
   const [selectedDirectory, setSelectedDirectory] =
-    useState<SessionDirectory | null>(null)
-  const [engine, setEngine] = useState<SessionEngine>('claude')
-  const [modelOptionsCache, setModelOptionsCache] = useState<
-    Partial<Record<SessionEngine, SessionModelOptions>>
-  >({})
-  const [isLoadingModelOptions, setIsLoadingModelOptions] = useState(false)
-  const [modelOptionsError, setModelOptionsError] = useState<string | null>(
-    null,
+    useState<SessionDirectory | null>(() => initialDraft?.directory ?? null)
+  const [engine, setEngine] = useState<SessionEngine>(
+    () => initialDraft?.engine ?? 'claude',
   )
   const [selections, setSelections] = useState<
     Record<SessionEngine, NewSessionModelSelection>
-  >({
-    claude: { model: null, effort: null },
-    codex: { model: null, effort: null },
-  })
-  const [worktree, setWorktree] = useState(false)
-  const [initialMessage, setInitialMessage] = useState('')
+  >(
+    () =>
+      initialDraft?.selections ?? {
+        claude: { model: null, effort: null },
+        codex: { model: null, effort: null },
+      },
+  )
+  const [worktree, setWorktree] = useState(
+    () => initialDraft?.worktree ?? false,
+  )
+  const [initialMessage, setInitialMessage] = useState(
+    () => initialDraft?.initialMessage ?? '',
+  )
   const [skillSuggestions, setSkillSuggestions] = useState<SkillSuggestion[]>(
     [],
   )
   const [isLoadingDirectories, setIsLoadingDirectories] = useState(false)
-  const [isStarting, setIsStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [restoredAt, setRestoredAt] = useState<string | null>(null)
+  const activeRef = useRef(false)
+  const lastFieldsRef = useRef(
+    JSON.stringify(
+      initialDraft === null
+        ? emptyNewSessionDraftFields()
+        : {
+            directory: initialDraft.directory,
+            directoryQuery: initialDraft.directoryQuery,
+            engine: initialDraft.engine,
+            selections: initialDraft.selections,
+            worktree: initialDraft.worktree,
+            initialMessage: initialDraft.initialMessage,
+          },
+    ),
+  )
   const requestSequence = useRef(0)
   const skillSuggestionsSequence = useRef(0)
-  const launchSequence = useRef(0)
   const selectionsRef = useRef(selections)
   selectionsRef.current = selections
+  const currentFields: NewSessionDraftFields = {
+    directory: selectedDirectory,
+    directoryQuery,
+    engine,
+    selections,
+    worktree,
+    initialMessage,
+  }
+  const draftFieldsRef = useRef(currentFields)
+  draftFieldsRef.current = currentFields
+
+  useEffect(() => {
+    if (active && !activeRef.current) {
+      setRestoredAt(decodeNewSessionDraft(storedDraft)?.savedAt ?? null)
+    }
+    activeRef.current = active
+  }, [active, storedDraft])
+
+  useEffect(() => {
+    const fields: NewSessionDraftFields = {
+      directory: selectedDirectory,
+      directoryQuery,
+      engine,
+      selections,
+      worktree,
+      initialMessage,
+    }
+    const serializedFields = JSON.stringify(fields)
+    if (serializedFields === lastFieldsRef.current) return
+    lastFieldsRef.current = serializedFields
+    if (isDefaultNewSessionDraft(fields)) {
+      updateDraft('')
+      return
+    }
+    const savedAt = new Date().toISOString()
+    updateDraft(encodeNewSessionDraft(fields, savedAt))
+  }, [
+    directoryQuery,
+    engine,
+    initialMessage,
+    selectedDirectory,
+    selections,
+    updateDraft,
+    worktree,
+  ])
 
   const updateSelection = useCallback(
-    (selectionEngine: SessionEngine, selection: NewSessionModelSelection) => {
+    (
+      selectionEngine: SessionEngine,
+      selection: NewSessionModelSelection,
+      persistDraft = true,
+    ) => {
       const nextSelections = {
         ...selectionsRef.current,
         [selectionEngine]: selection,
+      }
+      if (!persistDraft) {
+        lastFieldsRef.current = JSON.stringify({
+          ...draftFieldsRef.current,
+          selections: nextSelections,
+        })
       }
       selectionsRef.current = nextSelections
       setSelections(nextSelections)
@@ -61,36 +160,13 @@ export function useNewSession(active: boolean) {
     [],
   )
 
-  useEffect(() => {
-    if (!active) {
-      setModelOptionsCache({})
-      setIsLoadingModelOptions(false)
-      return
-    }
-    let current = true
-    setModelOptionsError(null)
-    setIsLoadingModelOptions(true)
-    void getSessionModelOptions(engine).match(
-      (options) => {
-        if (!current) return
-        setModelOptionsCache((cache) => ({ ...cache, [engine]: options }))
-        setIsLoadingModelOptions(false)
-        const reconciled = reconcileModelSelection(
-          selectionsRef.current[engine],
-          options,
-        )
-        updateSelection(engine, reconciled)
-      },
-      (error) => {
-        if (!current) return
-        setIsLoadingModelOptions(false)
-        setModelOptionsError(error.message)
-      },
-    )
-    return () => {
-      current = false
-    }
-  }, [active, engine, updateSelection])
+  const {
+    engineOptions,
+    chooseModelFor,
+    chooseEffortFor,
+    retryFailedModelOptionsFor,
+    resetModelOptions,
+  } = useNewSessionModelOptions(active, selections, updateSelection)
 
   useEffect(() => {
     if (!active) return
@@ -148,17 +224,15 @@ export function useNewSession(active: boolean) {
     }
   }, [active, engine, selectedDirectory?.path])
 
-  const reset = useCallback(() => {
-    requestSequence.current += 1
-    skillSuggestionsSequence.current += 1
-    launchSequence.current += 1
+  const clearDraft = useCallback(() => {
+    clearSessionAttachments(NEW_SESSION_ATTACHMENT_SCOPE)
+    clearAttachmentError()
+    const emptyFields = emptyNewSessionDraftFields()
+    lastFieldsRef.current = JSON.stringify(emptyFields)
+    updateDraft('')
     setDirectoryQuery('')
-    setDirectories([])
     setSelectedDirectory(null)
     setEngine('claude')
-    setModelOptionsCache({})
-    setIsLoadingModelOptions(false)
-    setModelOptionsError(null)
     const emptySelections = {
       claude: { model: null, effort: null },
       codex: { model: null, effort: null },
@@ -167,42 +241,27 @@ export function useNewSession(active: boolean) {
     setSelections(emptySelections)
     setWorktree(false)
     setInitialMessage('')
+    setError(null)
+    setRestoredAt(null)
+  }, [clearAttachmentError, updateDraft])
+
+  const reset = useCallback(() => {
+    requestSequence.current += 1
+    skillSuggestionsSequence.current += 1
+    clearDraft()
+    setDirectories([])
+    resetModelOptions()
     setSkillSuggestions([])
     setIsLoadingDirectories(false)
-    setIsStarting(false)
-    setError(null)
-  }, [])
+  }, [clearDraft, resetModelOptions])
 
-  const changeEngine = useCallback((nextEngine: SessionEngine) => {
-    setEngine(nextEngine)
-  }, [])
-
-  const chooseModel = useCallback(
-    (model: string | null) => {
-      const selection = selectionsRef.current[engine]
-      const options = modelOptionsCache[engine]
-      const target =
-        model === null
-          ? options === undefined
-            ? undefined
-            : defaultEffortModelOption(options)
-          : options?.models.find((option) => option.id === model)
-      const effort =
-        selection.effort !== null &&
-        target !== undefined &&
-        !target.efforts.includes(selection.effort)
-          ? null
-          : selection.effort
-      updateSelection(engine, { model, effort })
+  const changeEngine = useCallback(
+    (nextEngine: SessionEngine) => {
+      if (nextEngine === engine) return
+      setEngine(nextEngine)
+      retryFailedModelOptionsFor(nextEngine)
     },
-    [engine, modelOptionsCache, updateSelection],
-  )
-
-  const chooseEffort = useCallback(
-    (effort: string | null) => {
-      updateSelection(engine, { ...selectionsRef.current[engine], effort })
-    },
-    [engine, updateSelection],
+    [engine, retryFailedModelOptionsFor],
   )
 
   const chooseDirectory = useCallback((directory: SessionDirectory | null) => {
@@ -213,87 +272,93 @@ export function useNewSession(active: boolean) {
 
   const start = useCallback(
     async (
-      onLaunched: (launchId: string) => void,
+      onStart: (request: LaunchSessionRequest) => void,
       engineOverride?: SessionEngine,
     ) => {
-      if (selectedDirectory === null || isStarting) return
+      if (selectedDirectory === null) return
+      if (
+        isProcessingAttachments ||
+        hasLimitError ||
+        isPreparingLaunchRef.current
+      ) {
+        return
+      }
       const launchEngine = engineOverride ?? engine
       const launchSelection = selectionsRef.current[launchEngine]
       const launchModel = launchSelection.model
-      const launchOptions = modelOptionsCache[launchEngine]
+      const launchOptions = engineOptions[launchEngine].modelOptions
       const chosenModel = launchOptions?.models.find(
         (option) => option.id === launchModel,
       )
       const launchEffort =
         launchSelection.effort ??
         (launchModel === null ? null : (chosenModel?.defaultEffort ?? null))
-      const sequence = launchSequence.current + 1
-      launchSequence.current = sequence
       setError(null)
-      setIsStarting(true)
-      const result = await launchSession({
+      const request: LaunchSessionRequest = {
         directory: selectedDirectory.path,
         engine: launchEngine,
         worktree,
         ...(launchModel === null ? {} : { model: launchModel }),
         ...(launchEffort === null ? {} : { reasoningEffort: launchEffort }),
         initialMessage,
-      })
-      if (launchSequence.current !== sequence) return
-      result.match(
-        ({ launchId }) => {
-          onLaunched(launchId)
-        },
-        (launchError) => {
-          setError(launchError.message)
-        },
-      )
-      setIsStarting(false)
+      }
+      if (attachments.length === 0) {
+        onStart(request)
+        return
+      }
+      isPreparingLaunchRef.current = true
+      setIsPreparingLaunch(true)
+      try {
+        await sendWithAttachments((encodedAttachments) => {
+          onStart({ ...request, attachments: [...encodedAttachments] })
+          return Promise.resolve(true)
+        })
+      } finally {
+        isPreparingLaunchRef.current = false
+        setIsPreparingLaunch(false)
+      }
     },
     [
+      attachments,
       engine,
+      engineOptions,
+      hasLimitError,
       initialMessage,
-      isStarting,
-      modelOptionsCache,
+      isProcessingAttachments,
       selectedDirectory,
+      sendWithAttachments,
       worktree,
     ],
   )
-
-  const modelOptions = modelOptionsCache[engine] ?? null
-  const { model: selectedModel, effort: selectedEffort } = selections[engine]
-  const activeModel = modelOptions?.models.find(
-    (option) => option.id === selectedModel,
-  )
-  const defaultModel =
-    modelOptions === null ? undefined : defaultEffortModelOption(modelOptions)
-  const activeModelOption = selectedModel === null ? defaultModel : activeModel
 
   return {
     directoryQuery,
     directories,
     selectedDirectory,
     engine,
-    modelOptions,
-    isLoadingModelOptions,
-    modelOptionsError,
-    selectedModel,
-    selectedEffort,
-    activeModelOption,
+    engineOptions,
     worktree,
     initialMessage,
+    attachments,
+    attachmentError,
+    isProcessingAttachments,
+    isPreparingLaunch,
+    restoredAt,
     skillSuggestions,
     isLoadingDirectories,
-    isStarting,
     error,
+    setLaunchError: setError,
     setDirectoryQuery,
     chooseDirectory,
     setEngine: changeEngine,
-    chooseModel,
-    setSelectedEffort: chooseEffort,
+    chooseModelFor,
+    chooseEffortFor,
     setWorktree,
     setInitialMessage,
+    addAttachments: onPasteFiles,
+    removeAttachment,
     start,
+    clearDraft,
     reset,
   }
 }

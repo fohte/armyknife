@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 import { AppWorkspace } from '#app-workspace'
 import {
@@ -12,17 +12,20 @@ import {
   useAgentUsageContext,
 } from '#components/agent-usage-context'
 import { SessionConversationCacheProvider } from '#components/session-conversation-cache'
-import { SessionElapsedStartedAtProvider } from '#components/session-elapsed-context'
-import { startFreezeProfiler } from '#freeze-profiler'
+import {
+  createSessionElapsedStore,
+  SessionElapsedStoreProvider,
+} from '#components/session-elapsed-context'
 import { useMobileLayout, useSessionMobileNavigation } from '#mobile-layout'
-import { findLaunchedSession } from '#new-session-navigation'
-import { startSessionFeed } from '#session-feed'
 import { useSessionHistory } from '#session-history'
-import { useSessionKeyboardNavigation } from '#session-keyboard-navigation'
 import { SessionOperationProvider } from '#session-operation-context'
 import type { Session } from '#types'
+import { useAppSessionClose } from '#use-app-session-close'
+import { useAppSessionFeed } from '#use-app-session-feed'
+import { useAppSessionNavigationEffects } from '#use-app-session-navigation-effects'
 import { useAppSessionOperations } from '#use-app-session-operations'
 import { useAppSessionProjection } from '#use-app-session-projection'
+import { useAppWindowEffects } from '#use-app-window-effects'
 import { useComposerFocus } from '#use-composer-focus'
 import { useInboxSort } from '#use-inbox-sort'
 import { useLaterDeadlineClock } from '#use-later-deadline-clock'
@@ -30,8 +33,9 @@ import { useLaterSessionActions } from '#use-later-session-actions'
 import { useNewSession } from '#use-new-session'
 import { useNewSessionNavigation } from '#use-new-session-navigation'
 import { usePendingMergeRetryNavigation } from '#use-pending-merge-retry-navigation'
-import { useSessionClose } from '#use-session-close'
+import { useSessionLaunch } from '#use-session-launch'
 import { useSessionRefreshRevisions } from '#use-session-refresh-revisions'
+import { useWaitPalette } from '#use-wait-palette'
 
 export function App() {
   return (
@@ -50,23 +54,7 @@ export function App() {
 function AppContent() {
   const { onUsage, onUsageError } = useAgentUsageContext()
 
-  useEffect(() => startFreezeProfiler(), [])
-
-  useEffect(() => {
-    const preventFileNavigation = (event: DragEvent) => {
-      if (!Array.from(event.dataTransfer?.types ?? []).includes('Files')) {
-        return
-      }
-      event.preventDefault()
-    }
-
-    window.addEventListener('dragover', preventFileNavigation, true)
-    window.addEventListener('drop', preventFileNavigation, true)
-    return () => {
-      window.removeEventListener('dragover', preventFileNavigation, true)
-      window.removeEventListener('drop', preventFileNavigation, true)
-    }
-  }, [])
+  useAppWindowEffects()
 
   const {
     isMobile,
@@ -78,6 +66,7 @@ function AppContent() {
     setDoneExpanded,
   } = useMobileLayout()
   const [sessions, setSessions] = useState<Session[]>([])
+  const [sessionElapsedStore] = useState(createSessionElapsedStore)
   const {
     pendingOperations,
     optimisticSessions,
@@ -85,21 +74,28 @@ function AppContent() {
     runSessionOperation,
     recordSessionSnapshot,
   } = useAppSessionOperations(sessions)
-  const { nowMs, setNowMs } = useLaterDeadlineClock(optimisticSessions)
+  const { nowMs } = useLaterDeadlineClock(optimisticSessions)
   const [workTypeNavLabels, setWorkTypeNavLabels] = useState<
     Record<string, string>
   >({})
   const { sessionRevisions, recordSessionChanges } =
     useSessionRefreshRevisions()
+  const notifyReviewDocumentsChanged = useCallback(() => {
+    window.dispatchEvent(new Event('review-documents-changed'))
+  }, [])
   const [sessionsReceivedAt, setSessionsReceivedAt] = useState(() => Date.now())
   const {
     selectedId,
+    messageId,
+    linkedMessageRequestId,
     view,
     conversationOpen: mobileConversationOpen,
     newSessionMode,
     backFromNewSession,
     backToInbox,
+    clearLinkedMessage,
     navigate,
+    navigateToMessage,
     replaceNewSessionWithSession,
   } = useSessionHistory()
   const {
@@ -115,7 +111,6 @@ function AppContent() {
   const [inboxFilterQuery, setInboxFilterQuery] = useState('')
   const [statusPanelOpen, setStatusPanelOpen] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
-  const [pendingLaunchId, setPendingLaunchId] = useState<string | null>(null)
   const [manualInboxCollapsed, setManualInboxCollapsed] = useState<
     boolean | null
   >(null)
@@ -141,6 +136,7 @@ function AppContent() {
   const {
     sessionsWithElapsedTime,
     todaySessions,
+    inboxSessions,
     orderedSessions,
     navigableSessions,
     savedViews,
@@ -149,6 +145,7 @@ function AppContent() {
     needsActionCount,
   } = useAppSessionProjection({
     optimisticSessions,
+    elapsedStartedAtForSession: sessionElapsedStore.getStartedAt,
     nowMs,
     inboxFilterQuery,
     laterExpanded,
@@ -163,27 +160,21 @@ function AppContent() {
     setShowAllInProgress,
     setShowAllWaiting,
   })
-  const lastScrollContext = useRef<{
-    selectedId: string | null
-    sort: typeof inboxSort.sort
-    filterQuery: string
-    rowVisible: boolean
-  }>({
-    selectedId: null,
-    sort: inboxSort.sort,
-    filterQuery: inboxFilterQuery,
-    rowVisible: false,
-  })
   const {
     laterSessionId,
     laterTimes,
     laterTimesError,
     laterSubmissionInFlight,
     laterMutationPending,
+    waitPaletteSubmissionError,
+    waitPaletteOpen,
     openLater,
     closeLater,
+    openWaitPalette,
+    closeWaitPalette,
     submitLater,
     submitBackNow,
+    submitWaitForTargets,
   } = useLaterSessionActions({
     isMobile,
     sessions,
@@ -202,6 +193,7 @@ function AppContent() {
     selectSession,
     openConversation,
     openSessionInInbox,
+    openMessageInInbox,
     openTodaySession,
     focusSession,
     pendingFocusSessionId,
@@ -211,6 +203,7 @@ function AppContent() {
     sessions: sessionsWithElapsedTime,
     requestComposerFocus,
     navigate,
+    navigateToMessage,
     setError,
     setFocusedProjectName,
     setLaterExpanded,
@@ -224,135 +217,42 @@ function AppContent() {
     runOperation: runSessionOperation,
     startAsyncAction,
   })
+  const waitPalette = useWaitPalette({
+    sessionId: waitPaletteOpen ? laterSessionId : null,
+    sessions: sessionsWithElapsedTime,
+    recentSessionIds,
+  })
 
-  const closeDoneSession = useCallback(
-    (sessionId: string, keepWorktree = false) => {
-      const session = sessionsWithElapsedTime.find(
-        (candidate) => candidate.id === sessionId,
-      )
-      if (session !== undefined) {
-        void closeDoneSessions([session], keepWorktree)
-      }
-    },
-    [closeDoneSessions, sessionsWithElapsedTime],
-  )
   const {
     confirmationSession: closeConfirmationSession,
+    discardConfirmation,
     requestCloseSession,
     cancelCloseConfirmation,
     confirmCloseSession,
-  } = useSessionClose({
+    cancelDiscardConfirmation,
+    confirmDiscardChanges,
+    closeDoneSession,
+  } = useAppSessionClose({
     sessions: sessionsWithElapsedTime,
     runSessionOperation,
-    closeDoneSession,
-    openInTerminal: (sessionId) => {
-      void focusSession(sessionId)
-    },
+    closeDoneSessions,
+    openInTerminal: focusSession,
     setError,
   })
 
-  useEffect(
-    () =>
-      startSessionFeed(
-        (response, changedSessionIds) => {
-          const receivedAt = Date.now()
-          recordSessionSnapshot(response.sessions)
-          setWorkTypeNavLabels(response.workTypeNavLabels ?? {})
-          setSessions(
-            response.sessions.filter(
-              (session) =>
-                session.category === 'needs_action' ||
-                session.category === 'later' ||
-                session.category === 'waiting' ||
-                session.category === 'in_progress' ||
-                session.category === 'done',
-            ),
-          )
-          recordSessionChanges(changedSessionIds)
-          setSessionsReceivedAt(receivedAt)
-          setNowMs(receivedAt)
-          setLoaded(true)
-        },
-        setError,
-        { onUpdateAvailable: setAvailableVersion, onUsage, onUsageError },
-      ),
-    [recordSessionSnapshot, onUsage, onUsageError],
-  )
-
-  const selectedWaitingIndex = inboxSort.navigableSessions
-    .filter((session) => session.category === 'waiting')
-    .findIndex((session) => session.id === selectedId)
-
-  useEffect(() => {
-    if (isMobile && selectedWaitingIndex >= 0) {
-      setWaitingExpanded(true)
-    }
-  }, [isMobile, selectedId, selectedWaitingIndex, setWaitingExpanded])
-
-  useEffect(() => {
-    if (view !== 'inbox' || selectedId === null) {
-      lastScrollContext.current = {
-        selectedId: null,
-        sort: inboxSort.sort,
-        filterQuery: inboxFilterQuery,
-        rowVisible: false,
-      }
-      return
-    }
-
-    const selectedRow = document.querySelector<HTMLButtonElement>(
-      '[data-session-row][aria-current="true"]',
-    )
-    const previousContext = lastScrollContext.current
-    const selectionChanged = previousContext.selectedId !== selectedId
-    const inboxQueryChanged =
-      previousContext.sort !== inboxSort.sort ||
-      previousContext.filterQuery !== inboxFilterQuery
-    const becameVisible = selectedRow !== null && !previousContext.rowVisible
-
-    if (
-      selectedRow !== null &&
-      (selectionChanged || inboxQueryChanged || becameVisible)
-    ) {
-      selectedRow.scrollIntoView({ block: 'nearest' })
-    }
-    lastScrollContext.current = {
-      selectedId,
-      sort: inboxSort.sort,
-      filterQuery: inboxFilterQuery,
-      rowVisible: selectedRow !== null,
-    }
-  }, [
-    inboxSort.navigableSessions,
-    inboxSort.sort,
-    inboxFilterQuery,
-    inProgressExpanded,
-    mobileConversationOpen,
-    selectedId,
-    showAllInProgress,
-    showAllWaiting,
-    view,
-    waitingExpanded,
-  ])
-
-  useSessionKeyboardNavigation({
-    isMobile,
-    laterSessionId,
-    laterSubmissionInFlight,
-    closeLater,
-    closeSession: requestCloseSession,
-    submitLater,
-    navigableSessions: inboxSort.navigableSessions,
-    openLater,
-    selectedId,
-    view,
-    navigate,
-    toggleInbox,
-    toggleStatusPanel,
-    focusComposer,
-    openNewSession: () => {
-      if (newSessionMode === null) openNewSession('form')
-    },
+  useAppSessionFeed({
+    sessionElapsedStore,
+    recordSessionSnapshot,
+    recordSessionChanges,
+    setWorkTypeNavLabels,
+    setSessions,
+    setSessionsReceivedAt,
+    setLoaded,
+    setError,
+    setAvailableVersion,
+    onUsage,
+    onUsageError,
+    notifyReviewDocumentsChanged,
   })
 
   const laterSession = sessionsWithElapsedTime.find(
@@ -361,11 +261,6 @@ function AppContent() {
   const selectedSession = sessionsWithElapsedTime.find(
     (session) => session.id === selectedId,
   )
-  useEffect(() => {
-    if (selectedSession?.category === 'later') {
-      setLaterExpanded(true)
-    }
-  }, [selectedSession?.category])
   const selectInboxSavedView = useCallback(
     (id: string) => {
       const query = savedViews.selectView(id)
@@ -399,17 +294,6 @@ function AppContent() {
     closeMobileNav()
     setCommandPaletteOpen(true)
   }, [closeMobileNav])
-  const { closeNewSession, openNewSession, switchFromNewSessionToSession } =
-    useNewSessionNavigation({
-      backFromNewSession,
-      closeMobileNav,
-      navigate,
-      replaceNewSessionWithSession,
-      resetNewSession: newSession.reset,
-      setCommandPaletteOpen,
-      setPendingLaunchId,
-      requestComposerFocus,
-    })
   const openSessionFromNavigation = useCallback(
     (id: string) => {
       closeMobileNav()
@@ -417,6 +301,66 @@ function AppContent() {
     },
     [closeMobileNav, openSessionInInbox],
   )
+  const openMessageFromNavigation = useCallback(
+    (sessionId: string, messageId: string) => {
+      closeMobileNav()
+      openMessageInInbox(sessionId, messageId)
+    },
+    [closeMobileNav, openMessageInInbox],
+  )
+  const {
+    pendingLaunch,
+    start: startSessionLaunch,
+    handOff,
+  } = useSessionLaunch({
+    sessions: sessionsWithElapsedTime,
+    newSessionMode,
+    view,
+    newSession,
+    setCommandPaletteOpen,
+    openSessionInInbox,
+    openSessionFromNavigation,
+    navigate,
+  })
+  const { closeNewSession, openNewSession, switchFromNewSessionToSession } =
+    useNewSessionNavigation({
+      backFromNewSession,
+      closeMobileNav,
+      navigate,
+      replaceNewSessionWithSession,
+      setCommandPaletteOpen,
+      handOffSessionLaunch: handOff,
+      requestComposerFocus,
+    })
+  useAppSessionNavigationEffects({
+    isMobile,
+    navigableSessions: inboxSort.navigableSessions,
+    sort: inboxSort.sort,
+    inboxFilterQuery,
+    inProgressExpanded,
+    mobileConversationOpen,
+    selectedId,
+    showAllInProgress,
+    showAllWaiting,
+    view,
+    waitingExpanded,
+    setWaitingExpanded,
+    selectedSession,
+    setLaterExpanded,
+    laterSessionId,
+    laterSubmissionInFlight,
+    closeLater,
+    requestCloseSession,
+    submitLater,
+    openWaitPalette,
+    openLater,
+    navigate,
+    toggleInbox,
+    toggleStatusPanel,
+    focusComposer,
+    newSessionMode,
+    openNewSession,
+  })
   usePendingMergeRetryNavigation({
     isMobile,
     view,
@@ -433,49 +377,22 @@ function AppContent() {
     },
     [closeMobileNav, selectInboxSavedView],
   )
-  useEffect(() => {
-    if (pendingLaunchId === null) return
-    const launchedSession = findLaunchedSession(
-      sessionsWithElapsedTime,
-      pendingLaunchId,
-    )
-    if (launchedSession === undefined) return
-    setPendingLaunchId(null)
-    const shouldOpenLaunchedSession =
-      newSessionMode === 'palette' ||
-      (newSessionMode === 'form' && view === 'inbox')
-    if (!shouldOpenLaunchedSession) {
-      if (newSessionMode === 'form') {
-        newSession.reset()
-        navigate((current) => ({ ...current, newSessionMode: null }), 'replace')
-      }
-      return
-    }
-    setCommandPaletteOpen(false)
-    openSessionInInbox(launchedSession.id, 'replace')
-  }, [
-    navigate,
-    newSessionMode,
-    newSession.reset,
-    openSessionInInbox,
-    pendingLaunchId,
-    sessionsWithElapsedTime,
-    setCommandPaletteOpen,
-    view,
-  ])
   return (
-    <SessionElapsedStartedAtProvider value={sessionsReceivedAt}>
+    <SessionElapsedStoreProvider store={sessionElapsedStore}>
       <AppWorkspace
         state={{
           isMobile,
           view,
           selectedId,
+          messageId,
+          linkedMessageRequestId,
           selectedSession,
           showMobileConversation,
           newSessionMode,
           mobileNavOpen,
           inboxCollapsed,
           sessions: sessionsWithElapsedTime,
+          inboxSessions,
           todaySessions,
           sessionRefreshRevisions: sessionRevisions,
           sessionsReceivedAt,
@@ -491,7 +408,7 @@ function AppContent() {
           waitingExpanded,
           doneExpanded,
           statusPanelOpen,
-          pendingLaunchId,
+          pendingLaunch,
           projects,
           focusedProjectName,
           hideQuietProjects,
@@ -499,6 +416,9 @@ function AppContent() {
           needsActionCount,
           composerFocusRequest,
           laterSession,
+          waitPaletteOpen,
+          waitPalette,
+          waitPaletteSubmissionError,
           laterTimes,
           laterTimesError,
           laterMutationPending,
@@ -507,6 +427,7 @@ function AppContent() {
           workTypeNavLabels,
           pendingFocusSessionId,
           closeConfirmationSession,
+          discardConfirmation,
         }}
         updateNoticeVersion={
           availableVersion === dismissedVersion ? null : availableVersion
@@ -522,16 +443,17 @@ function AppContent() {
           setDoneExpanded,
           setMobileNavOpen,
           setStatusPanelOpen,
-          setPendingLaunchId,
           setHideQuietProjects,
           setCommandPaletteOpen,
           setFocusedProjectName,
+          onStart: startSessionLaunch,
           toggleInbox,
           toggleStatusPanel,
           toggleToday,
           selectInboxSavedView,
           selectSavedViewFromNavigation,
           openSessionFromNavigation,
+          openMessageFromNavigation,
           openMobilePalette,
           openNewSession,
           closeNewSession,
@@ -546,11 +468,16 @@ function AppContent() {
           requestCloseSession,
           cancelCloseConfirmation,
           confirmCloseSession,
+          cancelDiscardConfirmation,
+          confirmDiscardChanges,
           onLater: openLater,
           closeLater,
+          closeWaitPalette,
           laterSubmissionInFlight,
           submitLater,
           submitBackNow,
+          openWaitPalette,
+          submitWaitForTargets,
           dispatchSessionOperation,
           selectSession,
           orderedSessions,
@@ -559,6 +486,7 @@ function AppContent() {
           focusSession,
           runPaletteCommand,
           navigate,
+          clearLinkedMessage,
           closeMobileNav,
           dismissUpdateNotice: setDismissedVersion,
         }}
@@ -566,6 +494,6 @@ function AppContent() {
         newSession={newSession}
         paletteShortcut={getCommandPaletteShortcut(navigator.platform)}
       />
-    </SessionElapsedStartedAtProvider>
+    </SessionElapsedStoreProvider>
   )
 }

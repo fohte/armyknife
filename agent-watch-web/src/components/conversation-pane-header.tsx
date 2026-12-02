@@ -12,6 +12,8 @@ import {
 import { type SubmitEvent, useState } from 'react'
 import { createPortal } from 'react-dom'
 
+import { ConversationHeaderContext } from '#components/conversation-header-context'
+import { ConversationParentLink } from '#components/conversation-parent-link'
 import { DesktopConversationActionsMenu } from '#components/desktop-conversation-actions-menu'
 import { MergeBand } from '#components/merge-band'
 import { MobileConversationActionsMenu } from '#components/mobile-conversation-actions-menu'
@@ -20,17 +22,14 @@ import { PullRequestMergeConfirmation } from '#components/pull-request-merge-con
 import { SessionHeading } from '#components/session-heading'
 import { getSessionPullRequests } from '#components/session-pull-request-utils'
 import {
-  pullRequestMergeReason,
   SessionPullRequests,
   SessionPullRequestStatusBadge,
   sessionPullRequestStatusLabel,
 } from '#components/session-pull-requests'
-import { SessionTaskLinks } from '#components/session-task-links'
 import { StarredSessionToggle } from '#components/starred-session-toggle'
 import { useConversationPaneHeaderMerge } from '#components/use-conversation-pane-header-merge'
 import { VibeIndicator } from '#components/vibe-indicator'
 import { VibeModeControl } from '#components/vibe-mode-control'
-import { getSessionTasks } from '#session-task-utils'
 import type {
   BackgroundTask,
   OpenInTerminalStatus,
@@ -53,6 +52,7 @@ type ConversationPaneHeaderProps = {
   mobileActionsMenuOpen?: boolean
   pullRequestsOpen?: boolean
   pullRequestListTarget?: HTMLElement | null
+  worktreePathTooltipOpen?: boolean | undefined
   activityFailed?: boolean
   mobileNavOpen?: boolean
   mergeBandTarget?: HTMLElement | null
@@ -85,6 +85,7 @@ export function ConversationPaneHeader({
   mobileActionsMenuOpen,
   pullRequestsOpen,
   pullRequestListTarget = null,
+  worktreePathTooltipOpen,
   activityFailed = false,
   mobileNavOpen = false,
   mergeBandTarget = null,
@@ -110,41 +111,19 @@ export function ConversationPaneHeader({
     if (isMobile && !open && statusPanelOpen) onToggleStatusPanel()
   }
   const [mobileVibeOpen, setMobileVibeOpen] = useState(false)
-  const parent = session.parent
   const pullRequests = getSessionPullRequests(session)
+  const contextProps = {
+    session,
+    onOpenTasks,
+    worktreePathTooltipOpen,
+  }
   const merge = useConversationPaneHeaderMerge({
     session,
     pullRequests,
     ...(timelineIndex === undefined ? {} : { timelineIndex }),
     setPullRequestListOpen,
   })
-  const mergeRows = merge.mergeablePullRequests.flatMap((target) => {
-    const status = merge.mergeStatusFor(target)
-    if (status === 'merged' || status === 'alreadyMerged') return []
-    const canRetry = status === 'mergeFailed' && merge.isMergeable(target)
-    const error =
-      status === 'mergeFailed'
-        ? canRetry
-          ? merge.mergeActionFor(target)?.error
-          : pullRequestMergeReason(target)
-        : undefined
-    return [
-      {
-        pullRequest: target,
-        status:
-          status === null
-            ? ('ready' as const)
-            : status === 'mergeFailed'
-              ? ('mergeFailed' as const)
-              : status,
-        ...(status === 'mergeFailed' ? { canRetry } : {}),
-        ...(error === undefined ? {} : { error }),
-      },
-    ]
-  })
-  const hasMergeFailure = mergeRows.some(
-    ({ status }) => status === 'mergeFailed',
-  )
+  const { mergeRows, hasMergeFailure } = merge
   const mergeStatusFor = (target: (typeof pullRequests)[number]) =>
     merge.mergeStatusFor(target)
   const pullRequestStatusLabel = sessionPullRequestStatusLabel(
@@ -172,9 +151,6 @@ export function ConversationPaneHeader({
           />,
           mergeBandTarget,
         )
-  const linkedTasks = getSessionTasks(session)
-  const mobileRepoName = session.repo.split('/').at(-1) ?? session.repo
-
   const saveTitle = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
     setIsSavingTitle(true)
@@ -307,18 +283,25 @@ export function ConversationPaneHeader({
             </button>
           </div>
           <div className="mobile-conversation-title">
-            {isToday ? (
-              <Star
-                aria-label="Starred"
-                className="mobile-conversation-starred"
-                role="img"
-                size={13}
-              />
-            ) : null}
-            {titleHeading}
-            {vibeMode === undefined ? null : (
-              <VibeIndicator mode={vibeMode} size={13} />
-            )}
+            <ConversationParentLink
+              parent={session.parent}
+              isMobile
+              onSelectSession={onSelectSession}
+            />
+            <div className="mobile-conversation-title-row">
+              {isToday ? (
+                <Star
+                  aria-label="Starred"
+                  className="mobile-conversation-starred"
+                  role="img"
+                  size={13}
+                />
+              ) : null}
+              {titleHeading}
+              {vibeMode === undefined ? null : (
+                <VibeIndicator mode={vibeMode} size={13} />
+              )}
+            </div>
           </div>
           <div className="mobile-conversation-header-actions">
             <Button
@@ -382,116 +365,92 @@ export function ConversationPaneHeader({
               />
             )}
           </div>
-          <div className="mobile-conversation-context">
-            <SessionTaskLinks
-              task={session.task}
-              tasks={linkedTasks}
-              onOpenTasks={onOpenTasks}
-            />
-            {session.task ? <span aria-hidden="true">·</span> : null}
-            <span className="mobile-conversation-repo">{mobileRepoName}</span>
-          </div>
+          <ConversationHeaderContext {...contextProps} isMobile />
         </>
       ) : (
         <>
           <div className="conversation-header-copy">
-            <div className="conversation-context-line">
-              <SessionTaskLinks
-                task={session.task}
-                tasks={linkedTasks}
-                onOpenTasks={onOpenTasks}
-              />
-              <a
-                className="conversation-repo"
-                href={`https://github.com/${session.repo}`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {session.repo}
-              </a>
-              {parent != null ? (
-                <a
-                  className="conversation-parent"
-                  href={`#${encodeURIComponent(parent.id)}`}
-                  onClick={(event) => {
-                    event.preventDefault()
-                    onSelectSession(parent.id)
-                  }}
-                >
-                  ↑ Parent: {parent.title ?? 'session'}
-                </a>
-              ) : null}
-              <div className="conversation-header-actions">
-                <Button
-                  className="conversation-status-panel-toggle"
-                  type="button"
-                  variant="plain"
-                  aria-label={
-                    statusPanelOpen
-                      ? 'Close session status panel'
-                      : 'Open session status panel'
-                  }
-                  aria-expanded={statusPanelOpen}
-                  aria-controls="session-status-panel"
-                  title={
-                    statusPanelOpen
-                      ? 'Close session status panel'
-                      : 'Open session status panel'
-                  }
-                  onClick={() => {
-                    onToggleStatusPanel()
-                  }}
-                >
-                  {statusPanelOpen ? (
-                    <PanelRightClose aria-hidden="true" size={15} />
-                  ) : (
-                    <PanelRightOpen aria-hidden="true" size={15} />
-                  )}
-                  {backgroundTasks.length > 0 ? (
-                    <span className="conversation-status-panel-count">
-                      {backgroundTasks.length}
-                    </span>
-                  ) : null}
-                </Button>
-                <StarredSessionToggle
-                  className="conversation-today-toggle"
-                  size="desktop"
-                  isStarred={isToday}
-                  onToggleToday={onToggleToday}
-                />
-                <SessionPullRequests
-                  pullRequests={pullRequests}
-                  repo={session.repo}
-                  isMobile={false}
-                  open={pullRequestListOpen}
-                  mergeStatus={mergeStatusFor}
-                  canRetryMerge={canRetryMerge}
-                  mergeError={mergeErrorFor}
-                  onMerge={merge.openMergeConfirmation}
-                  onRetryMerge={retryMerge}
-                  onOpenChange={setPullRequestListOpen}
-                />
-                {session.category === 'done' && onClose !== undefined ? (
+            <ConversationHeaderContext
+              {...contextProps}
+              desktopActions={
+                <div className="conversation-header-actions">
                   <Button
-                    className="conversation-close cursor-pointer"
+                    className="conversation-status-panel-toggle"
                     type="button"
                     variant="plain"
-                    onClick={onClose}
+                    aria-label={
+                      statusPanelOpen
+                        ? 'Close session status panel'
+                        : 'Open session status panel'
+                    }
+                    aria-expanded={statusPanelOpen}
+                    aria-controls="session-status-panel"
+                    title={
+                      statusPanelOpen
+                        ? 'Close session status panel'
+                        : 'Open session status panel'
+                    }
+                    onClick={() => {
+                      onToggleStatusPanel()
+                    }}
                   >
-                    Close
+                    {statusPanelOpen ? (
+                      <PanelRightClose aria-hidden="true" size={15} />
+                    ) : (
+                      <PanelRightOpen aria-hidden="true" size={15} />
+                    )}
+                    {backgroundTasks.length > 0 ? (
+                      <span className="conversation-status-panel-count">
+                        {backgroundTasks.length}
+                      </span>
+                    ) : null}
                   </Button>
-                ) : session.category !== 'done' && onClose !== undefined ? (
-                  <DesktopConversationActionsMenu onClose={onClose} />
-                ) : null}
-                {actions?.openInTerminal === true ? (
-                  <OpenInTerminalAction
-                    status={openInTerminalStatus}
-                    onClick={onOpenInTerminal}
+                  <StarredSessionToggle
+                    className="conversation-today-toggle"
+                    size="desktop"
+                    isStarred={isToday}
+                    onToggleToday={onToggleToday}
                   />
-                ) : null}
-              </div>
+                  <SessionPullRequests
+                    pullRequests={pullRequests}
+                    repo={session.repo}
+                    isMobile={false}
+                    open={pullRequestListOpen}
+                    mergeStatus={mergeStatusFor}
+                    canRetryMerge={canRetryMerge}
+                    mergeError={mergeErrorFor}
+                    onMerge={merge.openMergeConfirmation}
+                    onRetryMerge={retryMerge}
+                    onOpenChange={setPullRequestListOpen}
+                  />
+                  {session.category === 'done' && onClose !== undefined ? (
+                    <Button
+                      className="conversation-close cursor-pointer"
+                      type="button"
+                      variant="plain"
+                      onClick={onClose}
+                    >
+                      Close
+                    </Button>
+                  ) : session.category !== 'done' && onClose !== undefined ? (
+                    <DesktopConversationActionsMenu onClose={onClose} />
+                  ) : null}
+                  {actions?.openInTerminal === true ? (
+                    <OpenInTerminalAction
+                      status={openInTerminalStatus}
+                      onClick={onOpenInTerminal}
+                    />
+                  ) : null}
+                </div>
+              }
+            />
+            <div className="conversation-desktop-title">
+              <ConversationParentLink
+                parent={session.parent}
+                onSelectSession={onSelectSession}
+              />
+              {titleHeading}
             </div>
-            {titleHeading}
           </div>
         </>
       )}

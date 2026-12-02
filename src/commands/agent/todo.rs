@@ -24,7 +24,9 @@ Read a JSON object from stdin with a required title and optional detail and fold
   "folded": true
 }
 
-Set folded to true when the user needs to check the task later. It starts folded and is marked as added folded in watch-web."#
+Set folded to true when the user needs to check the task later. It starts folded and is marked as added folded in watch-web.
+
+In watch-web, todo card `detail` and `comment` text can embed local PNG, JPEG, GIF, or WebP images using `![](<absolute path>)`."#
     )]
     Add(AddArgs),
     /// Replace one of this session's pending tasks from JSON read from stdin
@@ -121,12 +123,13 @@ fn withdraw_todo(
     let comment = comment.map(str::trim).filter(|comment| !comment.is_empty());
     let _todo_lock = store::lock_agent_todo_resolution(sessions_dir, session_id)?;
     ensure!(
-        store::resolve_agent_todo_from(
+        store::resolve_agent_todo_from_with_reason(
             sessions_dir,
             session_id,
             seq,
             store::TodoResolution::Withdrawn,
             comment,
+            store::WithdrawalReason::Manual,
         )?,
         "todo is already resolved or does not exist"
     );

@@ -20,7 +20,6 @@ mod codex_subagent_stop;
 mod compact_transcript_slim;
 mod crit;
 mod current;
-mod decision;
 mod display;
 mod error;
 mod file;
@@ -31,6 +30,7 @@ mod graceful_quit;
 mod hook;
 mod list;
 mod mark_read;
+mod message_link;
 pub(crate) mod new;
 pub(crate) mod pane;
 mod pane_options;
@@ -93,6 +93,7 @@ pub use hook::HookArgs;
 pub use hook::permission_notification::DelayedPermissionNotificationArgs;
 pub use list::ListArgs;
 pub use mark_read::MarkReadArgs;
+pub use message_link::{MessageCommands, MessageLinkArgs};
 pub use new::NewArgs;
 pub use pane::status::HasPausedArgs;
 pub use peer::PeerCommands;
@@ -136,7 +137,7 @@ pub enum AgentCommands {
     /// Delete merged or closed worktrees
     Clean(CleanArgs),
 
-    /// Clean up stale agent sessions after a tmux pane exits
+    /// Archive sessions with missing tmux panes or working directories and withdraw unanswered to-dos and proposals
     #[command(name = "cleanup-stale-sessions")]
     CleanupStaleSessions,
 
@@ -186,10 +187,6 @@ pub enum AgentCommands {
     #[command(subcommand)]
     Status(StatusCommands),
 
-    /// Record provisional decisions made by the calling session
-    #[command(subcommand)]
-    Decision(decision::DecisionCommands),
-
     /// Record structured proposals for watch-web
     #[command(subcommand)]
     Proposal(ProposalCommands),
@@ -197,6 +194,10 @@ pub enum AgentCommands {
     /// Record user tasks for watch-web
     #[command(subcommand)]
     Todo(TodoCommands),
+
+    /// Print a link to a message in the calling session
+    #[command(name = "message", subcommand)]
+    Message(message_link::MessageCommands),
 
     /// Reduce the size of a Claude Code transcript
     #[command(subcommand)]
@@ -300,9 +301,9 @@ impl AgentCommands {
             Self::Focus(args) => focus::run(args)?,
             Self::MarkRead(args) => mark_read::run(args)?,
             Self::Status(command) => status::run(command)?,
-            Self::Decision(command) => decision::run(command)?,
             Self::Proposal(command) => proposal::run(command)?,
             Self::Todo(command) => todo::run(command)?,
+            Self::Message(command) => message_link::run(command)?,
             Self::Transcript(command) => transcript::run(command)?,
             Self::Usage(command) => usage::run(command)?,
             Self::Title(command) => title::run(command)?,
@@ -323,5 +324,22 @@ impl AgentCommands {
             Self::UnreportedStopNotification(args) => unreported_stop_notification::run(args)?,
         }
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use crate::cli::Cli;
+
+    #[test]
+    fn decision_subcommand_is_not_registered() {
+        let mut command = Cli::command();
+        let decision = command
+            .find_subcommand_mut("agent")
+            .and_then(|agent| agent.find_subcommand("decision"));
+
+        assert_eq!(decision.map(|subcommand| subcommand.get_name()), None);
     }
 }

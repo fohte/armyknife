@@ -1,4 +1,5 @@
 import '#components/card-comment.css'
+import '#components/descendant-card-source.css'
 import '#components/proposal-card.css'
 
 import { Button } from '@fohte/ui/button'
@@ -9,6 +10,7 @@ import {
   handleAttachmentPaste,
 } from '#components/attachment-preview-list'
 import { numberShortcutChoice } from '#components/conversation-keyboard'
+import { ConversationParentLink } from '#components/conversation-parent-link'
 import { FileDropIndicator } from '#components/file-drop-indicator'
 import { MarkdownMessage } from '#components/markdown-message'
 import type { EncodedAttachment } from '#components/use-attachments'
@@ -28,6 +30,8 @@ type ProposalCardProps = {
   answer: ProposalAnswer | null
   resolved: boolean
   resolution: 'withdrawn' | null
+  sessionEndedAt?: string
+  now?: Date
   isMobile: boolean
   defaultChoice?: number | null
   defaultComment?: string
@@ -35,18 +39,28 @@ type ProposalCardProps = {
     answer: ProposalAnswer,
     attachments?: readonly EncodedAttachment[],
   ) => Promise<boolean>
-}
+} & (
+  | { sourceSession?: undefined; onSelectSession?: never }
+  | {
+      sourceSession: { id: string; title: string }
+      onSelectSession: (id: string) => void
+    }
+)
 
 export function ProposalCard({
   sessionId,
   seq,
   title,
   summary,
+  sourceSession,
+  onSelectSession,
   imageSources,
   options,
   answer,
   resolved,
   resolution,
+  sessionEndedAt,
+  now,
   isMobile,
   defaultChoice = null,
   defaultComment = '',
@@ -217,6 +231,8 @@ export function ProposalCard({
         kind="Proposal"
         title={title}
         cardId={conversationCardId}
+        {...(sessionEndedAt === undefined ? {} : { sessionEndedAt })}
+        {...(now === undefined ? {} : { now })}
       />
     )
   }
@@ -240,7 +256,28 @@ export function ProposalCard({
       data-conversation-card-id={conversationCardId}
       ref={cardRef}
     >
-      <h2>Proposal · {status}</h2>
+      <h2
+        className={
+          sourceSession === undefined ? undefined : 'chat-proposal-heading'
+        }
+      >
+        {sourceSession === undefined ? (
+          `Proposal · ${status}`
+        ) : (
+          <>
+            <span>Proposal · {status} ·</span>
+            <span className="chat-descendant-source">
+              <span>From</span>
+              <ConversationParentLink
+                parent={sourceSession}
+                isMobile={isMobile}
+                onSelectSession={onSelectSession}
+                ariaLabel={`Open session: ${sourceSession.title}`}
+              />
+            </span>
+          </>
+        )}
+      </h2>
       <h3>{title}</h3>
       {summary !== null ? (
         <MarkdownMessage

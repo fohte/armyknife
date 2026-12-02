@@ -1,3 +1,4 @@
+import '#components/descendant-card-source.css'
 import '#components/todo-card.css'
 
 import { Button } from '@fohte/ui/button'
@@ -9,6 +10,7 @@ import {
   handleAttachmentPaste,
 } from '#components/attachment-preview-list'
 import { CollapsibleText } from '#components/collapsible-text'
+import { ConversationParentLink } from '#components/conversation-parent-link'
 import { FileDropIndicator } from '#components/file-drop-indicator'
 import { MarkdownMessage } from '#components/markdown-message'
 import type { EncodedAttachment } from '#components/use-attachments'
@@ -20,6 +22,7 @@ import { WithdrawnCard } from '#components/withdrawn-card'
 type TodoCardProps = {
   seq?: number
   sessionId?: string
+  isMobile?: boolean
   title: string
   detail: string | null
   imageSources?: Readonly<Record<string, string | null>>
@@ -27,6 +30,8 @@ type TodoCardProps = {
   addedFolded?: boolean
   defaultDetailExpanded?: boolean
   resolution: 'completed' | 'rejected' | 'withdrawn' | null
+  sessionEndedAt?: string
+  now?: Date
   defaultComment?: string
   onResolve: (
     resolution: 'completed' | 'rejected',
@@ -34,11 +39,51 @@ type TodoCardProps = {
     attachments?: readonly EncodedAttachment[],
   ) => Promise<boolean>
   onFold: (folded: boolean) => Promise<boolean>
+} & (
+  | { sourceSession?: undefined; onSelectSession?: never }
+  | {
+      sourceSession: { id: string; title: string }
+      onSelectSession: (id: string) => void
+    }
+)
+
+type TodoCardHeadingProps = {
+  isMobile: boolean
+  status: string
+} & (
+  | { sourceSession?: undefined; onSelectSession?: never }
+  | {
+      sourceSession: { id: string; title: string }
+      onSelectSession: (id: string) => void
+    }
+)
+
+function TodoCardHeading(props: TodoCardHeadingProps) {
+  if (props.sourceSession === undefined) {
+    return <h2>{`To-do · ${props.status}`}</h2>
+  }
+  return (
+    <h2 className="chat-todo-descendant-heading">
+      <span>To-do · {props.status} ·</span>
+      <span className="chat-descendant-source">
+        <span>From</span>
+        <ConversationParentLink
+          parent={props.sourceSession}
+          isMobile={props.isMobile}
+          onSelectSession={props.onSelectSession}
+          ariaLabel={`Open session: ${props.sourceSession.title}`}
+        />
+      </span>
+    </h2>
+  )
 }
 
 export function TodoCard({
   seq = 0,
   sessionId,
+  sourceSession,
+  onSelectSession,
+  isMobile = false,
   title,
   detail,
   imageSources,
@@ -46,6 +91,8 @@ export function TodoCard({
   addedFolded = false,
   defaultDetailExpanded = false,
   resolution,
+  sessionEndedAt,
+  now,
   defaultComment = '',
   onResolve,
   onFold,
@@ -81,14 +128,21 @@ export function TodoCard({
   )
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isFoldPending, setIsFoldPending] = useState(false)
+  const canAttach = sessionEndedAt === undefined
   const { isFileDragActive, ...fileDropHandlers } = useFileDrop(
     attachmentState.onPasteFiles,
-    !isSubmitting,
+    canAttach && !isSubmitting,
     true,
   )
   if (resolution === 'withdrawn') {
     return (
-      <WithdrawnCard kind="To-do" title={title} cardId={conversationCardId} />
+      <WithdrawnCard
+        kind="To-do"
+        title={title}
+        cardId={conversationCardId}
+        {...(sessionEndedAt === undefined ? {} : { sessionEndedAt })}
+        {...(now === undefined ? {} : { now })}
+      />
     )
   }
 
@@ -99,8 +153,9 @@ export function TodoCard({
     if (
       isResolved ||
       isSubmitting ||
-      attachmentState.isProcessingAttachments ||
-      attachmentState.hasLimitError
+      (canAttach &&
+        (attachmentState.isProcessingAttachments ||
+          attachmentState.hasLimitError))
     ) {
       return
     }
@@ -108,7 +163,7 @@ export function TodoCard({
     const sentDraft = comment
     setIsSubmitting(true)
     try {
-      await attachmentState.sendWithAttachments(async (attachments) => {
+      const submit = async (attachments: readonly EncodedAttachment[]) => {
         const succeeded =
           attachments.length === 0
             ? await onResolve(
@@ -126,7 +181,12 @@ export function TodoCard({
           clearDraftIfUnchanged(sentDraft)
         }
         return succeeded
-      })
+      }
+      if (canAttach) {
+        await attachmentState.sendWithAttachments(submit)
+      } else {
+        await submit([])
+      }
     } finally {
       setIsSubmitting(false)
     }
@@ -158,9 +218,16 @@ export function TodoCard({
         className="chat-todo-card"
         aria-label={ariaLabel}
         data-resolution={currentResolution}
+        data-mobile={isMobile ? 'true' : undefined}
         data-conversation-card-id={conversationCardId}
       >
-        <h2>To-do · {status}</h2>
+        <TodoCardHeading
+          isMobile={isMobile}
+          status={status}
+          {...(sourceSession === undefined
+            ? {}
+            : { sourceSession, onSelectSession })}
+        />
         <h3>{title}</h3>
         {completionComment !== '' ? (
           <MarkdownMessage
@@ -170,7 +237,7 @@ export function TodoCard({
             {completionComment}
           </MarkdownMessage>
         ) : null}
-        {resolution === null ? (
+        {resolution === null && canAttach ? (
           <AttachmentPreviewList attachments={attachmentState.attachments} />
         ) : null}
       </article>
@@ -184,7 +251,18 @@ export function TodoCard({
         aria-label="User task, folded"
         data-resolution="pending"
         data-folded="true"
+        data-mobile={isMobile ? 'true' : undefined}
       >
+        {sourceSession === undefined ? null : (
+          <header className="chat-todo-heading">
+            <TodoCardHeading
+              sourceSession={sourceSession}
+              onSelectSession={onSelectSession}
+              isMobile={isMobile}
+              status="pending"
+            />
+          </header>
+        )}
         <Button
           type="button"
           variant="plain"
@@ -213,12 +291,21 @@ export function TodoCard({
       className="chat-todo-card"
       aria-label="User task"
       aria-busy={
-        isSubmitting || isFoldPending || attachmentState.isProcessingAttachments
+        isSubmitting ||
+        isFoldPending ||
+        (canAttach && attachmentState.isProcessingAttachments)
       }
       data-resolution="pending"
+      data-mobile={isMobile ? 'true' : undefined}
     >
       <header className="chat-todo-heading">
-        <h2>To-do · pending</h2>
+        <TodoCardHeading
+          isMobile={isMobile}
+          status="pending"
+          {...(sourceSession === undefined
+            ? {}
+            : { sourceSession, onSelectSession })}
+        />
         <Button
           type="button"
           variant="plain"
@@ -262,22 +349,28 @@ export function TodoCard({
           rows={2}
           value={comment}
           disabled={isSubmitting}
-          onPaste={(event) => {
-            handleAttachmentPaste(event, attachmentState.onPasteFiles)
-          }}
-          {...fileDropHandlers}
+          onPaste={
+            canAttach
+              ? (event) => {
+                  handleAttachmentPaste(event, attachmentState.onPasteFiles)
+                }
+              : undefined
+          }
+          {...(canAttach ? fileDropHandlers : {})}
           onChange={(event) => {
             updateDraft(event.currentTarget.value)
           }}
         />
       </div>
-      <AttachmentPreviewList
-        attachments={attachmentState.attachments}
-        {...(isSubmitting
-          ? {}
-          : { onRemove: attachmentState.removeAttachment })}
-      />
-      {attachmentState.error === null ? null : (
+      {canAttach ? (
+        <AttachmentPreviewList
+          attachments={attachmentState.attachments}
+          {...(isSubmitting
+            ? {}
+            : { onRemove: attachmentState.removeAttachment })}
+        />
+      ) : null}
+      {!canAttach || attachmentState.error === null ? null : (
         <p role="alert">{attachmentState.error}</p>
       )}
       <footer className="chat-todo-footer">
@@ -287,8 +380,9 @@ export function TodoCard({
           className="aw-button aw-button--primary"
           disabled={
             isSubmitting ||
-            attachmentState.isProcessingAttachments ||
-            attachmentState.hasLimitError
+            (canAttach &&
+              (attachmentState.isProcessingAttachments ||
+                attachmentState.hasLimitError))
           }
           onClick={() => {
             void resolveTodo('completed')
@@ -302,8 +396,9 @@ export function TodoCard({
           className="aw-button chat-todo-reject"
           disabled={
             isSubmitting ||
-            attachmentState.isProcessingAttachments ||
-            attachmentState.hasLimitError
+            (canAttach &&
+              (attachmentState.isProcessingAttachments ||
+                attachmentState.hasLimitError))
           }
           onClick={() => {
             void resolveTodo('rejected')

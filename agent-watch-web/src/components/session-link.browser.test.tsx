@@ -32,8 +32,12 @@ const openBesideModifier =
     : 'Ctrl'
 const expectedCardText =
   `Inspect an example workflowPM · claudePlan · Review the sample configuration. · 2m` +
-  `P2 #24Inspect the example workflow +2sample-org/example-service` +
+  `P2 #24Inspect the example workflow +2…/example-servicesample-org/example-service` +
   `Click to open · ${openBesideModifier}-click to open beside`
+
+function repositoryLabelText(container: ParentNode | null) {
+  return container?.querySelector('.session-repo-label')?.textContent ?? null
+}
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -174,7 +178,9 @@ it('hides unavailable session details', () => {
       card?.querySelector('.session-link-card-status')?.textContent ?? null,
     task:
       card?.querySelector('.session-link-card-task-row')?.textContent ?? null,
-    repo: card?.querySelector('.session-link-card-repo')?.textContent ?? null,
+    repo: repositoryLabelText(
+      card?.querySelector('.session-link-card-repo') ?? null,
+    ),
     hint: card?.querySelector('.session-link-card-hint')?.textContent ?? null,
   })
   expect(getActual()).toEqual({
@@ -183,6 +189,91 @@ it('hides unavailable session details', () => {
     task: null,
     repo: null,
     hint: `Click to open · ${openBesideModifier}-click to open beside`,
+  })
+})
+
+it('shortens a long repository owner while keeping its name visible', async () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionLink
+        open
+        session={{
+          ...linkedSession,
+          repo: 'an-extraordinarily-long-owner-name-for-the-hover-card/repository-name',
+        }}
+      >
+        sample-session
+      </SessionLink>,
+    )
+  })
+  await act(async () => {
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          resolve()
+        })
+      })
+    })
+  })
+
+  const footer = document.querySelector<HTMLElement>(
+    '.session-link-card-footer-row',
+  )
+  const repository = footer?.querySelector<HTMLElement>(
+    '.session-link-card-repo',
+  )
+  const owner = repository?.querySelector<HTMLElement>('.session-repo-owner')
+  const ownerSeparator = repository?.querySelector<HTMLElement>(
+    '.session-repo-owner-separator',
+  )
+  const name = repository?.querySelector<HTMLElement>('.session-repo-name')
+  const task = footer?.querySelector('.session-link-card-task-row')
+  const snapshot = () => ({
+    footerChildren: Array.from(footer?.children ?? []).map((child) => ({
+      role: child.classList.contains('session-link-card-task-row')
+        ? 'task'
+        : 'repository',
+      text: child.classList.contains('session-link-card-task-row')
+        ? child.textContent
+        : repositoryLabelText(child),
+    })),
+    repository: {
+      label: repository?.querySelector('.session-repo-label')?.textContent,
+      title: repository?.title,
+      owner: owner?.textContent,
+      ownerVisible: (owner?.getBoundingClientRect().width ?? 0) > 0,
+      ownerSeparator: ownerSeparator?.textContent,
+      ownerSeparatorVisible:
+        (ownerSeparator?.getBoundingClientRect().width ?? 0) > 0,
+      name: name?.textContent,
+      nameFits:
+        name !== null &&
+        name !== undefined &&
+        name.scrollWidth <= name.clientWidth,
+      shortened: repository?.classList.contains('is-owner-shortened'),
+    },
+    task: task?.textContent,
+  })
+
+  expect(snapshot()).toEqual({
+    footerChildren: [
+      { role: 'task', text: 'P2 #24Inspect the example workflow +2' },
+      { role: 'repository', text: '…/repository-name' },
+    ],
+    repository: {
+      label: '…/repository-name',
+      title:
+        'an-extraordinarily-long-owner-name-for-the-hover-card/repository-name',
+      owner: '…',
+      ownerVisible: true,
+      ownerSeparator: '/',
+      ownerSeparatorVisible: true,
+      name: 'repository-name',
+      nameFits: true,
+      shortened: true,
+    },
+    task: 'P2 #24Inspect the example workflow +2',
   })
 })
 
@@ -239,12 +330,9 @@ it('omits the task row when no tq task is linked', () => {
     task:
       document.querySelector('.session-link-card-task-row')?.textContent ??
       null,
-    repo:
-      document.querySelector('.session-link-card-repo')?.textContent ?? null,
   })
   expect(getActual()).toEqual({
     task: null,
-    repo: 'sample-org/example-service',
   })
 })
 

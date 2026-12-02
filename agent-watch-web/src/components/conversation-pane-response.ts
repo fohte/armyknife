@@ -1,12 +1,19 @@
+import {
+  hasValidOptionalUntilDoneTargets,
+  isUntilDoneTarget,
+} from '#components/conversation-pane-response/until-done-targets'
 import { isJsonValue } from '#json-value'
 import type {
   BackgroundTask,
   ChatItem,
   ConversationResponse,
   JsonValue,
+  PendingDescendantCard,
   SessionActions,
   SkillSuggestion,
   ToolGroupItem,
+  UntilDone,
+  UntilDoneResult,
 } from '#types'
 import { isVibeMode } from '#vibe-mode'
 
@@ -21,9 +28,47 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
+export function isUntilDone(value: unknown): value is UntilDone {
+  return (
+    isRecord(value) &&
+    typeof value['waiting'] === 'boolean' &&
+    (value['taskId'] === undefined || typeof value['taskId'] === 'string') &&
+    Array.isArray(value['targets']) &&
+    value['targets'].every(isUntilDoneTarget) &&
+    (value['waiting']
+      ? typeof value['taskId'] === 'string'
+      : value['targets'].length === 0)
+  )
+}
+
+export function isUntilDoneResult(value: unknown): value is UntilDoneResult {
+  return (
+    isRecord(value) &&
+    (value['outcome'] === 'resumed' || value['outcome'] === 'failed') &&
+    typeof value['taskId'] === 'string' &&
+    Array.isArray(value['targets']) &&
+    value['targets'].every(isUntilDoneTarget) &&
+    typeof value['occurredAt'] === 'string' &&
+    (value['reason'] === undefined || typeof value['reason'] === 'string')
+  )
+}
+
 function hasValidOptionalTimestamp(value: Record<string, unknown>): boolean {
   return (
     value['timestamp'] === undefined || typeof value['timestamp'] === 'string'
+  )
+}
+
+function hasValidOptionalId(value: Record<string, unknown>): boolean {
+  return value['id'] === undefined || typeof value['id'] === 'string'
+}
+
+function hasValidOptionalSessionEndedAt(
+  value: Record<string, unknown>,
+): boolean {
+  return (
+    value['sessionEndedAt'] === undefined ||
+    typeof value['sessionEndedAt'] === 'string'
   )
 }
 
@@ -99,7 +144,7 @@ function isChatItem(value: unknown): value is ChatItem {
   if (!isRecord(value) || typeof value['type'] !== 'string') return false
   switch (value['type']) {
     case 'assistant':
-      return typeof value['text'] === 'string'
+      return hasValidOptionalId(value) && typeof value['text'] === 'string'
     case 'narration':
     case 'thinking':
       return (
@@ -112,6 +157,7 @@ function isChatItem(value: unknown): value is ChatItem {
     case 'user':
       return (
         typeof value['text'] === 'string' &&
+        hasValidOptionalId(value) &&
         (value['rewindId'] === undefined ||
           typeof value['rewindId'] === 'string') &&
         (value['queuedPromptId'] === undefined ||
@@ -123,6 +169,10 @@ function isChatItem(value: unknown): value is ChatItem {
       return (
         Array.isArray(value['content']) &&
         value['content'].every(isUserContentPart) &&
+        (value['type'] !== 'user_with_content' || hasValidOptionalId(value)) &&
+        (value['type'] !== 'queued_user' ||
+          value['undelivered'] === undefined ||
+          typeof value['undelivered'] === 'boolean') &&
         (value['type'] !== 'user_with_content' ||
           value['rewindId'] === undefined ||
           typeof value['rewindId'] === 'string') &&
@@ -157,7 +207,10 @@ function isChatItem(value: unknown): value is ChatItem {
           value['kind'] === 'hook') &&
         typeof value['text'] === 'string' &&
         typeof value['failed'] === 'boolean' &&
-        hasValidOptionalTimestamp(value)
+        hasValidOptionalTimestamp(value) &&
+        (value['untilDoneResult'] === undefined ||
+          isUntilDoneResult(value['untilDoneResult'])) &&
+        hasValidOptionalUntilDoneTargets(value)
       )
     case 'file_attachment':
       return (
@@ -195,7 +248,8 @@ function isChatItem(value: unknown): value is ChatItem {
           value['resolution'] === 'completed' ||
           value['resolution'] === 'rejected' ||
           value['resolution'] === 'withdrawn') &&
-        (value['comment'] === null || typeof value['comment'] === 'string')
+        (value['comment'] === null || typeof value['comment'] === 'string') &&
+        hasValidOptionalSessionEndedAt(value)
       )
     case 'tool_summary':
       return (
@@ -257,7 +311,8 @@ function isChatItem(value: unknown): value is ChatItem {
         Array.isArray(value['options']) &&
         value['options'].every(isProposalOption) &&
         (value['answer'] === null || isProposalAnswer(value['answer'])) &&
-        typeof value['resolved'] === 'boolean'
+        typeof value['resolved'] === 'boolean' &&
+        hasValidOptionalSessionEndedAt(value)
       )
     case 'todo':
       return (
@@ -332,6 +387,23 @@ function isSkillSuggestion(value: unknown): value is SkillSuggestion {
   )
 }
 
+function isPendingDescendantCard(
+  value: unknown,
+): value is PendingDescendantCard {
+  return (
+    isRecord(value) &&
+    typeof value['sessionId'] === 'string' &&
+    typeof value['sessionTitle'] === 'string' &&
+    isChatItem(value['item']) &&
+    (value['item'].type === 'proposal' || value['item'].type === 'todo') &&
+    (value['imageSources'] === undefined ||
+      (isRecord(value['imageSources']) &&
+        Object.values(value['imageSources']).every(
+          (source) => source === null || typeof source === 'string',
+        )))
+  )
+}
+
 export function isConversationResponse(
   value: unknown,
 ): value is ConversationResponse {
@@ -344,6 +416,9 @@ export function isConversationResponse(
     isRecord(value) &&
     Array.isArray(value['messages']) &&
     value['messages'].every(isChatItem) &&
+    (value['pendingDescendantCards'] === undefined ||
+      (Array.isArray(value['pendingDescendantCards']) &&
+        value['pendingDescendantCards'].every(isPendingDescendantCard))) &&
     (value['messageImageSources'] === undefined ||
       isMessageImageSources(value['messageImageSources'])) &&
     (value['confirmedQueuedPromptIds'] === undefined ||
@@ -360,6 +435,10 @@ export function isConversationResponse(
     (value['epoch'] === undefined || typeof value['epoch'] === 'string') &&
     (value['olderCursor'] === undefined ||
       typeof value['olderCursor'] === 'string') &&
+    (value['newerCount'] === undefined ||
+      (typeof value['newerCount'] === 'number' &&
+        Number.isInteger(value['newerCount']) &&
+        value['newerCount'] >= 0)) &&
     (value['epochReset'] === undefined ||
       typeof value['epochReset'] === 'boolean') &&
     typeof value['start'] === 'number' &&
@@ -395,6 +474,11 @@ export function isSessionActions(value: unknown): value is SessionActions {
     isRecord(value) &&
     typeof value['message'] === 'boolean' &&
     typeof value['answerQuestion'] === 'boolean' &&
+    (value['startup'] === undefined ||
+      value['startup'] === 'pending' ||
+      value['startup'] === 'stuck') &&
+    (value['startupAt'] === undefined ||
+      typeof value['startupAt'] === 'string') &&
     typeof value['interrupt'] === 'boolean' &&
     typeof value['openInTerminal'] === 'boolean' &&
     typeof value['rewind'] === 'boolean' &&
