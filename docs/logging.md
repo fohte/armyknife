@@ -172,6 +172,7 @@ Stop hook (parent process):
 | `agent.crit.expiry.shutdown_failed`           | A crit daemon linked only to an expired session could not be stopped         |
 | `agent.crit.registration.status_failed`       | Crit status lookup failed; registration kept the supplied review URL         |
 | `hitl.review_queue.session_not_alive`         | The editor session did not come alive before the queue labels were refreshed |
+| `agent.review_queue.state_record_failed`      | The review queue state could not be saved to the session database            |
 | `agent.crit.monitor.start_failed`             | The lifecycle monitor could not be started                                   |
 | `agent.crit.monitor.started`                  | A detached lifecycle monitor was spawned                                     |
 | `agent.crit.monitor.start`                    | The detached monitor began watching a daemon                                 |
