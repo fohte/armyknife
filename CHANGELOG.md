@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1064](https://github.com/fohte/armyknife/compare/v0.1.1063...v0.1.1064) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** reuse database connections ([#2570](https://github.com/fohte/armyknife/issues/2570)) ([96a5140](https://github.com/fohte/armyknife/commit/96a5140e9755743d21c3aae7368669f8133498e5))
+
 ## [0.1.1063](https://github.com/fohte/armyknife/compare/v0.1.1062...v0.1.1063) (2026-12-02)
 
 
