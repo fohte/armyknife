@@ -116,6 +116,8 @@ function isSession(value: unknown): value is Session {
       (typeof value['reviewDocumentCount'] === 'number' &&
         Number.isInteger(value['reviewDocumentCount']) &&
         value['reviewDocumentCount'] >= 0)) &&
+    (value['pendingCardRevision'] === undefined ||
+      typeof value['pendingCardRevision'] === 'string') &&
     (value['untilDone'] === undefined || isUntilDone(value['untilDone'])) &&
     (value['untilDoneResult'] === undefined ||
       isUntilDoneResult(value['untilDoneResult'])) &&

@@ -54,6 +54,32 @@ export const ProposalWaitsForAChoice: Story = {
   name: 'A proposal waits for a choice',
 }
 
+export const ProposalShowsItsChildSession: Story = {
+  name: 'A proposal shows the child session waiting for a choice',
+  args: {
+    sourceSession: {
+      id: 'child-session-policy',
+      title: 'Choose the retry policy',
+    },
+    onSelectSession: () => undefined,
+  },
+}
+
+export const ProposalShowsItsChildSessionOnPhone: Story = {
+  name: 'A phone shows the child session beside its pending proposal',
+  args: {
+    ...ProposalShowsItsChildSession.args,
+    isMobile: true,
+  },
+  decorators: [
+    (Story) => (
+      <div style={{ width: 390, padding: 16 }}>
+        <Story />
+      </div>
+    ),
+  ],
+}
+
 export const ProposalFormatsItsAgentTextAsMarkdown: Story = {
   name: 'A proposal formats its summary and option descriptions as markdown',
   args: {

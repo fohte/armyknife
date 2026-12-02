@@ -14,6 +14,7 @@ import type {
   BackgroundTask,
   ChatItem,
   OpenInTerminalStatus,
+  PendingDescendantCard,
   RewindMode,
   Session,
   SessionActions,
@@ -29,6 +30,7 @@ export type ConversationPaneViewProps = {
   sessions?: readonly Session[]
   sessionLinkTargets?: readonly SessionLinkTarget[]
   messages: readonly ChatItem[]
+  pendingDescendantCards?: readonly PendingDescendantCard[]
   newerMessages?: readonly ChatItem[]
   newerMessageImageSources?:
     Record<string, Record<string, string | null>> | undefined
@@ -75,6 +77,7 @@ export type ConversationPaneViewProps = {
     action: string,
     payload?: Record<string, unknown>,
     permissionIdentity?: PermissionRequestIdentity,
+    targetSessionId?: string,
   ) => Promise<boolean>
   onRefresh?: () => Promise<void>
   onCommandExecuted?: CommandOutputRefresh

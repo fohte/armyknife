@@ -30,6 +30,7 @@ mod usage;
 mod web_ui_proxy;
 mod web_ui_relays;
 
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -415,6 +416,7 @@ fn app(
     let peer_out_message_store = read_store.clone();
     let proposal_store = read_store.clone();
     let todo_store = read_store.clone();
+    let pending_cards_store = read_store.clone();
     let permission_request_store = read_store.clone();
     let permission_denied_store = read_store.clone();
     let agent_file_store = read_store.clone();
@@ -444,6 +446,25 @@ fn app(
                 .map(|results| results.into_iter().map(|(_, result)| result).collect())
         })
         .with_todo_loader(move |session_id| todo_store.agent_todos(session_id))
+        .with_pending_descendant_cards_loader(move |session_ids| {
+            let mut cards_by_session: HashMap<String, messages::PendingSessionCards> =
+                HashMap::new();
+            for proposal in pending_cards_store.pending_agent_proposals_for_sessions(session_ids)? {
+                cards_by_session
+                    .entry(proposal.session_id.clone())
+                    .or_default()
+                    .proposals
+                    .push(proposal);
+            }
+            for todo in pending_cards_store.pending_agent_todos_for_sessions(session_ids)? {
+                cards_by_session
+                    .entry(todo.session_id.clone())
+                    .or_default()
+                    .todos
+                    .push(todo);
+            }
+            Ok(cards_by_session)
+        })
         .with_permission_request_data_loader(move |session_id, request_id| {
             permission_request_store.permission_request_data(session_id, request_id)
         })
