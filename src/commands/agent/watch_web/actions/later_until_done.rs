@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -12,6 +13,11 @@ use super::messages::{QueuedPromptDelivery, send_queued_prompt};
 use super::runtime::LiveActionRuntime;
 
 type PendingQuestionRequest = (String, String, bool);
+
+pub(in crate::commands::agent::watch_web) struct QuestionRequestStatus {
+    pub(in crate::commands::agent::watch_web) requests: Vec<(String, bool)>,
+    pub(in crate::commands::agent::watch_web) sent_request_ids: HashSet<String>,
+}
 
 pub(in crate::commands::agent::watch_web) async fn send_stop_message(
     session: Session,
@@ -45,10 +51,11 @@ async fn send_stop_message_with_runtime(
     } else {
         Vec::new()
     };
-    event_data.attempted_question_request_ids = pending_questions
+    let question_request_ids: Vec<String> = pending_questions
         .iter()
         .map(|(_, request_id, _)| request_id.clone())
         .collect();
+    event_data.attempted_question_request_ids = question_request_ids.clone();
     let event_text = action_event::later_until_done_event_text(&event_data);
     if !matches!(
         session.status,
@@ -120,10 +127,7 @@ async fn send_stop_message_with_runtime(
 
         if !pending_questions.is_empty() {
             let mut delivered_event_data = event_data;
-            delivered_event_data.sent_question_request_ids = pending_questions
-                .iter()
-                .map(|(_, request_id, _)| request_id.clone())
-                .collect();
+            delivered_event_data.sent_question_request_ids = question_request_ids;
             let delivered_session_id = session.session_id.clone();
             let delivered_sessions_dir = sessions_dir.clone();
             match tokio::task::spawn_blocking(move || {
@@ -158,15 +162,71 @@ async fn send_stop_message_with_runtime(
     Ok(())
 }
 
-pub(in crate::commands::agent::watch_web) async fn pending_question_request_ids(
+pub(in crate::commands::agent::watch_web) async fn resolve_pending_questions(
     session: &Session,
     sessions_dir: &Path,
-) -> Result<Vec<(String, bool)>> {
-    Ok(question_requests(session, sessions_dir, false)
+) -> Result<()> {
+    let pending_questions = pending_question_requests(session, sessions_dir).await?;
+    resolve_question_requests(session, sessions_dir, pending_questions).await
+}
+
+pub(in crate::commands::agent::watch_web) async fn question_request_status(
+    session: &Session,
+    sessions_dir: &Path,
+) -> Result<QuestionRequestStatus> {
+    let mut requests = question_requests(session, sessions_dir, false)
         .await?
         .into_iter()
         .map(|(_, request_id, pending)| (request_id, pending))
-        .collect())
+        .collect::<Vec<_>>();
+    let has_current_permission_requests = session
+        .pending_permission_request_ids
+        .keys()
+        .any(|agent_key| session.pending_permission_agent_ids.contains(agent_key));
+    if !has_current_permission_requests {
+        return Ok(QuestionRequestStatus {
+            requests,
+            sent_request_ids: HashSet::new(),
+        });
+    }
+    let event_dir = sessions_dir.to_path_buf();
+    let session_id = session.session_id.clone();
+    let events = tokio::task::spawn_blocking(move || {
+        store::watch_web_later_until_done_events_from(&event_dir, &session_id)
+    })
+    .await??;
+    let sent_request_ids = events
+        .iter()
+        .flat_map(|event| event.sent_question_request_ids.iter().cloned())
+        .collect::<HashSet<_>>();
+    let recorded_request_ids = events
+        .iter()
+        .flat_map(|event| {
+            event
+                .attempted_question_request_ids
+                .iter()
+                .chain(&event.sent_question_request_ids)
+                .cloned()
+        })
+        .collect::<HashSet<_>>();
+    let mut known_request_ids = requests
+        .iter()
+        .map(|(request_id, _)| request_id.clone())
+        .collect::<HashSet<_>>();
+    for (agent_key, request_id) in &session.pending_permission_request_ids {
+        if session
+            .pending_permission_agent_ids
+            .contains(agent_key.as_str())
+            && recorded_request_ids.contains(request_id)
+            && known_request_ids.insert(request_id.clone())
+        {
+            requests.push((request_id.clone(), false));
+        }
+    }
+    Ok(QuestionRequestStatus {
+        requests,
+        sent_request_ids,
+    })
 }
 
 async fn pending_question_requests(
@@ -203,26 +263,10 @@ async fn question_requests(
             &session_id,
             &pending_permission_requests,
         )?;
-        let recorded_request_ids = if pending_only {
-            std::collections::HashSet::new()
-        } else {
-            store::watch_web_later_until_done_events_from(&sessions_dir, &session_id)?
-                .into_iter()
-                .flat_map(|event| {
-                    event
-                        .attempted_question_request_ids
-                        .into_iter()
-                        .chain(event.sent_question_request_ids)
-                })
-                .collect()
-        };
         for ((agent_key, request_id), request) in
             pending_permission_requests.into_iter().zip(requests)
         {
             let Some(request) = request else {
-                if recorded_request_ids.contains(&request_id) {
-                    pending_questions.push((agent_key, request_id, false));
-                }
                 continue;
             };
             if request.tool_name.as_deref() != Some("AskUserQuestion")

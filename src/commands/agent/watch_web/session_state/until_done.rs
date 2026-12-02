@@ -32,7 +32,7 @@ pub(super) async fn set_later(
     let targets = normalize_targets(request_targets)?;
     let sessions_dir = sessions_dir(state)?;
     if session.engine == Engine::Claude {
-        let question_requests = later_until_done::pending_question_request_ids(
+        let question_requests = later_until_done::question_request_status(
             &session,
             &sessions_dir,
         )
@@ -42,9 +42,15 @@ pub(super) async fn set_later(
             LaterError::new(StatusCode::BAD_GATEWAY)
         })?;
         if matches!(
-            question_stop_disposition(&sessions_dir, id, &question_requests)?,
+            question_stop_disposition(&question_requests)?,
             QuestionStopDisposition::AlreadySent
         ) {
+            later_until_done::resolve_pending_questions(&session, &sessions_dir)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, session_id = %id, "failed to resolve an already-stopped AskUserQuestion");
+                    LaterError::new(StatusCode::BAD_GATEWAY)
+                })?;
             return Ok(StatusCode::NO_CONTENT);
         }
     }
@@ -103,7 +109,7 @@ pub(super) async fn set_later(
         }
     };
     if fresh_session.engine == Engine::Claude {
-        let question_requests = match later_until_done::pending_question_request_ids(
+        let question_requests = match later_until_done::question_request_status(
             &fresh_session,
             &sessions_dir,
         )
@@ -116,7 +122,7 @@ pub(super) async fn set_later(
                 return Err(LaterError::new(StatusCode::BAD_GATEWAY));
             }
         };
-        let disposition = match question_stop_disposition(&sessions_dir, id, &question_requests) {
+        let disposition = match question_stop_disposition(&question_requests) {
             Ok(disposition) => disposition,
             Err(error) => {
                 rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
@@ -125,6 +131,12 @@ pub(super) async fn set_later(
         };
         if matches!(disposition, QuestionStopDisposition::AlreadySent) {
             rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
+            later_until_done::resolve_pending_questions(&fresh_session, &sessions_dir)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, session_id = %id, "failed to resolve an already-stopped AskUserQuestion");
+                    LaterError::new(StatusCode::BAD_GATEWAY)
+                })?;
             return Ok(StatusCode::NO_CONTENT);
         }
     }
@@ -182,28 +194,22 @@ fn normalize_targets(targets: &[String]) -> Result<Vec<String>, LaterError> {
 }
 
 fn question_stop_disposition(
-    sessions_dir: &std::path::Path,
-    session_id: &str,
-    requests: &[(String, bool)],
+    requests: &later_until_done::QuestionRequestStatus,
 ) -> Result<QuestionStopDisposition, LaterError> {
-    if requests.is_empty() {
+    if requests.requests.is_empty() {
         return Ok(QuestionStopDisposition::Proceed);
     }
-    let events = store::watch_web_later_until_done_events_from(sessions_dir, session_id)
-        .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?;
-    let sent_request_ids = events
-        .iter()
-        .flat_map(|event| event.sent_question_request_ids.iter().map(String::as_str))
-        .collect::<HashSet<_>>();
     if requests
+        .requests
         .iter()
-        .any(|(request_id, pending)| !pending && !sent_request_ids.contains(request_id.as_str()))
+        .any(|(request_id, pending)| !pending && !requests.sent_request_ids.contains(request_id))
     {
         return Err(LaterError::new(StatusCode::CONFLICT));
     }
     if requests
+        .requests
         .iter()
-        .all(|(request_id, _)| sent_request_ids.contains(request_id.as_str()))
+        .all(|(request_id, _)| requests.sent_request_ids.contains(request_id))
     {
         return Ok(QuestionStopDisposition::AlreadySent);
     }
