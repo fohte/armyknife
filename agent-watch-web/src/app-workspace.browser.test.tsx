@@ -129,6 +129,7 @@ function WorkspaceProbe({
     showAllInProgress: true,
     showAllWaiting: true,
     laterExpanded: false,
+    collapsedLaterGroupIds: new Set(),
     inProgressExpanded: false,
     waitingExpanded: false,
     doneExpanded: false,

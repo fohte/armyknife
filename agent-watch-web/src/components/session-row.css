@@ -144,7 +144,12 @@
   white-space: nowrap;
 }
 
-.session-row-content[data-until-done-outcome='failed'] .session-preview {
+.inbox-view
+  .session-row:has(.session-row-content[data-until-done-outcome='failed']) {
+  background: var(--tint-red);
+}
+
+.session-row-content .session-preview[data-until-done-outcome='failed'] {
   color: var(--aw-color-error);
 }
 

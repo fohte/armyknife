@@ -4,11 +4,12 @@ import { ChevronDown, CircleDot, GitPullRequest } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 type LaterGroupItem = {
+  id: string
   kind: 'pr' | 'task' | 'issue'
   href: string
   reference: string
   title: string
-  state: string
+  state: 'Waiting' | 'Done' | 'Failed'
   status: 'waiting' | 'done' | 'failed'
 }
 
@@ -90,7 +91,7 @@ export function LaterGroup({
             <div
               className="later-group-item"
               data-status={item.status}
-              key={`${item.kind}:${item.reference}`}
+              key={item.id}
             >
               <ItemIcon item={item} />
               <a

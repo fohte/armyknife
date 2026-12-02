@@ -512,6 +512,48 @@ it('shows wait groups before timed Later sessions', () => {
   })
 })
 
+it('disambiguates same-number pull requests from different repositories', () => {
+  const firstPullRequest: UntilDoneTarget = {
+    id: 'https://example.test/fixture-org/alpha/pull/12',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/fixture-org/alpha/pull/12',
+    title: 'Update the alpha service',
+    url: 'https://example.test/fixture-org/alpha/pull/12',
+    state: 'waiting',
+  }
+  const secondPullRequest: UntilDoneTarget = {
+    id: 'https://example.test/fixture-org/beta/pull/12',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/fixture-org/beta/pull/12',
+    title: 'Update the beta service',
+    url: 'https://example.test/fixture-org/beta/pull/12',
+    state: 'waiting',
+  }
+  renderInbox({
+    sessions: [
+      laterSessionWithWait('sample-duplicate-pr-wait', 'Review both changes', [
+        firstPullRequest,
+        secondPullRequest,
+      ]),
+    ],
+  })
+
+  const group = container.querySelector('.later-group')
+  const snapshot = () => ({
+    label: group?.getAttribute('aria-label'),
+    references: Array.from(
+      container.querySelectorAll('.later-group-reference'),
+      (reference) => reference.textContent,
+    ),
+  })
+
+  expect(snapshot()).toEqual({
+    label:
+      'Waiting for PR #12 (fixture-org/alpha) and PR #12 (fixture-org/beta)',
+    references: ['PR #12 (fixture-org/alpha)', 'PR #12 (fixture-org/beta)'],
+  })
+})
+
 it('keeps project headings inside wait groups when Inbox uses project sort', () => {
   const target: UntilDoneTarget = {
     id: 'https://example.test/org/service/issues/6821',
@@ -575,6 +617,7 @@ it('returns a failed wait to Needs action with its result preview', () => {
   const failedSession: Session = {
     ...waitingSession('sample-failed-wait', 'Review the failed change'),
     category: 'needs_action',
+    untilDoneNeedsAction: true,
     untilDoneResult: {
       outcome: 'failed',
       taskId: 'fixture-wait-task',

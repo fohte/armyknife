@@ -7,6 +7,7 @@ import {
   formatInboxFilterQuery,
   parseInboxFilterQuery,
 } from '#inbox-filter'
+import { laterSessionGroupId } from '#inbox-later-groups'
 import type { SessionHistoryState } from '#session-history'
 import type { Session } from '#types'
 import { useSavedInboxViews } from '#use-saved-inbox-views'
@@ -17,6 +18,7 @@ type UseAppSessionProjectionOptions = {
   nowMs: number
   inboxFilterQuery: string
   laterExpanded: boolean
+  collapsedLaterGroupIds: ReadonlySet<string>
   workTypeNavLabels: Readonly<Record<string, string>>
   view: SessionHistoryState['view']
   setError: Dispatch<SetStateAction<string | null>>
@@ -28,6 +30,7 @@ export function useAppSessionProjection({
   nowMs,
   inboxFilterQuery,
   laterExpanded,
+  collapsedLaterGroupIds,
   workTypeNavLabels,
   view,
   setError,
@@ -91,10 +94,13 @@ export function useAppSessionProjection({
   )
   const navigableSessions = useMemo(
     () =>
-      filteredOrderedSessions.filter(
-        (session) => laterExpanded || session.category !== 'later',
-      ),
-    [filteredOrderedSessions, laterExpanded],
+      filteredOrderedSessions.filter((session) => {
+        if (session.category !== 'later') return true
+        if (!laterExpanded) return false
+        const groupId = laterSessionGroupId(session)
+        return groupId === null || !collapsedLaterGroupIds.has(groupId)
+      }),
+    [collapsedLaterGroupIds, filteredOrderedSessions, laterExpanded],
   )
   const projects = useMemo(
     () => buildBoardProjects(inboxSessions),
@@ -118,6 +124,7 @@ export function useAppSessionProjection({
     inboxSessions,
     todaySessions,
     orderedSessions,
+    filteredOrderedSessions,
     navigableSessions,
     savedViews,
     projects,

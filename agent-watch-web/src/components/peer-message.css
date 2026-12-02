@@ -148,7 +148,6 @@
 
 .chat-event time {
   flex: 0 0 auto;
-  font-size: 10px;
 }
 
 .chat-event-separator {
@@ -183,8 +182,13 @@
 
 .chat-event-target {
   color: inherit;
-  text-decoration-color: var(--aw-border-dashed);
+  text-decoration: underline;
+  text-decoration-color: currentColor;
   text-underline-offset: 2px;
+}
+
+.chat-event-pr-reference {
+  font-family: var(--font-mono);
 }
 
 .chat-event[data-kind='compact_boundary'] {

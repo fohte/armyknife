@@ -18,8 +18,12 @@ import { VibeIndicator } from '#components/vibe-indicator'
 import { sessionKindIcon } from '#session-kind-label'
 import { formatLinkedTaskCount } from '#session-task-count'
 import type { Session, SessionTask } from '#types'
-import { untilDoneResultPreview } from '#until-done-presentation'
+import {
+  shouldShowUntilDoneResultPreview,
+  untilDoneResultPreview,
+} from '#until-done-presentation'
 import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
+import { usePageClockTime } from '#use-page-clock-time'
 
 export type SessionRowData = Pick<
   Session,
@@ -45,6 +49,7 @@ export type SessionRowData = Pick<
       | 'isWaitingForCritReview'
       | 'waitingReason'
       | 'untilDoneResult'
+      | 'untilDoneNeedsAction'
       | 'todoLaterCount'
       | 'todoLaterTitle'
     >
@@ -179,6 +184,16 @@ export const SessionRow = memo(function SessionRow({
     (session.waitingReason?.trim().length ?? 0) > 0
       ? session.waitingReason
       : null
+  const hasResumedUntilDoneResult =
+    session.untilDoneResult?.outcome === 'resumed'
+  const nowMs = usePageClockTime(1_000, 0, hasResumedUntilDoneResult)
+  const untilDoneResult = session.untilDoneResult
+  const untilDonePreview =
+    untilDoneResult !== undefined &&
+    shouldShowUntilDoneResultPreview(untilDoneResult, session, nowMs)
+      ? untilDoneResultPreview(untilDoneResult)
+      : null
+  const showUntilDoneResult = untilDonePreview !== null
   const todoLaterPreview =
     (session.todoLaterCount ?? 0) > 0 && !isMobile
       ? ['To-do · later', session.todoLaterTitle]
@@ -187,17 +202,19 @@ export const SessionRow = memo(function SessionRow({
           )
           .join(' · ')
       : null
-  const untilDonePreview = session.untilDoneResult
-    ? untilDoneResultPreview(session.untilDoneResult)
-    : null
+  const waitingReasonPreview =
+    session.category === 'waiting' && (density === 'full' || showWaitingReason)
+      ? session.waitingReason
+      : null
+  const livePreview =
+    critReviewReason ?? waitingReasonPreview ?? session.preview
+  const showsUntilDonePreview =
+    (livePreview === null || livePreview.length === 0) &&
+    untilDonePreview !== null
   const rowPreview = [
-    untilDonePreview ??
-      critReviewReason ??
-      (session.category === 'waiting' &&
-      (density === 'full' || showWaitingReason)
-        ? session.waitingReason
-        : null) ??
-      session.preview,
+    livePreview === null || livePreview.length === 0
+      ? untilDonePreview
+      : livePreview,
     todoLaterPreview,
   ]
     .filter((part) => part !== null && part.length > 0)
@@ -214,7 +231,9 @@ export const SessionRow = memo(function SessionRow({
     <div
       className={`session-row-content density-${density}${isMobile ? ' is-mobile' : ''}${showStatus ? '' : ' without-status'}`}
       data-session-row-content=""
-      data-until-done-outcome={session.untilDoneResult?.outcome}
+      data-until-done-outcome={
+        showUntilDoneResult ? session.untilDoneResult?.outcome : undefined
+      }
     >
       {showStatus ? (
         <span
@@ -259,7 +278,16 @@ export const SessionRow = memo(function SessionRow({
           ) : null}
         </span>
         {showPreview && rowPreview.length > 0 ? (
-          <span className="session-preview">{rowPreview}</span>
+          <span
+            className="session-preview"
+            data-until-done-outcome={
+              showsUntilDonePreview
+                ? session.untilDoneResult?.outcome
+                : undefined
+            }
+          >
+            {rowPreview}
+          </span>
         ) : null}
         {showMetaLine ? (
           <span className="session-meta-line">

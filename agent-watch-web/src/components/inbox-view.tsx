@@ -19,6 +19,8 @@ import type { SavedInboxView } from '#saved-inbox-views'
 import type { Session } from '#types'
 import { useInboxFilterShortcut } from '#use-inbox-filter-shortcut'
 
+const EMPTY_COLLAPSED_LATER_GROUPS: ReadonlySet<string> = new Set()
+
 type InboxViewProps = {
   sort?: InboxSort
   sortStorageAvailable?: boolean
@@ -38,6 +40,8 @@ type InboxViewProps = {
   onCloseSession?: (id: string) => void
   laterExpanded: boolean
   onToggleLater: () => void
+  collapsedLaterGroupIds?: ReadonlySet<string> | undefined
+  onToggleLaterGroup?: ((groupId: string) => void) | undefined
   onToggleToday: (id: string, isToday: boolean) => void
   todaySessions: readonly Session[]
   onSelectToday: (id: string) => void
@@ -90,6 +94,8 @@ export function InboxView({
   onCloseSession,
   laterExpanded,
   onToggleLater,
+  collapsedLaterGroupIds = EMPTY_COLLAPSED_LATER_GROUPS,
+  onToggleLaterGroup = () => undefined,
   todaySessions,
   onSelectToday,
   isMobile,
@@ -385,6 +391,8 @@ export function InboxView({
             onSelect={onSelect}
             isMobile={isMobile}
             groupByProject={inboxSort === 'project'}
+            collapsedGroupIds={collapsedLaterGroupIds}
+            onToggleGroup={onToggleLaterGroup}
             onLater={onLater}
             onCloseSession={onCloseSession}
             onOpenActions={setActionSheetSession}

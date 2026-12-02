@@ -1,6 +1,7 @@
 import type { Dispatch, SetStateAction } from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
+import { orderLaterSessionsForDisplay } from '#inbox-later-groups'
 import {
   type InboxSort,
   isSelectedSessionBeyondVisibleInProgress,
@@ -14,6 +15,7 @@ import type { Session } from '#types'
 type UseInboxSortOptions = {
   orderedSessions: readonly Session[]
   navigableSessions: readonly Session[]
+  filteredOrderedSessions: readonly Session[]
   selectedId: string | null
   setShowAllInProgress: Dispatch<SetStateAction<boolean>>
   setShowAllWaiting: Dispatch<SetStateAction<boolean>>
@@ -22,14 +24,30 @@ type UseInboxSortOptions = {
 export function useInboxSort({
   orderedSessions,
   navigableSessions,
+  filteredOrderedSessions,
   selectedId,
   setShowAllInProgress,
   setShowAllWaiting,
 }: UseInboxSortOptions) {
   const [sortState, setSortState] = useState(readInboxSort)
+  const orderSessionsForNavigation = useCallback(
+    (sessions: readonly Session[]) => {
+      const sorted = sortInboxSessionsByCategory(sessions, sortState.sort)
+      const later = sorted.filter((session) => session.category === 'later')
+      return [
+        ...sorted.filter((session) => session.category !== 'later'),
+        ...orderLaterSessionsForDisplay(later),
+      ]
+    },
+    [sortState.sort],
+  )
   const sortedNavigableSessions = useMemo(
-    () => sortInboxSessionsByCategory(navigableSessions, sortState.sort),
-    [navigableSessions, sortState.sort],
+    () => orderSessionsForNavigation(navigableSessions),
+    [navigableSessions, orderSessionsForNavigation],
+  )
+  const navigationAnchorSessions = useMemo(
+    () => orderSessionsForNavigation(filteredOrderedSessions),
+    [filteredOrderedSessions, orderSessionsForNavigation],
   )
   const setSort = useCallback((sort: InboxSort) => {
     const storageAvailable = writeInboxSort(undefined, sort)
@@ -67,6 +85,7 @@ export function useInboxSort({
     sort: sortState.sort,
     storageAvailable: sortState.storageAvailable,
     navigableSessions: sortedNavigableSessions,
+    navigationAnchorSessions,
     setSort,
   }
 }

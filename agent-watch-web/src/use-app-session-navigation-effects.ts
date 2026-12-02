@@ -10,6 +10,7 @@ import type { Session } from '#types'
 type UseAppSessionNavigationEffectsOptions = {
   isMobile: boolean
   navigableSessions: readonly Session[]
+  navigationAnchorSessions: readonly Session[]
   sort: InboxSort
   inboxFilterQuery: string
   inProgressExpanded: boolean
@@ -43,6 +44,7 @@ type UseAppSessionNavigationEffectsOptions = {
 export function useAppSessionNavigationEffects({
   isMobile,
   navigableSessions,
+  navigationAnchorSessions,
   sort,
   inboxFilterQuery,
   inProgressExpanded,
@@ -151,6 +153,7 @@ export function useAppSessionNavigationEffects({
     submitLater,
     openWaitPalette,
     navigableSessions,
+    navigationAnchorSessions,
     openLater,
     selectedId,
     view,

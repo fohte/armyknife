@@ -9,41 +9,45 @@ type LaterGroupItem = ComponentProps<typeof LaterGroup>['items'][number]
 
 const waitingItems: LaterGroupItem[] = [
   {
+    id: 'https://example.test/sample/repo/pull/731',
     kind: 'pr',
     href: 'https://example.test/sample/repo/pull/731',
     reference: 'PR #731',
     title: 'Improve upload retry handling',
-    state: 'CI running',
+    state: 'Waiting',
     status: 'waiting',
   },
 ]
 
 const mixedItems: LaterGroupItem[] = [
   {
+    id: 'fixture-task-712',
     kind: 'task',
     href: 'https://example.test/tasks/sample-task',
     reference: 'tq #712',
     title: 'Set a retry limit',
-    state: 'open',
+    state: 'Waiting',
     status: 'waiting',
   },
   {
+    id: 'https://example.test/sample/repo/issues/684',
     kind: 'issue',
     href: 'https://example.test/sample/repo/issues/684',
     reference: 'issue #684',
     title: 'Duplicate delivery',
-    state: 'closed',
+    state: 'Done',
     status: 'done',
   },
 ]
 
 const failedItems: LaterGroupItem[] = [
   {
+    id: 'https://example.test/sample/repo/pull/733',
     kind: 'pr',
     href: 'https://example.test/sample/repo/pull/733',
     reference: 'PR #733',
     title: 'Fix duplicate uploads',
-    state: 'Closed without merging · 12:40',
+    state: 'Failed',
     status: 'failed',
   },
 ]
@@ -135,7 +139,7 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const DesktopWaiting: Story = {
-  name: 'The desktop group shows a running pull request and two sessions',
+  name: 'The desktop group shows a waiting pull request and two sessions',
   decorators: [desktopViewport],
 }
 
@@ -151,7 +155,7 @@ export const InboxListWaiting: Story = {
 }
 
 export const DesktopSomeWaitsAreDone: Story = {
-  name: 'The desktop group shows one open wait and one completed wait',
+  name: 'The desktop group shows one waiting target, one done target, and one left',
   args: {
     items: mixedItems,
     sessionCount: '1 session',
@@ -162,7 +166,7 @@ export const DesktopSomeWaitsAreDone: Story = {
 }
 
 export const DesktopWaitFailed: Story = {
-  name: 'The desktop group marks a pull request closed without merging',
+  name: 'The desktop group marks a failed pull request',
   args: {
     items: failedItems,
     sessionCount: '2 sessions',
@@ -178,7 +182,7 @@ export const DesktopGroupIsFolded: Story = {
 }
 
 export const IPhoneWaiting: Story = {
-  name: 'The iPhone wraps the running pull request state below its link',
+  name: 'The iPhone wraps the waiting pull request state below its link',
   args: {
     size: 'phone',
     children: sessionRows(true),
@@ -187,7 +191,7 @@ export const IPhoneWaiting: Story = {
 }
 
 export const IPhoneSomeWaitsAreDone: Story = {
-  name: 'The iPhone shows one open wait and one completed wait',
+  name: 'The iPhone shows one waiting target, one done target, and one left',
   args: {
     size: 'phone',
     items: mixedItems,
@@ -199,7 +203,7 @@ export const IPhoneSomeWaitsAreDone: Story = {
 }
 
 export const IPhoneWaitFailed: Story = {
-  name: 'The iPhone marks a pull request closed without merging',
+  name: 'The iPhone marks a failed pull request',
   args: {
     size: 'phone',
     items: failedItems,

@@ -55,6 +55,7 @@ type AppWorkspaceState = {
   showAllInProgress: boolean
   showAllWaiting: boolean
   laterExpanded: boolean
+  collapsedLaterGroupIds: ReadonlySet<string>
   inProgressExpanded: boolean
   waitingExpanded: boolean
   doneExpanded: boolean
@@ -87,6 +88,7 @@ type AppWorkspaceActions = {
   setShowAllInProgress: Dispatch<SetStateAction<boolean>>
   setShowAllWaiting: Dispatch<SetStateAction<boolean>>
   setLaterExpanded: Dispatch<SetStateAction<boolean>>
+  toggleLaterGroup: (groupId: string) => void
   setInProgressExpanded: Dispatch<SetStateAction<boolean>>
   setWaitingExpanded: Dispatch<SetStateAction<boolean>>
   setDoneExpanded: Dispatch<SetStateAction<boolean>>
@@ -208,6 +210,8 @@ export function AppWorkspace({
     onLater: actions.onLater,
     onCloseSession: actions.requestCloseSession,
     laterExpanded: state.laterExpanded,
+    collapsedLaterGroupIds: state.collapsedLaterGroupIds,
+    onToggleLaterGroup: actions.toggleLaterGroup,
     onToggleLater: () => {
       actions.setLaterExpanded((expanded) => !expanded)
     },

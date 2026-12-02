@@ -19,6 +19,7 @@ type SessionKeyboardNavigationOptions = {
   submitLater: (sessionId: string, preset: LaterPreset) => void
   openWaitPalette: (sessionId: string) => void
   navigableSessions: readonly Session[]
+  navigationAnchorSessions: readonly Session[]
   openLater: (sessionId: string) => void
   selectedId: string | null
   view: SessionView
@@ -41,6 +42,7 @@ export function useSessionKeyboardNavigation({
   submitLater,
   openWaitPalette,
   navigableSessions,
+  navigationAnchorSessions,
   openLater,
   selectedId,
   view,
@@ -124,6 +126,7 @@ export function useSessionKeyboardNavigation({
               navigableSessions,
               current.selectedId,
               action.key,
+              navigationAnchorSessions,
             ),
           }),
           'replace',
@@ -162,6 +165,7 @@ export function useSessionKeyboardNavigation({
     laterSessionId,
     laterSubmissionInFlight,
     navigate,
+    navigationAnchorSessions,
     navigableSessions,
     openLater,
     openWaitPalette,

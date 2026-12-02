@@ -150,6 +150,7 @@ afterEach(() => {
   if (root !== null) act(() => root?.unmount())
   root = null
   container.remove()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -203,6 +204,138 @@ it('shows the full Inbox row with role, engine, task and repository', () => {
   expect(snapshot()).toEqual(
     expectedFullRow('Should retries stop after three attempts?'),
   )
+})
+
+const failedUntilDoneResult = {
+  outcome: 'failed',
+  taskId: 'fixture-wait-task',
+  targets: [
+    {
+      id: 'https://example.test/fixture-org/repo/pull/19',
+      kind: 'github_pull_request',
+      reference: 'https://example.test/fixture-org/repo/pull/19',
+      title: 'Handle a retry limit',
+      url: 'https://example.test/fixture-org/repo/pull/19',
+      state: 'failed',
+    },
+  ],
+  occurredAt: '2030-05-02T10:00:00.000Z',
+  reason: 'The pull request closed before merging.',
+} as const
+
+function untilDonePreviewSnapshot() {
+  const row = container.querySelector<HTMLElement>('[data-session-row-content]')
+  const preview = container.querySelector<HTMLElement>('.session-preview')
+  return {
+    preview: preview?.textContent ?? null,
+    outcome: row?.getAttribute('data-until-done-outcome') ?? null,
+    previewOutcome: preview?.getAttribute('data-until-done-outcome') ?? null,
+  }
+}
+
+it('shows a failed wait preview only while its Needs action marker is set', () => {
+  renderRow('full', {
+    ...session,
+    preview: null,
+    untilDoneNeedsAction: true,
+    untilDoneResult: failedUntilDoneResult,
+  })
+
+  expect(untilDonePreviewSnapshot()).toEqual({
+    preview: '! PR #19 was closed without merging · Wait failed',
+    outcome: 'failed',
+    previewOutcome: 'failed',
+  })
+
+  renderRow('full', {
+    ...session,
+    preview: null,
+    untilDoneNeedsAction: false,
+    untilDoneResult: failedUntilDoneResult,
+  })
+
+  expect(untilDonePreviewSnapshot()).toEqual({
+    preview: null,
+    outcome: null,
+    previewOutcome: null,
+  })
+
+  renderRow('full', {
+    ...session,
+    category: 'in_progress',
+    preview: null,
+    untilDoneNeedsAction: true,
+    untilDoneResult: failedUntilDoneResult,
+  })
+
+  expect(untilDonePreviewSnapshot()).toEqual({
+    preview: null,
+    outcome: null,
+    previewOutcome: null,
+  })
+})
+
+it('keeps the live or Crit preview ahead of an active failed wait result', () => {
+  renderRow('full', {
+    ...session,
+    preview: 'A new response is ready to review.',
+    untilDoneNeedsAction: true,
+    untilDoneResult: failedUntilDoneResult,
+  })
+
+  expect(untilDonePreviewSnapshot()).toEqual({
+    preview: 'A new response is ready to review.',
+    outcome: 'failed',
+    previewOutcome: null,
+  })
+
+  renderRow('full', {
+    ...session,
+    kind: 'Review',
+    isWaitingForCritReview: true,
+    waitingReason: 'The design review needs a response.',
+    untilDoneNeedsAction: true,
+    untilDoneResult: failedUntilDoneResult,
+  })
+
+  expect(untilDonePreviewSnapshot()).toEqual({
+    preview: 'The design review needs a response.',
+    outcome: 'failed',
+    previewOutcome: null,
+  })
+})
+
+it('hides a resumed wait result after five minutes while the row remains open', () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2030-05-02T10:04:59.000Z'))
+  renderRow('full', {
+    ...session,
+    preview: null,
+    untilDoneResult: {
+      ...failedUntilDoneResult,
+      outcome: 'resumed',
+      targets: failedUntilDoneResult.targets.map((target) => ({
+        ...target,
+        state: 'resolved',
+      })),
+    },
+  })
+
+  expect(untilDonePreviewSnapshot()).toEqual({
+    preview: '✓ PR #19 was merged · resumed',
+    outcome: 'resumed',
+    previewOutcome: 'resumed',
+  })
+
+  act(() => {
+    vi.advanceTimersByTime(1_000)
+  })
+
+  expect(untilDonePreviewSnapshot()).toEqual({
+    preview: null,
+    outcome: null,
+    previewOutcome: null,
+  })
 })
 
 it.each([

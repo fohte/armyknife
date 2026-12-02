@@ -1,4 +1,6 @@
-import type { UntilDoneResult, UntilDoneTarget } from '#types'
+import type { Session, UntilDoneResult, UntilDoneTarget } from '#types'
+
+const RESUMED_RESULT_PREVIEW_DURATION_MS = 5 * 60 * 1_000
 
 export function untilDoneTargetReference(target: UntilDoneTarget) {
   if (target.kind === 'tq_task') {
@@ -14,13 +16,26 @@ export function untilDoneTargetReference(target: UntilDoneTarget) {
   return `${target.kind === 'github_pull_request' ? 'PR' : 'issue'} #${number}`
 }
 
+export function untilDoneTargetRepository(target: UntilDoneTarget) {
+  if (target.kind === 'tq_task') return null
+
+  const source = target.url ?? target.reference
+  const repository =
+    /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/(?:issues|pull)\/\d+(?:\/|$)/i.exec(
+      source,
+    )?.[1]
+  return repository ?? null
+}
+
 export function untilDoneTargetHref(target: UntilDoneTarget) {
   if (target.url !== null) return target.url
   if (target.kind !== 'tq_task') return target.reference
   return `https://tq.fohte.net/tasks/${encodeURIComponent(target.id)}`
 }
 
-export function untilDoneTargetStateLabel(target: UntilDoneTarget) {
+export function untilDoneTargetStateLabel(
+  target: UntilDoneTarget,
+): 'Waiting' | 'Done' | 'Failed' {
   switch (target.state) {
     case 'waiting':
       return 'Waiting'
@@ -63,4 +78,25 @@ export function untilDoneResultPreview(result: UntilDoneResult) {
   const status = result.outcome === 'failed' ? 'Wait failed' : 'resumed'
   const prefix = result.outcome === 'failed' ? '!' : '✓'
   return `${prefix} ${detail.length > 0 ? `${detail} · ` : ''}${status}`
+}
+
+export function shouldShowUntilDoneResultPreview(
+  result: UntilDoneResult,
+  session: Pick<Session, 'category' | 'untilDoneNeedsAction'>,
+  nowMs: number,
+) {
+  if (result.outcome === 'failed') {
+    return (
+      session.category === 'needs_action' &&
+      session.untilDoneNeedsAction === true
+    )
+  }
+
+  const occurredAtMs = Date.parse(result.occurredAt)
+  const elapsedMs = nowMs - occurredAtMs
+  return (
+    Number.isFinite(occurredAtMs) &&
+    elapsedMs >= 0 &&
+    elapsedMs < RESUMED_RESULT_PREVIEW_DURATION_MS
+  )
 }

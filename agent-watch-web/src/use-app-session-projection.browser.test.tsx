@@ -56,6 +56,7 @@ function ProjectionProbe({ nowMs }: { nowMs: number }) {
     nowMs,
     inboxFilterQuery: '',
     laterExpanded: true,
+    collapsedLaterGroupIds: new Set(),
     workTypeNavLabels,
     view: 'board',
     setError,

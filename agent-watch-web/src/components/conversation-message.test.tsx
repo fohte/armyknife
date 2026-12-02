@@ -139,7 +139,7 @@ const untilDoneDividerCases: {
       },
     },
     expectedMarkup:
-      '<div class="chat-event" data-kind="armyknife" data-until-done="true" title="Retry uploads after a rate limit was merged · resumed"><span class="chat-event-text"><a class="chat-event-target" href="https://example.test/org/service/pull/6817" title="https://example.test/org/service/pull/6817">PR #6817 Retry uploads after a rate limit</a><span> was merged · resumed</span></span></div>',
+      '<div class="chat-event" data-kind="armyknife" data-until-done="true" title="Retry uploads after a rate limit was merged · resumed"><span class="chat-event-text"><a class="chat-event-target" href="https://example.test/org/service/pull/6817" title="https://example.test/org/service/pull/6817"><span class="chat-event-pr-reference">PR #6817</span> Retry uploads after a rate limit</a><span> was merged · resumed</span></span></div>',
   },
   {
     name: 'failed wait',
@@ -166,7 +166,7 @@ const untilDoneDividerCases: {
       },
     },
     expectedMarkup:
-      '<div class="chat-event" data-failed="true" data-kind="armyknife" data-until-done="true" title="Retry uploads after a rate limit was closed without merging · needs action"><span class="chat-event-text"><a class="chat-event-target" href="https://example.test/org/service/pull/6817" title="https://example.test/org/service/pull/6817">PR #6817 Retry uploads after a rate limit</a><span> was closed without merging · needs action</span></span></div>',
+      '<div class="chat-event" data-failed="true" data-kind="armyknife" data-until-done="true" title="Retry uploads after a rate limit was closed without merging · needs action"><span class="chat-event-text"><a class="chat-event-target" href="https://example.test/org/service/pull/6817" title="https://example.test/org/service/pull/6817"><span class="chat-event-pr-reference">PR #6817</span> Retry uploads after a rate limit</a><span> was closed without merging · needs action</span></span></div>',
   },
 ]
 

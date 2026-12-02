@@ -65,7 +65,16 @@ function untilDoneEventText(message: Extract<ChatItem, { type: 'event' }>) {
         key={`target-${target.id}-${String(index)}`}
         title={target.reference}
       >
-        {untilDoneTargetReference(target)} {target.title}
+        <span
+          className={
+            target.kind === 'github_pull_request'
+              ? 'chat-event-pr-reference'
+              : undefined
+          }
+        >
+          {untilDoneTargetReference(target)}
+        </span>{' '}
+        {target.title}
       </a>,
     )
     cursor = start + target.title.length

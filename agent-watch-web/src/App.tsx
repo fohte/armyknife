@@ -117,6 +117,9 @@ function AppContent() {
   const [showAllInProgress, setShowAllInProgress] = useState(false)
   const [showAllWaiting, setShowAllWaiting] = useState(false)
   const [laterExpanded, setLaterExpanded] = useState(false)
+  const [collapsedLaterGroupIds, setCollapsedLaterGroupIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set())
   const [error, setError] = useState<string | null>(null)
   const [availableVersion, setAvailableVersion] = useState<string | null>(null)
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(null)
@@ -132,12 +135,23 @@ function AppContent() {
   const toggleStatusPanel = useCallback(() => {
     setStatusPanelOpen((open) => !open)
   }, [])
-
+  const toggleLaterGroup = useCallback((groupId: string) => {
+    setCollapsedLaterGroupIds((current) => {
+      const next = new Set(current)
+      if (next.has(groupId)) {
+        next.delete(groupId)
+      } else {
+        next.add(groupId)
+      }
+      return next
+    })
+  }, [])
   const {
     sessionsWithElapsedTime,
     todaySessions,
     inboxSessions,
     orderedSessions,
+    filteredOrderedSessions,
     navigableSessions,
     savedViews,
     projects,
@@ -149,6 +163,7 @@ function AppContent() {
     nowMs,
     inboxFilterQuery,
     laterExpanded,
+    collapsedLaterGroupIds,
     workTypeNavLabels,
     view,
     setError,
@@ -156,6 +171,7 @@ function AppContent() {
   const inboxSort = useInboxSort({
     orderedSessions,
     navigableSessions,
+    filteredOrderedSessions,
     selectedId,
     setShowAllInProgress,
     setShowAllWaiting,
@@ -335,6 +351,7 @@ function AppContent() {
   useAppSessionNavigationEffects({
     isMobile,
     navigableSessions: inboxSort.navigableSessions,
+    navigationAnchorSessions: inboxSort.navigationAnchorSessions,
     sort: inboxSort.sort,
     inboxFilterQuery,
     inProgressExpanded,
@@ -404,6 +421,7 @@ function AppContent() {
           showAllInProgress,
           showAllWaiting,
           laterExpanded,
+          collapsedLaterGroupIds,
           inProgressExpanded,
           waitingExpanded,
           doneExpanded,
@@ -438,6 +456,7 @@ function AppContent() {
           setShowAllInProgress,
           setShowAllWaiting,
           setLaterExpanded,
+          toggleLaterGroup,
           setInProgressExpanded,
           setWaitingExpanded,
           setDoneExpanded,

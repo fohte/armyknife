@@ -305,6 +305,7 @@ export const NeedsActionShowsAWaitFailure: Story = {
     session: {
       ...session,
       category: 'needs_action',
+      untilDoneNeedsAction: true,
       untilDoneResult: {
         outcome: 'failed',
         taskId: 'fixture-wait-6817',

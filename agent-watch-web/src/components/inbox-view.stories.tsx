@@ -667,6 +667,7 @@ const failedWaitSession = sampleSession(
   'needs_action',
   'Review the failed upload change',
   {
+    untilDoneNeedsAction: true,
     untilDoneResult: {
       outcome: 'failed',
       taskId: 'fixture-wait-6817',

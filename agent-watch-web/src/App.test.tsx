@@ -9237,6 +9237,95 @@ it('skips collapsed Later sessions during keyboard navigation', () => {
   })
 })
 
+it('keeps j and k on visible sessions when a wait group is folded', () => {
+  const target = {
+    id: 'https://example.test/fixture-org/repo/pull/24',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/fixture-org/repo/pull/24',
+    title: 'Update the retry policy',
+    url: 'https://example.test/fixture-org/repo/pull/24',
+    state: 'waiting',
+  } as const
+  const waitingSession = (id: string, title: string): Session => ({
+    ...session(id, title, 'later'),
+    untilDone: { waiting: true, targets: [target] },
+  })
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-needs-action', 'Needs action session'),
+      session('session-timed-later', 'Timed Later session', 'later'),
+      waitingSession('session-group-first', 'First grouped session'),
+      waitingSession('session-group-second', 'Second grouped session'),
+    ],
+  })
+  clickButton('.later-collapsed-row')
+
+  const selectedTitles = () => {
+    act(() => {
+      dispatchKey(window, 'j')
+    })
+    const first = readSelectedTitle()
+    act(() => {
+      dispatchKey(window, 'j')
+    })
+    const second = readSelectedTitle()
+    act(() => {
+      dispatchKey(window, 'j')
+    })
+    const timed = readSelectedTitle()
+    return [first, second, timed]
+  }
+  act(() => {
+    dispatchKey(window, 'j')
+  })
+  const needsAction = readSelectedTitle()
+  const beforeFold = selectedTitles()
+  act(() => {
+    dispatchKey(window, 'k')
+  })
+  const selectedBeforeFold = readSelectedTitle()
+  clickButton('.later-group-toggle')
+  const selectedAfterFold = readSelectedTitle()
+  act(() => {
+    dispatchKey(window, 'k')
+  })
+  const afterFoldBackward = readSelectedTitle()
+  act(() => {
+    dispatchKey(window, 'j')
+  })
+  const afterFoldForward = readSelectedTitle()
+
+  const snapshot = () => ({
+    needsAction,
+    beforeFold,
+    selectedBeforeFold,
+    selectedAfterFold,
+    afterFoldBackward,
+    afterFoldForward,
+    visibleTitles: Array.from(
+      container.querySelectorAll(
+        '.later-group .session-title, .later-session-list .session-title',
+      ),
+      (title) => title.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    needsAction: 'Needs action session',
+    beforeFold: [
+      'First grouped session',
+      'Second grouped session',
+      'Timed Later session',
+    ],
+    selectedBeforeFold: 'Second grouped session',
+    selectedAfterFold: 'Second grouped session',
+    afterFoldBackward: 'Needs action session',
+    afterFoldForward: 'Timed Later session',
+    visibleTitles: ['Timed Later session'],
+  })
+})
+
 it('closes Later when its target session disappears', async () => {
   const fetchMock = vi
     .fn<typeof fetch>()

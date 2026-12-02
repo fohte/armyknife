@@ -30,11 +30,12 @@ it('requests a fold when the group toggle is clicked', async () => {
       <LaterGroup
         items={[
           {
+            id: 'https://example.test/fixture-org/repo/pull/731',
             kind: 'pr',
             href: 'https://example.test/repo/pull/731',
             reference: 'PR #731',
             title: 'Improve upload retries',
-            state: 'CI running',
+            state: 'Waiting',
             status: 'waiting',
           },
         ]}

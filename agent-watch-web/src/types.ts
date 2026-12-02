@@ -108,6 +108,7 @@ export type Session = {
   todoLaterTitle?: string | null
   untilDone?: UntilDone
   untilDoneResult?: UntilDoneResult
+  untilDoneNeedsAction?: boolean
 }
 
 export type SessionTreeNode = {
