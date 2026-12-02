@@ -25,6 +25,8 @@ fn event_data() -> WatchWebActionEventData {
             state: "waiting".to_owned(),
         }],
         set_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+        sent_question_request_ids: Vec::new(),
+        recorded_without_delivery: false,
     }
 }
 
@@ -134,12 +136,18 @@ async fn later_until_done_resolves_only_pending_questions_after_sending(
         .unwrap()
         .poll("sample-session", "agent:1", "bash-request-agent-1")
         .unwrap();
+    let mut prompts =
+        store::watch_web_queued_prompts_from(&sessions_dir, "sample-session").unwrap();
+    for prompt in &mut prompts {
+        prompt.message_id = Some("<message-id>".to_owned());
+    }
 
     assert_eq!(
         (
             observed_at_delivery.lock().unwrap().clone(),
             question_after_delivery,
             bash_after_delivery,
+            prompts,
         ),
         (
             Some((
@@ -155,6 +163,20 @@ async fn later_until_done_resolves_only_pending_questions_after_sending(
                 answers: None,
             },
             PermissionRequestWait::Pending,
+            vec![store::WatchWebQueuedPrompt {
+                id: 1,
+                message_id: Some("<message-id>".to_owned()),
+                content: "Later until Fixture pull request".to_owned(),
+                action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
+                action_event_data: Some(WatchWebActionEventData {
+                    sent_question_request_ids: vec!["question-request-main".to_owned()],
+                    ..event_data()
+                }),
+                attachments: Vec::new(),
+                resolved: false,
+                receiver_pid: None,
+                sent_at: event_data().set_at,
+            }],
         ),
     );
 }
@@ -198,12 +220,16 @@ async fn failed_stop_delivery_leaves_a_pending_question_unanswered(action_contex
 }
 
 #[rstest]
+#[case::stopped(SessionStatus::Stopped)]
+#[case::paused(SessionStatus::Paused)]
+#[case::failed(SessionStatus::Failed)]
 #[tokio::test]
 async fn later_until_done_records_a_divider_without_waking_an_inactive_session(
     action_context: ActionContext,
+    #[case] status: SessionStatus,
 ) {
     let mut session = session("sample-session");
-    session.status = SessionStatus::Stopped;
+    session.status = status;
     action_context.save_session(&session);
     let sessions_dir = action_context.temp_dir.path().join("sessions");
     let event_data = event_data();
@@ -215,6 +241,8 @@ async fn later_until_done_records_a_divider_without_waking_an_inactive_session(
 
     let mut prompts =
         store::watch_web_queued_prompts_from(&sessions_dir, "sample-session").unwrap();
+    let mut event_data_without_delivery = event_data.clone();
+    event_data_without_delivery.recorded_without_delivery = true;
     for prompt in &mut prompts {
         prompt.message_id = Some("<message-id>".to_owned());
     }
@@ -230,9 +258,9 @@ async fn later_until_done_records_a_divider_without_waking_an_inactive_session(
                 message_id: Some("<message-id>".to_owned()),
                 content: "Later until Fixture pull request".to_owned(),
                 action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
-                action_event_data: Some(event_data.clone()),
+                action_event_data: Some(event_data_without_delivery),
                 attachments: Vec::new(),
-                resolved: false,
+                resolved: true,
                 receiver_pid: None,
                 sent_at: event_data.set_at,
             }],

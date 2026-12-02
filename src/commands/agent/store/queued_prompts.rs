@@ -54,6 +54,20 @@ pub(crate) fn insert_watch_web_later_until_done_event_from(
     )
 }
 
+pub(crate) fn record_watch_web_later_until_done_event_delivery_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+    action_event_data: &WatchWebActionEventData,
+) -> Result<()> {
+    database::record_watch_web_later_until_done_event_delivery(
+        sessions_dir,
+        session_id,
+        message_id,
+        action_event_data,
+    )
+}
+
 pub(crate) fn watch_web_launch_session_id(launch_id: &str) -> String {
     format!("watch-web-launch:{launch_id}")
 }

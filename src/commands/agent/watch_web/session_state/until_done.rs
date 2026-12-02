@@ -7,6 +7,7 @@ use super::blockers::{is_until_done_target, load_primary_task_id, targets_contai
 use super::{LaterError, SessionStateStore, load_session};
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
+use crate::commands::agent::watch_web::actions::later_until_done;
 
 pub(super) async fn set_later(
     state: &SessionStateStore,
@@ -24,6 +25,27 @@ pub(super) async fn set_later(
         ));
     }
     let targets = normalize_targets(request_targets)?;
+    let sessions_dir = sessions_dir(state)?;
+    if session.engine == Engine::Claude {
+        let question_request_ids = later_until_done::pending_question_request_ids(
+            &session,
+            &sessions_dir,
+        )
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, session_id = %id, "failed to inspect current AskUserQuestion requests");
+            LaterError::new(StatusCode::BAD_GATEWAY)
+        })?;
+        if already_sent_for_question(&sessions_dir, id, &question_request_ids)? {
+            later_until_done::resolve_pending_questions(&session, &sessions_dir)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, session_id = %id, "failed to resolve an already-stopped AskUserQuestion");
+                    LaterError::new(StatusCode::BAD_GATEWAY)
+                })?;
+            return Ok(StatusCode::NO_CONTENT);
+        }
+    }
     let primary_task_id = load_primary_task_id(state, id).map_err(LaterError::from)?;
     let task = state
         .tq_blockers
@@ -46,32 +68,10 @@ pub(super) async fn set_later(
         ));
     }
 
-    let sessions_dir = sessions_dir(state)?;
     let previous_state = store::watch_web_session_states_from(&sessions_dir)
         .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
         .into_iter()
         .find(|saved| saved.session_id == id);
-    if previous_state.as_ref().is_some_and(|saved| {
-        saved.until_done_task_id.as_deref() == Some(task.id.as_str())
-            && saved
-                .until_done_targets
-                .as_deref()
-                .is_some_and(|saved_targets| same_targets(saved_targets, &targets))
-    }) {
-        let fresh_session = load_session(state, id).map_err(LaterError::from)?;
-        if fresh_session.engine == Engine::Claude
-            && let Err(error) = super::super::actions::later_until_done::resolve_pending_questions(
-                &fresh_session,
-                &sessions_dir,
-            )
-            .await
-        {
-            tracing::warn!(%error, session_id = %id, "failed to resolve pending questions for an existing Later wait");
-            return Err(LaterError::new(StatusCode::BAD_GATEWAY));
-        }
-        return Ok(StatusCode::NO_CONTENT);
-    }
-
     let newly_added_targets = state
         .tq_blockers
         .add_blockers(task.id.clone(), targets.clone())
@@ -92,17 +92,6 @@ pub(super) async fn set_later(
             return Err(LaterError::new(StatusCode::BAD_GATEWAY));
         }
     };
-    if let Err(status) =
-        save_later_after_until_done(state, id, &task.id, &targets, session.updated_at)
-    {
-        rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
-        return Err(LaterError::from(status));
-    }
-
-    let event_data = store::WatchWebActionEventData {
-        targets: event_targets,
-        set_at: state.clock.now(),
-    };
     let fresh_session = match load_session(state, id) {
         Ok(session) => session,
         Err(status) => {
@@ -111,11 +100,57 @@ pub(super) async fn set_later(
             return Err(LaterError::from(status));
         }
     };
+    if fresh_session.engine == Engine::Claude {
+        let question_request_ids = match later_until_done::pending_question_request_ids(
+            &fresh_session,
+            &sessions_dir,
+        )
+        .await
+        {
+            Ok(request_ids) => request_ids,
+            Err(error) => {
+                tracing::warn!(%error, session_id = %id, "failed to inspect current AskUserQuestion requests");
+                rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
+                return Err(LaterError::new(StatusCode::BAD_GATEWAY));
+            }
+        };
+        let already_sent = match already_sent_for_question(&sessions_dir, id, &question_request_ids)
+        {
+            Ok(already_sent) => already_sent,
+            Err(error) => {
+                rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
+                return Err(error);
+            }
+        };
+        if already_sent {
+            rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
+            later_until_done::resolve_pending_questions(&fresh_session, &sessions_dir)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, session_id = %id, "failed to resolve an already-stopped AskUserQuestion");
+                    LaterError::new(StatusCode::BAD_GATEWAY)
+                })?;
+            return Ok(StatusCode::NO_CONTENT);
+        }
+    }
+    if let Err(status) =
+        save_later_after_until_done(state, id, &task.id, &targets, fresh_session.updated_at)
+    {
+        rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
+        return Err(LaterError::from(status));
+    }
+
+    let event_data = store::WatchWebActionEventData {
+        targets: event_targets,
+        set_at: state.clock.now(),
+        sent_question_request_ids: Vec::new(),
+        recorded_without_delivery: false,
+    };
     if let Err(error) =
         (state.until_done_stopper)(fresh_session, sessions_dir.clone(), event_data).await
     {
         tracing::warn!(%error, session_id = %id, "failed to complete the Later until-done stop action");
-        if let super::UntilDoneStopError::PendingQuestionResolution(_) = error {
+        if let super::UntilDoneStopError::Committed(_) = error {
             if let Some(enrichment) = &state.enrichment {
                 enrichment.seed_blockers_for_task(&task.id, &targets).await;
             }
@@ -150,9 +185,29 @@ fn normalize_targets(targets: &[String]) -> Result<Vec<String>, LaterError> {
     Ok(normalized)
 }
 
-fn same_targets(left: &[String], right: &[String]) -> bool {
-    left.len() == right.len()
-        && left.iter().collect::<HashSet<_>>() == right.iter().collect::<HashSet<_>>()
+fn already_sent_for_question(
+    sessions_dir: &std::path::Path,
+    session_id: &str,
+    request_ids: &[String],
+) -> Result<bool, LaterError> {
+    if request_ids.is_empty() {
+        return Ok(false);
+    }
+    let request_ids = request_ids
+        .iter()
+        .map(String::as_str)
+        .collect::<HashSet<_>>();
+    let prompts = store::watch_web_queued_prompts_from(sessions_dir, session_id)
+        .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?;
+    Ok(prompts.iter().any(|prompt| {
+        prompt.action_event_kind == Some(store::WatchWebActionEventKind::LaterUntilDone)
+            && prompt.action_event_data.as_ref().is_some_and(|event| {
+                event
+                    .sent_question_request_ids
+                    .iter()
+                    .any(|request_id| request_ids.contains(request_id.as_str()))
+            })
+    }))
 }
 
 fn sessions_dir(state: &SessionStateStore) -> Result<std::path::PathBuf, LaterError> {

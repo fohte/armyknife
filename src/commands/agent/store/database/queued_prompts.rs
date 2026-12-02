@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
 use rusqlite::{TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,10 @@ pub(crate) struct WatchWebQueuedPrompt {
 pub(crate) struct WatchWebActionEventData {
     pub(crate) targets: Vec<WatchWebWaitTarget>,
     pub(crate) set_at: DateTime<Utc>,
+    #[serde(default)]
+    pub(crate) sent_question_request_ids: Vec<String>,
+    #[serde(default)]
+    pub(crate) recorded_without_delivery: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +153,27 @@ pub(crate) fn insert_watch_web_later_until_done_event(
     )
 }
 
+pub(crate) fn record_watch_web_later_until_done_event_delivery(
+    sessions_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+    event_data: &WatchWebActionEventData,
+) -> Result<()> {
+    super::validate_session_id(session_id)?;
+    let connection = open_connection(sessions_dir)?;
+    let updated = connection.execute(
+        "UPDATE watch_web_queued_prompt
+         SET action_event_data = ?3
+         WHERE session_id = ?1 AND message_id = ?2 AND action_event_kind = 'later_until_done'",
+        rusqlite::params![session_id, message_id, serde_json::to_string(event_data)?],
+    )?;
+    ensure!(
+        updated == 1,
+        "Later event was not saved before delivery metadata"
+    );
+    Ok(())
+}
+
 fn insert_watch_web_queued_prompt_record(
     sessions_dir: &Path,
     session_id: &str,
@@ -161,6 +186,11 @@ fn insert_watch_web_queued_prompt_record(
     super::validate_session_id(session_id)?;
     let connection = open_connection(sessions_dir)?;
     let attachments = serde_json::to_string(attachments)?;
+    let resolved = action_event.is_some_and(|event| {
+        event
+            .data
+            .is_some_and(|data| data.recorded_without_delivery)
+    });
     let action_event_data = action_event
         .and_then(|event| event.data)
         .map(serde_json::to_string)
@@ -168,7 +198,7 @@ fn insert_watch_web_queued_prompt_record(
     connection.execute(
         "INSERT INTO watch_web_queued_prompt (
             session_id, message_id, content, attachments, action_event_kind, action_event_data, sent_at, resolved
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             session_id,
             message_id,
@@ -176,7 +206,8 @@ fn insert_watch_web_queued_prompt_record(
             attachments,
             action_event.map(|event| event.kind.as_db_value()),
             action_event_data,
-            sent_at.to_rfc3339()
+            sent_at.to_rfc3339(),
+            resolved,
         ],
     )?;
     Ok(connection.last_insert_rowid())
@@ -605,6 +636,8 @@ mod tests {
                 state: "waiting".to_owned(),
             }],
             set_at,
+            sent_question_request_ids: Vec::new(),
+            recorded_without_delivery: false,
         };
         let id = insert_watch_web_later_until_done_event(
             sessions_dir.path(),

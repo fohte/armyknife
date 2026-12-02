@@ -11,6 +11,8 @@ use super::ActionRuntime;
 use super::messages::{QueuedPromptDelivery, send_queued_prompt};
 use super::runtime::LiveActionRuntime;
 
+type PendingQuestionRequest = (String, String);
+
 pub(in crate::commands::agent::watch_web) async fn send_stop_message(
     session: Session,
     sessions_dir: PathBuf,
@@ -36,11 +38,20 @@ async fn send_stop_message_with_runtime(
             "session is being stopped or has ended"
         )));
     }
+    let pending_questions = if session.engine == Engine::Claude {
+        pending_question_requests(&session, &sessions_dir)
+            .await
+            .map_err(UntilDoneStopError::Delivery)?
+    } else {
+        Vec::new()
+    };
     let event_text = action_event::later_until_done_event_text(&event_data);
     if !matches!(
         session.status,
         SessionStatus::Running | SessionStatus::WaitingInput
     ) {
+        let mut event_data = event_data;
+        event_data.recorded_without_delivery = true;
         let sessions_dir = sessions_dir.clone();
         let session_id = session.session_id.clone();
         tokio::task::spawn_blocking(move || {
@@ -73,12 +84,13 @@ async fn send_stop_message_with_runtime(
         } else {
             None
         };
-        send_queued_prompt(QueuedPromptDelivery {
+        let message_id = action_event::new_action_message_id();
+        let message_id = send_queued_prompt(QueuedPromptDelivery {
             runtime,
             sessions_dir: sessions_dir.clone(),
             session: session.clone(),
             marker,
-            message_id: Some(action_event::new_action_message_id()),
+            message_id: Some(message_id),
             action_event_kind: Some(store::WatchWebActionEventKind::LaterUntilDone),
             action_event_data: Some(event_data.clone()),
             queued_content: event_text,
@@ -89,11 +101,32 @@ async fn send_stop_message_with_runtime(
         })
         .await
         .map_err(|error| UntilDoneStopError::Delivery(anyhow::anyhow!(error.message)))?;
-    }
-    if session.engine == Engine::Claude {
-        resolve_pending_questions(&session, &sessions_dir)
+
+        if !pending_questions.is_empty() {
+            let mut delivered_event_data = event_data;
+            delivered_event_data.sent_question_request_ids = pending_questions
+                .iter()
+                .map(|(_, request_id)| request_id.clone())
+                .collect();
+            let delivered_session_id = session.session_id.clone();
+            let delivered_sessions_dir = sessions_dir.clone();
+            tokio::task::spawn_blocking(move || {
+                store::record_watch_web_later_until_done_event_delivery_from(
+                    &delivered_sessions_dir,
+                    &delivered_session_id,
+                    &message_id,
+                    &delivered_event_data,
+                )
+            })
             .await
-            .map_err(UntilDoneStopError::PendingQuestionResolution)?;
+            .map_err(|error| UntilDoneStopError::Committed(error.into()))?
+            .map_err(UntilDoneStopError::Committed)?;
+        }
+    }
+    if session.engine == Engine::Claude && !pending_questions.is_empty() {
+        resolve_question_requests(&session, &sessions_dir, pending_questions)
+            .await
+            .map_err(UntilDoneStopError::Committed)?;
     }
     Ok(())
 }
@@ -102,7 +135,34 @@ pub(in crate::commands::agent::watch_web) async fn resolve_pending_questions(
     session: &Session,
     sessions_dir: &Path,
 ) -> Result<()> {
-    let pending_question_requests = session
+    let pending_questions = pending_question_requests(session, sessions_dir).await?;
+    resolve_question_requests(session, sessions_dir, pending_questions).await
+}
+
+pub(in crate::commands::agent::watch_web) async fn pending_question_request_ids(
+    session: &Session,
+    sessions_dir: &Path,
+) -> Result<Vec<String>> {
+    Ok(question_requests(session, sessions_dir, false)
+        .await?
+        .into_iter()
+        .map(|(_, request_id)| request_id)
+        .collect())
+}
+
+async fn pending_question_requests(
+    session: &Session,
+    sessions_dir: &Path,
+) -> Result<Vec<PendingQuestionRequest>> {
+    question_requests(session, sessions_dir, true).await
+}
+
+async fn question_requests(
+    session: &Session,
+    sessions_dir: &Path,
+    pending_only: bool,
+) -> Result<Vec<PendingQuestionRequest>> {
+    let pending_permission_requests = session
         .pending_permission_request_ids
         .iter()
         .filter(|(agent_key, _)| {
@@ -114,8 +174,35 @@ pub(in crate::commands::agent::watch_web) async fn resolve_pending_questions(
         .collect::<Vec<_>>();
     let session_id = session.session_id.clone();
     let sessions_dir = sessions_dir.to_path_buf();
+    tokio::task::spawn_blocking(move || -> Result<Vec<PendingQuestionRequest>> {
+        let mut pending_questions = Vec::new();
+        for (agent_key, request_id) in pending_permission_requests {
+            let Some(request) =
+                store::permission_request_data(&sessions_dir, &session_id, &request_id)?
+            else {
+                continue;
+            };
+            if request.tool_name.as_deref() != Some("AskUserQuestion")
+                || (pending_only && !request.pending)
+            {
+                continue;
+            }
+            pending_questions.push((agent_key, request_id));
+        }
+        Ok(pending_questions)
+    })
+    .await?
+}
+
+async fn resolve_question_requests(
+    session: &Session,
+    sessions_dir: &Path,
+    pending_questions: Vec<PendingQuestionRequest>,
+) -> Result<()> {
+    let session_id = session.session_id.clone();
+    let sessions_dir = sessions_dir.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        for (agent_key, request_id) in pending_question_requests {
+        for (agent_key, request_id) in pending_questions {
             let Some(request) =
                 store::permission_request_data(&sessions_dir, &session_id, &request_id)?
             else {

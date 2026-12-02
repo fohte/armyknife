@@ -78,7 +78,7 @@ pub(crate) use proposals::{
 pub(crate) use queued_prompts::{
     WatchWebActionEventData, WatchWebActionEventKind, WatchWebQueuedAttachment,
     WatchWebQueuedPrompt, WatchWebWaitTarget, WatchWebWaitTargetKind,
-    insert_watch_web_later_until_done_event,
+    insert_watch_web_later_until_done_event, record_watch_web_later_until_done_event_delivery,
 };
 pub(crate) use queued_prompts::{
     delete_watch_web_queued_prompts, insert_watch_web_queued_prompt,

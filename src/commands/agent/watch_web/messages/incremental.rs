@@ -466,6 +466,11 @@ pub(super) fn render_claude_parser(
     if let Some(path) = input.path {
         subagent_reports::add_descriptions(path, &mut messages);
     }
+    super::queued_prompt::append_recorded_later_events(
+        &mut messages,
+        input.additions.queued_prompts,
+        &resolved_ids,
+    );
     Ok((
         ConversationResponse {
             messages,

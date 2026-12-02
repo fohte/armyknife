@@ -410,6 +410,8 @@ async fn resend_later_until_done_sends_the_stop_message_and_preserves_the_divide
             state: "waiting".to_owned(),
         }],
         set_at,
+        sent_question_request_ids: Vec::new(),
+        recorded_without_delivery: false,
     };
     let prompt_id = store::insert_watch_web_later_until_done_event_from(
         &sessions_dir,

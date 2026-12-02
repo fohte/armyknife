@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
+use chrono::{DateTime, Utc};
+
 use super::{ChatItem, EventKind, UserContentPart};
 use crate::commands::agent::store::{WatchWebQueuedAttachment, WatchWebQueuedPrompt};
 
@@ -227,13 +229,63 @@ pub(super) fn append_unresolved_prompts(
     queued_prompts: &[WatchWebQueuedPrompt],
     resolved_prompt_ids: &[i64],
 ) {
+    append_recorded_later_events(messages, queued_prompts, resolved_prompt_ids);
     let resolved_prompt_ids = resolved_prompt_ids.iter().copied().collect::<HashSet<_>>();
-    messages.extend(
-        queued_prompts
-            .iter()
-            .filter(|prompt| !prompt.resolved && !resolved_prompt_ids.contains(&prompt.id))
-            .map(chat_item),
-    );
+    for prompt in queued_prompts {
+        if !prompt.resolved && !resolved_prompt_ids.contains(&prompt.id) {
+            messages.push(chat_item(prompt));
+        }
+    }
+}
+
+pub(super) fn append_recorded_later_events(
+    messages: &mut Vec<ChatItem>,
+    queued_prompts: &[WatchWebQueuedPrompt],
+    resolved_prompt_ids: &[i64],
+) {
+    let resolved_prompt_ids = resolved_prompt_ids.iter().copied().collect::<HashSet<_>>();
+    for prompt in queued_prompts {
+        if !prompt.resolved
+            || resolved_prompt_ids.contains(&prompt.id)
+            || prompt.action_event_kind
+                != Some(crate::commands::agent::store::WatchWebActionEventKind::LaterUntilDone)
+            || !prompt
+                .action_event_data
+                .as_ref()
+                .is_some_and(|event_data| event_data.recorded_without_delivery)
+        {
+            continue;
+        }
+        let Some(event_data) = &prompt.action_event_data else {
+            continue;
+        };
+        insert_by_timestamp(messages, chat_item(prompt), event_data.set_at);
+    }
+}
+
+fn insert_by_timestamp(messages: &mut Vec<ChatItem>, item: ChatItem, timestamp: DateTime<Utc>) {
+    let index = messages
+        .iter()
+        .position(|message| {
+            message_timestamp(message)
+                .and_then(|timestamp| DateTime::parse_from_rfc3339(timestamp).ok())
+                .is_some_and(|message_timestamp| message_timestamp.with_timezone(&Utc) > timestamp)
+        })
+        .unwrap_or(messages.len());
+    messages.insert(index, item);
+}
+
+fn message_timestamp(message: &ChatItem) -> Option<&str> {
+    match message {
+        ChatItem::User { timestamp, .. }
+        | ChatItem::QueuedUser { timestamp, .. }
+        | ChatItem::UserWithContent { timestamp, .. }
+        | ChatItem::Peer { timestamp, .. }
+        | ChatItem::Event { timestamp, .. }
+        | ChatItem::LaterUntilDoneEvent { timestamp, .. }
+        | ChatItem::FileAttachment { timestamp, .. } => timestamp.as_deref(),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -352,6 +404,8 @@ mod tests {
                 },
             ],
             set_at,
+            sent_question_request_ids: Vec::new(),
+            recorded_without_delivery: false,
         };
         let prompt = WatchWebQueuedPrompt {
             id: 12,
@@ -393,6 +447,94 @@ mod tests {
                 ],
                 "setAt": set_at.to_rfc3339(),
             }),
+        );
+    }
+
+    #[test]
+    fn undelivered_later_event_is_inserted_at_its_recorded_time() {
+        let earlier = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 4).unwrap();
+        let recorded_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+        let later = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 6).unwrap();
+        let event_data = WatchWebActionEventData {
+            targets: vec![WatchWebWaitTarget {
+                id: "fixture-task-id".to_owned(),
+                kind: WatchWebWaitTargetKind::TqTask,
+                reference: "fixture-task-id".to_owned(),
+                title: "Fixture task".to_owned(),
+                url: None,
+                state: "waiting".to_owned(),
+            }],
+            set_at: recorded_at,
+            sent_question_request_ids: Vec::new(),
+            recorded_without_delivery: true,
+        };
+        let prompt = WatchWebQueuedPrompt {
+            id: 15,
+            message_id: Some("armyknife-action:fixture-message-olive".to_owned()),
+            content: "Later until Fixture task".to_owned(),
+            action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
+            action_event_data: Some(event_data),
+            attachments: Vec::new(),
+            resolved: true,
+            receiver_pid: None,
+            sent_at: recorded_at,
+        };
+        let mut messages = vec![
+            ChatItem::User {
+                id: Some("fixture-user-earlier".to_owned()),
+                text: "Earlier message".to_owned(),
+                rewind_id: None,
+                queued_prompt_id: None,
+                timestamp: Some(earlier.to_rfc3339()),
+                from: None,
+            },
+            ChatItem::User {
+                id: Some("fixture-user-later".to_owned()),
+                text: "Later message".to_owned(),
+                rewind_id: None,
+                queued_prompt_id: None,
+                timestamp: Some(later.to_rfc3339()),
+                from: None,
+            },
+        ];
+
+        append_unresolved_prompts(&mut messages, &[prompt], &[]);
+
+        assert_eq!(
+            messages,
+            vec![
+                ChatItem::User {
+                    id: Some("fixture-user-earlier".to_owned()),
+                    text: "Earlier message".to_owned(),
+                    rewind_id: None,
+                    queued_prompt_id: None,
+                    timestamp: Some(earlier.to_rfc3339()),
+                    from: None,
+                },
+                ChatItem::LaterUntilDoneEvent {
+                    kind: EventKind::Armyknife,
+                    text: "Later until Fixture task".to_owned(),
+                    failed: false,
+                    timestamp: Some(recorded_at.to_rfc3339()),
+                    targets: vec![WatchWebWaitTarget {
+                        id: "fixture-task-id".to_owned(),
+                        kind: WatchWebWaitTargetKind::TqTask,
+                        reference: "fixture-task-id".to_owned(),
+                        title: "Fixture task".to_owned(),
+                        url: None,
+                        state: "waiting".to_owned(),
+                    }],
+                    set_at: recorded_at.to_rfc3339(),
+                },
+                ChatItem::User {
+                    id: Some("fixture-user-later".to_owned()),
+                    text: "Later message".to_owned(),
+                    rewind_id: None,
+                    queued_prompt_id: None,
+                    timestamp: Some(later.to_rfc3339()),
+                    from: None,
+                },
+            ],
         );
     }
 

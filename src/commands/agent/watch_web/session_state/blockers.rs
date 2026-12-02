@@ -226,6 +226,87 @@ fn github_blocker_state(kind: store::WatchWebWaitTargetKind, state: &str) -> &'s
     }
 }
 
+#[cfg(test)]
+mod resolve_wait_targets_tests {
+    use super::resolve_wait_targets;
+    use crate::commands::agent::store::{WatchWebWaitTarget, WatchWebWaitTargetKind};
+    use crate::infra::tq::TqTaskDetails;
+
+    #[test]
+    fn resolves_wait_targets_with_tq_and_github_metadata() {
+        let issue_url = "https://github.com/fixture-team/sample-project/issues/73";
+        let pull_request_url = "https://github.com/fixture-team/sample-project/pull/91";
+        let details: TqTaskDetails = serde_json::from_value(serde_json::json!({
+            "id": "fixture-current-task-id",
+            "number": 41,
+            "blockedBy": [{
+                "id": "fixture-blocker-task-id",
+                "number": 42,
+                "title": "Complete a fixture task",
+                "status": "todo"
+            }],
+            "blockedByGithubRefs": [{
+                "owner": "fixture-team",
+                "repo": "sample-project",
+                "number": 73,
+                "url": issue_url
+            }],
+            "githubBlockers": [
+                {
+                    "url": issue_url,
+                    "state": "open",
+                    "kind": "issue",
+                    "title": "Resolve a fixture issue"
+                },
+                {
+                    "url": pull_request_url,
+                    "state": "merged",
+                    "kind": "pull_request",
+                    "title": "Merge a fixture change"
+                }
+            ]
+        }))
+        .unwrap();
+
+        assert_eq!(
+            resolve_wait_targets(
+                &details,
+                &[
+                    "42".to_owned(),
+                    issue_url.to_owned(),
+                    pull_request_url.to_owned(),
+                ],
+            ),
+            vec![
+                WatchWebWaitTarget {
+                    id: "fixture-blocker-task-id".to_owned(),
+                    kind: WatchWebWaitTargetKind::TqTask,
+                    reference: "42".to_owned(),
+                    title: "Complete a fixture task".to_owned(),
+                    url: None,
+                    state: "waiting".to_owned(),
+                },
+                WatchWebWaitTarget {
+                    id: issue_url.to_owned(),
+                    kind: WatchWebWaitTargetKind::GithubIssue,
+                    reference: issue_url.to_owned(),
+                    title: "Resolve a fixture issue".to_owned(),
+                    url: Some(issue_url.to_owned()),
+                    state: "waiting".to_owned(),
+                },
+                WatchWebWaitTarget {
+                    id: pull_request_url.to_owned(),
+                    kind: WatchWebWaitTargetKind::GithubPullRequest,
+                    reference: pull_request_url.to_owned(),
+                    title: "Merge a fixture change".to_owned(),
+                    url: Some(pull_request_url.to_owned()),
+                    state: "resolved".to_owned(),
+                },
+            ],
+        );
+    }
+}
+
 fn select_primary_task(
     session_id: &str,
     saved_task_id: Option<&str>,
