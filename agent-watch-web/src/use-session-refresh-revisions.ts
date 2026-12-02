@@ -4,6 +4,7 @@ import type { Session } from '#types'
 
 export function useSessionRefreshRevisions() {
   const sessionAncestors = useRef(new Map<string, readonly string[]>())
+  const pendingCardRevisions = useRef(new Map<string, string | undefined>())
   const [state, setState] = useState({
     revision: 0,
     sessionRevisions: new Map<string, number>(),
@@ -17,19 +18,47 @@ export function useSessionRefreshRevisions() {
       const changedSessionIdsSet = new Set<string>()
       for (const session of changedSessions) {
         changedSessionIdsSet.add(session.id)
+        const previousAncestors = sessionAncestors.current.get(session.id)
+        const previousPendingCardRevision = pendingCardRevisions.current.get(
+          session.id,
+        )
+        const pendingCardsChanged =
+          previousPendingCardRevision !== session.pendingCardRevision
+        const ancestorsChanged =
+          previousAncestors !== undefined &&
+          (previousAncestors.length !== session.ancestorSessionIds.length ||
+            previousAncestors.some(
+              (ancestorId, index) =>
+                ancestorId !== session.ancestorSessionIds[index],
+            ))
+        const pendingCardsExist =
+          previousPendingCardRevision !== undefined ||
+          session.pendingCardRevision !== undefined
         sessionAncestors.current.set(session.id, session.ancestorSessionIds)
-        for (const ancestorSessionId of session.ancestorSessionIds) {
-          affectedSessionIds.add(ancestorSessionId)
+        if (pendingCardsChanged || (pendingCardsExist && ancestorsChanged)) {
+          for (const ancestorSessionId of previousAncestors ?? []) {
+            affectedSessionIds.add(ancestorSessionId)
+          }
+          for (const ancestorSessionId of session.ancestorSessionIds) {
+            affectedSessionIds.add(ancestorSessionId)
+          }
         }
+        pendingCardRevisions.current.set(
+          session.id,
+          session.pendingCardRevision,
+        )
       }
       for (const sessionId of changedSessionIds) {
         if (changedSessionIdsSet.has(sessionId)) continue
-        for (const ancestorSessionId of sessionAncestors.current.get(
-          sessionId,
-        ) ?? []) {
-          affectedSessionIds.add(ancestorSessionId)
+        if (pendingCardRevisions.current.get(sessionId) !== undefined) {
+          for (const ancestorSessionId of sessionAncestors.current.get(
+            sessionId,
+          ) ?? []) {
+            affectedSessionIds.add(ancestorSessionId)
+          }
         }
         sessionAncestors.current.delete(sessionId)
+        pendingCardRevisions.current.delete(sessionId)
       }
 
       setState((current) => {

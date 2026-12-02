@@ -106,6 +106,7 @@ export type Session = {
   isToday?: boolean
   todoLaterCount?: number
   todoLaterTitle?: string | null
+  pendingCardRevision?: string
   untilDone?: UntilDone
   untilDoneResult?: UntilDoneResult
 }

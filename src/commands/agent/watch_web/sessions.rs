@@ -241,6 +241,8 @@ struct SessionView {
     #[serde(skip_serializing_if = "Option::is_none")]
     todo_later_title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pending_card_revision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     review_document_id: Option<String>,
     #[serde(skip_serializing_if = "is_zero")]
     review_document_count: usize,
@@ -284,6 +286,7 @@ pub(super) struct SessionSnapshot {
     unanswered_proposal_titles: HashMap<String, String>,
     unanswered_todo_titles: HashMap<String, String>,
     folded_todo_summaries: HashMap<String, FoldedTodoSummary>,
+    pending_card_revisions: HashMap<String, String>,
     agent_config: AgentConfig,
     vibe_config: Arc<Config>,
     vibe_ancestor_loader: VibeAncestorLoader,
@@ -592,6 +595,7 @@ async fn list_sessions<S: SessionSource>(
         .collect::<HashMap<_, _>>();
     let unanswered_proposal_titles = snapshot.unanswered_proposal_titles;
     let unanswered_todo_titles = snapshot.unanswered_todo_titles;
+    let pending_card_revisions = snapshot.pending_card_revisions;
     let tree_related_session_ids = session_tree_related_ids(&snapshot.all_sessions);
     let mut sessions = response_sessions
         .iter()
@@ -857,6 +861,7 @@ async fn list_sessions<S: SessionSource>(
                     .folded_todo_summaries
                     .get(&session.session_id)
                     .and_then(|summary| summary.first_title.clone()),
+                pending_card_revision: pending_card_revisions.get(&session.session_id).cloned(),
                 review_document_id: review_document_states
                     .get(&session.session_id)
                     .and_then(|state| state.editor_id.clone()),
@@ -940,6 +945,7 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
     }
     let (unanswered_todo_titles, folded_todo_summaries) =
         summarize_todos(read_store.incomplete_agent_todo_titles(&visible_session_ids)?);
+    let pending_card_revisions = read_store.pending_agent_card_revisions(&visible_session_ids)?;
     let closed_session_ids = read_store.closed_session_ids()?;
 
     let mut config = config::load_config_or_default();
@@ -958,6 +964,7 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
         unanswered_proposal_titles,
         unanswered_todo_titles,
         folded_todo_summaries,
+        pending_card_revisions,
         agent_config,
         vibe_config: Arc::new(config),
         vibe_ancestor_loader: {
@@ -1141,6 +1148,7 @@ mod tests {
         unanswered_proposal_titles: HashMap<String, String>,
         unanswered_todo_titles: HashMap<String, String>,
         folded_todo_summaries: HashMap<String, FoldedTodoSummary>,
+        pending_card_revisions: HashMap<String, String>,
         task_links: HashMap<String, Vec<LinkedSessionTask>>,
         task_updated_at: HashMap<String, DateTime<Utc>>,
         task_priorities: HashMap<String, Option<i32>>,
@@ -1171,16 +1179,27 @@ mod tests {
 
     impl SessionSource for TestSessionSource {
         async fn load_snapshot(&self) -> anyhow::Result<SessionSnapshot> {
-            let (revision, session_revisions) = match self.session_store_dir.as_deref() {
-                Some(sessions_dir) => {
-                    let read_store = store::WatchWebReadStore::open(sessions_dir);
-                    (
-                        read_store.session_store_revision()?,
-                        read_store.session_revisions_by_session()?,
-                    )
-                }
-                None => (self.revision, self.session_revisions.clone()),
-            };
+            let (revision, session_revisions, pending_card_revisions) =
+                match self.session_store_dir.as_deref() {
+                    Some(sessions_dir) => {
+                        let read_store = store::WatchWebReadStore::open(sessions_dir);
+                        let visible_session_ids = self
+                            .all_sessions
+                            .iter()
+                            .map(|session| session.session_id.clone())
+                            .collect::<Vec<_>>();
+                        (
+                            read_store.session_store_revision()?,
+                            read_store.session_revisions_by_session()?,
+                            read_store.pending_agent_card_revisions(&visible_session_ids)?,
+                        )
+                    }
+                    None => (
+                        self.revision,
+                        self.session_revisions.clone(),
+                        self.pending_card_revisions.clone(),
+                    ),
+                };
             Ok(SessionSnapshot {
                 revision,
                 sessions: self.sessions.clone(),
@@ -1194,6 +1213,7 @@ mod tests {
                 unanswered_proposal_titles: self.unanswered_proposal_titles.clone(),
                 unanswered_todo_titles: self.unanswered_todo_titles.clone(),
                 folded_todo_summaries: self.folded_todo_summaries.clone(),
+                pending_card_revisions,
                 agent_config: AgentConfig {
                     work_types: self
                         .work_type_nav_labels
@@ -1496,6 +1516,7 @@ mod tests {
             unanswered_proposal_titles: HashMap::new(),
             unanswered_todo_titles: HashMap::new(),
             folded_todo_summaries: HashMap::new(),
+            pending_card_revisions: HashMap::new(),
             task_links: HashMap::from([
                 (
                     "child-session".to_string(),
@@ -3713,9 +3734,28 @@ mod tests {
             "sessionOrder": session_order,
         });
         let expected_deltas = (1..=13)
-            .map(|offset| {
+            .zip([
+                None,
+                None,
+                None,
+                None,
+                Some("826ccc5fc8f2f807b4a3f054c9b44d80d7d6dd934516c77f80140f4a9597d6e8"),
+                Some("94272bd77da0076ea9569bc71ec32c88726b78d00eaf938148d74040cf12feb7"),
+                Some("24837dff397c9fa77573075d1ddca4a3ec87bb4cf444485a7993be98164064fe"),
+                Some("826ccc5fc8f2f807b4a3f054c9b44d80d7d6dd934516c77f80140f4a9597d6e8"),
+                None,
+                Some("5370e174336ce09c26f7e7bf4ad94a215c137720e768ee2e25b38c4608ee65e4"),
+                Some("c7a3b6c978e669e5a35acab8546aec055cd350918bb2d6483f681957393d804b"),
+                Some("f3adb597a32eaabe60e9eaca0d7044c94ed27d0a6f291104a4a13491c32af3ec"),
+                None,
+            ])
+            .map(|(offset, pending_card_revision)| {
                 let mut delta = changed_delta.clone();
                 delta["revision"] = serde_json::json!(initial_revision + offset);
+                if let Some(pending_card_revision) = pending_card_revision {
+                    delta["updatedSessions"][0]["pendingCardRevision"] =
+                        serde_json::json!(pending_card_revision);
+                }
                 (StatusCode::OK, delta)
             })
             .chain(std::iter::once((StatusCode::OK, unchanged_delta)))

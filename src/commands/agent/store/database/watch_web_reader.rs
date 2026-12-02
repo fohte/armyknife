@@ -4,6 +4,7 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Utc};
 use rusqlite::params_from_iter;
+use sha2::{Digest, Sha256};
 
 use super::{open_connection, open_usage_connection};
 use crate::commands::agent::types::Session;
@@ -66,6 +67,85 @@ impl WatchWebReadStore {
             let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
             rows.collect::<rusqlite::Result<HashMap<_, _>>>()
                 .map_err(Into::into)
+        })
+    }
+
+    pub(crate) fn pending_agent_card_revisions(
+        &self,
+        session_ids: &[String],
+    ) -> Result<HashMap<String, String>> {
+        // The feed compares rendered pending cards without carrying their full contents.
+        if session_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        self.connection.with(|connection| {
+            let placeholders = (1..=session_ids.len())
+                .map(|index| format!("?{index}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut revisions = HashMap::<String, Sha256>::new();
+            let query = format!(
+                "SELECT session_id, seq, body FROM agent_proposal
+                 WHERE resolved_at IS NULL AND session_id IN ({placeholders})
+                 ORDER BY session_id, seq"
+            );
+            let mut statement = connection.prepare(&query)?;
+            let rows = statement.query_map(params_from_iter(session_ids.iter()), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (session_id, seq, body) = row?;
+                let revision = revisions.entry(session_id).or_default();
+                revision.update(b"proposal\0");
+                revision.update(seq.to_be_bytes());
+                revision.update((body.len() as u64).to_be_bytes());
+                revision.update(body.as_bytes());
+            }
+            let query = format!(
+                "SELECT session_id, seq, title, detail, folded, added_folded FROM agent_todo
+                 WHERE completed_at IS NULL AND session_id IN ({placeholders})
+                 ORDER BY session_id, seq"
+            );
+            let mut statement = connection.prepare(&query)?;
+            let rows = statement.query_map(params_from_iter(session_ids.iter()), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, bool>(4)?,
+                    row.get::<_, bool>(5)?,
+                ))
+            })?;
+            for row in rows {
+                let (session_id, seq, title, detail, folded, added_folded) = row?;
+                let revision = revisions.entry(session_id).or_default();
+                revision.update(b"todo\0");
+                revision.update(seq.to_be_bytes());
+                revision.update((title.len() as u64).to_be_bytes());
+                revision.update(title.as_bytes());
+                match detail {
+                    Some(detail) => {
+                        revision.update([1]);
+                        revision.update((detail.len() as u64).to_be_bytes());
+                        revision.update(detail.as_bytes());
+                    }
+                    None => revision.update([0]),
+                }
+                revision.update([u8::from(folded)]);
+                revision.update([u8::from(added_folded)]);
+            }
+            Ok(revisions
+                .into_iter()
+                .map(|(session_id, revision)| {
+                    let digest = revision.finalize();
+                    (session_id, crate::shared::hex::encode(&digest))
+                })
+                .collect())
         })
     }
 

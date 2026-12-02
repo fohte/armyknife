@@ -31,6 +31,14 @@ const childSession: Session = {
   pullRequest: null,
 }
 
+function currentSessionRevisions() {
+  return {
+    childRevision: sessionRevisions.get('child-session'),
+    parentRevision: sessionRevisions.get('parent-session'),
+    rootRevision: sessionRevisions.get('root-session'),
+  }
+}
+
 function SessionRefreshRevisionsHarness() {
   const state = useSessionRefreshRevisions()
   recordSessionChanges = state.recordSessionChanges
@@ -57,71 +65,102 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('refreshes ancestors after child proposals are added or resolved', () => {
-  const changes = [
-    { operation: 'proposal added', preview: 'A child is waiting' },
-    {
-      operation: 'proposal answered in child view',
-      preview: 'The child resumed',
-    },
-    {
-      operation: 'proposal withdrawn from CLI',
-      preview: 'The child continued',
-    },
-  ]
-  const revisionsAfterChanges: {
-    operation: string
-    childRevision: number | undefined
-    parentRevision: number | undefined
-    rootRevision: number | undefined
-  }[] = []
-
-  for (const change of changes) {
-    const changedSession = { ...childSession, preview: change.preview }
-    act(() => {
-      recordSessionChanges?.([changedSession.id], [changedSession])
-    })
-    revisionsAfterChanges.push({
-      operation: change.operation,
-      childRevision: sessionRevisions.get('child-session'),
-      parentRevision: sessionRevisions.get('parent-session'),
-      rootRevision: sessionRevisions.get('root-session'),
-    })
-  }
-
-  expect(revisionsAfterChanges).toEqual([
-    {
-      operation: 'proposal added',
-      childRevision: 1,
-      parentRevision: 1,
-      rootRevision: 1,
-    },
-    {
-      operation: 'proposal answered in child view',
-      childRevision: 2,
-      parentRevision: 2,
-      rootRevision: 2,
-    },
-    {
-      operation: 'proposal withdrawn from CLI',
-      childRevision: 3,
-      parentRevision: 3,
-      rootRevision: 3,
-    },
-  ])
-
+it.each([
+  {
+    operation: 'a proposal is added',
+    previous: 'proposal-1',
+    next: 'proposal-1-and-2',
+  },
+  {
+    operation: 'a proposal is answered in the child view',
+    previous: 'proposal-and-todo',
+    next: 'todo-only',
+  },
+  {
+    operation: 'a proposal is withdrawn from the CLI',
+    previous: 'proposal-and-todo',
+    next: 'todo-only',
+  },
+  {
+    operation: 'a todo is added',
+    previous: 'proposal-1',
+    next: 'proposal-and-todo',
+  },
+  {
+    operation: 'a todo is completed in the child view',
+    previous: 'proposal-and-todo',
+    next: 'proposal-only',
+  },
+  {
+    operation: 'a todo is withdrawn from the CLI',
+    previous: 'proposal-and-todo',
+    next: 'proposal-only',
+  },
+])('refreshes ancestors when $operation', ({ previous, next }) => {
   act(() => {
-    recordSessionChanges?.(['child-session'], [])
+    recordSessionChanges?.(
+      [childSession.id],
+      [{ ...childSession, pendingCardRevision: previous }],
+    )
+  })
+  act(() => {
+    recordSessionChanges?.(
+      [childSession.id],
+      [{ ...childSession, pendingCardRevision: next }],
+    )
   })
 
-  const revisionsAfterRemoval = () => ({
-    childRevision: sessionRevisions.get('child-session'),
-    parentRevision: sessionRevisions.get('parent-session'),
-    rootRevision: sessionRevisions.get('root-session'),
+  expect(currentSessionRevisions()).toEqual({
+    childRevision: 2,
+    parentRevision: 2,
+    rootRevision: 2,
   })
-  expect(revisionsAfterRemoval()).toEqual({
-    childRevision: 4,
-    parentRevision: 4,
-    rootRevision: 4,
+})
+
+it('does not refresh ancestors for preview or status changes when pending cards are unchanged', () => {
+  const pendingChildSession = {
+    ...childSession,
+    pendingCardRevision: 'pending-cards',
+  }
+  act(() => {
+    recordSessionChanges?.([childSession.id], [pendingChildSession])
+  })
+  act(() => {
+    recordSessionChanges?.(
+      [childSession.id],
+      [
+        {
+          ...pendingChildSession,
+          category: 'waiting',
+          isPaused: true,
+          activityStatus: 'stopped',
+          preview: 'A new child preview',
+        },
+      ],
+    )
+  })
+
+  expect(currentSessionRevisions()).toEqual({
+    childRevision: 2,
+    parentRevision: 1,
+    rootRevision: 1,
+  })
+})
+
+it('refreshes ancestors when a child with pending cards leaves the feed', () => {
+  act(() => {
+    recordSessionChanges?.(
+      [childSession.id],
+      [{ ...childSession, pendingCardRevision: 'pending-cards' }],
+    )
+  })
+  act(() => {
+    recordSessionChanges?.([childSession.id], [])
+  })
+
+  expect(currentSessionRevisions()).toEqual({
+    childRevision: 2,
+    parentRevision: 2,
+    rootRevision: 2,
   })
 })
