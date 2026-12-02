@@ -76,6 +76,7 @@ fn chat_item_timestamp(message: &ChatItem) -> Option<DateTime<FixedOffset>> {
         | ChatItem::UserWithContent { timestamp, .. }
         | ChatItem::Peer { timestamp, .. }
         | ChatItem::Event { timestamp, .. }
+        | ChatItem::LaterUntilDoneEvent { timestamp, .. }
         | ChatItem::FileAttachment { timestamp, .. } => timestamp.as_deref(),
         _ => None,
     }?;

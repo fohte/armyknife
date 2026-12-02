@@ -78,12 +78,7 @@ pub(super) fn user_content(prompt: &WatchWebQueuedPrompt) -> Vec<UserContentPart
 
 pub(super) fn chat_item(prompt: &WatchWebQueuedPrompt) -> ChatItem {
     if prompt.action_event_kind.is_some() {
-        return ChatItem::Event {
-            kind: EventKind::Armyknife,
-            text: prompt.content.clone(),
-            failed: false,
-            timestamp: Some(prompt.sent_at.to_rfc3339()),
-        };
+        return action_event_item(prompt, Some(prompt.sent_at.to_rfc3339()));
     }
 
     ChatItem::QueuedUser {
@@ -92,6 +87,29 @@ pub(super) fn chat_item(prompt: &WatchWebQueuedPrompt) -> ChatItem {
         undelivered: false,
         from: None,
         timestamp: Some(prompt.sent_at.to_rfc3339()),
+    }
+}
+
+fn action_event_item(prompt: &WatchWebQueuedPrompt, timestamp: Option<String>) -> ChatItem {
+    if prompt.action_event_kind
+        == Some(crate::commands::agent::store::WatchWebActionEventKind::LaterUntilDone)
+        && let Some(event_data) = &prompt.action_event_data
+    {
+        return ChatItem::LaterUntilDoneEvent {
+            kind: EventKind::Armyknife,
+            text: super::action_event::later_until_done_event_text(event_data),
+            failed: false,
+            timestamp,
+            targets: event_data.targets.clone(),
+            set_at: event_data.set_at.to_rfc3339(),
+        };
+    }
+
+    ChatItem::Event {
+        kind: EventKind::Armyknife,
+        text: prompt.content.clone(),
+        failed: false,
+        timestamp,
     }
 }
 
@@ -118,7 +136,9 @@ pub(super) fn resolve_transcript_messages(
                     UserContentPart::Image { .. } | UserContentPart::File { .. } => None,
                 })
             }
-            ChatItem::Event { text, .. } => remove_id_marker(text),
+            ChatItem::Event { text, .. } | ChatItem::LaterUntilDoneEvent { text, .. } => {
+                remove_id_marker(text)
+            }
             _ => None,
         };
         let Some(message_id) = message_id else {
@@ -131,15 +151,11 @@ pub(super) fn resolve_transcript_messages(
             let timestamp = match message {
                 ChatItem::User { timestamp, .. }
                 | ChatItem::UserWithContent { timestamp, .. }
-                | ChatItem::Event { timestamp, .. } => timestamp.clone(),
+                | ChatItem::Event { timestamp, .. }
+                | ChatItem::LaterUntilDoneEvent { timestamp, .. } => timestamp.clone(),
                 _ => None,
             };
-            *message = ChatItem::Event {
-                kind: EventKind::Armyknife,
-                text: prompt.content.clone(),
-                failed: false,
-                timestamp,
-            };
+            *message = action_event_item(prompt, timestamp);
             if !prompt.resolved {
                 resolved.push(prompt.id);
             }
@@ -148,7 +164,10 @@ pub(super) fn resolve_transcript_messages(
         let Some(prompt) = prompt else {
             continue;
         };
-        if matches!(message, ChatItem::Event { .. }) {
+        if matches!(
+            message,
+            ChatItem::Event { .. } | ChatItem::LaterUntilDoneEvent { .. }
+        ) {
             if !prompt.resolved {
                 resolved.push(prompt.id);
             }
@@ -219,7 +238,7 @@ pub(super) fn append_unresolved_prompts(
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use chrono::{TimeZone, Utc};
     use rstest::rstest;
 
     use super::{
@@ -227,7 +246,8 @@ mod tests {
         resolve_transcript_messages, strip_id_marker,
     };
     use crate::commands::agent::store::{
-        WatchWebActionEventKind, WatchWebQueuedAttachment, WatchWebQueuedPrompt,
+        WatchWebActionEventData, WatchWebActionEventKind, WatchWebQueuedAttachment,
+        WatchWebQueuedPrompt, WatchWebWaitTarget, WatchWebWaitTargetKind,
     };
     use crate::commands::agent::watch_web::messages::{ChatItem, EventKind, UserContentPart};
 
@@ -259,6 +279,7 @@ mod tests {
             message_id: Some("armyknife-action:fixture-message-cyan".to_owned()),
             content: format!("<{tag}>{body}</{tag}>"),
             action_event_kind: None,
+            action_event_data: None,
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: false,
             receiver_pid: None,
@@ -290,6 +311,7 @@ mod tests {
             message_id: Some("armyknife-action:fixture-message-violet".to_owned()),
             content: "Vibe mode turned on".to_owned(),
             action_event_kind: Some(WatchWebActionEventKind::VibeModeOn),
+            action_event_data: None,
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: false,
             receiver_pid: None,
@@ -304,6 +326,73 @@ mod tests {
                 failed: false,
                 timestamp: Some(prompt.sent_at.to_rfc3339()),
             },
+        );
+    }
+
+    #[test]
+    fn later_until_done_event_exposes_target_metadata_and_uses_titles_for_display() {
+        let set_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+        let event_data = WatchWebActionEventData {
+            targets: vec![
+                WatchWebWaitTarget {
+                    id: "https://github.com/example-team/sample-repo/pull/23".to_owned(),
+                    kind: WatchWebWaitTargetKind::GithubPullRequest,
+                    reference: "https://github.com/example-team/sample-repo/pull/23".to_owned(),
+                    title: "Fixture pull request".to_owned(),
+                    url: Some("https://github.com/example-team/sample-repo/pull/23".to_owned()),
+                    state: "waiting".to_owned(),
+                },
+                WatchWebWaitTarget {
+                    id: "fixture-task-id".to_owned(),
+                    kind: WatchWebWaitTargetKind::TqTask,
+                    reference: "fixture-task-id".to_owned(),
+                    title: String::new(),
+                    url: None,
+                    state: "waiting".to_owned(),
+                },
+            ],
+            set_at,
+        };
+        let prompt = WatchWebQueuedPrompt {
+            id: 12,
+            message_id: Some("armyknife-action:fixture-message-amber".to_owned()),
+            content: "Later until Fixture pull request, fixture-task-id".to_owned(),
+            action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
+            action_event_data: Some(event_data),
+            attachments: Vec::new(),
+            resolved: false,
+            receiver_pid: None,
+            sent_at: set_at,
+        };
+
+        assert_eq!(
+            serde_json::to_value(chat_item(&prompt)).unwrap(),
+            serde_json::json!({
+                "type": "event",
+                "kind": "armyknife",
+                "text": "Later until Fixture pull request, fixture-task-id",
+                "failed": false,
+                "timestamp": set_at.to_rfc3339(),
+                "targets": [
+                    {
+                        "id": "https://github.com/example-team/sample-repo/pull/23",
+                        "kind": "github_pull_request",
+                        "reference": "https://github.com/example-team/sample-repo/pull/23",
+                        "title": "Fixture pull request",
+                        "url": "https://github.com/example-team/sample-repo/pull/23",
+                        "state": "waiting",
+                    },
+                    {
+                        "id": "fixture-task-id",
+                        "kind": "tq_task",
+                        "reference": "fixture-task-id",
+                        "title": "",
+                        "url": null,
+                        "state": "waiting",
+                    },
+                ],
+                "setAt": set_at.to_rfc3339(),
+            }),
         );
     }
 
@@ -324,6 +413,7 @@ mod tests {
             message_id: Some(message_id.to_owned()),
             content: "Vibe mode turned on".to_owned(),
             action_event_kind: Some(WatchWebActionEventKind::VibeModeOn),
+            action_event_data: None,
             attachments: Vec::new(),
             resolved: false,
             receiver_pid: None,
@@ -360,6 +450,7 @@ mod tests {
             message_id: Some("fixture-message-cyan".to_owned()),
             content: content.to_owned(),
             action_event_kind: None,
+            action_event_data: None,
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: false,
             receiver_pid: None,
@@ -430,6 +521,7 @@ mod tests {
             message_id: Some(message_id.to_owned()),
             content: content.to_owned(),
             action_event_kind: None,
+            action_event_data: None,
             attachments: Vec::new(),
             resolved: false,
             receiver_pid: None,
@@ -479,6 +571,7 @@ mod tests {
             message_id: Some(message_id.to_owned()),
             content: "User request.".to_owned(),
             action_event_kind: None,
+            action_event_data: None,
             attachments: vec![
                 WatchWebQueuedAttachment::File {
                     name: "fixture.txt".to_owned(),
@@ -532,6 +625,7 @@ mod tests {
             content: "<armyknife-vibe-mode-on>watch-web からユーザーが vibe mode を on にしました。</armyknife-vibe-mode-on>"
                 .to_owned(),
             action_event_kind: None,
+            action_event_data: None,
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: true,
             receiver_pid: None,

@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
-use chrono::Utc;
 
 use super::super::super::store;
 use super::super::super::types::{Engine, Session, SessionStatus};
@@ -14,29 +13,27 @@ use super::runtime::LiveActionRuntime;
 pub(in crate::commands::agent::watch_web) async fn send_stop_message(
     session: Session,
     sessions_dir: PathBuf,
-    event_text: String,
+    event_data: store::WatchWebActionEventData,
 ) -> Result<()> {
     send_stop_message_with_runtime(
         session,
         sessions_dir,
-        event_text,
+        event_data,
         Arc::new(LiveActionRuntime),
     )
     .await
 }
 
-pub(super) async fn send_stop_message_with_runtime(
+async fn send_stop_message_with_runtime(
     session: Session,
     sessions_dir: PathBuf,
-    event_text: String,
+    event_data: store::WatchWebActionEventData,
     runtime: Arc<dyn ActionRuntime>,
 ) -> Result<()> {
     if session.sweep_signaled || session.status == SessionStatus::Ended {
         anyhow::bail!("session is being stopped or has ended");
     }
-    if session.engine == Engine::Claude {
-        resolve_pending_questions(&session, &sessions_dir).await?;
-    }
+    let event_text = action_event::later_until_done_event_text(&event_data);
     if !matches!(
         session.status,
         SessionStatus::Running | SessionStatus::WaitingInput
@@ -44,47 +41,54 @@ pub(super) async fn send_stop_message_with_runtime(
         let sessions_dir = sessions_dir.clone();
         let session_id = session.session_id.clone();
         tokio::task::spawn_blocking(move || {
-            store::insert_watch_web_queued_prompt_from(
+            store::insert_watch_web_later_until_done_event_from(
                 &sessions_dir,
                 &session_id,
                 &action_event::new_action_message_id(),
                 &event_text,
-                &[],
-                Some(store::WatchWebActionEventKind::LaterUntilDone),
-                Utc::now(),
+                &event_data,
             )
         })
         .await??;
-        return Ok(());
-    }
-    let marker = if session.engine == Engine::Claude {
-        let marker_session_id = session.session_id.clone();
-        let marker_sessions_dir = sessions_dir.clone();
-        Some(
-            tokio::task::spawn_blocking(move || {
-                store::ensure_watch_web_user_marker_from(&marker_sessions_dir, &marker_session_id)
-            })
-            .await??,
-        )
     } else {
-        None
-    };
-    send_queued_prompt(QueuedPromptDelivery {
-        runtime,
-        sessions_dir,
-        session,
-        marker,
-        message_id: Some(action_event::new_action_message_id()),
-        action_event_kind: Some(store::WatchWebActionEventKind::LaterUntilDone),
-        queued_content: event_text,
-        message_content: action_event::LATER_UNTIL_DONE_STOP_MESSAGE.to_owned(),
-        queued_attachments: Vec::new(),
-        attachment_paths: Vec::new(),
-        cleanup_attachments_on_failure: false,
-    })
-    .await
-    .map(|_| ())
-    .map_err(|error| anyhow::anyhow!(error.message))
+        let marker = if session.engine == Engine::Claude {
+            let marker_session_id = session.session_id.clone();
+            let marker_sessions_dir = sessions_dir.clone();
+            Some(
+                tokio::task::spawn_blocking(move || {
+                    store::ensure_watch_web_user_marker_from(
+                        &marker_sessions_dir,
+                        &marker_session_id,
+                    )
+                })
+                .await??,
+            )
+        } else {
+            None
+        };
+        send_queued_prompt(QueuedPromptDelivery {
+            runtime,
+            sessions_dir: sessions_dir.clone(),
+            session: session.clone(),
+            marker,
+            message_id: Some(action_event::new_action_message_id()),
+            action_event_kind: Some(store::WatchWebActionEventKind::LaterUntilDone),
+            action_event_data: Some(event_data.clone()),
+            queued_content: event_text,
+            message_content: action_event::LATER_UNTIL_DONE_STOP_MESSAGE.to_owned(),
+            queued_attachments: Vec::new(),
+            attachment_paths: Vec::new(),
+            cleanup_attachments_on_failure: false,
+        })
+        .await
+        .map_err(|error| anyhow::anyhow!(error.message))?;
+    }
+    if session.engine == Engine::Claude
+        && let Err(error) = resolve_pending_questions(&session, &sessions_dir).await
+    {
+        tracing::warn!(%error, session_id = %session.session_id, "failed to resolve pending questions after Later stop message delivery");
+    }
+    Ok(())
 }
 
 async fn resolve_pending_questions(session: &Session, sessions_dir: &Path) -> Result<()> {
@@ -127,3 +131,7 @@ async fn resolve_pending_questions(session: &Session, sessions_dir: &Path) -> Re
     .await??;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "tests/later_until_done.rs"]
+mod tests;

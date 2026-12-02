@@ -7,6 +7,7 @@ use crate::commands::agent::tq_session_tasks::{
     order_tasks_by_priority, task_priority_metadata,
 };
 use crate::infra::tq::TqClient;
+use crate::infra::tq::{TqTaskDetails, TqTaskStatus};
 
 pub(super) type TqOperation<T> = Pin<Box<dyn Future<Output = anyhow::Result<T>> + Send + 'static>>;
 
@@ -17,6 +18,11 @@ pub(super) trait TqBlockerOperations: Send + Sync {
         primary_task_id: Option<String>,
     ) -> TqOperation<Option<LinkedTqTask>>;
     fn add_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<Vec<String>>;
+    fn resolve_targets(
+        &self,
+        task_id: String,
+        targets: Vec<String>,
+    ) -> TqOperation<Vec<store::WatchWebWaitTarget>>;
     fn remove_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<()>;
 }
 
@@ -73,6 +79,22 @@ impl TqBlockerOperations for LiveTqBlockerOperations {
         })
     }
 
+    fn resolve_targets(
+        &self,
+        task_id: String,
+        targets: Vec<String>,
+    ) -> TqOperation<Vec<store::WatchWebWaitTarget>> {
+        Box::pin(async move {
+            let client =
+                TqClient::detect().ok_or_else(|| anyhow::anyhow!("tq CLI is unavailable"))?;
+            let details = client
+                .task_details(&task_id)
+                .await
+                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            Ok(resolve_wait_targets(&details, &targets))
+        })
+    }
+
     fn remove_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<()> {
         Box::pin(async move {
             TqClient
@@ -80,6 +102,127 @@ impl TqBlockerOperations for LiveTqBlockerOperations {
                 .await
                 .map_err(Into::into)
         })
+    }
+}
+
+fn resolve_wait_targets(
+    details: &TqTaskDetails,
+    targets: &[String],
+) -> Vec<store::WatchWebWaitTarget> {
+    targets
+        .iter()
+        .map(|target| {
+            if let Some(task) = details
+                .blocked_by
+                .iter()
+                .find(|task| task.id == *target || task.number.to_string() == *target)
+            {
+                return store::WatchWebWaitTarget {
+                    id: task.id.clone(),
+                    kind: store::WatchWebWaitTargetKind::TqTask,
+                    reference: target.clone(),
+                    title: task.title.clone(),
+                    url: None,
+                    state: task_blocker_state(task.status).to_owned(),
+                };
+            }
+
+            let github_blocker = details
+                .github_blockers
+                .iter()
+                .find(|blocker| blocker.url == *target);
+            let github_link = details
+                .github_links
+                .iter()
+                .find(|link| link.url.as_deref() == Some(target.as_str()));
+            let github_reference = details
+                .blocked_by_github_refs
+                .iter()
+                .any(|blocker| blocker.url == *target);
+            if github_blocker.is_some() || github_link.is_some() || github_reference {
+                let url = github_blocker
+                    .map(|blocker| blocker.url.as_str())
+                    .or_else(|| github_link.and_then(|link| link.url.as_deref()))
+                    .unwrap_or(target);
+                let kind = github_blocker
+                    .and_then(|blocker| blocker.kind.as_deref())
+                    .or_else(|| github_link.and_then(|link| link.kind.as_deref()));
+                let title = github_blocker
+                    .and_then(|blocker| blocker.title.clone())
+                    .or_else(|| github_link.and_then(|link| link.title.clone()));
+                let state = github_blocker
+                    .map(|blocker| blocker.state.as_str())
+                    .or_else(|| github_link.and_then(|link| link.state.as_deref()))
+                    .filter(|state| !state.is_empty())
+                    .unwrap_or("unknown");
+                return store::WatchWebWaitTarget {
+                    id: url.to_owned(),
+                    kind: github_target_kind(kind, url),
+                    reference: target.to_owned(),
+                    title: title
+                        .filter(|title| !title.is_empty())
+                        .unwrap_or_else(|| url.to_owned()),
+                    url: Some(url.to_owned()),
+                    state: github_blocker_state(github_target_kind(kind, url), state).to_owned(),
+                };
+            }
+
+            fallback_wait_target(target)
+        })
+        .collect()
+}
+
+fn fallback_wait_target(target: &str) -> store::WatchWebWaitTarget {
+    if let Some(path) = target.strip_prefix("https://github.com/") {
+        let kind = if path.split('/').nth(2) == Some("pull") {
+            store::WatchWebWaitTargetKind::GithubPullRequest
+        } else {
+            store::WatchWebWaitTargetKind::GithubIssue
+        };
+        store::WatchWebWaitTarget {
+            id: target.to_owned(),
+            kind,
+            reference: target.to_owned(),
+            title: target.to_owned(),
+            url: Some(target.to_owned()),
+            state: "waiting".to_owned(),
+        }
+    } else {
+        store::WatchWebWaitTarget {
+            id: target.to_owned(),
+            kind: store::WatchWebWaitTargetKind::TqTask,
+            reference: target.to_owned(),
+            title: target.to_owned(),
+            url: None,
+            state: "waiting".to_owned(),
+        }
+    }
+}
+
+fn task_blocker_state(status: TqTaskStatus) -> &'static str {
+    match status {
+        TqTaskStatus::Completed => "resolved",
+        TqTaskStatus::Todo | TqTaskStatus::Other => "waiting",
+    }
+}
+
+fn github_target_kind(kind: Option<&str>, url: &str) -> store::WatchWebWaitTargetKind {
+    match kind {
+        Some("pull") | Some("pull_request") | Some("pullRequest") => {
+            store::WatchWebWaitTargetKind::GithubPullRequest
+        }
+        Some("issue") => store::WatchWebWaitTargetKind::GithubIssue,
+        _ if url.contains("/pull/") => store::WatchWebWaitTargetKind::GithubPullRequest,
+        _ => store::WatchWebWaitTargetKind::GithubIssue,
+    }
+}
+
+fn github_blocker_state(kind: store::WatchWebWaitTargetKind, state: &str) -> &'static str {
+    match (kind, state) {
+        (store::WatchWebWaitTargetKind::GithubPullRequest, "merged")
+        | (store::WatchWebWaitTargetKind::GithubIssue, "closed") => "resolved",
+        (store::WatchWebWaitTargetKind::GithubPullRequest, "closed") => "failed",
+        _ => "waiting",
     }
 }
 
@@ -100,6 +243,83 @@ fn select_primary_task(
             id: task.task_id.clone(),
             number: task.task_number,
         })
+}
+
+#[cfg(test)]
+mod target_resolution_tests {
+    use super::resolve_wait_targets;
+    use crate::commands::agent::store::{WatchWebWaitTarget, WatchWebWaitTargetKind};
+    use crate::infra::tq::{TqGithubBlocker, TqTaskBlocker, TqTaskDetails, TqTaskStatus};
+
+    #[test]
+    fn resolves_until_done_targets_to_the_api_target_shape() {
+        let task_url = "https://github.com/example-team/sample-repo/issues/18";
+        let pull_request_url = "https://github.com/example-team/sample-repo/pull/23";
+        let details = TqTaskDetails {
+            id: "fixture-parent-task".to_owned(),
+            number: 17,
+            blocked_by: vec![TqTaskBlocker {
+                id: "fixture-blocker-task".to_owned(),
+                number: 42,
+                title: "Fixture task".to_owned(),
+                status: TqTaskStatus::Todo,
+            }],
+            blocked_by_github_refs: Vec::new(),
+            github_blockers: vec![
+                TqGithubBlocker {
+                    url: task_url.to_owned(),
+                    state: "open".to_owned(),
+                    kind: Some("issue".to_owned()),
+                    title: None,
+                },
+                TqGithubBlocker {
+                    url: pull_request_url.to_owned(),
+                    state: "closed".to_owned(),
+                    kind: Some("pull_request".to_owned()),
+                    title: Some("Fixture pull request".to_owned()),
+                },
+            ],
+            github_links: Vec::new(),
+            subtasks: Vec::new(),
+        };
+
+        assert_eq!(
+            resolve_wait_targets(
+                &details,
+                &[
+                    "42".to_owned(),
+                    task_url.to_owned(),
+                    pull_request_url.to_owned(),
+                ],
+            ),
+            vec![
+                WatchWebWaitTarget {
+                    id: "fixture-blocker-task".to_owned(),
+                    kind: WatchWebWaitTargetKind::TqTask,
+                    reference: "42".to_owned(),
+                    title: "Fixture task".to_owned(),
+                    url: None,
+                    state: "waiting".to_owned(),
+                },
+                WatchWebWaitTarget {
+                    id: task_url.to_owned(),
+                    kind: WatchWebWaitTargetKind::GithubIssue,
+                    reference: task_url.to_owned(),
+                    title: task_url.to_owned(),
+                    url: Some(task_url.to_owned()),
+                    state: "waiting".to_owned(),
+                },
+                WatchWebWaitTarget {
+                    id: pull_request_url.to_owned(),
+                    kind: WatchWebWaitTargetKind::GithubPullRequest,
+                    reference: pull_request_url.to_owned(),
+                    title: "Fixture pull request".to_owned(),
+                    url: Some(pull_request_url.to_owned()),
+                    state: "failed".to_owned(),
+                },
+            ],
+        );
+    }
 }
 
 pub(super) fn is_until_done_target(target: &str) -> bool {

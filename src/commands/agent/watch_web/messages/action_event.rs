@@ -45,6 +45,24 @@ pub(in crate::commands::agent::watch_web) fn event_text_for_kind(
     }
 }
 
+pub(in crate::commands::agent::watch_web) fn later_until_done_event_text(
+    event_data: &crate::commands::agent::store::WatchWebActionEventData,
+) -> String {
+    let targets = event_data
+        .targets
+        .iter()
+        .map(|target| {
+            if target.title.is_empty() {
+                target.reference.as_str()
+            } else {
+                target.title.as_str()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("Later until {targets}")
+}
+
 pub(in crate::commands::agent::watch_web) fn message_content_for_kind(
     kind: WatchWebActionEventKind,
     event_text: &str,

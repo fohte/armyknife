@@ -151,6 +151,7 @@ async fn discard_removes_source_when_replacement_has_no_receiver_pid(
                 message_id: Some("22222222-2222-4222-8222-222222222222".to_owned()),
                 content: "Retry the fixture request.".to_owned(),
                 action_event_kind: None,
+                action_event_data: None,
                 attachments: vec![store::WatchWebQueuedAttachment::File {
                     name: "fixture-file.txt".to_owned(),
                     path: Some("<attachment-path>".to_owned()),
@@ -193,6 +194,7 @@ async fn discard_rejects_a_prompt_while_its_receiver_is_alive(action_context: Ac
                 message_id: Some("11111111-1111-4111-8111-111111111111".to_owned()),
                 content: "Retry the fixture request.".to_owned(),
                 action_event_kind: None,
+                action_event_data: None,
                 attachments: Vec::new(),
                 resolved: false,
                 receiver_pid: Some(4242),
@@ -257,6 +259,7 @@ async fn resend_delivers_an_undelivered_prompt_under_a_new_id(action_context: Ac
                 message_id: Some("<new-message>".to_owned()),
                 content: "Retry the fixture request.".to_owned(),
                 action_event_kind: None,
+                action_event_data: None,
                 attachments: Vec::new(),
                 resolved: false,
                 receiver_pid: Some(4242),
@@ -313,6 +316,7 @@ async fn resend_cleans_up_source_when_replacement_has_no_receiver_pid(
                 message_id: Some("22222222-2222-4222-8222-222222222222".to_owned()),
                 content: "Retry the fixture request.".to_owned(),
                 action_event_kind: None,
+                action_event_data: None,
                 attachments: Vec::new(),
                 resolved: false,
                 receiver_pid: None,
@@ -378,6 +382,7 @@ async fn resend_preserves_action_event_tags(action_context: ActionContext) {
                 message_id: Some("<replacement-message>".to_owned()),
                 content: "Vibe mode turned on".to_owned(),
                 action_event_kind: Some(store::WatchWebActionEventKind::VibeModeOn),
+                action_event_data: None,
                 attachments: Vec::new(),
                 resolved: false,
                 receiver_pid: Some(4242),
@@ -394,14 +399,24 @@ async fn resend_later_until_done_sends_the_stop_message_and_preserves_the_divide
 ) {
     action_context.save_session(&session("sample-session"));
     let sessions_dir = action_context.temp_dir.path().join("sessions");
-    let prompt_id = store::insert_watch_web_queued_prompt_from(
+    let set_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+    let event_data = store::WatchWebActionEventData {
+        targets: vec![store::WatchWebWaitTarget {
+            id: "fixture-task-id".to_owned(),
+            kind: store::WatchWebWaitTargetKind::TqTask,
+            reference: "fixture-task-id".to_owned(),
+            title: "Fixture task".to_owned(),
+            url: None,
+            state: "waiting".to_owned(),
+        }],
+        set_at,
+    };
+    let prompt_id = store::insert_watch_web_later_until_done_event_from(
         &sessions_dir,
         "sample-session",
         "11111111-1111-4111-8111-111111111111",
-        "Later until task 42",
-        &[],
-        Some(store::WatchWebActionEventKind::LaterUntilDone),
-        Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+        "Later until Fixture task",
+        &event_data,
     )
     .unwrap();
     store::set_watch_web_queued_prompt_receiver_pid_from(
@@ -443,8 +458,9 @@ async fn resend_later_until_done_sends_the_stop_message_and_preserves_the_divide
             vec![store::WatchWebQueuedPrompt {
                 id: 0,
                 message_id: Some("<replacement-message>".to_owned()),
-                content: "Later until task 42".to_owned(),
+                content: "Later until Fixture task".to_owned(),
                 action_event_kind: Some(store::WatchWebActionEventKind::LaterUntilDone),
+                action_event_data: Some(event_data),
                 attachments: Vec::new(),
                 resolved: false,
                 receiver_pid: Some(4242),
@@ -512,6 +528,7 @@ async fn resend_preserves_the_original_prompt_and_attachment_when_delivery_fails
                 message_id: Some("11111111-1111-4111-8111-111111111111".to_owned()),
                 content: "Retry the fixture request.".to_owned(),
                 action_event_kind: None,
+                action_event_data: None,
                 attachments: vec![store::WatchWebQueuedAttachment::File {
                     name: "fixture-file.txt".to_owned(),
                     path: Some("<attachment-path>".to_owned()),
@@ -598,6 +615,7 @@ async fn resend_does_not_deliver_twice_when_old_prompt_cleanup_fails(
                 message_id: Some("<replacement-message>".to_owned()),
                 content: "Retry the fixture request.".to_owned(),
                 action_event_kind: None,
+                action_event_data: None,
                 attachments: Vec::new(),
                 resolved: false,
                 receiver_pid: Some(4242),

@@ -80,6 +80,7 @@ mod tests {
             message_id: Some(launch_session_id.clone()),
             content: "Inspect this image.".to_string(),
             action_event_kind: None,
+            action_event_data: None,
             attachments: vec![store::WatchWebQueuedAttachment::Image {
                 source: "/api/images/fixture.png".to_string(),
                 path: None,

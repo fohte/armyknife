@@ -14,12 +14,10 @@ use crate::commands::agent::store;
 use crate::commands::agent::types::Session;
 use crate::commands::agent::watch_web::session_enrichment::SessionEnrichmentCache;
 mod blockers;
+mod until_done;
 #[cfg(test)]
 use self::blockers::{LinkedTqTask, TqOperation};
-use self::blockers::{
-    LiveTqBlockerOperations, TqBlockerOperations, is_until_done_target, load_primary_task_id,
-    targets_contain_task,
-};
+use self::blockers::{LiveTqBlockerOperations, TqBlockerOperations};
 
 #[derive(Clone)]
 struct SessionStateStore {
@@ -31,7 +29,11 @@ struct SessionStateStore {
 }
 
 type UntilDoneStopper = std::sync::Arc<
-    dyn Fn(Session, PathBuf, String) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>
+    dyn Fn(
+            Session,
+            PathBuf,
+            store::WatchWebActionEventData,
+        ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>
         + Send
         + Sync,
 >;
@@ -43,11 +45,11 @@ impl Default for SessionStateStore {
             clock: SessionClock::System,
             tq_blockers: std::sync::Arc::new(LiveTqBlockerOperations),
             enrichment: None,
-            until_done_stopper: std::sync::Arc::new(|session, sessions_dir, event_text| {
+            until_done_stopper: std::sync::Arc::new(|session, sessions_dir, event_data| {
                 Box::pin(super::actions::later_until_done::send_stop_message(
                     session,
                     sessions_dir,
-                    event_text,
+                    event_data,
                 ))
             }),
         }
@@ -149,81 +151,7 @@ async fn set_later(
     }
 
     if matches!(request.preset, LaterPreset::UntilDone) {
-        if session.status == crate::commands::agent::types::SessionStatus::Ended
-            || session.sweep_signaled
-        {
-            return Err(LaterError::new(StatusCode::CONFLICT));
-        }
-        if request.targets.is_empty() {
-            return Err(LaterError::with_message(
-                StatusCode::BAD_REQUEST,
-                "Until done requires at least one target.",
-            ));
-        }
-        let targets = normalize_until_done_targets(&request.targets)?;
-        let primary_task_id = load_primary_task_id(&state, &id).map_err(LaterError::from)?;
-        let task = state
-            .tq_blockers
-            .find_task_for_session(id.clone(), primary_task_id)
-            .await
-            .map_err(|error| {
-                tracing::warn!(%error, session = %id, "failed to find the session's primary tq task");
-                LaterError::new(StatusCode::BAD_GATEWAY)
-            })?
-            .ok_or_else(|| {
-                LaterError::with_message(
-                    StatusCode::BAD_REQUEST,
-                    "Session is not linked to a tq task.",
-                )
-            })?;
-        if targets_contain_task(&targets, &task) {
-            return Err(LaterError::with_message(
-                StatusCode::BAD_REQUEST,
-                "A tq task cannot block itself.",
-            ));
-        }
-        let sessions_dir = match &state.sessions_dir {
-            Some(dir) => dir.clone(),
-            None => store::sessions_dir()
-                .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?,
-        };
-        let previous_state = store::watch_web_session_states_from(&sessions_dir)
-            .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
-            .into_iter()
-            .find(|saved| saved.session_id == id);
-        let newly_added_targets = state
-            .tq_blockers
-            .add_blockers(task.id.clone(), targets.clone())
-            .await
-            .map_err(|error| {
-                tracing::warn!(%error, session_id = %id, "failed to add until-done blockers");
-                LaterError::new(StatusCode::BAD_GATEWAY)
-            })?;
-        if let Err(status) =
-            save_later_after_until_done(&state, &id, &task.id, &targets, session.updated_at)
-        {
-            rollback_until_done_blockers(&state, &task.id, &newly_added_targets).await;
-            return Err(LaterError::from(status));
-        }
-        let event_text = format!("Later until {}", targets.join(", "));
-        let rollback_sessions_dir = sessions_dir.clone();
-        if let Err(error) = (state.until_done_stopper)(session, sessions_dir, event_text).await {
-            tracing::warn!(%error, session_id = %id, "failed to send the Later until-done stop message");
-            if let Err(restore_error) = store::restore_watch_web_later_in(
-                &rollback_sessions_dir,
-                &id,
-                previous_state.as_ref(),
-            ) {
-                tracing::warn!(%restore_error, session_id = %id, "failed to restore Later state after stop-message delivery failed");
-            }
-            rollback_until_done_blockers(&state, &task.id, &newly_added_targets).await;
-            return Err(LaterError::new(StatusCode::BAD_GATEWAY));
-        }
-        if let Some(enrichment) = &state.enrichment {
-            enrichment.seed_blockers_for_task(&task.id, &targets).await;
-        }
-        tracing::debug!(task_id = %task.id, "added until-done tq task blockers");
-        return Ok(StatusCode::NO_CONTENT);
+        return until_done::set_later(&state, session, &id, &request.targets).await;
     }
 
     let now = state.clock.now();
@@ -289,23 +217,6 @@ impl IntoResponse for LaterError {
     }
 }
 
-fn normalize_until_done_targets(targets: &[String]) -> Result<Vec<String>, LaterError> {
-    targets
-        .iter()
-        .map(|target| {
-            let target = target.trim();
-            if is_until_done_target(target) {
-                Ok(target.to_string())
-            } else {
-                Err(LaterError::with_message(
-                    StatusCode::BAD_REQUEST,
-                    "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL.",
-                ))
-            }
-        })
-        .collect()
-}
-
 async fn set_today(
     State(state): State<SessionStateStore>,
     RoutePath(id): RoutePath<String>,
@@ -351,40 +262,6 @@ fn save_later(
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     };
     updated.then_some(()).ok_or(StatusCode::NOT_FOUND)
-}
-
-fn save_later_after_until_done(
-    state: &SessionStateStore,
-    id: &str,
-    task_id: &str,
-    targets: &[String],
-    activity_snapshot: DateTime<Utc>,
-) -> Result<(), StatusCode> {
-    let updated = if let Some(dir) = &state.sessions_dir {
-        store::set_watch_web_later_after_until_done_in(dir, id, task_id, targets, activity_snapshot)
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-    } else {
-        store::set_watch_web_later_after_until_done(id, task_id, targets, activity_snapshot)
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-    };
-    updated.then_some(()).ok_or(StatusCode::NOT_FOUND)
-}
-
-async fn rollback_until_done_blockers(
-    state: &SessionStateStore,
-    task_id: &str,
-    targets: &[String],
-) {
-    if targets.is_empty() {
-        return;
-    }
-    if let Err(error) = state
-        .tq_blockers
-        .remove_blockers(task_id.to_owned(), targets.to_vec())
-        .await
-    {
-        tracing::warn!(%error, task_id, "failed to remove until-done blockers after Later setup failed");
-    }
 }
 
 fn clear_later(state: &SessionStateStore, id: &str) -> Result<(), StatusCode> {
@@ -548,7 +425,7 @@ mod tests {
 
     type AddedBlockers = Arc<Mutex<Vec<(String, Vec<String>)>>>;
     type RemovedBlockers = Arc<Mutex<Vec<(String, Vec<String>)>>>;
-    type RecordedStops = Arc<Mutex<Vec<(String, String)>>>;
+    type RecordedStops = Arc<Mutex<Vec<(String, store::WatchWebActionEventData)>>>;
 
     #[derive(Clone)]
     struct RecordingTqBlockers {
@@ -578,6 +455,19 @@ mod tests {
                     .map_err(|_| anyhow::anyhow!("recording tq blocker lock was poisoned"))?
                     .push((task_id, targets.clone()));
                 Ok(targets)
+            })
+        }
+
+        fn resolve_targets(
+            &self,
+            _task_id: String,
+            targets: Vec<String>,
+        ) -> TqOperation<Vec<store::WatchWebWaitTarget>> {
+            Box::pin(async move {
+                Ok(targets
+                    .iter()
+                    .map(|target| test_wait_target(target))
+                    .collect())
             })
         }
 
@@ -620,8 +510,98 @@ mod tests {
             Box::pin(async { Err(anyhow::anyhow!("blocker storage failed")) })
         }
 
+        fn resolve_targets(
+            &self,
+            _task_id: String,
+            targets: Vec<String>,
+        ) -> TqOperation<Vec<store::WatchWebWaitTarget>> {
+            Box::pin(async move {
+                Ok(targets
+                    .iter()
+                    .map(|target| test_wait_target(target))
+                    .collect())
+            })
+        }
+
         fn remove_blockers(&self, _task_id: String, _targets: Vec<String>) -> TqOperation<()> {
             Box::pin(async { Ok(()) })
+        }
+    }
+
+    struct SessionStoppedDuringTq {
+        sessions_dir: PathBuf,
+    }
+
+    impl TqBlockerOperations for SessionStoppedDuringTq {
+        fn find_task_for_session(
+            &self,
+            _session_id: String,
+            _primary_task_id: Option<String>,
+        ) -> TqOperation<Option<LinkedTqTask>> {
+            Box::pin(async {
+                Ok(Some(LinkedTqTask {
+                    id: "a625b3dc-0daa-4846-931a-3b531caa6c91".to_string(),
+                    number: 41,
+                }))
+            })
+        }
+
+        fn add_blockers(&self, _task_id: String, targets: Vec<String>) -> TqOperation<Vec<String>> {
+            let sessions_dir = self.sessions_dir.clone();
+            Box::pin(async move {
+                store::update_session_in(&sessions_dir, "test-session", |session| {
+                    session.status = SessionStatus::Stopped;
+                    true
+                })?;
+                Ok(targets)
+            })
+        }
+
+        fn resolve_targets(
+            &self,
+            _task_id: String,
+            targets: Vec<String>,
+        ) -> TqOperation<Vec<store::WatchWebWaitTarget>> {
+            Box::pin(async move {
+                Ok(targets
+                    .iter()
+                    .map(|target| test_wait_target(target))
+                    .collect())
+            })
+        }
+
+        fn remove_blockers(&self, _task_id: String, _targets: Vec<String>) -> TqOperation<()> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn test_wait_target(reference: &str) -> store::WatchWebWaitTarget {
+        if let Some(path) = reference.strip_prefix("https://github.com/") {
+            let is_pull_request = path.split('/').nth(2) == Some("pull");
+            return store::WatchWebWaitTarget {
+                id: reference.to_owned(),
+                kind: if is_pull_request {
+                    store::WatchWebWaitTargetKind::GithubPullRequest
+                } else {
+                    store::WatchWebWaitTargetKind::GithubIssue
+                },
+                reference: reference.to_owned(),
+                title: if is_pull_request {
+                    "Fixture pull request".to_owned()
+                } else {
+                    "Fixture issue".to_owned()
+                },
+                url: Some(reference.to_owned()),
+                state: "waiting".to_owned(),
+            };
+        }
+        store::WatchWebWaitTarget {
+            id: reference.to_owned(),
+            kind: store::WatchWebWaitTargetKind::TqTask,
+            reference: reference.to_owned(),
+            title: "Fixture task".to_owned(),
+            url: None,
+            state: "waiting".to_owned(),
         }
     }
 
@@ -652,18 +632,19 @@ mod tests {
         let receiver = updates.subscribe();
         let recorded_stops: RecordedStops = Arc::default();
         let stops_for_sender = Arc::clone(&recorded_stops);
+        let configured_at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(dir.to_path_buf()),
+            clock: SessionClock::Fixed(configured_at),
             tq_blockers: Arc::new(tq_blockers),
             enrichment: Some(SessionEnrichmentCache::new(updates.clone())),
-            until_done_stopper: Arc::new(move |session, _sessions_dir, event_text| {
+            until_done_stopper: Arc::new(move |session, _sessions_dir, event_data| {
                 stops_for_sender
                     .lock()
                     .unwrap()
-                    .push((session.session_id, event_text));
+                    .push((session.session_id, event_data));
                 Box::pin(async { Ok(()) })
             }),
-            ..SessionStateStore::default()
         });
 
         let response = app
@@ -718,8 +699,139 @@ mod tests {
                 true,
                 vec![(
                     "test-session".to_string(),
-                    format!("Later until {}", expected_targets.join(", ")),
+                    store::WatchWebActionEventData {
+                        targets: expected_targets
+                            .iter()
+                            .map(|target| test_wait_target(target))
+                            .collect(),
+                        set_at: configured_at,
+                    },
                 )],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn repeating_the_same_until_done_targets_does_not_send_another_stop_event(
+        saved_session_dir: TempDir,
+        session: Session,
+    ) {
+        let dir = saved_session_dir.path();
+        let added: AddedBlockers = Arc::default();
+        let recorded_stops: RecordedStops = Arc::default();
+        let stops_for_sender = Arc::clone(&recorded_stops);
+        let configured_at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(dir.to_path_buf()),
+            clock: SessionClock::Fixed(configured_at),
+            tq_blockers: Arc::new(RecordingTqBlockers {
+                added: Arc::clone(&added),
+                removed: None,
+            }),
+            until_done_stopper: Arc::new(move |session, _sessions_dir, event_data| {
+                stops_for_sender
+                    .lock()
+                    .unwrap()
+                    .push((session.session_id, event_data));
+                Box::pin(async { Ok(()) })
+            }),
+            ..SessionStateStore::default()
+        });
+        let request = || {
+            Request::post("/sessions/test-session/later")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"preset":"until_done","targets":["42"]}"#))
+                .unwrap()
+        };
+
+        let first_response = app.clone().oneshot(request()).await.unwrap();
+        let second_response = app.oneshot(request()).await.unwrap();
+
+        assert_eq!(
+            (
+                first_response.status(),
+                second_response.status(),
+                added.lock().unwrap().clone(),
+                recorded_stops.lock().unwrap().clone(),
+                store::watch_web_session_states_from(dir).unwrap(),
+            ),
+            (
+                StatusCode::NO_CONTENT,
+                StatusCode::NO_CONTENT,
+                vec![(
+                    "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
+                    vec!["42".to_owned()],
+                )],
+                vec![(
+                    "test-session".to_owned(),
+                    store::WatchWebActionEventData {
+                        targets: vec![test_wait_target("42")],
+                        set_at: configured_at,
+                    },
+                )],
+                vec![store::WatchWebSessionState {
+                    session_id: session.session_id,
+                    later_until: None,
+                    activity_snapshot: Some(session.updated_at),
+                    until_activity: false,
+                    blocker_later_disabled: false,
+                    until_done_task_id: Some("a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned()),
+                    until_done_targets: Some(vec!["42".to_owned()]),
+                    is_today: false,
+                    is_compacting: false,
+                    primary_task_id: None,
+                }],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn until_done_uses_the_session_status_loaded_after_tq_blockers_are_saved(
+        saved_session_dir: TempDir,
+        session: Session,
+    ) {
+        let dir = saved_session_dir.path();
+        let received_statuses = Arc::new(Mutex::new(Vec::new()));
+        let statuses_for_sender = Arc::clone(&received_statuses);
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(dir.to_path_buf()),
+            tq_blockers: Arc::new(SessionStoppedDuringTq {
+                sessions_dir: dir.to_path_buf(),
+            }),
+            until_done_stopper: Arc::new(move |session, _sessions_dir, _event_data| {
+                statuses_for_sender.lock().unwrap().push(session.status);
+                Box::pin(async { Ok(()) })
+            }),
+            ..SessionStateStore::default()
+        });
+
+        let response = app
+            .oneshot(
+                Request::post("/sessions/test-session/later")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"preset":"until_done","targets":["42"]}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let saved_session = store::load_session_from(dir, "test-session")
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(
+            (
+                response.status(),
+                received_statuses.lock().unwrap().clone(),
+                saved_session.status,
+                session.status,
+            ),
+            (
+                StatusCode::NO_CONTENT,
+                vec![SessionStatus::Stopped],
+                SessionStatus::Stopped,
+                SessionStatus::Running,
             ),
         );
     }
@@ -735,11 +847,11 @@ mod tests {
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(dir.to_path_buf()),
             tq_blockers: Arc::new(FailingTqBlockers),
-            until_done_stopper: Arc::new(move |session, _sessions_dir, event_text| {
+            until_done_stopper: Arc::new(move |session, _sessions_dir, event_data| {
                 stops_for_sender
                     .lock()
                     .unwrap()
-                    .push((session.session_id, event_text));
+                    .push((session.session_id, event_data));
                 Box::pin(async { Ok(()) })
             }),
             ..SessionStateStore::default()
@@ -772,6 +884,7 @@ mod tests {
     ) {
         let dir = saved_session_dir.path();
         let previous_deadline = Utc.timestamp_opt(2_000, 0).unwrap();
+        let configured_at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
         store::set_watch_web_later_in(
             dir,
             &session.session_id,
@@ -788,15 +901,16 @@ mod tests {
         let stops_for_sender = Arc::clone(&recorded_stops);
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(dir.to_path_buf()),
+            clock: SessionClock::Fixed(configured_at),
             tq_blockers: Arc::new(RecordingTqBlockers {
                 added: Arc::clone(&added),
                 removed: Some(Arc::clone(&removed)),
             }),
-            until_done_stopper: Arc::new(move |session, _sessions_dir, event_text| {
+            until_done_stopper: Arc::new(move |session, _sessions_dir, event_data| {
                 stops_for_sender
                     .lock()
                     .unwrap()
-                    .push((session.session_id, event_text));
+                    .push((session.session_id, event_data));
                 Box::pin(async { Err(anyhow::anyhow!("stop delivery failed")) })
             }),
             ..SessionStateStore::default()
@@ -830,7 +944,13 @@ mod tests {
                     vec!["42".to_owned()],
                 )],
                 previous_state,
-                vec![("test-session".to_owned(), "Later until 42".to_owned(),)],
+                vec![(
+                    "test-session".to_owned(),
+                    store::WatchWebActionEventData {
+                        targets: vec![test_wait_target("42")],
+                        set_at: configured_at,
+                    },
+                )],
             ),
         );
     }

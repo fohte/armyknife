@@ -4,18 +4,33 @@ use chrono::{TimeZone, Utc};
 use rstest::rstest;
 use serde_json::json;
 
-use super::{ActionContext, action_context, session};
+use super::super::tests::{ActionContext, action_context, session};
+use super::send_stop_message_with_runtime;
 use crate::commands::agent::store::{
-    self, PermissionRequestDecision, PermissionRequestWait, WatchWebActionEventKind,
+    self, PermissionRequestDecision, PermissionRequestWait, WatchWebActionEventData,
+    WatchWebActionEventKind, WatchWebWaitTarget, WatchWebWaitTargetKind,
 };
 use crate::commands::agent::types::{Engine, SessionStatus};
-use crate::commands::agent::watch_web::actions::later_until_done::send_stop_message_with_runtime;
 
 const STOP_MESSAGE: &str = "Stop working now and wait until you receive another message.";
 
+fn event_data() -> WatchWebActionEventData {
+    WatchWebActionEventData {
+        targets: vec![WatchWebWaitTarget {
+            id: "https://github.com/example-team/sample-repo/pull/23".to_owned(),
+            kind: WatchWebWaitTargetKind::GithubPullRequest,
+            reference: "https://github.com/example-team/sample-repo/pull/23".to_owned(),
+            title: "Fixture pull request".to_owned(),
+            url: Some("https://github.com/example-team/sample-repo/pull/23".to_owned()),
+            state: "waiting".to_owned(),
+        }],
+        set_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+    }
+}
+
 #[rstest]
 #[tokio::test]
-async fn later_until_done_sends_the_stop_message_and_records_its_divider(
+async fn later_until_done_sends_the_stop_message_and_records_a_structured_divider(
     action_context: ActionContext,
 ) {
     let mut session = session("sample-session");
@@ -23,22 +38,17 @@ async fn later_until_done_sends_the_stop_message_and_records_its_divider(
     action_context.save_session(&session);
     let sessions_dir = action_context.temp_dir.path().join("sessions");
     let runtime: Arc<dyn super::super::ActionRuntime> = action_context.runtime.clone();
+    let event_data = event_data();
 
-    send_stop_message_with_runtime(
-        session,
-        sessions_dir.clone(),
-        "Later until https://github.com/sample-team/example-repo/pull/42".to_owned(),
-        runtime,
-    )
-    .await
-    .unwrap();
+    send_stop_message_with_runtime(session, sessions_dir.clone(), event_data.clone(), runtime)
+        .await
+        .unwrap();
 
     let mut prompts =
         store::watch_web_queued_prompts_from(&sessions_dir, "sample-session").unwrap();
     let message_id = prompts[0].message_id.clone().unwrap();
     for prompt in &mut prompts {
         prompt.message_id = Some("<message-id>".to_owned());
-        prompt.sent_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
     }
     let mut calls = action_context.runtime.calls.lock().unwrap().clone();
     for call in &mut calls {
@@ -52,13 +62,13 @@ async fn later_until_done_sends_the_stop_message_and_records_its_divider(
             vec![store::WatchWebQueuedPrompt {
                 id: 1,
                 message_id: Some("<message-id>".to_owned()),
-                content: "Later until https://github.com/sample-team/example-repo/pull/42"
-                    .to_owned(),
+                content: "Later until Fixture pull request".to_owned(),
                 action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
+                action_event_data: Some(event_data.clone()),
                 attachments: Vec::new(),
                 resolved: false,
                 receiver_pid: None,
-                sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+                sent_at: event_data.set_at,
             }],
             vec![json!({
                 "kind": "message",
@@ -74,13 +84,13 @@ async fn later_until_done_sends_the_stop_message_and_records_its_divider(
 
 #[rstest]
 #[tokio::test]
-async fn later_until_done_answers_only_a_pending_question_before_sending_the_stop_message(
+async fn later_until_done_resolves_only_pending_questions_after_sending(
     action_context: ActionContext,
 ) {
     let mut session = session("sample-session");
     action_context.save_session(&session);
     let question_input = json!({"questions": [{"question": "Which option?"}]});
-    let bash_input = json!({"command": "printf sample"});
+    let bash_input = json!({"command": "printf fixture"});
     action_context.save_pending_permission_request_with_input(
         &mut session,
         "main",
@@ -112,65 +122,77 @@ async fn later_until_done_answers_only_a_pending_question_before_sending_the_sto
     });
     let runtime: Arc<dyn super::super::ActionRuntime> = action_context.runtime.clone();
 
-    send_stop_message_with_runtime(
-        session,
-        sessions_dir.clone(),
-        "Later until task 42".to_owned(),
-        runtime,
-    )
-    .await
-    .unwrap();
-
-    let mut prompts =
-        store::watch_web_queued_prompts_from(&sessions_dir, "sample-session").unwrap();
-    let message_id = prompts[0].message_id.clone().unwrap();
-    for prompt in &mut prompts {
-        prompt.message_id = Some("<message-id>".to_owned());
-        prompt.sent_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
-    }
-    let marker = store::watch_web_user_marker_from(&sessions_dir, "sample-session")
-        .unwrap()
+    send_stop_message_with_runtime(session, sessions_dir.clone(), event_data(), runtime)
+        .await
         .unwrap();
-    let mut calls = action_context.runtime.calls.lock().unwrap().clone();
-    for call in &mut calls {
-        let content = call["content"].as_str().unwrap();
-        let content =
-            crate::commands::agent::watch_web_user_marker::strip_message(&marker, content).unwrap();
-        call["content"] = json!(content.replace(&message_id, "<message-id>"));
-    }
+
+    let question_after_delivery = store::PermissionRequestWaiter::open(&sessions_dir)
+        .unwrap()
+        .poll("sample-session", "main", "question-request-main")
+        .unwrap();
+    let bash_after_delivery = store::PermissionRequestWaiter::open(&sessions_dir)
+        .unwrap()
+        .poll("sample-session", "agent:1", "bash-request-agent-1")
+        .unwrap();
 
     assert_eq!(
-        (observed_at_delivery.lock().unwrap().clone(), prompts, calls,),
+        (
+            observed_at_delivery.lock().unwrap().clone(),
+            question_after_delivery,
+            bash_after_delivery,
+        ),
         (
             Some((
-                PermissionRequestWait::Decision {
-                    decision: PermissionRequestDecision::Deny {
-                        message: "The user asked the session to wait in Later.".to_owned(),
-                        interrupt: false,
-                    },
-                    tool_input: question_input,
-                    answers: None,
-                },
                 PermissionRequestWait::Pending,
+                PermissionRequestWait::Pending
             )),
-            vec![store::WatchWebQueuedPrompt {
-                id: 1,
-                message_id: Some("<message-id>".to_owned()),
-                content: "Later until task 42".to_owned(),
-                action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
-                attachments: Vec::new(),
-                resolved: false,
-                receiver_pid: Some(4242),
-                sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
-            }],
-            vec![json!({
-                "kind": "message",
-                "sessionId": "sample-session",
-                "content": crate::commands::agent::watch_web::messages::queued_prompt::add_id_marker(
-                    STOP_MESSAGE,
-                    "<message-id>",
-                ),
-            })],
+            PermissionRequestWait::Decision {
+                decision: PermissionRequestDecision::Deny {
+                    message: "The user asked the session to wait in Later.".to_owned(),
+                    interrupt: false,
+                },
+                tool_input: question_input,
+                answers: None,
+            },
+            PermissionRequestWait::Pending,
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn failed_stop_delivery_leaves_a_pending_question_unanswered(action_context: ActionContext) {
+    let mut session = session("sample-session");
+    action_context.save_session(&session);
+    let question_input = json!({"questions": [{"question": "Which option?"}]});
+    action_context.save_pending_permission_request_with_input(
+        &mut session,
+        "main",
+        "question-request-main",
+        "AskUserQuestion",
+        &question_input,
+    );
+    let session = action_context.load_session("sample-session");
+    action_context.set_message_error("fixture delivery failed");
+    let sessions_dir = action_context.temp_dir.path().join("sessions");
+    let runtime: Arc<dyn super::super::ActionRuntime> = action_context.runtime.clone();
+
+    let delivery_result =
+        send_stop_message_with_runtime(session, sessions_dir.clone(), event_data(), runtime)
+            .await
+            .map_err(|error| error.to_string());
+    let question = store::PermissionRequestWaiter::open(&sessions_dir)
+        .unwrap()
+        .poll("sample-session", "main", "question-request-main")
+        .unwrap();
+    let prompts = store::watch_web_queued_prompts_from(&sessions_dir, "sample-session").unwrap();
+
+    assert_eq!(
+        (delivery_result, question, prompts),
+        (
+            Err("fixture delivery failed".to_owned()),
+            PermissionRequestWait::Pending,
+            Vec::new(),
         ),
     );
 }
@@ -184,22 +206,17 @@ async fn later_until_done_records_a_divider_without_waking_an_inactive_session(
     session.status = SessionStatus::Stopped;
     action_context.save_session(&session);
     let sessions_dir = action_context.temp_dir.path().join("sessions");
+    let event_data = event_data();
     let runtime: Arc<dyn super::super::ActionRuntime> = action_context.runtime.clone();
 
-    send_stop_message_with_runtime(
-        session,
-        sessions_dir.clone(),
-        "Later until task 42".to_owned(),
-        runtime,
-    )
-    .await
-    .unwrap();
+    send_stop_message_with_runtime(session, sessions_dir.clone(), event_data.clone(), runtime)
+        .await
+        .unwrap();
 
     let mut prompts =
         store::watch_web_queued_prompts_from(&sessions_dir, "sample-session").unwrap();
     for prompt in &mut prompts {
         prompt.message_id = Some("<message-id>".to_owned());
-        prompt.sent_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
     }
 
     assert_eq!(
@@ -211,12 +228,13 @@ async fn later_until_done_records_a_divider_without_waking_an_inactive_session(
             vec![store::WatchWebQueuedPrompt {
                 id: 1,
                 message_id: Some("<message-id>".to_owned()),
-                content: "Later until task 42".to_owned(),
+                content: "Later until Fixture pull request".to_owned(),
                 action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
+                action_event_data: Some(event_data.clone()),
                 attachments: Vec::new(),
                 resolved: false,
                 receiver_pid: None,
-                sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+                sent_at: event_data.set_at,
             }],
             Vec::new(),
         ),

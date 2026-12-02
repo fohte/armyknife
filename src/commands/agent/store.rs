@@ -32,8 +32,9 @@ pub(crate) use database::{
     AgentDecision, AgentDecisionCounts, AgentProposal, PermissionDeniedOperation,
     PermissionDeniedResolution, PermissionRequestData, PermissionRequestDecision,
     PermissionRequestResolution, PermissionRequestWait, PermissionRequestWaiter, SessionLock,
-    SessionStoreChanges, WakeLock, WatchWebActionEventKind, WatchWebPeerOutMessage,
-    WatchWebQueuedAttachment, WatchWebQueuedPrompt, WatchWebSessionState, permission_request_data,
+    SessionStoreChanges, WakeLock, WatchWebActionEventData, WatchWebActionEventKind,
+    WatchWebPeerOutMessage, WatchWebQueuedAttachment, WatchWebQueuedPrompt, WatchWebSessionState,
+    WatchWebWaitTarget, WatchWebWaitTargetKind, permission_request_data,
     resolve_permission_request, resolve_permission_request_with_answers, serialize_session,
 };
 pub(crate) use database::{AgentTodo, TodoResolution};
@@ -47,9 +48,9 @@ pub(crate) use peer_out_messages::{
 };
 pub(crate) use queued_prompts::{
     claim_watch_web_launch_prompt_from, delete_watch_web_queued_prompts_from,
-    ensure_watch_web_user_marker_from, insert_watch_web_queued_prompt_from,
-    mark_watch_web_queued_prompts_resolved, mark_watch_web_queued_prompts_resolved_from,
-    set_watch_web_queued_prompt_receiver_pid_from,
+    ensure_watch_web_user_marker_from, insert_watch_web_later_until_done_event_from,
+    insert_watch_web_queued_prompt_from, mark_watch_web_queued_prompts_resolved,
+    mark_watch_web_queued_prompts_resolved_from, set_watch_web_queued_prompt_receiver_pid_from,
     set_watch_web_queued_prompt_resend_message_id_from, watch_web_launch_session_id,
     watch_web_queued_prompt_message_id_exists_from, watch_web_queued_prompt_resend_message_id_from,
     watch_web_queued_prompts_from,
