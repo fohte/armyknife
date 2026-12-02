@@ -195,10 +195,16 @@ pub(crate) fn pending_marker_sessions_in(
     for entry in entries {
         let entry = entry
             .with_context(|| format!("failed to read an entry in {}", tasks_root.display()))?;
-        if let Some(session_id) = session_dirs.get(&entry.file_name())
-            && fs::metadata(entry.path())?.is_dir()
-        {
-            candidates.push(*session_id);
+        if let Some(session_id) = session_dirs.get(&entry.file_name()) {
+            match fs::metadata(entry.path()) {
+                Ok(metadata) if metadata.is_dir() => candidates.push(*session_id),
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("failed to inspect {}", entry.path().display()));
+                }
+            }
         }
     }
 
@@ -615,6 +621,7 @@ mod tests {
         let empty_session = "fixture-empty-session";
         let missing_session = "fixture-missing-session";
         let symlink_session = "fixture-symlink-session";
+        let dangling_symlink_session = "fixture-dangling-symlink-session";
         let pending_dir = tasks_root
             .path()
             .join(hex::encode(pending_session.as_bytes()));
@@ -634,6 +641,13 @@ mod tests {
                 .join(hex::encode(symlink_session.as_bytes())),
         )
         .expect("session directory symlink should be created");
+        std::os::unix::fs::symlink(
+            tasks_root.path().join("fixture-missing-target"),
+            tasks_root
+                .path()
+                .join(hex::encode(dangling_symlink_session.as_bytes())),
+        )
+        .expect("dangling session directory symlink should be created");
 
         assert_eq!(
             pending_marker_sessions_in(
@@ -643,6 +657,7 @@ mod tests {
                     empty_session,
                     missing_session,
                     symlink_session,
+                    dangling_symlink_session,
                 ],
             )
             .expect("pending markers should be scanned"),
