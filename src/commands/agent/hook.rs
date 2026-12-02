@@ -4572,7 +4572,8 @@ mod tests {
         )?;
 
         let finished_at = Utc::now();
-        let actual = store::agent_response_timestamps_from(sessions_dir)?
+        let actual = store::WatchWebReadStore::open(sessions_dir)?
+            .agent_response_timestamps()?
             .into_iter()
             .map(|(session_id, timestamp)| {
                 (
@@ -4611,7 +4612,8 @@ mod tests {
         let actual = (
             session.status,
             session.current_tool_name,
-            store::agent_response_timestamps_from(sessions_dir)?
+            store::WatchWebReadStore::open(sessions_dir)?
+                .agent_response_timestamps()?
                 .get("test-123")
                 .is_some_and(|timestamp| *timestamp >= started_at && *timestamp <= finished_at),
         );
@@ -4664,7 +4666,8 @@ mod tests {
         )?;
 
         let finished_at = Utc::now();
-        let actual = store::agent_response_timestamps_from(sessions_dir)?
+        let actual = store::WatchWebReadStore::open(sessions_dir)?
+            .agent_response_timestamps()?
             .into_iter()
             .map(|(session_id, timestamp)| {
                 (
@@ -4704,7 +4707,7 @@ mod tests {
         )?;
 
         assert_eq!(
-            store::agent_response_timestamps_from(sessions_dir)?,
+            store::WatchWebReadStore::open(sessions_dir)?.agent_response_timestamps()?,
             std::collections::HashMap::from([("test-123".to_string(), responded_at)]),
         );
         Ok(())
@@ -5725,7 +5728,10 @@ mod tests {
                     .expect("session should load")
                     .expect("session should exist")
                     .status,
-                store::closed_session_ids_from(sessions_dir).expect("close markers should load"),
+                store::WatchWebReadStore::open(sessions_dir)
+                    .expect("watch-web read store should open")
+                    .closed_session_ids()
+                    .expect("close markers should load"),
             ),
             (SessionStatus::Stopped, std::collections::HashSet::new()),
         );

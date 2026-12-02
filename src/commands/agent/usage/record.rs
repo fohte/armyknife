@@ -294,7 +294,7 @@ mod tests {
     use super::{
         parse_claude_status_line, record_status_line_best_effort, record_status_line_from,
     };
-    use crate::commands::agent::store::{engine_quotas_from, usage_snapshots_from};
+    use crate::commands::agent::store::WatchWebReadStore;
     use crate::commands::agent::types::Engine;
     use crate::commands::agent::usage::model::{
         ContextUsage, RateLimitWindow, RateLimits, SessionUsage,
@@ -308,6 +308,10 @@ mod tests {
     #[fixture]
     fn transcript_dir() -> TempDir {
         tempdir().expect("temporary transcript directory should exist")
+    }
+
+    fn read_store(sessions_dir: &TempDir) -> WatchWebReadStore {
+        WatchWebReadStore::open(sessions_dir.path()).expect("watch-web read store should open")
     }
 
     #[rstest]
@@ -331,11 +335,12 @@ mod tests {
 
         record_status_line_from(sessions_dir.path(), Cursor::new(input), || observed_at)
             .expect("status-line usage should be recorded");
+        let reader = read_store(&sessions_dir);
 
         assert_eq!(
             (
-                usage_snapshots_from(sessions_dir.path()).expect("session usage should load"),
-                engine_quotas_from(sessions_dir.path()).expect("engine quota should load"),
+                reader.usage_snapshots().expect("session usage should load"),
+                reader.engine_quotas().expect("engine quota should load"),
             ),
             (
                 vec![SessionUsage {
@@ -544,10 +549,11 @@ mod tests {
                 window_seconds: 604_800,
             }),
         };
+        let reader = read_store(&sessions_dir);
         assert_eq!(
             (
-                usage_snapshots_from(sessions_dir.path()).expect("session usage should load"),
-                engine_quotas_from(sessions_dir.path()).expect("engine quota should load"),
+                reader.usage_snapshots().expect("session usage should load"),
+                reader.engine_quotas().expect("engine quota should load"),
             ),
             (
                 vec![SessionUsage {
@@ -579,9 +585,10 @@ mod tests {
             Ok(sessions_dir.path().to_path_buf()),
             Cursor::new("not json"),
         );
+        let reader = read_store(&sessions_dir);
 
         assert_eq!(
-            usage_snapshots_from(sessions_dir.path()).expect("session usage should load"),
+            reader.usage_snapshots().expect("session usage should load"),
             Vec::<SessionUsage>::new(),
         );
     }

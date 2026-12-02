@@ -136,9 +136,8 @@ mod tests {
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
-    use crate::commands::agent::store::database::{
-        session_revisions_by_session, session_store_revision,
-    };
+    use crate::commands::agent::store::WatchWebReadStore;
+    use crate::commands::agent::store::database::session_store_revision;
 
     use super::{
         WatchWebPeerOutMessage, insert_watch_web_peer_out_message,
@@ -206,11 +205,13 @@ mod tests {
             false,
         )
         .unwrap();
+        let read_store =
+            WatchWebReadStore::open(sessions_dir.path()).expect("watch-web read store should open");
 
         assert_eq!(
             (
                 watch_web_peer_out_messages(sessions_dir.path(), "fixture-sender").unwrap(),
-                session_revisions_by_session(sessions_dir.path()).unwrap(),
+                read_store.session_revisions_by_session().unwrap(),
                 session_store_revision(sessions_dir.path()).unwrap(),
             ),
             (
@@ -282,11 +283,13 @@ mod tests {
         .unwrap();
 
         mark_watch_web_peer_out_message_delivered(sessions_dir.path(), id, sent_at).unwrap();
+        let read_store =
+            WatchWebReadStore::open(sessions_dir.path()).expect("watch-web read store should open");
 
         assert_eq!(
             (
                 watch_web_peer_out_messages(sessions_dir.path(), "fixture-sender").unwrap(),
-                session_revisions_by_session(sessions_dir.path()).unwrap(),
+                read_store.session_revisions_by_session().unwrap(),
                 session_store_revision(sessions_dir.path()).unwrap(),
             ),
             (
@@ -322,12 +325,14 @@ mod tests {
         .unwrap();
 
         mark_watch_web_peer_out_message_delivered(sessions_dir.path(), id, sent_at).unwrap();
+        let read_store =
+            WatchWebReadStore::open(sessions_dir.path()).expect("watch-web read store should open");
 
         assert_eq!(
             (
                 watch_web_peer_out_messages(sessions_dir.path(), "fixture-untracked-sender")
                     .unwrap(),
-                session_revisions_by_session(sessions_dir.path()).unwrap(),
+                read_store.session_revisions_by_session().unwrap(),
                 session_store_revision(sessions_dir.path()).unwrap(),
             ),
             (

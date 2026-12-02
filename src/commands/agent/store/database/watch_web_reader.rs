@@ -1,62 +1,38 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
-#[cfg(test)]
-use tempfile::TempDir;
 
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, params_from_iter};
 
-use super::{decode_session, open_connection, read_revision, read_session_skipping_undecodable};
+use super::{
+    all_unreplaced_sessions_from_connection, open_connection, read_revision,
+    read_session_skipping_undecodable, sessions_with_web_ui_registrations_from_connection,
+};
 use crate::commands::agent::types::Session;
 use crate::commands::agent::usage::model::{EngineQuota, SessionUsage};
 
 #[derive(Clone)]
 pub(crate) struct WatchWebReadConnection {
     connection: Arc<Mutex<Connection>>,
-    #[cfg(test)]
-    _sessions_dir: Option<Arc<TempDir>>,
 }
 
 impl WatchWebReadConnection {
     pub(crate) fn open(sessions_dir: &Path) -> Result<Self> {
         Ok(Self {
             connection: Arc::new(Mutex::new(open_connection(sessions_dir)?)),
-            #[cfg(test)]
-            _sessions_dir: None,
         })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn open_temporary() -> Result<Self> {
-        let sessions_dir = Arc::new(tempfile::tempdir()?);
-        let mut connection = Self::open(sessions_dir.path())?;
-        connection._sessions_dir = Some(sessions_dir);
-        Ok(connection)
     }
 
     pub(crate) fn all_unreplaced_sessions(&self) -> Result<Vec<Session>> {
         let connection = self.lock()?;
-        let mut statement = connection.prepare(
-            "SELECT sessions.session_id, sessions.data
-             FROM sessions
-             WHERE NOT EXISTS (
-                 SELECT 1 FROM session_replacement
-                 WHERE session_replacement.session_id = sessions.session_id
-             )",
-        )?;
-        let rows = statement.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        let mut sessions = Vec::new();
-        for row in rows {
-            let (session_id, data) = row?;
-            if let Some(session) = decode_session(&session_id, &data) {
-                sessions.push(session);
-            }
-        }
-        Ok(sessions)
+        all_unreplaced_sessions_from_connection(&connection)
+    }
+
+    pub(crate) fn sessions_with_web_ui_registrations(&self) -> Result<Vec<Session>> {
+        let connection = self.lock()?;
+        sessions_with_web_ui_registrations_from_connection(&connection)
     }
 
     pub(crate) fn load_session(&self, session_id: &str) -> Result<Option<Session>> {
@@ -154,54 +130,7 @@ impl WatchWebReadConnection {
 
     pub(crate) fn watch_web_session_states(&self) -> Result<Vec<super::WatchWebSessionState>> {
         let connection = self.lock()?;
-        let mut statement = connection.prepare(
-            "SELECT session_id, later_until, activity_snapshot, until_activity, is_today, is_compacting,
-                    primary_task_id, blocker_later_disabled, until_done_task_id, until_done_targets
-             FROM watch_web_session_state",
-        )?;
-        let rows = statement.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, bool>(3)?,
-                row.get::<_, bool>(4)?,
-                row.get::<_, Option<bool>>(5)?.unwrap_or(false),
-                row.get::<_, Option<String>>(6)?,
-                row.get::<_, bool>(7)?,
-                row.get::<_, Option<String>>(8)?,
-                row.get::<_, Option<String>>(9)?,
-            ))
-        })?;
-        rows.map(|row| {
-            let (
-                session_id,
-                later_until,
-                activity_snapshot,
-                until_activity,
-                is_today,
-                is_compacting,
-                primary_task_id,
-                blocker_later_disabled,
-                until_done_task_id,
-                until_done_targets,
-            ) = row?;
-            Ok(super::WatchWebSessionState {
-                session_id,
-                later_until: parse_timestamp(later_until)?,
-                activity_snapshot: parse_timestamp(activity_snapshot)?,
-                until_activity,
-                blocker_later_disabled,
-                until_done_task_id,
-                until_done_targets: until_done_targets
-                    .map(|targets| serde_json::from_str(&targets))
-                    .transpose()?,
-                is_today,
-                is_compacting,
-                primary_task_id,
-            })
-        })
-        .collect()
+        super::web_state::watch_web_session_states_from_connection(&connection)
     }
 
     pub(crate) fn usage_snapshots(&self) -> Result<Vec<SessionUsage>> {
@@ -229,13 +158,6 @@ impl WatchWebReadConnection {
     }
 }
 
-fn parse_timestamp(value: Option<String>) -> Result<Option<DateTime<Utc>>> {
-    value
-        .map(|value| DateTime::parse_from_rfc3339(&value).map(|value| value.with_timezone(&Utc)))
-        .transpose()
-        .map_err(Into::into)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,6 +167,7 @@ mod tests {
 
     use crate::commands::agent::store::record_usage_from;
     use crate::commands::agent::types::Engine;
+    use crate::commands::agent::usage::model::{RateLimitWindow, RateLimits};
 
     #[fixture]
     fn sessions_dir() -> TempDir {
@@ -255,16 +178,30 @@ mod tests {
     fn reads_committed_usage_from_the_same_long_lived_connection(sessions_dir: TempDir) {
         let reader = WatchWebReadConnection::open(sessions_dir.path())
             .expect("watch-web reader should open");
+        let rate_limits = RateLimits {
+            five_hour: Some(RateLimitWindow {
+                used_percentage: 42.5,
+                resets_at: Some(1_800_000_000),
+                window_seconds: 18_000,
+            }),
+            seven_day: None,
+        };
+        let observed_at =
+            DateTime::from_timestamp(1_800_000_000, 0).expect("fixture timestamp should be valid");
         let usage = SessionUsage {
             session_id: "fixture-session-cedar".to_owned(),
             engine: Engine::Claude,
             model: Some("fixture-model-amber".to_owned()),
             effort: None,
             context: None,
-            rate_limits: Default::default(),
+            rate_limits: rate_limits.clone(),
             version: None,
-            observed_at: DateTime::from_timestamp(1_800_000_000, 0)
-                .expect("fixture timestamp should be valid"),
+            observed_at,
+        };
+        let quota = EngineQuota {
+            engine: Engine::Claude,
+            rate_limits,
+            observed_at,
         };
         record_usage_from(sessions_dir.path(), &usage).expect("usage should be recorded");
 
@@ -277,7 +214,7 @@ mod tests {
                     .engine_quotas()
                     .expect("engine quotas should be visible through the persistent reader"),
             ),
-            (vec![usage], Vec::new()),
+            (vec![usage], vec![quota]),
         );
     }
 }

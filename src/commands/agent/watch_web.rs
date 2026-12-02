@@ -244,7 +244,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
             let (relay_shutdown_sender, relay_shutdown_receiver) = watch::channel(false);
             // Relay registrations are shared, so a development process must not reconcile them.
             let relay_task = start_web_ui_relay_manager_if_allowed(is_agent_session, || {
-                web_ui_relays::WebUiRelays::new(relay_sessions_dir)
+                web_ui_relays::WebUiRelays::new(relay_sessions_dir, server_read_store.clone())
                     .start(relay_shutdown_receiver.clone(), relay_session_store_events)
             })
             .await;
@@ -386,18 +386,25 @@ fn app(
 }
 
 #[cfg(test)]
-fn app_with_assets(dist: &'static Dir<'static>) -> Router {
-    app_with_assets_and_loader(dist, store::load_session, store::watch_web_user_marker)
+fn app_with_assets(dist: &'static Dir<'static>, read_store: store::WatchWebReadStore) -> Router {
+    app_with_assets_and_loader(
+        dist,
+        read_store,
+        store::load_session,
+        store::watch_web_user_marker,
+    )
 }
 
 #[cfg(test)]
 fn app_with_assets_and_loader(
     dist: &'static Dir<'static>,
+    read_store: store::WatchWebReadStore,
     load_session: impl Fn(&str) -> anyhow::Result<Option<Session>> + Send + Sync + 'static,
     load_user_marker: impl Fn(&str) -> anyhow::Result<Option<String>> + Send + Sync + 'static,
 ) -> Router {
     app_with_assets_and_loader_and_restart_signal(
         dist,
+        read_store,
         load_session,
         load_user_marker,
         watch::channel(false).1,
@@ -407,13 +414,14 @@ fn app_with_assets_and_loader(
 #[cfg(test)]
 fn app_with_assets_and_loader_and_restart_signal(
     dist: &'static Dir<'static>,
+    read_store: store::WatchWebReadStore,
     load_session: impl Fn(&str) -> anyhow::Result<Option<Session>> + Send + Sync + 'static,
     load_user_marker: impl Fn(&str) -> anyhow::Result<Option<String>> + Send + Sync + 'static,
     restart_signal: watch::Receiver<bool>,
 ) -> Router {
     app_with_assets_and_queued_prompt_loaders_and_restart_signal(
         dist,
-        test_watch_web_read_store(),
+        read_store,
         load_session,
         load_user_marker,
         messages::RouteLoaders::new(
@@ -430,11 +438,6 @@ fn app_with_assets_and_loader_and_restart_signal(
         watch::channel(false).1,
         None,
     )
-}
-
-#[cfg(test)]
-fn test_watch_web_read_store() -> store::WatchWebReadStore {
-    store::WatchWebReadStore::open_temporary().expect("watch-web read store should open")
 }
 
 #[expect(
@@ -527,6 +530,7 @@ mod tests {
     use std::io::Read;
     use std::net::{IpAddr, Ipv4Addr};
     use std::time::Duration;
+    use tempfile::TempDir;
     use tokio::sync::watch;
     use tower::ServiceExt;
 
@@ -536,16 +540,32 @@ mod tests {
         app_with_assets, app_with_assets_and_loader,
         app_with_assets_and_queued_prompt_loaders_and_restart_signal, bind_listener,
         compression_layer, ensure_port_allowed, forward_tq_events, open_browser_on_startup,
-        restart_args_with_port, start_web_ui_relay_manager_if_allowed, test_watch_web_read_store,
-        watch_web_url,
+        restart_args_with_port, start_web_ui_relay_manager_if_allowed, watch_web_url,
     };
     use crate::cli::{Cli, Commands};
     use crate::commands::agent::AgentCommands;
+    use crate::commands::agent::store::WatchWebReadStore;
     use crate::commands::agent::types::{Engine, Session};
     use crate::infra::tq::TqEvent;
 
     static TEST_DIST: Dir<'static> =
         include_dir!("$CARGO_MANIFEST_DIR/src/commands/agent/watch_web/test_assets");
+
+    struct IsolatedReadStore {
+        _sessions_dir: TempDir,
+        store: WatchWebReadStore,
+    }
+
+    #[fixture]
+    fn isolated_read_store() -> IsolatedReadStore {
+        let sessions_dir = tempfile::tempdir().expect("temporary sessions directory should exist");
+        let store =
+            WatchWebReadStore::open(sessions_dir.path()).expect("watch-web read store should open");
+        IsolatedReadStore {
+            _sessions_dir: sessions_dir,
+            store,
+        }
+    }
 
     #[tokio::test]
     async fn tq_event_forwarder_applies_events_and_stops_on_shutdown() {
@@ -763,8 +783,9 @@ mod tests {
         #[case] expected_status: StatusCode,
         #[case] expected_content_type: Option<&str>,
         #[case] expected_body: &str,
+        isolated_read_store: IsolatedReadStore,
     ) {
-        let response = app_with_assets(&TEST_DIST)
+        let response = app_with_assets(&TEST_DIST, isolated_read_store.store)
             .oneshot(request("GET", uri, "localhost", None))
             .await
             .unwrap();
@@ -785,36 +806,32 @@ mod tests {
         "/",
         "localhost..evil.com",
         None,
-        StatusCode::FORBIDDEN,
-        None,
-        ""
+        (StatusCode::FORBIDDEN, None, "")
     )]
     #[case::post_without_origin(
         "POST",
         "/api/x",
         "localhost",
         None,
-        StatusCode::FORBIDDEN,
-        None,
-        ""
+        (StatusCode::FORBIDDEN, None, "")
     )]
     #[case::matching_origin_reaches_api_router(
         "POST",
         "/api/x",
         "localhost",
         Some("http://localhost"),
-        StatusCode::NOT_FOUND,
-        Some("text/plain; charset=utf-8"),
-        "API route not found"
+        (
+            StatusCode::NOT_FOUND,
+            Some("text/plain; charset=utf-8"),
+            "API route not found",
+        )
     )]
     #[case::action_route_rejects_missing_origin(
         "POST",
         "/api/sessions/not-found/focus",
         "localhost",
         None,
-        StatusCode::FORBIDDEN,
-        None,
-        ""
+        (StatusCode::FORBIDDEN, None, "")
     )]
     #[tokio::test]
     async fn request_security_is_applied_by_the_router(
@@ -822,12 +839,11 @@ mod tests {
         #[case] uri: &str,
         #[case] host: &str,
         #[case] origin: Option<&str>,
-        #[case] expected_status: StatusCode,
-        #[case] expected_content_type: Option<&str>,
-        #[case] expected_body: &str,
+        #[case] expected: (StatusCode, Option<&str>, &str),
+        isolated_read_store: IsolatedReadStore,
     ) {
         let response = app(
-            test_watch_web_read_store(),
+            isolated_read_store.store,
             watch::channel(false).1,
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,
@@ -843,9 +859,9 @@ mod tests {
         assert_eq!(
             response_snapshot(response).await,
             (
-                expected_status,
-                expected_content_type.map(str::to_owned),
-                expected_body.to_owned(),
+                expected.0,
+                expected.1.map(str::to_owned),
+                expected.2.to_owned(),
             )
         );
     }
@@ -870,9 +886,11 @@ mod tests {
         #[case] expected_content_type: Option<&str>,
         #[case] expected_body: &str,
         fixture_session: Session,
+        isolated_read_store: IsolatedReadStore,
     ) {
         let router = app_with_assets_and_loader(
             &TEST_DIST,
+            isolated_read_store.store,
             move |session_id| Ok((session_id == "fixture-session").then(|| fixture_session.clone())),
             |_| Ok(None),
         );
@@ -895,6 +913,7 @@ mod tests {
     #[tokio::test]
     async fn background_task_output_stream_closes_on_graceful_shutdown_signal(
         fixture_session: Session,
+        isolated_read_store: IsolatedReadStore,
     ) {
         let mut fixture_session = fixture_session;
         fixture_session.engine = Engine::Codex;
@@ -929,7 +948,7 @@ mod tests {
         });
         let router = app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             &TEST_DIST,
-            test_watch_web_read_store(),
+            isolated_read_store.store,
             move |session_id| Ok((session_id == "fixture-session").then(|| fixture_session.clone())),
             |_| Ok(None),
             loaders,
@@ -981,9 +1000,13 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn api_responses_are_gzip_encoded(fixture_session: Session) {
+    async fn api_responses_are_gzip_encoded(
+        fixture_session: Session,
+        isolated_read_store: IsolatedReadStore,
+    ) {
         let router = app_with_assets_and_loader(
             &TEST_DIST,
+            isolated_read_store.store,
             move |session_id| Ok((session_id == "fixture-session").then(|| fixture_session.clone())),
             |_| Ok(None),
         );
@@ -1022,8 +1045,9 @@ mod tests {
         #[case] uri: &str,
         #[case] expected_content_type: &str,
         #[case] expected_body: &[u8],
+        isolated_read_store: IsolatedReadStore,
     ) {
-        let response = app_with_assets(&TEST_DIST)
+        let response = app_with_assets(&TEST_DIST, isolated_read_store.store)
             .oneshot(compressed_request(uri))
             .await
             .unwrap();
@@ -1062,8 +1086,9 @@ mod tests {
     async fn static_cache_policy_matches_asset_hashing(
         #[case] uri: &str,
         #[case] expected_cache_control: &str,
+        isolated_read_store: IsolatedReadStore,
     ) {
-        let response = app_with_assets(&TEST_DIST)
+        let response = app_with_assets(&TEST_DIST, isolated_read_store.store)
             .oneshot(request("GET", uri, "localhost", None))
             .await
             .unwrap();
@@ -1127,10 +1152,11 @@ mod tests {
         );
     }
 
+    #[rstest]
     #[tokio::test]
-    async fn matching_origin_reaches_the_action_route() {
+    async fn matching_origin_reaches_the_action_route(isolated_read_store: IsolatedReadStore) {
         let response = app(
-            test_watch_web_read_store(),
+            isolated_read_store.store,
             watch::channel(false).1,
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,

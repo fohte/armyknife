@@ -27,6 +27,12 @@ pub(in crate::commands::agent::store) fn watch_web_session_states(
         return Ok(Vec::new());
     }
     let connection = open_connection(sessions_dir)?;
+    watch_web_session_states_from_connection(&connection)
+}
+
+pub(super) fn watch_web_session_states_from_connection(
+    connection: &Connection,
+) -> Result<Vec<WatchWebSessionState>> {
     let mut statement = connection.prepare(
         "SELECT session_id, later_until, activity_snapshot, until_activity, is_today, is_compacting,
                 primary_task_id, blocker_later_disabled, until_done_task_id, until_done_targets

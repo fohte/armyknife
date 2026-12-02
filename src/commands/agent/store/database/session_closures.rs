@@ -1,5 +1,3 @@
-#[cfg(test)]
-use std::collections::HashSet;
 use std::path::Path;
 
 use anyhow::Result;
@@ -42,24 +40,14 @@ pub(crate) fn clear_session_closed(sessions_dir: &Path, session_id: &str) -> Res
 }
 
 #[cfg(test)]
-pub(crate) fn closed_session_ids(sessions_dir: &Path) -> Result<HashSet<String>> {
-    if !sessions_dir.exists() {
-        return Ok(HashSet::new());
-    }
-
-    let connection = open_connection(sessions_dir)?;
-    let mut statement = connection.prepare("SELECT session_id FROM agent_session_close")?;
-    let session_ids = statement
-        .query_map([], |row| row.get(0))?
-        .collect::<rusqlite::Result<HashSet<_>>>()?;
-    Ok(session_ids)
-}
-
-#[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use tempfile::TempDir;
 
-    use super::*;
+    use super::mark_session_closed;
+    use crate::commands::agent::store::WatchWebReadStore;
+    use crate::commands::agent::store::database::open_connection;
 
     #[test]
     fn closed_session_ids_are_persisted() {
@@ -73,7 +61,10 @@ mod tests {
 
         assert_eq!(
             (
-                closed_session_ids(sessions_dir.path()).expect("load close markers"),
+                WatchWebReadStore::open(sessions_dir.path())
+                    .expect("open watch-web read store")
+                    .closed_session_ids()
+                    .expect("load close markers"),
                 revision_after_close,
                 super::super::session_store_revision(sessions_dir.path())
                     .expect("read revision after repeated close marker"),
@@ -102,7 +93,10 @@ mod tests {
             .expect("delete session row");
 
         assert_eq!(
-            closed_session_ids(sessions_dir.path()).expect("load close markers"),
+            WatchWebReadStore::open(sessions_dir.path())
+                .expect("open watch-web read store")
+                .closed_session_ids()
+                .expect("load close markers"),
             HashSet::new(),
         );
     }

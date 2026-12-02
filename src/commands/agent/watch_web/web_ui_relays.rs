@@ -59,6 +59,7 @@ struct Relay {
 
 pub(super) struct WebUiRelays {
     sessions_dir: PathBuf,
+    read_store: store::WatchWebReadStore,
     hook_runner: Arc<HookRunner>,
     expose_backoff: RetryBackoff,
     unexpose_backoff: RetryBackoff,
@@ -73,18 +74,30 @@ pub(super) struct WebUiRelays {
 }
 
 impl WebUiRelays {
-    pub(super) fn new(sessions_dir: PathBuf) -> Self {
-        Self::with_hook_runner(sessions_dir, |name, env| {
+    pub(super) fn new(sessions_dir: PathBuf, read_store: store::WatchWebReadStore) -> Self {
+        Self::with_read_store(sessions_dir, read_store, |name, env| {
             hooks::run_hook_capture_stdout_with_timeout(name, env, HOOK_TIMEOUT)
         })
     }
 
+    #[cfg(test)]
     fn with_hook_runner(
         sessions_dir: PathBuf,
         hook_runner: impl Fn(&str, &[(&str, &str)]) -> Result<Option<String>> + Send + Sync + 'static,
     ) -> Self {
+        let read_store = store::WatchWebReadStore::open(&sessions_dir)
+            .expect("watch-web read store should open");
+        Self::with_read_store(sessions_dir, read_store, hook_runner)
+    }
+
+    fn with_read_store(
+        sessions_dir: PathBuf,
+        read_store: store::WatchWebReadStore,
+        hook_runner: impl Fn(&str, &[(&str, &str)]) -> Result<Option<String>> + Send + Sync + 'static,
+    ) -> Self {
         Self {
             sessions_dir,
+            read_store,
             hook_runner: Arc::new(hook_runner),
             expose_backoff: RetryBackoff::default(),
             unexpose_backoff: RetryBackoff::default(),
@@ -198,9 +211,9 @@ impl WebUiRelays {
             }
         }
 
-        let sessions_dir = self.sessions_dir.clone();
+        let read_store = self.read_store.clone();
         let sessions = tokio::task::spawn_blocking(move || {
-            store::list_sessions_with_web_ui_registrations_from(&sessions_dir)
+            read_store.list_sessions_with_web_ui_registrations()
         })
         .await
         .context("failed to join web UI session lookup")??;

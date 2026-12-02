@@ -6,8 +6,6 @@ use super::resolution_lock::lock_resolution_file;
 use super::{bump_session_revision, open_connection, validate_session_id};
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
-#[cfg(test)]
-use rusqlite::params_from_iter;
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
@@ -195,32 +193,6 @@ pub(crate) fn agent_todos(sessions_dir: &Path, session_id: &str) -> Result<Vec<A
     .collect()
 }
 
-#[cfg(test)]
-pub(crate) fn incomplete_agent_todo_titles(
-    sessions_dir: &Path,
-    session_ids: &[String],
-) -> Result<Vec<(String, String, bool)>> {
-    if !sessions_dir.exists() || session_ids.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let connection = open_connection(sessions_dir)?;
-    let placeholders = (1..=session_ids.len())
-        .map(|index| format!("?{index}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let query = format!(
-        "SELECT session_id, title, folded FROM agent_todo
-         WHERE completed_at IS NULL AND session_id IN ({placeholders})
-         ORDER BY session_id, seq"
-    );
-    let mut statement = connection.prepare(&query)?;
-    let rows = statement.query_map(params_from_iter(session_ids.iter()), |row| {
-        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-    })?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-}
-
 pub(crate) fn set_agent_todo_folded(
     sessions_dir: &Path,
     session_id: &str,
@@ -328,10 +300,11 @@ mod tests {
 
     use super::super::WithdrawalReason;
     use super::{
-        AgentTodo, TodoResolution, add_agent_todo, agent_todos, incomplete_agent_todo_titles,
-        lock_agent_todo_resolution, open_connection, resolve_agent_todo, resolve_agent_todo_at,
+        AgentTodo, TodoResolution, add_agent_todo, agent_todos, lock_agent_todo_resolution,
+        open_connection, resolve_agent_todo, resolve_agent_todo_at,
         resolve_agent_todo_at_with_reason, set_agent_todo_folded,
     };
+    use crate::commands::agent::store::WatchWebReadStore;
     use crate::commands::agent::store::session_store_revision_from;
 
     #[fixture]
@@ -522,11 +495,10 @@ mod tests {
         let todos = normalize_timestamps(
             agent_todos(sessions_dir.path(), "session-a").expect("todos should load"),
         );
-        let incomplete = incomplete_agent_todo_titles(
-            sessions_dir.path(),
-            &["session-a".to_string(), "session-b".to_string()],
-        )
-        .expect("incomplete todo titles should load");
+        let incomplete = WatchWebReadStore::open(sessions_dir.path())
+            .expect("open watch-web read store")
+            .incomplete_agent_todo_titles(&["session-a".to_string(), "session-b".to_string()])
+            .expect("incomplete todo titles should load");
         let epoch = Utc
             .timestamp_opt(0, 0)
             .single()

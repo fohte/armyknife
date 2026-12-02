@@ -1,18 +1,3 @@
-use std::path::Path;
-
-use anyhow::Result;
-
-use super::{database, sort_sessions};
-use crate::commands::agent::types::Session;
-
-pub(crate) fn list_sessions_with_web_ui_registrations_from(
-    sessions_dir: &Path,
-) -> Result<Vec<Session>> {
-    let mut sessions = database::sessions_with_web_ui_registrations(sessions_dir)?;
-    sort_sessions(&mut sessions);
-    Ok(sessions)
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -20,7 +5,7 @@ mod tests {
     use serde_json::json;
 
     use super::super::{database, save_session_to};
-    use super::list_sessions_with_web_ui_registrations_from;
+    use crate::commands::agent::store::WatchWebReadStore;
     use crate::commands::agent::types::Session;
 
     fn session(
@@ -123,7 +108,9 @@ mod tests {
             )
             .expect("replacement relation should save");
 
-        let actual = list_sessions_with_web_ui_registrations_from(&sessions_dir)
+        let actual = WatchWebReadStore::open(&sessions_dir)
+            .expect("watch-web read store should open")
+            .list_sessions_with_web_ui_registrations()
             .expect("eligible sessions should load");
         let expected = vec![registered, replacement];
 

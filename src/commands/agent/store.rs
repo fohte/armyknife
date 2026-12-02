@@ -11,7 +11,6 @@ use super::error::CcError;
 #[cfg(test)]
 use super::types::Engine;
 use super::types::{Session, SessionStatus};
-use super::usage::model::{EngineQuota, SessionUsage};
 use crate::infra::tmux;
 use crate::shared::cache;
 
@@ -21,6 +20,8 @@ mod peer_out_messages;
 mod queued_prompts;
 mod todos;
 mod usage;
+mod watch_web_read_store;
+#[cfg(test)]
 mod web_ui_sessions;
 
 pub(crate) use archive::{ArchiveLogContext, archive_codex_thread_before_delete_with};
@@ -57,9 +58,7 @@ pub(crate) use queued_prompts::{
 };
 pub(crate) use todos::{resolve_agent_todo_at, resolve_agent_todo_from_at};
 pub(crate) use usage::record_usage_from;
-#[cfg(test)]
-pub(crate) use usage::{engine_quotas_from, usage_snapshots_from};
-pub(crate) use web_ui_sessions::list_sessions_with_web_ui_registrations_from;
+pub(crate) use watch_web_read_store::WatchWebReadStore;
 
 /// Threshold in seconds for sort stability.
 /// Sessions updated within this window are sorted by created_at instead,
@@ -77,73 +76,6 @@ pub fn sessions_dir() -> Result<PathBuf> {
     cache::base_dir()
         .map(|d| d.join("cc").join("sessions"))
         .ok_or_else(|| CcError::CacheDirNotFound.into())
-}
-
-#[derive(Clone)]
-pub(crate) struct WatchWebReadStore(database::WatchWebReadConnection);
-
-impl WatchWebReadStore {
-    pub(crate) fn open(sessions_dir: &Path) -> Result<Self> {
-        Ok(Self(database::WatchWebReadConnection::open(sessions_dir)?))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn open_temporary() -> Result<Self> {
-        Ok(Self(database::WatchWebReadConnection::open_temporary()?))
-    }
-
-    pub(crate) fn list_all_sessions(&self) -> Result<Vec<Session>> {
-        let mut sessions = self.0.all_unreplaced_sessions()?;
-        sessions.retain(|session| session.archived_at.is_none());
-        sort_sessions(&mut sessions);
-        Ok(sessions)
-    }
-
-    pub(crate) fn load_session(&self, session_id: &str) -> Result<Option<Session>> {
-        self.0.load_session(session_id)
-    }
-
-    pub(crate) fn session_store_revision(&self) -> Result<i64> {
-        self.0.session_store_revision()
-    }
-
-    pub(crate) fn session_revisions_by_session(&self) -> Result<HashMap<String, i64>> {
-        self.0.session_revisions_by_session()
-    }
-
-    pub(crate) fn agent_response_timestamps(&self) -> Result<HashMap<String, DateTime<Utc>>> {
-        self.0.agent_response_timestamps()
-    }
-
-    pub(crate) fn unanswered_agent_proposal_bodies(
-        &self,
-        session_ids: &[String],
-    ) -> Result<Vec<(String, String)>> {
-        self.0.unanswered_agent_proposal_bodies(session_ids)
-    }
-
-    pub(crate) fn incomplete_agent_todo_titles(
-        &self,
-        session_ids: &[String],
-    ) -> Result<Vec<(String, String, bool)>> {
-        self.0.incomplete_agent_todo_titles(session_ids)
-    }
-
-    pub(crate) fn closed_session_ids(&self) -> Result<HashSet<String>> {
-        self.0.closed_session_ids()
-    }
-
-    pub(crate) fn watch_web_session_states(&self) -> Result<Vec<WatchWebSessionState>> {
-        self.0.watch_web_session_states()
-    }
-
-    pub(crate) fn usage_snapshots(&self) -> Result<Vec<SessionUsage>> {
-        self.0.usage_snapshots()
-    }
-
-    pub(crate) fn engine_quotas(&self) -> Result<Vec<EngineQuota>> {
-        self.0.engine_quotas()
-    }
 }
 
 /// Returns the directory for crit lifecycle markers.
@@ -238,13 +170,6 @@ pub(crate) fn set_has_parent_agent_process_from(
     has_parent_agent: Option<bool>,
 ) -> Result<()> {
     database::set_has_parent_agent_process(sessions_dir, session_id, has_parent_agent)
-}
-
-#[cfg(test)]
-pub(crate) fn agent_response_timestamps_from(
-    sessions_dir: &Path,
-) -> Result<HashMap<String, DateTime<Utc>>> {
-    database::agent_response_timestamps(sessions_dir)
 }
 
 pub(crate) fn mark_pending_initial_prompt(session_id: &str) -> Result<()> {
@@ -602,10 +527,9 @@ pub fn list_all_sessions() -> Result<Vec<Session>> {
 
 /// Lists every non-archived, unreplaced session from a directory, including ended ones.
 pub(crate) fn list_all_sessions_from(sessions_dir: &Path) -> Result<Vec<Session>> {
-    let mut sessions = database::all_unreplaced_sessions(sessions_dir)?;
-    sessions.retain(|session| session.archived_at.is_none());
-    sort_sessions(&mut sessions);
-    Ok(sessions)
+    Ok(watch_web_read_store::sort_and_filter_all_sessions(
+        database::all_unreplaced_sessions(sessions_dir)?,
+    ))
 }
 
 pub(crate) fn all_session_rows_from(sessions_dir: &Path) -> Result<Vec<Session>> {
@@ -624,20 +548,8 @@ pub(crate) fn clear_session_closed_from(sessions_dir: &Path, session_id: &str) -
     database::clear_session_closed(sessions_dir, session_id)
 }
 
-#[cfg(test)]
-pub(crate) fn closed_session_ids_from(sessions_dir: &Path) -> Result<HashSet<String>> {
-    database::closed_session_ids(sessions_dir)
-}
-
 pub(crate) fn session_store_revision_from(sessions_dir: &Path) -> Result<i64> {
     database::session_store_revision(sessions_dir)
-}
-
-#[cfg(test)]
-pub(crate) fn session_revisions_by_session_from(
-    sessions_dir: &Path,
-) -> Result<HashMap<String, i64>> {
-    database::session_revisions_by_session(sessions_dir)
 }
 
 pub(crate) fn add_permission_denied_from(
@@ -744,14 +656,6 @@ pub(crate) fn edit_agent_proposal_from(
     body: &str,
 ) -> Result<bool> {
     database::edit_agent_proposal(sessions_dir, session_id, seq, body)
-}
-
-#[cfg(test)]
-pub(crate) fn unanswered_agent_proposal_bodies_from(
-    sessions_dir: &Path,
-    session_ids: &[String],
-) -> Result<Vec<(String, String)>> {
-    database::unanswered_agent_proposal_bodies(sessions_dir, session_ids)
 }
 
 pub(crate) fn agent_proposals(session_id: &str) -> Result<Vec<AgentProposal>> {
@@ -862,14 +766,6 @@ pub(crate) fn agent_file_from(
     file_id: &str,
 ) -> Result<Option<AgentFile>> {
     database::agent_file(sessions_dir, session_id, file_id)
-}
-
-#[cfg(test)]
-pub(crate) fn incomplete_agent_todo_titles_from(
-    sessions_dir: &Path,
-    session_ids: &[String],
-) -> Result<Vec<(String, String, bool)>> {
-    database::incomplete_agent_todo_titles(sessions_dir, session_ids)
 }
 
 pub(crate) fn set_agent_todo_folded_from(

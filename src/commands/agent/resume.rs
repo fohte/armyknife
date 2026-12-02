@@ -924,7 +924,9 @@ mod tests {
                     reloaded.read_at,
                     reloaded.tmux_info,
                     reloaded.launched_with_vibe,
-                    store::closed_session_ids_from(temp_dir.path())
+                    store::WatchWebReadStore::open(temp_dir.path())
+                        .expect("watch-web read store should open")
+                        .closed_session_ids()
                         .expect("close markers should load"),
                 ),
                 (

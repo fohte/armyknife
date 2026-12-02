@@ -1,6 +1,4 @@
 use std::cell::Cell;
-#[cfg(test)]
-use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
@@ -39,8 +37,6 @@ mod watch_web_reader;
 mod web_state;
 mod withdrawal_reason;
 
-#[cfg(test)]
-pub(crate) use activity::agent_response_timestamps;
 pub(crate) use agent_files::AgentFile;
 pub(crate) use agent_files::{agent_file, agent_files};
 pub(crate) use agent_session_pane_binding::set_has_parent_agent_process;
@@ -73,8 +69,6 @@ pub(crate) use permission_requests::{
 };
 #[cfg(test)]
 pub(crate) use proposals::resolve_agent_proposal;
-#[cfg(test)]
-pub(crate) use proposals::unanswered_agent_proposal_bodies;
 pub(crate) use proposals::{AgentProposal, ProposalResolution};
 pub(crate) use proposals::{
     add_agent_proposal, agent_proposals, edit_agent_proposal, lock_agent_proposal_resolution,
@@ -91,14 +85,10 @@ pub(crate) use queued_prompts::{
     watch_web_queued_prompts,
 };
 pub(crate) use replacements::{
-    all_unreplaced_sessions, resolve_current_session_id, save_rewind_sessions,
-    sessions_with_web_ui_registrations,
+    all_unreplaced_sessions, all_unreplaced_sessions_from_connection, resolve_current_session_id,
+    save_rewind_sessions, sessions_with_web_ui_registrations_from_connection,
 };
-#[cfg(test)]
-pub(crate) use session_closures::closed_session_ids;
 pub(crate) use session_closures::{clear_session_closed, mark_session_closed};
-#[cfg(test)]
-pub(crate) use todos::incomplete_agent_todo_titles;
 #[cfg(test)]
 pub(crate) use todos::resolve_agent_todo;
 pub(crate) use todos::{AgentTodo, TodoResolution};
@@ -527,18 +517,6 @@ pub(crate) fn all_sessions(sessions_dir: &Path) -> Result<Vec<Session>> {
 pub(crate) fn session_store_revision(sessions_dir: &Path) -> Result<i64> {
     let connection = open_connection(sessions_dir)?;
     read_revision(&connection)
-}
-
-#[cfg(test)]
-pub(crate) fn session_revisions_by_session(sessions_dir: &Path) -> Result<HashMap<String, i64>> {
-    if !sessions_dir.exists() {
-        return Ok(HashMap::new());
-    }
-    let connection = open_connection(sessions_dir)?;
-    let mut statement = connection.prepare("SELECT session_id, rev FROM sessions")?;
-    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    rows.collect::<rusqlite::Result<HashMap<_, _>>>()
-        .map_err(Into::into)
 }
 
 pub(crate) fn session_changes_since(

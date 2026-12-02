@@ -595,7 +595,10 @@ mod tests {
                 updated.status,
                 updated.sweep_signaled,
                 updated.archived_at,
-                store::closed_session_ids_from(temp_dir.path()).expect("load closed session ids"),
+                store::WatchWebReadStore::open(temp_dir.path())
+                    .expect("watch-web read store should open")
+                    .closed_session_ids()
+                    .expect("load closed session ids"),
                 compacting_state(temp_dir.path(), "thread-one"),
                 retained_sessions,
                 sinks.removed.lock().expect("removed lock").clone(),
