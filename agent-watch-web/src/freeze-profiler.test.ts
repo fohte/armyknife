@@ -13,7 +13,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  window.localStorage.removeItem(enabledStorageKey)
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -312,28 +311,23 @@ it.each(longTaskScenarios)(
   },
 )
 
-it('does not profile long tasks when local storage does not enable it', () => {
-  window.localStorage.removeItem(enabledStorageKey)
-  const { fetchMock, observerOptions, profilerConstructions, setInterval } =
-    installProfilerEnvironment(performance.now(), {})
-
-  startFreezeProfiler()
-
-  expect(
-    profilerSnapshot(
-      observerOptions(),
-      fetchMock.mock.calls,
-      [],
-      profilerConstructions(),
-      setInterval.mock.calls,
-    ),
-  ).toEqual(profilerSnapshot(undefined, [], [], 0, []))
-})
-
-it('does not profile long tasks when local storage cannot be read', () => {
-  vi.stubGlobal('window', {
-    localStorage: createStorageFake({ throwOnRead: true }),
-  })
+it.each([
+  {
+    name: 'the opt-in key is missing',
+    setup: () => {
+      window.localStorage.removeItem(enabledStorageKey)
+    },
+  },
+  {
+    name: 'storage cannot be read',
+    setup: () => {
+      vi.stubGlobal('window', {
+        localStorage: createStorageFake({ throwOnRead: true }),
+      })
+    },
+  },
+])('does not profile long tasks when $name', ({ setup }) => {
+  setup()
   const { fetchMock, observerOptions, profilerConstructions, setInterval } =
     installProfilerEnvironment(performance.now(), {})
 
