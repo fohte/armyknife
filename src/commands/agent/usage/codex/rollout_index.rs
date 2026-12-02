@@ -805,74 +805,92 @@ mod tests {
     }
 
     #[rstest]
-    fn keeps_the_read_offset_when_a_rollout_changes_during_read(
+    fn watcher_updates_do_not_reread_a_signature_after_an_unstable_read(
         rollout_with_quota: RolloutWithQuota,
     ) {
         let rollout = rollout_with_quota;
-        let initial_signature = file_signature(&rollout.path)
-            .expect("rollout signature should be readable")
-            .expect("rollout should exist");
-        let (initial_cache, initial_stable, _) =
-            read_rollout_quota(&rollout.path, &initial_signature, None, &mut file_signature)
-                .expect("initial rollout should be read");
+        let older_path = rollout
+            .codex_home
+            .path()
+            .join("sessions/fixture/rollout-older.jsonl");
+        fs::write(&older_path, quota_record("2026-11-16T11:00:00Z", 8))
+            .expect("older rollout should be written");
+        File::open(&older_path)
+            .expect("older rollout should open")
+            .set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(10))
+            .expect("older rollout time should be set");
+        File::open(&rollout.path)
+            .expect("latest rollout should open")
+            .set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(20))
+            .expect("latest rollout time should be set");
+        let latest_path =
+            fs::canonicalize(&rollout.path).expect("latest rollout path should canonicalize");
+        let index = initialized_index(rollout.codex_home.path());
+        let appended = quota_free_record();
         let mut file = File::options()
             .append(true)
             .open(&rollout.path)
             .expect("rollout should open for append");
-        file.write_all(b"first append")
+        file.write_all(appended.as_bytes())
             .expect("first append should be written");
-        file.write_all(b"\n")
-            .expect("first append terminator should be written");
-        let indexed_signature = file_signature(&rollout.path)
-            .expect("updated rollout signature should be readable")
-            .expect("updated rollout should exist");
-        let mut append_during_read = true;
-        let (cache_after_read, stable_after_read, bytes_read) = read_rollout_quota(
-            &rollout.path,
-            &indexed_signature,
-            Some(initial_cache),
-            &mut |path| {
-                if append_during_read {
+
+        let mut latest_signature_calls = 0;
+        let mut scans = 0;
+        let mut first_bytes_read = 0;
+        let mut scan_paths = |root: &Path| {
+            scans += 1;
+            rollout_paths_from(root)
+        };
+        let mut signature_for = |path: &Path| {
+            if path == latest_path {
+                latest_signature_calls += 1;
+                if latest_signature_calls == 2 {
                     let mut file = File::options()
                         .append(true)
                         .open(path)
                         .expect("rollout should open for concurrent append");
-                    file.write_all(b"concurrent append")
+                    file.write_all(quota_free_record().as_bytes())
                         .expect("concurrent append should be written");
-                    file.write_all(b"\n")
-                        .expect("concurrent append terminator should be written");
-                    append_during_read = false;
                 }
-                file_signature(path)
-            },
-        )
-        .expect("rollout should be read despite a concurrent append");
-        let (retry_cache, retry_stable, retry_bytes_read) = read_rollout_quota(
-            &rollout.path,
-            &indexed_signature,
-            Some(cache_after_read),
-            &mut file_signature,
-        )
-        .expect("the same indexed signature should retain its read offset");
+            }
+            file_signature(path)
+        };
+        let first_changed = index
+            .apply_paths_with(
+                std::slice::from_ref(&rollout.path),
+                &mut scan_paths,
+                &mut signature_for,
+                &mut |count| first_bytes_read += count,
+            )
+            .expect("rollout event should update the index");
+        let mut retry_bytes_read = 0;
+        let retry_changed = index
+            .apply_paths_with(
+                std::slice::from_ref(&older_path),
+                &mut scan_paths,
+                &mut signature_for,
+                &mut |count| retry_bytes_read += count,
+            )
+            .expect("another rollout event should refresh the active quota");
 
         assert_eq!(
             (
-                initial_stable,
-                stable_after_read,
-                bytes_read,
-                retry_stable,
+                first_changed,
+                first_bytes_read,
+                retry_changed,
                 retry_bytes_read,
-                retry_cache.offset,
-                retry_cache.signature,
+                scans,
+                latest_signature_calls,
+                index.latest_quota().expect("quota should be readable"),
             ),
             (
                 true,
-                false,
-                indexed_signature.length - initial_signature.length,
-                false,
+                appended.len() as u64,
+                true,
                 0,
-                indexed_signature.length,
-                indexed_signature,
+                0,
+                3,
+                Some(expected_quota(22.0, "2026-11-16T12:00:00Z")),
             ),
         );
     }
