@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1071](https://github.com/fohte/armyknife/compare/v0.1.1070...v0.1.1071) (2026-12-02)
+
+
+### Performance Improvements
+
+* **agent-watch-web:** avoid tmux for review state ([#2585](https://github.com/fohte/armyknife/issues/2585)) ([5b9259b](https://github.com/fohte/armyknife/commit/5b9259b9c22d941b775d82ec6a7994319a7c8b41))
+
 ## [0.1.1070](https://github.com/fohte/armyknife/compare/v0.1.1069...v0.1.1070) (2026-12-02)
 
 
