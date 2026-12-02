@@ -2,45 +2,31 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use notify::RecommendedWatcher;
-
-#[cfg(not(test))]
-use notify::{RecursiveMode, Watcher};
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::commands::agent::usage::codex;
 use crate::commands::agent::usage::model::EngineQuota;
 
 pub(super) struct CodexRolloutWatcher {
     watcher: Option<RecommendedWatcher>,
-    dirty: Arc<AtomicBool>,
-    cached_quota: Option<EngineQuota>,
+    quota_cache: CodexQuotaCache,
 }
 
 impl CodexRolloutWatcher {
     pub(super) fn start_or_warn(codex_home: Option<&Path>) -> Self {
-        #[cfg(test)]
-        {
-            let _ = codex_home;
-            Self::without_watcher()
-        }
+        let Some(codex_home) = codex_home else {
+            return Self::without_watcher();
+        };
 
-        #[cfg(not(test))]
-        {
-            let Some(codex_home) = codex_home else {
-                return Self::without_watcher();
-            };
-
-            match Self::start(codex_home) {
-                Ok(watcher) => watcher,
-                Err(error) => {
-                    tracing::warn!(%error, "failed to start Codex rollout watcher; usage refreshes will scan rollouts");
-                    Self::without_watcher()
-                }
+        match Self::start(codex_home) {
+            Ok(watcher) => watcher,
+            Err(error) => {
+                tracing::warn!(%error, "failed to start Codex rollout watcher; usage refreshes will scan rollouts");
+                Self::without_watcher()
             }
         }
     }
 
-    #[cfg(not(test))]
     fn start(codex_home: &Path) -> notify::Result<Self> {
         let roots = [
             codex_home.join("sessions"),
@@ -53,8 +39,8 @@ impl CodexRolloutWatcher {
             ));
         }
 
-        let dirty = Arc::new(AtomicBool::new(true));
-        let event_dirty = Arc::clone(&dirty);
+        let quota_cache = CodexQuotaCache::new();
+        let event_dirty = Arc::clone(&quota_cache.dirty);
         let mut watcher = notify::recommended_watcher(move |event| {
             forward_rollout_event(event, &event_dirty);
         })?;
@@ -64,16 +50,14 @@ impl CodexRolloutWatcher {
 
         Ok(Self {
             watcher: Some(watcher),
-            dirty,
-            cached_quota: None,
+            quota_cache,
         })
     }
 
     fn without_watcher() -> Self {
         Self {
             watcher: None,
-            dirty: Arc::new(AtomicBool::new(true)),
-            cached_quota: None,
+            quota_cache: CodexQuotaCache::new(),
         }
     }
 
@@ -81,14 +65,44 @@ impl CodexRolloutWatcher {
         &mut self,
         codex_home: &Path,
     ) -> anyhow::Result<Option<EngineQuota>> {
-        let watching = self.watcher.is_some();
+        self.quota_cache.read_latest_quota(
+            self.watcher.is_some(),
+            codex_home,
+            codex::read_latest_quota_from,
+        )
+    }
+
+    pub(super) fn mark_dirty(&self) {
+        self.quota_cache.mark_dirty();
+    }
+}
+
+struct CodexQuotaCache {
+    dirty: Arc<AtomicBool>,
+    cached_quota: Option<EngineQuota>,
+}
+
+impl CodexQuotaCache {
+    fn new() -> Self {
+        Self {
+            dirty: Arc::new(AtomicBool::new(true)),
+            cached_quota: None,
+        }
+    }
+
+    fn read_latest_quota(
+        &mut self,
+        watching: bool,
+        codex_home: &Path,
+        read: impl FnOnce(&Path) -> anyhow::Result<Option<EngineQuota>>,
+    ) -> anyhow::Result<Option<EngineQuota>> {
         if let QuotaReadDecision::Cached(quota) =
             quota_read_decision(watching, &self.dirty, self.cached_quota.clone())
         {
             return Ok(quota);
         }
 
-        match codex::read_latest_quota_from(codex_home) {
+        match read(codex_home) {
             Ok(quota) => {
                 self.cached_quota = quota.clone();
                 Ok(quota)
@@ -100,7 +114,7 @@ impl CodexRolloutWatcher {
         }
     }
 
-    pub(super) fn mark_dirty(&self) {
+    fn mark_dirty(&self) {
         self.dirty.store(true, Ordering::Release);
     }
 }
@@ -139,53 +153,90 @@ fn forward_rollout_event(event: notify::Result<notify::Event>, dirty: &AtomicBoo
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::path::Path;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use chrono::{TimeZone, Utc};
     use notify::EventKind;
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
 
-    use super::{QuotaReadDecision, forward_rollout_event, quota_read_decision};
+    use super::{CodexQuotaCache, QuotaReadDecision, forward_rollout_event, quota_read_decision};
     use crate::commands::agent::types::Engine;
     use crate::commands::agent::usage::model::{EngineQuota, RateLimits};
 
-    fn quota_fixture() -> EngineQuota {
+    fn quota_fixture(day: u32) -> EngineQuota {
         EngineQuota {
             engine: Engine::Codex,
             rate_limits: RateLimits::default(),
-            observed_at: Utc.with_ymd_and_hms(2020, 1, 1, 0, 0, 0).unwrap(),
+            observed_at: Utc.with_ymd_and_hms(2020, 1, day, 0, 0, 0).unwrap(),
         }
     }
 
+    #[fixture]
+    fn cached_quota() -> EngineQuota {
+        quota_fixture(1)
+    }
+
+    #[fixture]
+    fn refreshed_quota() -> EngineQuota {
+        quota_fixture(2)
+    }
+
     #[rstest]
-    #[case::initial_scan(true, true, QuotaReadDecision::Refresh, false)]
-    #[case::clean_without_cached_quota(true, false, QuotaReadDecision::Cached(None), false)]
-    #[case::unavailable_watcher(false, false, QuotaReadDecision::Refresh, false)]
+    #[case::initial_scan(true, true, false, true, false)]
+    #[case::clean_without_cached_quota(true, false, false, false, false)]
+    #[case::clean_with_cached_quota(true, false, true, false, false)]
+    #[case::unavailable_watcher(false, false, false, true, false)]
     fn refreshes_only_when_watcher_is_unavailable_or_dirty(
+        cached_quota: EngineQuota,
         #[case] watching: bool,
         #[case] initially_dirty: bool,
-        #[case] expected_decision: QuotaReadDecision,
+        #[case] has_cached_quota: bool,
+        #[case] expected_refresh: bool,
         #[case] expected_dirty_after_check: bool,
     ) {
         let dirty = AtomicBool::new(initially_dirty);
+        let cached_quota = has_cached_quota.then_some(cached_quota);
+        let expected_decision = if expected_refresh {
+            QuotaReadDecision::Refresh
+        } else {
+            QuotaReadDecision::Cached(cached_quota.clone())
+        };
 
         assert_eq!(
             (
-                quota_read_decision(watching, &dirty, None),
+                quota_read_decision(watching, &dirty, cached_quota),
                 dirty.load(Ordering::Acquire),
             ),
             (expected_decision, expected_dirty_after_check),
         );
     }
 
-    #[test]
-    fn returns_cached_quota_when_watcher_is_clean() {
-        let dirty = AtomicBool::new(false);
-        let cached_quota = quota_fixture();
+    #[rstest]
+    fn caches_quota_without_rereading_while_clean(
+        cached_quota: EngineQuota,
+        refreshed_quota: EngineQuota,
+    ) {
+        let codex_home = Path::new("/fixture-codex-home");
+        let read_count = Cell::new(0);
+        let mut cache = CodexQuotaCache::new();
+        let first = cache
+            .read_latest_quota(true, codex_home, |_| {
+                read_count.set(read_count.get() + 1);
+                Ok(Some(cached_quota.clone()))
+            })
+            .expect("initial quota should be read");
+        let unchanged = cache
+            .read_latest_quota(true, codex_home, |_| {
+                read_count.set(read_count.get() + 1);
+                Ok(Some(refreshed_quota.clone()))
+            })
+            .expect("cached quota should be returned");
 
         assert_eq!(
-            quota_read_decision(true, &dirty, Some(cached_quota.clone())),
-            QuotaReadDecision::Cached(Some(cached_quota)),
+            ([first, unchanged], read_count.get()),
+            ([Some(cached_quota.clone()), Some(cached_quota)], 1,),
         );
     }
 
