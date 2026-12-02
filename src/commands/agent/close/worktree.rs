@@ -50,7 +50,14 @@ pub(super) async fn close_worktree(
             validate_worktree_session(session, force, current_pane_id, &LiveCloseRuntime)
         },
         super::super::store::load_session,
-        close_worktree_session,
+        |session, force, current_pane_id| {
+            close_validated_worktree_session_with_runtime(
+                session,
+                force,
+                current_pane_id,
+                &LiveCloseRuntime,
+            )
+        },
         |plan| async move { worktree_delete::execute(plan, skip_hooks).await },
     )
     .await
@@ -186,10 +193,7 @@ fn close_worktree_sessions(
     for session in sessions {
         // Validation may confirm a pane-less Codex session as orphaned and safe to end.
         if !should_gracefully_close_worktree_session(session, current_pane_id)
-            && !(session.engine == Engine::Codex
-                && session.status == SessionStatus::Running
-                && session.tmux_info.is_none()
-                && !force)
+            && !should_end_paneless_codex_session_after_validation(session, force)
         {
             continue;
         }
@@ -208,6 +212,26 @@ fn close_worktree_sessions(
         closed_session_ids.push(session.session_id.clone());
     }
     Ok(())
+}
+
+fn close_validated_worktree_session_with_runtime<R: CloseRuntime>(
+    session: &Session,
+    force: bool,
+    current_pane_id: Option<&str>,
+    runtime: &R,
+) -> Result<()> {
+    if should_end_paneless_codex_session_after_validation(session, force) {
+        super::mark_validated_orphaned_codex_session_ended(session, runtime)
+    } else {
+        close_worktree_session_with_runtime(session, force, current_pane_id, false, runtime)
+    }
+}
+
+fn should_end_paneless_codex_session_after_validation(session: &Session, force: bool) -> bool {
+    !force
+        && session.engine == Engine::Codex
+        && session.status == SessionStatus::Running
+        && session.tmux_info.is_none()
 }
 
 fn ensure_not_closing_current_session(
@@ -496,11 +520,10 @@ mod tests {
             },
             |_| Ok(Some(orphaned_codex_session.clone())),
             |session, force, current_pane_id| {
-                close_worktree_session_with_runtime(
+                close_validated_worktree_session_with_runtime(
                     session,
                     force,
                     current_pane_id,
-                    false,
                     &runtime,
                 )
             },
@@ -512,7 +535,7 @@ mod tests {
             (
                 result.map_err(|error| error.to_string()),
                 runtime.ended_sessions.into_inner(),
-                runtime.recheck_pending_bg_runs.into_inner(),
+                runtime.recheck_pending_work.into_inner(),
                 runtime.calls.into_inner(),
             ),
             (
@@ -520,8 +543,6 @@ mod tests {
                 vec!["session-1".to_string()],
                 vec![true],
                 vec![
-                    super::super::test_support::Call::PendingBgRun("session-1".to_string()),
-                    super::super::test_support::Call::OrphanedCodexSession("session-1".to_string()),
                     super::super::test_support::Call::PendingBgRun("session-1".to_string()),
                     super::super::test_support::Call::OrphanedCodexSession("session-1".to_string()),
                     super::super::test_support::Call::PendingBgRun("session-1".to_string()),

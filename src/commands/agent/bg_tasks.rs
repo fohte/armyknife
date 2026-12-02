@@ -56,13 +56,18 @@ pub(crate) fn register(
     stdout_path: &Path,
 ) -> Result<()> {
     let tasks_root = tasks_dir()?;
-    register_in(
+    let sessions_dir = store::sessions_dir()?;
+    register_if_active_in(
         &tasks_root,
         session_id,
         task_id,
         description,
         command,
         stdout_path,
+        || {
+            Ok(store::load_session_from(&sessions_dir, session_id)?
+                .is_some_and(|session| session.status == super::types::SessionStatus::Ended))
+        },
     )?;
     if let Err(error) = store::touch_session(session_id) {
         let _ = clear_in(&tasks_root, session_id, task_id);
@@ -71,6 +76,7 @@ pub(crate) fn register(
     Ok(())
 }
 
+#[cfg(test)]
 fn register_in(
     tasks_root: &Path,
     session_id: &str,
@@ -80,6 +86,31 @@ fn register_in(
     stdout_path: &Path,
 ) -> Result<()> {
     with_registry_lock(tasks_root, || {
+        register_locked(
+            tasks_root,
+            session_id,
+            task_id,
+            description,
+            command,
+            stdout_path,
+        )
+    })
+}
+
+fn register_if_active_in(
+    tasks_root: &Path,
+    session_id: &str,
+    task_id: &str,
+    description: &str,
+    command: &[String],
+    stdout_path: &Path,
+    is_ended: impl FnOnce() -> Result<bool>,
+) -> Result<()> {
+    with_registry_lock(tasks_root, || {
+        // The caller's initial status check can become stale while registration waits here.
+        if is_ended()? {
+            anyhow::bail!("session {session_id} has ended");
+        }
         register_locked(
             tasks_root,
             session_id,
@@ -578,8 +609,36 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::{PendingTask, REDACTED_CREDENTIAL, marker_path, pending_tasks_in, register_in};
+    use super::{
+        PendingTask, REDACTED_CREDENTIAL, marker_path, pending_tasks_in, register_if_active_in,
+        register_in,
+    };
     use crate::shared::hex;
+
+    #[test]
+    fn registration_rechecks_session_status_before_writing_marker() {
+        let tasks_root = TempDir::new().expect("task registry directory should be created");
+        let session_id = "fixture-session";
+        let task_id = uuid::Uuid::new_v4().to_string();
+        let stdout_path = PathBuf::from("/fixture/background.stdout");
+
+        let result = register_if_active_in(
+            tasks_root.path(),
+            session_id,
+            &task_id,
+            "Run synthetic task",
+            &["synthetic-command".to_owned()],
+            &stdout_path,
+            || Ok(true),
+        );
+        let marker = marker_path(tasks_root.path(), session_id, &task_id)
+            .expect("task marker path should be valid");
+
+        assert_eq!(
+            (result.map_err(|error| error.to_string()), marker.exists()),
+            (Err("session fixture-session has ended".to_owned()), false),
+        );
+    }
 
     #[test]
     fn pending_task_listing_returns_registered_task_details() {

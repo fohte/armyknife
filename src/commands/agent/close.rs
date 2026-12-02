@@ -23,14 +23,12 @@ mod test_support;
 
 use safety::{check_draft_state, ensure_session_is_idle, write_draft_unavailable_warning};
 
-use super::auto_pause;
 use super::graceful_quit::GracefulQuitRequester;
 use super::resume;
 use super::signal::{LibcSignalSender, SignalSender};
 use super::types::{Engine, Session, SessionStatus, TmuxInfo};
 use crate::infra::process;
 use crate::infra::tmux;
-use crate::shared::config::load_config_or_default;
 use crate::shared::env_var::EnvVars;
 use crate::shared::worktree_delete;
 
@@ -120,23 +118,39 @@ fn close_tracked_session_with_runtime_and_stop<R: CloseRuntime>(
         close_session(&session, force, runtime)?;
     }
     if session.tmux_info.is_none() {
-        let recheck_pending_bg_runs = !force
+        let recheck_pending_work = !force
             && !stop_and_close
             && session.engine == Engine::Codex
             && session.status == SessionStatus::Running;
-        let ended = runtime
-            .mark_session_ended_if_unchanged(&session, recheck_pending_bg_runs)
-            .map_err(SessionLifecyclePersistenceError::new)?;
-        if !ended {
-            bail!(
-                "Agent session `{}` changed while it was being closed; retry this command",
-                session.session_id
-            );
-        }
+        mark_paneless_session_ended_if_unchanged(&session, recheck_pending_work, runtime)?;
     } else {
         runtime
             .mark_session_ended(&session.session_id)
             .map_err(SessionLifecyclePersistenceError::new)?;
+    }
+    Ok(())
+}
+
+fn mark_validated_orphaned_codex_session_ended<R: CloseRuntime>(
+    session: &Session,
+    runtime: &R,
+) -> Result<()> {
+    mark_paneless_session_ended_if_unchanged(session, true, runtime)
+}
+
+fn mark_paneless_session_ended_if_unchanged<R: CloseRuntime>(
+    session: &Session,
+    recheck_pending_work: bool,
+    runtime: &R,
+) -> Result<()> {
+    let ended = runtime
+        .mark_session_ended_if_unchanged(session, recheck_pending_work)
+        .map_err(SessionLifecyclePersistenceError::new)?;
+    if !ended {
+        bail!(
+            "Agent session `{}` changed while it was being closed; retry this command",
+            session.session_id
+        );
     }
     Ok(())
 }
@@ -169,7 +183,7 @@ trait CloseRuntime {
     fn mark_session_ended_if_unchanged(
         &self,
         expected_session: &Session,
-        recheck_pending_bg_runs: bool,
+        recheck_pending_work: bool,
     ) -> Result<bool>;
     fn kill_pane(&self, tmux_info: &TmuxInfo) -> Result<()>;
 
@@ -212,16 +226,11 @@ impl CloseRuntime for LiveCloseRuntime {
     }
 
     fn has_pending_bg_run(&self, session_id: &str) -> Result<bool> {
-        let tasks_dir = super::bg_tasks::tasks_dir()?;
-        super::bg_tasks::has_pending_in(&tasks_dir, session_id)
+        orphan::has_pending_bg_run(session_id)
     }
 
     fn is_orphaned_codex_session(&self, thread_id: &str) -> Result<bool> {
-        let mut client = super::codex_steer::Client::connect()?;
-        Ok(matches!(
-            client.latest_turn_status_or_orphaned(thread_id)?,
-            super::codex_steer::LatestTurnStatusRead::Orphaned
-        ))
+        orphan::probe_codex_thread(thread_id)
     }
 
     fn resolve_agent_pid(&self, tmux_info: &TmuxInfo, engine: Engine) -> Result<Option<u32>> {
@@ -251,11 +260,11 @@ impl CloseRuntime for LiveCloseRuntime {
     fn mark_session_ended_if_unchanged(
         &self,
         expected_session: &Session,
-        recheck_pending_bg_runs: bool,
+        recheck_pending_work: bool,
     ) -> Result<bool> {
         super::hook::mark_session_ended_after_close_if_unchanged(
             expected_session,
-            recheck_pending_bg_runs,
+            recheck_pending_work,
         )
     }
 
@@ -267,18 +276,7 @@ impl CloseRuntime for LiveCloseRuntime {
     }
 
     fn unknown_draft_timeout(&self) -> Duration {
-        let config = load_config_or_default();
-        match auto_pause::parse_duration(&config.agent.auto_pause.timeout) {
-            Ok(timeout) => timeout,
-            Err(error) => {
-                tracing::warn!(
-                    event = "agent.close.auto_pause_timeout_invalid",
-                    error = %error,
-                    "Using the default timeout when draft state is unavailable"
-                );
-                DEFAULT_AUTO_PAUSE_TIMEOUT
-            }
-        }
+        safety::configured_unknown_draft_timeout()
     }
 }
 
@@ -691,7 +689,7 @@ mod tests {
             (
                 result.map_err(|error| error.to_string()),
                 runtime.ended_sessions.into_inner(),
-                runtime.recheck_pending_bg_runs.into_inner(),
+                runtime.recheck_pending_work.into_inner(),
                 runtime.calls.into_inner(),
             ),
             (
@@ -702,6 +700,39 @@ mod tests {
                     Call::PendingBgRun("session-1".to_string()),
                     Call::OrphanedCodexSession("session-1".to_string()),
                 ],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::force(true, false)]
+    #[case::stop_and_close(false, true)]
+    fn paneless_running_codex_close_skips_pending_work_recheck(
+        orphaned_codex_session: Session,
+        #[case] force: bool,
+        #[case] stop_and_close: bool,
+    ) {
+        let runtime = FakeRuntime::default();
+
+        let result = close_tracked_session_with_runtime_and_stop(
+            &orphaned_codex_session,
+            force,
+            stop_and_close,
+            &runtime,
+        );
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                runtime.ended_sessions.into_inner(),
+                runtime.recheck_pending_work.into_inner(),
+                runtime.calls.into_inner(),
+            ),
+            (
+                Ok(()),
+                vec!["session-1".to_string()],
+                vec![false],
+                Vec::<Call>::new(),
             ),
         );
     }

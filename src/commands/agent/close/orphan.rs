@@ -5,6 +5,19 @@ use anyhow::Result;
 use super::super::types::{Engine, Session, SessionStatus};
 use super::{CloseRuntime, DraftInspection, SessionClosePlan, safety};
 
+pub(super) fn has_pending_bg_run(session_id: &str) -> Result<bool> {
+    let tasks_root = super::super::bg_tasks::tasks_dir()?;
+    super::super::bg_tasks::has_pending_in(&tasks_root, session_id)
+}
+
+pub(super) fn probe_codex_thread(thread_id: &str) -> Result<bool> {
+    let mut client = super::super::codex_steer::Client::connect()?;
+    Ok(matches!(
+        client.latest_turn_status_or_orphaned(thread_id)?,
+        super::super::codex_steer::LatestTurnStatusRead::Orphaned
+    ))
+}
+
 pub(super) fn prepare_session_without_tmux_info<'a, R: CloseRuntime>(
     session: &'a Session,
     force: bool,

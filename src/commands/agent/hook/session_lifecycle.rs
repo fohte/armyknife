@@ -27,10 +27,10 @@ pub(super) fn mark_session_ended_after_close(session_id: &str) -> Result<()> {
 
 pub(super) fn mark_session_ended_after_close_if_unchanged(
     expected_session: &Session,
-    recheck_pending_bg_runs: bool,
+    recheck_pending_work: bool,
 ) -> Result<bool> {
     let sessions_dir = store::sessions_dir()?;
-    let tasks_root = recheck_pending_bg_runs
+    let tasks_root = recheck_pending_work
         .then(super::super::bg_tasks::tasks_dir)
         .transpose()?;
     mark_session_ended_after_close_if_unchanged_in(
