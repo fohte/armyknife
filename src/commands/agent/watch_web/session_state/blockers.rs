@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 
@@ -16,7 +17,7 @@ pub(super) trait TqBlockerOperations: Send + Sync {
         session_id: String,
         primary_task_id: Option<String>,
     ) -> TqOperation<Option<LinkedTqTask>>;
-    fn add_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<()>;
+    fn add_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<Vec<String>>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,14 +64,38 @@ impl TqBlockerOperations for LiveTqBlockerOperations {
         })
     }
 
-    fn add_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<()> {
+    fn add_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<Vec<String>> {
         Box::pin(async move {
-            TqClient
+            let client =
+                TqClient::detect().ok_or_else(|| anyhow::anyhow!("tq CLI is unavailable"))?;
+            let mut canonical_ids = HashMap::new();
+            for target in &targets {
+                if !is_canonical_github_blocker_url(target) {
+                    let task = client
+                        .task_details(target)
+                        .await
+                        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+                    canonical_ids.insert(target.clone(), task.id);
+                }
+            }
+            let targets = canonical_target_references(&targets, &canonical_ids);
+            client
                 .add_task_blockers(&task_id, &targets)
                 .await
                 .map_err(Into::into)
+                .map(|()| targets)
         })
     }
+}
+
+fn canonical_target_references(
+    targets: &[String],
+    canonical_ids: &HashMap<String, String>,
+) -> Vec<String> {
+    targets
+        .iter()
+        .map(|target| canonical_ids.get(target).unwrap_or(target).clone())
+        .collect()
 }
 
 fn select_primary_task(
@@ -174,7 +199,24 @@ mod tests {
     use crate::commands::agent::tq_session_tasks::{SessionTask, order_tasks_by_priority};
     use rstest::rstest;
 
-    use super::{LinkedTqTask, select_primary_task};
+    use super::{LinkedTqTask, canonical_target_references, select_primary_task};
+
+    #[test]
+    fn canonicalizes_tq_numbers_and_keeps_github_urls_as_references() {
+        assert_eq!(
+            canonical_target_references(
+                &[
+                    "42".to_owned(),
+                    "https://github.com/sample-org/demo-repo/issues/18".to_owned(),
+                ],
+                &HashMap::from([("42".to_owned(), "canonical-task-id".to_owned())]),
+            ),
+            vec![
+                "canonical-task-id".to_owned(),
+                "https://github.com/sample-org/demo-repo/issues/18".to_owned(),
+            ],
+        );
+    }
 
     #[rstest]
     #[case::primary_uses_priority_order(None, "task-high", 11)]

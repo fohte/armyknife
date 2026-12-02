@@ -42,22 +42,33 @@ mod runtime;
 mod support;
 mod title;
 mod todos;
+#[cfg_attr(
+    test,
+    expect(
+        dead_code,
+        reason = "The production continuation entrypoint is not invoked by unit tests."
+    )
+)]
+mod until_done;
 mod vibe;
 
 pub(super) use api_error::ApiError;
 use interrupt_locks::InterruptLocks;
 use keyed_mutex_registry::KeyedMutexRegistry;
+pub(super) use messages::lock_session_action;
 use permission_denied_locks::PermissionDeniedLocks;
 use proposal_answer_locks::ProposalAnswerLocks;
+pub(super) use resume::PendingSessionResumes;
 use runtime::LiveActionRuntime;
 use support::{
     Success, load_session, load_session_start_generation, require_tmux, resolve_current_session_id,
     resolve_sessions_dir, run_blocking, send_claude_escape,
 };
+pub(super) use until_done::continue_until_done;
 
 pub(super) fn router(
     message_loaders: RouteLoaders,
-    resume_updates: super::EnrichmentUpdates,
+    resume_pending: PendingSessionResumes,
 ) -> Router {
     router_with_state(ActionState {
         sessions_dir: None,
@@ -70,7 +81,7 @@ pub(super) fn router(
         bang_command_locks: KeyedMutexRegistry::default(),
         interrupt_locks: InterruptLocks::default(),
         resume_locks: KeyedMutexRegistry::default(),
-        resume_pending: resume::PendingSessionResumes::new(resume_updates),
+        resume_pending,
         process_is_alive: Arc::new(crate::infra::process::is_process_alive),
         current_peer_pid: Arc::new(|session_id| {
             crate::commands::agent::claude_registry::load_peer_connection(session_id)

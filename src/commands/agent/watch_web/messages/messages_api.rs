@@ -8,6 +8,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
+use chrono::Local;
 use serde::{Deserialize, Serialize};
 
 use super::conversation::{
@@ -151,6 +152,10 @@ pub(super) async fn get_messages(
         let Some(mut conversation) = conversation else {
             return Ok(None);
         };
+        for result in (loaders.until_done_results)(&session_id)? {
+            insert_until_done_result_event(&mut conversation.messages, &result);
+        }
+        conversation.update_metadata();
         if pending_prompt_ids.is_empty() {
             conversation.confirmed_queued_prompt_ids.clear();
         } else {
@@ -208,6 +213,222 @@ pub(super) async fn get_messages(
             tracing::error!(%error, "agent session message worker failed");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
+    }
+}
+
+fn until_done_result_text(
+    result: &crate::commands::agent::store::WatchWebUntilDoneResult,
+) -> String {
+    let targets = result
+        .targets
+        .iter()
+        .filter(|target| matches!(target.state.as_str(), "resolved" | "failed"))
+        .map(|target| {
+            let title = match target.url.as_deref() {
+                Some(url) => format!("[{}]({url})", target.title),
+                None => target.title.clone(),
+            };
+            let action = match (target.kind.as_str(), target.state.as_str()) {
+                ("github_pull_request", "resolved") => "was merged",
+                ("github_pull_request", "failed") => "was closed without merging",
+                ("github_issue", "resolved") => "was closed",
+                ("github_issue", "failed") => "could not be completed",
+                ("tq_task", "resolved") => "was completed",
+                ("tq_task", "failed") => "was not completed",
+                (_, "failed") => "failed",
+                _ => "changed",
+            };
+            format!("{title} {action}")
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let outcome = match result.outcome {
+        crate::commands::agent::store::WatchWebUntilDoneOutcome::Resumed => "resumed",
+        crate::commands::agent::store::WatchWebUntilDoneOutcome::Failed => "needs action",
+    };
+    format!(
+        "{targets} · {outcome} · {}",
+        result.occurred_at.with_timezone(&Local).format("%H:%M")
+    )
+}
+
+fn until_done_result_event(
+    result: &crate::commands::agent::store::WatchWebUntilDoneResult,
+) -> super::ChatItem {
+    super::ChatItem::Event {
+        kind: super::EventKind::Armyknife,
+        text: until_done_result_text(result),
+        failed: result.outcome == crate::commands::agent::store::WatchWebUntilDoneOutcome::Failed,
+        timestamp: Some(result.occurred_at.to_rfc3339()),
+    }
+}
+
+fn insert_until_done_result_event(
+    messages: &mut Vec<super::ChatItem>,
+    result: &crate::commands::agent::store::WatchWebUntilDoneResult,
+) {
+    let continuation_event_position = messages.iter().rposition(|item| {
+        matches!(
+            item,
+            super::ChatItem::Event {
+                kind: super::EventKind::Armyknife,
+                text,
+                timestamp: Some(_),
+                ..
+            } if text.is_empty()
+        ) && chat_item_timestamp(item).is_some_and(|timestamp| timestamp <= result.occurred_at)
+    });
+    let position = continuation_event_position
+        .map(|position| position + 1)
+        .or_else(|| {
+            messages.iter().position(|item| {
+                chat_item_timestamp(item).is_some_and(|timestamp| timestamp > result.occurred_at)
+            })
+        })
+        .or_else(|| {
+            messages
+                .iter()
+                .rposition(|item| {
+                    chat_item_timestamp(item)
+                        .is_some_and(|timestamp| timestamp <= result.occurred_at)
+                })
+                .map(|position| position + 1)
+        })
+        .unwrap_or(messages.len());
+    messages.insert(position, until_done_result_event(result));
+}
+
+fn chat_item_timestamp(item: &super::ChatItem) -> Option<chrono::DateTime<chrono::Utc>> {
+    let timestamp = match item {
+        super::ChatItem::User { timestamp, .. }
+        | super::ChatItem::QueuedUser { timestamp, .. }
+        | super::ChatItem::UserWithContent { timestamp, .. }
+        | super::ChatItem::Peer { timestamp, .. }
+        | super::ChatItem::Event { timestamp, .. }
+        | super::ChatItem::FileAttachment { timestamp, .. } => timestamp.as_deref(),
+        _ => None,
+    }?;
+    chrono::DateTime::parse_from_rfc3339(timestamp)
+        .ok()
+        .map(|timestamp| timestamp.with_timezone(&chrono::Utc))
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{TimeZone, Utc};
+    use rstest::rstest;
+
+    use super::*;
+    use crate::commands::agent::store::{
+        WatchWebUntilDoneOutcome, WatchWebUntilDoneResult, WatchWebUntilDoneTarget,
+    };
+
+    #[rstest]
+    #[case::resumed(
+        WatchWebUntilDoneOutcome::Resumed,
+        "resolved",
+        "was merged · resumed",
+        false
+    )]
+    #[case::failed(
+        WatchWebUntilDoneOutcome::Failed,
+        "failed",
+        "was closed without merging · needs action",
+        true
+    )]
+    fn until_done_results_become_timed_conversation_dividers(
+        #[case] outcome: WatchWebUntilDoneOutcome,
+        #[case] target_state: &str,
+        #[case] text_suffix: &str,
+        #[case] failed: bool,
+    ) {
+        let occurred_at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+        let result = WatchWebUntilDoneResult {
+            outcome,
+            task_id: "task-fixture".to_owned(),
+            targets: vec![WatchWebUntilDoneTarget {
+                id: "https://github.com/sample-org/demo-repo/pull/18".to_owned(),
+                kind: "github_pull_request".to_owned(),
+                reference: "https://github.com/sample-org/demo-repo/pull/18".to_owned(),
+                title: "Sample change".to_owned(),
+                url: Some("https://github.com/sample-org/demo-repo/pull/18".to_owned()),
+                state: target_state.to_owned(),
+            }],
+            occurred_at,
+            reason: failed.then(|| "Sample change was closed without merging".to_owned()),
+        };
+        let expected_text = format!(
+            "[Sample change](https://github.com/sample-org/demo-repo/pull/18) {text_suffix} · {}",
+            occurred_at.with_timezone(&Local).format("%H:%M")
+        );
+
+        assert_eq!(
+            until_done_result_event(&result),
+            super::super::ChatItem::Event {
+                kind: super::super::EventKind::Armyknife,
+                text: expected_text,
+                failed,
+                timestamp: Some(occurred_at.to_rfc3339()),
+            },
+        );
+    }
+
+    #[test]
+    fn until_done_dividers_follow_the_continue_prompt_before_untimed_agent_replies() {
+        let occurred_at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+        let result = WatchWebUntilDoneResult {
+            outcome: WatchWebUntilDoneOutcome::Resumed,
+            task_id: "task-fixture".to_owned(),
+            targets: vec![WatchWebUntilDoneTarget {
+                id: "https://github.com/sample-org/demo-repo/pull/18".to_owned(),
+                kind: "github_pull_request".to_owned(),
+                reference: "https://github.com/sample-org/demo-repo/pull/18".to_owned(),
+                title: "Sample change".to_owned(),
+                url: Some("https://github.com/sample-org/demo-repo/pull/18".to_owned()),
+                state: "resolved".to_owned(),
+            }],
+            occurred_at,
+            reason: None,
+        };
+        let mut messages = vec![
+            super::super::ChatItem::Event {
+                kind: super::super::EventKind::Armyknife,
+                text: String::new(),
+                failed: false,
+                timestamp: Some("2023-11-14T22:13:19Z".to_owned()),
+            },
+            super::super::ChatItem::Assistant {
+                id: None,
+                text: "Continue the sample task.".to_owned(),
+            },
+        ];
+
+        insert_until_done_result_event(&mut messages, &result);
+
+        assert_eq!(
+            messages,
+            vec![
+                super::super::ChatItem::Event {
+                    kind: super::super::EventKind::Armyknife,
+                    text: String::new(),
+                    failed: false,
+                    timestamp: Some("2023-11-14T22:13:19Z".to_owned()),
+                },
+                super::super::ChatItem::Event {
+                    kind: super::super::EventKind::Armyknife,
+                    text: format!(
+                        "[Sample change](https://github.com/sample-org/demo-repo/pull/18) was merged · resumed · {}",
+                        occurred_at.with_timezone(&Local).format("%H:%M")
+                    ),
+                    failed: false,
+                    timestamp: Some(occurred_at.to_rfc3339()),
+                },
+                super::super::ChatItem::Assistant {
+                    id: None,
+                    text: "Continue the sample task.".to_owned(),
+                },
+            ],
+        );
     }
 }
 

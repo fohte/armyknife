@@ -40,6 +40,9 @@ pub(crate) use database::{AgentTodo, TodoResolution};
 pub(crate) use database::{
     DeferredStop, clear_deferred_stop, record_deferred_stop, take_mature_deferred_stops,
 };
+pub(crate) use database::{
+    WatchWebUntilDoneOutcome, WatchWebUntilDoneResult, WatchWebUntilDoneTarget,
+};
 pub(crate) use peer_out_messages::insert_watch_web_peer_out_message_from;
 pub(crate) use peer_out_messages::{
     insert_watch_web_peer_out_message, mark_watch_web_peer_out_message_delivered_from,
@@ -57,6 +60,47 @@ pub(crate) use queued_prompts::{
 pub(crate) use todos::{resolve_agent_todo_at, resolve_agent_todo_from_at};
 pub(crate) use usage::{engine_quotas_from, record_usage_from, usage_snapshots_from};
 pub(crate) use web_ui_sessions::list_sessions_with_web_ui_registrations_from;
+
+pub(crate) fn watch_web_until_done_results_from(
+    sessions_dir: &Path,
+    session_ids: &[String],
+) -> Result<Vec<(String, WatchWebUntilDoneResult)>> {
+    database::watch_web_until_done_results(sessions_dir, session_ids)
+}
+
+pub(crate) fn watch_web_until_done_needs_action_from(
+    sessions_dir: &Path,
+    session_ids: &[String],
+) -> Result<Vec<String>> {
+    database::watch_web_until_done_needs_action(sessions_dir, session_ids)
+}
+
+pub(crate) fn set_watch_web_until_done_needs_action_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    needs_action: bool,
+) -> Result<bool> {
+    database::set_watch_web_until_done_needs_action(sessions_dir, session_id, task_id, needs_action)
+}
+
+pub(crate) fn finish_watch_web_until_done_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    expected_targets: Option<&[String]>,
+    result: Option<&WatchWebUntilDoneResult>,
+    needs_action: bool,
+) -> Result<bool> {
+    database::finish_watch_web_until_done(
+        sessions_dir,
+        session_id,
+        task_id,
+        expected_targets,
+        result,
+        needs_action,
+    )
+}
 
 /// Threshold in seconds for sort stability.
 /// Sessions updated within this window are sorted by created_at instead,
@@ -926,15 +970,6 @@ pub(crate) fn set_watch_web_later_after_until_done_in(
         targets,
         activity_snapshot,
     )
-}
-
-pub(crate) fn clear_watch_web_until_done_in(
-    sessions_dir: &Path,
-    session_id: &str,
-    task_id: &str,
-    targets: &[String],
-) -> Result<bool> {
-    database::clear_watch_web_until_done(sessions_dir, session_id, task_id, targets)
 }
 
 pub(crate) fn clear_watch_web_later(session_id: &str) -> Result<bool> {

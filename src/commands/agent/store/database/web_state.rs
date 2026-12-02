@@ -316,7 +316,8 @@ fn clear_watch_web_later_with_blocker_override(
     })
 }
 
-pub(in crate::commands::agent::store) fn clear_watch_web_until_done(
+#[cfg(test)]
+fn clear_watch_web_until_done(
     sessions_dir: &Path,
     session_id: &str,
     task_id: &str,
@@ -678,6 +679,65 @@ mod tests {
     }
 
     #[rstest]
+    fn completion_keeps_a_replaced_until_done_wait(
+        saved_session_dir: TempDir,
+        session: crate::commands::agent::types::Session,
+    ) {
+        let dir = saved_session_dir.path();
+        let old_targets = vec!["https://github.com/sample-org/sample-repo/issues/18".to_string()];
+        let new_targets = vec!["https://github.com/sample-org/sample-repo/pull/27".to_string()];
+        set_watch_web_later_after_until_done(
+            dir,
+            &session.session_id,
+            "task-old",
+            &old_targets,
+            session.updated_at,
+        )
+        .expect("initial until-done wait should save");
+        set_watch_web_later_after_until_done(
+            dir,
+            &session.session_id,
+            "task-new",
+            &new_targets,
+            session.updated_at,
+        )
+        .expect("newer until-done wait should replace the old wait");
+
+        assert_eq!(
+            (
+                crate::commands::agent::store::finish_watch_web_until_done_from(
+                    dir,
+                    &session.session_id,
+                    "task-old",
+                    Some(&old_targets),
+                    None,
+                    false,
+                )
+                .expect("completion should check the saved wait"),
+                watch_web_session_states(dir)
+                    .expect("state should load")
+                    .into_iter()
+                    .map(|state| (
+                        state.later_until,
+                        state.activity_snapshot,
+                        state.until_done_task_id,
+                        state.until_done_targets,
+                    ))
+                    .collect::<Vec<_>>(),
+            ),
+            (
+                false,
+                vec![(
+                    None,
+                    Some(session.updated_at),
+                    Some("task-new".to_owned()),
+                    Some(new_targets),
+                )],
+            ),
+        );
+    }
+
+    #[rstest]
     fn compacting_state_changes_revision_only_when_the_value_changes(
         saved_session_dir: TempDir,
         session: crate::commands::agent::types::Session,
@@ -795,12 +855,12 @@ pub(super) mod test_support {
     use tempfile::TempDir;
 
     #[fixture]
-    pub(super) fn temp_dir() -> TempDir {
+    pub(in crate::commands::agent::store::database) fn temp_dir() -> TempDir {
         TempDir::new().expect("temporary directory should be created")
     }
 
     #[fixture]
-    pub(super) fn session() -> Session {
+    pub(in crate::commands::agent::store::database) fn session() -> Session {
         Session {
             launch_id: None,
             session_id: "state-session".to_string(),

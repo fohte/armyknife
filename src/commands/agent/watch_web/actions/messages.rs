@@ -27,7 +27,9 @@ pub(super) const MAX_MESSAGE_BODY_BYTES: usize = 72 * 1024 * 1024;
 static SESSION_ACTION_LOCKS: LazyLock<KeyedMutexRegistry<String>> =
     LazyLock::new(KeyedMutexRegistry::default);
 
-pub(super) async fn lock_session_action(session_id: &str) -> OwnedMutexGuard<()> {
+pub(in crate::commands::agent::watch_web) async fn lock_session_action(
+    session_id: &str,
+) -> OwnedMutexGuard<()> {
     SESSION_ACTION_LOCKS
         .get_or_create(session_id.to_owned())
         .await

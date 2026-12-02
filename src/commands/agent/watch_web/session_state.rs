@@ -120,9 +120,11 @@ async fn set_later(
     RoutePath(id): RoutePath<String>,
     Json(request): Json<LaterRequest>,
 ) -> Result<StatusCode, LaterError> {
+    let _session_action_guard = super::actions::lock_session_action(&id).await;
     let session = load_session(&state, &id).map_err(LaterError::from)?;
     if matches!(request.preset, LaterPreset::BackNow) {
         clear_later(&state, &id).map_err(LaterError::from)?;
+        clear_until_done_needs_action(&state, &id).map_err(LaterError::from)?;
         return Ok(StatusCode::NO_CONTENT);
     }
 
@@ -155,7 +157,7 @@ async fn set_later(
                 "A tq task cannot block itself.",
             ));
         }
-        state
+        let targets = state
             .tq_blockers
             .add_blockers(task.id.clone(), targets.clone())
             .await
@@ -168,6 +170,7 @@ async fn set_later(
         }
         save_later_after_until_done(&state, &id, &task.id, &targets, session.updated_at)
             .map_err(LaterError::from)?;
+        clear_until_done_needs_action(&state, &id).map_err(LaterError::from)?;
         tracing::debug!(task_id = %task.id, "added until-done tq task blockers");
         return Ok(StatusCode::NO_CONTENT);
     }
@@ -180,6 +183,7 @@ async fn set_later(
             .ok_or_else(|| LaterError::new(StatusCode::CONFLICT))?;
         if deadline <= now {
             clear_later_preserving_blocker_override(&state, &id).map_err(LaterError::from)?;
+            clear_until_done_needs_action(&state, &id).map_err(LaterError::from)?;
             return Ok(StatusCode::NO_CONTENT);
         }
         if deadline > now + maximum_later_window(preset) {
@@ -191,6 +195,7 @@ async fn set_later(
     };
     save_later(&state, &id, later_until, session.updated_at, until_activity)
         .map_err(LaterError::from)?;
+    clear_until_done_needs_action(&state, &id).map_err(LaterError::from)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -337,6 +342,16 @@ fn clear_later_preserving_blocker_override(
         store::clear_watch_web_later(id).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     };
     updated.then_some(()).ok_or(StatusCode::NOT_FOUND)
+}
+
+fn clear_until_done_needs_action(state: &SessionStateStore, id: &str) -> Result<(), StatusCode> {
+    let sessions_dir = match &state.sessions_dir {
+        Some(dir) => dir.clone(),
+        None => store::sessions_dir().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+    };
+    store::set_watch_web_until_done_needs_action_from(&sessions_dir, id, "", false)
+        .map(|_| ())
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 fn save_today(state: &SessionStateStore, id: &str, is_today: bool) -> Result<(), StatusCode> {
@@ -496,14 +511,24 @@ mod tests {
             })
         }
 
-        fn add_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<()> {
+        fn add_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<Vec<String>> {
             let added = Arc::clone(&self.added);
             Box::pin(async move {
+                let targets = targets
+                    .into_iter()
+                    .map(|target| {
+                        if target == "42" {
+                            "sample-task-prerequisite-id".to_owned()
+                        } else {
+                            target
+                        }
+                    })
+                    .collect::<Vec<_>>();
                 added
                     .lock()
                     .map_err(|_| anyhow::anyhow!("recording tq blocker lock was poisoned"))?
-                    .push((task_id, targets));
-                Ok(())
+                    .push((task_id, targets.clone()));
+                Ok(targets)
             })
         }
     }
@@ -511,7 +536,7 @@ mod tests {
     #[rstest]
     #[case::tq_number_and_issue_url(
         vec![" 42 ".to_string(), "https://github.com/example-team/sample-repo/issues/18".to_string()],
-        vec!["42".to_string(), "https://github.com/example-team/sample-repo/issues/18".to_string()],
+        vec!["sample-task-prerequisite-id".to_string(), "https://github.com/example-team/sample-repo/issues/18".to_string()],
     )]
     #[case::tq_id_and_pull_request_url(
         vec!["b4a7e946-7e25-48ec-942f-799ee238e623".to_string(), "https://github.com/example-team/sample-repo/pull/23".to_string()],

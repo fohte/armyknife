@@ -23,6 +23,14 @@ mod session_state;
 mod session_store_watcher;
 mod sessions;
 mod stale_session_cleanup;
+#[cfg_attr(
+    test,
+    expect(
+        dead_code,
+        reason = "The production event handler is kept out of unit-test execution."
+    )
+)]
+mod until_done;
 mod usage;
 mod web_ui_proxy;
 mod web_ui_relays;
@@ -31,7 +39,7 @@ use std::ffi::{OsStr, OsString};
 use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::LazyLock;
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 
 use anyhow::Result;
 use axum::Router;
@@ -174,16 +182,41 @@ async fn forward_tq_events<E: TqEventReceiver + 'static>(
     mut events: E,
     mut shutdown: watch::Receiver<bool>,
     cache: SessionEnrichmentCache,
+    mut session_store_events: broadcast::Receiver<()>,
+    _resume_pending: actions::PendingSessionResumes,
 ) {
     if *shutdown.borrow() {
         return;
     }
+    let mut session_store_watcher_open = true;
     loop {
         tokio::select! {
             _ = shutdown.changed() => break,
             event = events.recv() => match event {
-                Some(event) => cache.apply_tq_event(&event).await,
+                Some(event) => {
+                    cache.apply_tq_event(&event).await;
+                    #[cfg(not(test))]
+                    until_done::handle_tq_event(
+                        &event,
+                        &cache,
+                        session_store_events.resubscribe(),
+                        _resume_pending.clone(),
+                    )
+                    .await;
+                }
                 None => break,
+            },
+            store_event = session_store_events.recv(), if session_store_watcher_open => match store_event {
+                Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                    #[cfg(not(test))]
+                    until_done::handle_session_store_event(
+                        &cache,
+                        session_store_events.resubscribe(),
+                        _resume_pending.clone(),
+                    )
+                    .await;
+                }
+                Err(broadcast::error::RecvError::Closed) => session_store_watcher_open = false,
             },
         }
     }
@@ -358,6 +391,12 @@ fn app(
             },
             crate::infra::process::is_process_alive,
         )
+        .with_until_done_result_loader(|session_id| {
+            let sessions_dir = store::sessions_dir()?;
+            let session_ids = vec![session_id.to_owned()];
+            store::watch_web_until_done_results_from(&sessions_dir, &session_ids)
+                .map(|results| results.into_iter().map(|(_, result)| result).collect())
+        })
         .with_todo_loader(store::agent_todos)
         .with_permission_request_data_loader(|session_id, request_id| {
             store::permission_request_data(&store::sessions_dir()?, session_id, request_id)
@@ -444,17 +483,21 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
         events: session_store_events,
         available: session_store_watcher_available,
     } = session_store_watch;
+    let until_done_session_store_events = session_store_events.resubscribe();
     let enrichment_updates = EnrichmentUpdates::new();
+    let resume_pending = actions::PendingSessionResumes::new(enrichment_updates.clone());
     let session_enrichment = SessionEnrichmentCache::new(enrichment_updates.clone());
     if let Some(tq_events) = tq_events {
         tokio::spawn(forward_tq_events(
             tq_events,
             output_shutdown_signal.clone(),
             session_enrichment.clone(),
+            until_done_session_store_events,
+            resume_pending.clone(),
         ));
     }
     let api = Router::new()
-        .merge(actions::router(loaders.clone(), enrichment_updates.clone()))
+        .merge(actions::router(loaders.clone(), resume_pending))
         .merge(session_state::router(session_enrichment.clone()))
         .merge(sessions::router(session_enrichment, loaders.clone()))
         .merge(freeze_profiler::router())
@@ -535,8 +578,15 @@ mod tests {
         let mut receiver = updates.subscribe();
         let cache = SessionEnrichmentCache::new(updates);
         let (event_sender, event_receiver) = tokio::sync::mpsc::channel(1);
+        let (_store_event_sender, store_event_receiver) = tokio::sync::broadcast::channel(1);
         let (shutdown_sender, shutdown_receiver) = tokio::sync::watch::channel(false);
-        let consumer = tokio::spawn(forward_tq_events(event_receiver, shutdown_receiver, cache));
+        let consumer = tokio::spawn(forward_tq_events(
+            event_receiver,
+            shutdown_receiver,
+            cache,
+            store_event_receiver,
+            super::actions::PendingSessionResumes::new(EnrichmentUpdates::new()),
+        ));
 
         let event_sent = event_sender.send(TqEvent::Connected).await.is_ok();
         let event_applied = tokio::time::timeout(Duration::from_secs(1), receiver.changed())

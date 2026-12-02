@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::commands::agent::store::WatchWebSessionState;
 use crate::commands::agent::watch_web::blockers::{SessionBlockerState, SessionBlockerView};
@@ -67,53 +67,6 @@ pub(super) fn until_done_targets_for_session<'a>(
         return None;
     }
     state.until_done_targets.as_deref()
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ResolvedUntilDoneWait {
-    pub(super) session_id: String,
-    pub(super) task_id: String,
-    pub(super) targets: Vec<String>,
-}
-
-pub(super) fn resolved_until_done_waits(
-    states: &[WatchWebSessionState],
-    blockers_by_task: &HashMap<String, Vec<SessionBlockerView>>,
-    fresh_blocker_task_ids: &HashSet<String>,
-) -> Vec<ResolvedUntilDoneWait> {
-    states
-        .iter()
-        .filter_map(|state| {
-            let task_id = state.until_done_task_id.as_ref()?;
-            let targets = state.until_done_targets.as_ref()?;
-            if !fresh_blocker_task_ids.contains(task_id) {
-                return None;
-            }
-            let task_blockers = blockers_by_task.get(task_id)?;
-            let all_targets_match = targets.iter().all(|target| {
-                task_blockers.iter().any(|blocker| {
-                    blocker
-                        .references
-                        .iter()
-                        .any(|reference| reference == target)
-                })
-            });
-            if !all_targets_match {
-                return None;
-            }
-            let target_blockers = summarize_target_blockers(task_blockers, targets);
-            (!target_blockers.blockers.is_empty()
-                && target_blockers
-                    .blockers
-                    .iter()
-                    .all(|blocker| blocker.state == SessionBlockerState::Resolved))
-            .then(|| ResolvedUntilDoneWait {
-                session_id: state.session_id.clone(),
-                task_id: task_id.clone(),
-                targets: targets.clone(),
-            })
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -292,88 +245,6 @@ mod tests {
                 until_done_targets_for_session(Some(&state_a), Some("new-task")),
             ),
             (Some(expected_targets.as_slice()), None, None),
-        );
-    }
-
-    #[fixture]
-    fn until_done_state() -> WatchWebSessionState {
-        WatchWebSessionState {
-            session_id: "session-a".to_string(),
-            later_until: None,
-            activity_snapshot: None,
-            until_activity: false,
-            blocker_later_disabled: false,
-            until_done_task_id: Some("shared-task".to_string()),
-            until_done_targets: Some(vec!["selected-task-id".to_string()]),
-            is_today: false,
-            is_compacting: false,
-            primary_task_id: None,
-        }
-    }
-
-    #[rstest]
-    #[case::target_resolved(Some(SessionBlockerState::Resolved), true, true, false, true)]
-    #[case::stale_resolved_target(Some(SessionBlockerState::Resolved), false, true, false, false)]
-    #[case::target_waiting(Some(SessionBlockerState::Waiting), true, true, false, false)]
-    #[case::target_failed(Some(SessionBlockerState::Failed), true, true, false, false)]
-    #[case::target_removed(None, true, true, false, false)]
-    #[case::unrelated_resolved_blocker_does_not_clear_wait(
-        Some(SessionBlockerState::Resolved),
-        true,
-        false,
-        false,
-        false
-    )]
-    #[case::one_resolved_match_and_one_missing_target_keeps_wait(
-        Some(SessionBlockerState::Resolved),
-        true,
-        true,
-        true,
-        false
-    )]
-    fn resolved_targets_release_the_saved_wait(
-        until_done_state: WatchWebSessionState,
-        blocker_catalog: Vec<SessionBlockerView>,
-        #[case] target_state: Option<SessionBlockerState>,
-        #[case] blocker_data_is_fresh: bool,
-        #[case] blocker_matches_target: bool,
-        #[case] additional_target_is_missing: bool,
-        #[case] should_clear: bool,
-    ) {
-        let mut until_done_state = until_done_state;
-        if additional_target_is_missing {
-            until_done_state
-                .until_done_targets
-                .as_mut()
-                .expect("fixture should have until-done targets")
-                .push("missing-target".to_string());
-        }
-        let target_blockers = target_state
-            .map(|state| {
-                let mut target = blocker_catalog[usize::from(!blocker_matches_target)].clone();
-                target.state = state;
-                vec![target]
-            })
-            .unwrap_or_default();
-        let blockers = HashMap::from([("shared-task".to_string(), target_blockers)]);
-        let expected = if should_clear {
-            vec![ResolvedUntilDoneWait {
-                session_id: "session-a".to_string(),
-                task_id: "shared-task".to_string(),
-                targets: vec!["selected-task-id".to_string()],
-            }]
-        } else {
-            Vec::new()
-        };
-        let fresh_task_ids = if blocker_data_is_fresh {
-            HashSet::from(["shared-task".to_string()])
-        } else {
-            HashSet::new()
-        };
-
-        assert_eq!(
-            resolved_until_done_waits(&[until_done_state], &blockers, &fresh_task_ids),
-            expected
         );
     }
 }
