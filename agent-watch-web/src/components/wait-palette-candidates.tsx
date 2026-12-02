@@ -268,6 +268,7 @@ function CandidateRow({
           {candidate.sessionDetails === undefined ? null : (
             <SessionAge
               elapsedSeconds={candidate.sessionDetails.elapsedSeconds}
+              sessionId={candidate.sessionDetails.id}
             />
           )}
           {candidate.waitsForTask === undefined ? null : (

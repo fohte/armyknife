@@ -10,6 +10,7 @@ import {
   UsersRound,
   Workflow,
 } from 'lucide-react'
+import { memo } from 'react'
 
 import { BranchLabel, RepositoryLabel } from '#components/repository-label'
 import { useSessionElapsedStartedAt } from '#components/session-elapsed-context'
@@ -30,6 +31,7 @@ export type SessionRowData = Pick<
   | 'repo'
   | 'branch'
 > &
+  Partial<Pick<Session, 'id'>> &
   Partial<
     Pick<
       Session,
@@ -68,8 +70,14 @@ function formatElapsedTime(totalSeconds: number) {
   return `${String(Math.floor(hours / 24))}d`
 }
 
-export function SessionAge({ elapsedSeconds }: { elapsedSeconds: number }) {
-  const startedAt = useSessionElapsedStartedAt()
+export function SessionAge({
+  elapsedSeconds,
+  sessionId,
+}: {
+  elapsedSeconds: number
+  sessionId?: string | undefined
+}) {
+  const startedAt = useSessionElapsedStartedAt(sessionId)
   if (startedAt === null) {
     return (
       <span className="session-age">{formatElapsedTime(elapsedSeconds)}</span>
@@ -142,7 +150,7 @@ function statusIcon(session: SessionRowData) {
   )
 }
 
-export function SessionRow({
+export const SessionRow = memo(function SessionRow({
   session,
   density = 'full',
   isMobile = false,
@@ -237,7 +245,10 @@ export function SessionRow({
             <VibeIndicator mode={session.vibeMode} />
           )}
           {showAge ? (
-            <SessionAge elapsedSeconds={session.elapsedSeconds} />
+            <SessionAge
+              elapsedSeconds={session.elapsedSeconds}
+              sessionId={session.id}
+            />
           ) : null}
         </span>
         {showPreview && rowPreview.length > 0 ? (
@@ -320,4 +331,4 @@ export function SessionRow({
       </span>
     </div>
   )
-}
+})
