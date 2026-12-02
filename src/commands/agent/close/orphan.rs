@@ -8,6 +8,7 @@ pub(super) fn is_orphaned_codex_session<R: CloseRuntime>(
     timeout: Duration,
     runtime: &R,
 ) -> bool {
+    // A newly launched Codex session can lack its rollout until the app-server creates it.
     if session.engine != Engine::Codex
         || session.status != SessionStatus::Running
         || !super::super::auto_pause::has_timeout_elapsed(

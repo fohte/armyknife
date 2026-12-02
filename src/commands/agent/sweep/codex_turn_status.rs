@@ -205,6 +205,7 @@ where
         }
 
         let expected_updated_at = session.updated_at;
+        // A newly launched Codex session can lack its rollout until the app-server creates it.
         let check_orphan = super::super::auto_pause::has_timeout_elapsed(
             session.updated_at,
             Utc::now(),
@@ -242,6 +243,7 @@ where
             LatestTurnStatusRead::Available(None) => continue,
             LatestTurnStatusRead::Orphaned => {
                 if let Some(tmux_info) = session.tmux_info.as_ref() {
+                    // The pane can return while the app-server checks the thread.
                     match (orphan_probe.pane_exists_after_probe)(tmux_info) {
                         Ok(false) => {}
                         Ok(true) => continue,
@@ -430,6 +432,27 @@ mod tests {
     #[fixture]
     fn sessions_dir() -> TempDir {
         TempDir::new().expect("sessions dir")
+    }
+
+    #[fixture]
+    fn orphaned_codex_session() -> Session {
+        session(
+            "fixture-orphaned-thread",
+            SessionStatus::Running,
+            Engine::Codex,
+            Utc::now() - TimeDelta::hours(1),
+        )
+    }
+
+    #[fixture]
+    fn tmux_info() -> TmuxInfo {
+        TmuxInfo {
+            session_name: "fixture-session".to_string(),
+            window_name: "fixture-window".to_string(),
+            window_index: 0,
+            pane_id: "%73".to_string(),
+            socket_path: None,
+        }
     }
 
     fn session(
@@ -652,18 +675,14 @@ mod tests {
         );
     }
 
-    #[test]
-    fn marks_a_confirmed_orphaned_codex_session_ended() {
-        let sessions_dir = sessions_dir();
-        let mut session = session(
-            "fixture-orphaned-thread",
-            SessionStatus::Running,
-            Engine::Codex,
-            Utc::now() - TimeDelta::hours(1),
-        );
-        session.current_tool = Some("fixture-tool".to_string());
-        session.current_tool_name = Some("Fixture tool".to_string());
-        save_session_to(sessions_dir.path(), &session).expect("save session");
+    #[rstest]
+    fn marks_a_confirmed_orphaned_codex_session_ended(
+        mut orphaned_codex_session: Session,
+        sessions_dir: TempDir,
+    ) {
+        orphaned_codex_session.current_tool = Some("fixture-tool".to_string());
+        orphaned_codex_session.current_tool_name = Some("Fixture tool".to_string());
+        save_session_to(sessions_dir.path(), &orphaned_codex_session).expect("save session");
 
         let syncer = RecordingTmuxStatusSyncer::default();
         let mut orphan_checks = Vec::new();
@@ -714,23 +733,25 @@ mod tests {
         );
     }
 
-    #[test]
-    fn marks_a_session_with_a_missing_tmux_pane_as_orphaned() {
-        let sessions_dir = sessions_dir();
-        let mut session = session(
-            "fixture-orphaned-thread",
-            SessionStatus::Running,
-            Engine::Codex,
-            Utc::now() - TimeDelta::hours(1),
-        );
-        session.tmux_info = Some(TmuxInfo {
-            session_name: "fixture-session".to_string(),
-            window_name: "fixture-window".to_string(),
-            window_index: 0,
-            pane_id: "%73".to_string(),
-            socket_path: None,
-        });
-        save_session_to(sessions_dir.path(), &session).expect("save session");
+    #[rstest]
+    #[case::pane_remains_missing(
+        false,
+        CodexTurnUpdates { failed: 0, interrupted: 0, orphaned: 1 },
+        SessionStatus::Ended,
+        Some(SessionStatus::Ended),
+    )]
+    #[case::pane_reappears(true, CodexTurnUpdates::default(), SessionStatus::Running, None)]
+    fn handles_pane_changes_during_orphan_probe(
+        sessions_dir: TempDir,
+        mut orphaned_codex_session: Session,
+        tmux_info: TmuxInfo,
+        #[case] pane_exists_after_probe: bool,
+        #[case] expected_updates: CodexTurnUpdates,
+        #[case] expected_status: SessionStatus,
+        #[case] expected_sync_status: Option<SessionStatus>,
+    ) {
+        orphaned_codex_session.tmux_info = Some(tmux_info.clone());
+        save_session_to(sessions_dir.path(), &orphaned_codex_session).expect("save session");
 
         let syncer = RecordingTmuxStatusSyncer::default();
         let mut initial_pane_checks = 0;
@@ -752,12 +773,23 @@ mod tests {
                 },
                 pane_exists_after_probe: |_: &TmuxInfo| {
                     final_pane_checks += 1;
-                    Ok(false)
+                    Ok(pane_exists_after_probe)
                 },
                 has_pending_bg_run: |_: &Session| false,
             },
         )
-        .expect("mark orphaned session");
+        .expect("process orphaned session");
+
+        let expected_sync = expected_sync_status
+            .map(|status| {
+                vec![(
+                    Some(tmux_info.pane_id.clone()),
+                    Some(status),
+                    Some("fixture-orphaned-thread".to_string()),
+                    sessions_dir.path().to_path_buf(),
+                )]
+            })
+            .unwrap_or_default();
 
         assert_eq!(
             (
@@ -768,40 +800,20 @@ mod tests {
                 syncer.calls.borrow().clone(),
             ),
             (
-                CodexTurnUpdates {
-                    failed: 0,
-                    interrupted: 0,
-                    orphaned: 1,
-                },
-                SessionStatus::Ended,
+                expected_updates,
+                expected_status,
                 (1, 1),
                 vec![true],
-                vec![(
-                    Some("%73".to_string()),
-                    Some(SessionStatus::Ended),
-                    Some("fixture-orphaned-thread".to_string()),
-                    sessions_dir.path().to_path_buf(),
-                )],
+                expected_sync,
             ),
         );
     }
 
     #[test]
-    fn skips_an_orphaned_session_if_its_tmux_pane_reappears_during_probe() {
+    fn keeps_a_codex_session_running_when_the_initial_pane_probe_fails() {
         let sessions_dir = sessions_dir();
-        let mut session = session(
-            "fixture-orphaned-thread",
-            SessionStatus::Running,
-            Engine::Codex,
-            Utc::now() - TimeDelta::hours(1),
-        );
-        session.tmux_info = Some(TmuxInfo {
-            session_name: "fixture-session".to_string(),
-            window_name: "fixture-window".to_string(),
-            window_index: 0,
-            pane_id: "%73".to_string(),
-            socket_path: None,
-        });
+        let mut session = orphaned_codex_session();
+        session.tmux_info = Some(tmux_info());
         save_session_to(sessions_dir.path(), &session).expect("save session");
 
         let syncer = RecordingTmuxStatusSyncer::default();
@@ -816,11 +828,11 @@ mod tests {
                 timeout: Duration::from_secs(30 * 60),
                 read_turn_status: |_: &str, check_orphan: bool| {
                     orphan_checks.push(check_orphan);
-                    Ok(LatestTurnStatusRead::Orphaned)
+                    Ok(LatestTurnStatusRead::Available(None))
                 },
                 pane_exists: |_: &TmuxInfo| {
                     initial_pane_checks += 1;
-                    Ok(false)
+                    Err(anyhow::anyhow!("fixture tmux unavailable"))
                 },
                 pane_exists_after_probe: |_: &TmuxInfo| {
                     final_pane_checks += 1;
@@ -829,7 +841,7 @@ mod tests {
                 has_pending_bg_run: |_: &Session| false,
             },
         )
-        .expect("skip session with a live pane");
+        .expect("keep session when pane status is unavailable");
 
         assert_eq!(
             (
@@ -842,26 +854,19 @@ mod tests {
             (
                 CodexTurnUpdates::default(),
                 SessionStatus::Running,
-                (1, 1),
-                vec![true],
+                (1, 0),
+                vec![false],
                 Vec::<SyncCall>::new(),
             ),
         );
     }
 
-    #[test]
-    fn dry_run_reports_an_orphaned_session_without_updating_it() {
-        let sessions_dir = sessions_dir();
-        save_session_to(
-            sessions_dir.path(),
-            &session(
-                "fixture-orphaned-thread",
-                SessionStatus::Running,
-                Engine::Codex,
-                Utc::now() - TimeDelta::hours(1),
-            ),
-        )
-        .expect("save session");
+    #[rstest]
+    fn dry_run_reports_an_orphaned_session_without_updating_it(
+        sessions_dir: TempDir,
+        orphaned_codex_session: Session,
+    ) {
+        save_session_to(sessions_dir.path(), &orphaned_codex_session).expect("save session");
 
         let syncer = RecordingTmuxStatusSyncer::default();
         let updates = mark_finished_codex_sessions_with_probe(

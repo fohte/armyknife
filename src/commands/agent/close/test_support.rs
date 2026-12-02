@@ -4,11 +4,22 @@ use std::io;
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
-use chrono::Utc;
+use chrono::{Duration, Utc};
 use rstest::fixture;
 
 use super::super::types::{Engine, Session, SessionStatus, TmuxInfo};
 use super::CloseRuntime;
+
+#[fixture]
+pub(super) fn tmux_info() -> TmuxInfo {
+    TmuxInfo {
+        session_name: "test".to_string(),
+        window_name: "agent".to_string(),
+        window_index: 1,
+        pane_id: "%42".to_string(),
+        socket_path: Some("/tmp/tmux-test/socket".to_string()),
+    }
+}
 
 #[fixture]
 pub(super) fn session() -> Session {
@@ -30,13 +41,7 @@ pub(super) fn session() -> Session {
         cwd: PathBuf::from("/tmp/test-repo"),
         transcript_path: None,
         tty: None,
-        tmux_info: Some(TmuxInfo {
-            session_name: "test".to_string(),
-            window_name: "agent".to_string(),
-            window_index: 1,
-            pane_id: "%42".to_string(),
-            socket_path: Some("/tmp/tmux-test/socket".to_string()),
-        }),
+        tmux_info: Some(tmux_info()),
         status: SessionStatus::Stopped,
         created_at: Utc::now(),
         updated_at: Utc::now(),
@@ -59,6 +64,15 @@ pub(super) fn session() -> Session {
         model: None,
         effort: None,
     }
+}
+
+#[fixture]
+pub(super) fn orphaned_codex_session(mut session: Session) -> Session {
+    session.tmux_info = None;
+    session.status = SessionStatus::Running;
+    session.updated_at = Utc::now() - Duration::hours(1);
+    session.engine = Engine::Codex;
+    session
 }
 
 #[derive(Debug, PartialEq, Eq)]

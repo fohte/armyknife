@@ -513,8 +513,8 @@ mod tests {
     use rstest::rstest;
 
     use super::test_support::{
-        Call, FakeRuntime, draft_call, graceful_quit_call, kill_pane_call, pane_exists_call,
-        pane_session_call, resolve_pid_call, session,
+        Call, FakeRuntime, draft_call, graceful_quit_call, kill_pane_call, orphaned_codex_session,
+        pane_exists_call, pane_session_call, resolve_pid_call, session, tmux_info,
     };
     use super::*;
 
@@ -688,19 +688,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn close_accepts_a_confirmed_orphaned_codex_session_without_force() {
-        let mut session = session();
-        session.tmux_info = None;
-        session.engine = Engine::Codex;
-        session.status = SessionStatus::Running;
-        session.updated_at = Utc::now() - chrono::Duration::hours(1);
+    #[rstest]
+    fn close_accepts_a_confirmed_orphaned_codex_session_without_force(
+        orphaned_codex_session: Session,
+    ) {
         let runtime = FakeRuntime {
             orphaned_codex_session: Ok(true),
             ..FakeRuntime::default()
         };
 
-        let result = close_tracked_session_with_runtime(&session, false, &runtime);
+        let result = close_tracked_session_with_runtime(&orphaned_codex_session, false, &runtime);
 
         assert_eq!(
             (
@@ -723,19 +720,15 @@ mod tests {
     #[case::thread_still_exists(Ok(false))]
     #[case::app_server_error(Err("fixture app-server unavailable".to_string()))]
     fn close_refuses_unconfirmed_orphaned_codex_sessions(
+        orphaned_codex_session: Session,
         #[case] orphan_check: std::result::Result<bool, String>,
     ) {
-        let mut session = session();
-        session.tmux_info = None;
-        session.engine = Engine::Codex;
-        session.status = SessionStatus::Running;
-        session.updated_at = Utc::now() - chrono::Duration::hours(1);
         let runtime = FakeRuntime {
             orphaned_codex_session: orphan_check,
             ..FakeRuntime::default()
         };
 
-        let result = close_tracked_session_with_runtime(&session, false, &runtime);
+        let result = close_tracked_session_with_runtime(&orphaned_codex_session, false, &runtime);
 
         assert_eq!(
             (
@@ -755,18 +748,23 @@ mod tests {
     }
 
     #[rstest]
-    #[case::recent_session(Utc::now(), false)]
-    #[case::live_pane(Utc::now() - chrono::Duration::hours(1), true)]
+    #[case::recent_session(Utc::now(), false, vec![])]
+    #[case::live_pane(
+        Utc::now() - chrono::Duration::hours(1),
+        true,
+        vec![pane_exists_call(), pane_session_call(), Call::LatestTurnStatus("session-1".to_string())],
+    )]
     fn close_keeps_running_codex_sessions_when_orphan_conditions_are_missing(
+        orphaned_codex_session: Session,
         #[case] updated_at: chrono::DateTime<Utc>,
         #[case] has_live_pane: bool,
+        #[case] expected_calls: Vec<Call>,
+        tmux_info: TmuxInfo,
     ) {
-        let mut session = session();
-        session.engine = Engine::Codex;
-        session.status = SessionStatus::Running;
+        let mut session = orphaned_codex_session;
         session.updated_at = updated_at;
-        if !has_live_pane {
-            session.tmux_info = None;
+        if has_live_pane {
+            session.tmux_info = Some(tmux_info);
         }
         let runtime = FakeRuntime {
             orphaned_codex_session: Ok(true),
@@ -774,15 +772,6 @@ mod tests {
         };
 
         let result = close_tracked_session_with_runtime(&session, false, &runtime);
-        let expected_calls = if has_live_pane {
-            vec![
-                pane_exists_call(),
-                pane_session_call(),
-                Call::LatestTurnStatus("session-1".to_string()),
-            ]
-        } else {
-            vec![]
-        };
 
         assert_eq!(
             (
@@ -798,20 +787,41 @@ mod tests {
         );
     }
 
-    #[test]
-    fn close_refuses_an_orphaned_codex_session_with_a_pending_background_run() {
-        let mut session = session();
-        session.tmux_info = None;
-        session.engine = Engine::Codex;
-        session.status = SessionStatus::Running;
-        session.updated_at = Utc::now() - chrono::Duration::hours(1);
+    #[rstest]
+    #[case::pending_background_run(
+        true,
+        false,
+        "Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command",
+        vec![Call::PendingBgRun("session-1".to_string())],
+    )]
+    #[case::pending_permission_request(
+        false,
+        true,
+        "Agent session `session-1` has pending permission requests; resolve them and retry this command",
+        vec![
+            Call::PendingBgRun("session-1".to_string()),
+            Call::OrphanedCodexSession("session-1".to_string()),
+        ],
+    )]
+    fn close_preserves_safety_for_an_orphaned_codex_session_with_pending_work(
+        mut orphaned_codex_session: Session,
+        #[case] pending_background_run: bool,
+        #[case] pending_permission_request: bool,
+        #[case] expected_error: &str,
+        #[case] expected_calls: Vec<Call>,
+    ) {
+        if pending_permission_request {
+            orphaned_codex_session
+                .pending_permission_agent_ids
+                .insert("fixture-agent".to_string());
+        }
         let runtime = FakeRuntime {
-            pending_bg_run: Ok(true),
+            pending_bg_run: Ok(pending_background_run),
             orphaned_codex_session: Ok(true),
             ..FakeRuntime::default()
         };
 
-        let result = close_tracked_session_with_runtime(&session, false, &runtime);
+        let result = close_tracked_session_with_runtime(&orphaned_codex_session, false, &runtime);
 
         assert_eq!(
             (
@@ -820,43 +830,9 @@ mod tests {
                 runtime.calls.into_inner(),
             ),
             (
-                Err("Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command".to_string()),
+                Err(expected_error.to_string()),
                 Vec::<String>::new(),
-                vec![Call::PendingBgRun("session-1".to_string())],
-            ),
-        );
-    }
-
-    #[test]
-    fn close_preserves_pending_permission_safety_for_an_orphaned_codex_session() {
-        let mut session = session();
-        session.tmux_info = None;
-        session.engine = Engine::Codex;
-        session.status = SessionStatus::Running;
-        session.updated_at = Utc::now() - chrono::Duration::hours(1);
-        session
-            .pending_permission_agent_ids
-            .insert("fixture-agent".to_string());
-        let runtime = FakeRuntime {
-            orphaned_codex_session: Ok(true),
-            ..FakeRuntime::default()
-        };
-
-        let result = close_tracked_session_with_runtime(&session, false, &runtime);
-
-        assert_eq!(
-            (
-                result.map_err(|error| error.to_string()),
-                runtime.ended_sessions.into_inner(),
-                runtime.calls.into_inner(),
-            ),
-            (
-                Err("Agent session `session-1` has pending permission requests; resolve them and retry this command".to_string()),
-                Vec::<String>::new(),
-                vec![
-                    Call::PendingBgRun("session-1".to_string()),
-                    Call::OrphanedCodexSession("session-1".to_string()),
-                ],
+                expected_calls,
             ),
         );
     }

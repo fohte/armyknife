@@ -350,8 +350,8 @@ mod tests {
 
     use super::super::safety::validate_session_without_tmux_info;
     use super::super::test_support::{
-        FakeRuntime, draft_call, graceful_quit_call, kill_pane_call, pane_exists_call,
-        pane_session_call, resolve_pid_call, session,
+        FakeRuntime, draft_call, graceful_quit_call, kill_pane_call, orphaned_codex_session,
+        pane_exists_call, pane_session_call, resolve_pid_call, session,
     };
     use super::*;
 
@@ -459,6 +459,32 @@ mod tests {
                 runtime.calls.into_inner(),
             ),
             (Ok(()), vec![session.session_id], vec![]),
+        );
+    }
+
+    #[rstest]
+    fn validates_an_orphaned_codex_session_for_worktree_close_without_force(
+        orphaned_codex_session: Session,
+    ) {
+        let runtime = FakeRuntime {
+            orphaned_codex_session: Ok(true),
+            ..FakeRuntime::default()
+        };
+
+        let result = validate_worktree_session(&orphaned_codex_session, false, None, &runtime);
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                runtime.calls.into_inner(),
+            ),
+            (
+                Ok(()),
+                vec![
+                    super::super::test_support::Call::PendingBgRun("session-1".to_string()),
+                    super::super::test_support::Call::OrphanedCodexSession("session-1".to_string()),
+                ],
+            ),
         );
     }
 
