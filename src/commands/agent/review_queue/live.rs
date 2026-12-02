@@ -98,6 +98,24 @@ fn set_or_unset(pane_id: &str, option: &str, value: Option<&str>) -> Result<()> 
     Ok(())
 }
 
+fn record_review_state(
+    pane_id: &str,
+    read_option: impl Fn(&str, &str) -> Option<String>,
+    record: impl FnOnce(&str, &str) -> Result<()>,
+) {
+    let Some(session_id) = resolve_session_option(|option| read_option(pane_id, option)) else {
+        return;
+    };
+    if let Err(error) = record(&session_id, pane_id) {
+        tracing::warn!(
+            event = "agent.review_queue.state_record_failed",
+            session = %session_id,
+            pane = %pane_id,
+            error = %error,
+        );
+    }
+}
+
 impl QueueRuntime for LiveQueueRuntime {
     fn editors(&self, parent: &str) -> Result<Vec<Review>> {
         let Some(json) = tmux::get_pane_option(parent, EDITORS_OPTION) else {
@@ -111,7 +129,11 @@ impl QueueRuntime for LiveQueueRuntime {
             .then(|| serde_json::to_string(editors))
             .transpose()
             .context("failed to serialize the registered editor reviews")?;
-        set_or_unset(parent, EDITORS_OPTION, json.as_deref())
+        set_or_unset(parent, EDITORS_OPTION, json.as_deref())?;
+        record_review_state(parent, tmux::get_pane_option, |session_id, pane_id| {
+            store::record_review_editor_state(session_id, pane_id, !editors.is_empty())
+        });
+        Ok(())
     }
 
     fn editor_alive(&self, session: &str) -> Result<bool> {
@@ -131,7 +153,11 @@ impl QueueRuntime for LiveQueueRuntime {
 
     fn set_state(&self, parent: &str, state: &QueueState) -> Result<()> {
         set_or_unset(parent, SHOWN_OPTION, state.shown.as_deref())?;
-        set_or_unset(parent, LAST_OPTION, state.last.as_deref())
+        record_review_state(parent, tmux::get_pane_option, |session_id, pane_id| {
+            store::record_review_state(session_id, pane_id, state.shown.as_deref())
+        });
+        set_or_unset(parent, LAST_OPTION, state.last.as_deref())?;
+        Ok(())
     }
 
     fn is_displayed(&self, parent: &str) -> Result<bool> {
@@ -189,5 +215,41 @@ impl QueueRuntime for LiveQueueRuntime {
         // The pane border format is evaluated on layout changes only.
         tmux::run_tmux(&["set-hook", "-R", "-t", parent, "window-layout-changed"])?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::record_review_state;
+    use crate::commands::agent::types::TMUX_SESSION_OPTION;
+
+    #[rstest]
+    #[case::missing_session(None, None)]
+    #[case::resolved_session(Some("fixture-session"), Some(("fixture-session", "%7")))]
+    fn records_review_state_only_when_session_option_resolves(
+        #[case] session_id: Option<&str>,
+        #[case] expected: Option<(&str, &str)>,
+    ) {
+        let mut recorded = None;
+        record_review_state(
+            "%7",
+            |_, option| {
+                if option == TMUX_SESSION_OPTION {
+                    session_id.map(str::to_string)
+                } else {
+                    None
+                }
+            },
+            |session_id, pane_id| {
+                recorded = Some((session_id.to_string(), pane_id.to_string()));
+                Ok(())
+            },
+        );
+
+        let expected =
+            expected.map(|(session_id, pane_id)| (session_id.to_string(), pane_id.to_string()));
+        assert_eq!(recorded, expected);
     }
 }

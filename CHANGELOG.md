@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1069](https://github.com/fohte/armyknife/compare/v0.1.1068...v0.1.1069) (2026-12-02)
+
+
+### Performance Improvements
+
+* **agent-watch-web:** persist review state ([#2581](https://github.com/fohte/armyknife/issues/2581)) ([2c5c928](https://github.com/fohte/armyknife/commit/2c5c928c6f45939666cbd50f50d385bc6226bdac))
+
 ## [0.1.1068](https://github.com/fohte/armyknife/compare/v0.1.1067...v0.1.1068) (2026-12-02)
 
 
