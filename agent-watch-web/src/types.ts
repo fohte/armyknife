@@ -118,7 +118,7 @@ export type SessionLinkTarget = Pick<Session, 'id' | 'repo'> & {
   elapsedSeconds?: Session['elapsedSeconds'] | undefined
 }
 
-export type UntilDoneTarget = {
+type UntilDoneTarget = {
   id: string
   kind: 'tq_task' | 'github_issue' | 'github_pull_request'
   reference: string
