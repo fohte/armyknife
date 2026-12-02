@@ -4315,7 +4315,7 @@ mod tests {
         full_without_token.as_object_mut().unwrap().remove("token");
 
         let mut expected_full = expected_response(
-            "needs_action",
+            "later",
             Some("1970-01-01T01:18:20Z"),
             true,
             ExpectedSessionDetails {
@@ -4330,7 +4330,7 @@ mod tests {
                 work_type: None,
                 work_type_nav_labels: serde_json::json!({}),
                 updated_at: "1970-01-01T00:16:40Z",
-                elapsed_seconds: 100,
+                elapsed_seconds: 101,
                 can_open_in_terminal: true,
             },
         );
