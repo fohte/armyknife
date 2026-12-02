@@ -2099,7 +2099,8 @@ mod tests {
             let recorded_plans = Arc::clone(&recorded_plans);
             let started = Arc::clone(&fetch_started);
             let release = Arc::clone(&fetch_release);
-            let should_block = plan.task_ids == HashSet::from(["task-a".to_string()]);
+            let should_block =
+                plan.task_ids == HashSet::from(["task-a".to_string()]) && !plan.refresh_projects;
             Box::pin(async move {
                 recorded_plans
                     .lock()
@@ -2141,8 +2142,8 @@ mod tests {
         started.notified().await;
         cache
             .apply_tq_event(&TqEvent::Change(TqChangeEvent {
-                resource: TqChangeResource::Task,
-                id: Some("task-b".to_string()),
+                resource: TqChangeResource::Project,
+                id: None,
                 origin: None,
                 task_ids: None,
             }))
@@ -2176,7 +2177,8 @@ mod tests {
                     },
                     TqRefreshPlan {
                         refresh_session_links: true,
-                        task_ids: HashSet::from(["task-a".to_string(), "task-b".to_string()]),
+                        refresh_projects: true,
+                        task_ids: HashSet::from(["task-a".to_string()]),
                         ..TqRefreshPlan::default()
                     }
                 ],
