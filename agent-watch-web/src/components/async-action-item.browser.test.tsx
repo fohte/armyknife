@@ -1,3 +1,4 @@
+import '#components/async-action-feedback-host.css'
 import '#index.css'
 
 import { act } from 'react'
@@ -47,6 +48,17 @@ const failedMergeAction: AsyncAction = {
   error:
     'The example branch changed after the latest review. Confirm the new version before merging.',
   createdAt: 1_799_000_000_003,
+}
+
+const failedUntilDoneAction: AsyncAction = {
+  id: 3,
+  kind: 'until_done',
+  sessionId: 'example-wait-session',
+  sessionTitle: 'Review the example rollout',
+  untilDoneTarget: 'PR #43',
+  status: 'untilDoneFailed',
+  error: 'The example request was closed without merging.',
+  createdAt: 1_799_000_000_006,
 }
 
 beforeEach(() => {
@@ -181,6 +193,62 @@ it('keeps discard and close failure controls aligned on desktop and phone', asyn
     },
   }
   expect(snapshot()).toEqual(expected)
+})
+
+it('splits failed until-done Activity controls evenly on a phone', async () => {
+  await page.viewport(390, 844)
+  container.style.width = '390px'
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <div className="async-action-activity-list">
+        <div>
+          <AsyncActionItem
+            action={failedUntilDoneAction}
+            form="row"
+            onOpenSession={() => undefined}
+            onDetails={() => undefined}
+          />
+        </div>
+      </div>,
+    )
+  })
+
+  const controls = container.querySelector<HTMLElement>(
+    '.async-action-controls--until-done-failed',
+  )
+  const buttons = Array.from(
+    container.querySelectorAll<HTMLButtonElement>(
+      '.async-action-controls--until-done-failed button',
+    ),
+  )
+  const [openButton, detailsButton] = buttons
+  if (
+    controls === null ||
+    buttons.length !== 2 ||
+    openButton === undefined ||
+    detailsButton === undefined
+  ) {
+    throw new Error('The failed until-done Activity controls are missing')
+  }
+
+  const controlsRect = controls.getBoundingClientRect()
+  const openRect = openButton.getBoundingClientRect()
+  const detailsRect = detailsButton.getBoundingClientRect()
+  const snapshot = () => ({
+    labels: buttons.map((button) => button.textContent),
+    shareRow: Math.abs(openRect.y - detailsRect.y) < 1,
+    equalWidths: Math.abs(openRect.width - detailsRect.width) < 1,
+    fillRow:
+      Math.abs(openRect.left - controlsRect.left) < 1 &&
+      Math.abs(detailsRect.right - controlsRect.right) < 1,
+  })
+  expect(snapshot()).toEqual({
+    labels: ['Open', 'Details'],
+    shareRow: true,
+    equalWidths: true,
+    fillRow: true,
+  })
 })
 
 it('opens the discard confirmation from a close failure', async () => {
