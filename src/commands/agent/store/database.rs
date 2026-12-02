@@ -38,8 +38,6 @@ mod withdrawal_reason;
 
 pub(crate) use agent_files::AgentFile;
 pub(crate) use agent_files::agent_file;
-#[cfg(test)]
-pub(crate) use agent_files::agent_files;
 pub(crate) use agent_session_pane_binding::set_has_parent_agent_process;
 pub(crate) use deferred_stops::{
     DeferredStop, clear_deferred_stop, record_deferred_stop, take_mature_deferred_stops,
@@ -50,8 +48,6 @@ pub(crate) use one_time_permissions::{
     revoke_permission_retry_approval,
 };
 pub(crate) use peer_out_messages::WatchWebPeerOutMessage;
-#[cfg(test)]
-pub(crate) use peer_out_messages::watch_web_peer_out_messages;
 pub(crate) use peer_out_messages::{
     insert_watch_web_peer_out_message, mark_watch_web_peer_out_message_delivered,
 };

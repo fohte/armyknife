@@ -89,20 +89,6 @@ fn bump_peer_sender_revision(transaction: &Transaction<'_>, session_id: &str) ->
     Ok(())
 }
 
-#[cfg(test)]
-pub(crate) fn watch_web_peer_out_messages(
-    sessions_dir: &Path,
-    from_session_id: &str,
-) -> Result<Vec<WatchWebPeerOutMessage>> {
-    super::validate_session_id(from_session_id)?;
-    if !sessions_dir.exists() {
-        return Ok(Vec::new());
-    }
-
-    let connection = open_connection(sessions_dir)?;
-    watch_web_peer_out_messages_from_connection(&connection, from_session_id)
-}
-
 pub(super) fn watch_web_peer_out_messages_from_connection(
     connection: &Connection,
     from_session_id: &str,
@@ -150,7 +136,7 @@ mod tests {
 
     use super::{
         WatchWebPeerOutMessage, insert_watch_web_peer_out_message,
-        mark_watch_web_peer_out_message_delivered, watch_web_peer_out_messages,
+        mark_watch_web_peer_out_message_delivered,
     };
 
     #[fixture]
@@ -219,7 +205,9 @@ mod tests {
 
         assert_eq!(
             (
-                watch_web_peer_out_messages(sessions_dir.path(), "fixture-sender").unwrap(),
+                read_store
+                    .watch_web_peer_out_messages("fixture-sender")
+                    .unwrap(),
                 read_store.session_revisions_by_session().unwrap(),
                 session_store_revision(sessions_dir.path()).unwrap(),
             ),
@@ -263,9 +251,13 @@ mod tests {
             true,
         )
         .unwrap();
+        let read_store =
+            WatchWebReadStore::open(sessions_dir.path()).expect("watch-web read store should open");
 
         assert_eq!(
-            watch_web_peer_out_messages(sessions_dir.path(), "fixture-sender").unwrap(),
+            read_store
+                .watch_web_peer_out_messages("fixture-sender")
+                .unwrap(),
             vec![WatchWebPeerOutMessage {
                 id: 1,
                 from_session_id: "fixture-sender".to_string(),
@@ -297,7 +289,9 @@ mod tests {
 
         assert_eq!(
             (
-                watch_web_peer_out_messages(sessions_dir.path(), "fixture-sender").unwrap(),
+                read_store
+                    .watch_web_peer_out_messages("fixture-sender")
+                    .unwrap(),
                 read_store.session_revisions_by_session().unwrap(),
                 session_store_revision(sessions_dir.path()).unwrap(),
             ),
@@ -339,7 +333,8 @@ mod tests {
 
         assert_eq!(
             (
-                watch_web_peer_out_messages(sessions_dir.path(), "fixture-untracked-sender")
+                read_store
+                    .watch_web_peer_out_messages("fixture-untracked-sender")
                     .unwrap(),
                 read_store.session_revisions_by_session().unwrap(),
                 session_store_revision(sessions_dir.path()).unwrap(),

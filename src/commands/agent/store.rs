@@ -1,5 +1,7 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+#[cfg(test)]
+use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -41,8 +43,6 @@ pub(crate) use database::{
     DeferredStop, clear_deferred_stop, record_deferred_stop, take_mature_deferred_stops,
 };
 pub(crate) use peer_out_messages::insert_watch_web_peer_out_message_from;
-#[cfg(test)]
-pub(crate) use peer_out_messages::watch_web_peer_out_messages_from;
 pub(crate) use peer_out_messages::{
     insert_watch_web_peer_out_message, mark_watch_web_peer_out_message_delivered_from,
 };
@@ -702,11 +702,6 @@ pub(crate) fn agent_todos_from(sessions_dir: &Path, session_id: &str) -> Result<
 
 pub(crate) fn agent_todos(session_id: &str) -> Result<Vec<AgentTodo>> {
     agent_todos_from(&sessions_dir()?, session_id)
-}
-
-#[cfg(test)]
-pub(crate) fn agent_files_from(sessions_dir: &Path, session_id: &str) -> Result<Vec<AgentFile>> {
-    database::agent_files(sessions_dir, session_id)
 }
 
 pub(crate) fn agent_file_from(
@@ -2445,7 +2440,10 @@ mod tests {
                 )
                 .expect("attachment record should be inserted");
 
-            let stored_files = agent_files_from(&temp_session_dir.sessions_path, session_id)
+            let read_store = WatchWebReadStore::open(&temp_session_dir.sessions_path)
+                .expect("watch-web read store should open");
+            let stored_files = read_store
+                .agent_files(session_id)
                 .expect("file records should load");
             let removed = archive::cleanup_stale_sessions_in_with_archive_at_and_storage(
                 &temp_session_dir.sessions_path,
@@ -2456,7 +2454,8 @@ mod tests {
                 |_| Ok(()),
             )
             .expect("cleanup should succeed");
-            let remaining_files = agent_files_from(&temp_session_dir.sessions_path, session_id)
+            let remaining_files = read_store
+                .agent_files(session_id)
                 .expect("file records should load");
 
             assert_eq!(

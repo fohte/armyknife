@@ -309,15 +309,14 @@ mod tests {
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
-    use super::super::peer_out_messages::{
-        insert_watch_web_peer_out_message, watch_web_peer_out_messages,
-    };
+    use super::super::peer_out_messages::insert_watch_web_peer_out_message;
     use super::{
         WatchWebActionEventKind, WatchWebQueuedAttachment, WatchWebQueuedPrompt,
         delete_watch_web_queued_prompts, insert_watch_web_queued_prompt,
         mark_watch_web_queued_prompts_resolved, watch_web_queued_prompt_message_id_exists,
         watch_web_queued_prompts,
     };
+    use crate::commands::agent::store::WatchWebReadStore;
 
     #[fixture]
     fn sessions_dir() -> TempDir {
@@ -639,11 +638,15 @@ mod tests {
             Some(&sessions_dir.path().join("attachments")),
         )
         .unwrap();
+        let read_store =
+            WatchWebReadStore::open(sessions_dir.path()).expect("watch-web read store should open");
 
         assert_eq!(
             (
                 watch_web_queued_prompts(sessions_dir.path(), &session.session_id).unwrap(),
-                watch_web_peer_out_messages(sessions_dir.path(), &session.session_id).unwrap(),
+                read_store
+                    .watch_web_peer_out_messages(&session.session_id)
+                    .unwrap(),
             ),
             (Vec::<WatchWebQueuedPrompt>::new(), Vec::new(),),
         );

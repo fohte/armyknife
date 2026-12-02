@@ -56,6 +56,7 @@ impl ConnectionSlot {
 #[derive(Clone)]
 pub(crate) struct WatchWebReadStore {
     connection: ConnectionSlot,
+    session_list_connection: ConnectionSlot,
     usage_connection: ConnectionSlot,
 }
 
@@ -63,19 +64,20 @@ impl WatchWebReadStore {
     pub(crate) fn open(sessions_dir: &Path) -> Result<Self> {
         Ok(Self {
             connection: ConnectionSlot::new(sessions_dir, open_connection),
+            session_list_connection: ConnectionSlot::new(sessions_dir, open_connection),
             usage_connection: ConnectionSlot::new(sessions_dir, open_usage_connection),
         })
     }
 
     pub(crate) fn list_all_sessions(&self) -> Result<Vec<Session>> {
-        self.connection.with(|connection| {
+        self.session_list_connection.with(|connection| {
             let sessions = super::all_unreplaced_sessions_from_connection(connection)?;
             Ok(super::super::sort_and_filter_all_sessions(sessions))
         })
     }
 
     pub(crate) fn list_sessions_with_web_ui_registrations(&self) -> Result<Vec<Session>> {
-        self.connection.with(|connection| {
+        self.session_list_connection.with(|connection| {
             let mut sessions =
                 super::sessions_with_web_ui_registrations_from_connection(connection)?;
             super::super::sort_sessions(&mut sessions);
@@ -282,7 +284,10 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::WatchWebReadStore;
+    use anyhow::Result;
+    use rusqlite::Connection;
+
+    use super::{ConnectionSlot, WatchWebReadStore};
     use crate::commands::agent::store::database;
     use crate::commands::agent::store::{record_usage_from, save_session_to};
     use crate::commands::agent::types::{Engine, Session};
@@ -368,6 +373,37 @@ mod tests {
             ),
             (true, json!([])),
         );
+    }
+
+    fn open_test_connection(_: &Path) -> Result<Connection> {
+        let connection = Connection::open_in_memory()?;
+        connection.execute_batch("CREATE TABLE fixture (value INTEGER NOT NULL)")?;
+        Ok(connection)
+    }
+
+    #[test]
+    fn reopens_after_a_sqlite_read_error() {
+        let slot = ConnectionSlot::new(Path::new("fixture"), open_test_connection);
+        let initial_read_failed = slot
+            .with::<()>(|connection| {
+                connection.execute_batch("DROP TABLE fixture")?;
+                connection.query_row("SELECT COUNT(*) FROM fixture", [], |row| {
+                    row.get::<_, i64>(0)
+                })?;
+                Ok(())
+            })
+            .is_err();
+        let reopened_read = slot
+            .with(|connection| {
+                connection
+                    .query_row("SELECT COUNT(*) FROM fixture", [], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .map_err(Into::into)
+            })
+            .map_err(|error| error.to_string());
+
+        assert_eq!((initial_read_failed, reopened_read), (true, Ok(0)));
     }
 
     fn session(
