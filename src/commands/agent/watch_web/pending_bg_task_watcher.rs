@@ -250,7 +250,6 @@ async fn run_updates_with(
     while let Some(first_change) = receiver.recv().await {
         let mut changes = vec![first_change];
         // Coalesce marker saves only while filesystem events are arriving.
-        // ast-grep-ignore: no-polling-timer
         while let Ok(Some(change)) =
             tokio::time::timeout(PENDING_TASK_EVENT_DEBOUNCE, receiver.recv()).await
         {
