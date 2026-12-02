@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
+use chrono::{DateTime, Utc};
+
 use super::{ChatItem, EventKind, UserContentPart};
 use crate::commands::agent::store::{WatchWebQueuedAttachment, WatchWebQueuedPrompt};
 
@@ -78,12 +80,7 @@ pub(super) fn user_content(prompt: &WatchWebQueuedPrompt) -> Vec<UserContentPart
 
 pub(super) fn chat_item(prompt: &WatchWebQueuedPrompt) -> ChatItem {
     if prompt.action_event_kind.is_some() {
-        return ChatItem::Event {
-            kind: EventKind::Armyknife,
-            text: prompt.content.clone(),
-            failed: false,
-            timestamp: Some(prompt.sent_at.to_rfc3339()),
-        };
+        return action_event_item(prompt, Some(prompt.sent_at.to_rfc3339()));
     }
 
     ChatItem::QueuedUser {
@@ -92,6 +89,29 @@ pub(super) fn chat_item(prompt: &WatchWebQueuedPrompt) -> ChatItem {
         undelivered: false,
         from: None,
         timestamp: Some(prompt.sent_at.to_rfc3339()),
+    }
+}
+
+fn action_event_item(prompt: &WatchWebQueuedPrompt, timestamp: Option<String>) -> ChatItem {
+    if prompt.action_event_kind
+        == Some(crate::commands::agent::store::WatchWebActionEventKind::LaterUntilDone)
+        && let Some(event_data) = &prompt.action_event_data
+    {
+        return ChatItem::LaterUntilDoneEvent {
+            kind: EventKind::Armyknife,
+            text: super::action_event::later_until_done_event_text(event_data),
+            failed: false,
+            timestamp,
+            targets: event_data.targets.clone(),
+            set_at: event_data.set_at.to_rfc3339(),
+        };
+    }
+
+    ChatItem::Event {
+        kind: EventKind::Armyknife,
+        text: prompt.content.clone(),
+        failed: false,
+        timestamp,
     }
 }
 
@@ -118,7 +138,9 @@ pub(super) fn resolve_transcript_messages(
                     UserContentPart::Image { .. } | UserContentPart::File { .. } => None,
                 })
             }
-            ChatItem::Event { text, .. } => remove_id_marker(text),
+            ChatItem::Event { text, .. } | ChatItem::LaterUntilDoneEvent { text, .. } => {
+                remove_id_marker(text)
+            }
             _ => None,
         };
         let Some(message_id) = message_id else {
@@ -131,15 +153,11 @@ pub(super) fn resolve_transcript_messages(
             let timestamp = match message {
                 ChatItem::User { timestamp, .. }
                 | ChatItem::UserWithContent { timestamp, .. }
-                | ChatItem::Event { timestamp, .. } => timestamp.clone(),
+                | ChatItem::Event { timestamp, .. }
+                | ChatItem::LaterUntilDoneEvent { timestamp, .. } => timestamp.clone(),
                 _ => None,
             };
-            *message = ChatItem::Event {
-                kind: EventKind::Armyknife,
-                text: prompt.content.clone(),
-                failed: false,
-                timestamp,
-            };
+            *message = action_event_item(prompt, timestamp);
             if !prompt.resolved {
                 resolved.push(prompt.id);
             }
@@ -148,7 +166,10 @@ pub(super) fn resolve_transcript_messages(
         let Some(prompt) = prompt else {
             continue;
         };
-        if matches!(message, ChatItem::Event { .. }) {
+        if matches!(
+            message,
+            ChatItem::Event { .. } | ChatItem::LaterUntilDoneEvent { .. }
+        ) {
             if !prompt.resolved {
                 resolved.push(prompt.id);
             }
@@ -207,19 +228,119 @@ pub(super) fn append_unresolved_prompts(
     messages: &mut Vec<ChatItem>,
     queued_prompts: &[WatchWebQueuedPrompt],
     resolved_prompt_ids: &[i64],
+    transcript_timestamps: &HashMap<String, DateTime<Utc>>,
+) {
+    append_recorded_later_events(
+        messages,
+        queued_prompts,
+        resolved_prompt_ids,
+        transcript_timestamps,
+    );
+    let resolved_prompt_ids = resolved_prompt_ids.iter().copied().collect::<HashSet<_>>();
+    for prompt in queued_prompts {
+        if !prompt.resolved && !resolved_prompt_ids.contains(&prompt.id) {
+            messages.push(chat_item(prompt));
+        }
+    }
+}
+
+pub(super) fn append_recorded_later_events(
+    messages: &mut Vec<ChatItem>,
+    queued_prompts: &[WatchWebQueuedPrompt],
+    resolved_prompt_ids: &[i64],
+    transcript_timestamps: &HashMap<String, DateTime<Utc>>,
 ) {
     let resolved_prompt_ids = resolved_prompt_ids.iter().copied().collect::<HashSet<_>>();
-    messages.extend(
-        queued_prompts
+    let mut events = Vec::new();
+    for prompt in queued_prompts {
+        if !prompt.resolved
+            || resolved_prompt_ids.contains(&prompt.id)
+            || prompt.action_event_kind
+                != Some(crate::commands::agent::store::WatchWebActionEventKind::LaterUntilDone)
+            || !prompt
+                .action_event_data
+                .as_ref()
+                .is_some_and(|event_data| event_data.recorded_without_delivery)
+        {
+            continue;
+        }
+        let Some(event_data) = &prompt.action_event_data else {
+            continue;
+        };
+        events.push((event_data.set_at, chat_item(prompt)));
+    }
+    if events.is_empty() {
+        return;
+    }
+    events.sort_by_key(|(timestamp, _)| *timestamp);
+
+    let timestamps = messages
+        .iter()
+        .map(|message| parsed_message_timestamp(message, transcript_timestamps))
+        .collect::<Vec<_>>();
+    let ordered_timestamps = timestamps.iter().flatten().copied().collect::<Vec<_>>();
+    if ordered_timestamps.windows(2).all(|pair| pair[0] <= pair[1]) {
+        let mut merged = Vec::with_capacity(messages.len() + events.len());
+        let mut events = events.into_iter().peekable();
+        for (message, timestamp) in messages.drain(..).zip(timestamps) {
+            if let Some(timestamp) = timestamp {
+                while events
+                    .peek()
+                    .is_some_and(|(event_timestamp, _)| *event_timestamp < timestamp)
+                {
+                    if let Some((_, event)) = events.next() {
+                        merged.push(event);
+                    }
+                }
+            }
+            merged.push(message);
+        }
+        merged.extend(events.map(|(_, event)| event));
+        *messages = merged;
+        return;
+    }
+
+    let mut timestamps = timestamps;
+    for (event_timestamp, event) in events {
+        let index = timestamps
             .iter()
-            .filter(|prompt| !prompt.resolved && !resolved_prompt_ids.contains(&prompt.id))
-            .map(chat_item),
-    );
+            .position(|timestamp| timestamp.is_some_and(|timestamp| timestamp > event_timestamp))
+            .unwrap_or(messages.len());
+        messages.insert(index, event);
+        timestamps.insert(index, Some(event_timestamp));
+    }
+}
+
+fn parsed_message_timestamp(
+    message: &ChatItem,
+    transcript_timestamps: &HashMap<String, DateTime<Utc>>,
+) -> Option<DateTime<Utc>> {
+    if let ChatItem::Assistant { id: Some(id), .. } = message {
+        return transcript_timestamps.get(id).copied();
+    }
+    message_timestamp(message)
+        .and_then(|timestamp| DateTime::parse_from_rfc3339(timestamp).ok())
+        .map(|timestamp| timestamp.with_timezone(&Utc))
+}
+
+fn message_timestamp(message: &ChatItem) -> Option<&str> {
+    match message {
+        ChatItem::User { timestamp, .. }
+        | ChatItem::QueuedUser { timestamp, .. }
+        | ChatItem::UserWithContent { timestamp, .. }
+        | ChatItem::Peer { timestamp, .. }
+        | ChatItem::Event { timestamp, .. }
+        | ChatItem::LaterUntilDoneEvent { timestamp, .. }
+        | ChatItem::FileAttachment { timestamp, .. } => timestamp.as_deref(),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use std::collections::HashMap;
+
+    use chrono::{TimeZone, Utc};
     use rstest::rstest;
 
     use super::{
@@ -227,7 +348,8 @@ mod tests {
         resolve_transcript_messages, strip_id_marker,
     };
     use crate::commands::agent::store::{
-        WatchWebActionEventKind, WatchWebQueuedAttachment, WatchWebQueuedPrompt,
+        WatchWebActionEventData, WatchWebActionEventKind, WatchWebQueuedAttachment,
+        WatchWebQueuedPrompt, WatchWebWaitTarget, WatchWebWaitTargetKind,
     };
     use crate::commands::agent::watch_web::messages::{ChatItem, EventKind, UserContentPart};
 
@@ -259,6 +381,7 @@ mod tests {
             message_id: Some("armyknife-action:fixture-message-cyan".to_owned()),
             content: format!("<{tag}>{body}</{tag}>"),
             action_event_kind: None,
+            action_event_data: None,
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: false,
             receiver_pid: None,
@@ -268,7 +391,12 @@ mod tests {
         assert_eq!(
             {
                 let mut messages = Vec::new();
-                append_unresolved_prompts(&mut messages, std::slice::from_ref(&prompt), &[]);
+                append_unresolved_prompts(
+                    &mut messages,
+                    std::slice::from_ref(&prompt),
+                    &[],
+                    &HashMap::new(),
+                );
                 messages
             },
             vec![ChatItem::QueuedUser {
@@ -290,6 +418,7 @@ mod tests {
             message_id: Some("armyknife-action:fixture-message-violet".to_owned()),
             content: "Vibe mode turned on".to_owned(),
             action_event_kind: Some(WatchWebActionEventKind::VibeModeOn),
+            action_event_data: None,
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: false,
             receiver_pid: None,
@@ -304,6 +433,165 @@ mod tests {
                 failed: false,
                 timestamp: Some(prompt.sent_at.to_rfc3339()),
             },
+        );
+    }
+
+    #[test]
+    fn later_until_done_event_exposes_target_metadata_and_uses_titles_for_display() {
+        let set_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+        let event_data = WatchWebActionEventData {
+            targets: vec![
+                WatchWebWaitTarget {
+                    id: "https://github.com/example-team/sample-repo/pull/23".to_owned(),
+                    kind: WatchWebWaitTargetKind::GithubPullRequest,
+                    reference: "https://github.com/example-team/sample-repo/pull/23".to_owned(),
+                    title: "Fixture pull request".to_owned(),
+                    url: Some("https://github.com/example-team/sample-repo/pull/23".to_owned()),
+                    state: "waiting".to_owned(),
+                },
+                WatchWebWaitTarget {
+                    id: "fixture-task-id".to_owned(),
+                    kind: WatchWebWaitTargetKind::TqTask,
+                    reference: "fixture-task-id".to_owned(),
+                    title: String::new(),
+                    url: None,
+                    state: "waiting".to_owned(),
+                },
+            ],
+            set_at,
+            attempted_question_request_ids: Vec::new(),
+            sent_question_request_ids: Vec::new(),
+            recorded_without_delivery: false,
+        };
+        let prompt = WatchWebQueuedPrompt {
+            id: 12,
+            message_id: Some("armyknife-action:fixture-message-amber".to_owned()),
+            content: "Later until Fixture pull request, fixture-task-id".to_owned(),
+            action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
+            action_event_data: Some(event_data),
+            attachments: Vec::new(),
+            resolved: false,
+            receiver_pid: None,
+            sent_at: set_at,
+        };
+
+        assert_eq!(
+            serde_json::to_value(chat_item(&prompt)).unwrap(),
+            serde_json::json!({
+                "type": "event",
+                "kind": "armyknife",
+                "text": "Later until Fixture pull request, fixture-task-id",
+                "failed": false,
+                "timestamp": set_at.to_rfc3339(),
+                "targets": [
+                    {
+                        "id": "https://github.com/example-team/sample-repo/pull/23",
+                        "kind": "github_pull_request",
+                        "reference": "https://github.com/example-team/sample-repo/pull/23",
+                        "title": "Fixture pull request",
+                        "url": "https://github.com/example-team/sample-repo/pull/23",
+                        "state": "waiting",
+                    },
+                    {
+                        "id": "fixture-task-id",
+                        "kind": "tq_task",
+                        "reference": "fixture-task-id",
+                        "title": "",
+                        "url": null,
+                        "state": "waiting",
+                    },
+                ],
+                "setAt": set_at.to_rfc3339(),
+            }),
+        );
+    }
+
+    #[test]
+    fn undelivered_later_event_is_inserted_at_its_recorded_time() {
+        let earlier = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 4).unwrap();
+        let recorded_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+        let later = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 6).unwrap();
+        let event_data = WatchWebActionEventData {
+            targets: vec![WatchWebWaitTarget {
+                id: "fixture-task-id".to_owned(),
+                kind: WatchWebWaitTargetKind::TqTask,
+                reference: "fixture-task-id".to_owned(),
+                title: "Fixture task".to_owned(),
+                url: None,
+                state: "waiting".to_owned(),
+            }],
+            set_at: recorded_at,
+            attempted_question_request_ids: Vec::new(),
+            sent_question_request_ids: Vec::new(),
+            recorded_without_delivery: true,
+        };
+        let prompt = WatchWebQueuedPrompt {
+            id: 15,
+            message_id: Some("armyknife-action:fixture-message-olive".to_owned()),
+            content: "Later until Fixture task".to_owned(),
+            action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
+            action_event_data: Some(event_data),
+            attachments: Vec::new(),
+            resolved: true,
+            receiver_pid: None,
+            sent_at: recorded_at,
+        };
+        let mut messages = vec![
+            ChatItem::User {
+                id: Some("fixture-user-earlier".to_owned()),
+                text: "Earlier message".to_owned(),
+                rewind_id: None,
+                queued_prompt_id: None,
+                timestamp: Some(earlier.to_rfc3339()),
+                from: None,
+            },
+            ChatItem::User {
+                id: Some("fixture-user-later".to_owned()),
+                text: "Later message".to_owned(),
+                rewind_id: None,
+                queued_prompt_id: None,
+                timestamp: Some(later.to_rfc3339()),
+                from: None,
+            },
+        ];
+
+        append_unresolved_prompts(&mut messages, &[prompt], &[], &HashMap::new());
+
+        assert_eq!(
+            messages,
+            vec![
+                ChatItem::User {
+                    id: Some("fixture-user-earlier".to_owned()),
+                    text: "Earlier message".to_owned(),
+                    rewind_id: None,
+                    queued_prompt_id: None,
+                    timestamp: Some(earlier.to_rfc3339()),
+                    from: None,
+                },
+                ChatItem::LaterUntilDoneEvent {
+                    kind: EventKind::Armyknife,
+                    text: "Later until Fixture task".to_owned(),
+                    failed: false,
+                    timestamp: Some(recorded_at.to_rfc3339()),
+                    targets: vec![WatchWebWaitTarget {
+                        id: "fixture-task-id".to_owned(),
+                        kind: WatchWebWaitTargetKind::TqTask,
+                        reference: "fixture-task-id".to_owned(),
+                        title: "Fixture task".to_owned(),
+                        url: None,
+                        state: "waiting".to_owned(),
+                    }],
+                    set_at: recorded_at.to_rfc3339(),
+                },
+                ChatItem::User {
+                    id: Some("fixture-user-later".to_owned()),
+                    text: "Later message".to_owned(),
+                    rewind_id: None,
+                    queued_prompt_id: None,
+                    timestamp: Some(later.to_rfc3339()),
+                    from: None,
+                },
+            ],
         );
     }
 
@@ -324,6 +612,7 @@ mod tests {
             message_id: Some(message_id.to_owned()),
             content: "Vibe mode turned on".to_owned(),
             action_event_kind: Some(WatchWebActionEventKind::VibeModeOn),
+            action_event_data: None,
             attachments: Vec::new(),
             resolved: false,
             receiver_pid: None,
@@ -360,6 +649,7 @@ mod tests {
             message_id: Some("fixture-message-cyan".to_owned()),
             content: content.to_owned(),
             action_event_kind: None,
+            action_event_data: None,
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: false,
             receiver_pid: None,
@@ -430,6 +720,7 @@ mod tests {
             message_id: Some(message_id.to_owned()),
             content: content.to_owned(),
             action_event_kind: None,
+            action_event_data: None,
             attachments: Vec::new(),
             resolved: false,
             receiver_pid: None,
@@ -479,6 +770,7 @@ mod tests {
             message_id: Some(message_id.to_owned()),
             content: "User request.".to_owned(),
             action_event_kind: None,
+            action_event_data: None,
             attachments: vec![
                 WatchWebQueuedAttachment::File {
                     name: "fixture.txt".to_owned(),
@@ -532,6 +824,7 @@ mod tests {
             content: "<armyknife-vibe-mode-on>watch-web からユーザーが vibe mode を on にしました。</armyknife-vibe-mode-on>"
                 .to_owned(),
             action_event_kind: None,
+            action_event_data: None,
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: true,
             receiver_pid: None,

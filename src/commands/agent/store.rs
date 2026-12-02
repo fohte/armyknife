@@ -34,9 +34,11 @@ pub(crate) use database::set_watch_web_compacting;
 pub(crate) use database::{
     AgentProposal, PermissionDeniedOperation, PermissionDeniedResolution, PermissionRequestData,
     PermissionRequestDecision, PermissionRequestResolution, PermissionRequestWait,
-    PermissionRequestWaiter, SessionLock, SessionStoreChanges, WakeLock, WatchWebActionEventKind,
-    WatchWebPeerOutMessage, WatchWebQueuedAttachment, WatchWebQueuedPrompt, WatchWebSessionState,
-    permission_request_data, resolve_permission_request, resolve_permission_request_with_answers,
+    PermissionRequestWaiter, SessionLock, SessionStoreChanges, WakeLock, WatchWebActionEventData,
+    WatchWebActionEventKind, WatchWebPeerOutMessage, WatchWebQueuedAttachment,
+    WatchWebQueuedPrompt, WatchWebSessionState, WatchWebWaitTarget, WatchWebWaitTargetKind,
+    permission_request_data, permission_request_data_for_agents, resolve_permission_request,
+    resolve_permission_request_with_answers, resolve_permission_requests_with_answers,
     serialize_session,
 };
 pub(crate) use database::{AgentTodo, TodoResolution};
@@ -49,12 +51,14 @@ pub(crate) use peer_out_messages::{
 };
 pub(crate) use queued_prompts::{
     claim_watch_web_launch_prompt_from, delete_watch_web_queued_prompts_from,
-    ensure_watch_web_user_marker_from, insert_watch_web_queued_prompt_from,
-    mark_watch_web_queued_prompts_resolved, mark_watch_web_queued_prompts_resolved_from,
+    ensure_watch_web_user_marker_from, insert_watch_web_later_until_done_event_from,
+    insert_watch_web_queued_prompt_from, mark_watch_web_queued_prompts_resolved,
+    mark_watch_web_queued_prompts_resolved_from,
+    record_watch_web_later_until_done_event_delivery_from,
     set_watch_web_queued_prompt_receiver_pid_from,
-    set_watch_web_queued_prompt_resend_message_id_from, watch_web_launch_session_id,
-    watch_web_queued_prompt_message_id_exists_from, watch_web_queued_prompt_resend_message_id_from,
-    watch_web_queued_prompts_from,
+    set_watch_web_queued_prompt_resend_message_id_from, watch_web_later_until_done_events_from,
+    watch_web_launch_session_id, watch_web_queued_prompt_message_id_exists_from,
+    watch_web_queued_prompt_resend_message_id_from, watch_web_queued_prompts_from,
 };
 pub(crate) use review_state::{record_review_editor_state, record_review_state};
 pub(crate) use todos::{resolve_agent_todo_at, resolve_agent_todo_from_at};
@@ -837,6 +841,14 @@ pub(crate) fn set_watch_web_later_after_until_done_in(
         targets,
         activity_snapshot,
     )
+}
+
+pub(crate) fn restore_watch_web_later_in(
+    sessions_dir: &Path,
+    session_id: &str,
+    previous: Option<&WatchWebSessionState>,
+) -> Result<bool> {
+    database::restore_watch_web_later(sessions_dir, session_id, previous)
 }
 
 pub(crate) fn clear_watch_web_until_done_in(

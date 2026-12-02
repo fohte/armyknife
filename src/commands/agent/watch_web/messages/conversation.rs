@@ -546,6 +546,7 @@ mod tests {
             message_id: Some(message_id.to_owned()),
             content: "Inspect this image.".to_owned(),
             action_event_kind: None,
+            action_event_data: None,
             attachments: vec![WatchWebQueuedAttachment::Image {
                 source: "/api/images/fixture.png".to_owned(),
                 path: None,
