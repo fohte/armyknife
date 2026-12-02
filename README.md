@@ -1377,6 +1377,8 @@ Run the same install command after pulling updates to replace the app in `/Appli
 
 The app opens the watch-web server at `http://127.0.0.1:4317`; it does not start or stop the server. If the initial page load fails, the app shows the command to start the server and retries. If an already loaded page loses the connection, watch-web reports the reconnecting state in that page and keeps its current session. The app is unsigned, so macOS may ask you to confirm the first launch.
 
+The long-task JavaScript profiler is disabled by default. To enable it, open **View > Toggle Developer Tools**, run `localStorage.setItem('agent-watch-web:freeze-profiler-enabled', 'true')` in the Console, then reload the page. To disable it, run `localStorage.removeItem('agent-watch-web:freeze-profiler-enabled')` and reload.
+
 For development, set `AGENT_WATCH_URL` to an `http://localhost` or `http://127.0.0.1` URL with the development server's port, then run `pnpm run start` from `agent-watch-desktop`.
 
 ### `a agent clean`

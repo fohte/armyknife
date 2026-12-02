@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -166,6 +168,72 @@ pub(crate) fn has_pending_in(tasks_root: &Path, session_id: &str) -> Result<bool
         store::touch_session(session_id)?;
     }
     Ok(scan.pending)
+}
+
+pub(crate) fn pending_marker_sessions_in(
+    tasks_root: &Path,
+    session_ids: &[&str],
+) -> Result<HashSet<String>> {
+    let session_dirs = session_ids
+        .iter()
+        .map(|session_id| {
+            (
+                OsString::from(crate::shared::hex::encode(session_id.as_bytes())),
+                *session_id,
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    let entries = match fs::read_dir(tasks_root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(HashSet::new()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", tasks_root.display()));
+        }
+    };
+
+    let mut candidates = Vec::new();
+    for entry in entries {
+        let entry = entry
+            .with_context(|| format!("failed to read an entry in {}", tasks_root.display()))?;
+        if let Some(session_id) = session_dirs.get(&entry.file_name()) {
+            match fs::metadata(entry.path()) {
+                Ok(metadata) if metadata.is_dir() => candidates.push(*session_id),
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("failed to inspect {}", entry.path().display()));
+                }
+            }
+        }
+    }
+
+    let mut pending_sessions = HashSet::new();
+    for session_id in candidates {
+        let dir = session_tasks_dir(tasks_root, session_id);
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(error).with_context(|| format!("failed to read {}", dir.display()));
+            }
+        };
+        for entry in entries {
+            let entry =
+                entry.with_context(|| format!("failed to read an entry in {}", dir.display()))?;
+            if entry.file_type()?.is_file()
+                && entry
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension == "pending")
+            {
+                pending_sessions.insert(session_id.to_owned());
+                break;
+            }
+        }
+    }
+
+    Ok(pending_sessions)
 }
 
 pub(crate) struct PendingScan {
@@ -531,6 +599,8 @@ fn with_registry_lock<T>(tasks_root: &Path, operation: impl FnOnce() -> Result<T
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use std::path::PathBuf;
 
     use chrono::{DateTime, Utc};
@@ -538,8 +608,62 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::{PendingTask, REDACTED_CREDENTIAL, marker_path, pending_tasks_in, register_in};
+    use super::{
+        PendingTask, REDACTED_CREDENTIAL, marker_path, pending_marker_sessions_in,
+        pending_tasks_in, register_in,
+    };
     use crate::shared::hex;
+
+    #[test]
+    fn pending_marker_scan_returns_only_sessions_with_pending_files() {
+        let tasks_root = TempDir::new().expect("task registry directory should be created");
+        let pending_session = "fixture-pending-session";
+        let empty_session = "fixture-empty-session";
+        let missing_session = "fixture-missing-session";
+        let symlink_session = "fixture-symlink-session";
+        let dangling_symlink_session = "fixture-dangling-symlink-session";
+        let pending_dir = tasks_root
+            .path()
+            .join(hex::encode(pending_session.as_bytes()));
+        let empty_dir = tasks_root
+            .path()
+            .join(hex::encode(empty_session.as_bytes()));
+        std::fs::create_dir_all(&pending_dir).expect("pending session directory should be created");
+        std::fs::create_dir_all(&empty_dir).expect("empty session directory should be created");
+        std::fs::write(pending_dir.join("fixture-task.pending"), "{}")
+            .expect("marker should be written");
+        std::fs::write(empty_dir.join("fixture-task.json"), "{}")
+            .expect("non-marker file should be written");
+        std::os::unix::fs::symlink(
+            &pending_dir,
+            tasks_root
+                .path()
+                .join(hex::encode(symlink_session.as_bytes())),
+        )
+        .expect("session directory symlink should be created");
+        std::os::unix::fs::symlink(
+            tasks_root.path().join("fixture-missing-target"),
+            tasks_root
+                .path()
+                .join(hex::encode(dangling_symlink_session.as_bytes())),
+        )
+        .expect("dangling session directory symlink should be created");
+
+        assert_eq!(
+            pending_marker_sessions_in(
+                tasks_root.path(),
+                &[
+                    pending_session,
+                    empty_session,
+                    missing_session,
+                    symlink_session,
+                    dangling_symlink_session,
+                ],
+            )
+            .expect("pending markers should be scanned"),
+            HashSet::from([pending_session.to_owned(), symlink_session.to_owned()]),
+        );
+    }
 
     #[test]
     fn pending_task_listing_returns_registered_task_details() {
