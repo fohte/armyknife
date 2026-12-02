@@ -1,47 +1,177 @@
 use std::collections::BTreeSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use anyhow::{Result, anyhow};
 use chrono::{TimeZone, Utc};
 use rstest::fixture;
 
-use super::review_queue::ReviewQueueStateReader;
+use super::review_queue::{ReviewQueueStateReader, ReviewQueueTmux};
 use super::types::{Engine, Session, SessionStatus};
+use crate::infra::tmux;
 
 #[derive(Default)]
-pub(super) struct CountingReviewQueueStateReader {
+pub(super) struct FakeReviewQueueTmux {
     calls: AtomicUsize,
+    options: Mutex<HashMap<(String, String), String>>,
+    pane_alive: Mutex<Option<std::result::Result<bool, String>>>,
+    editor_sessions: Mutex<HashSet<String>>,
+    displayed: Mutex<HashMap<String, String>>,
 }
 
-impl CountingReviewQueueStateReader {
+impl FakeReviewQueueTmux {
     pub(super) fn call_count(&self) -> usize {
         self.calls.load(Ordering::Relaxed)
     }
+
+    pub(super) fn set_option_value(&self, pane_id: &str, option: &str, value: &str) {
+        self.options
+            .lock()
+            .expect("options should lock")
+            .insert((pane_id.to_string(), option.to_string()), value.to_string());
+    }
+
+    pub(super) fn set_pane_alive(&self, alive: std::result::Result<bool, String>) {
+        *self.pane_alive.lock().expect("pane status should lock") = Some(alive);
+    }
+
+    pub(super) fn set_editor_alive(&self, session: &str, alive: bool) {
+        let mut sessions = self
+            .editor_sessions
+            .lock()
+            .expect("editor session status should lock");
+        if alive {
+            sessions.insert(session.to_string());
+        } else {
+            sessions.remove(session);
+        }
+    }
+
+    pub(super) fn set_displayed(&self, parent: &str, pane: &str) {
+        self.displayed
+            .lock()
+            .expect("displayed pane state should lock")
+            .insert(parent.to_string(), pane.to_string());
+    }
+
+    pub(super) fn option(&self, pane_id: &str, option: &str) -> Option<String> {
+        self.options
+            .lock()
+            .expect("options should lock")
+            .get(&(pane_id.to_string(), option.to_string()))
+            .cloned()
+    }
+
+    fn record_call(&self) {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
-impl ReviewQueueStateReader for CountingReviewQueueStateReader {
-    fn get_pane_option(&self, _pane_id: &str, _option: &str) -> Option<String> {
-        self.calls.fetch_add(1, Ordering::Relaxed);
-        None
+impl ReviewQueueStateReader for FakeReviewQueueTmux {
+    fn get_pane_option(&self, pane_id: &str, option: &str) -> Option<String> {
+        self.record_call();
+        self.option(pane_id, option)
     }
 
     fn get_pane_option_for_socket(
         &self,
         _socket_path: Option<&str>,
-        _pane_id: &str,
-        _option: &str,
+        pane_id: &str,
+        option: &str,
     ) -> Option<String> {
-        self.calls.fetch_add(1, Ordering::Relaxed);
-        None
+        self.record_call();
+        self.option(pane_id, option)
     }
 
-    fn is_pane_alive_for_socket(
-        &self,
-        _socket_path: Option<&str>,
-        _pane_id: &str,
-    ) -> anyhow::Result<bool> {
-        self.calls.fetch_add(1, Ordering::Relaxed);
-        Ok(false)
+    fn is_pane_alive_for_socket(&self, _socket_path: Option<&str>, _pane_id: &str) -> Result<bool> {
+        self.record_call();
+        match self
+            .pane_alive
+            .lock()
+            .expect("pane status should lock")
+            .clone()
+            .unwrap_or(Ok(false))
+        {
+            Ok(alive) => Ok(alive),
+            Err(message) => Err(anyhow!(message)),
+        }
+    }
+}
+
+impl ReviewQueueTmux for FakeReviewQueueTmux {
+    fn set_pane_option(&self, pane_id: &str, option: &str, value: &str) -> Result<()> {
+        self.record_call();
+        self.set_option_value(pane_id, option, value);
+        Ok(())
+    }
+
+    fn run_tmux(&self, args: &[&str]) -> Result<()> {
+        self.record_call();
+        if args.get(2) == Some(&"-u")
+            && let (Some(pane_id), Some(option)) = (args.get(4), args.get(5))
+        {
+            self.options
+                .lock()
+                .expect("options should lock")
+                .remove(&(pane_id.to_string(), option.to_string()));
+        }
+        Ok(())
+    }
+
+    fn find_crit_panes_for_parent(&self, _parent: &str) -> Result<Vec<String>> {
+        self.record_call();
+        Ok(Vec::new())
+    }
+
+    fn find_editor_panes_for_parent(&self, parent: &str) -> Result<Vec<String>> {
+        self.record_call();
+        Ok(self
+            .displayed
+            .lock()
+            .expect("displayed pane state should lock")
+            .get(parent)
+            .cloned()
+            .into_iter()
+            .collect())
+    }
+
+    fn editor_alive(&self, session: &str) -> Result<bool> {
+        self.record_call();
+        Ok(self
+            .editor_sessions
+            .lock()
+            .expect("editor session status should lock")
+            .contains(session))
+    }
+
+    fn close_crit_pane(&self, _pane_id: &str) -> Result<()> {
+        self.record_call();
+        Ok(())
+    }
+
+    fn kill_pane(&self, pane_id: &str) -> Result<()> {
+        self.record_call();
+        self.displayed
+            .lock()
+            .expect("displayed pane state should lock")
+            .retain(|_, displayed| displayed != pane_id);
+        Ok(())
+    }
+
+    fn focus_pane(&self, _pane_id: &str) -> Result<()> {
+        self.record_call();
+        Ok(())
+    }
+
+    fn open_editor_pane(&self, spec: tmux::EditorPaneSpec<'_>) -> Result<()> {
+        self.record_call();
+        self.set_displayed(
+            spec.parent_pane_id,
+            &format!("editor-{}", spec.shpool_session),
+        );
+        Ok(())
     }
 }
 

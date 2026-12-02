@@ -174,11 +174,11 @@ where
             continue;
         }
 
-        let stale_pane = session.status != SessionStatus::Ended
-            && session
-                .tmux_info
-                .as_ref()
-                .is_some_and(|info| is_pane_alive(info) == Some(false));
+        let pane_gone = session
+            .tmux_info
+            .as_ref()
+            .is_some_and(|info| is_pane_alive(info) == Some(false));
+        let stale_pane = session.status != SessionStatus::Ended && pane_gone;
         let orphaned = session.status != SessionStatus::Ended && !cwd_exists(&session.cwd);
 
         if (stale_pane || orphaned)
@@ -187,9 +187,41 @@ where
             changed_any = true;
             crate::shared::cleanup::withdraw_ended_session_cards(dir, session_id);
         }
+        if pane_gone
+            && !session.pending_human_review_ids.is_empty()
+            && let Err(error) = record_unavailable_review_document_queue(dir, session)
+        {
+            warn_cleanup_entry_failure(
+                session_id,
+                "record_unavailable_review_document_queue",
+                &error,
+            );
+        }
     }
 
     Ok(changed_any)
+}
+
+fn record_unavailable_review_document_queue(dir: &Path, session: &Session) -> Result<()> {
+    let Some(current_session) = super::load_session_from(dir, &session.session_id)? else {
+        return Ok(());
+    };
+    if current_session.status != session.status
+        || current_session.tmux_info != session.tmux_info
+        || current_session.pending_human_review_ids.is_empty()
+    {
+        return Ok(());
+    }
+    let Some(info) = current_session.tmux_info else {
+        return Ok(());
+    };
+
+    let state = super::StoredReviewDocumentQueue::Unavailable {
+        pane_id: info.pane_id,
+        session_status: current_session.status.display_name().to_string(),
+        socket_path: info.socket_path,
+    };
+    super::set_review_document_queue_from(dir, &session.session_id, &state)
 }
 
 fn vibe_inheritance_ancestors(

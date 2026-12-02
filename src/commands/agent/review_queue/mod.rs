@@ -6,6 +6,8 @@ mod live;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+pub(crate) use live::ReviewQueueTmux;
 pub(crate) use live::{
     LiveQueueRuntime, ReviewQueueStateReader, SystemReviewQueueTmux, import_review_document_queue,
     load_review_document_queue, review_document_queue,

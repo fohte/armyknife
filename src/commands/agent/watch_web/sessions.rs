@@ -16,7 +16,6 @@ use super::session_enrichment::{
     SessionEnrichmentCache, SessionPullRequestInfo, SessionTaskMetadata,
 };
 use crate::commands::agent::proposal::ProposalBody;
-use crate::commands::agent::review_queue::{ReviewQueueStateReader, SystemReviewQueueTmux};
 use crate::commands::agent::session_status;
 use crate::commands::agent::session_title::title_display_name;
 use crate::commands::agent::store;
@@ -311,8 +310,6 @@ pub(super) async fn session_vibe_modes(
 trait SessionSource: Clone + Send + Sync + 'static {
     fn load_snapshot(&self) -> impl Future<Output = anyhow::Result<SessionSnapshot>> + Send;
 
-    fn review_queue_state_reader(&self) -> Arc<dyn ReviewQueueStateReader>;
-
     fn question_previews(
         &self,
         _sessions: &[Session],
@@ -399,10 +396,6 @@ struct LiveSessionSource {
 impl SessionSource for LiveSessionSource {
     async fn load_snapshot(&self) -> anyhow::Result<SessionSnapshot> {
         tokio::task::spawn_blocking(load_snapshot).await?
-    }
-
-    fn review_queue_state_reader(&self) -> Arc<dyn ReviewQueueStateReader> {
-        Arc::new(SystemReviewQueueTmux)
     }
 
     async fn question_previews(
@@ -562,7 +555,6 @@ async fn list_sessions<S: SessionSource>(
         .collect::<HashMap<_, _>>();
     let sessions_for_review_documents = response_sessions.clone();
     let review_document_queues = snapshot.review_document_queues.clone();
-    let review_queue_state_reader = source.review_queue_state_reader();
     let review_document_states = tokio::task::spawn_blocking(move || {
         super::review_document::review_document_session_states(
             &sessions_for_review_documents,
@@ -570,7 +562,6 @@ async fn list_sessions<S: SessionSource>(
                 super::review_document_queue::resolve_state(
                     session,
                     review_document_queues.get(&session.session_id),
-                    review_queue_state_reader.as_ref(),
                 )
             },
         )
@@ -1066,8 +1057,6 @@ mod tests {
         pull_requests: HashMap<String, Vec<SessionPullRequestInfo>>,
         session_revisions: HashMap<String, i64>,
         session_store_dir: Option<PathBuf>,
-        review_queue_state_reader:
-            Arc<crate::commands::agent::test_support::CountingReviewQueueStateReader>,
         agent_response_timestamps: HashMap<String, DateTime<Utc>>,
         work_type_nav_labels: HashMap<String, String>,
         agent_statuses: HashMap<String, AgentStatusConfig>,
@@ -1143,10 +1132,6 @@ mod tests {
                     Arc::new(move |session_id| Ok(archived_ancestors.get(session_id).cloned()))
                 },
             })
-        }
-
-        fn review_queue_state_reader(&self) -> Arc<dyn ReviewQueueStateReader> {
-            self.review_queue_state_reader.clone()
         }
 
         async fn question_previews(
@@ -1289,10 +1274,6 @@ mod tests {
                     .insert("child-session".to_string(), 1);
             }
             Ok(snapshot)
-        }
-
-        fn review_queue_state_reader(&self) -> Arc<dyn ReviewQueueStateReader> {
-            self.source.review_queue_state_reader()
         }
 
         async fn fetch_task_metadata(&self, sessions: &[Session]) -> SessionTaskMetadata {
@@ -1484,7 +1465,6 @@ mod tests {
             )]),
             session_revisions: HashMap::new(),
             session_store_dir: None,
-            review_queue_state_reader: Arc::default(),
             agent_response_timestamps: HashMap::new(),
             work_type_nav_labels: HashMap::new(),
             agent_statuses: HashMap::new(),
@@ -1498,6 +1478,100 @@ mod tests {
             question_preview_error: false,
             now: Utc.timestamp_opt(1_100, 0).unwrap(),
         }
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn sessions_route_preserves_crit_exposed_url_from_alias_registration(
+        mut source: TestSessionSource,
+    ) {
+        source.web_states[0].later_until = None;
+        source.web_states[0].is_today = false;
+        source.sessions[0].status = SessionStatus::WaitingInput;
+        source.sessions[0].created_at =
+            Utc.timestamp_opt(700, 0).single().expect("valid timestamp");
+        source.sessions[0].last_prompted_at =
+            Some(Utc.timestamp_opt(900, 0).single().expect("valid timestamp"));
+        source.sessions[0].crit_urls = vec!["http://127.0.0.1:6000".to_string()];
+        source.unanswered_todo_titles.insert(
+            "child-session".to_string(),
+            "Check the sample page".to_string(),
+        );
+        source.sessions[0].web_uis = vec![
+            WebUiRegistration {
+                name: "Editor".to_owned(),
+                url: "http://127.0.0.1:6001/design/sample/".to_owned(),
+                exposed_url: Some("https://public.example.test/design/sample/".to_owned()),
+            },
+            WebUiRegistration {
+                name: "Review panel".to_owned(),
+                url: "http://127.0.0.1:6000".to_owned(),
+                exposed_url: Some("https://review.example.test/crit".to_owned()),
+            },
+        ];
+        let review_document_dir = tempfile::TempDir::new().unwrap();
+        let review_document_path = review_document_dir.path().join("fixture-draft.md");
+        let queued_review_document_path = review_document_dir.path().join("queued-draft.md");
+        std::fs::write(&review_document_path, "fixture").unwrap();
+        std::fs::write(&queued_review_document_path, "queued fixture").unwrap();
+        let _review_lock =
+            crate::shared::human_in_the_loop::LockGuard::acquire(&review_document_path).unwrap();
+        let _queued_review_lock =
+            crate::shared::human_in_the_loop::LockGuard::acquire(&queued_review_document_path)
+                .unwrap();
+        source.sessions[0].pending_human_review_ids.insert(format!(
+            "fixture-review\0v2\0{}\0{}\0",
+            42,
+            review_document_path.display()
+        ));
+        source.sessions[0].pending_human_review_ids.insert(format!(
+            "queued-review\0v2\0{}\0{}\0",
+            43,
+            queued_review_document_path.display()
+        ));
+        source.sessions[0].work_type = Some("release-guide".to_string());
+        source
+            .work_type_nav_labels
+            .insert("release-guide".to_string(), "Guides".to_string());
+        let mut expected = expected_response(
+            "needs_action",
+            None,
+            false,
+            ExpectedSessionDetails {
+                kind: Some("Todo"),
+                category_when_not_later: "needs_action",
+                is_paused: false,
+                unread: false,
+                crit_url: Some("http://127.0.0.1:6000"),
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: Some("release-guide"),
+                work_type_nav_labels: serde_json::json!({"release-guide": "Guides"}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 200,
+                can_open_in_terminal: true,
+            },
+        );
+        expected["sessions"][0]["webUis"] = serde_json::json!([
+            {
+                "name": "Editor",
+                "url": "http://127.0.0.1:6001/design/sample/",
+                "exposedUrl": "https://public.example.test/design/sample/"
+            },
+            {
+                "name": "crit",
+                "url": "http://127.0.0.1:6000",
+                "exposedUrl": "https://review.example.test/crit"
+            }
+        ]);
+        expected["sessions"][0]["reviewDocumentId"] = serde_json::json!("fixture-review");
+        expected["sessions"][0]["reviewDocumentCount"] = serde_json::json!(2);
+        expected["sessions"][0]["lastPromptedAt"] = serde_json::json!("1970-01-01T00:15:00Z");
+        expected["sessions"][0]["isWaitingForCritReview"] = serde_json::json!(true);
+        expected["sessions"][0]["preview"] = serde_json::json!("Check the sample page");
+
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
 
     #[rstest]
@@ -3031,7 +3105,6 @@ mod tests {
         });
         let sessions_dir = review_document_dir.path().join("sessions");
         source.session_store_dir = Some(sessions_dir);
-        let tmux = Arc::clone(&source.review_queue_state_reader);
         source.all_sessions[0] = source.sessions[0].clone();
         source.sessions[0].work_type = Some("release-guide".to_string());
         source
@@ -3076,10 +3149,7 @@ mod tests {
         expected["sessions"][0]["isWaitingForCritReview"] = serde_json::json!(true);
         expected["sessions"][0]["preview"] = serde_json::json!("Check the sample page");
 
-        assert_eq!(
-            (sessions_response(source).await, tmux.call_count()),
-            ((StatusCode::OK, expected), 0),
-        );
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
 
     #[rstest]

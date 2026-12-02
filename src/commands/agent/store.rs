@@ -2005,6 +2005,67 @@ mod tests {
         }
 
         #[rstest]
+        #[case::running_pane(SessionStatus::Running)]
+        #[case::ended_pane(SessionStatus::Ended)]
+        fn pane_close_marks_review_queue_unavailable(
+            temp_session_dir: TempSessionDir,
+            #[case] status: SessionStatus,
+        ) {
+            let session_id = "review-pane-close";
+            let mut session = create_test_session(session_id);
+            session.status = status;
+            session.tmux_info = Some(TmuxInfo {
+                session_name: "fixture-session".to_string(),
+                window_name: "fixture-window".to_string(),
+                window_index: 0,
+                pane_id: "%42".to_string(),
+                socket_path: Some("/fixture/tmux.sock".to_string()),
+            });
+            session.pending_human_review_ids.insert(format!(
+                "fixture-review\0v2\0{}\0{}\0",
+                100, "/fixture/review.md",
+            ));
+            save_session_to(&temp_session_dir.sessions_path, &session)
+                .expect("session should be stored");
+            set_review_document_queue_from(
+                &temp_session_dir.sessions_path,
+                session_id,
+                &StoredReviewDocumentQueue::Managed(Some("fixture-review".to_string())),
+            )
+            .expect("managed queue state should be stored");
+
+            let archived_at = Utc::now();
+            let changed = archive::cleanup_stale_sessions_in_with_archive_at(
+                &temp_session_dir.sessions_path,
+                mock_pane_always_dead,
+                mock_cwd_always_exists,
+                archived_at,
+                |_| Ok(()),
+            )
+            .expect("cleanup should succeed");
+
+            assert_eq!(
+                (
+                    changed,
+                    load_session_from(&temp_session_dir.sessions_path, session_id)
+                        .expect("session should load")
+                        .map(|session| session.archived_at),
+                    review_document_queue_from(&temp_session_dir.sessions_path, session_id)
+                        .expect("review queue should load"),
+                ),
+                (
+                    status != SessionStatus::Ended,
+                    Some((status != SessionStatus::Ended).then_some(archived_at)),
+                    Some(StoredReviewDocumentQueue::Unavailable {
+                        pane_id: "%42".to_string(),
+                        session_status: status.display_name().to_string(),
+                        socket_path: Some("/fixture/tmux.sock".to_string()),
+                    }),
+                ),
+            );
+        }
+
+        #[rstest]
         #[case::running(SessionStatus::Running)]
         #[case::paused(SessionStatus::Paused)]
         fn archives_session_with_dead_pane(
