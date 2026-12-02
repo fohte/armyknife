@@ -271,7 +271,8 @@ fn set_watch_web_later_with_blocker_override(
                 blocker_later_disabled = CASE WHEN ?5 THEN 0 ELSE watch_web_session_state.blocker_later_disabled END,
                 until_done_task_id = ?6,
                 until_done_targets = ?7,
-                until_done_message_id = NULL",
+                until_done_message_id = NULL,
+                until_done_message_sent_at = NULL",
             params![
                 session_id,
                 later_until.map(|value| value.to_rfc3339()),
@@ -317,6 +318,7 @@ fn clear_watch_web_later_with_blocker_override(
                 until_done_task_id = NULL,
                 until_done_targets = NULL,
                 until_done_message_id = NULL,
+                until_done_message_sent_at = NULL,
                 blocker_later_disabled = CASE WHEN ?2 THEN 1 ELSE watch_web_session_state.blocker_later_disabled END",
             params![session_id, disable_blocker_later],
         )?;
@@ -335,7 +337,8 @@ fn clear_watch_web_until_done(
     update_session_state(sessions_dir, session_id, |transaction| {
         transaction.execute(
             "UPDATE watch_web_session_state
-             SET until_done_task_id = NULL, until_done_targets = NULL, until_done_message_id = NULL
+             SET until_done_task_id = NULL, until_done_targets = NULL,
+                 until_done_message_id = NULL, until_done_message_sent_at = NULL
              WHERE session_id = ?1 AND until_done_task_id = ?2 AND until_done_targets = ?3",
             params![session_id, task_id, targets],
         )?;

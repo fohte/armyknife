@@ -12,6 +12,8 @@ use crate::commands::agent::types::Session;
 use crate::commands::agent::watch_web::sessions::primary_task_id;
 use crate::infra::tq::{TqChangeEvent, TqChangeResource, TqEvent};
 
+mod group_updates;
+
 pub(super) const CONTINUE_MESSAGE: &str = "The blockers are done. Continue with the task.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,15 +87,27 @@ async fn handle_waits(
             return;
         }
     };
-    let waits = match tokio::task::spawn_blocking({
+    let (waits, waiting_sessions) = match tokio::task::spawn_blocking({
         let sessions_dir = sessions_dir.clone();
-        move || store::watch_web_until_done_waits_from(&sessions_dir)
+        move || -> Result<_> {
+            let read_store = store::WatchWebReadStore::open(&sessions_dir);
+            let waits = read_store.watch_web_until_done_waits()?;
+            let waiting_sessions = waits
+                .iter()
+                .filter_map(|wait| match read_store.load_session(&wait.session_id) {
+                    Ok(Some(session)) => Some(Ok(session)),
+                    Ok(None) => None,
+                    Err(error) => Some(Err(error)),
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Ok((waits, waiting_sessions))
+        }
     })
     .await
     {
-        Ok(Ok(waits)) => waits,
+        Ok(Ok(data)) => data,
         Ok(Err(error)) => {
-            tracing::warn!(%error, "failed to load until-done waits");
+            tracing::warn!(%error, "failed to load until-done waits and sessions");
             return;
         }
         Err(error) => {
@@ -104,37 +118,13 @@ async fn handle_waits(
     if waits.is_empty() {
         return;
     }
-    let waiting_sessions = match tokio::task::spawn_blocking({
-        let sessions_dir = sessions_dir.clone();
-        let waits = waits.clone();
-        move || -> Result<Vec<Session>> {
-            waits
-                .iter()
-                .filter_map(|wait| {
-                    match store::load_session_from(&sessions_dir, &wait.session_id) {
-                        Ok(Some(session)) => Some(Ok(session)),
-                        Ok(None) => None,
-                        Err(error) => Some(Err(error)),
-                    }
-                })
-                .collect()
-        }
-    })
-    .await
-    {
-        Ok(Ok(sessions)) => sessions,
-        Ok(Err(error)) => {
-            tracing::warn!(%error, "failed to load waiting sessions");
-            return;
-        }
-        Err(error) => {
-            tracing::warn!(%error, "failed to join waiting session load");
-            return;
-        }
-    };
     if waiting_sessions.is_empty() {
         return;
     }
+    let waiting_sessions_by_id = waiting_sessions
+        .iter()
+        .map(|session| (session.session_id.as_str(), session))
+        .collect::<HashMap<_, _>>();
     let (metadata, fresh_task_ids) = enrichment
         .task_metadata_with_fresh_blocker_task_ids(&waiting_sessions)
         .await;
@@ -142,10 +132,7 @@ async fn handle_waits(
     let mut sibling_context = None;
     let mut failed_task_ids = HashSet::new();
     for wait in &waits {
-        let Some(session) = waiting_sessions
-            .iter()
-            .find(|session| session.session_id == wait.session_id)
-        else {
+        let Some(session) = waiting_sessions_by_id.get(wait.session_id.as_str()) else {
             continue;
         };
         if !fresh_task_ids.contains(&wait.task_id) {
@@ -185,11 +172,6 @@ async fn handle_waits(
         if resolution == WaitResolution::Failed && !failed_task_ids.insert(wait.task_id.clone()) {
             continue;
         }
-        let waiting_session_ids = waits
-            .iter()
-            .filter(|candidate| candidate.task_id == wait.task_id)
-            .map(|candidate| candidate.session_id.as_str())
-            .collect::<HashSet<_>>();
         let mut session_action_guards = Vec::new();
         if resolution == WaitResolution::Failed {
             for session_id in &same_task_sessions {
@@ -202,19 +184,20 @@ async fn handle_waits(
         let session_store_events = session_store_events.resubscribe();
         let resume_pending = resume_pending.clone();
         let continue_session = move || async move {
-            let Some((occurred_at, guard)) = super::actions::continue_until_done(
-                session.clone(),
-                &continuation_task_id,
-                &expected_targets,
-                CONTINUE_MESSAGE,
-                session_store_events,
-                resume_pending,
-            )
-            .await?
+            let Some((occurred_at, action_guard, delivery_lock)) =
+                super::actions::continue_until_done(
+                    (**session).clone(),
+                    &continuation_task_id,
+                    &expected_targets,
+                    CONTINUE_MESSAGE,
+                    session_store_events,
+                    resume_pending,
+                )
+                .await?
             else {
                 return Ok(None);
             };
-            Ok(Some((occurred_at, guard)))
+            Ok(Some((occurred_at, (action_guard, delivery_lock))))
         };
         let sessions_dir_for_finish = sessions_dir.clone();
         let persisted_session_id = wait.session_id.clone();
@@ -248,48 +231,25 @@ async fn handle_waits(
                 continue;
             }
         };
-        if let Some(guard) = continuation_guard {
+        let mut delivery_lock = None;
+        if let Some((guard, lock)) = continuation_guard {
             session_action_guards.push(guard);
+            delivery_lock = Some(lock);
         }
-
-        for session_id in same_task_sessions.iter().filter(|session_id| {
-            *session_id != &wait.session_id
-                && (resolution == WaitResolution::Failed
-                    || !waiting_session_ids.contains(session_id.as_str()))
-        }) {
-            if resolution == WaitResolution::Resolved {
-                session_action_guards.push(super::actions::lock_session_action(session_id).await);
-            }
-            let sessions_dir = sessions_dir.clone();
-            let id = session_id.clone();
-            let task_id = wait.task_id.clone();
-            let expected_wait_targets = waits
-                .iter()
-                .find(|candidate| candidate.session_id == id && candidate.task_id == wait.task_id)
-                .map(|candidate| candidate.targets.clone());
-            let needs_action = resolution == WaitResolution::Failed || id != wait.session_id;
-            let session_result = (resolution == WaitResolution::Failed).then(|| result.clone());
-            let update_result = tokio::task::spawn_blocking(move || {
-                store::finish_watch_web_until_done_from(
-                    &sessions_dir,
-                    &id,
-                    &task_id,
-                    expected_wait_targets.as_deref(),
-                    session_result.as_ref(),
-                    needs_action,
-                )
-            })
-            .await;
-            match update_result {
-                Ok(Ok(_)) => {}
-                Ok(Err(error)) => {
-                    tracing::warn!(%error, session_id = %session_id, "failed to update until-done session action state")
-                }
-                Err(error) => {
-                    tracing::warn!(%error, session_id = %session_id, "failed to join until-done session action state update")
-                }
-            }
-        }
+        group_updates::update_related_sessions(
+            group_updates::RelatedSessionUpdates {
+                sessions_dir: &sessions_dir,
+                task_id: &wait.task_id,
+                primary_session_id: &wait.session_id,
+                same_task_sessions: &same_task_sessions,
+                waits: &waits,
+                result: &result,
+                failed: resolution == WaitResolution::Failed,
+            },
+            &mut session_action_guards,
+        )
+        .await;
+        let _delivery_lock = delivery_lock;
     }
 }
 

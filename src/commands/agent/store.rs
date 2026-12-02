@@ -69,17 +69,36 @@ pub(crate) fn watch_web_until_done_results_from(
     database::watch_web_until_done_results(sessions_dir, session_ids)
 }
 
+pub(crate) fn lock_watch_web_until_done_delivery_from(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<fs::File> {
+    database::lock_watch_web_until_done_delivery(sessions_dir, session_id)
+}
+
+pub(crate) fn mark_watch_web_until_done_delivery_sent_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+    message_id: &str,
+    sent_at: DateTime<Utc>,
+) -> Result<bool> {
+    database::mark_watch_web_until_done_delivery_sent(
+        sessions_dir,
+        session_id,
+        task_id,
+        targets,
+        message_id,
+        sent_at,
+    )
+}
+
 pub(crate) fn watch_web_latest_until_done_results_from(
     sessions_dir: &Path,
     session_ids: &[String],
 ) -> Result<Vec<(String, WatchWebUntilDoneResult)>> {
     database::watch_web_latest_until_done_results(sessions_dir, session_ids)
-}
-
-pub(crate) fn watch_web_until_done_waits_from(
-    sessions_dir: &Path,
-) -> Result<Vec<WatchWebUntilDoneWait>> {
-    database::watch_web_until_done_waits(sessions_dir)
 }
 
 pub(crate) fn claim_watch_web_until_done_delivery_id_from(

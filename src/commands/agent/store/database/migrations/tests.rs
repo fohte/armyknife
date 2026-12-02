@@ -945,9 +945,16 @@ fn adds_until_done_delivery_tracking_to_version_forty_two_database(
         .query_row(
             "SELECT
                 EXISTS(SELECT 1 FROM pragma_table_info('watch_web_session_state') WHERE name = 'until_done_message_id'),
+                EXISTS(SELECT 1 FROM pragma_table_info('watch_web_session_state') WHERE name = 'until_done_message_sent_at'),
                 EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'watch_web_session_state_until_done_task_id')",
             [],
-            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
+            |row| {
+                Ok((
+                    row.get::<_, bool>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, bool>(2)?,
+                ))
+            },
         )
         .expect("until-done delivery schema should be queryable");
     let actual = (
@@ -957,5 +964,5 @@ fn adds_until_done_delivery_tracking_to_version_forty_two_database(
             .expect("database version should be readable"),
     );
 
-    assert_eq!(actual, ((true, true), current_version()));
+    assert_eq!(actual, ((true, true, true), current_version()));
 }

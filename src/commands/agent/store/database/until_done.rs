@@ -1,9 +1,10 @@
 use std::collections::HashSet;
+use std::fs::File;
 use std::path::Path;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use rusqlite::{OptionalExtension, TransactionBehavior, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
 use super::{increment_revision, open_connection};
@@ -44,13 +45,21 @@ pub(crate) struct WatchWebUntilDoneWait {
     pub(crate) targets: Vec<String>,
 }
 
-pub(crate) fn watch_web_until_done_waits(
+pub(crate) fn lock_watch_web_until_done_delivery(
     sessions_dir: &Path,
+    session_id: &str,
+) -> Result<File> {
+    super::validate_session_id(session_id)?;
+    super::resolution_lock::lock_resolution_file(
+        sessions_dir,
+        "watch-web-until-done-delivery-locks",
+        session_id,
+    )
+}
+
+pub(super) fn watch_web_until_done_waits_from_connection(
+    connection: &Connection,
 ) -> Result<Vec<WatchWebUntilDoneWait>> {
-    if !sessions_dir.exists() {
-        return Ok(Vec::new());
-    }
-    let connection = open_connection(sessions_dir)?;
     let mut statement = connection.prepare(
         "SELECT session_id, until_done_task_id, until_done_targets
          FROM watch_web_session_state
@@ -105,7 +114,8 @@ pub(crate) fn claim_watch_web_until_done_delivery_id(
     }
     let message_id = uuid::Uuid::new_v4().to_string();
     transaction.execute(
-        "UPDATE watch_web_session_state SET until_done_message_id = ?4
+        "UPDATE watch_web_session_state
+         SET until_done_message_id = ?4, until_done_message_sent_at = NULL
          WHERE session_id = ?1 AND until_done_task_id = ?2 AND until_done_targets = ?3
            AND until_done_message_id IS NULL",
         params![session_id, task_id, targets, message_id],
@@ -126,18 +136,48 @@ pub(crate) fn watch_web_until_done_delivery_sent_at(
     let connection = open_connection(sessions_dir)?;
     let sent_at = connection
         .query_row(
-            "SELECT sent_at FROM watch_web_queued_prompt
-             WHERE session_id = ?1 AND message_id = ?2",
+            "SELECT until_done_message_sent_at FROM watch_web_session_state
+             WHERE session_id = ?1 AND until_done_message_id = ?2",
             params![session_id, message_id],
-            |row| row.get::<_, String>(0),
+            |row| row.get::<_, Option<String>>(0),
         )
         .optional()?;
-    let Some(sent_at) = sent_at else {
+    let Some(Some(sent_at)) = sent_at else {
         return Ok(None);
     };
     Ok(Some(
         DateTime::parse_from_rfc3339(&sent_at)?.with_timezone(&Utc),
     ))
+}
+
+pub(crate) fn mark_watch_web_until_done_delivery_sent(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+    message_id: &str,
+    sent_at: DateTime<Utc>,
+) -> Result<bool> {
+    super::validate_session_id(session_id)?;
+    if !sessions_dir.exists() {
+        return Ok(false);
+    }
+    let targets = serde_json::to_string(targets)?;
+    let connection = open_connection(sessions_dir)?;
+    let updated = connection.execute(
+        "UPDATE watch_web_session_state
+         SET until_done_message_sent_at = ?5
+         WHERE session_id = ?1 AND until_done_task_id = ?2 AND until_done_targets = ?3
+           AND until_done_message_id = ?4",
+        params![
+            session_id,
+            task_id,
+            targets,
+            message_id,
+            sent_at.to_rfc3339()
+        ],
+    )?;
+    Ok(updated > 0)
 }
 
 pub(crate) fn finish_watch_web_until_done(
@@ -174,7 +214,7 @@ pub(crate) fn finish_watch_web_until_done(
                 "UPDATE watch_web_session_state
                  SET later_until = NULL, activity_snapshot = NULL, until_activity = 0,
                      until_done_task_id = NULL, until_done_targets = NULL,
-                     until_done_message_id = NULL
+                     until_done_message_id = NULL, until_done_message_sent_at = NULL
                  WHERE session_id = ?1 AND until_done_task_id = ?2 AND until_done_targets = ?3",
                 params![session_id, task_id, targets],
             )? > 0
@@ -195,7 +235,7 @@ pub(crate) fn finish_watch_web_until_done(
                 transaction.execute(
                     "UPDATE watch_web_session_state
                      SET later_until = NULL, activity_snapshot = NULL, until_activity = 0,
-                         until_done_message_id = NULL
+                         until_done_message_id = NULL, until_done_message_sent_at = NULL
                      WHERE session_id = ?1",
                     [session_id],
                 )?;
@@ -463,7 +503,8 @@ mod tests {
         .expect("until-done wait should save");
 
         assert_eq!(
-            watch_web_until_done_waits(saved_session_dir.path())
+            crate::commands::agent::store::WatchWebReadStore::open(saved_session_dir.path())
+                .watch_web_until_done_waits()
                 .expect("until-done waits should load"),
             vec![WatchWebUntilDoneWait {
                 session_id: session.session_id,
@@ -474,7 +515,7 @@ mod tests {
     }
 
     #[rstest]
-    fn until_done_delivery_claim_is_stable_and_records_sent_time(
+    fn queued_prompt_does_not_count_as_sent_until_delivery_is_marked(
         saved_session_dir: TempDir,
         session: Session,
     ) {
@@ -513,11 +554,28 @@ mod tests {
             sent_at,
         )
         .expect("queued prompt should save");
+        let before_mark = watch_web_until_done_delivery_sent_at(
+            saved_session_dir.path(),
+            &session.session_id,
+            &message_id,
+        )
+        .expect("delivery timestamp should load");
+        let marked = mark_watch_web_until_done_delivery_sent(
+            saved_session_dir.path(),
+            &session.session_id,
+            "task-fixture",
+            &targets,
+            &message_id,
+            sent_at,
+        )
+        .expect("delivery timestamp should persist");
 
         assert_eq!(
             (
                 first,
                 second,
+                before_mark,
+                marked,
                 watch_web_until_done_delivery_sent_at(
                     saved_session_dir.path(),
                     &session.session_id,
@@ -525,7 +583,104 @@ mod tests {
                 )
                 .expect("delivery timestamp should load"),
             ),
-            (Some(message_id.clone()), Some(message_id), Some(sent_at)),
+            (
+                Some(message_id.clone()),
+                Some(message_id),
+                None,
+                true,
+                Some(sent_at),
+            ),
+        );
+    }
+
+    #[rstest]
+    fn latest_until_done_results_returns_only_the_newest_result(
+        saved_session_dir: TempDir,
+        session: Session,
+    ) {
+        let targets = vec!["sample-blocker-reference".to_owned()];
+        let first = WatchWebUntilDoneResult {
+            outcome: WatchWebUntilDoneOutcome::Resumed,
+            task_id: "task-fixture".to_owned(),
+            targets: vec![WatchWebUntilDoneTarget {
+                id: "sample-target-id".to_owned(),
+                kind: "tq_task".to_owned(),
+                reference: "sample-blocker-reference".to_owned(),
+                title: "Sample prerequisite".to_owned(),
+                url: None,
+                state: "resolved".to_owned(),
+            }],
+            occurred_at: Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
+            reason: None,
+        };
+        let second = WatchWebUntilDoneResult {
+            outcome: WatchWebUntilDoneOutcome::Failed,
+            task_id: "task-fixture".to_owned(),
+            targets: vec![WatchWebUntilDoneTarget {
+                state: "failed".to_owned(),
+                ..first.targets[0].clone()
+            }],
+            occurred_at: Utc.timestamp_opt(1_700_000_060, 0).unwrap(),
+            reason: Some(
+                "Waiting target failure: Sample prerequisite was not completed".to_owned(),
+            ),
+        };
+
+        crate::commands::agent::store::set_watch_web_later_after_until_done_in(
+            saved_session_dir.path(),
+            &session.session_id,
+            "task-fixture",
+            &targets,
+            session.updated_at,
+        )
+        .expect("first wait should save");
+        finish_watch_web_until_done(
+            saved_session_dir.path(),
+            &session.session_id,
+            "task-fixture",
+            Some(&targets),
+            Some(&first),
+            false,
+        )
+        .expect("first result should save");
+        crate::commands::agent::store::set_watch_web_later_after_until_done_in(
+            saved_session_dir.path(),
+            &session.session_id,
+            "task-fixture",
+            &targets,
+            session.updated_at,
+        )
+        .expect("second wait should save");
+        finish_watch_web_until_done(
+            saved_session_dir.path(),
+            &session.session_id,
+            "task-fixture",
+            Some(&targets),
+            Some(&second),
+            true,
+        )
+        .expect("second result should save");
+
+        assert_eq!(
+            (
+                watch_web_until_done_results(
+                    saved_session_dir.path(),
+                    std::slice::from_ref(&session.session_id),
+                )
+                .expect("all results should load"),
+                watch_web_latest_until_done_results(
+                    saved_session_dir.path(),
+                    std::slice::from_ref(&session.session_id),
+                )
+                .expect("latest result should load"),
+            ),
+            (
+                vec![
+                    (session.session_id.clone(), first),
+                    (session.session_id.clone(), second.clone()),
+                ],
+                vec![(session.session_id, second)],
+            ),
         );
     }
 

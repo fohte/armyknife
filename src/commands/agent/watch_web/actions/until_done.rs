@@ -23,7 +23,7 @@ pub(in crate::commands::agent::watch_web) async fn continue_until_done(
     message: &str,
     session_store_events: broadcast::Receiver<()>,
     resume_pending: PendingSessionResumes,
-) -> Result<Option<(DateTime<Utc>, OwnedMutexGuard<()>)>> {
+) -> Result<Option<(DateTime<Utc>, OwnedMutexGuard<()>, std::fs::File)>> {
     let runtime: Arc<dyn ActionRuntime> = Arc::new(LiveActionRuntime);
     let sessions_dir = store::sessions_dir()?;
     let requested_session_id = session.session_id.clone();
@@ -33,6 +33,12 @@ pub(in crate::commands::agent::watch_web) async fn continue_until_done(
     })
     .await??;
     let session_action_guard = messages::lock_session_action(&current_session_id).await;
+    let delivery_lock = tokio::task::spawn_blocking({
+        let sessions_dir = sessions_dir.clone();
+        let session_id = current_session_id.clone();
+        move || store::lock_watch_web_until_done_delivery_from(&sessions_dir, &session_id)
+    })
+    .await??;
     let delivery_message_id = tokio::task::spawn_blocking({
         let sessions_dir = sessions_dir.clone();
         let session_id = current_session_id.clone();
@@ -51,7 +57,7 @@ pub(in crate::commands::agent::watch_web) async fn continue_until_done(
     let Some(delivery_message_id) = delivery_message_id else {
         return Ok(None);
     };
-    if let Some(sent_at) = tokio::task::spawn_blocking({
+    let sent_at = tokio::task::spawn_blocking({
         let sessions_dir = sessions_dir.clone();
         let session_id = current_session_id.clone();
         let message_id = delivery_message_id.clone();
@@ -63,148 +69,183 @@ pub(in crate::commands::agent::watch_web) async fn continue_until_done(
             )
         }
     })
-    .await??
-    {
-        return Ok(Some((sent_at, session_action_guard)));
-    }
-    let session = load_current_session_status(&sessions_dir, &current_session_id).await?;
-    let marker = if session.engine == Engine::Claude {
-        let marker_sessions_dir = sessions_dir.clone();
-        let marker_session_id = session.session_id.clone();
-        Some(
-            tokio::task::spawn_blocking(move || {
-                store::ensure_watch_web_user_marker_from(&marker_sessions_dir, &marker_session_id)
-            })
-            .await??,
-        )
-    } else {
-        None
-    };
-    let resumed_at = continue_until_done_with(
-        &session,
-        message,
-        delivery_message_id,
-        {
-            let runtime = Arc::clone(&runtime);
-            let resume_sessions_dir = sessions_dir.clone();
-            let resume_pending = resume_pending.clone();
-            move |session| {
-                let mut session_store_events = session_store_events;
-                Box::pin(async move {
-                    let session_id = session.session_id.clone();
-                    let current_session =
-                        load_current_session_status(&resume_sessions_dir, &session_id).await?;
-                    let current_generation = {
-                        let sessions_dir = resume_sessions_dir.clone();
-                        let session_id = session_id.clone();
-                        tokio::task::spawn_blocking(move || {
-                            store::watch_web_session_start_generation_from(
-                                &sessions_dir,
-                                &session_id,
-                            )
-                        })
-                        .await??
-                    };
-                    let startup_status = resume_pending
-                        .startup_status(&session_id, current_session.status, current_generation)
-                        .await;
-                    let mut wait_for_start = false;
-                    let resumed_pane_id = match startup_status {
-                        Some((ResumeStartupStatus::Pending, _)) => {
-                            wait_for_start = true;
-                            current_session.tmux_info.map(|tmux_info| tmux_info.pane_id)
-                        }
-                        Some((ResumeStartupStatus::Stuck, _)) => {
-                            anyhow::bail!("session startup is stuck");
-                        }
-                        None if matches!(
-                            current_session.status,
-                            SessionStatus::Ended | SessionStatus::Paused
-                        ) =>
-                        {
-                            let runtime = Arc::clone(&runtime);
-                            let pane_id = tokio::task::spawn_blocking(move || {
-                                runtime.resume_session(&current_session)
+    .await??;
+    let task_id = task_id.to_owned();
+    let targets = targets.to_vec();
+    let sessions_dir_for_delivery = sessions_dir.clone();
+    let resumed_at = continue_until_done_if_unsent(sent_at, || async move {
+        let session = load_current_session_status(&sessions_dir, &current_session_id).await?;
+        let marker = if session.engine == Engine::Claude {
+            let marker_sessions_dir = sessions_dir.clone();
+            let marker_session_id = session.session_id.clone();
+            Some(
+                tokio::task::spawn_blocking(move || {
+                    store::ensure_watch_web_user_marker_from(
+                        &marker_sessions_dir,
+                        &marker_session_id,
+                    )
+                })
+                .await??,
+            )
+        } else {
+            None
+        };
+        let resumed_at = continue_until_done_with(
+            &session,
+            message,
+            delivery_message_id.clone(),
+            {
+                let runtime = Arc::clone(&runtime);
+                let resume_sessions_dir = sessions_dir.clone();
+                let resume_pending = resume_pending.clone();
+                move |session| {
+                    let mut session_store_events = session_store_events;
+                    Box::pin(async move {
+                        let session_id = session.session_id.clone();
+                        let current_session =
+                            load_current_session_status(&resume_sessions_dir, &session_id).await?;
+                        let current_generation = {
+                            let sessions_dir = resume_sessions_dir.clone();
+                            let session_id = session_id.clone();
+                            tokio::task::spawn_blocking(move || {
+                                store::watch_web_session_start_generation_from(
+                                    &sessions_dir,
+                                    &session_id,
+                                )
                             })
-                            .await??;
-                            resume_pending
-                                .mark_pending(session_id.clone(), current_generation)
-                                .await;
-                            wait_for_start = true;
-                            pane_id
+                            .await??
+                        };
+                        let startup_status = resume_pending
+                            .startup_status(&session_id, current_session.status, current_generation)
+                            .await;
+                        let mut wait_for_start = false;
+                        let resumed_pane_id = match startup_status {
+                            Some((ResumeStartupStatus::Pending, _)) => {
+                                wait_for_start = true;
+                                current_session.tmux_info.map(|tmux_info| tmux_info.pane_id)
+                            }
+                            Some((ResumeStartupStatus::Stuck, _)) => {
+                                anyhow::bail!("session startup is stuck");
+                            }
+                            None if matches!(
+                                current_session.status,
+                                SessionStatus::Ended | SessionStatus::Paused
+                            ) =>
+                            {
+                                let runtime = Arc::clone(&runtime);
+                                let pane_id = tokio::task::spawn_blocking(move || {
+                                    runtime.resume_session(&current_session)
+                                })
+                                .await??;
+                                resume_pending
+                                    .mark_pending(session_id.clone(), current_generation)
+                                    .await;
+                                wait_for_start = true;
+                                pane_id
+                            }
+                            None => current_session.tmux_info.map(|tmux_info| tmux_info.pane_id),
+                        };
+                        if let Some(pane_id) = &resumed_pane_id {
+                            let pane_id = pane_id.clone();
+                            let persisted_session_id = session_id.clone();
+                            let persisted_sessions_dir = resume_sessions_dir.clone();
+                            let persist_result = tokio::task::spawn_blocking(move || {
+                                store::update_session_in(
+                                    &persisted_sessions_dir,
+                                    &persisted_session_id,
+                                    |session| {
+                                        let Some(tmux_info) = session.tmux_info.as_mut() else {
+                                            return false;
+                                        };
+                                        tmux_info.pane_id = pane_id;
+                                        true
+                                    },
+                                )
+                            })
+                            .await
+                            .map_err(anyhow::Error::from)
+                            .and_then(|result| result);
+                            if let Err(error) = persist_result {
+                                tracing::warn!(
+                                    %error,
+                                    session_id = %session_id,
+                                    "failed to persist resumed session pane ID"
+                                );
+                            }
                         }
-                        None => current_session.tmux_info.map(|tmux_info| tmux_info.pane_id),
-                    };
-                    if let Some(pane_id) = &resumed_pane_id {
-                        let pane_id = pane_id.clone();
-                        let persisted_session_id = session_id.clone();
-                        let persisted_sessions_dir = resume_sessions_dir.clone();
-                        let persist_result = tokio::task::spawn_blocking(move || {
-                            store::update_session_in(
-                                &persisted_sessions_dir,
-                                &persisted_session_id,
-                                |session| {
-                                    let Some(tmux_info) = session.tmux_info.as_mut() else {
-                                        return false;
-                                    };
-                                    tmux_info.pane_id = pane_id;
-                                    true
-                                },
+                        if wait_for_start {
+                            let (generation, status) = wait_for_session_start(
+                                &resume_sessions_dir,
+                                &session_id,
+                                current_generation,
+                                &mut session_store_events,
                             )
+                            .await?;
+                            let _ = resume_pending
+                                .startup_status(&session_id, status, generation)
+                                .await;
+                        }
+                        Ok(resumed_pane_id)
+                    })
+                }
+            },
+            {
+                let runtime = Arc::clone(&runtime);
+                move |session, message, message_id| {
+                    Box::pin(async move {
+                        messages::send_queued_prompt(QueuedPromptDelivery {
+                            runtime,
+                            sessions_dir,
+                            session,
+                            marker,
+                            message_id: Some(message_id),
+                            action_event_kind: Some(
+                                store::WatchWebActionEventKind::UntilDoneContinue,
+                            ),
+                            queued_content: String::new(),
+                            message_content: message,
+                            queued_attachments: Vec::new(),
+                            attachment_paths: Vec::new(),
+                            cleanup_attachments_on_failure: false,
                         })
                         .await
-                        .map_err(anyhow::Error::from)
-                        .and_then(|result| result);
-                        if let Err(error) = persist_result {
-                            tracing::warn!(
-                                %error,
-                                session_id = %session_id,
-                                "failed to persist resumed session pane ID"
-                            );
-                        }
-                    }
-                    if wait_for_start {
-                        let (generation, status) = wait_for_session_start(
-                            &resume_sessions_dir,
-                            &session_id,
-                            current_generation,
-                            &mut session_store_events,
-                        )
-                        .await?;
-                        let _ = resume_pending
-                            .startup_status(&session_id, status, generation)
-                            .await;
-                    }
-                    Ok(resumed_pane_id)
-                })
-            }
-        },
-        {
-            let runtime = Arc::clone(&runtime);
-            move |session, message, message_id| {
-                Box::pin(async move {
-                    messages::send_queued_prompt(QueuedPromptDelivery {
-                        runtime,
-                        sessions_dir,
-                        session,
-                        marker,
-                        message_id: Some(message_id),
-                        action_event_kind: Some(store::WatchWebActionEventKind::UntilDoneContinue),
-                        queued_content: String::new(),
-                        message_content: message,
-                        queued_attachments: Vec::new(),
-                        attachment_paths: Vec::new(),
-                        cleanup_attachments_on_failure: false,
+                        .map(|_| ())
+                        .map_err(|error| anyhow::anyhow!(error.message))
                     })
-                    .await
-                    .map(|_| ())
-                    .map_err(|error| anyhow::anyhow!(error.message))
-                })
-            }
-        },
-    )
+                }
+            },
+        )
+        .await?;
+        let sent = tokio::task::spawn_blocking(move || {
+            store::mark_watch_web_until_done_delivery_sent_from(
+                &sessions_dir_for_delivery,
+                &current_session_id,
+                &task_id,
+                &targets,
+                &delivery_message_id,
+                resumed_at,
+            )
+        })
+        .await??;
+        anyhow::ensure!(sent, "until-done wait changed before delivery was recorded");
+        Ok(resumed_at)
+    })
     .await?;
-    Ok(Some((resumed_at, session_action_guard)))
+    Ok(Some((resumed_at, session_action_guard, delivery_lock)))
+}
+
+async fn continue_until_done_if_unsent<F, Fut>(
+    sent_at: Option<DateTime<Utc>>,
+    deliver: F,
+) -> Result<DateTime<Utc>>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<DateTime<Utc>>>,
+{
+    match sent_at {
+        Some(sent_at) => Ok(sent_at),
+        None => deliver().await,
+    }
 }
 
 async fn load_current_session_status(
@@ -303,10 +344,10 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
-    use chrono::Utc;
+    use chrono::{TimeZone, Utc};
     use serde_json::json;
 
-    use super::continue_until_done_with;
+    use super::{continue_until_done_if_unsent, continue_until_done_with};
     use crate::commands::agent::types::{Engine, Session, SessionStatus, TmuxInfo};
 
     fn session(session_id: &str) -> Session {
@@ -419,6 +460,44 @@ mod tests {
                     "content": "Continue with the sample task."
                 }),
             ],
+        );
+    }
+
+    #[tokio::test]
+    async fn sent_until_done_continuation_skips_resume_and_send() {
+        let mut session = session("fixture-session");
+        session.status = SessionStatus::Ended;
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let resume_calls = Arc::clone(&calls);
+        let send_calls = Arc::clone(&calls);
+        let sent_at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+
+        let actual = continue_until_done_if_unsent(Some(sent_at), || async move {
+            continue_until_done_with(
+                &session,
+                "Continue with the sample task.",
+                "00000000-0000-4000-8000-000000000001".to_owned(),
+                move |_| {
+                    Box::pin(async move {
+                        resume_calls.lock().unwrap().push("resume");
+                        Ok(None)
+                    })
+                },
+                move |_, _, _| {
+                    Box::pin(async move {
+                        send_calls.lock().unwrap().push("send");
+                        Ok(())
+                    })
+                },
+            )
+            .await
+        })
+        .await
+        .expect("already sent continuation should return its original timestamp");
+
+        assert_eq!(
+            (actual, calls.lock().unwrap().clone()),
+            (sent_at, Vec::new())
         );
     }
 }

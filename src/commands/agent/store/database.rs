@@ -95,9 +95,10 @@ pub(crate) use unreported_stop_checks::check_unreported_stop;
 pub(crate) use until_done::{
     WatchWebUntilDoneOutcome, WatchWebUntilDoneResult, WatchWebUntilDoneTarget,
     WatchWebUntilDoneWait, claim_watch_web_until_done_delivery_id, finish_watch_web_until_done,
+    lock_watch_web_until_done_delivery, mark_watch_web_until_done_delivery_sent,
     set_watch_web_until_done_needs_action, watch_web_latest_until_done_results,
     watch_web_until_done_delivery_sent_at, watch_web_until_done_needs_action,
-    watch_web_until_done_results, watch_web_until_done_waits,
+    watch_web_until_done_results,
 };
 pub(crate) use watch_web_reader::WatchWebReadStore;
 pub(crate) use web_state::WatchWebSessionState;
