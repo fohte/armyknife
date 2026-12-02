@@ -28,6 +28,7 @@ import {
 import { InboxConversationPanes } from '#components/inbox-conversation-panes'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { formatMessageTime } from '#components/message-time'
+import { renderConversationAsyncActionItems } from '#components/render-conversation-async-action-items'
 import { SessionConversationCacheProvider } from '#components/session-conversation-cache'
 import { UNTITLED_SESSION_TITLE } from '#components/session-heading'
 import { SessionStatusPanel } from '#components/session-status-panel'
@@ -15994,6 +15995,76 @@ it('keeps a merge result after the messages present when an older page is prepen
     ],
     otherSessionTimelineIndex: '2',
   })
+})
+
+it('omits until-done outcomes from the conversation line list', async () => {
+  function UntilDoneResultStarter() {
+    const feedback = useOptionalAsyncActionFeedback()
+    const resultAction = feedback?.actions.find(
+      (action) => action.kind === 'until_done',
+    )
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            feedback?.start({
+              kind: 'until_done',
+              sessionId: session.id,
+              sessionTitle: session.title,
+              untilDoneTarget: 'PR #42 was merged',
+              onOpenSession: () => undefined,
+              run: () =>
+                Promise.resolve({ status: 'untilDoneResumed' as const }),
+            })
+          }}
+        >
+          Start until-done result
+        </button>
+        <output data-action-status={resultAction?.status ?? ''} />
+        <div>
+          {renderConversationAsyncActionItems({
+            feedback,
+            sessionId: session.id,
+          })}
+        </div>
+      </>
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <UntilDoneResultStarter />
+      </AsyncActionFeedbackProvider>,
+    )
+  })
+  await act(async () => {
+    await userEvent.click(
+      requireElement(
+        [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+          (button) => button.textContent === 'Start until-done result',
+        ) ?? null,
+      ),
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('output')?.getAttribute('data-action-status') ===
+      'untilDoneResumed',
+  )
+
+  const snapshot = () => ({
+    status: container
+      .querySelector('output')
+      ?.getAttribute('data-action-status'),
+    lineItems: Array.from(
+      container.querySelectorAll('.async-action-item--line'),
+      (element) => element.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({ status: 'untilDoneResumed', lineItems: [] })
 })
 
 it('coalesces refresh-key changes while keeping the in-flight response', async () => {

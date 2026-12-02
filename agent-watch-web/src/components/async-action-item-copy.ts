@@ -8,7 +8,7 @@ export function copyAsyncAction(action: AsyncAction) {
     action.pullRequestNumber === undefined
       ? ''
       : `PR #${String(action.pullRequestNumber)}`
-  const labels = (() => {
+  const labels: { title: string; line?: string } = (() => {
     switch (action.status) {
       case 'reviewDocumentActionRunning':
         return {
@@ -172,20 +172,14 @@ export function copyAsyncAction(action: AsyncAction) {
           line: 'Could not start session',
         }
       case 'untilDoneNotifying':
-        return { title: 'Wait result received', line: 'Wait result received' }
+        return { title: 'Wait result received' }
       case 'untilDoneResumed': {
         const target = action.untilDoneTarget ?? 'the waited work'
-        return {
-          title: `Resumed · ${target}`,
-          line: `${target} · resumed`,
-        }
+        return { title: `Resumed · ${target}` }
       }
       case 'untilDoneFailed': {
         const target = action.untilDoneTarget ?? 'the waited work'
-        return {
-          title: `Wait failed · ${target}`,
-          line: `${target} · wait failed`,
-        }
+        return { title: `Wait failed · ${target}` }
       }
     }
   })()

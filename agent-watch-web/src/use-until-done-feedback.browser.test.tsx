@@ -172,6 +172,72 @@ it('shows the failure reason in the toast', async () => {
   )
 })
 
+const completedPullRequest: UntilDoneTarget = {
+  id: 'https://github.com/example-org/example-service/pull/41',
+  kind: 'github_pull_request',
+  reference: 'https://github.com/example-org/example-service/pull/41',
+  title: 'Example completed pull request',
+  url: 'https://github.com/example-org/example-service/pull/41',
+  state: 'resolved',
+}
+
+const failedPullRequest: UntilDoneTarget = {
+  id: 'https://github.com/example-org/example-service/pull/42',
+  kind: 'github_pull_request',
+  reference: 'https://github.com/example-org/example-service/pull/42',
+  title: 'Example failed pull request',
+  url: 'https://github.com/example-org/example-service/pull/42',
+  state: 'failed',
+}
+
+it.each([
+  {
+    name: 'only targets marked failed',
+    targets: [completedPullRequest, failedPullRequest],
+    expectedHeading: 'Wait failed · PR #42',
+  },
+  {
+    name: 'all targets when none are marked failed',
+    targets: [
+      completedPullRequest,
+      {
+        ...completedPullRequest,
+        id: 'https://github.com/example-org/example-service/pull/43',
+        reference: 'https://github.com/example-org/example-service/pull/43',
+        url: 'https://github.com/example-org/example-service/pull/43',
+      },
+    ],
+    expectedHeading: 'Wait failed · PR #41 and PR #43',
+  },
+])('$name in the failed wait heading', async ({ targets, expectedHeading }) => {
+  await render(true, [session()])
+  await render(true, [
+    session({
+      ...result(
+        'failed',
+        new Date(Date.now() + 1_000).toISOString(),
+        'The example request was closed without merging.',
+      ),
+      targets,
+    }),
+  ])
+
+  const toast = container.querySelector('.async-action-toast-stack')
+  const snapshot = () => ({
+    heading: toast?.querySelector('strong')?.textContent ?? '',
+    reason: toast?.querySelector('.async-action-error')?.textContent ?? '',
+    actions: Array.from(
+      toast?.querySelectorAll('.async-action-controls button') ?? [],
+      (button) => button.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    heading: expectedHeading,
+    reason: 'The example request was closed without merging.',
+    actions: ['Open', 'Details'],
+  })
+})
+
 it.each([
   {
     name: 'GitHub issue target',

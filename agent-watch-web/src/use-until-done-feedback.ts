@@ -104,7 +104,15 @@ export function useUntilDoneFeedback({
 }
 
 function describeUntilDoneTargets(result: UntilDoneResult): string {
-  const descriptions = result.targets.map((target) => {
+  const targets =
+    result.outcome === 'failed'
+      ? result.targets.filter((target) => target.state === 'failed')
+      : result.targets
+  const relevantTargets =
+    result.outcome === 'failed' && targets.length === 0
+      ? result.targets
+      : targets
+  const descriptions = relevantTargets.map((target) => {
     const reference = untilDoneTargetReference(target)
     if (result.outcome === 'failed') return reference
 

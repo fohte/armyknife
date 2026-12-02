@@ -68,7 +68,7 @@ export function AsyncActionItem({
   const isFailure = text.icon === 'failure'
   const isRunning = text.icon === 'running'
   const isQueue = text.icon === 'queued'
-  const label = form === 'line' ? text.line : text.title
+  const label = form === 'line' ? (text.line ?? text.title) : text.title
   const hasCloseChecks =
     (action.kind === 'close' || action.kind === 'discard') &&
     action.checks !== undefined
@@ -156,14 +156,13 @@ export function AsyncActionItem({
             Stopped after 30 s.
           </span>
         ) : null}
-        {(action.kind !== 'until_done' || form === 'line') &&
-        action.message !== undefined ? (
+        {action.kind !== 'until_done' && action.message !== undefined ? (
           <span>{action.message}</span>
         ) : null}
         {closeSummary !== undefined && form !== 'row' ? (
           <span className="async-action-close-summary">{closeSummary}</span>
-        ) : action.error !== undefined &&
-          (action.kind !== 'until_done' || form === 'line') &&
+        ) : action.kind !== 'until_done' &&
+          action.error !== undefined &&
           (!hasCloseChecks || action.status === 'deleteFailed') ? (
           <span className="async-action-error">{action.error}</span>
         ) : null}
