@@ -147,6 +147,28 @@ it('does not refresh ancestors for preview or status changes when pending cards 
   })
 })
 
+it('refreshes ancestors when a child title changes while a card is pending', () => {
+  const pendingChildSession = {
+    ...childSession,
+    pendingCardRevision: 'pending-cards',
+  }
+  act(() => {
+    recordSessionChanges?.([childSession.id], [pendingChildSession])
+  })
+  act(() => {
+    recordSessionChanges?.(
+      [childSession.id],
+      [{ ...pendingChildSession, title: 'Updated child session' }],
+    )
+  })
+
+  expect(currentSessionRevisions()).toEqual({
+    childRevision: 2,
+    parentRevision: 2,
+    rootRevision: 2,
+  })
+})
+
 it('refreshes ancestors when a child with pending cards leaves the feed', () => {
   act(() => {
     recordSessionChanges?.(

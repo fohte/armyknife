@@ -4,7 +4,6 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Utc};
 use rusqlite::params_from_iter;
-use sha2::{Digest, Sha256};
 
 use super::{open_connection, open_usage_connection};
 use crate::commands::agent::types::Session;
@@ -18,6 +17,16 @@ pub(crate) struct WatchWebReadStore {
     connection: ConnectionSlot,
     session_list_connection: ConnectionSlot,
     usage_connection: ConnectionSlot,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IncompleteAgentTodo {
+    pub(crate) session_id: String,
+    pub(crate) seq: i64,
+    pub(crate) title: String,
+    pub(crate) detail: Option<String>,
+    pub(crate) folded: bool,
+    pub(crate) added_folded: bool,
 }
 
 impl WatchWebReadStore {
@@ -70,85 +79,6 @@ impl WatchWebReadStore {
         })
     }
 
-    pub(crate) fn pending_agent_card_revisions(
-        &self,
-        session_ids: &[String],
-    ) -> Result<HashMap<String, String>> {
-        // The feed compares rendered pending cards without carrying their full contents.
-        if session_ids.is_empty() {
-            return Ok(HashMap::new());
-        }
-        self.connection.with(|connection| {
-            let placeholders = (1..=session_ids.len())
-                .map(|index| format!("?{index}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let mut revisions = HashMap::<String, Sha256>::new();
-            let query = format!(
-                "SELECT session_id, seq, body FROM agent_proposal
-                 WHERE resolved_at IS NULL AND session_id IN ({placeholders})
-                 ORDER BY session_id, seq"
-            );
-            let mut statement = connection.prepare(&query)?;
-            let rows = statement.query_map(params_from_iter(session_ids.iter()), |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })?;
-            for row in rows {
-                let (session_id, seq, body) = row?;
-                let revision = revisions.entry(session_id).or_default();
-                revision.update(b"proposal\0");
-                revision.update(seq.to_be_bytes());
-                revision.update((body.len() as u64).to_be_bytes());
-                revision.update(body.as_bytes());
-            }
-            let query = format!(
-                "SELECT session_id, seq, title, detail, folded, added_folded FROM agent_todo
-                 WHERE completed_at IS NULL AND session_id IN ({placeholders})
-                 ORDER BY session_id, seq"
-            );
-            let mut statement = connection.prepare(&query)?;
-            let rows = statement.query_map(params_from_iter(session_ids.iter()), |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, bool>(4)?,
-                    row.get::<_, bool>(5)?,
-                ))
-            })?;
-            for row in rows {
-                let (session_id, seq, title, detail, folded, added_folded) = row?;
-                let revision = revisions.entry(session_id).or_default();
-                revision.update(b"todo\0");
-                revision.update(seq.to_be_bytes());
-                revision.update((title.len() as u64).to_be_bytes());
-                revision.update(title.as_bytes());
-                match detail {
-                    Some(detail) => {
-                        revision.update([1]);
-                        revision.update((detail.len() as u64).to_be_bytes());
-                        revision.update(detail.as_bytes());
-                    }
-                    None => revision.update([0]),
-                }
-                revision.update([u8::from(folded)]);
-                revision.update([u8::from(added_folded)]);
-            }
-            Ok(revisions
-                .into_iter()
-                .map(|(session_id, revision)| {
-                    let digest = revision.finalize();
-                    (session_id, crate::shared::hex::encode(&digest))
-                })
-                .collect())
-        })
-    }
-
     pub(crate) fn agent_response_timestamps(&self) -> Result<HashMap<String, DateTime<Utc>>> {
         self.connection.with(|connection| {
             let mut statement = connection
@@ -168,10 +98,22 @@ impl WatchWebReadStore {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn unanswered_agent_proposal_bodies(
         &self,
         session_ids: &[String],
     ) -> Result<Vec<(String, String)>> {
+        Ok(self
+            .unanswered_agent_proposals(session_ids)?
+            .into_iter()
+            .map(|(session_id, _seq, body)| (session_id, body))
+            .collect())
+    }
+
+    pub(crate) fn unanswered_agent_proposals(
+        &self,
+        session_ids: &[String],
+    ) -> Result<Vec<(String, i64, String)>> {
         if session_ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -181,22 +123,34 @@ impl WatchWebReadStore {
                 .collect::<Vec<_>>()
                 .join(", ");
             let query = format!(
-                "SELECT session_id, body FROM agent_proposal
+                "SELECT session_id, seq, body FROM agent_proposal
                  WHERE resolved_at IS NULL AND session_id IN ({placeholders})
                  ORDER BY session_id, seq"
             );
             let mut statement = connection.prepare(&query)?;
             let rows = statement.query_map(params_from_iter(session_ids.iter()), |row| {
-                Ok((row.get(0)?, row.get(1)?))
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn incomplete_agent_todo_titles(
         &self,
         session_ids: &[String],
     ) -> Result<Vec<(String, String, bool)>> {
+        Ok(self
+            .incomplete_agent_todos(session_ids)?
+            .into_iter()
+            .map(|todo| (todo.session_id, todo.title, todo.folded))
+            .collect())
+    }
+
+    pub(crate) fn incomplete_agent_todos(
+        &self,
+        session_ids: &[String],
+    ) -> Result<Vec<IncompleteAgentTodo>> {
         if session_ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -206,13 +160,20 @@ impl WatchWebReadStore {
                 .collect::<Vec<_>>()
                 .join(", ");
             let query = format!(
-                "SELECT session_id, title, folded FROM agent_todo
+                "SELECT session_id, seq, title, detail, folded, added_folded FROM agent_todo
                  WHERE completed_at IS NULL AND session_id IN ({placeholders})
                  ORDER BY session_id, seq"
             );
             let mut statement = connection.prepare(&query)?;
             let rows = statement.query_map(params_from_iter(session_ids.iter()), |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                Ok(IncompleteAgentTodo {
+                    session_id: row.get(0)?,
+                    seq: row.get(1)?,
+                    title: row.get(2)?,
+                    detail: row.get(3)?,
+                    folded: row.get(4)?,
+                    added_folded: row.get(5)?,
+                })
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })

@@ -10,6 +10,7 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use super::interrupted::interrupted_session_ids;
 use super::session_enrichment::{
@@ -937,15 +938,21 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
         .iter()
         .map(|session| session.session_id.clone())
         .collect::<Vec<_>>();
-    for (session_id, body) in read_store.unanswered_agent_proposal_bodies(&visible_session_ids)? {
-        let proposal: ProposalBody = serde_json::from_str(&body)?;
+    let unanswered_proposals = read_store.unanswered_agent_proposals(&visible_session_ids)?;
+    for (session_id, _seq, body) in &unanswered_proposals {
+        let proposal: ProposalBody = serde_json::from_str(body)?;
         unanswered_proposal_titles
-            .entry(session_id)
+            .entry(session_id.clone())
             .or_insert(proposal.title);
     }
-    let (unanswered_todo_titles, folded_todo_summaries) =
-        summarize_todos(read_store.incomplete_agent_todo_titles(&visible_session_ids)?);
-    let pending_card_revisions = read_store.pending_agent_card_revisions(&visible_session_ids)?;
+    let incomplete_todos = read_store.incomplete_agent_todos(&visible_session_ids)?;
+    let (unanswered_todo_titles, folded_todo_summaries) = summarize_todos(
+        incomplete_todos
+            .iter()
+            .map(|todo| (todo.session_id.clone(), todo.title.clone(), todo.folded)),
+    );
+    let pending_card_revisions =
+        build_pending_card_revisions(&unanswered_proposals, &incomplete_todos);
     let closed_session_ids = read_store.closed_session_ids()?;
 
     let mut config = config::load_config_or_default();
@@ -972,6 +979,44 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
             Arc::new(move |session_id| read_store.load_session(session_id))
         },
     })
+}
+
+fn build_pending_card_revisions(
+    proposals: &[(String, i64, String)],
+    todos: &[store::IncompleteAgentTodo],
+) -> HashMap<String, String> {
+    let mut revisions = HashMap::<String, Sha256>::new();
+    for (session_id, seq, body) in proposals {
+        let revision = revisions.entry(session_id.clone()).or_default();
+        revision.update(b"proposal\0");
+        revision.update((*seq).to_be_bytes());
+        revision.update((body.len() as u64).to_be_bytes());
+        revision.update(body.as_bytes());
+    }
+    for todo in todos {
+        let revision = revisions.entry(todo.session_id.clone()).or_default();
+        revision.update(b"todo\0");
+        revision.update(todo.seq.to_be_bytes());
+        revision.update((todo.title.len() as u64).to_be_bytes());
+        revision.update(todo.title.as_bytes());
+        match &todo.detail {
+            Some(detail) => {
+                revision.update([1]);
+                revision.update((detail.len() as u64).to_be_bytes());
+                revision.update(detail.as_bytes());
+            }
+            None => revision.update([0]),
+        }
+        revision.update([u8::from(todo.folded)]);
+        revision.update([u8::from(todo.added_folded)]);
+    }
+    revisions
+        .into_iter()
+        .map(|(session_id, revision)| {
+            let digest = revision.finalize();
+            (session_id, crate::shared::hex::encode(&digest))
+        })
+        .collect()
 }
 
 fn include_pending_status_for_snapshot(sessions: &mut [Session], tasks_root: &std::path::Path) {
@@ -1188,10 +1233,13 @@ mod tests {
                             .iter()
                             .map(|session| session.session_id.clone())
                             .collect::<Vec<_>>();
+                        let proposals =
+                            read_store.unanswered_agent_proposals(&visible_session_ids)?;
+                        let todos = read_store.incomplete_agent_todos(&visible_session_ids)?;
                         (
                             read_store.session_store_revision()?,
                             read_store.session_revisions_by_session()?,
-                            read_store.pending_agent_card_revisions(&visible_session_ids)?,
+                            build_pending_card_revisions(&proposals, &todos),
                         )
                     }
                     None => (

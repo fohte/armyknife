@@ -5,6 +5,7 @@ import type { Session } from '#types'
 export function useSessionRefreshRevisions() {
   const sessionAncestors = useRef(new Map<string, readonly string[]>())
   const pendingCardRevisions = useRef(new Map<string, string | undefined>())
+  const sessionTitles = useRef(new Map<string, string>())
   const [state, setState] = useState({
     revision: 0,
     sessionRevisions: new Map<string, number>(),
@@ -22,8 +23,11 @@ export function useSessionRefreshRevisions() {
         const previousPendingCardRevision = pendingCardRevisions.current.get(
           session.id,
         )
+        const previousTitle = sessionTitles.current.get(session.id)
         const pendingCardsChanged =
           previousPendingCardRevision !== session.pendingCardRevision
+        const titleChanged =
+          previousTitle !== undefined && previousTitle !== session.title
         const ancestorsChanged =
           previousAncestors !== undefined &&
           (previousAncestors.length !== session.ancestorSessionIds.length ||
@@ -35,7 +39,10 @@ export function useSessionRefreshRevisions() {
           previousPendingCardRevision !== undefined ||
           session.pendingCardRevision !== undefined
         sessionAncestors.current.set(session.id, session.ancestorSessionIds)
-        if (pendingCardsChanged || (pendingCardsExist && ancestorsChanged)) {
+        if (
+          pendingCardsChanged ||
+          (pendingCardsExist && (ancestorsChanged || titleChanged))
+        ) {
           for (const ancestorSessionId of previousAncestors ?? []) {
             affectedSessionIds.add(ancestorSessionId)
           }
@@ -47,6 +54,7 @@ export function useSessionRefreshRevisions() {
           session.id,
           session.pendingCardRevision,
         )
+        sessionTitles.current.set(session.id, session.title)
       }
       for (const sessionId of changedSessionIds) {
         if (changedSessionIdsSet.has(sessionId)) continue
@@ -59,6 +67,7 @@ export function useSessionRefreshRevisions() {
         }
         sessionAncestors.current.delete(sessionId)
         pendingCardRevisions.current.delete(sessionId)
+        sessionTitles.current.delete(sessionId)
       }
 
       setState((current) => {
