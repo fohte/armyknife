@@ -728,12 +728,13 @@ mod tests {
                 state: "waiting".to_owned(),
             };
         }
+        let reference = if reference == "42" {
+            "sample-task-prerequisite-id"
+        } else {
+            reference
+        };
         store::WatchWebWaitTarget {
-            id: if reference == "42" || reference == FIXTURE_TASK_42_ID {
-                FIXTURE_TASK_42_ID.to_owned()
-            } else {
-                reference.to_owned()
-            },
+            id: reference.to_owned(),
             kind: store::WatchWebWaitTargetKind::TqTask,
             reference: reference.to_owned(),
             title: "Fixture task".to_owned(),
@@ -999,7 +1000,7 @@ mod tests {
                 StatusCode::NO_CONTENT,
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                    vec!["42".to_owned()],
+                    vec!["sample-task-prerequisite-id".to_owned()],
                 )],
                 vec![(
                     "test-session".to_owned(),
@@ -1018,7 +1019,7 @@ mod tests {
                     until_activity: false,
                     blocker_later_disabled: false,
                     until_done_task_id: Some("a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned()),
-                    until_done_targets: Some(vec!["42".to_owned()]),
+                    until_done_targets: Some(vec!["sample-task-prerequisite-id".to_owned()]),
                     is_today: false,
                     is_compacting: false,
                     primary_task_id: None,
@@ -1133,11 +1134,11 @@ mod tests {
                 vec![
                     (
                         "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                        vec!["42".to_owned()],
+                        vec!["sample-task-prerequisite-id".to_owned()],
                     ),
                     (
                         "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                        vec!["42".to_owned()],
+                        vec!["sample-task-prerequisite-id".to_owned()],
                     ),
                 ],
                 vec![
@@ -1264,7 +1265,7 @@ mod tests {
                 StatusCode::CONFLICT,
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                    vec!["42".to_owned()],
+                    vec!["sample-task-prerequisite-id".to_owned()],
                 )],
                 vec![(
                     "test-session".to_owned(),
@@ -1337,11 +1338,11 @@ mod tests {
                 vec![
                     (
                         "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                        vec!["42".to_owned()],
+                        vec!["sample-task-prerequisite-id".to_owned()],
                     ),
                     (
                         "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                        vec!["42".to_owned()],
+                        vec!["sample-task-prerequisite-id".to_owned()],
                     ),
                 ],
                 vec![
@@ -1523,11 +1524,11 @@ mod tests {
                 StatusCode::BAD_GATEWAY,
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                    vec!["42".to_owned()],
+                    vec!["sample-task-prerequisite-id".to_owned()],
                 )],
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                    vec!["42".to_owned()],
+                    vec!["sample-task-prerequisite-id".to_owned()],
                 )],
                 Vec::new(),
                 Vec::new(),
@@ -1611,7 +1612,7 @@ mod tests {
                 },
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                    vec!["42".to_owned()],
+                    vec!["sample-task-prerequisite-id".to_owned()],
                 )],
                 vec![(
                     "test-session".to_owned(),
@@ -1630,7 +1631,7 @@ mod tests {
                     until_activity: false,
                     blocker_later_disabled: false,
                     until_done_task_id: Some("a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned()),
-                    until_done_targets: Some(vec!["42".to_owned()]),
+                    until_done_targets: Some(vec!["sample-task-prerequisite-id".to_owned()]),
                     is_today: false,
                     is_compacting: false,
                     primary_task_id: None,
@@ -1704,11 +1705,11 @@ mod tests {
                 StatusCode::BAD_GATEWAY,
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                    vec!["42".to_owned()],
+                    vec!["sample-task-prerequisite-id".to_owned()],
                 )],
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                    vec!["42".to_owned()],
+                    vec!["sample-task-prerequisite-id".to_owned()],
                 )],
                 previous_state,
                 vec![(
@@ -1815,11 +1816,11 @@ mod tests {
                 vec![
                     (
                         "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                        vec!["42".to_owned()],
+                        vec!["sample-task-prerequisite-id".to_owned()],
                     ),
                     (
                         "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                        vec!["42".to_owned()],
+                        vec!["sample-task-prerequisite-id".to_owned()],
                     ),
                 ],
                 vec![

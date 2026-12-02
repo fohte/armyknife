@@ -367,7 +367,7 @@ mod tests {
                 "url": "https://github.com/sample-org/demo-repo/pull/18",
                 "state": target_state,
             }],
-            "occurredAt": occurred_at.to_rfc3339(),
+            "occurredAt": occurred_at,
         });
         if let Some(reason) = result.reason.as_ref() {
             expected_result["reason"] = json!(reason);
