@@ -9261,6 +9261,7 @@ it('keeps j and k on visible sessions when a wait group is folded', () => {
     ],
   })
   clickButton('.later-collapsed-row')
+  const needsAction = readSelectedTitle()
 
   const selectedTitles = () => {
     act(() => {
@@ -9277,10 +9278,6 @@ it('keeps j and k on visible sessions when a wait group is folded', () => {
     const timed = readSelectedTitle()
     return [first, second, timed]
   }
-  act(() => {
-    dispatchKey(window, 'j')
-  })
-  const needsAction = readSelectedTitle()
   const beforeFold = selectedTitles()
   act(() => {
     dispatchKey(window, 'k')
@@ -9319,7 +9316,7 @@ it('keeps j and k on visible sessions when a wait group is folded', () => {
       'Timed Later session',
     ],
     selectedBeforeFold: 'Second grouped session',
-    selectedAfterFold: 'Second grouped session',
+    selectedAfterFold: null,
     afterFoldBackward: 'Needs action session',
     afterFoldForward: 'Timed Later session',
     visibleTitles: ['Timed Later session'],

@@ -136,7 +136,9 @@ it('insets the iPhone Later group without horizontal overflow at 390 pixels', ()
         scrollArea.getBoundingClientRect().left,
     ),
     widthMatchesTwelvePixelInsets:
-      Math.abs(group.clientWidth - (scrollArea.clientWidth - 24)) <= 1,
+      Math.abs(
+        group.getBoundingClientRect().width - (scrollArea.clientWidth - 24),
+      ) <= 1,
     overflowsHorizontally: scrollArea.scrollWidth > scrollArea.clientWidth,
   })
 

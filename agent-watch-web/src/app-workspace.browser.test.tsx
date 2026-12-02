@@ -161,6 +161,7 @@ function WorkspaceProbe({
     setShowAllInProgress: noop,
     setShowAllWaiting: noop,
     setLaterExpanded: noop,
+    toggleLaterGroup: noop,
     setInProgressExpanded: noop,
     setWaitingExpanded: noop,
     setDoneExpanded: noop,
