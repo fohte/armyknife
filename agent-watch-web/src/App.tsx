@@ -35,7 +35,6 @@ import { useNewSessionNavigation } from '#use-new-session-navigation'
 import { usePendingMergeRetryNavigation } from '#use-pending-merge-retry-navigation'
 import { useSessionLaunch } from '#use-session-launch'
 import { useSessionRefreshRevisions } from '#use-session-refresh-revisions'
-import { useUntilDoneFeedback } from '#use-until-done-feedback'
 import { useWaitPalette } from '#use-wait-palette'
 
 export function App() {
@@ -241,27 +240,6 @@ function AppContent() {
     setError,
   })
 
-  useAppSessionFeed({
-    sessionElapsedStore,
-    recordSessionSnapshot,
-    recordSessionChanges,
-    setWorkTypeNavLabels,
-    setSessions,
-    setSessionsReceivedAt,
-    setLoaded,
-    setError,
-    setAvailableVersion,
-    onUsage,
-    onUsageError,
-    notifyReviewDocumentsChanged,
-  })
-  useUntilDoneFeedback({
-    loaded,
-    sessions,
-    startAsyncAction,
-    openSession: openSessionInInbox,
-  })
-
   const laterSession = sessionsWithElapsedTime.find(
     (session) => session.id === laterSessionId,
   )
@@ -308,6 +286,21 @@ function AppContent() {
     },
     [closeMobileNav, openSessionInInbox],
   )
+  useAppSessionFeed({
+    sessionElapsedStore,
+    recordSessionSnapshot,
+    recordSessionChanges,
+    setWorkTypeNavLabels,
+    setSessions,
+    setSessionsReceivedAt,
+    setLoaded,
+    setError,
+    setAvailableVersion,
+    onUsage,
+    onUsageError,
+    notifyReviewDocumentsChanged,
+    openSession: openSessionFromNavigation,
+  })
   const openMessageFromNavigation = useCallback(
     (sessionId: string, messageId: string) => {
       closeMobileNav()

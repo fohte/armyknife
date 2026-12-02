@@ -1,70 +1,86 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useRef } from 'react'
 
 import type {
   AsyncActionOutcome,
   StartAsyncActionOptions,
+  UntilDoneActionRecord,
 } from '#async-action-feedback'
 import type { Session } from '#types'
 
 type UseUntilDoneFeedbackOptions = {
-  loaded: boolean
-  sessions: readonly Session[]
   startAsyncAction: (options: StartAsyncActionOptions) => number
+  recordUntilDoneActions?: (records: readonly UntilDoneActionRecord[]) => void
   openSession: (sessionId: string) => void
 }
 
 export function useUntilDoneFeedback({
-  loaded,
-  sessions,
   startAsyncAction,
+  recordUntilDoneActions,
   openSession,
 }: UseUntilDoneFeedbackOptions) {
   const seenResults = useRef(new Map<string, number>())
   const initialized = useRef(false)
-  const loadedAt = useRef<number | null>(null)
 
-  useEffect(() => {
-    if (!loaded) return
+  return useCallback(
+    (sessions: readonly Session[]) => {
+      const isInitialSnapshot = !initialized.current
+      const initialRecords: UntilDoneActionRecord[] = []
 
-    const isInitialSnapshot = !initialized.current
-    if (isInitialSnapshot) loadedAt.current = Date.now()
+      for (const session of sessions) {
+        const result = session.untilDoneResult
+        if (result === undefined) continue
 
-    for (const session of sessions) {
-      const result = session.untilDoneResult
-      if (result === undefined) continue
+        const occurredAt = Date.parse(result.occurredAt)
+        if (Number.isNaN(occurredAt)) continue
 
-      const occurredAt = Date.parse(result.occurredAt)
-      const previous = seenResults.current.get(session.id)
-      const isUnseenResult = previous === undefined || occurredAt > previous
-      if (!isUnseenResult) continue
+        const previous = seenResults.current.get(session.id)
+        if (previous !== undefined && occurredAt <= previous) continue
+        seenResults.current.set(session.id, occurredAt)
 
-      const isNewResult =
-        !isInitialSnapshot &&
-        (previous === undefined
-          ? occurredAt > (loadedAt.current ?? Number.POSITIVE_INFINITY)
-          : occurredAt > previous)
-      seenResults.current.set(session.id, occurredAt)
-      const outcome: AsyncActionOutcome =
-        result.outcome === 'resumed'
-          ? { status: 'untilDoneResumed' }
-          : {
-              status: 'untilDoneFailed',
-              error: result.reason ?? 'The wait failed.',
-            }
+        const record: UntilDoneActionRecord = {
+          kind: 'until_done',
+          sessionId: session.id,
+          sessionTitle: session.title,
+          status:
+            result.outcome === 'resumed'
+              ? 'untilDoneResumed'
+              : 'untilDoneFailed',
+          createdAt: occurredAt,
+          ...(result.outcome === 'failed'
+            ? { error: result.reason ?? 'The wait failed.' }
+            : {}),
+          onOpenSession: () => {
+            openSession(session.id)
+          },
+        }
 
-      startAsyncAction({
-        kind: 'until_done',
-        sessionId: session.id,
-        sessionTitle: session.title,
-        createdAt: Number.isNaN(occurredAt) ? Date.now() : occurredAt,
-        showToast: isNewResult,
-        run: () => Promise.resolve(outcome),
-        onOpenSession: () => {
-          openSession(session.id)
-        },
-      })
-    }
+        if (isInitialSnapshot) {
+          initialRecords.push(record)
+          continue
+        }
 
-    initialized.current = true
-  }, [loaded, openSession, sessions, startAsyncAction])
+        const outcome: AsyncActionOutcome =
+          record.status === 'untilDoneResumed'
+            ? { status: 'untilDoneResumed' }
+            : {
+                status: 'untilDoneFailed',
+                error: record.error ?? 'The wait failed.',
+              }
+        startAsyncAction({
+          kind: 'until_done',
+          sessionId: record.sessionId,
+          sessionTitle: record.sessionTitle,
+          createdAt: record.createdAt,
+          run: () => Promise.resolve(outcome),
+          onOpenSession: record.onOpenSession,
+        })
+      }
+
+      if (isInitialSnapshot) {
+        recordUntilDoneActions?.(initialRecords)
+        initialized.current = true
+      }
+    },
+    [openSession, recordUntilDoneActions, startAsyncAction],
+  )
 }

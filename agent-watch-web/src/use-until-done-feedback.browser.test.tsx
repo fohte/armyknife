@@ -1,6 +1,6 @@
-import { act, useCallback } from 'react'
+import { act, useCallback, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import {
   AsyncActionFeedbackProvider,
@@ -12,18 +12,33 @@ import { useUntilDoneFeedback } from '#use-until-done-feedback'
 
 let container: HTMLDivElement
 let root: Root | null = null
+const ignoreOpenSession = () => undefined
 
 function FeedbackHarness({
   loaded,
   sessions,
+  onOpenSession,
 }: {
   loaded: boolean
   sessions: readonly Session[]
+  onOpenSession: (sessionId: string) => void
 }) {
   const startAsyncAction = useAsyncActionStarter(() => undefined)
   const feedback = useOptionalAsyncActionFeedback()
-  const openSession = useCallback(() => undefined, [])
-  useUntilDoneFeedback({ loaded, sessions, startAsyncAction, openSession })
+  const openSession = useCallback(
+    (sessionId: string) => {
+      onOpenSession(sessionId)
+    },
+    [onOpenSession],
+  )
+  const onSessionSnapshot = useUntilDoneFeedback({
+    startAsyncAction,
+    recordUntilDoneActions: feedback?.recordUntilDoneActions,
+    openSession,
+  })
+  useEffect(() => {
+    if (loaded) onSessionSnapshot(sessions)
+  }, [loaded, onSessionSnapshot, sessions])
 
   return (
     <button
@@ -71,12 +86,20 @@ function result(
   }
 }
 
-async function render(loaded: boolean, sessions: readonly Session[]) {
+async function render(
+  loaded: boolean,
+  sessions: readonly Session[],
+  onOpenSession = ignoreOpenSession,
+) {
   if (root === null) throw new Error('The test root is not initialized.')
   await act(async () => {
     root?.render(
       <AsyncActionFeedbackProvider>
-        <FeedbackHarness loaded={loaded} sessions={sessions} />
+        <FeedbackHarness
+          loaded={loaded}
+          sessions={sessions}
+          onOpenSession={onOpenSession}
+        />
       </AsyncActionFeedbackProvider>,
     )
     await Promise.resolve()
@@ -98,15 +121,21 @@ afterEach(() => {
 })
 
 it('toasts once when a session receives a new resumed result', async () => {
-  await render(true, [session()])
+  const onOpenSession = vi.fn()
+  await render(true, [session()], onOpenSession)
   const resumed = session(
     result('resumed', new Date(Date.now() + 1_000).toISOString()),
   )
-  await render(true, [resumed])
+  await render(true, [resumed], onOpenSession)
 
   const toast = container.querySelector('.async-action-toast-stack')
   const actual = `${String(toast?.querySelectorAll('.async-action-item').length)}\n${toast?.querySelector('strong')?.textContent ?? ''}\n${toast?.querySelector('button')?.textContent ?? ''}`
   expect(actual).toBe('1\nResumed · Review the example rollout\nOpen')
+  await act(async () => {
+    toast?.querySelector('button')?.click()
+    await Promise.resolve()
+  })
+  expect(JSON.stringify(onOpenSession.mock.calls)).toBe('[["example-session"]]')
 })
 
 it('shows the failure reason in the toast', async () => {
@@ -161,4 +190,16 @@ it('does not duplicate an Activity item for a repeated feed result', async () =>
     '.async-action-activity-list .async-action-item',
   ).length
   expect(`${String(toastCount)}\n${String(activityCount)}`).toBe('1\n1')
+})
+
+it('accepts a later valid timestamp after an invalid result timestamp', async () => {
+  await render(true, [session()])
+  await render(true, [session(result('resumed', 'not-a-date'))])
+  await render(true, [
+    session(result('resumed', new Date(Date.now() + 1_000).toISOString())),
+  ])
+
+  const toast = container.querySelector('.async-action-toast-stack')
+  const actual = `${String(toast?.querySelectorAll('.async-action-item').length)}\n${toast?.querySelector('strong')?.textContent ?? ''}`
+  expect(actual).toBe('1\nResumed · Review the example rollout')
 })

@@ -75,6 +75,15 @@ export type AsyncAction = {
   completedAt?: number
 }
 
+export type UntilDoneActionRecord = Pick<
+  AsyncAction,
+  'sessionId' | 'sessionTitle' | 'status' | 'createdAt' | 'error'
+> & {
+  kind: 'until_done'
+  status: 'untilDoneResumed' | 'untilDoneFailed'
+  onOpenSession: () => void
+}
+
 export type AsyncActionOutcome =
   | { status: 'reviewDocumentActionSucceeded' }
   | {

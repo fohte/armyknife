@@ -2,9 +2,14 @@ import type { Dispatch, SetStateAction } from 'react'
 import { useEffect } from 'react'
 
 import type { AgentUsage } from '#agent-usage'
+import {
+  useAsyncActionStarter,
+  useOptionalAsyncActionFeedback,
+} from '#async-action-feedback'
 import type { SessionElapsedStore } from '#components/session-elapsed-context'
 import { startSessionFeed } from '#session-feed'
 import type { Session } from '#types'
+import { useUntilDoneFeedback } from '#use-until-done-feedback'
 
 type UseAppSessionFeedOptions = {
   sessionElapsedStore: SessionElapsedStore
@@ -19,6 +24,7 @@ type UseAppSessionFeedOptions = {
   onUsage: (usage: AgentUsage) => void
   onUsageError: () => void
   notifyReviewDocumentsChanged: () => void
+  openSession: (sessionId: string) => void
 }
 
 export function useAppSessionFeed({
@@ -34,12 +40,24 @@ export function useAppSessionFeed({
   onUsage,
   onUsageError,
   notifyReviewDocumentsChanged,
+  openSession,
 }: UseAppSessionFeedOptions) {
+  const startAsyncAction = useAsyncActionStarter((feedbackError) => {
+    setError(feedbackError.message)
+  })
+  const feedback = useOptionalAsyncActionFeedback()
+  const onUntilDoneSessions = useUntilDoneFeedback({
+    startAsyncAction,
+    recordUntilDoneActions: feedback?.recordUntilDoneActions,
+    openSession,
+  })
+
   useEffect(
     () =>
       startSessionFeed(
         (response, changedSessionIds, changedSessions, removedSessionIds) => {
           const receivedAt = Date.now()
+          onUntilDoneSessions(response.sessions)
           for (const session of changedSessions) {
             sessionElapsedStore.setStartedAt(session.id, receivedAt)
           }
@@ -73,6 +91,7 @@ export function useAppSessionFeed({
     [
       onUsage,
       onUsageError,
+      onUntilDoneSessions,
       notifyReviewDocumentsChanged,
       recordSessionChanges,
       recordSessionSnapshot,

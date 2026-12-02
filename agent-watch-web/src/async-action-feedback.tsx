@@ -14,6 +14,7 @@ import {
   isAsyncActionRunningStatus,
   runningStatusFor,
   type StartAsyncActionOptions,
+  type UntilDoneActionRecord,
 } from '#async-action-model'
 import {
   shiftActionTimelineIndices as rebaseActionTimelineIndices,
@@ -26,6 +27,7 @@ export type {
   AsyncActionOutcome,
   AsyncActionStatus,
   StartAsyncActionOptions,
+  UntilDoneActionRecord,
 } from '#async-action-model'
 export {
   formatAsyncActionTime,
@@ -248,6 +250,28 @@ export function AsyncActionFeedbackProvider({
     [removeActionResources, runAction],
   )
 
+  const recordUntilDoneActions = useCallback(
+    (records: readonly UntilDoneActionRecord[]) => {
+      if (records.length === 0) return
+      const recordedActions = records.map((record): AsyncAction => {
+        const id = nextId.current++
+        openSessionHandlers.current.set(id, record.onOpenSession)
+        return {
+          id,
+          kind: record.kind,
+          sessionId: record.sessionId,
+          sessionTitle: record.sessionTitle,
+          status: record.status,
+          createdAt: record.createdAt,
+          completedAt: record.createdAt,
+          ...(record.error === undefined ? {} : { error: record.error }),
+        }
+      })
+      setActions((current) => [...recordedActions, ...current])
+    },
+    [],
+  )
+
   const retry = useCallback(
     (id: number) => {
       const run = runs.current.get(id)
@@ -418,6 +442,7 @@ export function AsyncActionFeedbackProvider({
         pendingCommandOutputActionIds,
         activeMergeRetryConfirmationActionId,
         start,
+        recordUntilDoneActions,
         retry,
         retryWith,
         shiftActionTimelineIndices,
