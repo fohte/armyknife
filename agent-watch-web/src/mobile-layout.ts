@@ -4,6 +4,18 @@ import type { HistoryMode, SessionHistoryState } from '#session-history'
 import type { Session } from '#types'
 
 const mobileBreakpoint = '(max-width: 760px)'
+const nonTextInputTypes = new Set([
+  'button',
+  'checkbox',
+  'color',
+  'file',
+  'hidden',
+  'image',
+  'radio',
+  'range',
+  'reset',
+  'submit',
+])
 
 export function useMobileLayout() {
   const isMobile = useSyncExternalStore(
@@ -52,7 +64,8 @@ export function useMobileLayout() {
       target: EventTarget | null,
     ): target is HTMLElement =>
       target instanceof HTMLElement &&
-      (target instanceof HTMLInputElement ||
+      ((target instanceof HTMLInputElement &&
+        !nonTextInputTypes.has(target.type)) ||
         target instanceof HTMLTextAreaElement ||
         target.isContentEditable)
     let focusOutFrame: number | null = null

@@ -3890,6 +3890,12 @@ it('resets the mobile viewport after an editable element loses focus', () => {
   let viewportTop = 180
   let scrollY = 320
   let focusOutFrame: FrameRequestCallback | null = null
+  const requestAnimationFrame = vi
+    .spyOn(window, 'requestAnimationFrame')
+    .mockImplementation((callback) => {
+      focusOutFrame = callback
+      return 1
+    })
   vi.spyOn(visualViewport, 'height', 'get').mockImplementation(
     () => viewportHeight,
   )
@@ -3900,17 +3906,15 @@ it('resets the mobile viewport after an editable element loses focus', () => {
   const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation((_x, y) => {
     scrollY = y
   })
-  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
-    focusOutFrame = callback
-    return 1
-  })
   renderApp()
   act(() => {
     setMobileViewport(true)
   })
 
   const input = document.createElement('textarea')
+  const nextInput = document.createElement('input')
   document.body.append(input)
+  document.body.append(nextInput)
   const staleViewport = {
     top: document.documentElement.style.getPropertyValue(
       '--mobile-viewport-top',
@@ -3918,6 +3922,26 @@ it('resets the mobile viewport after an editable element loses focus', () => {
     height: document.documentElement.style.getPropertyValue(
       '--mobile-viewport-height',
     ),
+  }
+  act(() => {
+    input.dispatchEvent(
+      new FocusEvent('focusout', {
+        bubbles: true,
+        relatedTarget: nextInput,
+      }),
+    )
+  })
+  const focusTransfer = {
+    scrollY: window.scrollY,
+    scheduledFrames: requestAnimationFrame.mock.calls.length,
+    viewport: {
+      top: document.documentElement.style.getPropertyValue(
+        '--mobile-viewport-top',
+      ),
+      height: document.documentElement.style.getPropertyValue(
+        '--mobile-viewport-height',
+      ),
+    },
   }
   viewportHeight = 800
   viewportTop = 0
@@ -3930,6 +3954,7 @@ it('resets the mobile viewport after an editable element loses focus', () => {
 
   const snapshot = () => ({
     staleViewport,
+    focusTransfer,
     scrollY: window.scrollY,
     scrollTo: scrollTo.mock.calls,
     viewport: {
@@ -3943,11 +3968,17 @@ it('resets the mobile viewport after an editable element loses focus', () => {
   })
   expect(snapshot()).toEqual({
     staleViewport: { top: '180px', height: '420px' },
+    focusTransfer: {
+      scrollY: 320,
+      scheduledFrames: 0,
+      viewport: { top: '180px', height: '420px' },
+    },
     scrollY: 0,
     scrollTo: [[0, 0]],
     viewport: { top: '0px', height: '800px' },
   })
   input.remove()
+  nextInput.remove()
 })
 
 it('opens a Later session from its mobile Starred chip', () => {
