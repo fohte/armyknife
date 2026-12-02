@@ -347,7 +347,12 @@ pub(super) fn render_tail_window_parser(
         .additions
         .queued_prompts
         .iter()
-        .filter(|prompt| !prior_resolved.contains(&prompt.id))
+        .filter(|prompt| {
+            !prior_resolved.contains(&prompt.id)
+                && prompt.action_event_data.as_ref().is_none_or(|event| {
+                    !event.recorded_without_delivery || event.set_at >= state.cutoff
+                })
+        })
         .cloned()
         .collect::<Vec<_>>();
     let tail_input = TranscriptInput {
@@ -443,14 +448,17 @@ mod tests {
 
     use super::{TailWindowParserState, parse_tail_window_or_full, render_tail_window_parser};
     use crate::commands::agent::proposal::{ProposalAnswer, ProposalOption};
-    use crate::commands::agent::store::{AgentTodo, TodoResolution};
+    use crate::commands::agent::store::{
+        AgentTodo, TodoResolution, WatchWebActionEventData, WatchWebActionEventKind,
+        WatchWebQueuedPrompt, WatchWebWaitTarget, WatchWebWaitTargetKind,
+    };
     use crate::commands::agent::types::Engine;
     use crate::commands::agent::watch_web::messages::parser::claude::{
         IncrementalClaudeParser, ParserAdditions,
     };
     use crate::commands::agent::watch_web::messages::proposals::ProposalItem;
     use crate::commands::agent::watch_web::messages::{
-        ChatItem, ConversationResponse, TranscriptInput,
+        ChatItem, ConversationResponse, EventKind, TranscriptInput,
     };
     use indoc::indoc;
     use std::io::Cursor;
@@ -459,6 +467,34 @@ mod tests {
         DateTime::parse_from_rfc3339(value)
             .expect("test timestamp should parse")
             .with_timezone(&Utc)
+    }
+
+    fn undelivered_later_event(id: i64, set_at: DateTime<Utc>) -> WatchWebQueuedPrompt {
+        let target = WatchWebWaitTarget {
+            id: "fixture-task-id".to_owned(),
+            kind: WatchWebWaitTargetKind::TqTask,
+            reference: "fixture-task-id".to_owned(),
+            title: "Fixture task".to_owned(),
+            url: None,
+            state: "waiting".to_owned(),
+        };
+        WatchWebQueuedPrompt {
+            id,
+            message_id: Some(format!("armyknife-action:fixture-{id}")),
+            content: "Later until Fixture task".to_owned(),
+            action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
+            action_event_data: Some(WatchWebActionEventData {
+                targets: vec![target],
+                set_at,
+                attempted_question_request_ids: Vec::new(),
+                sent_question_request_ids: Vec::new(),
+                recorded_without_delivery: true,
+            }),
+            attachments: Vec::new(),
+            resolved: true,
+            receiver_pid: None,
+            sent_at: set_at,
+        }
     }
 
     #[test]
@@ -643,6 +679,80 @@ mod tests {
                             resolution: None,
                             session_ended_at: None,
                             comment: None,
+                        },
+                    ],
+                    tail_window_start: Some(cutoff),
+                    ..ConversationResponse::default()
+                },
+                Vec::new(),
+            ),
+        );
+    }
+
+    #[test]
+    fn tail_window_omits_undelivered_later_events_before_its_cutoff() {
+        let transcript = indoc! {r#"
+            {"uuid":"fixture-before","parentUuid":null,"timestamp":"2026-06-01T11:59:00Z","type":"assistant","message":{"content":[{"type":"text","text":"Before"}]}}
+            {"uuid":"fixture-after","parentUuid":"fixture-before","timestamp":"2026-06-01T12:01:00Z","type":"assistant","message":{"content":[{"type":"text","text":"After"}]}}
+        "#};
+        let parser = IncrementalClaudeParser::new(Cursor::new(transcript), None)
+            .expect("Claude transcript should parse");
+        let cutoff = timestamp("2026-06-01T12:00:00Z");
+        let old_event = undelivered_later_event(1, timestamp("2026-06-01T11:59:59Z"));
+        let recent_event = undelivered_later_event(2, timestamp("2026-06-01T12:00:01Z"));
+        let queued_prompts = [old_event, recent_event];
+        let input = TranscriptInput {
+            path: None,
+            engine: Engine::Claude,
+            additions: ParserAdditions {
+                session_id: "fixture-session",
+                parent: None,
+                pending_tool: None,
+                user_marker: None,
+                queued_prompts: &queued_prompts,
+                peer_out_messages: &[],
+                proposals: &[],
+                todos: &[],
+                additional_cards: &[],
+            },
+        };
+        let state = TailWindowParserState {
+            cutoff,
+            prior_resolved_ids: Vec::new(),
+            message_limit: 2,
+        };
+
+        let (conversation, resolved_ids) =
+            render_tail_window_parser(&parser, &state, &input).expect("tail window should render");
+        let event_time = timestamp("2026-06-01T12:00:01Z").to_rfc3339();
+
+        assert_eq!(
+            (conversation, resolved_ids),
+            (
+                ConversationResponse {
+                    messages: vec![
+                        ChatItem::Assistant {
+                            id: Some("fixture-before".to_owned()),
+                            text: "Before".to_owned(),
+                        },
+                        ChatItem::LaterUntilDoneEvent {
+                            kind: EventKind::Armyknife,
+                            text: "Later until Fixture task".to_owned(),
+                            failed: false,
+                            timestamp: Some(event_time.clone()),
+                            targets: vec![WatchWebWaitTarget {
+                                id: "fixture-task-id".to_owned(),
+                                kind: WatchWebWaitTargetKind::TqTask,
+                                reference: "fixture-task-id".to_owned(),
+                                title: "Fixture task".to_owned(),
+                                url: None,
+                                state: "waiting".to_owned(),
+                            }],
+                            set_at: event_time,
+                        },
+                        ChatItem::Assistant {
+                            id: Some("fixture-after".to_owned()),
+                            text: "After".to_owned(),
                         },
                     ],
                     tail_window_start: Some(cutoff),

@@ -1,8 +1,10 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io::{self, BufRead, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use super::super::super::parser::jsonl::JsonlLineBuffer;
+use super::super::record_timestamp;
 #[cfg(test)]
 use super::ParsedTranscript;
 use super::state::{ClaudeParserState, is_attachment_record, record_parent_uuid};
@@ -190,6 +192,36 @@ impl IncrementalClaudeParser {
             tail_window_start_offset: None,
             active_record_cache: RefCell::default(),
         })
+    }
+
+    pub(in crate::commands::agent::watch_web::messages) fn transcript_timestamps_by_uuid(
+        &self,
+    ) -> HashMap<String, DateTime<Utc>> {
+        let timestamps_by_uuid_id = self
+            .state
+            .events
+            .iter()
+            .filter_map(|event| Some((event.uuid_id?, event.timestamp?)))
+            .collect::<HashMap<_, _>>();
+        let mut timestamps = self
+            .state
+            .transcript_nodes
+            .iter()
+            .filter_map(|(uuid, node)| {
+                timestamps_by_uuid_id
+                    .get(&node.uuid_id)
+                    .map(|timestamp| (uuid.clone(), *timestamp))
+            })
+            .collect::<HashMap<_, _>>();
+        if let Some(record) = parse_record(self.lines.pending())
+            && let (Some(uuid), Some(timestamp)) = (
+                record.get("uuid").and_then(Value::as_str),
+                record_timestamp(&record),
+            )
+        {
+            timestamps.insert(uuid.to_owned(), timestamp);
+        }
+        timestamps
     }
 
     pub(in crate::commands::agent::watch_web::messages) fn new_tail_window_with_length(

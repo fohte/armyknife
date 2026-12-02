@@ -1,3 +1,4 @@
+import { hasValidOptionalUntilDoneTargets } from '#components/conversation-pane-response/until-done-targets'
 import { isJsonValue } from '#json-value'
 import type {
   BackgroundTask,
@@ -175,7 +176,8 @@ function isChatItem(value: unknown): value is ChatItem {
           value['kind'] === 'hook') &&
         typeof value['text'] === 'string' &&
         typeof value['failed'] === 'boolean' &&
-        hasValidOptionalTimestamp(value)
+        hasValidOptionalTimestamp(value) &&
+        hasValidOptionalUntilDoneTargets(value)
       )
     case 'file_attachment':
       return (

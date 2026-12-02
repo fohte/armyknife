@@ -27,6 +27,7 @@ mod proposals;
 mod queued_prompts;
 mod replacements;
 mod resolution_lock;
+mod review_state;
 mod session_closures;
 mod todos;
 mod unreported_stop_checks;
@@ -59,7 +60,8 @@ pub(crate) use permission_denied::{
 pub(crate) use permission_requests::{
     PermissionRequestData, PermissionRequestDecision, PermissionRequestResolution,
     PermissionRequestWait, PermissionRequestWaiter, permission_request_data,
-    resolve_permission_request, resolve_permission_request_with_answers,
+    permission_request_data_for_agents, resolve_permission_request,
+    resolve_permission_request_with_answers, resolve_permission_requests_with_answers,
 };
 #[cfg(test)]
 pub(crate) use proposals::resolve_agent_proposal;
@@ -69,7 +71,10 @@ pub(crate) use proposals::{
     resolve_agent_proposal_with_reason, write_agent_proposal_answer_at,
 };
 pub(crate) use queued_prompts::{
-    WatchWebActionEventKind, WatchWebQueuedAttachment, WatchWebQueuedPrompt,
+    WatchWebActionEventData, WatchWebActionEventKind, WatchWebQueuedAttachment,
+    WatchWebQueuedPrompt, WatchWebWaitTarget, WatchWebWaitTargetKind,
+    insert_watch_web_later_until_done_event, record_watch_web_later_until_done_event_delivery,
+    watch_web_later_until_done_events,
 };
 pub(crate) use queued_prompts::{
     delete_watch_web_queued_prompts, insert_watch_web_queued_prompt,
@@ -81,6 +86,10 @@ pub(crate) use queued_prompts::{
 pub(crate) use replacements::{
     all_unreplaced_sessions, all_unreplaced_sessions_from_connection, resolve_current_session_id,
     save_rewind_sessions, sessions_with_web_ui_registrations_from_connection,
+};
+pub(crate) use review_state::{
+    ReviewState, load_review_state, load_review_state_from_connection, record_review_editor_state,
+    record_review_state,
 };
 pub(crate) use session_closures::{clear_session_closed, mark_session_closed};
 #[cfg(test)]
@@ -96,9 +105,9 @@ pub(crate) use web_state::WatchWebSessionState;
 pub(crate) use web_state::set_watch_web_compacting;
 pub(super) use web_state::{
     clear_watch_web_later, clear_watch_web_later_after_back_now, clear_watch_web_until_done,
-    set_watch_web_later, set_watch_web_later_after_until_done, set_watch_web_primary_task,
-    set_watch_web_today, watch_web_session_start_generation, watch_web_session_states,
-    watch_web_user_marker,
+    restore_watch_web_later, set_watch_web_later, set_watch_web_later_after_until_done,
+    set_watch_web_primary_task, set_watch_web_today, watch_web_session_start_generation,
+    watch_web_session_states, watch_web_user_marker,
 };
 pub(crate) use withdrawal_reason::WithdrawalReason;
 

@@ -169,6 +169,7 @@ mod tests {
                     message_id: Some("<message-id>".to_owned()),
                     content: "The user marked the to-do as done: Review the fixture.".to_owned(),
                     action_event_kind: Some(WatchWebActionEventKind::TodoCompleted),
+                    action_event_data: None,
                     attachments: Vec::new(),
                     resolved: false,
                     receiver_pid,
