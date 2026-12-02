@@ -240,3 +240,13 @@ When wiring a new lifecycle path:
   for fields you want to filter on cleanly.
 - One concern per event. If two pieces of information would be queried
   independently, they belong on separate events.
+
+The watch-web pending background-task watcher emits these lifecycle events:
+
+- `agent.watch_web.pending_bg_task.watcher_start_failed` when initialization fails
+- `agent.watch_web.pending_bg_task.filesystem_watch_failed` when filesystem notifications fail
+- `agent.watch_web.pending_bg_task.process_watcher_failed` when process-exit notifications fail
+- `agent.watch_web.pending_bg_task.marker_scan_failed` when a marker rescan fails
+- `agent.watch_web.pending_bg_task.pid_watch_update_failed` when PID watches cannot be updated
+- `agent.watch_web.pending_bg_task.session_refresh_failed` when a session refresh fails
+- `agent.watch_web.pending_bg_task.session_refresh_task_failed` when the blocking refresh task fails

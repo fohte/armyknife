@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::Arc;
@@ -10,8 +10,13 @@ use tokio::sync::mpsc;
 use super::super::ProcessExitEvent;
 
 enum Command {
-    Replace(HashSet<u32>),
+    Replace(HashMap<u32, String>),
     Shutdown,
+}
+
+struct WatchedProcess {
+    pid_fd: OwnedFd,
+    start_time: String,
 }
 
 pub(super) struct Watcher {
@@ -42,9 +47,12 @@ impl Watcher {
         })
     }
 
-    pub(super) fn replace_watched_pids(&self, pids: HashSet<u32>) -> io::Result<()> {
+    pub(super) fn replace_watched_processes(
+        &self,
+        processes: HashMap<u32, String>,
+    ) -> io::Result<()> {
         self.commands
-            .send(Command::Replace(pids))
+            .send(Command::Replace(processes))
             .map_err(io::Error::other)?;
         wake(self.wake_fd.as_raw_fd())
     }
@@ -65,18 +73,18 @@ fn event_loop(
     commands: std_mpsc::Receiver<Command>,
     events: mpsc::UnboundedSender<ProcessExitEvent>,
 ) {
-    let mut watched_pids = HashMap::new();
+    let mut watched_processes = HashMap::new();
     loop {
-        let mut poll_fds = Vec::with_capacity(watched_pids.len() + 1);
-        let mut pids = Vec::with_capacity(watched_pids.len());
+        let mut poll_fds = Vec::with_capacity(watched_processes.len() + 1);
+        let mut pids = Vec::with_capacity(watched_processes.len());
         poll_fds.push(libc::pollfd {
             fd: wake_fd.as_raw_fd(),
             events: libc::POLLIN,
             revents: 0,
         });
-        for (&pid, pid_fd) in &watched_pids {
+        for (&pid, process) in &watched_processes {
             poll_fds.push(libc::pollfd {
-                fd: pid_fd.as_raw_fd(),
+                fd: process.pid_fd.as_raw_fd(),
                 events: libc::POLLIN,
                 revents: 0,
             });
@@ -101,10 +109,16 @@ fn event_loop(
         }
 
         for (poll_fd, pid) in poll_fds.iter().skip(1).zip(pids) {
-            if poll_fd.revents != 0 && watched_pids.remove(&pid).is_some() {
-                if events.send(ProcessExitEvent::Exited(pid)).is_err() {
-                    return;
-                }
+            if poll_fd.revents != 0
+                && let Some(process) = watched_processes.remove(&pid)
+                && events
+                    .send(ProcessExitEvent::Exited {
+                        pid,
+                        start_time: process.start_time,
+                    })
+                    .is_err()
+            {
+                return;
             }
         }
         if poll_fds[0].revents & libc::POLLIN != 0 {
@@ -112,7 +126,7 @@ fn event_loop(
                 let _ = events.send(ProcessExitEvent::Failed(error.to_string()));
                 return;
             }
-            match receive_commands(&commands, &events, &mut watched_pids) {
+            match receive_commands(&commands, &events, &mut watched_processes) {
                 Ok(true) => return,
                 Ok(false) => {}
                 Err(error) => {
@@ -127,22 +141,34 @@ fn event_loop(
 fn receive_commands(
     commands: &std_mpsc::Receiver<Command>,
     events: &mpsc::UnboundedSender<ProcessExitEvent>,
-    watched_pids: &mut HashMap<u32, OwnedFd>,
+    watched_processes: &mut HashMap<u32, WatchedProcess>,
 ) -> io::Result<bool> {
     loop {
         match commands.try_recv() {
             Ok(Command::Replace(next_pids)) => {
-                watched_pids.retain(|pid, _| next_pids.contains(pid));
-                for pid in next_pids {
-                    if watched_pids.contains_key(&pid) {
+                watched_processes
+                    .retain(|pid, process| next_pids.get(pid) == Some(&process.start_time));
+                for (pid, start_time) in next_pids {
+                    if watched_processes.contains_key(&pid) {
                         continue;
                     }
-                    match open_pid_fd(pid) {
-                        Ok(pid_fd) => {
-                            watched_pids.insert(pid, pid_fd);
+                    match open_pid_fd(pid, &start_time) {
+                        Ok(Some(pid_fd)) => {
+                            watched_processes.insert(pid, WatchedProcess { pid_fd, start_time });
+                        }
+                        Ok(None) => {
+                            if events
+                                .send(ProcessExitEvent::Exited { pid, start_time })
+                                .is_err()
+                            {
+                                return Ok(true);
+                            }
                         }
                         Err(error) if error.raw_os_error() == Some(libc::ESRCH) => {
-                            if events.send(ProcessExitEvent::Exited(pid)).is_err() {
+                            if events
+                                .send(ProcessExitEvent::Exited { pid, start_time })
+                                .is_err()
+                            {
                                 return Ok(true);
                             }
                         }
@@ -157,7 +183,7 @@ fn receive_commands(
     }
 }
 
-fn open_pid_fd(pid: u32) -> io::Result<OwnedFd> {
+fn open_pid_fd(pid: u32, expected_start_time: &str) -> io::Result<Option<OwnedFd>> {
     let pid = libc::pid_t::try_from(pid)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid process ID"))?;
     if pid <= 0 {
@@ -166,8 +192,12 @@ fn open_pid_fd(pid: u32) -> io::Result<OwnedFd> {
             "process ID must be positive",
         ));
     }
+    let pid = pid as u32;
+    if crate::infra::process::process_start_time(pid).as_deref() != Some(expected_start_time) {
+        return Ok(None);
+    }
     // SAFETY: `pidfd_open` takes a PID and flags; a successful return is a new descriptor.
-    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
     if raw == -1 {
         return Err(io::Error::last_os_error());
     }
@@ -177,7 +207,11 @@ fn open_pid_fd(pid: u32) -> io::Result<OwnedFd> {
         ));
     };
     // SAFETY: `raw` was returned by `pidfd_open` and nothing else owns it.
-    Ok(unsafe { OwnedFd::from_raw_fd(raw) })
+    let pid_fd = unsafe { OwnedFd::from_raw_fd(raw) };
+    if crate::infra::process::process_start_time(pid).as_deref() != Some(expected_start_time) {
+        return Ok(None);
+    }
+    Ok(Some(pid_fd))
 }
 
 fn wake(wake_fd: RawFd) -> io::Result<()> {
@@ -238,29 +272,60 @@ fn drain_wake_fd(wake_fd: RawFd) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use std::collections::HashMap;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
 
-    use tokio::sync::mpsc;
-
-    use super::Watcher;
+    use super::{ProcessExitEvent, Watcher};
 
     #[test]
-    fn watches_and_unwatches_a_live_process() {
-        let (event_sender, mut event_receiver) = mpsc::unbounded_channel();
+    fn reports_exit_for_the_watched_process_instance() {
+        let (event_sender, mut event_receiver) = tokio::sync::mpsc::unbounded_channel();
         let watcher = Watcher::start(event_sender).expect("process watcher should start");
+        // SAFETY: the child only sleeps and calls `_exit`, which avoids inherited Rust locks.
+        let child_pid = unsafe { libc::fork() };
+        assert_ne!(child_pid, -1, "child process should start");
+        if child_pid == 0 {
+            let delay = libc::timespec {
+                tv_sec: 0,
+                tv_nsec: 100_000_000,
+            };
+            // SAFETY: `delay` is a valid timespec and the child does not access Rust state.
+            unsafe {
+                libc::nanosleep(&delay, std::ptr::null_mut());
+                libc::_exit(0);
+            }
+        }
+        let _child = ReapChild(child_pid);
+        let pid = child_pid as u32;
+        let start_time = crate::infra::process::process_start_time(pid)
+            .expect("child process start time should be available");
         watcher
-            .replace_watched_pids(HashSet::from([std::process::id()]))
-            .expect("current process should be watchable");
-        watcher
-            .replace_watched_pids(HashSet::new())
-            .expect("process watch should be removable");
-        drop(watcher);
+            .replace_watched_processes(HashMap::from([(pid, start_time.clone())]))
+            .expect("child process should be watchable");
+        let (received_sender, received_receiver) = mpsc::sync_channel(1);
+        let receive_thread = thread::spawn(move || {
+            let _ = received_sender.send(event_receiver.blocking_recv());
+        });
 
-        let received = match event_receiver.try_recv() {
-            Err(mpsc::error::TryRecvError::Empty) => "empty",
-            Err(mpsc::error::TryRecvError::Disconnected) => "disconnected",
-            Ok(_) => "unexpected event",
-        };
-        assert_eq!(received, "disconnected");
+        let received = received_receiver
+            .recv_timeout(Duration::from_secs(2))
+            .expect("process exit should be reported");
+        assert_eq!(received, Some(ProcessExitEvent::Exited { pid, start_time }),);
+        drop(watcher);
+        receive_thread.join().expect("event receiver should finish");
+    }
+
+    struct ReapChild(libc::pid_t);
+
+    impl Drop for ReapChild {
+        fn drop(&mut self) {
+            let mut status = 0;
+            // SAFETY: this test owns the child and waits for its termination before returning.
+            unsafe {
+                libc::waitpid(self.0, &mut status, 0);
+            }
+        }
     }
 }

@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 use notify::{RecursiveMode, Watcher};
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
+use tracing::Instrument;
 
 mod scan;
 
@@ -13,9 +14,10 @@ use crate::commands::agent::bg_storage;
 use crate::commands::agent::bg_tasks;
 use crate::commands::agent::store;
 use crate::infra::process::{ProcessExitEvent, ProcessExitWatcher};
+use crate::shared::log::short_run_id;
 use scan::{
-    PidWatchUpdater, SessionScanner, pending_ids, scan_pending_session_states_with,
-    update_process_watch_set,
+    ExitedProcessHistory, PidWatchUpdater, SessionScanner, pending_ids,
+    retain_exited_process_history, scan_pending_session_states_with, update_process_watch_set,
 };
 
 const PENDING_TASK_EVENT_DEBOUNCE: Duration = Duration::from_millis(50);
@@ -56,10 +58,19 @@ pub(super) struct PendingBgTaskWatcher {
 
 impl PendingBgTaskWatcher {
     pub(super) async fn start_or_warn() -> Self {
-        match Self::start().await {
+        let run_id = short_run_id();
+        let span = tracing::info_span!(
+            "agent.watch_web.pending_bg_task",
+            run_id = %run_id,
+        );
+        match Self::start(run_id.clone()).instrument(span).await {
             Ok(watcher) => watcher,
             Err(error) => {
-                tracing::warn!(%error, "failed to start background-task marker watcher");
+                tracing::warn!(
+                    event = "agent.watch_web.pending_bg_task.watcher_start_failed",
+                    run_id = %run_id,
+                    %error,
+                );
                 Self::without_watcher()
             }
         }
@@ -69,7 +80,7 @@ impl PendingBgTaskWatcher {
         self.sessions.clone()
     }
 
-    async fn start() -> anyhow::Result<Self> {
+    async fn start(run_id: String) -> anyhow::Result<Self> {
         let tasks_root = bg_tasks::tasks_dir()?;
         bg_storage::create_dir_secure(&tasks_root)?;
 
@@ -77,23 +88,23 @@ impl PendingBgTaskWatcher {
         let (process_events, mut process_event_receiver) = mpsc::unbounded_channel();
         let process_exit_watcher = Arc::new(ProcessExitWatcher::start(process_events)?);
         let process_exit_watcher_for_updates = Arc::clone(&process_exit_watcher);
-        let update_watched_pids: Arc<PidWatchUpdater> = Arc::new(move |process_ids| {
+        let update_watched_pids: Arc<PidWatchUpdater> = Arc::new(move |processes| {
             process_exit_watcher_for_updates
-                .replace_watched_pids(process_ids)
+                .replace_watched_processes(processes)
                 .map_err(Into::into)
         });
-        let scanner: Arc<SessionScanner> =
-            Arc::new(|tasks_root, session_id, exited_process_ids| {
-                bg_tasks::pending_watch_state_in_excluding_pids(
-                    &tasks_root,
-                    &session_id,
-                    &exited_process_ids,
-                )
-            });
+        let scanner: Arc<SessionScanner> = Arc::new(|tasks_root, session_id, exited_processes| {
+            bg_tasks::pending_watch_state_in_with_exited_processes(
+                &tasks_root,
+                &session_id,
+                &exited_processes,
+            )
+        });
         let filesystem_updates = updates.clone();
         let callback_root = tasks_root.clone();
-        let mut watcher = notify::recommended_watcher(
-            move |event: notify::Result<notify::Event>| match event {
+        let callback_run_id = run_id.clone();
+        let mut watcher =
+            notify::recommended_watcher(move |event: notify::Result<notify::Event>| match event {
                 Ok(event) if event.need_rescan() => {
                     let _ = filesystem_updates.send(PendingBgTaskChange::Rescan);
                 }
@@ -107,48 +118,60 @@ impl PendingBgTaskWatcher {
                     }
                 }
                 Err(error) => {
-                    tracing::warn!(%error, "background-task marker filesystem watcher reported an error");
+                    tracing::warn!(
+                        event = "agent.watch_web.pending_bg_task.filesystem_watch_failed",
+                        run_id = %callback_run_id,
+                        %error,
+                    );
                     let _ = filesystem_updates.send(PendingBgTaskChange::Rescan);
                 }
-            },
-        )?;
+            })?;
         watcher.watch(&tasks_root, RecursiveMode::Recursive)?;
 
         let scan_root = tasks_root.clone();
         let scan = Arc::clone(&scanner);
         let initial_states = tokio::task::spawn_blocking(move || {
-            scan_pending_session_states_with(&scan_root, scan.as_ref(), &HashSet::new())
+            scan_pending_session_states_with(&scan_root, scan.as_ref(), &HashMap::new())
         })
         .await??;
         let initial_pending_session_ids = pending_ids(&initial_states);
         update_process_watch_set(update_watched_pids.as_ref(), &initial_states)?;
         let pending_session_ids = watch::channel(Some(initial_pending_session_ids)).0;
 
+        let watcher_span = tracing::Span::current();
         let process_updates = updates.clone();
-        tokio::spawn(async move {
-            while let Some(event) = process_event_receiver.recv().await {
-                let change = match event {
-                    ProcessExitEvent::Exited(pid) => PendingBgTaskChange::ProcessExited(pid),
-                    ProcessExitEvent::Failed(error) => {
-                        PendingBgTaskChange::ProcessWatcherFailed(error)
+        tokio::spawn(
+            async move {
+                while let Some(event) = process_event_receiver.recv().await {
+                    let change = match event {
+                        ProcessExitEvent::Exited { pid, start_time } => {
+                            PendingBgTaskChange::ProcessExited { pid, start_time }
+                        }
+                        ProcessExitEvent::Failed(error) => {
+                            PendingBgTaskChange::ProcessWatcherFailed(error)
+                        }
+                    };
+                    if process_updates.send(change).is_err() {
+                        break;
                     }
-                };
-                if process_updates.send(change).is_err() {
-                    break;
                 }
             }
-        });
+            .instrument(watcher_span.clone()),
+        );
 
         let refresh_session: Arc<SessionRefresher> = Arc::new(store::touch_session);
-        tokio::spawn(run_updates_with(
-            tasks_root,
-            receiver,
-            pending_session_ids.clone(),
-            initial_states,
-            scanner,
-            update_watched_pids,
-            refresh_session,
-        ));
+        tokio::spawn(
+            run_updates_with(
+                tasks_root,
+                receiver,
+                pending_session_ids.clone(),
+                initial_states,
+                scanner,
+                update_watched_pids,
+                refresh_session,
+            )
+            .instrument(watcher_span),
+        );
 
         Ok(Self {
             sessions: PendingBgTaskSessions {
@@ -174,7 +197,7 @@ impl PendingBgTaskWatcher {
 enum PendingBgTaskChange {
     Session(String),
     Rescan,
-    ProcessExited(u32),
+    ProcessExited { pid: u32, start_time: String },
     ProcessWatcherFailed(String),
 }
 
@@ -225,7 +248,7 @@ async fn run_updates_with(
     update_watched_pids: Arc<PidWatchUpdater>,
     refresh_session: Arc<SessionRefresher>,
 ) {
-    let mut exited_process_ids = HashSet::new();
+    let mut exited_process_history = ExitedProcessHistory::new();
     loop {
         let grace_deadline = session_states
             .values()
@@ -237,7 +260,11 @@ async fn run_updates_with(
         };
         let debounce = matches!(
             first_signal,
-            UpdateSignal::Change(PendingBgTaskChange::Session(_) | PendingBgTaskChange::Rescan)
+            UpdateSignal::Change(
+                PendingBgTaskChange::Session(_)
+                    | PendingBgTaskChange::Rescan
+                    | PendingBgTaskChange::ProcessExited { .. }
+            )
         );
         let mut changes = Vec::new();
         let mut grace_elapsed = false;
@@ -269,7 +296,10 @@ async fn run_updates_with(
             PendingBgTaskChange::ProcessWatcherFailed(error) => Some(error.clone()),
             _ => None,
         }) {
-            tracing::warn!(%error, "background-task process-exit watcher failed");
+            tracing::warn!(
+                event = "agent.watch_web.pending_bg_task.process_watcher_failed",
+                %error,
+            );
             mark_watcher_unavailable(
                 &pending_session_ids,
                 &session_states,
@@ -280,88 +310,26 @@ async fn run_updates_with(
             return;
         }
 
-        let now = SystemTime::now();
-        exited_process_ids.extend(changes.iter().filter_map(|change| match change {
-            PendingBgTaskChange::ProcessExited(pid) => Some(*pid),
-            _ => None,
-        }));
-        let mut affected_session_ids = changes
-            .iter()
-            .filter_map(|change| match change {
-                PendingBgTaskChange::Session(session_id) => Some(session_id.clone()),
-                _ => None,
-            })
-            .collect::<HashSet<_>>();
-        let rescan_all = changes.contains(&PendingBgTaskChange::Rescan);
-        for pid in changes.iter().filter_map(|change| match change {
-            PendingBgTaskChange::ProcessExited(pid) => Some(*pid),
-            _ => None,
-        }) {
-            affected_session_ids.extend(
-                session_states
-                    .iter()
-                    .filter(|(_, state)| state.process_ids.contains(&pid))
-                    .map(|(session_id, _)| session_id.clone()),
+        let plan = plan_update(
+            &changes,
+            grace_elapsed,
+            SystemTime::now(),
+            &session_states,
+            &mut exited_process_history,
+        );
+        if let Err(error) = scan_update_plan(
+            &tasks_root,
+            &scanner,
+            &plan,
+            &mut exited_process_history,
+            &mut session_states,
+        )
+        .await
+        {
+            tracing::warn!(
+                event = "agent.watch_web.pending_bg_task.marker_scan_failed",
+                %error,
             );
-        }
-        if grace_elapsed {
-            affected_session_ids.extend(
-                session_states
-                    .iter()
-                    .filter(|(_, state)| {
-                        state.grace_deadline.is_some_and(|deadline| deadline <= now)
-                    })
-                    .map(|(session_id, _)| session_id.clone()),
-            );
-        }
-
-        let scan_result = if rescan_all {
-            let tasks_root = tasks_root.clone();
-            let scanner = Arc::clone(&scanner);
-            let exited_process_ids = exited_process_ids.clone();
-            tokio::task::spawn_blocking(move || {
-                scan_pending_session_states_with(&tasks_root, scanner.as_ref(), &exited_process_ids)
-            })
-            .await
-            .map_err(anyhow::Error::from)
-            .and_then(|result| result)
-            .map(|states| session_states = states)
-        } else if affected_session_ids.is_empty() {
-            Ok(())
-        } else {
-            let tasks_root = tasks_root.clone();
-            let scanner = Arc::clone(&scanner);
-            let session_ids = affected_session_ids.into_iter().collect::<Vec<_>>();
-            let exited_process_ids = exited_process_ids.clone();
-            tokio::task::spawn_blocking(move || {
-                session_ids
-                    .into_iter()
-                    .map(|session_id| {
-                        scanner(
-                            tasks_root.clone(),
-                            session_id.clone(),
-                            exited_process_ids.clone(),
-                        )
-                        .map(|state| (session_id, state))
-                    })
-                    .collect::<anyhow::Result<HashMap<_, _>>>()
-            })
-            .await
-            .map_err(anyhow::Error::from)
-            .and_then(|result| result)
-            .map(|updated_states| {
-                for (session_id, state) in updated_states {
-                    if state.pending {
-                        session_states.insert(session_id, state);
-                    } else {
-                        session_states.remove(&session_id);
-                    }
-                }
-            })
-        };
-
-        if let Err(error) = scan_result {
-            tracing::warn!(%error, "failed to scan background-task markers after a change");
             mark_watcher_unavailable(
                 &pending_session_ids,
                 &session_states,
@@ -384,7 +352,10 @@ async fn run_updates_with(
 
         if let Err(error) = update_process_watch_set(update_watched_pids.as_ref(), &session_states)
         {
-            tracing::warn!(%error, "failed to update background-task process-exit watches");
+            tracing::warn!(
+                event = "agent.watch_web.pending_bg_task.pid_watch_update_failed",
+                %error,
+            );
             mark_watcher_unavailable(
                 &pending_session_ids,
                 &session_states,
@@ -400,6 +371,123 @@ async fn run_updates_with(
             refresh_sessions(changed_session_ids, Arc::clone(&refresh_session)).await;
         }
     }
+}
+
+struct UpdatePlan {
+    affected_session_ids: HashSet<String>,
+    rescan_all: bool,
+}
+
+fn plan_update(
+    changes: &[PendingBgTaskChange],
+    grace_elapsed: bool,
+    now: SystemTime,
+    session_states: &HashMap<String, bg_tasks::PendingWatchState>,
+    exited_process_history: &mut ExitedProcessHistory,
+) -> UpdatePlan {
+    let rescan_all = changes.contains(&PendingBgTaskChange::Rescan);
+    if rescan_all {
+        exited_process_history.clear();
+    } else {
+        for session_id in changes.iter().filter_map(|change| match change {
+            PendingBgTaskChange::Session(session_id) => Some(session_id),
+            _ => None,
+        }) {
+            exited_process_history.remove(session_id);
+        }
+    }
+
+    let mut affected_session_ids = changes
+        .iter()
+        .filter_map(|change| match change {
+            PendingBgTaskChange::Session(session_id) => Some(session_id.clone()),
+            _ => None,
+        })
+        .collect::<HashSet<_>>();
+    for (pid, start_time) in changes.iter().filter_map(|change| match change {
+        PendingBgTaskChange::ProcessExited { pid, start_time } => Some((*pid, start_time)),
+        _ => None,
+    }) {
+        for (session_id, _) in session_states.iter().filter(|(_, state)| {
+            state.process_ids.contains(&pid)
+                && state.process_start_times.get(&pid) == Some(start_time)
+        }) {
+            affected_session_ids.insert(session_id.clone());
+            Arc::make_mut(
+                exited_process_history
+                    .entry(session_id.clone())
+                    .or_insert_with(|| Arc::new(HashMap::new())),
+            )
+            .insert(pid, start_time.clone());
+        }
+    }
+    if grace_elapsed {
+        affected_session_ids.extend(
+            session_states
+                .iter()
+                .filter(|(_, state)| state.grace_deadline.is_some_and(|deadline| deadline <= now))
+                .map(|(session_id, _)| session_id.clone()),
+        );
+    }
+
+    UpdatePlan {
+        affected_session_ids,
+        rescan_all,
+    }
+}
+
+async fn scan_update_plan(
+    tasks_root: &Path,
+    scanner: &Arc<SessionScanner>,
+    plan: &UpdatePlan,
+    exited_process_history: &mut ExitedProcessHistory,
+    session_states: &mut HashMap<String, bg_tasks::PendingWatchState>,
+) -> anyhow::Result<()> {
+    if plan.rescan_all {
+        let tasks_root = tasks_root.to_owned();
+        let scanner = Arc::clone(scanner);
+        let exited_process_history = exited_process_history.clone();
+        *session_states = tokio::task::spawn_blocking(move || {
+            scan_pending_session_states_with(&tasks_root, scanner.as_ref(), &exited_process_history)
+        })
+        .await??;
+    } else if !plan.affected_session_ids.is_empty() {
+        let tasks_root = tasks_root.to_owned();
+        let scanner = Arc::clone(scanner);
+        let no_exited_processes = Arc::new(HashMap::new());
+        let sessions = plan
+            .affected_session_ids
+            .iter()
+            .map(|session_id| {
+                (
+                    session_id.clone(),
+                    exited_process_history
+                        .get(session_id)
+                        .cloned()
+                        .unwrap_or_else(|| Arc::clone(&no_exited_processes)),
+                )
+            })
+            .collect::<Vec<_>>();
+        let updated_states = tokio::task::spawn_blocking(move || {
+            sessions
+                .into_iter()
+                .map(|(session_id, exited_processes)| {
+                    scanner(tasks_root.clone(), session_id.clone(), exited_processes)
+                        .map(|state| (session_id, state))
+                })
+                .collect::<anyhow::Result<HashMap<_, _>>>()
+        })
+        .await??;
+        for (session_id, state) in updated_states {
+            if state.pending {
+                session_states.insert(session_id, state);
+            } else {
+                session_states.remove(&session_id);
+            }
+        }
+    }
+    retain_exited_process_history(exited_process_history, session_states);
+    Ok(())
 }
 
 enum UpdateSignal {
@@ -454,11 +542,13 @@ fn collect_update_signal(
 }
 
 async fn refresh_sessions(session_ids: Vec<String>, refresh_session: Arc<SessionRefresher>) {
+    let span = tracing::Span::current();
     let result = tokio::task::spawn_blocking(move || {
+        let _entered = span.enter();
         for session_id in session_ids {
             if let Err(error) = refresh_session(&session_id) {
                 tracing::warn!(
-                    event = "agent.bg_run.session_refresh_failed",
+                    event = "agent.watch_web.pending_bg_task.session_refresh_failed",
                     session = %session_id,
                     error = %error,
                 );
@@ -467,7 +557,10 @@ async fn refresh_sessions(session_ids: Vec<String>, refresh_session: Arc<Session
     })
     .await;
     if let Err(error) = result {
-        tracing::warn!(%error, "failed to refresh sessions after background-task state changes");
+        tracing::warn!(
+            event = "agent.watch_web.pending_bg_task.session_refresh_task_failed",
+            %error,
+        );
     }
 }
 
@@ -478,7 +571,7 @@ async fn mark_watcher_unavailable(
     refresh_session: &Arc<SessionRefresher>,
 ) {
     pending_session_ids.send_replace(None);
-    let _ = update_watched_pids(HashSet::new());
+    let _ = update_watched_pids(HashMap::new());
     refresh_sessions(
         session_states.keys().cloned().collect(),
         Arc::clone(refresh_session),
@@ -492,7 +585,6 @@ mod tests {
     const FIXTURE_WORKER_PID: u32 = 314_159;
 
     use std::collections::{HashMap, HashSet};
-    use std::fs::{FileTimes, OpenOptions};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, SystemTime};
@@ -559,11 +651,8 @@ mod tests {
         let event_path =
             file_name.map_or_else(|| session_dir.clone(), |name| session_dir.join(name));
         assert_eq!(
-            (
-                session_id_for_event_path(tasks_root.path(), &event_path),
-                expected_session_id.map(str::to_owned),
-            ),
-            (None, None),
+            session_id_for_event_path(tasks_root.path(), &event_path),
+            expected_session_id.map(str::to_owned),
         );
     }
 
@@ -578,12 +667,15 @@ mod tests {
         )
         .expect("pending marker should be written");
 
-        let scanner: Arc<SessionScanner> =
-            Arc::new(|tasks_root, session_id, _exited_process_ids| {
-                bg_tasks::pending_watch_state_in(&tasks_root, &session_id)
-            });
+        let scanner: Arc<SessionScanner> = Arc::new(|tasks_root, session_id, exited_processes| {
+            bg_tasks::pending_watch_state_in_with_exited_processes(
+                &tasks_root,
+                &session_id,
+                &exited_processes,
+            )
+        });
         let states =
-            scan_pending_session_states_with(tasks_root.path(), scanner.as_ref(), &HashSet::new())
+            scan_pending_session_states_with(tasks_root.path(), scanner.as_ref(), &HashMap::new())
                 .expect("pending sessions should be scanned");
 
         assert_eq!(pending_ids(&states), HashSet::from([session_id.to_owned()]));
@@ -601,10 +693,13 @@ mod tests {
         let (event_sender, event_receiver) = mpsc::unbounded_channel();
         let (pending_session_ids, mut pending_updates) = watch::channel(Some(HashSet::new()));
         let (refreshed_sender, mut refreshed_sessions) = mpsc::unbounded_channel();
-        let scanner: Arc<SessionScanner> =
-            Arc::new(|tasks_root, session_id, _exited_process_ids| {
-                bg_tasks::pending_watch_state_in(&tasks_root, &session_id)
-            });
+        let scanner: Arc<SessionScanner> = Arc::new(|tasks_root, session_id, exited_processes| {
+            bg_tasks::pending_watch_state_in_with_exited_processes(
+                &tasks_root,
+                &session_id,
+                &exited_processes,
+            )
+        });
         let update_watched_pids: Arc<PidWatchUpdater> = Arc::new(|_| Ok(()));
         let callback: Arc<SessionRefresher> = Arc::new(move |session_id: &str| {
             let _ = refreshed_sender.send(session_id.to_owned());
@@ -669,37 +764,43 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn worker_exit_clears_a_stale_marker_without_a_file_event(tasks_root: TempDir) {
+    async fn worker_exit_rechecks_marker_without_a_filesystem_event(tasks_root: TempDir) {
         let session_id = "fixture-session";
         let task_dir = tasks_root.path().join(armyknife_session_dir(session_id));
         std::fs::create_dir_all(&task_dir).expect("session task directory should be created");
         let marker = task_dir.join(format!("{FIXTURE_TASK_ID}.pending"));
         std::fs::write(&marker, pending_task_record_for_worker(FIXTURE_WORKER_PID))
             .expect("pending marker should be written");
-        set_modified(&marker, SystemTime::now() - Duration::from_secs(2));
 
-        let worker_alive = Arc::new(AtomicBool::new(true));
-        let worker_alive_for_scanner = Arc::clone(&worker_alive);
-        let scanner: Arc<SessionScanner> =
-            Arc::new(move |tasks_root, session_id, exited_process_ids| {
-                bg_tasks::pending_watch_state_in_with(
-                    &tasks_root,
-                    &session_id,
-                    SystemTime::now(),
-                    Duration::from_secs(1),
-                    true,
-                    |pid| {
-                        !exited_process_ids.contains(&pid)
-                            && pid == FIXTURE_WORKER_PID
-                            && worker_alive_for_scanner.load(Ordering::Relaxed)
-                    },
-                )
-                .map(|scan| scan.state)
-            });
+        let scanner: Arc<SessionScanner> = Arc::new(|tasks_root, session_id, exited_processes| {
+            let marker = tasks_root
+                .join(armyknife_session_dir(&session_id))
+                .join(format!("{FIXTURE_TASK_ID}.pending"));
+            if exited_processes
+                .get(&FIXTURE_WORKER_PID)
+                .is_some_and(|start_time| start_time == "fixture-process-start")
+            {
+                std::fs::remove_file(marker)?;
+                return Ok(bg_tasks::PendingWatchState::default());
+            }
+            Ok(bg_tasks::PendingWatchState {
+                pending: marker.exists(),
+                process_ids: HashSet::from([FIXTURE_WORKER_PID]),
+                process_start_times: HashMap::from([(
+                    FIXTURE_WORKER_PID,
+                    "fixture-process-start".to_owned(),
+                )]),
+                referenced_process_start_times: HashMap::from([(
+                    FIXTURE_WORKER_PID,
+                    Some("fixture-process-start".to_owned()),
+                )]),
+                grace_deadline: None,
+            })
+        });
         let initial_state = scanner(
             tasks_root.path().to_owned(),
             session_id.to_owned(),
-            HashSet::new(),
+            Arc::new(HashMap::new()),
         )
         .expect("live worker should keep the marker pending");
         let initial_states = HashMap::from([(session_id.to_owned(), initial_state)]);
@@ -722,9 +823,11 @@ mod tests {
             refresh_session,
         ));
 
-        worker_alive.store(false, Ordering::Relaxed);
         event_sender
-            .send(PendingBgTaskChange::ProcessExited(FIXTURE_WORKER_PID))
+            .send(PendingBgTaskChange::ProcessExited {
+                pid: FIXTURE_WORKER_PID,
+                start_time: "fixture-process-start".to_owned(),
+            })
             .expect("worker exit should be queued");
         tokio::time::timeout(Duration::from_secs(1), pending_updates.changed())
             .await
@@ -755,22 +858,26 @@ mod tests {
         std::fs::write(&marker, pending_task_record_without_processes())
             .expect("pending marker should be written");
 
-        let scanner: Arc<SessionScanner> =
-            Arc::new(|tasks_root, session_id, _exited_process_ids| {
-                bg_tasks::pending_watch_state_in_with(
-                    &tasks_root,
-                    &session_id,
-                    SystemTime::now(),
-                    Duration::from_millis(500),
-                    false,
-                    |_| false,
-                )
-                .map(|scan| scan.state)
-            });
+        let initial_scan_done = Arc::new(AtomicBool::new(false));
+        let initial_scan_done_for_scanner = Arc::clone(&initial_scan_done);
+        let scanner: Arc<SessionScanner> = Arc::new(move |tasks_root, session_id, _| {
+            let marker = tasks_root
+                .join(armyknife_session_dir(&session_id))
+                .join(format!("{FIXTURE_TASK_ID}.pending"));
+            if initial_scan_done_for_scanner.swap(true, Ordering::Relaxed) {
+                std::fs::remove_file(marker)?;
+                return Ok(bg_tasks::PendingWatchState::default());
+            }
+            Ok(bg_tasks::PendingWatchState {
+                pending: true,
+                grace_deadline: Some(SystemTime::now() + Duration::from_millis(500)),
+                ..Default::default()
+            })
+        });
         let initial_state = scanner(
             tasks_root.path().to_owned(),
             session_id.to_owned(),
-            HashSet::new(),
+            Arc::new(HashMap::new()),
         )
         .expect("marker within its grace period should be pending");
         let initial_states = HashMap::from([(session_id.to_owned(), initial_state)]);
@@ -801,15 +908,6 @@ mod tests {
         drop(event_sender);
 
         assert_eq!(actual, (HashSet::new(), false));
-    }
-
-    fn set_modified(path: &std::path::Path, modified: SystemTime) {
-        let file = OpenOptions::new()
-            .write(true)
-            .open(path)
-            .expect("pending marker should open");
-        file.set_times(FileTimes::new().set_modified(modified))
-            .expect("pending marker timestamp should be set");
     }
 
     fn pending_task_record() -> String {

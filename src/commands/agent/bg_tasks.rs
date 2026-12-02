@@ -17,10 +17,8 @@ const REDACTED_CREDENTIAL: &str = "[REDACTED]";
 
 mod pending_watch;
 pub(crate) use pending_watch::PendingWatchState;
-pub(crate) use pending_watch::pending_watch_state_in_excluding_pids;
+pub(crate) use pending_watch::pending_watch_state_in_with_exited_processes;
 use pending_watch::{MarkerState, marker_is_pending};
-#[cfg(test)]
-pub(crate) use pending_watch::{pending_watch_state_in, pending_watch_state_in_with};
 
 #[derive(Deserialize, Serialize)]
 struct TaskRecord {
