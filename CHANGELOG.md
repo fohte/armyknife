@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1072](https://github.com/fohte/armyknife/compare/v0.1.1071...v0.1.1072) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** reset viewport on blur ([#2586](https://github.com/fohte/armyknife/issues/2586)) ([167f61c](https://github.com/fohte/armyknife/commit/167f61c2993df6974f8a274f6b16d52c1e93a954))
+
 ## [0.1.1071](https://github.com/fohte/armyknife/compare/v0.1.1070...v0.1.1071) (2026-12-02)
 
 
