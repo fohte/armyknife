@@ -882,12 +882,19 @@ async fn list_sessions<S: SessionSource>(
 }
 
 fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<SessionSnapshot> {
-    let sessions = session_status::list_sessions_with_bg_run_status()?;
+    let mut all_sessions = read_store.list_all_sessions()?;
+    let mut sessions = all_sessions
+        .iter()
+        .filter(|session| session.is_living())
+        .cloned()
+        .collect::<Vec<_>>();
+    for session in &mut sessions {
+        session_status::include_pending_status(session);
+    }
     let sessions_by_id = sessions
         .iter()
         .map(|session| (session.session_id.as_str(), session))
         .collect::<HashMap<_, _>>();
-    let mut all_sessions = read_store.list_all_sessions()?;
     for session in &mut all_sessions {
         if let Some(active_session) = sessions_by_id.get(session.session_id.as_str()) {
             *session = (*active_session).clone();

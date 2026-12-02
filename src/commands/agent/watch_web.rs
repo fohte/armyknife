@@ -343,18 +343,26 @@ fn app(
     output_shutdown_signal: watch::Receiver<bool>,
     tq_events: Option<TqEventSubscription>,
 ) -> Router {
+    let session_store = read_store.clone();
+    let user_marker_store = read_store.clone();
+    let queued_prompt_store = read_store.clone();
+    let peer_out_message_store = read_store.clone();
+    let proposal_store = read_store.clone();
+    let todo_store = read_store.clone();
+    let permission_request_store = read_store.clone();
+    let permission_denied_store = read_store.clone();
+    let agent_file_store = read_store.clone();
+    let session_list_store = read_store.clone();
     app_with_assets_and_queued_prompt_loaders_and_restart_signal(
         &assets::DIST,
         read_store,
-        store::load_session,
-        store::watch_web_user_marker,
+        move |session_id| session_store.load_session(session_id),
+        move |session_id| user_marker_store.watch_web_user_marker(session_id),
         messages::RouteLoaders::new(
-            |session_id| store::watch_web_queued_prompts_from(&store::sessions_dir()?, session_id),
-            |session_id| {
-                store::watch_web_peer_out_messages_from(&store::sessions_dir()?, session_id)
-            },
+            move |session_id| queued_prompt_store.watch_web_queued_prompts(session_id),
+            move |session_id| peer_out_message_store.watch_web_peer_out_messages(session_id),
             store::mark_watch_web_queued_prompts_resolved,
-            store::agent_proposals,
+            move |session_id| proposal_store.agent_proposals(session_id),
         )
         .with_process_liveness_loaders(
             |session_id| {
@@ -363,17 +371,17 @@ fn app(
             },
             crate::infra::process::is_process_alive,
         )
-        .with_todo_loader(store::agent_todos)
-        .with_permission_request_data_loader(|session_id, request_id| {
-            store::permission_request_data(&store::sessions_dir()?, session_id, request_id)
+        .with_todo_loader(move |session_id| todo_store.agent_todos(session_id))
+        .with_permission_request_data_loader(move |session_id, request_id| {
+            permission_request_store.permission_request_data(session_id, request_id)
         })
-        .with_permission_denied_loader(|session_id| {
-            store::permission_denied_operations_from(&store::sessions_dir()?, session_id)
+        .with_permission_denied_loader(move |session_id| {
+            permission_denied_store.permission_denied_operations(session_id)
         })
-        .with_agent_file_loader(store::agent_files)
+        .with_agent_file_loader(move |session_id| agent_file_store.agent_files(session_id))
         .with_agent_file_storage_root_loader(|| super::file::storage_root().ok())
         .with_background_task_loader(messages::registered_background_tasks)
-        .with_session_list_loader(store::list_all_sessions)
+        .with_session_list_loader(move || session_list_store.list_all_sessions())
         .with_vibe_context(
             crate::shared::config::load_config_or_default,
             crate::commands::agent::vibe::repo_identity_for_path,
@@ -806,32 +814,36 @@ mod tests {
         "/",
         "localhost..evil.com",
         None,
-        (StatusCode::FORBIDDEN, None, "")
+        StatusCode::FORBIDDEN,
+        None,
+        ""
     )]
     #[case::post_without_origin(
         "POST",
         "/api/x",
         "localhost",
         None,
-        (StatusCode::FORBIDDEN, None, "")
+        StatusCode::FORBIDDEN,
+        None,
+        ""
     )]
     #[case::matching_origin_reaches_api_router(
         "POST",
         "/api/x",
         "localhost",
         Some("http://localhost"),
-        (
-            StatusCode::NOT_FOUND,
-            Some("text/plain; charset=utf-8"),
-            "API route not found",
-        )
+        StatusCode::NOT_FOUND,
+        Some("text/plain; charset=utf-8"),
+        "API route not found"
     )]
     #[case::action_route_rejects_missing_origin(
         "POST",
         "/api/sessions/not-found/focus",
         "localhost",
         None,
-        (StatusCode::FORBIDDEN, None, "")
+        StatusCode::FORBIDDEN,
+        None,
+        ""
     )]
     #[tokio::test]
     async fn request_security_is_applied_by_the_router(
@@ -839,11 +851,15 @@ mod tests {
         #[case] uri: &str,
         #[case] host: &str,
         #[case] origin: Option<&str>,
-        #[case] expected: (StatusCode, Option<&str>, &str),
-        isolated_read_store: IsolatedReadStore,
+        #[case] expected_status: StatusCode,
+        #[case] expected_content_type: Option<&str>,
+        #[case] expected_body: &str,
     ) {
+        let sessions_dir = tempfile::tempdir().expect("temporary sessions directory should exist");
+        let read_store =
+            WatchWebReadStore::open(sessions_dir.path()).expect("watch-web reader should open");
         let response = app(
-            isolated_read_store.store,
+            read_store,
             watch::channel(false).1,
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,
@@ -859,9 +875,9 @@ mod tests {
         assert_eq!(
             response_snapshot(response).await,
             (
-                expected.0,
-                expected.1.map(str::to_owned),
-                expected.2.to_owned(),
+                expected_status,
+                expected_content_type.map(str::to_owned),
+                expected_body.to_owned(),
             )
         );
     }

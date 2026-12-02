@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 use super::open_connection;
@@ -149,6 +149,14 @@ pub(crate) fn watch_web_queued_prompts(
     }
 
     let connection = open_connection(sessions_dir)?;
+    watch_web_queued_prompts_from_connection(&connection, session_id)
+}
+
+pub(super) fn watch_web_queued_prompts_from_connection(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<Vec<WatchWebQueuedPrompt>> {
+    super::validate_session_id(session_id)?;
     let mut statement = connection.prepare(
         "SELECT id, message_id, content, attachments, action_event_kind, resolved, receiver_pid, sent_at
          FROM watch_web_queued_prompt

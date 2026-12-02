@@ -3,7 +3,9 @@ use std::path::Path;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 
-use super::database::{self, WatchWebPeerOutMessage};
+use super::database;
+#[cfg(test)]
+use super::database::WatchWebPeerOutMessage;
 
 pub(crate) fn insert_watch_web_peer_out_message_from(
     sessions_dir: &Path,
@@ -23,6 +25,7 @@ pub(crate) fn insert_watch_web_peer_out_message_from(
     )
 }
 
+#[cfg(test)]
 pub(crate) fn watch_web_peer_out_messages_from(
     sessions_dir: &Path,
     from_session_id: &str,

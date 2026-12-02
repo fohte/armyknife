@@ -134,6 +134,14 @@ pub(crate) fn agent_todos(sessions_dir: &Path, session_id: &str) -> Result<Vec<A
     }
 
     let connection = open_connection(sessions_dir)?;
+    agent_todos_from_connection(&connection, session_id)
+}
+
+pub(super) fn agent_todos_from_connection(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<Vec<AgentTodo>> {
+    validate_session_id(session_id)?;
     let mut statement = connection.prepare(
         "SELECT session_id, seq, title, detail, folded, added_folded, created_at, completed_at, resolution, withdrawal_reason, comment
          FROM agent_todo WHERE session_id = ?1 ORDER BY seq",

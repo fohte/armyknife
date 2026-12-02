@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use super::open_connection;
 
@@ -89,6 +89,7 @@ fn bump_peer_sender_revision(transaction: &Transaction<'_>, session_id: &str) ->
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn watch_web_peer_out_messages(
     sessions_dir: &Path,
     from_session_id: &str,
@@ -99,6 +100,14 @@ pub(crate) fn watch_web_peer_out_messages(
     }
 
     let connection = open_connection(sessions_dir)?;
+    watch_web_peer_out_messages_from_connection(&connection, from_session_id)
+}
+
+pub(super) fn watch_web_peer_out_messages_from_connection(
+    connection: &Connection,
+    from_session_id: &str,
+) -> Result<Vec<WatchWebPeerOutMessage>> {
+    super::validate_session_id(from_session_id)?;
     let mut statement = connection.prepare(
         "SELECT id, from_session_id, to_session_id, content, sent_at, failed
          FROM watch_web_peer_out_message

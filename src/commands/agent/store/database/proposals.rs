@@ -6,7 +6,7 @@ use super::resolution_lock::lock_resolution_file;
 use super::{bump_session_revision, open_connection, validate_session_id};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AgentProposal {
@@ -107,6 +107,14 @@ pub(crate) fn agent_proposals(sessions_dir: &Path, session_id: &str) -> Result<V
     }
 
     let connection = open_connection(sessions_dir)?;
+    agent_proposals_from_connection(&connection, session_id)
+}
+
+pub(super) fn agent_proposals_from_connection(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<Vec<AgentProposal>> {
+    validate_session_id(session_id)?;
     let mut statement = connection.prepare(
         "SELECT session_id, seq, body, created_at, answer, resolved_at, resolution, withdrawal_reason, comment
          FROM agent_proposal WHERE session_id = ?1 ORDER BY seq",

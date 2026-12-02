@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{open_connection, validate_session_id};
 
@@ -17,12 +17,21 @@ pub(crate) struct AgentFile {
     pub(crate) created_at: DateTime<Utc>,
 }
 
+#[cfg(test)]
 pub(crate) fn agent_files(sessions_dir: &Path, session_id: &str) -> Result<Vec<AgentFile>> {
     validate_session_id(session_id)?;
     if !sessions_dir.exists() {
         return Ok(Vec::new());
     }
     let connection = open_connection(sessions_dir)?;
+    agent_files_from_connection(&connection, session_id)
+}
+
+pub(super) fn agent_files_from_connection(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<Vec<AgentFile>> {
+    validate_session_id(session_id)?;
     let mut statement = connection.prepare(
         "SELECT id, position, name, caption, mime_type, size, created_at
          FROM agent_file WHERE session_id = ?1 ORDER BY created_at, position",

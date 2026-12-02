@@ -20,13 +20,11 @@ mod peer_out_messages;
 mod queued_prompts;
 mod todos;
 mod usage;
-mod watch_web_read_store;
-#[cfg(test)]
-mod web_ui_sessions;
 
 pub(crate) use archive::{ArchiveLogContext, archive_codex_thread_before_delete_with};
 pub(crate) use database::AgentFile;
 pub(crate) use database::ProposalResolution;
+pub(crate) use database::WatchWebReadStore;
 pub(crate) use database::WithdrawalReason;
 pub(crate) use database::check_unreported_stop;
 pub(crate) use database::set_watch_web_compacting;
@@ -43,9 +41,10 @@ pub(crate) use database::{
     DeferredStop, clear_deferred_stop, record_deferred_stop, take_mature_deferred_stops,
 };
 pub(crate) use peer_out_messages::insert_watch_web_peer_out_message_from;
+#[cfg(test)]
+pub(crate) use peer_out_messages::watch_web_peer_out_messages_from;
 pub(crate) use peer_out_messages::{
     insert_watch_web_peer_out_message, mark_watch_web_peer_out_message_delivered_from,
-    watch_web_peer_out_messages_from,
 };
 pub(crate) use queued_prompts::{
     claim_watch_web_launch_prompt_from, delete_watch_web_queued_prompts_from,
@@ -58,7 +57,6 @@ pub(crate) use queued_prompts::{
 };
 pub(crate) use todos::{resolve_agent_todo_at, resolve_agent_todo_from_at};
 pub(crate) use usage::record_usage_from;
-pub(crate) use watch_web_read_store::WatchWebReadStore;
 
 /// Threshold in seconds for sort stability.
 /// Sessions updated within this window are sorted by created_at instead,
@@ -527,9 +525,15 @@ pub fn list_all_sessions() -> Result<Vec<Session>> {
 
 /// Lists every non-archived, unreplaced session from a directory, including ended ones.
 pub(crate) fn list_all_sessions_from(sessions_dir: &Path) -> Result<Vec<Session>> {
-    Ok(watch_web_read_store::sort_and_filter_all_sessions(
+    Ok(sort_and_filter_all_sessions(
         database::all_unreplaced_sessions(sessions_dir)?,
     ))
+}
+
+fn sort_and_filter_all_sessions(mut sessions: Vec<Session>) -> Vec<Session> {
+    sessions.retain(|session| session.archived_at.is_none());
+    sort_sessions(&mut sessions);
+    sessions
 }
 
 pub(crate) fn all_session_rows_from(sessions_dir: &Path) -> Result<Vec<Session>> {
@@ -752,12 +756,9 @@ pub(crate) fn agent_todos(session_id: &str) -> Result<Vec<AgentTodo>> {
     agent_todos_from(&sessions_dir()?, session_id)
 }
 
+#[cfg(test)]
 pub(crate) fn agent_files_from(sessions_dir: &Path, session_id: &str) -> Result<Vec<AgentFile>> {
     database::agent_files(sessions_dir, session_id)
-}
-
-pub(crate) fn agent_files(session_id: &str) -> Result<Vec<AgentFile>> {
-    agent_files_from(&sessions_dir()?, session_id)
 }
 
 pub(crate) fn agent_file_from(

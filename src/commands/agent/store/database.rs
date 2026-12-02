@@ -38,7 +38,9 @@ mod web_state;
 mod withdrawal_reason;
 
 pub(crate) use agent_files::AgentFile;
-pub(crate) use agent_files::{agent_file, agent_files};
+pub(crate) use agent_files::agent_file;
+#[cfg(test)]
+pub(crate) use agent_files::agent_files;
 pub(crate) use agent_session_pane_binding::set_has_parent_agent_process;
 pub(crate) use decisions::{
     AgentDecision, AgentDecisionCounts, agent_decision_counts_by_session, agent_decisions,
@@ -53,9 +55,10 @@ pub(crate) use one_time_permissions::{
     revoke_permission_retry_approval,
 };
 pub(crate) use peer_out_messages::WatchWebPeerOutMessage;
+#[cfg(test)]
+pub(crate) use peer_out_messages::watch_web_peer_out_messages;
 pub(crate) use peer_out_messages::{
     insert_watch_web_peer_out_message, mark_watch_web_peer_out_message_delivered,
-    watch_web_peer_out_messages,
 };
 pub(crate) use permission_denied::{PermissionDeniedOperation, PermissionDeniedResolution};
 pub(crate) use permission_denied::{
@@ -97,7 +100,7 @@ pub(crate) use todos::{
     resolve_agent_todo_at, resolve_agent_todo_at_with_reason, set_agent_todo_folded,
 };
 pub(crate) use unreported_stop_checks::check_unreported_stop;
-pub(crate) use watch_web_reader::WatchWebReadConnection;
+pub(crate) use watch_web_reader::WatchWebReadStore;
 pub(crate) use web_state::WatchWebSessionState;
 pub(crate) use web_state::set_watch_web_compacting;
 pub(super) use web_state::{
