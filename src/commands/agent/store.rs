@@ -2066,6 +2066,80 @@ mod tests {
         }
 
         #[rstest]
+        fn pane_close_does_not_overwrite_a_newer_session_snapshot(
+            temp_session_dir: TempSessionDir,
+        ) {
+            let session_id = "review-pane-close-race";
+            let mut session = create_test_session(session_id);
+            session.status = SessionStatus::Ended;
+            session.tmux_info = Some(TmuxInfo {
+                session_name: "fixture-session".to_string(),
+                window_name: "fixture-window".to_string(),
+                window_index: 0,
+                pane_id: "%42".to_string(),
+                socket_path: Some("/fixture/tmux.sock".to_string()),
+            });
+            session
+                .pending_human_review_ids
+                .insert("fixture-review".to_string());
+            save_session_to(&temp_session_dir.sessions_path, &session)
+                .expect("session should be stored");
+            set_review_document_queue_from(
+                &temp_session_dir.sessions_path,
+                session_id,
+                &StoredReviewDocumentQueue::Managed(Some("fixture-review".to_string())),
+            )
+            .expect("managed queue state should be stored");
+
+            let session_updated = std::cell::Cell::new(false);
+            archive::cleanup_stale_sessions_in_with_archive_at(
+                &temp_session_dir.sessions_path,
+                |_| {
+                    if !session_updated.replace(true) {
+                        let mut current =
+                            load_session_from(&temp_session_dir.sessions_path, session_id)
+                                .expect("session lookup should succeed")
+                                .expect("session should exist");
+                        current
+                            .tmux_info
+                            .as_mut()
+                            .expect("tmux info should exist")
+                            .pane_id = "%43".to_string();
+                        save_session_to(&temp_session_dir.sessions_path, &current)
+                            .expect("updated session should be stored");
+                        set_review_document_queue_from(
+                            &temp_session_dir.sessions_path,
+                            session_id,
+                            &StoredReviewDocumentQueue::Managed(Some("new-review".to_string())),
+                        )
+                        .expect("new queue state should be stored");
+                    }
+                    Some(false)
+                },
+                mock_cwd_always_exists,
+                Utc::now(),
+                |_| Ok(()),
+            )
+            .expect("cleanup should succeed");
+
+            assert_eq!(
+                (
+                    load_session_from(&temp_session_dir.sessions_path, session_id)
+                        .expect("session should load")
+                        .and_then(|session| session.tmux_info.map(|info| info.pane_id)),
+                    review_document_queue_from(&temp_session_dir.sessions_path, session_id)
+                        .expect("review queue should load"),
+                ),
+                (
+                    Some("%43".to_string()),
+                    Some(StoredReviewDocumentQueue::Managed(Some(
+                        "new-review".to_string(),
+                    ))),
+                ),
+            );
+        }
+
+        #[rstest]
         #[case::running(SessionStatus::Running)]
         #[case::paused(SessionStatus::Paused)]
         fn archives_session_with_dead_pane(

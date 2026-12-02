@@ -213,9 +213,16 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
     let is_agent_session = own_session_id.is_some();
     let sessions_dir = store::sessions_dir()?;
     let initialization_sessions_dir = sessions_dir.clone();
+    let initialization_span = tracing::info_span!(
+        "agent.watch_web.review_queue",
+        run_id = %short_run_id(),
+        session = own_session_id.as_deref().unwrap_or("none"),
+    );
+    let blocking_span = initialization_span.clone();
     async {
         match tokio::task::spawn_blocking(move || {
-            review_document_queue::initialize(&initialization_sessions_dir)
+            blocking_span
+                .in_scope(|| review_document_queue::initialize(&initialization_sessions_dir))
         })
         .await
         {
@@ -230,11 +237,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
             ),
         }
     }
-    .instrument(tracing::info_span!(
-        "agent.watch_web.review_queue",
-        run_id = %short_run_id(),
-        session = own_session_id.as_deref().unwrap_or("none"),
-    ))
+    .instrument(initialization_span)
     .await;
     let session_store_watcher = SessionStoreWatcher::start_or_warn(&sessions_dir);
     let session_store_watcher_available = session_store_watcher.is_some();

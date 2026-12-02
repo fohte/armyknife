@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::Result;
@@ -151,6 +151,19 @@ where
 
     let retention = TimeDelta::days(super::ENDED_SESSION_RETENTION_DAYS);
     let sessions = super::database::all_sessions(dir)?;
+    let review_queue_session_ids = sessions
+        .iter()
+        .filter(|session| !session.pending_human_review_ids.is_empty())
+        .map(|session| session.session_id.clone())
+        .collect::<Vec<_>>();
+    let stored_review_queues =
+        match super::review_document_queues_from(dir, &review_queue_session_ids) {
+            Ok(queues) => queues,
+            Err(error) => {
+                warn_cleanup_entry_failure("all", "load_review_document_queues", &error);
+                HashMap::new()
+            }
+        };
     let vibe_inheritance_ancestors = vibe_inheritance_ancestors(&sessions, now, retention);
     let mut changed_any = false;
 
@@ -188,7 +201,8 @@ where
             crate::shared::cleanup::withdraw_ended_session_cards(dir, session_id);
         }
         if pane_gone
-            && !session.pending_human_review_ids.is_empty()
+            && let Some(state) = unavailable_review_document_queue(session)
+            && stored_review_queues.get(session_id) != Some(&state)
             && let Err(error) = record_unavailable_review_document_queue(dir, session)
         {
             warn_cleanup_entry_failure(
@@ -203,6 +217,7 @@ where
 }
 
 fn record_unavailable_review_document_queue(dir: &Path, session: &Session) -> Result<()> {
+    let _queue_lock = super::lock_review_document_queue_from(dir, &session.session_id)?;
     let Some(current_session) = super::load_session_from(dir, &session.session_id)? else {
         return Ok(());
     };
@@ -212,16 +227,27 @@ fn record_unavailable_review_document_queue(dir: &Path, session: &Session) -> Re
     {
         return Ok(());
     }
-    let Some(info) = current_session.tmux_info else {
+    let Some(state) = unavailable_review_document_queue(&current_session) else {
         return Ok(());
     };
-
-    let state = super::StoredReviewDocumentQueue::Unavailable {
-        pane_id: info.pane_id,
-        session_status: current_session.status.display_name().to_string(),
-        socket_path: info.socket_path,
-    };
+    if super::review_document_queue_from(dir, &session.session_id)?.as_ref() == Some(&state) {
+        return Ok(());
+    }
     super::set_review_document_queue_from(dir, &session.session_id, &state)
+}
+
+fn unavailable_review_document_queue(
+    session: &Session,
+) -> Option<super::StoredReviewDocumentQueue> {
+    let info = session.tmux_info.as_ref()?;
+    if session.pending_human_review_ids.is_empty() {
+        return None;
+    }
+    Some(super::StoredReviewDocumentQueue::Unavailable {
+        pane_id: info.pane_id.clone(),
+        session_status: session.status.display_name().to_string(),
+        socket_path: info.socket_path.clone(),
+    })
 }
 
 fn vibe_inheritance_ancestors(

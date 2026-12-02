@@ -3,7 +3,10 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
-use super::{CRIT_KEY, QueueRuntime, QueueState, Review, ReviewDocumentQueue};
+use super::{
+    CRIT_KEY, QueueRuntime, QueueState, Review, ReviewDocumentQueue, ReviewQueueStateReader,
+    ReviewQueueTmux,
+};
 use crate::commands::agent::crit::toggle::{LiveCritPaneRuntime, show_review_pane};
 use crate::commands::agent::store;
 use crate::commands::agent::store::StoredReviewDocumentQueue;
@@ -31,29 +34,6 @@ pub(crate) struct LiveQueueRuntime {
     session_id: String,
     sessions_dir: Option<PathBuf>,
     tmux: Arc<dyn ReviewQueueTmux>,
-}
-
-pub(crate) trait ReviewQueueStateReader: Send + Sync {
-    fn get_pane_option(&self, pane_id: &str, option: &str) -> Option<String>;
-    fn get_pane_option_for_socket(
-        &self,
-        socket_path: Option<&str>,
-        pane_id: &str,
-        option: &str,
-    ) -> Option<String>;
-    fn is_pane_alive_for_socket(&self, socket_path: Option<&str>, pane_id: &str) -> Result<bool>;
-}
-
-pub(crate) trait ReviewQueueTmux: ReviewQueueStateReader {
-    fn set_pane_option(&self, pane_id: &str, option: &str, value: &str) -> Result<()>;
-    fn run_tmux(&self, args: &[&str]) -> Result<()>;
-    fn find_crit_panes_for_parent(&self, parent: &str) -> Result<Vec<String>>;
-    fn find_editor_panes_for_parent(&self, parent: &str) -> Result<Vec<String>>;
-    fn editor_alive(&self, session: &str) -> Result<bool>;
-    fn close_crit_pane(&self, pane_id: &str) -> Result<()>;
-    fn kill_pane(&self, pane_id: &str) -> Result<()>;
-    fn focus_pane(&self, pane_id: &str) -> Result<()>;
-    fn open_editor_pane(&self, spec: tmux::EditorPaneSpec<'_>) -> Result<()>;
 }
 
 pub(crate) struct SystemReviewQueueTmux;
@@ -121,7 +101,6 @@ impl ReviewQueueTmux for SystemReviewQueueTmux {
     }
 }
 
-// Keep the response boundary injectable so tests can detect future pane probes.
 pub(crate) fn review_document_queue(
     session: &Session,
     stored_queue: Option<StoredReviewDocumentQueue>,

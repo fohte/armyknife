@@ -3,15 +3,37 @@
 
 mod live;
 
+use crate::infra::tmux;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-#[cfg(test)]
-pub(crate) use live::ReviewQueueTmux;
 pub(crate) use live::{
-    LiveQueueRuntime, ReviewQueueStateReader, SystemReviewQueueTmux, import_review_document_queue,
+    LiveQueueRuntime, SystemReviewQueueTmux, import_review_document_queue,
     load_review_document_queue, review_document_queue,
 };
+
+pub(crate) trait ReviewQueueStateReader: Send + Sync {
+    fn get_pane_option(&self, pane_id: &str, option: &str) -> Option<String>;
+    fn get_pane_option_for_socket(
+        &self,
+        socket_path: Option<&str>,
+        pane_id: &str,
+        option: &str,
+    ) -> Option<String>;
+    fn is_pane_alive_for_socket(&self, socket_path: Option<&str>, pane_id: &str) -> Result<bool>;
+}
+
+pub(crate) trait ReviewQueueTmux: ReviewQueueStateReader {
+    fn set_pane_option(&self, pane_id: &str, option: &str, value: &str) -> Result<()>;
+    fn run_tmux(&self, args: &[&str]) -> Result<()>;
+    fn find_crit_panes_for_parent(&self, parent: &str) -> Result<Vec<String>>;
+    fn find_editor_panes_for_parent(&self, parent: &str) -> Result<Vec<String>>;
+    fn editor_alive(&self, session: &str) -> Result<bool>;
+    fn close_crit_pane(&self, pane_id: &str) -> Result<()>;
+    fn kill_pane(&self, pane_id: &str) -> Result<()>;
+    fn focus_pane(&self, pane_id: &str) -> Result<()>;
+    fn open_editor_pane(&self, spec: tmux::EditorPaneSpec<'_>) -> Result<()>;
+}
 
 pub(crate) const CRIT_KEY: &str = "crit";
 
