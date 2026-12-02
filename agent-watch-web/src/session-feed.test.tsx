@@ -595,6 +595,10 @@ const invalidSessionCases: {
     overrides: { reviewDocumentCount: 1.5 },
   },
   {
+    name: 'a non-boolean until-done needs-action marker',
+    overrides: { untilDoneNeedsAction: 'true' },
+  },
+  {
     name: 'a string review document count',
     overrides: { reviewDocumentCount: '2' },
   },
@@ -683,45 +687,51 @@ it.each([
       taskId: 'sample-task-id',
       targets: [untilDoneTarget],
     },
+    untilDoneNeedsAction: true,
   },
   {
     name: 'an idle state without targets',
     untilDone: { waiting: false, targets: [] },
+    untilDoneNeedsAction: undefined,
   },
-])('accepts $name in the session feed', async ({ untilDone }) => {
-  const source = new FakeEventSource()
-  const received = deferred<undefined>()
-  const waitingSession = {
-    ...session('sample-session', 'Sample session', 18),
-    untilDone,
-  }
-  const responses: unknown[] = []
-  const stop = startSessionFeed(
-    (response) => {
-      responses.push(response)
-      received.resolve(undefined)
-    },
-    () => {},
-    {
-      fetcher: vi
-        .fn<typeof fetch>()
-        .mockResolvedValue(
-          jsonResponse({ revision: 1, sessions: [waitingSession] }),
-        ),
-      createEventSource: () => source,
-    },
-  )
+])(
+  'accepts $name in the session feed',
+  async ({ untilDone, untilDoneNeedsAction }) => {
+    const source = new FakeEventSource()
+    const received = deferred<undefined>()
+    const waitingSession = {
+      ...session('sample-session', 'Sample session', 18),
+      untilDone,
+      ...(untilDoneNeedsAction === undefined ? {} : { untilDoneNeedsAction }),
+    }
+    const responses: unknown[] = []
+    const stop = startSessionFeed(
+      (response) => {
+        responses.push(response)
+        received.resolve(undefined)
+      },
+      () => {},
+      {
+        fetcher: vi
+          .fn<typeof fetch>()
+          .mockResolvedValue(
+            jsonResponse({ revision: 1, sessions: [waitingSession] }),
+          ),
+        createEventSource: () => source,
+      },
+    )
 
-  await received.promise
-  stop()
+    await received.promise
+    stop()
 
-  expect(responses).toEqual([
-    {
-      revision: 1,
-      sessions: [waitingSession],
-    },
-  ])
-})
+    expect(responses).toEqual([
+      {
+        revision: 1,
+        sessions: [waitingSession],
+      },
+    ])
+  },
+)
 
 it('coalesces session events and refreshes when the stream reconnects', async () => {
   vi.useFakeTimers()
