@@ -67,6 +67,7 @@ mod tests {
     use std::path::Path;
 
     use anyhow::Result;
+    use rstest::rstest;
     use rusqlite::Connection;
 
     use super::{ConnectionSlot, ErrorCode};
@@ -75,53 +76,60 @@ mod tests {
         Connection::open_in_memory().map_err(Into::into)
     }
 
-    #[test]
-    fn keeps_connection_after_a_data_conversion_error() {
-        let slot = ConnectionSlot::new(Path::new("fixture"), open_test_connection);
-        let conversion_failed = slot
-            .with(|connection| {
-                connection.execute_batch("CREATE TEMP TABLE connection_marker")?;
-                connection.query_row("SELECT 1", [], |_| {
-                    Err(rusqlite::Error::FromSqlConversionFailure(
-                        0,
-                        rusqlite::types::Type::Integer,
-                        Box::new(std::io::Error::other("fixture decode failure")),
-                    ))
-                })?;
-                Ok(())
-            })
-            .is_err();
-        let marker_count = slot
-            .with(|connection| {
-                connection
-                    .query_row(
-                        "SELECT COUNT(*) FROM sqlite_temp_master WHERE name = 'connection_marker'",
-                        [],
-                        |row| row.get::<_, i64>(0),
-                    )
-                    .map_err(Into::into)
-            })
-            .map_err(|error| error.to_string());
-
-        assert_eq!((conversion_failed, marker_count), (true, Ok(1)));
+    fn data_conversion_error() -> rusqlite::Error {
+        rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Integer,
+            Box::new(std::io::Error::other("fixture decode failure")),
+        )
     }
 
-    #[test]
-    fn reopens_after_a_connection_failure() {
+    fn database_busy_error() -> rusqlite::Error {
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error {
+                code: ErrorCode::DatabaseBusy,
+                extended_code: rusqlite::ffi::SQLITE_BUSY,
+            },
+            None,
+        )
+    }
+
+    fn database_locked_error() -> rusqlite::Error {
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error {
+                code: ErrorCode::DatabaseLocked,
+                extended_code: rusqlite::ffi::SQLITE_LOCKED,
+            },
+            None,
+        )
+    }
+
+    fn connection_failure_error() -> rusqlite::Error {
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error {
+                code: ErrorCode::SystemIoFailure,
+                extended_code: rusqlite::ffi::SQLITE_IOERR,
+            },
+            None,
+        )
+    }
+
+    #[rstest]
+    #[case::data_conversion_error(data_conversion_error(), 1)]
+    #[case::database_busy(database_busy_error(), 1)]
+    #[case::database_locked(database_locked_error(), 1)]
+    #[case::connection_failure(connection_failure_error(), 0)]
+    fn keeps_or_reopens_connection_for_the_error_kind(
+        #[case] error: rusqlite::Error,
+        #[case] expected_marker_count: i64,
+    ) {
         let slot = ConnectionSlot::new(Path::new("fixture"), open_test_connection);
-        let connection_failed = slot
-            .with::<()>(|connection| {
-                connection.execute_batch("CREATE TEMP TABLE connection_marker")?;
-                Err(rusqlite::Error::SqliteFailure(
-                    rusqlite::ffi::Error {
-                        code: ErrorCode::SystemIoFailure,
-                        extended_code: rusqlite::ffi::SQLITE_IOERR,
-                    },
-                    None,
-                )
-                .into())
-            })
-            .is_err();
+        slot.with(|connection| {
+            connection.execute_batch("CREATE TEMP TABLE connection_marker (id INTEGER)")?;
+            Ok(())
+        })
+        .expect("test connection should be initialized");
+        let read_failed = slot.with::<()>(|_| Err(error.into())).is_err();
         let marker_count = slot
             .with(|connection| {
                 connection
@@ -134,6 +142,9 @@ mod tests {
             })
             .map_err(|error| error.to_string());
 
-        assert_eq!((connection_failed, marker_count), (true, Ok(0)));
+        assert_eq!(
+            (read_failed, marker_count),
+            (true, Ok(expected_marker_count))
+        );
     }
 }
