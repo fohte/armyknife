@@ -20,6 +20,7 @@ mod archive;
 mod database;
 mod peer_out_messages;
 mod queued_prompts;
+mod review_state;
 mod todos;
 mod usage;
 
@@ -55,6 +56,7 @@ pub(crate) use queued_prompts::{
     watch_web_queued_prompt_message_id_exists_from, watch_web_queued_prompt_resend_message_id_from,
     watch_web_queued_prompts_from,
 };
+pub(crate) use review_state::record_review_state;
 pub(crate) use todos::{resolve_agent_todo_at, resolve_agent_todo_from_at};
 pub(crate) use usage::record_usage_from;
 
@@ -147,15 +149,6 @@ pub fn load_session(session_id: &str) -> Result<Option<Session>> {
 /// Allows testing with temporary directories.
 pub(crate) fn load_session_from(sessions_dir: &Path, session_id: &str) -> Result<Option<Session>> {
     database::load_session(sessions_dir, session_id)
-}
-
-pub(crate) fn record_review_state(
-    session_id: &str,
-    pane_id: &str,
-    managed: bool,
-    shown: Option<&str>,
-) -> Result<()> {
-    database::record_review_state(&sessions_dir()?, session_id, pane_id, managed, shown)
 }
 
 pub(crate) fn load_hook_session_state_from(

@@ -57,7 +57,7 @@ mod tests {
             Some("fixture-review"),
         )
         .expect("initial review state should be recorded");
-        record_review_state(sessions_dir.path(), session_id, "%7", managed, shown)
+        record_review_state(sessions_dir.path(), session_id, "%8", managed, shown)
             .expect("review state should be recorded");
 
         let connection = open_connection(sessions_dir.path()).expect("database should open");
@@ -81,10 +81,45 @@ mod tests {
             actual,
             (
                 session_id.to_string(),
-                "%7".to_string(),
+                "%8".to_string(),
                 managed,
                 shown.map(str::to_string),
             ),
         );
+    }
+
+    #[rstest]
+    fn deleting_a_session_removes_its_review_state(sessions_dir: TempDir) {
+        let session_id = "fixture-session";
+        let connection = open_connection(sessions_dir.path()).expect("database should open");
+        connection
+            .execute(
+                "INSERT INTO sessions (session_id, data, rev) VALUES (?1, '{}', 0)",
+                [session_id],
+            )
+            .expect("session should be inserted");
+        drop(connection);
+
+        record_review_state(
+            sessions_dir.path(),
+            session_id,
+            "%7",
+            true,
+            Some("fixture-review"),
+        )
+        .expect("review state should be recorded");
+        let connection = open_connection(sessions_dir.path()).expect("database should reopen");
+        connection
+            .execute("DELETE FROM sessions WHERE session_id = ?1", [session_id])
+            .expect("session should be deleted");
+        let actual = connection
+            .query_row(
+                "SELECT COUNT(*) FROM agent_review_state WHERE session_id = ?1",
+                [session_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .expect("review state count should be queryable");
+
+        assert_eq!(actual, 0);
     }
 }
