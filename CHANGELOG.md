@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1060](https://github.com/fohte/armyknife/compare/v0.1.1059...v0.1.1060) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** filter relay sessions ([#2560](https://github.com/fohte/armyknife/issues/2560)) ([9a8e323](https://github.com/fohte/armyknife/commit/9a8e3234d8b3d2e94916e5b1f5d1264321a74779))
+
 ## [0.1.1059](https://github.com/fohte/armyknife/compare/v0.1.1058...v0.1.1059) (2026-12-02)
 
 
