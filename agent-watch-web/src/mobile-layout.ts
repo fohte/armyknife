@@ -48,12 +48,44 @@ export function useMobileLayout() {
         `${String(viewport.height)}px`,
       )
     }
+    const isEditableElement = (
+      target: EventTarget | null,
+    ): target is HTMLElement =>
+      target instanceof HTMLElement &&
+      (target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target.isContentEditable)
+    let focusOutFrame: number | null = null
+    const handleFocusOut = (event: FocusEvent) => {
+      if (
+        !isEditableElement(event.target) ||
+        isEditableElement(event.relatedTarget)
+      ) {
+        return
+      }
+
+      if (focusOutFrame !== null) {
+        window.cancelAnimationFrame(focusOutFrame)
+      }
+      focusOutFrame = window.requestAnimationFrame(() => {
+        focusOutFrame = null
+        window.scrollTo(0, 0)
+        updateViewport()
+      })
+    }
     updateViewport()
     viewport.addEventListener('resize', updateViewport)
     viewport.addEventListener('scroll', updateViewport)
+    window.addEventListener('scroll', updateViewport)
+    document.addEventListener('focusout', handleFocusOut)
     return () => {
       viewport.removeEventListener('resize', updateViewport)
       viewport.removeEventListener('scroll', updateViewport)
+      window.removeEventListener('scroll', updateViewport)
+      document.removeEventListener('focusout', handleFocusOut)
+      if (focusOutFrame !== null) {
+        window.cancelAnimationFrame(focusOutFrame)
+      }
       root.style.removeProperty('--mobile-viewport-top')
       root.style.removeProperty('--mobile-viewport-height')
       delete root.dataset['mobileLayout']

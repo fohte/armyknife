@@ -3881,6 +3881,75 @@ it('resizes the mobile shell with the visual viewport', () => {
   })
 })
 
+it('resets the mobile viewport after an editable element loses focus', () => {
+  const visualViewport = window.visualViewport
+  if (visualViewport === null) {
+    throw new Error('Expected a visual viewport')
+  }
+  let viewportHeight = 420
+  let viewportTop = 180
+  let scrollY = 320
+  let focusOutFrame: FrameRequestCallback | null = null
+  vi.spyOn(visualViewport, 'height', 'get').mockImplementation(
+    () => viewportHeight,
+  )
+  vi.spyOn(visualViewport, 'offsetTop', 'get').mockImplementation(
+    () => viewportTop,
+  )
+  vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => scrollY)
+  const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation((_x, y) => {
+    scrollY = y
+  })
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    focusOutFrame = callback
+    return 1
+  })
+  renderApp()
+  act(() => {
+    setMobileViewport(true)
+  })
+
+  const input = document.createElement('textarea')
+  document.body.append(input)
+  const staleViewport = {
+    top: document.documentElement.style.getPropertyValue(
+      '--mobile-viewport-top',
+    ),
+    height: document.documentElement.style.getPropertyValue(
+      '--mobile-viewport-height',
+    ),
+  }
+  viewportHeight = 800
+  viewportTop = 0
+  act(() => {
+    input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+  })
+  act(() => {
+    focusOutFrame?.(0)
+  })
+
+  const snapshot = () => ({
+    staleViewport,
+    scrollY: window.scrollY,
+    scrollTo: scrollTo.mock.calls,
+    viewport: {
+      top: document.documentElement.style.getPropertyValue(
+        '--mobile-viewport-top',
+      ),
+      height: document.documentElement.style.getPropertyValue(
+        '--mobile-viewport-height',
+      ),
+    },
+  })
+  expect(snapshot()).toEqual({
+    staleViewport: { top: '180px', height: '420px' },
+    scrollY: 0,
+    scrollTo: [[0, 0]],
+    viewport: { top: '0px', height: '800px' },
+  })
+  input.remove()
+})
+
 it('opens a Later session from its mobile Starred chip', () => {
   renderApp()
   publishSessions({
