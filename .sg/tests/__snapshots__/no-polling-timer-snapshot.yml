@@ -70,6 +70,42 @@ snapshots:
         style: secondary
         start: 77
         end: 138
+  "async fn poll_interval_at_in_select() {\n    loop {\n        tokio::select! {\n            _ = tokio::time::interval_at(start, period).tick() => {}\n        }\n    }\n}\n":
+    labels:
+      - source: |-
+          tokio::select! {
+                      _ = tokio::time::interval_at(start, period).tick() => {}
+                  }
+        style: primary
+        start: 59
+        end: 154
+      - source: |-
+          loop {
+                  tokio::select! {
+                      _ = tokio::time::interval_at(start, period).tick() => {}
+                  }
+              }
+        style: secondary
+        start: 44
+        end: 160
+  "async fn poll_interval_in_select() {\n    loop {\n        tokio::select! {\n            _ = tokio::time::interval(period).tick() => {}\n        }\n    }\n}\n":
+    labels:
+      - source: |-
+          tokio::select! {
+                      _ = tokio::time::interval(period).tick() => {}
+                  }
+        style: primary
+        start: 56
+        end: 141
+      - source: |-
+          loop {
+                  tokio::select! {
+                      _ = tokio::time::interval(period).tick() => {}
+                  }
+              }
+        style: secondary
+        start: 41
+        end: 147
   "fn poll() {\n    for _ in 0..3 {\n        std::thread::sleep(Duration::from_millis(10));\n    }\n}\n":
     labels:
       - source: std::thread::sleep(Duration::from_millis(10))

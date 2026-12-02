@@ -72,3 +72,19 @@ invalid:
             }
         }
     }
+  - |
+    async fn poll_interval_in_select() {
+        loop {
+            tokio::select! {
+                _ = tokio::time::interval(period).tick() => {}
+            }
+        }
+    }
+  - |
+    async fn poll_interval_at_in_select() {
+        loop {
+            tokio::select! {
+                _ = tokio::time::interval_at(start, period).tick() => {}
+            }
+        }
+    }
