@@ -173,6 +173,28 @@ it('shows needs-action and recent sessions without special starred or work-type 
   ])
 })
 
+it('lists an ended needs-action session under Recent only', () => {
+  const endedSession = {
+    ...session('ended-session', 'Ended session', 'needs_action', null, 'alpha'),
+    isEnded: true,
+  }
+
+  expect(
+    buildCommandPaletteGroups([endedSession], '', 'all', ['ended-session']).map(
+      (group) => ({
+        heading: group.heading,
+        itemIds: group.items.map((item) => item.id),
+      }),
+    ),
+  ).toEqual([
+    { heading: 'RECENT', itemIds: ['ended-session'] },
+    {
+      heading: 'COMMANDS',
+      itemIds: ['new-session', 'switch-board', 'close-done'],
+    },
+  ])
+})
+
 it('finds starred and work-type sessions in search results', () => {
   const starred = {
     ...session('starred', 'Starred session', 'needs_action', null, 'alpha'),

@@ -241,7 +241,10 @@ export function buildCommandPaletteGroups(
       sessions.map((session) => [session.id, session] as const),
     )
     const needsAction = sessions
-      .filter((session) => session.category === 'needs_action')
+      .filter(
+        (session) =>
+          session.category === 'needs_action' && session.isEnded !== true,
+      )
       .slice(0, 3)
       .map(sessionItem)
     const displayedSessionIds = new Set(
