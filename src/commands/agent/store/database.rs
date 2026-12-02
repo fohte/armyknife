@@ -27,6 +27,7 @@ mod proposals;
 mod queued_prompts;
 mod replacements;
 mod resolution_lock;
+mod review_state;
 mod session_closures;
 mod todos;
 mod unreported_stop_checks;
@@ -82,6 +83,7 @@ pub(crate) use replacements::{
     all_unreplaced_sessions, all_unreplaced_sessions_from_connection, resolve_current_session_id,
     save_rewind_sessions, sessions_with_web_ui_registrations_from_connection,
 };
+pub(crate) use review_state::record_review_state;
 pub(crate) use session_closures::{clear_session_closed, mark_session_closed};
 #[cfg(test)]
 pub(crate) use todos::resolve_agent_todo;

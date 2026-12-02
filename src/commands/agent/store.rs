@@ -149,6 +149,15 @@ pub(crate) fn load_session_from(sessions_dir: &Path, session_id: &str) -> Result
     database::load_session(sessions_dir, session_id)
 }
 
+pub(crate) fn record_review_state(
+    session_id: &str,
+    pane_id: &str,
+    managed: bool,
+    shown: Option<&str>,
+) -> Result<()> {
+    database::record_review_state(&sessions_dir()?, session_id, pane_id, managed, shown)
+}
+
 pub(crate) fn load_hook_session_state_from(
     sessions_dir: &Path,
     session_id: &str,

@@ -98,6 +98,17 @@ fn set_or_unset(pane_id: &str, option: &str, value: Option<&str>) -> Result<()> 
     Ok(())
 }
 
+fn record_review_state(pane_id: &str) -> Result<()> {
+    let Some(session_id) = resolve_session_option(|option| tmux::get_pane_option(pane_id, option))
+    else {
+        return Ok(());
+    };
+    let shown = tmux::get_pane_option(pane_id, SHOWN_OPTION);
+    let managed = shown.is_some() || tmux::get_pane_option(pane_id, EDITORS_OPTION).is_some();
+    store::record_review_state(&session_id, pane_id, managed, shown.as_deref())?;
+    Ok(())
+}
+
 impl QueueRuntime for LiveQueueRuntime {
     fn editors(&self, parent: &str) -> Result<Vec<Review>> {
         let Some(json) = tmux::get_pane_option(parent, EDITORS_OPTION) else {
@@ -111,7 +122,8 @@ impl QueueRuntime for LiveQueueRuntime {
             .then(|| serde_json::to_string(editors))
             .transpose()
             .context("failed to serialize the registered editor reviews")?;
-        set_or_unset(parent, EDITORS_OPTION, json.as_deref())
+        set_or_unset(parent, EDITORS_OPTION, json.as_deref())?;
+        record_review_state(parent)
     }
 
     fn editor_alive(&self, session: &str) -> Result<bool> {
@@ -131,7 +143,8 @@ impl QueueRuntime for LiveQueueRuntime {
 
     fn set_state(&self, parent: &str, state: &QueueState) -> Result<()> {
         set_or_unset(parent, SHOWN_OPTION, state.shown.as_deref())?;
-        set_or_unset(parent, LAST_OPTION, state.last.as_deref())
+        set_or_unset(parent, LAST_OPTION, state.last.as_deref())?;
+        record_review_state(parent)
     }
 
     fn is_displayed(&self, parent: &str) -> Result<bool> {
