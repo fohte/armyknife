@@ -43,6 +43,7 @@ use clap::Args;
 use include_dir::Dir;
 use tokio::net::TcpListener;
 use tower_http::compression::CompressionLayer;
+use tracing::Instrument;
 
 use super::browser;
 use super::error::CcError;
@@ -51,6 +52,7 @@ use crate::commands::agent::types::Session;
 use crate::commands::agent::watch_web::session_enrichment::SessionEnrichmentCache;
 use crate::infra::tq::{TqEvent, TqEventSubscription};
 use crate::shared::env_var::EnvVars;
+use crate::shared::log::short_run_id;
 use session_store_watcher::SessionStoreWatcher;
 
 #[derive(Args, Clone, PartialEq, Eq)]
@@ -211,21 +213,29 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
     let is_agent_session = own_session_id.is_some();
     let sessions_dir = store::sessions_dir()?;
     let initialization_sessions_dir = sessions_dir.clone();
-    match tokio::task::spawn_blocking(move || {
-        review_document_queue::initialize(&initialization_sessions_dir)
-    })
-    .await
-    {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => tracing::warn!(
-            event = "agent.watch_web.review_queue.initialize_failed",
-            error = %error,
-        ),
-        Err(error) => tracing::warn!(
-            event = "agent.watch_web.review_queue.initialize_task_failed",
-            error = %error,
-        ),
+    async {
+        match tokio::task::spawn_blocking(move || {
+            review_document_queue::initialize(&initialization_sessions_dir)
+        })
+        .await
+        {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::warn!(
+                event = "agent.watch_web.review_queue.initialize_failed",
+                error = %error,
+            ),
+            Err(error) => tracing::warn!(
+                event = "agent.watch_web.review_queue.initialize_task_failed",
+                error = %error,
+            ),
+        }
     }
+    .instrument(tracing::info_span!(
+        "agent.watch_web.review_queue",
+        run_id = %short_run_id(),
+        session = own_session_id.as_deref().unwrap_or("none"),
+    ))
+    .await;
     let session_store_watcher = SessionStoreWatcher::start_or_warn(&sessions_dir);
     let session_store_watcher_available = session_store_watcher.is_some();
 

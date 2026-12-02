@@ -10,6 +10,7 @@ use crate::commands::agent::store::StoredReviewDocumentQueue;
 use crate::commands::agent::types::{Session, resolve_session_option};
 use crate::commands::agent::{display_label, repo_name};
 use crate::infra::tmux;
+use crate::shared::log::short_run_id;
 
 /// Registered editor reviews of an agent pane, as JSON.
 const EDITORS_OPTION: &str = "@armyknife-review-editors";
@@ -120,6 +121,7 @@ impl ReviewQueueTmux for SystemReviewQueueTmux {
     }
 }
 
+// Keep the response boundary injectable so tests can detect future pane probes.
 pub(crate) fn review_document_queue(
     session: &Session,
     stored_queue: Option<StoredReviewDocumentQueue>,
@@ -276,6 +278,12 @@ impl QueueRuntime for LiveQueueRuntime {
         _parent: &str,
         operation: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
+        let span = tracing::info_span!(
+            "agent.review_queue",
+            run_id = %short_run_id(),
+            session = %self.session_id,
+        );
+        let _entered = span.enter();
         let _lock = self.session_store_dir().and_then(|sessions_dir| {
             store::lock_review_document_queue_from(&sessions_dir, &self.session_id)
         })?;
