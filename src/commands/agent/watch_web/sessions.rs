@@ -15,6 +15,7 @@ use super::interrupted::interrupted_session_ids;
 use super::session_enrichment::{
     SessionEnrichmentCache, SessionPullRequestInfo, SessionTaskMetadata,
 };
+use crate::commands::agent::bg_tasks;
 use crate::commands::agent::proposal::ProposalBody;
 use crate::commands::agent::review_queue::{ReviewDocumentQueue, review_document_queue};
 use crate::commands::agent::session_status;
@@ -892,14 +893,30 @@ async fn list_sessions<S: SessionSource>(
 
 fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<SessionSnapshot> {
     let mut all_sessions = read_store.list_all_sessions()?;
-    let mut sessions = all_sessions
+    let session_ids = all_sessions
+        .iter()
+        .map(|session| session.session_id.as_str())
+        .collect::<Vec<_>>();
+    let pending_sessions = bg_tasks::tasks_dir().and_then(|tasks_root| {
+        bg_tasks::pending_marker_sessions_in(&tasks_root, &session_ids)
+            .map(|pending_sessions| (tasks_root, pending_sessions))
+    });
+    for session in &mut all_sessions {
+        match &pending_sessions {
+            Ok((tasks_root, pending_sessions))
+                if pending_sessions.contains(&session.session_id) =>
+            {
+                session_status::include_pending_status_in(session, tasks_root);
+            }
+            Ok(_) => {}
+            Err(_) => session_status::include_pending_status(session),
+        }
+    }
+    let sessions = all_sessions
         .iter()
         .filter(|session| session.is_living())
         .cloned()
         .collect::<Vec<_>>();
-    for session in &mut sessions {
-        session_status::include_pending_status(session);
-    }
     let sessions_by_id = sessions
         .iter()
         .map(|session| (session.session_id.as_str(), session))
@@ -907,8 +924,6 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
     for session in &mut all_sessions {
         if let Some(active_session) = sessions_by_id.get(session.session_id.as_str()) {
             *session = (*active_session).clone();
-        } else {
-            session_status::include_pending_status(session);
         }
     }
     let revision = read_store.session_store_revision()?;
