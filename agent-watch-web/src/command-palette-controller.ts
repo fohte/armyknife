@@ -277,7 +277,9 @@ export function useCommandPaletteController({
           navigate((current) => ({ ...current, view: 'board' }))
           return
         case 'close-done': {
-          await closeDoneSessions(sessions)
+          await closeDoneSessions(
+            sessions.filter((session) => session.isEnded !== true),
+          )
           return
         }
         default:

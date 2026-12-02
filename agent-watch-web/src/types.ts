@@ -47,6 +47,7 @@ export type Session = {
   engine?: 'claude' | 'codex'
   workType?: string | null
   category: SessionCategory
+  isEnded?: boolean
   isPaused: boolean
   activityStatus?: 'working' | 'waiting' | 'stopped'
   waitingReason?: string | null

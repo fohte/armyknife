@@ -181,6 +181,29 @@ it('places Waiting between Needs action and In progress', () => {
   })
 })
 
+it('renders all project repositories as labels with their full names', () => {
+  renderBoard([
+    { ...completedSession, id: 'alpha-repository', repo: 'example/alpha' },
+    { ...completedSession, id: 'beta-repository', repo: 'example/beta' },
+  ])
+
+  const snapshot = () =>
+    Array.from(
+      container.querySelectorAll<HTMLElement>(
+        '.board-project-repos > .session-repo',
+      ),
+      (repository) => ({
+        label: repository.querySelector('.session-repo-label')?.textContent,
+        title: repository.title,
+      }),
+    )
+
+  expect(snapshot()).toEqual([
+    { label: 'example/alpha', title: 'example/alpha' },
+    { label: 'example/beta', title: 'example/beta' },
+  ])
+})
+
 it('shows paused sessions beside the count of other Done sessions', () => {
   renderBoard([completedSession, pausedSession])
 

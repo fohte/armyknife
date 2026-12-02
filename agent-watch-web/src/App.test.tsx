@@ -13,7 +13,13 @@ import type { Session, SessionsResponse } from '#types'
 
 const capturedFeed = vi.hoisted(() => ({
   onSessions: null as
-    ((response: unknown, changedSessionIds: readonly string[]) => void) | null,
+    | ((
+        response: unknown,
+        changedSessionIds: readonly string[],
+        changedSessions: readonly Session[],
+        removedSessionIds: readonly string[],
+      ) => void)
+    | null,
   onUpdateAvailable: null as ((version: string | null) => void) | null,
   onUsage: null as ((usage: AgentUsage) => void) | null,
   onUsageError: null as (() => void) | null,
@@ -24,6 +30,8 @@ vi.mock('#session-feed', () => ({
     onSessions: (
       response: unknown,
       changedSessionIds: readonly string[],
+      changedSessions: readonly Session[],
+      removedSessionIds: readonly string[],
     ) => void,
     _onError: (message: string | null) => void,
     dependencies?: {
@@ -331,6 +339,46 @@ it('keeps the Board updated from the session feed while it is active', () => {
     updatedCardTitles: ['New session', 'Updated session'],
     activeView: 'Board',
   })
+})
+
+it('keeps ended sessions out of Board projects and work-type navigation', () => {
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      {
+        ...session(
+          'ended-session',
+          'Ended session',
+          'needs_action',
+          8,
+          'ended project',
+          null,
+          [],
+          'ended-work-type',
+        ),
+        isEnded: true,
+      },
+    ],
+    workTypeNavLabels: { 'ended-work-type': 'Ended type' },
+  })
+
+  act(() => {
+    dispatchKey(window, 'B', { shiftKey: true })
+  })
+
+  const snapshot = () => ({
+    boardProjects: Array.from(
+      container.querySelectorAll<HTMLElement>('.board-project'),
+      (project) => project.getAttribute('aria-label'),
+    ),
+    workTypeSessionTitles: Array.from(
+      container.querySelectorAll('.work-type-nav .session-title'),
+      (title) => title.textContent,
+    ),
+  })
+
+  expect(snapshot()).toEqual({ boardProjects: [], workTypeSessionTitles: [] })
 })
 
 it('hides quiet projects by default and lets the filter reveal them', () => {
@@ -812,6 +860,61 @@ it('keeps waiting sessions from the feed visible in the Inbox', () => {
   ).toEqual(['Wait for the build'])
 })
 
+it.each([
+  ['desktop', renderApp],
+  ['mobile', renderMobileApp],
+])('keeps ended sessions out of the %s Inbox', (_device, render) => {
+  render()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      {
+        ...session('ended-session', 'Ended session'),
+        isEnded: true,
+        lastPromptedAt: '2026-01-01T00:00:00Z',
+      },
+    ],
+  })
+
+  expect(
+    Array.from(
+      container.querySelectorAll('.inbox-view .session-title'),
+      (title) => title.textContent,
+    ),
+  ).toEqual([])
+})
+
+it('keeps an ended starred session in Recent instead of Today', () => {
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      {
+        ...session('ended-session', 'Ended session'),
+        isEnded: true,
+        isToday: true,
+        lastPromptedAt: '2026-01-01T00:00:00Z',
+      },
+    ],
+  })
+
+  const snapshot = () => ({
+    todayTitles: Array.from(
+      container.querySelectorAll('.today-nav .session-title'),
+      (title) => title.textContent,
+    ),
+    recentTitles: Array.from(
+      container.querySelectorAll('.recent-nav .session-title'),
+      (title) => title.textContent,
+    ),
+  })
+
+  expect(snapshot()).toEqual({
+    todayTitles: [],
+    recentTitles: ['Ended session'],
+  })
+})
+
 it('reveals a selected Waiting session beyond the Inbox row limit', () => {
   window.history.replaceState(null, '', '/?session=session-waiting-three')
   renderApp()
@@ -1203,8 +1306,23 @@ function publishSessions(
     throw new Error('The session feed has not started')
   }
 
+  const changedSessionIdsSet = new Set(changedSessionIds)
+  const responseSessionIds = new Set(
+    response.sessions.map((session) => session.id),
+  )
+  const changedSessions = response.sessions.filter((session) =>
+    changedSessionIdsSet.has(session.id),
+  )
+  const removedSessionIds = changedSessionIds.filter(
+    (id) => !responseSessionIds.has(id),
+  )
   act(() => {
-    onSessions({ workTypeNavLabels: {}, ...response }, changedSessionIds)
+    onSessions(
+      { workTypeNavLabels: {}, ...response },
+      changedSessionIds,
+      changedSessions,
+      removedSessionIds,
+    )
   })
 }
 
@@ -9691,6 +9809,57 @@ it('advances elapsed time for all rows with one shared timer', async () => {
     afterUpdate: ['9s', '31s'],
     afterSecondTick: ['10s', '32s'],
     intervalCount: 1,
+  })
+})
+
+it('resets elapsed time only for sessions changed by a feed update', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-11-10T00:00:00.000Z'))
+
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-a', 'First session', 'needs_action', 8),
+      session('session-b', 'Working session', 'in_progress', 30),
+    ],
+  })
+  await act(async () => {
+    await document.fonts.ready
+    await vi.advanceTimersByTimeAsync(32)
+    await vi.advanceTimersByTimeAsync(1_000)
+  })
+
+  publishSessions(
+    {
+      revision: 2,
+      sessions: [
+        session('session-a', 'Updated session', 'needs_action', 20),
+        session('session-b', 'Working session', 'in_progress', 30),
+      ],
+    },
+    ['session-a'],
+  )
+  const afterUpdate = Array.from(
+    container.querySelectorAll<HTMLElement>('.session-age'),
+    (element) => element.textContent,
+  )
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1_968)
+  })
+
+  const snapshot = () => ({
+    afterUpdate,
+    afterTick: Array.from(
+      container.querySelectorAll<HTMLElement>('.session-age'),
+      (element) => element.textContent,
+    ),
+  })
+
+  expect(snapshot()).toEqual({
+    afterUpdate: ['20s', '31s'],
+    afterTick: ['21s', '33s'],
   })
 })
 

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use anyhow::{Result, ensure};
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use super::{
     decode_session, increment_revision, open_connection, validate_session_id, write_session,
@@ -96,6 +96,12 @@ pub(crate) fn all_unreplaced_sessions(sessions_dir: &Path) -> Result<Vec<Session
         return Ok(Vec::new());
     }
     let connection = open_connection(sessions_dir)?;
+    all_unreplaced_sessions_from_connection(&connection)
+}
+
+pub(crate) fn all_unreplaced_sessions_from_connection(
+    connection: &Connection,
+) -> Result<Vec<Session>> {
     let mut statement = connection.prepare(
         "SELECT sessions.session_id, sessions.data
          FROM sessions
@@ -117,11 +123,9 @@ pub(crate) fn all_unreplaced_sessions(sessions_dir: &Path) -> Result<Vec<Session
     Ok(sessions)
 }
 
-pub(crate) fn sessions_with_web_ui_registrations(sessions_dir: &Path) -> Result<Vec<Session>> {
-    if !sessions_dir.exists() {
-        return Ok(Vec::new());
-    }
-    let connection = open_connection(sessions_dir)?;
+pub(crate) fn sessions_with_web_ui_registrations_from_connection(
+    connection: &Connection,
+) -> Result<Vec<Session>> {
     let mut statement = connection.prepare(
         "SELECT sessions.session_id, sessions.data
          FROM sessions

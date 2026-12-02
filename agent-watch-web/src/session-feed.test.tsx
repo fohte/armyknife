@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import type { AgentUsage } from '#agent-usage'
 import { startSessionFeed } from '#session-feed'
+import type { Session, SessionsResponse } from '#types'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -132,11 +133,15 @@ it('requests deltas and restores the ordered full session response', async () =>
   const firstReceived = deferred<undefined>()
   const secondReceived = deferred<undefined>()
   const thirdReceived = deferred<undefined>()
-  const responses: unknown[] = []
+  const responses: {
+    response: SessionsResponse
+    changedSessionIds: readonly string[]
+    changedSessions: readonly Session[]
+    removedSessionIds: readonly string[]
+  }[] = []
   const sessionA = session('session-a', 'First session', 10)
   const sessionB = session('session-b', 'Second session', 11)
   const updatedSessionB = session('session-b', 'Updated session', 12)
-  const elapsedSessionB = { ...updatedSessionB, elapsedSeconds: 13 }
   const sessionC = session('session-c', 'New session', 13)
   const updatedSessionC = session('session-c', 'Updated new session', 14)
   const fetcher = vi
@@ -175,8 +180,13 @@ it('requests deltas and restores the ordered full session response', async () =>
   vi.spyOn(Date, 'now').mockImplementation(() => currentTime)
 
   const stop = startSessionFeed(
-    (response, changedSessionIds) => {
-      responses.push({ response, changedSessionIds })
+    (response, changedSessionIds, changedSessions, removedSessionIds) => {
+      responses.push({
+        response,
+        changedSessionIds,
+        changedSessions,
+        removedSessionIds,
+      })
       if (responses.length === 1) {
         firstReceived.resolve(undefined)
       } else if (responses.length === 2) {
@@ -217,6 +227,8 @@ it('requests deltas and restores the ordered full session response', async () =>
           sessions: [sessionA, sessionB],
         },
         changedSessionIds: ['session-a', 'session-b'],
+        changedSessions: [sessionA, sessionB],
+        removedSessionIds: [],
       },
       {
         response: {
@@ -225,17 +237,62 @@ it('requests deltas and restores the ordered full session response', async () =>
           sessions: [sessionC, updatedSessionB],
         },
         changedSessionIds: ['session-b', 'session-c', 'session-a'],
+        changedSessions: [updatedSessionB, sessionC],
+        removedSessionIds: ['session-a'],
       },
       {
         response: {
           revision: 3,
           workTypeNavLabels: { 'type-a': 'Updated Type A' },
-          sessions: [updatedSessionC, elapsedSessionB],
+          sessions: [updatedSessionC, updatedSessionB],
         },
         changedSessionIds: ['session-c'],
+        changedSessions: [updatedSessionC],
+        removedSessionIds: [],
       },
     ],
   })
+  const sessionIdentity = () => [
+    responses[1]?.response.sessions[1] === responses[2]?.response.sessions[1],
+    responses[0]?.response.sessions[1] !== responses[1]?.response.sessions[1],
+    responses[1]?.response.sessions[0] !== responses[2]?.response.sessions[0],
+  ]
+  expect(sessionIdentity()).toEqual([true, true, true])
+})
+
+it('preserves ended-session metadata from the session feed', async () => {
+  const source = new FakeEventSource()
+  const receivedResponse = deferred<undefined>()
+  const endedSession = {
+    ...session('ended-session', 'Ended session', 12),
+    isEnded: true,
+  }
+  const responses: unknown[] = []
+  const stop = startSessionFeed(
+    (response) => {
+      responses.push(response)
+      receivedResponse.resolve(undefined)
+    },
+    () => {},
+    {
+      fetcher: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          jsonResponse({ revision: 1, sessions: [endedSession] }),
+        ),
+      createEventSource: () => source,
+    },
+  )
+
+  await receivedResponse.promise
+  stop()
+
+  expect(responses).toEqual([
+    {
+      revision: 1,
+      sessions: [endedSession],
+    },
+  ])
 })
 
 it('validates usage events and reports usage stream errors', () => {
@@ -351,13 +408,15 @@ it('preserves a launch ID from a newly started session in the feed', async () =>
   expect(responses).toEqual([{ revision: 1, sessions: [launchedSession] }])
 })
 
-it('preserves fractional elapsed time across unchanged session deltas', async () => {
+it('keeps unchanged session identity across deltas', async () => {
   const source = new FakeEventSource()
   const responseReceived = Array.from({ length: 5 }, () =>
     deferred<undefined>(),
   )
   const responses: unknown[] = []
+  const unchangedIdentity: boolean[] = []
   const unchangedSession = session('stable-session', 'Unchanged session', 40)
+  let firstSessionFromFeed: unknown
   const fetcher = vi.fn().mockResolvedValueOnce(
     jsonResponse({
       mode: 'full',
@@ -385,7 +444,9 @@ it('preserves fractional elapsed time across unchanged session deltas', async ()
 
   const stop = startSessionFeed(
     (response) => {
+      firstSessionFromFeed ??= response.sessions[0]
       responses.push(response)
+      unchangedIdentity.push(response.sessions[0] === firstSessionFromFeed)
       responseReceived[responses.length - 1]?.resolve(undefined)
     },
     () => {},
@@ -402,23 +463,12 @@ it('preserves fractional elapsed time across unchanged session deltas', async ()
 
   expect(responses).toEqual([
     { revision: 1, sessions: [unchangedSession] },
-    {
-      revision: 2,
-      sessions: [{ ...unchangedSession, elapsedSeconds: 42 }],
-    },
-    {
-      revision: 3,
-      sessions: [{ ...unchangedSession, elapsedSeconds: 45 }],
-    },
-    {
-      revision: 4,
-      sessions: [{ ...unchangedSession, elapsedSeconds: 48 }],
-    },
-    {
-      revision: 5,
-      sessions: [{ ...unchangedSession, elapsedSeconds: 51 }],
-    },
+    { revision: 2, sessions: [unchangedSession] },
+    { revision: 3, sessions: [unchangedSession] },
+    { revision: 4, sessions: [unchangedSession] },
+    { revision: 5, sessions: [unchangedSession] },
   ])
+  expect(unchangedIdentity).toEqual([true, true, true, true, true])
 })
 
 it('delivers session metadata and enriched pull request status', async () => {
@@ -522,6 +572,7 @@ const invalidSessionCases: {
   overrides: Record<string, unknown>
 }[] = [
   { name: 'a non-boolean paused state', overrides: { isPaused: 'true' } },
+  { name: 'a non-boolean ended state', overrides: { isEnded: 'true' } },
   {
     name: 'an inherited vibe state without an ancestor ID',
     overrides: { isPaused: false, vibeMode: { mode: 'inherited' } },

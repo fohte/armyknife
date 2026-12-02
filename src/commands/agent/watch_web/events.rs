@@ -12,7 +12,6 @@ use tokio::time;
 
 use super::draft_document_watcher::DraftDocumentWatcher;
 use super::{EnrichmentUpdates, SERVER_INSTANCE_ID, SERVER_VERSION, usage};
-use crate::commands::agent::store;
 
 const WATCHER_DEBOUNCE: Duration = Duration::from_millis(150);
 const REVISION_RETRY_INITIAL_DELAY: Duration = Duration::from_millis(200);
@@ -30,6 +29,7 @@ struct EventUpdates {
 }
 
 pub(super) fn router(
+    store: crate::commands::agent::store::WatchWebReadStore,
     updates: EnrichmentUpdates,
     restart: watch::Receiver<bool>,
     session_store_events: broadcast::Receiver<()>,
@@ -40,7 +40,7 @@ pub(super) fn router(
     #[cfg(test)]
     let draft_documents = DraftDocumentWatcher::without_watcher();
     let usage = usage::UsageMonitor::new(
-        usage::LiveUsageSource::default(),
+        usage::LiveUsageSource::new(store.clone()),
         session_store_events.resubscribe(),
     );
     Router::new()
@@ -48,7 +48,7 @@ pub(super) fn router(
         .with_state(EventUpdates {
             enrichment: updates,
             revisions: RevisionMonitor::new(
-                current_revision,
+                move || store.session_store_revision(),
                 session_store_events,
                 session_store_watcher_available,
             ),
@@ -339,10 +339,6 @@ async fn publish_revision_with_retries(
         retry_delay = retry_delay.saturating_mul(2);
     }
     PublishRevisionOutcome::RetriesExhausted
-}
-
-fn current_revision() -> anyhow::Result<i64> {
-    store::session_store_revision()
 }
 
 struct RevisionStreamState {
