@@ -1605,12 +1605,13 @@ mod tests {
     #[case::task(TqChangeResource::Task)]
     #[case::github(TqChangeResource::Github)]
     #[tokio::test]
-    async fn task_and_github_events_refresh_only_event_task_details(
+    async fn task_and_github_events_refresh_links_and_event_task_details(
         #[case] resource: TqChangeResource,
         mut event_refresh_harness: EventRefreshHarness,
     ) {
         let session = prime_event_refresh_harness(&mut event_refresh_harness).await;
         let plan = TqRefreshPlan {
+            refresh_session_links: true,
             task_ids: HashSet::from(["task-a".to_string(), "task-b".to_string()]),
             ..TqRefreshPlan::default()
         };
@@ -1633,10 +1634,16 @@ mod tests {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clone(),
+                event_refresh_harness
+                    .session_sets
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
                 actual,
             ),
             (
                 vec![plan],
+                vec![HashSet::from(["session-a".to_string()])],
                 SessionTaskMetadata {
                     links: metadata(HashSet::from(["session-a".to_string()])).links,
                     task_projects: HashMap::from([(
@@ -1712,8 +1719,8 @@ mod tests {
 
     #[rstest]
     #[case::agent_session(TqChangeResource::AgentSession, true, false, true)]
-    #[case::task(TqChangeResource::Task, false, false, true)]
-    #[case::github(TqChangeResource::Github, false, false, true)]
+    #[case::task(TqChangeResource::Task, true, false, true)]
+    #[case::github(TqChangeResource::Github, true, false, true)]
     #[case::project(TqChangeResource::Project, false, true, false)]
     #[tokio::test]
     async fn event_refresh_is_shared_across_different_session_sets(
