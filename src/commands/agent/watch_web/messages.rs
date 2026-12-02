@@ -2098,17 +2098,6 @@ mod tests {
             comment: None,
         }));
         let child_proposal = Arc::clone(&proposal);
-        let ended_proposal = AgentProposal {
-            session_id: "ended-child-session".to_string(),
-            seq: 3,
-            body: r#"{"title":"Ended request","summary":null,"options":[{"label":"Wait","description":null,"pros":[],"cons":[],"recommended":false}]}"#.to_string(),
-            created_at,
-            answer: None,
-            resolved_at: None,
-            resolution: None,
-            withdrawal_reason: None,
-            comment: None,
-        };
         let todo_created_at = created_at;
         let todo = Arc::new(Mutex::new(AgentTodo {
             session_id: "child-session".to_string(),
@@ -2129,9 +2118,6 @@ mod tests {
         child.label = Some("Update retry strategy".to_string());
         child.status = SessionStatus::Stopped;
         child.ancestor_session_ids = vec!["fixture-session".to_string()];
-        let mut ended_child = child.clone();
-        ended_child.session_id = "ended-child-session".to_string();
-        ended_child.status = SessionStatus::Ended;
         let router = routes_with_proposals_and_peer_out_messages(
             |id| Ok((id == "fixture-session").then(stored_session)),
             |_| Ok(None),
@@ -2142,7 +2128,6 @@ mod tests {
                 move |id| {
                     let proposals = match id {
                         "child-session" => vec![child_proposal.lock().unwrap().clone()],
-                        "ended-child-session" => vec![ended_proposal.clone()],
                         _ => Vec::new(),
                     };
                     Ok(proposals)
@@ -2154,9 +2139,7 @@ mod tests {
                     .into_iter()
                     .collect())
             })
-            .with_session_list_loader(move || {
-                Ok(vec![stored_session(), child.clone(), ended_child.clone()])
-            }),
+            .with_session_list_loader(move || Ok(vec![stored_session(), child.clone()])),
         );
 
         let pending = message_response(&router).await;
@@ -2338,10 +2321,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn parent_messages_include_pending_todos_from_ended_descendants() {
+    async fn parent_messages_include_pending_cards_from_ended_descendants() {
         let created_at = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
+        let proposal = AgentProposal {
+            session_id: "ended-child-session".to_string(),
+            seq: 4,
+            body: r#"{"title":"Review the final report","summary":null,"options":[{"label":"Share","description":null,"pros":[],"cons":[],"recommended":false}]}"#.to_string(),
+            created_at,
+            answer: None,
+            resolved_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        };
         let todo = AgentTodo {
             session_id: "ended-child-session".to_string(),
             seq: 5,
@@ -2367,7 +2361,12 @@ mod tests {
                 |_| Ok(Vec::new()),
                 |_| Ok(Vec::new()),
                 |_, _| Ok(()),
-                |_| Ok(Vec::new()),
+                move |id| {
+                    Ok((id == "ended-child-session")
+                        .then(|| proposal.clone())
+                        .into_iter()
+                        .collect())
+                },
             )
             .with_todo_loader(move |id| {
                 Ok((id == "ended-child-session")
@@ -2386,6 +2385,26 @@ mod tests {
                 json!({
                     "messages": [],
                     "pendingDescendantCards": [{
+                            "sessionId": "ended-child-session",
+                            "sessionTitle": "Prepare the final report",
+                            "item": {
+                                "type": "proposal",
+                                "seq": 4,
+                                "title": "Review the final report",
+                                "summary": null,
+                                "options": [{
+                                    "label": "Share",
+                                    "description": null,
+                                    "pros": [],
+                                    "cons": [],
+                                    "recommended": false
+                                }],
+                                "answer": null,
+                                "resolved": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }, {
                         "sessionId": "ended-child-session",
                         "sessionTitle": "Prepare the final report",
                         "item": {
@@ -2395,7 +2414,6 @@ mod tests {
                             "detail": "Verify the summary before sharing it.",
                             "completed": false,
                             "resolution": null,
-                            "sessionEndedAt": "2026-01-01T00:00:00+00:00",
                             "comment": null
                         }
                     }],

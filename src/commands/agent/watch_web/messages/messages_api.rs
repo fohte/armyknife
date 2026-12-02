@@ -10,8 +10,6 @@ use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
-use crate::commands::agent::types::SessionStatus;
-
 use super::ChatItem;
 use super::conversation::{
     load_conversation_with_initial_tail_window, load_conversation_with_queued_prompts,
@@ -287,7 +285,7 @@ fn pending_descendant_cards(
             })
             .unwrap_or_else(|| load_descendant_session_cards(&session.session_id, loaders));
         for proposal in session_cards.proposals {
-            if proposal.resolved_at.is_some() || session.status == SessionStatus::Ended {
+            if proposal.resolved_at.is_some() {
                 continue;
             }
             match proposal_chat_item(&proposal) {
@@ -319,8 +317,10 @@ fn pending_descendant_cards(
                     added_folded: todo.added_folded,
                     completed: false,
                     resolution: None,
-                    session_ended_at: (session.status == SessionStatus::Ended)
-                        .then(|| session.updated_at.to_rfc3339()),
+                    session_ended_at: super::session_ended_at(
+                        todo.withdrawal_reason,
+                        todo.completed_at.as_ref(),
+                    ),
                     comment: todo.comment,
                 },
             ));
