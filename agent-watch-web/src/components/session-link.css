@@ -104,6 +104,7 @@
 
 .session-link-card-task-row {
   flex: 1;
+  min-width: 50%;
   margin-top: 2px;
   color: var(--aw-text-secondary);
 }
