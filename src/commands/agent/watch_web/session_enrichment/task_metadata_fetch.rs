@@ -97,11 +97,13 @@ pub(super) async fn fetch_task_metadata<C: TaskMetadataClient>(
     let mut links = previous.links.clone();
     if !session_ids_to_refresh.is_empty() {
         let tq_sessions = client.list_session_tasks(&session_ids_to_refresh).await?;
-        let refreshed_links = build_all_tasks_by_session(tq_sessions, &session_ids_to_refresh);
+        let mut refreshed_links = build_all_tasks_by_session(tq_sessions, &session_ids_to_refresh);
         for session_id in &session_ids_to_refresh {
-            links.remove(session_id);
+            links.insert(
+                session_id.clone(),
+                refreshed_links.remove(session_id).unwrap_or_default(),
+            );
         }
-        links.extend(refreshed_links);
     }
 
     let mut project_names = previous.project_names.clone();
@@ -827,6 +829,48 @@ mod tests {
                 },
                 vec![ids(&["session-new"])],
                 vec![ids(&["task-event", "task-new"])],
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn session_without_tq_links_is_only_fetched_once() {
+        let client = RecordingClient::default();
+        let session_ids = ids(&["session-a"]);
+        let first = fetch_task_metadata(
+            &client,
+            session_ids.clone(),
+            SessionTaskMetadata::default(),
+            TqRefreshPlan::default(),
+        )
+        .await
+        .expect("first metadata fetch succeeds");
+        let actual = fetch_task_metadata(&client, session_ids, first, TqRefreshPlan::default())
+            .await
+            .expect("cached metadata fetch succeeds");
+
+        assert_eq!(
+            (
+                actual,
+                client
+                    .session_calls
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                client
+                    .task_calls
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+            ),
+            (
+                SessionTaskMetadata {
+                    links: HashMap::from([("session-a".to_string(), Vec::new())]),
+                    refreshed_task_ids: Some(HashSet::new()),
+                    ..SessionTaskMetadata::default()
+                },
+                vec![ids(&["session-a"])],
+                Vec::<HashSet<String>>::new(),
             ),
         );
     }
