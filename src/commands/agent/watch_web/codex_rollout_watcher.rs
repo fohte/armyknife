@@ -1,12 +1,17 @@
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
-use notify::{RecursiveMode, Watcher};
+use notify::{EventKind, RecursiveMode, Watcher};
 use tokio::sync::broadcast;
 
 use crate::commands::agent::usage::codex::RolloutQuotaIndex;
 
+type RolloutWatchers = Arc<Mutex<HashMap<PathBuf, notify::RecommendedWatcher>>>;
+
 pub(super) struct CodexRolloutWatcher {
-    _watcher: notify::RecommendedWatcher,
+    _codex_home_watcher: notify::RecommendedWatcher,
+    _rollout_watchers: RolloutWatchers,
     index: RolloutQuotaIndex,
     events: broadcast::Sender<()>,
 }
@@ -43,30 +48,149 @@ fn forward_rollout_event(
     }
 }
 
+fn spawn_index_rescan(
+    runtime: &tokio::runtime::Handle,
+    index: &RolloutQuotaIndex,
+    event_sender: &broadcast::Sender<()>,
+) {
+    let index = index.clone();
+    let event_sender = event_sender.clone();
+    drop(runtime.spawn_blocking(move || {
+        if let Err(error) = index.rescan() {
+            tracing::warn!(%error, "failed to rescan Codex rollouts after rollout roots changed");
+        }
+        let _ = event_sender.send(());
+    }));
+}
+
+fn create_rollout_watcher(
+    index: &RolloutQuotaIndex,
+    event_sender: &broadcast::Sender<()>,
+) -> notify::Result<notify::RecommendedWatcher> {
+    let index = index.clone();
+    let event_sender = event_sender.clone();
+    notify::recommended_watcher(move |event| {
+        forward_rollout_event(event, &index, &event_sender);
+    })
+}
+
+fn forward_codex_home_event(
+    event: notify::Result<notify::Event>,
+    codex_home: &Path,
+    index: &RolloutQuotaIndex,
+    event_sender: &broadcast::Sender<()>,
+    runtime: &tokio::runtime::Handle,
+    rollout_watchers: &RolloutWatchers,
+) {
+    let reconcile_roots = match &event {
+        Ok(event) => event.need_rescan(),
+        Err(_) => true,
+    };
+    let root_event = if reconcile_roots {
+        None
+    } else {
+        event.as_ref().ok()
+    };
+    let root_update = rollout_watchers
+        .lock()
+        .map_err(|_| notify::Error::generic("Codex rollout watcher lock is poisoned"))
+        .and_then(|mut watchers| {
+            let mut registered_roots = watchers.keys().cloned().collect::<HashSet<_>>();
+            update_rollout_root_registrations(
+                codex_home,
+                root_event,
+                &mut registered_roots,
+                |path, mode| match mode {
+                    Some(mode) => {
+                        let mut watcher = create_rollout_watcher(index, event_sender)?;
+                        watcher.watch(path, mode)?;
+                        watchers.insert(path.to_path_buf(), watcher);
+                        Ok(())
+                    }
+                    None => {
+                        watchers.remove(path);
+                        Ok(())
+                    }
+                },
+            )
+        });
+
+    match root_update {
+        Ok(true) if !reconcile_roots => {
+            spawn_index_rescan(runtime, index, event_sender);
+            return;
+        }
+        Ok(true) => {}
+        Ok(false) => {}
+        Err(error) => tracing::warn!(%error, "failed to update Codex rollout root watches"),
+    }
+
+    forward_rollout_event(event, index, event_sender);
+}
+
 impl CodexRolloutWatcher {
-    pub(super) fn start(codex_home: &Path) -> notify::Result<Self> {
-        let index = RolloutQuotaIndex::empty(codex_home);
+    pub(super) async fn start(codex_home: &Path) -> notify::Result<Self> {
+        let codex_home = canonical_codex_home(codex_home)?;
+        let index = RolloutQuotaIndex::empty(&codex_home);
         let (events, _) = broadcast::channel(64);
-        let event_index = index.clone();
-        let event_sender = events.clone();
-        let mut watcher = notify::recommended_watcher(move |event| {
-            forward_rollout_event(event, &event_index, &event_sender);
-        })?;
-        watcher.watch(codex_home, RecursiveMode::Recursive)?;
-        index
-            .rescan()
+        let rollout_watchers = Arc::new(Mutex::new(HashMap::new()));
+        let runtime = tokio::runtime::Handle::current();
+        let mut codex_home_watcher = None;
+        {
+            let mut initially_registered_watchers = rollout_watchers
+                .lock()
+                .map_err(|_| notify::Error::generic("Codex rollout watcher lock is poisoned"))?;
+            register_rollout_watch_roots(&codex_home, |path, mode| match mode {
+                RecursiveMode::NonRecursive => {
+                    let event_index = index.clone();
+                    let event_sender = events.clone();
+                    let event_codex_home = codex_home.clone();
+                    let event_runtime = runtime.clone();
+                    let event_rollout_watchers = Arc::clone(&rollout_watchers);
+                    let mut watcher = notify::recommended_watcher(move |event| {
+                        forward_codex_home_event(
+                            event,
+                            &event_codex_home,
+                            &event_index,
+                            &event_sender,
+                            &event_runtime,
+                            &event_rollout_watchers,
+                        );
+                    })?;
+                    watcher.watch(path, mode)?;
+                    codex_home_watcher = Some(watcher);
+                    Ok(())
+                }
+                RecursiveMode::Recursive => {
+                    let mut watcher = create_rollout_watcher(&index, &events)?;
+                    watcher.watch(path, mode)?;
+                    initially_registered_watchers.insert(path.to_path_buf(), watcher);
+                    Ok(())
+                }
+            })?;
+        }
+
+        let index_for_rescan = index.clone();
+        tokio::task::spawn_blocking(move || index_for_rescan.rescan())
+            .await
+            .map_err(|error| {
+                notify::Error::generic(&format!("initial Codex rollout scan task failed: {error}"))
+            })?
             .map_err(|error| notify::Error::generic(&error.to_string()))?;
 
+        let codex_home_watcher = codex_home_watcher
+            .ok_or_else(|| notify::Error::generic("Codex home watcher was not registered"))?;
         Ok(Self {
-            _watcher: watcher,
+            _codex_home_watcher: codex_home_watcher,
+            _rollout_watchers: rollout_watchers,
             index,
             events,
         })
     }
 
-    pub(super) fn start_or_warn(codex_home: Option<&Path>) -> Option<Self> {
+    pub(super) async fn start_or_warn(codex_home: Option<&Path>) -> Option<Self> {
         let codex_home = codex_home?;
-        match Self::start(codex_home) {
+        match Self::start(codex_home).await {
             Ok(watcher) => Some(watcher),
             Err(error) => {
                 tracing::warn!(%error, "failed to start Codex rollout watcher; usage refreshes will scan rollout files");
@@ -92,20 +216,222 @@ impl CodexRolloutWatcher {
     }
 }
 
+fn canonical_codex_home(codex_home: &Path) -> notify::Result<PathBuf> {
+    std::fs::canonicalize(codex_home)
+        .map_err(|error| notify::Error::generic(&format!("canonicalizing Codex home: {error}")))
+}
+
+fn register_rollout_watch_roots(
+    codex_home: &Path,
+    mut watch: impl FnMut(&Path, RecursiveMode) -> notify::Result<()>,
+) -> notify::Result<()> {
+    watch(codex_home, RecursiveMode::NonRecursive)?;
+    for directory in ["sessions", "archived_sessions"] {
+        let path = codex_home.join(directory);
+        if path.is_dir() {
+            watch(&path, RecursiveMode::Recursive)?;
+        }
+    }
+    Ok(())
+}
+
+fn update_rollout_root_registrations(
+    codex_home: &Path,
+    event: Option<&notify::Event>,
+    registered_roots: &mut HashSet<PathBuf>,
+    mut update_watch: impl FnMut(&Path, Option<RecursiveMode>) -> notify::Result<()>,
+) -> notify::Result<bool> {
+    let rollout_roots = [
+        codex_home.join("sessions"),
+        codex_home.join("archived_sessions"),
+    ];
+    let paths = match event {
+        Some(event) => event
+            .paths
+            .iter()
+            .filter(|path| rollout_roots.contains(path))
+            .cloned()
+            .collect::<HashSet<_>>(),
+        None => rollout_roots.into_iter().collect(),
+    };
+    let is_remove_event = event.is_some_and(|event| matches!(&event.kind, EventKind::Remove(_)));
+    let mut changed = false;
+    for path in paths {
+        if is_remove_event && registered_roots.contains(&path) {
+            update_watch(&path, None)?;
+            registered_roots.remove(&path);
+            changed = true;
+        } else if path.is_dir() {
+            if !registered_roots.contains(&path) {
+                update_watch(&path, Some(RecursiveMode::Recursive))?;
+                registered_roots.insert(path);
+                changed = true;
+            }
+        } else if registered_roots.contains(&path) {
+            update_watch(&path, None)?;
+            registered_roots.remove(&path);
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::path::PathBuf;
 
     use chrono::DateTime;
-    use notify::event::CreateKind;
-    use notify::{Event, EventKind};
+    use notify::event::{CreateKind, RemoveKind};
+    use notify::{Event, EventKind, RecursiveMode};
     use tempfile::tempdir;
     use tokio::sync::broadcast;
 
-    use super::forward_rollout_event;
+    use super::{
+        canonical_codex_home, forward_rollout_event, register_rollout_watch_roots,
+        update_rollout_root_registrations,
+    };
     use crate::commands::agent::types::Engine;
     use crate::commands::agent::usage::codex::RolloutQuotaIndex;
     use crate::commands::agent::usage::model::{EngineQuota, RateLimitWindow, RateLimits};
+
+    #[test]
+    fn canonicalizes_a_symlinked_codex_home() {
+        let codex_home = tempdir().expect("temporary Codex home should be created");
+        let symlink_parent = tempdir().expect("temporary symlink parent should be created");
+        let symlinked_codex_home = symlink_parent.path().join("codex-home");
+        symlink(codex_home.path(), &symlinked_codex_home)
+            .expect("Codex home symlink should be created");
+
+        assert_eq!(
+            canonical_codex_home(&symlinked_codex_home)
+                .expect("symlinked Codex home should canonicalize"),
+            canonical_codex_home(codex_home.path()).expect("real Codex home should canonicalize"),
+        );
+    }
+
+    #[test]
+    fn watches_codex_home_non_recursively_and_rollout_roots_recursively() {
+        let codex_home = tempdir().expect("temporary Codex home should be created");
+        fs::create_dir_all(codex_home.path().join("sessions"))
+            .expect("sessions directory should be created");
+        fs::create_dir_all(codex_home.path().join("archived_sessions"))
+            .expect("archived sessions directory should be created");
+        fs::create_dir_all(codex_home.path().join("other"))
+            .expect("unrelated directory should be created");
+        let mut registrations = Vec::new();
+
+        register_rollout_watch_roots(codex_home.path(), |path, mode| {
+            registrations.push((
+                path.strip_prefix(codex_home.path())
+                    .expect("watch path should be within Codex home")
+                    .to_path_buf(),
+                matches!(mode, RecursiveMode::Recursive),
+            ));
+            Ok(())
+        })
+        .expect("rollout watch roots should register");
+
+        assert_eq!(
+            registrations,
+            [
+                (PathBuf::new(), false),
+                (PathBuf::from("sessions"), true),
+                (PathBuf::from("archived_sessions"), true),
+            ],
+        );
+    }
+
+    #[test]
+    fn skips_rollout_roots_that_do_not_exist_yet() {
+        let codex_home = tempdir().expect("temporary Codex home should be created");
+        let mut registrations = Vec::new();
+
+        register_rollout_watch_roots(codex_home.path(), |path, mode| {
+            registrations.push((
+                path.strip_prefix(codex_home.path())
+                    .expect("watch path should be within Codex home")
+                    .to_path_buf(),
+                matches!(mode, RecursiveMode::Recursive),
+            ));
+            Ok(())
+        })
+        .expect("Codex home should register when rollout roots are absent");
+
+        assert_eq!(registrations, [(PathBuf::new(), false)]);
+    }
+
+    #[test]
+    fn recursively_watches_a_rollout_root_created_after_startup() {
+        let codex_home = tempdir().expect("temporary Codex home should be created");
+        let archived_sessions = codex_home.path().join("archived_sessions");
+        let mut registered_roots = HashSet::new();
+        let mut registrations = Vec::new();
+        register_rollout_watch_roots(codex_home.path(), |path, mode| {
+            if matches!(mode, RecursiveMode::Recursive) {
+                registered_roots.insert(path.to_path_buf());
+            }
+            Ok(())
+        })
+        .expect("Codex home should register before the rollout root exists");
+        fs::create_dir(&archived_sessions).expect("archived sessions directory should be created");
+        let event =
+            Event::new(EventKind::Create(CreateKind::Folder)).add_path(archived_sessions.clone());
+
+        let changed = update_rollout_root_registrations(
+            codex_home.path(),
+            Some(&event),
+            &mut registered_roots,
+            |path, mode| {
+                registrations.push((
+                    path.to_path_buf(),
+                    matches!(mode, Some(RecursiveMode::Recursive)),
+                ));
+                Ok(())
+            },
+        )
+        .expect("new rollout root should register");
+
+        assert_eq!(
+            (
+                changed,
+                registrations,
+                registered_roots.contains(&archived_sessions),
+            ),
+            (true, vec![(archived_sessions.clone(), true)], true,),
+        );
+    }
+
+    #[test]
+    fn stops_watching_a_rollout_root_that_was_removed() {
+        let codex_home = tempdir().expect("temporary Codex home should be created");
+        let sessions = codex_home.path().join("sessions");
+        fs::create_dir(&sessions).expect("sessions directory should be created");
+        let mut registered_roots = HashSet::from([sessions.clone()]);
+        let mut removed_roots = Vec::new();
+        let event = Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(sessions.clone());
+        fs::remove_dir(&sessions).expect("sessions directory should be removed");
+
+        let changed = update_rollout_root_registrations(
+            codex_home.path(),
+            Some(&event),
+            &mut registered_roots,
+            |path, mode| {
+                if mode.is_none() {
+                    removed_roots.push(path.to_path_buf());
+                }
+                Ok(())
+            },
+        )
+        .expect("removed rollout root should be unregistered");
+
+        assert_eq!(
+            (changed, registered_roots.is_empty(), removed_roots),
+            (true, true, vec![sessions]),
+        );
+    }
 
     #[test]
     fn rollout_file_events_update_the_index_and_notify_usage_refreshes() {

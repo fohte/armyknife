@@ -216,7 +216,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
     let session_store_watcher = SessionStoreWatcher::start_or_warn(&sessions_dir);
     let session_store_watcher_available = session_store_watcher.is_some();
     let codex_rollout_watcher =
-        CodexRolloutWatcher::start_or_warn(crate::shared::dirs::codex_home_dir().as_deref());
+        CodexRolloutWatcher::start_or_warn(crate::shared::dirs::codex_home_dir().as_deref()).await;
 
     let executable = std::env::current_exe()?;
     let mut executable_identity = restart::ExecutableIdentity::read(&executable)?;
