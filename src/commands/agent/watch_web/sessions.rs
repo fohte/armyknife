@@ -402,7 +402,9 @@ struct LiveSessionSource {
 impl SessionSource for LiveSessionSource {
     async fn load_snapshot(&self) -> anyhow::Result<SessionSnapshot> {
         let pending_session_ids = self.pending_bg_task_sessions.snapshot();
-        tokio::task::spawn_blocking(move || load_snapshot(pending_session_ids)).await?
+        let watcher_available = self.pending_bg_task_sessions.watcher_available();
+        tokio::task::spawn_blocking(move || load_snapshot(pending_session_ids, watcher_available))
+            .await?
     }
 
     async fn question_previews(
@@ -882,11 +884,22 @@ async fn list_sessions<S: SessionSource>(
     )?))
 }
 
-fn load_snapshot(pending_session_ids: HashSet<String>) -> anyhow::Result<SessionSnapshot> {
-    let sessions = store::list_sessions()?;
-    let all_sessions = store::list_all_sessions()?;
-    let (sessions, all_sessions) =
-        sessions_with_pending_status(sessions, all_sessions, &pending_session_ids);
+fn load_snapshot(
+    pending_session_ids: HashSet<String>,
+    watcher_available: bool,
+) -> anyhow::Result<SessionSnapshot> {
+    let (sessions, all_sessions) = if watcher_available {
+        sessions_with_pending_status(
+            store::list_sessions()?,
+            store::list_all_sessions()?,
+            &pending_session_ids,
+        )
+    } else {
+        sessions_with_registry_status(
+            session_status::list_sessions_with_bg_run_status()?,
+            store::list_all_sessions()?,
+        )
+    };
     let revision = store::session_store_revision()?;
     let title_by_id = all_sessions
         .iter()
@@ -955,6 +968,24 @@ fn sessions_with_pending_status(
             *session = (*active_session).clone();
         } else {
             session_status::include_pending_status_from_ids(session, pending_session_ids);
+        }
+    }
+    (sessions, all_sessions)
+}
+
+fn sessions_with_registry_status(
+    sessions: Vec<Session>,
+    mut all_sessions: Vec<Session>,
+) -> (Vec<Session>, Vec<Session>) {
+    let sessions_by_id = sessions
+        .iter()
+        .map(|session| (session.session_id.as_str(), session))
+        .collect::<HashMap<_, _>>();
+    for session in &mut all_sessions {
+        if let Some(active_session) = sessions_by_id.get(session.session_id.as_str()) {
+            *session = (*active_session).clone();
+        } else {
+            session_status::include_pending_status(session);
         }
     }
     (sessions, all_sessions)

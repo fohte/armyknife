@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use notify::{RecursiveMode, Watcher};
 use tokio::sync::{mpsc, watch};
@@ -8,9 +9,12 @@ use crate::commands::agent::bg_storage;
 use crate::commands::agent::bg_tasks;
 use crate::commands::agent::store;
 
+const PENDING_TASK_EVENT_DEBOUNCE: Duration = Duration::from_millis(50);
+
 #[derive(Clone)]
 pub(super) struct PendingBgTaskSessions {
     pending_session_ids: watch::Sender<HashSet<String>>,
+    watcher_available: bool,
 }
 
 impl PendingBgTaskSessions {
@@ -19,11 +23,16 @@ impl PendingBgTaskSessions {
         let (pending_session_ids, _) = watch::channel(HashSet::new());
         Self {
             pending_session_ids,
+            watcher_available: true,
         }
     }
 
     pub(super) fn snapshot(&self) -> HashSet<String> {
         self.pending_session_ids.borrow().clone()
+    }
+
+    pub(super) fn watcher_available(&self) -> bool {
+        self.watcher_available
     }
 }
 
@@ -94,6 +103,7 @@ impl PendingBgTaskWatcher {
         Ok(Self {
             sessions: PendingBgTaskSessions {
                 pending_session_ids,
+                watcher_available: true,
             },
             _watcher: Some(watcher),
         })
@@ -103,6 +113,7 @@ impl PendingBgTaskWatcher {
         Self {
             sessions: PendingBgTaskSessions {
                 pending_session_ids: watch::channel(sessions).0,
+                watcher_available: false,
             },
             _watcher: None,
         }
@@ -218,16 +229,36 @@ fn update_session_pending(
 
 async fn run_updates(
     tasks_root: PathBuf,
+    receiver: mpsc::UnboundedReceiver<PendingBgTaskChange>,
+    pending_session_ids: watch::Sender<HashSet<String>>,
+) {
+    run_updates_with(
+        tasks_root,
+        receiver,
+        pending_session_ids,
+        store::touch_session,
+    )
+    .await;
+}
+
+async fn run_updates_with(
+    tasks_root: PathBuf,
     mut receiver: mpsc::UnboundedReceiver<PendingBgTaskChange>,
     pending_session_ids: watch::Sender<HashSet<String>>,
+    refresh_session: impl Fn(&str) -> anyhow::Result<()> + Send + Sync + 'static,
 ) {
     while let Some(first_change) = receiver.recv().await {
         let mut changes = vec![first_change];
-        while let Ok(change) = receiver.try_recv() {
+        // Coalesce marker saves only while filesystem events are arriving.
+        // ast-grep-ignore: no-polling-timer
+        while let Ok(Some(change)) =
+            tokio::time::timeout(PENDING_TASK_EVENT_DEBOUNCE, receiver.recv()).await
+        {
             changes.push(change);
         }
 
-        let mut updated_session_ids = pending_session_ids.borrow().clone();
+        let previous_session_ids = pending_session_ids.borrow().clone();
+        let mut updated_session_ids = previous_session_ids.clone();
         if changes.contains(&PendingBgTaskChange::Rescan) {
             match scan_pending_sessions(&tasks_root) {
                 Ok(sessions) => updated_session_ids = sessions,
@@ -247,7 +278,22 @@ async fn run_updates(
                 update_session_pending(&tasks_root, &session_id, &mut updated_session_ids);
             }
         }
-        pending_session_ids.send_replace(updated_session_ids);
+        let changed_session_ids = previous_session_ids
+            .symmetric_difference(&updated_session_ids)
+            .cloned()
+            .collect::<Vec<_>>();
+        if !changed_session_ids.is_empty() {
+            pending_session_ids.send_replace(updated_session_ids);
+            for session_id in changed_session_ids {
+                if let Err(error) = refresh_session(&session_id) {
+                    tracing::warn!(
+                        event = "agent.bg_run.session_refresh_failed",
+                        session = %session_id,
+                        error = %error,
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -256,14 +302,23 @@ mod tests {
     const FIXTURE_TASK_ID: &str = "00000000-0000-4000-8000-000000000001";
 
     use std::collections::HashSet;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
     use tempfile::TempDir;
+    use tokio::sync::{mpsc, watch};
 
     use super::{
-        decode_hex, scan_pending_sessions, session_id_for_event_path, update_session_pending,
+        PendingBgTaskChange, decode_hex, run_updates_with, scan_pending_sessions,
+        session_id_for_event_path, update_session_pending,
     };
     use crate::commands::agent::bg_storage;
+
+    #[fixture]
+    fn tasks_root() -> TempDir {
+        TempDir::new().expect("task registry directory should be created")
+    }
 
     #[rstest]
     #[case::session_directory("fixture-session", None)]
@@ -274,8 +329,8 @@ mod tests {
     fn event_paths_resolve_the_session_directory(
         #[case] session_id: &str,
         #[case] marker_name: Option<&str>,
+        tasks_root: TempDir,
     ) {
-        let tasks_root = TempDir::new().expect("task registry directory should be created");
         let session_dir = tasks_root.path().join(armyknife_session_dir(session_id));
         let event_path = marker_name.map_or_else(
             || session_dir.clone(),
@@ -288,9 +343,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn ignores_temporary_marker_files_and_unrelated_paths() {
-        let tasks_root = TempDir::new().expect("task registry directory should be created");
+    #[rstest]
+    fn ignores_temporary_marker_files_and_unrelated_paths(tasks_root: TempDir) {
         let session_dir = tasks_root
             .path()
             .join(armyknife_session_dir("fixture-session"));
@@ -309,16 +363,15 @@ mod tests {
         assert_eq!(decode_hex("zz"), None);
     }
 
-    #[test]
-    fn adding_and_removing_a_pending_marker_updates_the_session_set() {
-        let tasks_root = TempDir::new().expect("task registry directory should be created");
+    #[rstest]
+    fn adding_and_removing_a_pending_marker_updates_the_session_set(tasks_root: TempDir) {
         let session_id = "fixture-session";
         let task_dir = tasks_root.path().join(armyknife_session_dir(session_id));
         std::fs::create_dir_all(&task_dir).expect("session task directory should be created");
         let marker = task_dir.join(format!("{FIXTURE_TASK_ID}.pending"));
         let mut pending_session_ids = HashSet::new();
 
-        std::fs::write(&marker, "{}").expect("pending marker should be written");
+        std::fs::write(&marker, pending_task_record()).expect("pending marker should be written");
         update_session_pending(tasks_root.path(), session_id, &mut pending_session_ids);
         let after_add = pending_session_ids.clone();
 
@@ -331,19 +384,92 @@ mod tests {
         );
     }
 
-    #[test]
-    fn initial_scan_lists_sessions_with_pending_markers() {
-        let tasks_root = TempDir::new().expect("task registry directory should be created");
+    #[rstest]
+    fn initial_scan_lists_sessions_with_pending_markers(tasks_root: TempDir) {
         let session_id = "fixture-session";
         let task_dir = tasks_root.path().join(armyknife_session_dir(session_id));
         std::fs::create_dir_all(&task_dir).expect("session task directory should be created");
-        std::fs::write(task_dir.join(format!("{FIXTURE_TASK_ID}.pending")), "{}")
-            .expect("pending marker should be written");
+        std::fs::write(
+            task_dir.join(format!("{FIXTURE_TASK_ID}.pending")),
+            pending_task_record(),
+        )
+        .expect("pending marker should be written");
 
         assert_eq!(
             scan_pending_sessions(tasks_root.path()).expect("pending sessions should be scanned"),
             HashSet::from([session_id.to_owned()]),
         );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn session_events_update_the_watched_pending_set_and_refresh_the_session(
+        tasks_root: TempDir,
+    ) {
+        let session_id = "fixture-session";
+        let task_dir = tasks_root.path().join(armyknife_session_dir(session_id));
+        std::fs::create_dir_all(&task_dir).expect("session task directory should be created");
+        let marker = task_dir.join(format!("{FIXTURE_TASK_ID}.pending"));
+        let (event_sender, event_receiver) = mpsc::unbounded_channel();
+        let (pending_session_ids, mut pending_updates) = watch::channel(HashSet::new());
+        let refreshed_sessions = Arc::new(Mutex::new(Vec::new()));
+        let refreshed_sessions_for_callback = Arc::clone(&refreshed_sessions);
+        let callback = move |session_id: &str| {
+            refreshed_sessions_for_callback
+                .lock()
+                .expect("refresh records should be accessible")
+                .push(session_id.to_owned());
+            Ok(())
+        };
+        let updates_task = tokio::spawn(run_updates_with(
+            tasks_root.path().to_owned(),
+            event_receiver,
+            pending_session_ids.clone(),
+            callback,
+        ));
+
+        std::fs::write(&marker, pending_task_record()).expect("pending marker should be written");
+        event_sender
+            .send(PendingBgTaskChange::Session(session_id.to_owned()))
+            .expect("session change should be queued");
+        tokio::time::timeout(Duration::from_secs(1), pending_updates.changed())
+            .await
+            .expect("pending marker addition should update the watched set")
+            .expect("pending set should remain available");
+        let after_add = pending_updates.borrow().clone();
+
+        std::fs::remove_file(marker).expect("pending marker should be removed");
+        event_sender
+            .send(PendingBgTaskChange::Session(session_id.to_owned()))
+            .expect("session change should be queued");
+        tokio::time::timeout(Duration::from_secs(1), pending_updates.changed())
+            .await
+            .expect("pending marker removal should update the watched set")
+            .expect("pending set should remain available");
+        let after_remove = pending_updates.borrow().clone();
+        let refreshed_sessions = refreshed_sessions
+            .lock()
+            .expect("refresh records should be accessible")
+            .clone();
+        updates_task.abort();
+
+        assert_eq!(
+            (after_add, after_remove, refreshed_sessions),
+            (
+                HashSet::from([session_id.to_owned()]),
+                HashSet::new(),
+                vec![session_id.to_owned(), session_id.to_owned()],
+            ),
+        );
+    }
+
+    fn pending_task_record() -> String {
+        serde_json::json!({
+            "parent_pid": std::process::id(),
+            "worker_pid": null,
+            "command_pid": null,
+        })
+        .to_string()
     }
 
     fn armyknife_session_dir(session_id: &str) -> String {
