@@ -159,6 +159,16 @@ mod tests {
     }
 
     #[rstest]
+    fn does_not_create_a_missing_sessions_directory(sessions_dir: TempDir) {
+        let missing_dir = sessions_dir.path().join("missing-sessions");
+
+        let actual = load_review_state(&missing_dir, "fixture-session")
+            .expect("missing session directory should be treated as no state");
+
+        assert_eq!((actual, missing_dir.exists()), (None, false));
+    }
+
+    #[rstest]
     #[case::hidden_queue(true, None, false, None)]
     #[case::shown_crit(false, Some("crit"), false, Some("crit"))]
     #[case::registered_editor(false, None, true, None)]

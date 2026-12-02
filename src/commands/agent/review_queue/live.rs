@@ -48,7 +48,7 @@ fn review_document_queue_with(
                 session = %session.session_id,
                 error = %error,
             );
-            None
+            return ReviewDocumentQueue::Unavailable;
         }
     };
 
@@ -332,5 +332,21 @@ mod tests {
         });
 
         assert_eq!(actual, expected);
+    }
+
+    #[rstest]
+    fn returns_unavailable_when_review_state_cannot_be_loaded(mut session: Session) {
+        session.tmux_info = Some(TmuxInfo {
+            session_name: "fixture-session".to_string(),
+            window_name: "fixture-window".to_string(),
+            window_index: 0,
+            pane_id: "%8".to_string(),
+            socket_path: None,
+        });
+
+        let actual =
+            review_document_queue_with(&session, |_| Err(anyhow::anyhow!("fixture error")));
+
+        assert_eq!(actual, ReviewDocumentQueue::Unavailable);
     }
 }
