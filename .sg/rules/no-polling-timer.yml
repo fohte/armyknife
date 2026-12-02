@@ -6,8 +6,8 @@ files:
 ignores:
   - '**/tests/**'
 message: |
-  Do not poll with timers. Wait for an event (such as a file watcher, channel,
-  process exit, or kqueue) instead.
+  Do not use interval timers anywhere or sleep-based waits inside loops. Wait for
+  an event (such as a file watcher, channel, process exit, or kqueue) instead.
 rule:
   any:
     - any:

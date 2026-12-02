@@ -17,6 +17,13 @@ valid:
         }
     }
   - |
+    async fn wait_for_event_or_deadline() {
+        tokio::select! {
+            () = tokio::time::sleep_until(deadline) => {}
+            event = receive_event() => handle(event),
+        }
+    }
+  - |
     #[cfg(test)]
     mod tests {
         fn polling_fixture() {
