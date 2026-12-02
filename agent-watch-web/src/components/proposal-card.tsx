@@ -1,4 +1,5 @@
 import '#components/card-comment.css'
+import '#components/descendant-card-source.css'
 import '#components/proposal-card.css'
 
 import { Button } from '@fohte/ui/button'
@@ -265,7 +266,7 @@ export function ProposalCard({
         ) : (
           <>
             <span>Proposal · {status} ·</span>
-            <span className="chat-proposal-source">
+            <span className="chat-descendant-source">
               <span>From</span>
               <ConversationParentLink
                 parent={sourceSession}

@@ -20,23 +20,6 @@
   line-height: 1.4;
 }
 
-.chat-proposal-card .chat-proposal-source {
-  display: inline-flex;
-  min-width: 0;
-  max-width: 100%;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-}
-
-.chat-proposal-card[data-mobile='true']
-  .chat-proposal-source
-  > .mobile-conversation-parent {
-  min-height: 44px;
-  margin-block: -11px;
-}
-
 .chat-proposal-card .chat-proposal-heading .conversation-parent,
 .chat-proposal-card .chat-proposal-heading .mobile-conversation-parent {
   color: var(--aw-text-muted);

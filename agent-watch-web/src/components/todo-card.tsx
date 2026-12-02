@@ -1,3 +1,4 @@
+import '#components/descendant-card-source.css'
 import '#components/todo-card.css'
 
 import { Button } from '@fohte/ui/button'
@@ -64,7 +65,7 @@ function TodoCardHeading(props: TodoCardHeadingProps) {
   return (
     <h2 className="chat-todo-descendant-heading">
       <span>To-do · {props.status} ·</span>
-      <span className="chat-todo-source">
+      <span className="chat-descendant-source">
         <span>From</span>
         <ConversationParentLink
           parent={props.sourceSession}
