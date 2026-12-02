@@ -445,6 +445,38 @@ mod tests {
         values.iter().map(|value| (*value).to_string()).collect()
     }
 
+    #[rstest::rstest]
+    #[case::union(
+        TqRefreshPlan {
+            refresh_all: false,
+            refresh_session_links: true,
+            refresh_projects: false,
+            task_ids: ids(&["task-existing"]),
+        },
+        TqRefreshPlan {
+            refresh_all: true,
+            refresh_session_links: false,
+            refresh_projects: true,
+            task_ids: ids(&["task-pending"]),
+        },
+    )]
+    fn include_plan_unions_task_ids_and_refresh_flags(
+        #[case] mut plan: TqRefreshPlan,
+        #[case] pending: TqRefreshPlan,
+    ) {
+        plan.include_plan(pending);
+
+        assert_eq!(
+            plan,
+            TqRefreshPlan {
+                refresh_all: true,
+                refresh_session_links: true,
+                refresh_projects: true,
+                task_ids: ids(&["task-existing", "task-pending"]),
+            },
+        );
+    }
+
     #[test]
     fn maps_tq_task_timestamps_by_task_id() {
         let updated_at = chrono::DateTime::parse_from_rfc3339("2026-10-02T03:04:05Z")
