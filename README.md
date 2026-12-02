@@ -591,7 +591,7 @@ Claude Code session monitoring with tmux integration. The canonical command is `
 | `crit client-started --url <url> --pid <pid>`                         |         | Record that a crit client started waiting on a review; the wait ends when `<pid>` exits                   |
 | `bg run -- <cmd> [args...]`                                           |         | Run a command detached and notify this session when it finishes                                           |
 | `bg reminder-hook`                                                    |         | Internal PostToolUse hook for Claude Code background Bash reminders                                       |
-| `sweep`                                                               |         | Reconcile failed or interrupted Codex turns, pause idle sessions, and close merged sessions               |
+| `sweep`                                                               |         | Reconcile Codex turns and orphaned sessions, pause idle sessions, and close merged sessions               |
 | `auto-compact schedule --session <id>`                                |         | Detached worker spawned by the Stop hook (not for direct use)                                             |
 | `window-status <window_id>`                                           |         | Print status symbols for the sessions in a tmux window                                                    |
 | `pane-has-paused <pane_id>`                                           |         | Print `1` when the pane holds a Paused Claude Code session, else empty                                    |
@@ -1128,6 +1128,8 @@ Use `$HOME` rather than `~`: tmux escapes a leading `~` in option values, which 
 Sessions that stay in the `stopped` state for longer than the configured timeout are automatically terminated to free up system resources. The session record is preserved in the database and the status is flipped to `paused` once the process is confirmed gone, so `a agent resume` can restore the conversation.
 
 Sweep also checks the latest app-server turn for each running Codex session. It marks failed turns as `failed` and interrupted turns as `stopped`, or `waiting` when a permission request is pending. If the app-server cannot be reached, that session is skipped for the current pass.
+
+When a running Codex session has no live pane, has exceeded `agent.auto_pause.timeout`, and the app-server rejects both turn listing and resume with the specific unloaded-thread and missing-rollout errors, sweep marks it `ended`. The sweep summary reports these sessions as `codex_orphaned`.
 
 For failed Codex turns, sweep stores the app-server error message as the session's last message so the watch-web session preview explains why the turn failed. When no error message is available, it stores a generic failure message.
 

@@ -154,6 +154,7 @@ trait CloseRuntime {
     fn pane_session_id(&self, tmux_info: &TmuxInfo) -> Option<String>;
     fn has_draft(&self, tmux_info: &TmuxInfo, engine: Engine) -> Option<bool>;
     fn latest_codex_turn_status(&self, thread_id: &str) -> Result<Option<String>>;
+    fn has_pending_bg_run(&self, session_id: &str) -> Result<bool>;
     fn is_orphaned_codex_session(&self, thread_id: &str) -> Result<bool>;
     fn resolve_agent_pid(&self, tmux_info: &TmuxInfo, engine: Engine) -> Result<Option<u32>>;
     fn request_graceful_quit(&self, tmux_info: &TmuxInfo, pid: u32) -> io::Result<bool>;
@@ -200,6 +201,11 @@ impl CloseRuntime for LiveCloseRuntime {
     fn latest_codex_turn_status(&self, thread_id: &str) -> Result<Option<String>> {
         let mut client = super::codex_steer::Client::connect()?;
         client.latest_turn_status(thread_id)
+    }
+
+    fn has_pending_bg_run(&self, session_id: &str) -> Result<bool> {
+        let tasks_dir = super::bg_tasks::tasks_dir()?;
+        super::bg_tasks::has_pending_in(&tasks_dir, session_id)
     }
 
     fn is_orphaned_codex_session(&self, thread_id: &str) -> Result<bool> {
@@ -287,6 +293,7 @@ fn prepare_close_session<'a, R: CloseRuntime>(
             && !stop_and_close
             && orphan::is_orphaned_codex_session(session, unknown_draft_timeout, runtime);
         if orphaned_codex_session {
+            ensure_session_is_idle(session, SessionStatus::Ended)?;
             return Ok(Some(SessionClosePlan {
                 tmux_info: None,
                 agent_pid: None,
@@ -704,7 +711,10 @@ mod tests {
             (
                 Ok(()),
                 vec!["session-1".to_string()],
-                vec![Call::OrphanedCodexSession("session-1".to_string())],
+                vec![
+                    Call::PendingBgRun("session-1".to_string()),
+                    Call::OrphanedCodexSession("session-1".to_string()),
+                ],
             ),
         );
     }
@@ -736,7 +746,10 @@ mod tests {
             (
                 Err("Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command".to_string()),
                 Vec::<String>::new(),
-                vec![Call::OrphanedCodexSession("session-1".to_string())],
+                vec![
+                    Call::PendingBgRun("session-1".to_string()),
+                    Call::OrphanedCodexSession("session-1".to_string()),
+                ],
             ),
         );
     }
@@ -781,6 +794,69 @@ mod tests {
                 Err("Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command".to_string()),
                 Vec::<String>::new(),
                 expected_calls,
+            ),
+        );
+    }
+
+    #[test]
+    fn close_refuses_an_orphaned_codex_session_with_a_pending_background_run() {
+        let mut session = session();
+        session.tmux_info = None;
+        session.engine = Engine::Codex;
+        session.status = SessionStatus::Running;
+        session.updated_at = Utc::now() - chrono::Duration::hours(1);
+        let runtime = FakeRuntime {
+            pending_bg_run: Ok(true),
+            orphaned_codex_session: Ok(true),
+            ..FakeRuntime::default()
+        };
+
+        let result = close_tracked_session_with_runtime(&session, false, &runtime);
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                runtime.ended_sessions.into_inner(),
+                runtime.calls.into_inner(),
+            ),
+            (
+                Err("Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command".to_string()),
+                Vec::<String>::new(),
+                vec![Call::PendingBgRun("session-1".to_string())],
+            ),
+        );
+    }
+
+    #[test]
+    fn close_preserves_pending_permission_safety_for_an_orphaned_codex_session() {
+        let mut session = session();
+        session.tmux_info = None;
+        session.engine = Engine::Codex;
+        session.status = SessionStatus::Running;
+        session.updated_at = Utc::now() - chrono::Duration::hours(1);
+        session
+            .pending_permission_agent_ids
+            .insert("fixture-agent".to_string());
+        let runtime = FakeRuntime {
+            orphaned_codex_session: Ok(true),
+            ..FakeRuntime::default()
+        };
+
+        let result = close_tracked_session_with_runtime(&session, false, &runtime);
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                runtime.ended_sessions.into_inner(),
+                runtime.calls.into_inner(),
+            ),
+            (
+                Err("Agent session `session-1` has pending permission requests; resolve them and retry this command".to_string()),
+                Vec::<String>::new(),
+                vec![
+                    Call::PendingBgRun("session-1".to_string()),
+                    Call::OrphanedCodexSession("session-1".to_string()),
+                ],
             ),
         );
     }

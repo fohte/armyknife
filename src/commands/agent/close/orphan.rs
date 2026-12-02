@@ -1,7 +1,5 @@
 use std::time::Duration;
 
-use chrono::Utc;
-
 use super::super::types::{Engine, Session, SessionStatus};
 use super::CloseRuntime;
 
@@ -12,12 +10,26 @@ pub(super) fn is_orphaned_codex_session<R: CloseRuntime>(
 ) -> bool {
     if session.engine != Engine::Codex
         || session.status != SessionStatus::Running
-        || !Utc::now()
-            .signed_duration_since(session.updated_at)
-            .to_std()
-            .is_ok_and(|elapsed| elapsed >= timeout)
+        || !super::super::auto_pause::has_timeout_elapsed(
+            session.updated_at,
+            chrono::Utc::now(),
+            timeout,
+        )
     {
         return false;
+    }
+
+    match runtime.has_pending_bg_run(&session.session_id) {
+        Ok(false) => {}
+        Ok(true) => return false,
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.close.bg_run_registry_read_failed",
+                session = %session.session_id,
+                error = %error,
+            );
+            return false;
+        }
     }
 
     match runtime.is_orphaned_codex_session(&session.session_id) {

@@ -68,6 +68,7 @@ pub(super) enum Call {
     Draft(Option<String>, String, Engine),
     ResolvePid(Option<String>, String, Engine),
     LatestTurnStatus(String),
+    PendingBgRun(String),
     OrphanedCodexSession(String),
     GracefulQuit(Option<String>, String, u32),
     Sigterm(u32),
@@ -83,6 +84,7 @@ pub(super) struct FakeRuntime {
     pub(super) pane_session_id: Option<String>,
     pub(super) draft: Option<bool>,
     pub(super) turn_status: std::result::Result<Option<String>, String>,
+    pub(super) pending_bg_run: std::result::Result<bool, String>,
     pub(super) orphaned_codex_session: std::result::Result<bool, String>,
     pub(super) pid: Option<u32>,
     pub(super) pid_error: Option<String>,
@@ -100,6 +102,7 @@ impl Default for FakeRuntime {
             pane_session_id: Some("session-1".to_string()),
             draft: Some(false),
             turn_status: Ok(None),
+            pending_bg_run: Ok(false),
             orphaned_codex_session: Ok(false),
             pid: Some(42),
             pid_error: None,
@@ -145,6 +148,16 @@ impl CloseRuntime for FakeRuntime {
             .push(Call::LatestTurnStatus(thread_id.to_string()));
         match &self.turn_status {
             Ok(status) => Ok(status.clone()),
+            Err(error) => bail!(error.clone()),
+        }
+    }
+
+    fn has_pending_bg_run(&self, session_id: &str) -> Result<bool> {
+        self.calls
+            .borrow_mut()
+            .push(Call::PendingBgRun(session_id.to_string()));
+        match &self.pending_bg_run {
+            Ok(pending) => Ok(*pending),
             Err(error) => bail!(error.clone()),
         }
     }

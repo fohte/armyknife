@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -13,6 +15,36 @@ use super::super::types::{Engine, SessionStatus, TmuxInfo};
 struct AppServerTurnStatusReader {
     client: Option<Client>,
     connection_attempted: bool,
+}
+
+#[derive(Default)]
+struct SweepPaneLiveness {
+    panes_by_socket: HashMap<Option<String>, std::result::Result<HashSet<String>, String>>,
+}
+
+impl SweepPaneLiveness {
+    fn is_alive(&mut self, tmux_info: &TmuxInfo) -> Result<bool> {
+        let socket_path = tmux_info.socket_path.clone();
+        let panes = self
+            .panes_by_socket
+            .entry(socket_path.clone())
+            .or_insert_with(|| {
+                crate::infra::tmux::list_all_pane_ids_for_socket(socket_path.as_deref())
+                    .map_err(|error| format!("{error:#}"))
+            });
+        panes
+            .as_ref()
+            .map(|panes| panes.contains(&tmux_info.pane_id))
+            .map_err(|error| anyhow::anyhow!(error.clone()))
+    }
+}
+
+struct CodexOrphanProbe<F, P, Q, H> {
+    timeout: Duration,
+    read_turn_status: F,
+    pane_exists: P,
+    pane_exists_after_probe: Q,
+    has_pending_bg_run: H,
 }
 
 impl AppServerTurnStatusReader {
@@ -63,19 +95,47 @@ pub(super) fn mark_finished_codex_sessions<T: TmuxStatusSyncer>(
     timeout: Duration,
 ) -> Result<CodexTurnUpdates> {
     let mut reader = AppServerTurnStatusReader::default();
+    let pane_liveness = RefCell::new(SweepPaneLiveness::default());
+    let tasks_dir = super::super::bg_tasks::tasks_dir().ok();
     mark_finished_codex_sessions_with_probe(
         sessions_dir,
         syncer,
         dry_run,
-        timeout,
-        |thread_id, check_orphan| {
-            reader.latest_turn_status_and_error_message(thread_id, check_orphan)
-        },
-        |tmux_info| {
-            Ok(
-                crate::infra::tmux::list_all_pane_ids_for_socket(tmux_info.socket_path.as_deref())?
-                    .contains(&tmux_info.pane_id),
-            )
+        CodexOrphanProbe {
+            timeout,
+            read_turn_status: |thread_id: &str, check_orphan: bool| {
+                reader.latest_turn_status_and_error_message(thread_id, check_orphan)
+            },
+            pane_exists: |tmux_info: &TmuxInfo| pane_liveness.borrow_mut().is_alive(tmux_info),
+            pane_exists_after_probe: |tmux_info: &TmuxInfo| {
+                Ok(crate::infra::tmux::list_all_pane_ids_for_socket(
+                    tmux_info.socket_path.as_deref(),
+                )?
+                .contains(&tmux_info.pane_id))
+            },
+            has_pending_bg_run: |session: &super::super::types::Session| match &tasks_dir {
+                Some(tasks_dir) => {
+                    match super::super::bg_tasks::has_pending_in(tasks_dir, &session.session_id) {
+                        Ok(pending) => pending,
+                        Err(error) => {
+                            tracing::warn!(
+                                event = "agent.sweep.bg_run_registry_read_failed",
+                                session = %session.session_id,
+                                error = %error,
+                            );
+                            true
+                        }
+                    }
+                }
+                None => {
+                    tracing::warn!(
+                        event = "agent.sweep.bg_run_registry_read_failed",
+                        session = %session.session_id,
+                        "Could not determine the background task directory"
+                    );
+                    true
+                }
+            },
         },
     )
 }
@@ -95,27 +155,31 @@ where
         sessions_dir,
         syncer,
         dry_run,
-        Duration::MAX,
-        |thread_id, _| {
-            read_latest_turn_status_and_error_message(thread_id)
-                .map(LatestTurnStatusRead::Available)
+        CodexOrphanProbe {
+            timeout: Duration::MAX,
+            read_turn_status: |thread_id: &str, _: bool| {
+                read_latest_turn_status_and_error_message(thread_id)
+                    .map(LatestTurnStatusRead::Available)
+            },
+            pane_exists: |_: &TmuxInfo| Ok(false),
+            pane_exists_after_probe: |_: &TmuxInfo| Ok(false),
+            has_pending_bg_run: |_: &super::super::types::Session| false,
         },
-        |_| Ok(false),
     )
 }
 
-fn mark_finished_codex_sessions_with_probe<T, F, P>(
+fn mark_finished_codex_sessions_with_probe<T, F, P, Q, H>(
     sessions_dir: &Path,
     syncer: &T,
     dry_run: bool,
-    timeout: Duration,
-    mut read_latest_turn_status_and_error_message: F,
-    mut pane_exists: P,
+    mut orphan_probe: CodexOrphanProbe<F, P, Q, H>,
 ) -> Result<CodexTurnUpdates>
 where
     T: TmuxStatusSyncer,
     F: FnMut(&str, bool) -> Result<LatestTurnStatusRead>,
     P: FnMut(&TmuxInfo) -> Result<bool>,
+    Q: FnMut(&TmuxInfo) -> Result<bool>,
+    H: FnMut(&super::super::types::Session) -> bool,
 {
     let mut updates = CodexTurnUpdates::default();
 
@@ -141,10 +205,16 @@ where
         }
 
         let expected_updated_at = session.updated_at;
-        let check_orphan = session_is_orphan_candidate(&session.updated_at, timeout)
+        let check_orphan = super::super::auto_pause::has_timeout_elapsed(
+            session.updated_at,
+            Utc::now(),
+            orphan_probe.timeout,
+        ) && !session.has_pending_bg_tasks()
+            && !session.has_pending_permission_requests()
+            && !(orphan_probe.has_pending_bg_run)(&session)
             && match session.tmux_info.as_ref() {
                 None => true,
-                Some(tmux_info) => match pane_exists(tmux_info) {
+                Some(tmux_info) => match (orphan_probe.pane_exists)(tmux_info) {
                     Ok(exists) => !exists,
                     Err(error) => {
                         tracing::warn!(
@@ -156,24 +226,23 @@ where
                     }
                 },
             };
-        let read =
-            match read_latest_turn_status_and_error_message(&session.session_id, check_orphan) {
-                Ok(read) => read,
-                Err(error) => {
-                    tracing::warn!(
-                        event = "agent.sweep.codex_turn_read_failed",
-                        session = %session.session_id,
-                        error = %error,
-                    );
-                    continue;
-                }
-            };
+        let read = match (orphan_probe.read_turn_status)(&session.session_id, check_orphan) {
+            Ok(read) => read,
+            Err(error) => {
+                tracing::warn!(
+                    event = "agent.sweep.codex_turn_read_failed",
+                    session = %session.session_id,
+                    error = %error,
+                );
+                continue;
+            }
+        };
         let (latest_status, error_message) = match read {
             LatestTurnStatusRead::Available(Some(turn)) => turn,
             LatestTurnStatusRead::Available(None) => continue,
             LatestTurnStatusRead::Orphaned => {
                 if let Some(tmux_info) = session.tmux_info.as_ref() {
-                    match pane_exists(tmux_info) {
+                    match (orphan_probe.pane_exists_after_probe)(tmux_info) {
                         Ok(false) => {}
                         Ok(true) => continue,
                         Err(error) => {
@@ -273,13 +342,6 @@ where
     }
 
     Ok(updates)
-}
-
-fn session_is_orphan_candidate(updated_at: &DateTime<Utc>, timeout: Duration) -> bool {
-    Utc::now()
-        .signed_duration_since(*updated_at)
-        .to_std()
-        .is_ok_and(|elapsed| elapsed >= timeout)
 }
 
 fn mark_orphaned_codex_session<T: TmuxStatusSyncer>(
@@ -609,12 +671,16 @@ mod tests {
             sessions_dir.path(),
             &syncer,
             false,
-            Duration::from_secs(30 * 60),
-            |thread_id, check_orphan| {
-                orphan_checks.push((thread_id.to_string(), check_orphan));
-                Ok(LatestTurnStatusRead::Orphaned)
+            CodexOrphanProbe {
+                timeout: Duration::from_secs(30 * 60),
+                read_turn_status: |thread_id: &str, check_orphan: bool| {
+                    orphan_checks.push((thread_id.to_string(), check_orphan));
+                    Ok(LatestTurnStatusRead::Orphaned)
+                },
+                pane_exists: |_: &TmuxInfo| Ok(false),
+                pane_exists_after_probe: |_: &TmuxInfo| Ok(false),
+                has_pending_bg_run: |_: &Session| false,
             },
-            |_| Ok(false),
         )
         .expect("mark orphaned session");
 
@@ -667,20 +733,28 @@ mod tests {
         save_session_to(sessions_dir.path(), &session).expect("save session");
 
         let syncer = RecordingTmuxStatusSyncer::default();
-        let mut pane_checks = 0;
+        let mut initial_pane_checks = 0;
+        let mut final_pane_checks = 0;
         let mut orphan_checks = Vec::new();
         let updates = mark_finished_codex_sessions_with_probe(
             sessions_dir.path(),
             &syncer,
             false,
-            Duration::from_secs(30 * 60),
-            |_, check_orphan| {
-                orphan_checks.push(check_orphan);
-                Ok(LatestTurnStatusRead::Orphaned)
-            },
-            |_| {
-                pane_checks += 1;
-                Ok(false)
+            CodexOrphanProbe {
+                timeout: Duration::from_secs(30 * 60),
+                read_turn_status: |_: &str, check_orphan: bool| {
+                    orphan_checks.push(check_orphan);
+                    Ok(LatestTurnStatusRead::Orphaned)
+                },
+                pane_exists: |_: &TmuxInfo| {
+                    initial_pane_checks += 1;
+                    Ok(false)
+                },
+                pane_exists_after_probe: |_: &TmuxInfo| {
+                    final_pane_checks += 1;
+                    Ok(false)
+                },
+                has_pending_bg_run: |_: &Session| false,
             },
         )
         .expect("mark orphaned session");
@@ -689,7 +763,7 @@ mod tests {
             (
                 updates,
                 load_session(sessions_dir.path(), "fixture-orphaned-thread").status,
-                pane_checks,
+                (initial_pane_checks, final_pane_checks),
                 orphan_checks,
                 syncer.calls.borrow().clone(),
             ),
@@ -700,7 +774,7 @@ mod tests {
                     orphaned: 1,
                 },
                 SessionStatus::Ended,
-                2,
+                (1, 1),
                 vec![true],
                 vec![(
                     Some("%73".to_string()),
@@ -712,16 +786,132 @@ mod tests {
         );
     }
 
+    #[test]
+    fn skips_an_orphaned_session_if_its_tmux_pane_reappears_during_probe() {
+        let sessions_dir = sessions_dir();
+        let mut session = session(
+            "fixture-orphaned-thread",
+            SessionStatus::Running,
+            Engine::Codex,
+            Utc::now() - TimeDelta::hours(1),
+        );
+        session.tmux_info = Some(TmuxInfo {
+            session_name: "fixture-session".to_string(),
+            window_name: "fixture-window".to_string(),
+            window_index: 0,
+            pane_id: "%73".to_string(),
+            socket_path: None,
+        });
+        save_session_to(sessions_dir.path(), &session).expect("save session");
+
+        let syncer = RecordingTmuxStatusSyncer::default();
+        let mut initial_pane_checks = 0;
+        let mut final_pane_checks = 0;
+        let mut orphan_checks = Vec::new();
+        let updates = mark_finished_codex_sessions_with_probe(
+            sessions_dir.path(),
+            &syncer,
+            false,
+            CodexOrphanProbe {
+                timeout: Duration::from_secs(30 * 60),
+                read_turn_status: |_: &str, check_orphan: bool| {
+                    orphan_checks.push(check_orphan);
+                    Ok(LatestTurnStatusRead::Orphaned)
+                },
+                pane_exists: |_: &TmuxInfo| {
+                    initial_pane_checks += 1;
+                    Ok(false)
+                },
+                pane_exists_after_probe: |_: &TmuxInfo| {
+                    final_pane_checks += 1;
+                    Ok(true)
+                },
+                has_pending_bg_run: |_: &Session| false,
+            },
+        )
+        .expect("skip session with a live pane");
+
+        assert_eq!(
+            (
+                updates,
+                load_session(sessions_dir.path(), "fixture-orphaned-thread").status,
+                (initial_pane_checks, final_pane_checks),
+                orphan_checks,
+                syncer.calls.borrow().clone(),
+            ),
+            (
+                CodexTurnUpdates::default(),
+                SessionStatus::Running,
+                (1, 1),
+                vec![true],
+                Vec::<SyncCall>::new(),
+            ),
+        );
+    }
+
+    #[test]
+    fn dry_run_reports_an_orphaned_session_without_updating_it() {
+        let sessions_dir = sessions_dir();
+        save_session_to(
+            sessions_dir.path(),
+            &session(
+                "fixture-orphaned-thread",
+                SessionStatus::Running,
+                Engine::Codex,
+                Utc::now() - TimeDelta::hours(1),
+            ),
+        )
+        .expect("save session");
+
+        let syncer = RecordingTmuxStatusSyncer::default();
+        let updates = mark_finished_codex_sessions_with_probe(
+            sessions_dir.path(),
+            &syncer,
+            true,
+            CodexOrphanProbe {
+                timeout: Duration::from_secs(30 * 60),
+                read_turn_status: |_: &str, _: bool| Ok(LatestTurnStatusRead::Orphaned),
+                pane_exists: |_: &TmuxInfo| Ok(false),
+                pane_exists_after_probe: |_: &TmuxInfo| Ok(false),
+                has_pending_bg_run: |_: &Session| false,
+            },
+        )
+        .expect("report orphaned session");
+
+        assert_eq!(
+            (
+                updates,
+                load_session(sessions_dir.path(), "fixture-orphaned-thread").status,
+                syncer.calls.borrow().clone(),
+            ),
+            (
+                CodexTurnUpdates {
+                    failed: 0,
+                    interrupted: 0,
+                    orphaned: 1,
+                },
+                SessionStatus::Running,
+                Vec::<SyncCall>::new(),
+            ),
+        );
+    }
+
     #[rstest]
-    #[case::recent_session(false, true, false, false)]
-    #[case::live_pane(true, false, false, false)]
-    #[case::loaded_thread(false, false, true, false)]
-    #[case::other_app_server_error(false, false, false, true)]
+    #[case::recent_session(false, true, false, false, false, false, false)]
+    #[case::live_pane(true, false, false, false, false, false, false)]
+    #[case::loaded_thread(false, false, true, false, false, false, false)]
+    #[case::other_app_server_error(false, false, false, true, false, false, false)]
+    #[case::pending_session_task(false, false, false, false, true, false, false)]
+    #[case::pending_permission(false, false, false, false, false, true, false)]
+    #[case::pending_background_run(false, false, false, false, false, false, true)]
     fn does_not_end_a_codex_session_when_an_orphan_condition_is_missing(
         #[case] live_pane: bool,
         #[case] recent: bool,
         #[case] loaded_thread: bool,
         #[case] reader_error: bool,
+        #[case] pending_session_task: bool,
+        #[case] pending_permission: bool,
+        #[case] pending_background_run: bool,
     ) {
         let sessions_dir = sessions_dir();
         let mut session = session(
@@ -743,6 +933,16 @@ mod tests {
                 socket_path: None,
             });
         }
+        if pending_session_task {
+            session
+                .pending_bg_task_ids
+                .insert("fixture-task".to_string());
+        }
+        if pending_permission {
+            session
+                .pending_permission_agent_ids
+                .insert("fixture-agent".to_string());
+        }
         save_session_to(sessions_dir.path(), &session).expect("save session");
 
         let syncer = RecordingTmuxStatusSyncer::default();
@@ -751,22 +951,26 @@ mod tests {
             sessions_dir.path(),
             &syncer,
             false,
-            Duration::from_secs(30 * 60),
-            |thread_id, check_orphan| {
-                orphan_checks.push((thread_id.to_string(), check_orphan));
-                if reader_error {
-                    anyhow::bail!("fixture app-server unavailable");
-                }
-                if check_orphan && !loaded_thread {
-                    Ok(LatestTurnStatusRead::Orphaned)
-                } else {
-                    Ok(LatestTurnStatusRead::Available(Some((
-                        "inProgress".to_string(),
-                        None,
-                    ))))
-                }
+            CodexOrphanProbe {
+                timeout: Duration::from_secs(30 * 60),
+                read_turn_status: |thread_id: &str, check_orphan: bool| {
+                    orphan_checks.push((thread_id.to_string(), check_orphan));
+                    if reader_error {
+                        anyhow::bail!("fixture app-server unavailable");
+                    }
+                    if check_orphan && !loaded_thread {
+                        Ok(LatestTurnStatusRead::Orphaned)
+                    } else {
+                        Ok(LatestTurnStatusRead::Available(Some((
+                            "inProgress".to_string(),
+                            None,
+                        ))))
+                    }
+                },
+                pane_exists: |_: &TmuxInfo| Ok(live_pane),
+                pane_exists_after_probe: |_: &TmuxInfo| Ok(live_pane),
+                has_pending_bg_run: |_: &Session| pending_background_run,
             },
-            |_| Ok(live_pane),
         )
         .expect("skip non-orphaned session");
 
