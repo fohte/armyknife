@@ -185,6 +185,13 @@ export const RecentSessionKeepsTitleReadableWithLongRepository: Story = {
       },
     ],
   },
+  decorators: [
+    (StoryComponent) => (
+      <div style={{ width: '340px' }}>
+        <StoryComponent />
+      </div>
+    ),
+  ],
 }
 
 export const RecentSessionsAppearOnMobile: Story = {
