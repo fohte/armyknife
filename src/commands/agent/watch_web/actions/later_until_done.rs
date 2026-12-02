@@ -45,6 +45,10 @@ async fn send_stop_message_with_runtime(
     } else {
         Vec::new()
     };
+    event_data.attempted_question_request_ids = pending_questions
+        .iter()
+        .map(|(_, request_id, _)| request_id.clone())
+        .collect();
     let event_text = action_event::later_until_done_event_text(&event_data);
     if !matches!(
         session.status,
@@ -52,25 +56,33 @@ async fn send_stop_message_with_runtime(
     ) {
         let mut event_data = event_data;
         event_data.recorded_without_delivery = true;
-        let sessions_dir = sessions_dir.clone();
-        let session_id = session.session_id.clone();
-        tokio::task::spawn_blocking(move || {
-            store::insert_watch_web_later_until_done_event_from(
-                &sessions_dir,
-                &session_id,
-                &action_event::new_action_message_id(),
-                &event_text,
-                &event_data,
-            )
-        })
-        .await
-        .map_err(|error| UntilDoneStopError::Delivery(error.into()))?
-        .map_err(UntilDoneStopError::Delivery)?;
+        let previously_recorded_request_ids =
+            store::watch_web_later_until_done_events_from(&sessions_dir, &session.session_id)
+                .map_err(UntilDoneStopError::Delivery)?
+                .into_iter()
+                .filter(|event| event.recorded_without_delivery)
+                .flat_map(|event| event.attempted_question_request_ids)
+                .collect::<std::collections::HashSet<_>>();
+        event_data
+            .attempted_question_request_ids
+            .retain(|request_id| !previously_recorded_request_ids.contains(request_id));
+        if pending_questions.is_empty() || !event_data.attempted_question_request_ids.is_empty() {
+            let sessions_dir = sessions_dir.clone();
+            let session_id = session.session_id.clone();
+            tokio::task::spawn_blocking(move || {
+                store::insert_watch_web_later_until_done_event_from(
+                    &sessions_dir,
+                    &session_id,
+                    &action_event::new_action_message_id(),
+                    &event_text,
+                    &event_data,
+                )
+            })
+            .await
+            .map_err(|error| UntilDoneStopError::Delivery(error.into()))?
+            .map_err(UntilDoneStopError::Delivery)?;
+        }
     } else {
-        event_data.attempted_question_request_ids = pending_questions
-            .iter()
-            .map(|(_, request_id, _)| request_id.clone())
-            .collect();
         let marker = if session.engine == Engine::Claude {
             let marker_session_id = session.session_id.clone();
             let marker_sessions_dir = sessions_dir.clone();
@@ -146,14 +158,6 @@ async fn send_stop_message_with_runtime(
     Ok(())
 }
 
-pub(in crate::commands::agent::watch_web) async fn resolve_pending_questions(
-    session: &Session,
-    sessions_dir: &Path,
-) -> Result<()> {
-    let pending_questions = pending_question_requests(session, sessions_dir).await?;
-    resolve_question_requests(session, sessions_dir, pending_questions).await
-}
-
 pub(in crate::commands::agent::watch_web) async fn pending_question_request_ids(
     session: &Session,
     sessions_dir: &Path,
@@ -199,10 +203,26 @@ async fn question_requests(
             &session_id,
             &pending_permission_requests,
         )?;
+        let recorded_request_ids = if pending_only {
+            std::collections::HashSet::new()
+        } else {
+            store::watch_web_later_until_done_events_from(&sessions_dir, &session_id)?
+                .into_iter()
+                .flat_map(|event| {
+                    event
+                        .attempted_question_request_ids
+                        .into_iter()
+                        .chain(event.sent_question_request_ids)
+                })
+                .collect()
+        };
         for ((agent_key, request_id), request) in
             pending_permission_requests.into_iter().zip(requests)
         {
             let Some(request) = request else {
+                if recorded_request_ids.contains(&request_id) {
+                    pending_questions.push((agent_key, request_id, false));
+                }
                 continue;
             };
             if request.tool_name.as_deref() != Some("AskUserQuestion")

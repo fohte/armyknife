@@ -9,6 +9,11 @@ use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
 use crate::commands::agent::watch_web::actions::later_until_done;
 
+enum QuestionStopDisposition {
+    Proceed,
+    AlreadySent,
+}
+
 pub(super) async fn set_later(
     state: &SessionStateStore,
     session: Session,
@@ -36,13 +41,10 @@ pub(super) async fn set_later(
             tracing::warn!(%error, session_id = %id, "failed to inspect current AskUserQuestion requests");
             LaterError::new(StatusCode::BAD_GATEWAY)
         })?;
-        if already_sent_for_question(&sessions_dir, id, &question_requests)? {
-            later_until_done::resolve_pending_questions(&session, &sessions_dir)
-                .await
-                .map_err(|error| {
-                    tracing::warn!(%error, session_id = %id, "failed to resolve an already-stopped AskUserQuestion");
-                    LaterError::new(StatusCode::BAD_GATEWAY)
-                })?;
+        if matches!(
+            question_stop_disposition(&sessions_dir, id, &question_requests)?,
+            QuestionStopDisposition::AlreadySent
+        ) {
             return Ok(StatusCode::NO_CONTENT);
         }
     }
@@ -114,21 +116,15 @@ pub(super) async fn set_later(
                 return Err(LaterError::new(StatusCode::BAD_GATEWAY));
             }
         };
-        let already_sent = match already_sent_for_question(&sessions_dir, id, &question_requests) {
-            Ok(already_sent) => already_sent,
+        let disposition = match question_stop_disposition(&sessions_dir, id, &question_requests) {
+            Ok(disposition) => disposition,
             Err(error) => {
                 rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
                 return Err(error);
             }
         };
-        if already_sent {
+        if matches!(disposition, QuestionStopDisposition::AlreadySent) {
             rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
-            later_until_done::resolve_pending_questions(&fresh_session, &sessions_dir)
-                .await
-                .map_err(|error| {
-                    tracing::warn!(%error, session_id = %id, "failed to resolve an already-stopped AskUserQuestion");
-                    LaterError::new(StatusCode::BAD_GATEWAY)
-                })?;
             return Ok(StatusCode::NO_CONTENT);
         }
     }
@@ -185,13 +181,13 @@ fn normalize_targets(targets: &[String]) -> Result<Vec<String>, LaterError> {
     Ok(normalized)
 }
 
-fn already_sent_for_question(
+fn question_stop_disposition(
     sessions_dir: &std::path::Path,
     session_id: &str,
     requests: &[(String, bool)],
-) -> Result<bool, LaterError> {
+) -> Result<QuestionStopDisposition, LaterError> {
     if requests.is_empty() {
-        return Ok(false);
+        return Ok(QuestionStopDisposition::Proceed);
     }
     let events = store::watch_web_later_until_done_events_from(sessions_dir, session_id)
         .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?;
@@ -199,19 +195,19 @@ fn already_sent_for_question(
         .iter()
         .flat_map(|event| event.sent_question_request_ids.iter().map(String::as_str))
         .collect::<HashSet<_>>();
-    let answered_attempt_ids = events
+    if requests
         .iter()
-        .flat_map(|event| {
-            event
-                .attempted_question_request_ids
-                .iter()
-                .map(String::as_str)
-        })
-        .collect::<HashSet<_>>();
-    Ok(requests.iter().all(|(request_id, pending)| {
-        sent_request_ids.contains(request_id.as_str())
-            || (!pending && answered_attempt_ids.contains(request_id.as_str()))
-    }))
+        .any(|(request_id, pending)| !pending && !sent_request_ids.contains(request_id.as_str()))
+    {
+        return Err(LaterError::new(StatusCode::CONFLICT));
+    }
+    if requests
+        .iter()
+        .all(|(request_id, _)| sent_request_ids.contains(request_id.as_str()))
+    {
+        return Ok(QuestionStopDisposition::AlreadySent);
+    }
+    Ok(QuestionStopDisposition::Proceed)
 }
 
 fn sessions_dir(state: &SessionStateStore) -> Result<std::path::PathBuf, LaterError> {

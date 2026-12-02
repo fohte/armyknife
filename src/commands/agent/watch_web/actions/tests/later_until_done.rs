@@ -399,3 +399,57 @@ async fn later_until_done_records_a_divider_without_waking_an_inactive_session(
         ),
     );
 }
+
+#[rstest]
+#[tokio::test]
+async fn inactive_later_retry_does_not_duplicate_an_event_when_deny_fails(
+    action_context: ActionContext,
+) {
+    let mut session = session("sample-session");
+    session.status = SessionStatus::Paused;
+    action_context.save_session(&session);
+    action_context.save_pending_permission_request_with_input(
+        &mut session,
+        "main",
+        "question-request-main",
+        "AskUserQuestion",
+        &json!({"questions": [{"question": "Which option?"}]}),
+    );
+    let sessions_dir = action_context.temp_dir.path().join("sessions");
+    Connection::open(sessions_dir.join("sessions.db"))
+        .unwrap()
+        .execute_batch(indoc! {
+            r#"
+            CREATE TRIGGER fail_later_question_deny
+            BEFORE UPDATE OF decision ON permission_request_decision
+            WHEN NEW.request_id = 'question-request-main'
+            BEGIN
+                SELECT RAISE(ABORT, 'fixture Deny failure');
+            END;
+            "#
+        })
+        .unwrap();
+    let runtime: Arc<dyn super::super::ActionRuntime> = action_context.runtime.clone();
+
+    let first_result = send_stop_message_with_runtime(
+        session.clone(),
+        sessions_dir.clone(),
+        event_data(),
+        runtime.clone(),
+    )
+    .await;
+    let retry_result =
+        send_stop_message_with_runtime(session, sessions_dir.clone(), event_data(), runtime).await;
+    let mut expected_event = event_data();
+    expected_event.attempted_question_request_ids = vec!["question-request-main".to_owned()];
+    expected_event.recorded_without_delivery = true;
+
+    assert_eq!(
+        (
+            first_result.is_err(),
+            retry_result.is_err(),
+            store::watch_web_later_until_done_events_from(&sessions_dir, "sample-session").unwrap(),
+        ),
+        (true, true, vec![expected_event]),
+    );
+}

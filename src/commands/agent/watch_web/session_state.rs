@@ -855,6 +855,8 @@ mod tests {
         let added: AddedBlockers = Arc::default();
         let recorded_stops: RecordedStops = Arc::default();
         let stops_for_sender = Arc::clone(&recorded_stops);
+        let resolved_questions = Arc::new(Mutex::new(Vec::new()));
+        let resolved_questions_for_sender = Arc::clone(&resolved_questions);
         let dir_for_sender = dir.to_path_buf();
         let configured_at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
         let app = router_with_store(SessionStateStore {
@@ -866,6 +868,24 @@ mod tests {
             }),
             until_done_stopper: Arc::new(move |session, _sessions_dir, event_data| {
                 let event_data = record_sent_later_event(&session, &dir_for_sender, event_data);
+                store::resolve_permission_request_with_answers(
+                    &dir_for_sender,
+                    &session.session_id,
+                    "main",
+                    "question-request-first",
+                    &store::PermissionRequestDecision::Deny {
+                        message: "The user asked the session to wait in Later.".to_owned(),
+                        interrupt: false,
+                    },
+                    None,
+                )
+                .unwrap();
+                let mut waiter = store::PermissionRequestWaiter::open(&dir_for_sender).unwrap();
+                resolved_questions_for_sender.lock().unwrap().push(
+                    waiter
+                        .poll(&session.session_id, "main", "question-request-first")
+                        .unwrap(),
+                );
                 stops_for_sender
                     .lock()
                     .unwrap()
@@ -899,6 +919,9 @@ mod tests {
                 recorded_stops.lock().unwrap().clone(),
                 store::watch_web_session_states_from(dir).unwrap(),
                 prompts,
+                store::permission_request_data(dir, "test-session", "question-request-first")
+                    .unwrap(),
+                resolved_questions.lock().unwrap().clone(),
             ),
             (
                 StatusCode::NO_CONTENT,
@@ -945,6 +968,17 @@ mod tests {
                     resolved: false,
                     receiver_pid: None,
                     sent_at: configured_at,
+                }],
+                None,
+                vec![store::PermissionRequestWait::Decision {
+                    decision: store::PermissionRequestDecision::Deny {
+                        message: "The user asked the session to wait in Later.".to_owned(),
+                        interrupt: false,
+                    },
+                    tool_input: serde_json::json!({
+                        "questions": [{"question": "Choose a fixture option."}]
+                    }),
+                    answers: None,
                 }],
             ),
         );
@@ -1067,7 +1101,7 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn a_resolved_question_with_an_unrecorded_delivery_is_not_sent_again(
+    async fn a_resolved_question_without_a_delivery_marker_returns_conflict(
         saved_session_dir: TempDir,
         mut session: Session,
     ) {
@@ -1109,6 +1143,22 @@ mod tests {
                     None,
                 )
                 .unwrap();
+                let mut waiter = store::PermissionRequestWaiter::open(&dir_for_sender).unwrap();
+                assert_eq!(
+                    waiter
+                        .poll(&session.session_id, "main", "question-request-first",)
+                        .unwrap(),
+                    store::PermissionRequestWait::Decision {
+                        decision: store::PermissionRequestDecision::Deny {
+                            message: "The user asked the session to wait in Later.".to_owned(),
+                            interrupt: false,
+                        },
+                        tool_input: serde_json::json!({
+                            "questions": [{"question": "Choose a fixture option."}]
+                        }),
+                        answers: None,
+                    },
+                );
                 stops_for_sender
                     .lock()
                     .unwrap()
@@ -1140,7 +1190,7 @@ mod tests {
             ),
             (
                 StatusCode::NO_CONTENT,
-                StatusCode::NO_CONTENT,
+                StatusCode::CONFLICT,
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
                     vec!["42".to_owned()],
