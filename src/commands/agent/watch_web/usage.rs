@@ -16,15 +16,29 @@ pub(super) trait UsageSource: Clone + Send + Sync + 'static {
     fn load(&self) -> impl Future<Output = anyhow::Result<UsageResponse>> + Send;
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct LiveUsageSource {
     transcript_cache: Arc<Mutex<codex::TranscriptCache>>,
+    rollout_index: Option<codex::RolloutQuotaIndex>,
+}
+
+impl LiveUsageSource {
+    pub(super) fn new(rollout_index: Option<codex::RolloutQuotaIndex>) -> Self {
+        Self {
+            transcript_cache: Arc::default(),
+            rollout_index,
+        }
+    }
 }
 
 impl UsageSource for LiveUsageSource {
     async fn load(&self) -> anyhow::Result<UsageResponse> {
         let transcript_cache = Arc::clone(&self.transcript_cache);
-        tokio::task::spawn_blocking(move || load_usage_response(&transcript_cache)).await?
+        let rollout_index = self.rollout_index.clone();
+        tokio::task::spawn_blocking(move || {
+            load_usage_response(&transcript_cache, rollout_index.as_ref())
+        })
+        .await?
     }
 }
 
@@ -41,6 +55,52 @@ pub(super) struct UsageMonitor {
 struct UsageMonitorInner {
     updates: watch::Sender<Option<UsageSnapshot>>,
     subscribers: watch::Sender<usize>,
+}
+
+pub(super) struct UsageEventReceivers {
+    session_store: broadcast::Receiver<()>,
+    codex_rollouts: broadcast::Receiver<()>,
+    session_store_open: bool,
+    codex_rollouts_open: bool,
+}
+
+impl UsageEventReceivers {
+    pub(super) fn new(
+        session_store: broadcast::Receiver<()>,
+        codex_rollouts: broadcast::Receiver<()>,
+    ) -> Self {
+        Self {
+            session_store_open: !session_store.is_closed(),
+            codex_rollouts_open: !codex_rollouts.is_closed(),
+            session_store,
+            codex_rollouts,
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        self.session_store_open || self.codex_rollouts_open
+    }
+
+    async fn recv(&mut self) -> Option<()> {
+        loop {
+            let received = tokio::select! {
+                signal = self.session_store.recv(), if self.session_store_open => (true, signal),
+                signal = self.codex_rollouts.recv(), if self.codex_rollouts_open => (false, signal),
+                else => return None,
+            };
+            match received {
+                (_, Ok(()))
+                | (true, Err(broadcast::error::RecvError::Lagged(_)))
+                | (false, Err(broadcast::error::RecvError::Lagged(_))) => return Some(()),
+                (true, Err(broadcast::error::RecvError::Closed)) => {
+                    self.session_store_open = false;
+                }
+                (false, Err(broadcast::error::RecvError::Closed)) => {
+                    self.codex_rollouts_open = false;
+                }
+            }
+        }
+    }
 }
 
 pub(super) struct UsageSubscription {
@@ -74,14 +134,14 @@ impl Drop for UsageSubscriberGuard {
 }
 
 impl UsageMonitor {
-    pub(super) fn new<S: UsageSource>(source: S, store_events: broadcast::Receiver<()>) -> Self {
+    pub(super) fn new<S: UsageSource>(source: S, events: UsageEventReceivers) -> Self {
         let (updates, _) = watch::channel(None);
         let (subscribers, subscriber_receiver) = watch::channel(0);
         tokio::spawn(run_usage_monitor(
             source,
             subscriber_receiver,
             updates.clone(),
-            store_events,
+            events,
         ));
         Self {
             inner: Arc::new(UsageMonitorInner {
@@ -112,23 +172,18 @@ async fn run_usage_monitor<S: UsageSource>(
     source: S,
     mut subscriber_receiver: watch::Receiver<usize>,
     updates: watch::Sender<Option<UsageSnapshot>>,
-    mut store_events: broadcast::Receiver<()>,
+    mut events: UsageEventReceivers,
 ) {
-    let mut event_channel_open = true;
     loop {
         while *subscriber_receiver.borrow_and_update() == 0 {
-            if event_channel_open {
+            if events.is_open() {
                 tokio::select! {
                     changed = subscriber_receiver.changed() => {
                         if changed.is_err() {
                             return;
                         }
                     }
-                    signal = store_events.recv() => {
-                        if matches!(signal, Err(broadcast::error::RecvError::Closed)) {
-                            event_channel_open = false;
-                        }
-                    }
+                    _ = events.recv() => {}
                 }
             } else if subscriber_receiver.changed().await.is_err() {
                 return;
@@ -149,35 +204,16 @@ async fn run_usage_monitor<S: UsageSource>(
                     }
                     *subscriber_receiver.borrow() > 0
                 }
-                signal = store_events.recv(), if event_channel_open => {
-                    match signal {
-                        Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => true,
-                        Err(broadcast::error::RecvError::Closed) => {
-                            event_channel_open = false;
-                            false
-                        }
-                    }
-                }
+                signal = events.recv(), if events.is_open() => signal.is_some(),
             };
             if !has_signal {
                 continue;
             }
-            if !debounce_store_events(
-                &mut subscriber_receiver,
-                &mut store_events,
-                &mut event_channel_open,
-            )
-            .await
-            {
+            if !debounce_store_events(&mut subscriber_receiver, &mut events).await {
                 break;
             }
-            if !wait_for_refresh_interval(
-                &mut subscriber_receiver,
-                &mut store_events,
-                &mut event_channel_open,
-                last_refresh_at,
-            )
-            .await
+            if !wait_for_refresh_interval(&mut subscriber_receiver, &mut events, last_refresh_at)
+                .await
             {
                 break;
             }
@@ -191,8 +227,7 @@ async fn run_usage_monitor<S: UsageSource>(
 
 async fn debounce_store_events(
     subscribers: &mut watch::Receiver<usize>,
-    store_events: &mut broadcast::Receiver<()>,
-    event_channel_open: &mut bool,
+    events: &mut UsageEventReceivers,
 ) -> bool {
     loop {
         // Store events are coalesced by a one-shot deadline; subscriber changes can wake the select.
@@ -204,20 +239,14 @@ async fn debounce_store_events(
                     return false;
                 }
             }
-            signal = store_events.recv(), if *event_channel_open => {
-                match signal {
-                    Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(broadcast::error::RecvError::Closed) => *event_channel_open = false,
-                }
-            }
+            _ = events.recv(), if events.is_open() => {}
         }
     }
 }
 
 async fn wait_for_refresh_interval(
     subscribers: &mut watch::Receiver<usize>,
-    store_events: &mut broadcast::Receiver<()>,
-    event_channel_open: &mut bool,
+    events: &mut UsageEventReceivers,
     last_refresh_at: Instant,
 ) -> bool {
     let deadline = last_refresh_at + USAGE_MIN_REFRESH_INTERVAL;
@@ -231,12 +260,7 @@ async fn wait_for_refresh_interval(
                     return false;
                 }
             }
-            signal = store_events.recv(), if *event_channel_open => {
-                match signal {
-                    Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(broadcast::error::RecvError::Closed) => *event_channel_open = false,
-                }
-            }
+            _ = events.recv(), if events.is_open() => {}
         }
     }
 }
@@ -268,16 +292,21 @@ pub(super) fn no_updates_subscription() -> UsageSubscription {
 
 fn load_usage_response(
     transcript_cache: &Mutex<codex::TranscriptCache>,
+    rollout_index: Option<&codex::RolloutQuotaIndex>,
 ) -> anyhow::Result<UsageResponse> {
     let sessions_dir = store::sessions_dir()?;
     let sessions = store::list_all_sessions_from(&sessions_dir)?;
     let stored_usage = store::usage_snapshots_from(&sessions_dir)?;
     let stored_quotas = store::engine_quotas_from(&sessions_dir)?;
-    let codex_quota = crate::shared::dirs::codex_home_dir()
-        .as_deref()
-        .map(codex::read_latest_quota_from)
-        .transpose()?
-        .flatten();
+    let codex_quota = if let Some(rollout_index) = rollout_index {
+        rollout_index.latest_quota()?
+    } else {
+        crate::shared::dirs::codex_home_dir()
+            .as_deref()
+            .map(codex::read_latest_quota_from)
+            .transpose()?
+            .flatten()
+    };
     let mut transcript_cache = recover_transcript_cache(transcript_cache);
     Ok(usage_response(
         sessions,

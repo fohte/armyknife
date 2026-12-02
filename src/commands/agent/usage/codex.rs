@@ -28,8 +28,10 @@ struct CachedQuota {
 }
 
 static ROLLOUT_QUOTA_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedQuota>>> = OnceLock::new();
+mod rollout_index;
 mod transcript_cache;
 
+pub(crate) use rollout_index::RolloutQuotaIndex;
 pub(crate) use transcript_cache::TranscriptCache;
 
 pub(crate) fn read_latest_quota_from(codex_home: &Path) -> Result<Option<EngineQuota>> {

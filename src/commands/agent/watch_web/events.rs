@@ -34,14 +34,16 @@ pub(super) fn router(
     restart: watch::Receiver<bool>,
     session_store_events: broadcast::Receiver<()>,
     session_store_watcher_available: bool,
+    codex_rollout_index: Option<crate::commands::agent::usage::codex::RolloutQuotaIndex>,
+    codex_rollout_events: broadcast::Receiver<()>,
 ) -> Router {
     #[cfg(not(test))]
     let draft_documents = DraftDocumentWatcher::start_or_warn();
     #[cfg(test)]
     let draft_documents = DraftDocumentWatcher::without_watcher();
     let usage = usage::UsageMonitor::new(
-        usage::LiveUsageSource::default(),
-        session_store_events.resubscribe(),
+        usage::LiveUsageSource::new(codex_rollout_index),
+        usage::UsageEventReceivers::new(session_store_events.resubscribe(), codex_rollout_events),
     );
     Router::new()
         .route("/events", get(events))
@@ -546,6 +548,7 @@ mod tests {
     enum UsageEventCase {
         Initial,
         Changed,
+        CodexRolloutChanged,
         Unchanged,
         Error,
     }
@@ -566,6 +569,7 @@ mod tests {
     #[rstest]
     #[case::initial(UsageEventCase::Initial)]
     #[case::changed(UsageEventCase::Changed)]
+    #[case::codex_rollout_changed(UsageEventCase::CodexRolloutChanged)]
     #[case::unchanged(UsageEventCase::Unchanged)]
     #[case::error(UsageEventCase::Error)]
     #[tokio::test]
@@ -591,7 +595,9 @@ mod tests {
         };
         let snapshots = match case {
             UsageEventCase::Initial => vec![Ok(initial_usage.clone())],
-            UsageEventCase::Changed => vec![Ok(initial_usage.clone()), Ok(changed_usage)],
+            UsageEventCase::Changed | UsageEventCase::CodexRolloutChanged => {
+                vec![Ok(initial_usage.clone()), Ok(changed_usage)]
+            }
             UsageEventCase::Unchanged => vec![Ok(initial_usage.clone()), Ok(initial_usage)],
             UsageEventCase::Error => vec![Err(anyhow::anyhow!("fixture usage failure"))],
         };
@@ -599,7 +605,11 @@ mod tests {
         let (usage_event_sender, usage_event_receiver) = broadcast::channel(4);
         let (_revision_event_sender, revision_event_receiver) = broadcast::channel(4);
         let revisions = RevisionMonitor::new(|| Ok(12), revision_event_receiver, true);
-        let usage_monitor = usage::UsageMonitor::new(source, usage_event_receiver);
+        let (codex_event_sender, codex_event_receiver) = broadcast::channel(1);
+        let usage_monitor = usage::UsageMonitor::new(
+            source,
+            usage::UsageEventReceivers::new(usage_event_receiver, codex_event_receiver),
+        );
         let mut revision_subscription = revisions.subscribe();
         while revision_subscription.revisions.borrow().is_none() {
             revision_subscription.revisions.changed().await.unwrap();
@@ -633,8 +643,12 @@ mod tests {
             UsageEventCase::Initial | UsageEventCase::Error => {
                 (format!("{connection}{initial_event}"), None)
             }
-            UsageEventCase::Changed => {
-                usage_event_sender.send(()).unwrap();
+            UsageEventCase::Changed | UsageEventCase::CodexRolloutChanged => {
+                if matches!(case, UsageEventCase::Changed) {
+                    usage_event_sender.send(()).unwrap();
+                } else {
+                    codex_event_sender.send(()).unwrap();
+                }
                 (
                     format!(
                         "{connection}{initial_event}{}",
@@ -671,7 +685,7 @@ mod tests {
 
             "}
             .to_owned(),
-            UsageEventCase::Changed => indoc! {"
+            UsageEventCase::Changed | UsageEventCase::CodexRolloutChanged => indoc! {"
                 event: instance
                 data: fixture-server-instance
 
@@ -707,7 +721,10 @@ mod tests {
         };
         let expected_no_follow_up_event = match case {
             UsageEventCase::Unchanged => Some(true),
-            UsageEventCase::Initial | UsageEventCase::Changed | UsageEventCase::Error => None,
+            UsageEventCase::Initial
+            | UsageEventCase::Changed
+            | UsageEventCase::CodexRolloutChanged
+            | UsageEventCase::Error => None,
         };
 
         assert_eq!(

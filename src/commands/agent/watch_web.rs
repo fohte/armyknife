@@ -3,6 +3,7 @@ mod assets;
 mod attachments;
 mod blockers;
 mod codex_model_catalog;
+mod codex_rollout_watcher;
 mod directories;
 mod draft_document_watcher;
 mod events;
@@ -50,6 +51,7 @@ use crate::commands::agent::types::Session;
 use crate::commands::agent::watch_web::session_enrichment::SessionEnrichmentCache;
 use crate::infra::tq::{TqEvent, TqEventSubscription};
 use crate::shared::env_var::EnvVars;
+use codex_rollout_watcher::CodexRolloutWatcher;
 use session_store_watcher::SessionStoreWatcher;
 
 #[derive(Args, Clone, PartialEq, Eq)]
@@ -151,6 +153,8 @@ pub(super) struct EnrichmentUpdates {
 struct SessionStoreWatch {
     events: tokio::sync::broadcast::Receiver<()>,
     available: bool,
+    codex_rollout_index: Option<crate::commands::agent::usage::codex::RolloutQuotaIndex>,
+    codex_rollout_events: tokio::sync::broadcast::Receiver<()>,
 }
 
 trait TqEventReceiver: Send {
@@ -211,6 +215,8 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
     let sessions_dir = store::sessions_dir()?;
     let session_store_watcher = SessionStoreWatcher::start_or_warn(&sessions_dir);
     let session_store_watcher_available = session_store_watcher.is_some();
+    let codex_rollout_watcher =
+        CodexRolloutWatcher::start_or_warn(crate::shared::dirs::codex_home_dir().as_deref());
 
     let executable = std::env::current_exe()?;
     let mut executable_identity = restart::ExecutableIdentity::read(&executable)?;
@@ -238,6 +244,11 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
         let session_store_events =
             SessionStoreWatcher::subscribe_or_closed(session_store_watcher.as_ref());
         let relay_session_store_events = session_store_events.resubscribe();
+        let codex_rollout_index = codex_rollout_watcher
+            .as_ref()
+            .map(CodexRolloutWatcher::index);
+        let codex_rollout_events =
+            CodexRolloutWatcher::subscribe_or_closed(codex_rollout_watcher.as_ref());
         let watch_web_server = async move {
             let (relay_shutdown_sender, relay_shutdown_receiver) = watch::channel(false);
             // Relay registrations are shared, so a development process must not reconcile them.
@@ -256,6 +267,8 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
                     SessionStoreWatch {
                         events: session_store_events,
                         available: session_store_watcher_available,
+                        codex_rollout_index,
+                        codex_rollout_events,
                     },
                     output_shutdown_receiver,
                     crate::infra::tq::subscribe_events(),
@@ -420,6 +433,8 @@ fn app_with_assets_and_loader_and_restart_signal(
         SessionStoreWatch {
             events: tokio::sync::broadcast::channel(1).1,
             available: true,
+            codex_rollout_index: None,
+            codex_rollout_events: CodexRolloutWatcher::subscribe_or_closed(None),
         },
         watch::channel(false).1,
         None,
@@ -443,6 +458,8 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     let SessionStoreWatch {
         events: session_store_events,
         available: session_store_watcher_available,
+        codex_rollout_index,
+        codex_rollout_events,
     } = session_store_watch;
     let enrichment_updates = EnrichmentUpdates::new();
     let session_enrichment = SessionEnrichmentCache::new(enrichment_updates.clone());
@@ -465,6 +482,8 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             restart_signal,
             session_store_events,
             session_store_watcher_available,
+            codex_rollout_index,
+            codex_rollout_events,
         ))
         .merge(messages::routes_with_proposals_and_peer_out_messages(
             load_session,
@@ -515,8 +534,8 @@ mod tests {
 
     use super::messages::{BackgroundTask, BackgroundTaskKind, RouteLoaders};
     use super::{
-        EnrichmentUpdates, LISTEN_PORT, SessionEnrichmentCache, SessionStoreWatch, app,
-        app_with_assets, app_with_assets_and_loader,
+        CodexRolloutWatcher, EnrichmentUpdates, LISTEN_PORT, SessionEnrichmentCache,
+        SessionStoreWatch, app, app_with_assets, app_with_assets_and_loader,
         app_with_assets_and_queued_prompt_loaders_and_restart_signal, bind_listener,
         compression_layer, ensure_port_allowed, forward_tq_events, open_browser_on_startup,
         restart_args_with_port, start_web_ui_relay_manager_if_allowed, watch_web_url,
@@ -813,6 +832,8 @@ mod tests {
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,
                 available: true,
+                codex_rollout_index: None,
+                codex_rollout_events: CodexRolloutWatcher::subscribe_or_closed(None),
             },
             watch::channel(false).1,
             None,
@@ -917,6 +938,8 @@ mod tests {
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,
                 available: false,
+                codex_rollout_index: None,
+                codex_rollout_events: CodexRolloutWatcher::subscribe_or_closed(None),
             },
             shutdown_signal,
             None,
@@ -1114,6 +1137,8 @@ mod tests {
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,
                 available: true,
+                codex_rollout_index: None,
+                codex_rollout_events: CodexRolloutWatcher::subscribe_or_closed(None),
             },
             watch::channel(false).1,
             None,
