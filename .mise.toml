@@ -1,6 +1,6 @@
 [env]
 # Share target dir across worktrees to avoid full recompilation
-CARGO_TARGET_DIR = "{{config_root}}/target"
+CARGO_TARGET_DIR = "{{ exec(command='git rev-parse --path-format=absolute --git-common-dir') | dirname }}/target"
 
 [tools]
 lefthook = "2.2.2"
