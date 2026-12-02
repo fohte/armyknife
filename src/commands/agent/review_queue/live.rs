@@ -100,7 +100,12 @@ fn set_or_unset(pane_id: &str, option: &str, value: Option<&str>) -> Result<()> 
 
 fn record_review_state(pane_id: &str, shown: Option<&str>) {
     let session_id = resolve_session_option(|option| tmux::get_pane_option(pane_id, option));
-    let _ = persist_review_state(session_id.as_deref(), pane_id, shown);
+    let _ = persist_review_state(
+        session_id.as_deref(),
+        pane_id,
+        shown,
+        store::record_review_state,
+    );
 }
 
 fn record_review_editor_state(pane_id: &str, has_editors: bool) {
@@ -122,9 +127,10 @@ fn persist_review_state(
     session_id: Option<&str>,
     pane_id: &str,
     shown: Option<&str>,
+    record: impl FnOnce(&str, &str, Option<&str>) -> Result<()>,
 ) -> Option<()> {
     let session_id = session_id?;
-    if let Err(error) = store::record_review_state(session_id, pane_id, shown) {
+    if let Err(error) = record(session_id, pane_id, shown) {
         tracing::warn!(
             event = "agent.review_queue.state_record_failed",
             session = %session_id,
@@ -235,12 +241,44 @@ impl QueueRuntime for LiveQueueRuntime {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::persist_review_state;
 
-    #[test]
-    fn skips_review_state_recording_without_a_session_option() {
-        let recorded = persist_review_state(None, "%7", None);
+    #[rstest]
+    #[case::missing_session(None, None, None)]
+    #[case::resolved_session(
+        Some("fixture-session"),
+        Some("fixture-review"),
+        Some(("fixture-session", "%7", Some("fixture-review"))),
+    )]
+    fn persists_review_state_for_session_option(
+        #[case] session_id: Option<&str>,
+        #[case] shown: Option<&str>,
+        #[case] expected: Option<(&str, &str, Option<&str>)>,
+    ) {
+        let mut recorded = None;
+        let persisted =
+            persist_review_state(session_id, "%7", shown, |session_id, pane_id, shown| {
+                recorded = Some((
+                    session_id.to_string(),
+                    pane_id.to_string(),
+                    shown.map(str::to_string),
+                ));
+                Ok(())
+            });
 
-        assert_eq!(recorded, None);
+        let expected_persisted = expected.map(|_| ());
+        let expected_recorded = expected.map(|(session_id, pane_id, shown)| {
+            (
+                session_id.to_string(),
+                pane_id.to_string(),
+                shown.map(str::to_string),
+            )
+        });
+        assert_eq!(
+            (persisted, recorded),
+            (expected_persisted, expected_recorded),
+        );
     }
 }
