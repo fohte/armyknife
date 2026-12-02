@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -298,22 +299,39 @@ fn load_usage_response(
     let sessions = store::list_all_sessions_from(&sessions_dir)?;
     let stored_usage = store::usage_snapshots_from(&sessions_dir)?;
     let stored_quotas = store::engine_quotas_from(&sessions_dir)?;
+    let mut transcript_cache = recover_transcript_cache(transcript_cache);
+    usage_response_with_codex_quota_source(
+        sessions,
+        stored_usage,
+        stored_quotas,
+        crate::shared::dirs::codex_home_dir().as_deref(),
+        rollout_index,
+        &mut transcript_cache,
+    )
+}
+
+fn usage_response_with_codex_quota_source(
+    sessions: Vec<Session>,
+    stored_usage: Vec<crate::commands::agent::usage::model::SessionUsage>,
+    stored_quotas: Vec<EngineQuota>,
+    codex_home: Option<&Path>,
+    rollout_index: Option<&codex::RolloutQuotaIndex>,
+    transcript_cache: &mut codex::TranscriptCache,
+) -> anyhow::Result<UsageResponse> {
     let codex_quota = if let Some(rollout_index) = rollout_index {
         rollout_index.latest_quota()?
     } else {
-        crate::shared::dirs::codex_home_dir()
-            .as_deref()
+        codex_home
             .map(codex::read_latest_quota_from)
             .transpose()?
             .flatten()
     };
-    let mut transcript_cache = recover_transcript_cache(transcript_cache);
     Ok(usage_response(
         sessions,
         stored_usage,
         stored_quotas,
         codex_quota,
-        &mut transcript_cache,
+        transcript_cache,
     ))
 }
 
@@ -391,7 +409,7 @@ mod tests {
 
     use indoc::indoc;
 
-    use super::{recover_transcript_cache, usage_response};
+    use super::{recover_transcript_cache, usage_response, usage_response_with_codex_quota_source};
     use crate::commands::agent::types::Engine;
     use crate::commands::agent::types::{Session, SessionStatus};
     use crate::commands::agent::usage::codex;
@@ -663,6 +681,61 @@ mod tests {
                             }),
                         },
                         observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T12:00:00Z")
+                            .unwrap()
+                            .to_utc(),
+                    }),
+                },
+            },
+        );
+    }
+
+    #[test]
+    fn includes_indexed_codex_quota_in_the_usage_response() {
+        let codex_home = tempfile::tempdir().expect("temporary Codex home should be created");
+        let rollout = codex_home
+            .path()
+            .join("sessions/fixture/rollout-session.jsonl");
+        std::fs::create_dir_all(rollout.parent().expect("rollout should have a parent"))
+            .expect("rollout directory should be created");
+        std::fs::write(
+            &rollout,
+            indoc! {r#"
+                {"type":"event_msg","timestamp":"2026-11-16T12:00:00Z","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":22,"window_minutes":300,"resets_at":1794841200}}}}
+            "#},
+        )
+        .expect("rollout quota should be written");
+        let rollout_index = codex::RolloutQuotaIndex::empty(codex_home.path());
+        rollout_index
+            .rescan()
+            .expect("rollout index should initialize");
+
+        let actual = usage_response_with_codex_quota_source(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            None,
+            Some(&rollout_index),
+            &mut codex::TranscriptCache::default(),
+        )
+        .expect("usage response should include indexed quota");
+
+        assert_eq!(
+            actual,
+            UsageResponse {
+                sessions: Vec::new(),
+                quotas: EngineQuotas {
+                    claude: None,
+                    codex: Some(EngineQuota {
+                        engine: Engine::Codex,
+                        rate_limits: RateLimits {
+                            five_hour: Some(RateLimitWindow {
+                                used_percentage: 22.0,
+                                resets_at: Some(1794841200),
+                                window_seconds: 18_000,
+                            }),
+                            seven_day: None,
+                        },
+                        observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T12:00:00Z",)
                             .unwrap()
                             .to_utc(),
                     }),
