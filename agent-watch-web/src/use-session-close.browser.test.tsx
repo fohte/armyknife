@@ -10,6 +10,7 @@ import { useAppSessionClose } from '#use-app-session-close'
 const renderCounts = new Map<string, number>()
 let container: HTMLDivElement
 let root: Root | null = null
+let currentRequestCloseSession: ((sessionId: string) => void) | null = null
 const selectSession = () => undefined
 const runSessionOperation: Parameters<
   typeof useAppSessionClose
@@ -54,6 +55,7 @@ function SessionRows({
     openInTerminal: () => Promise.resolve(),
     setError: () => undefined,
   })
+  currentRequestCloseSession = requestCloseSession
 
   return (
     <>
@@ -94,40 +96,61 @@ afterEach(() => {
   }
   container.remove()
   renderCounts.clear()
+  currentRequestCloseSession = null
   vi.unstubAllGlobals()
 })
 
-it('keeps unchanged session rows rendered once when the feed changes', () => {
+it('keeps row close callbacks stable and uses the current session after a feed update', () => {
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
   const unchangedSession = makeSession('session-unchanged', 'Unchanged')
   const originalSession = makeSession('session-updated', 'Original title')
+  const initialCloseDoneSessions = vi.fn(() => Promise.resolve())
+  const currentCloseDoneSessions = vi.fn(() => Promise.resolve())
 
   act(() => {
     root?.render(
       <SessionRows
         sessions={[unchangedSession, originalSession]}
-        closeDoneSessions={() => Promise.resolve()}
+        closeDoneSessions={initialCloseDoneSessions}
+      />,
+    )
+  })
+  const retainedRequestCloseSession = currentRequestCloseSession
+  const updatedSession = {
+    ...originalSession,
+    category: 'done' as const,
+    title: 'Updated title',
+  }
+  act(() => {
+    root?.render(
+      <SessionRows
+        sessions={[unchangedSession, updatedSession]}
+        closeDoneSessions={currentCloseDoneSessions}
       />,
     )
   })
   act(() => {
-    root?.render(
-      <SessionRows
-        sessions={[
-          unchangedSession,
-          makeSession('session-updated', 'Updated title'),
-        ]}
-        closeDoneSessions={() => Promise.resolve()}
-      />,
-    )
+    retainedRequestCloseSession?.(updatedSession.id)
   })
 
-  expect(
-    [...renderCounts.entries()].sort(([a], [b]) => a.localeCompare(b)),
-  ).toEqual([
-    ['session-unchanged', 1],
-    ['session-updated', 2],
-  ])
+  const snapshot = () => ({
+    stableCloseCallback:
+      retainedRequestCloseSession === currentRequestCloseSession,
+    rowRenderCounts: [...renderCounts.entries()].sort(([a], [b]) =>
+      a.localeCompare(b),
+    ),
+    currentCloseCalls: currentCloseDoneSessions.mock.calls,
+    initialCloseCalls: initialCloseDoneSessions.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    stableCloseCallback: true,
+    rowRenderCounts: [
+      ['session-unchanged', 1],
+      ['session-updated', 2],
+    ],
+    currentCloseCalls: [[[updatedSession], false]],
+    initialCloseCalls: [],
+  })
 })
