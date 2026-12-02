@@ -2286,11 +2286,22 @@ mod tests {
 
     #[tokio::test]
     async fn descendant_card_load_failure_does_not_hide_parent_messages() {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = directory.path().join("parent.jsonl");
+        std::fs::write(
+            &transcript_path,
+            br#"{"type":"assistant","message":{"content":[{"type":"text","text":"Parent conversation remains visible."}]}}"#,
+        )
+        .unwrap();
+        let mut parent = stored_session();
+        parent.transcript_path = Some(transcript_path);
         let mut child = stored_session();
         child.session_id = "child-session".to_string();
         child.ancestor_session_ids = vec!["fixture-session".to_string()];
+        let parent_for_lookup = parent.clone();
+        let parent_for_list = parent.clone();
         let router = routes_with_proposals_and_peer_out_messages(
-            |id| Ok((id == "fixture-session").then(stored_session)),
+            move |id| Ok((id == "fixture-session").then(|| parent_for_lookup.clone())),
             |_| Ok(None),
             RouteLoaders::new(
                 |_| Ok(Vec::new()),
@@ -2303,7 +2314,68 @@ mod tests {
                     Ok(Vec::new())
                 },
             )
-            .with_session_list_loader(move || Ok(vec![stored_session(), child.clone()])),
+            .with_session_list_loader(move || Ok(vec![parent_for_list.clone(), child.clone()])),
+        );
+
+        assert_eq!(
+            message_response(&router).await,
+            (
+                StatusCode::OK,
+                Some("application/json".to_string()),
+                json!({
+                    "messages": [{
+                        "type": "assistant",
+                        "text": "Parent conversation remains visible."
+                    }],
+                    "backgroundTasks": [],
+                    "start": 0,
+                    "total": 1,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null
+                })
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn parent_messages_include_pending_todos_from_ended_descendants() {
+        let created_at = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let todo = AgentTodo {
+            session_id: "ended-child-session".to_string(),
+            seq: 5,
+            title: "Check the final report".to_string(),
+            detail: Some("Verify the summary before sharing it.".to_string()),
+            folded: false,
+            added_folded: false,
+            created_at,
+            completed_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        };
+        let mut ended_child = stored_session();
+        ended_child.session_id = "ended-child-session".to_string();
+        ended_child.label = Some("Prepare the final report".to_string());
+        ended_child.status = SessionStatus::Ended;
+        ended_child.ancestor_session_ids = vec!["fixture-session".to_string()];
+        let router = routes_with_proposals_and_peer_out_messages(
+            |id| Ok((id == "fixture-session").then(stored_session)),
+            |_| Ok(None),
+            RouteLoaders::new(
+                |_| Ok(Vec::new()),
+                |_| Ok(Vec::new()),
+                |_, _| Ok(()),
+                |_| Ok(Vec::new()),
+            )
+            .with_todo_loader(move |id| {
+                Ok((id == "ended-child-session")
+                    .then(|| todo.clone())
+                    .into_iter()
+                    .collect())
+            })
+            .with_session_list_loader(move || Ok(vec![stored_session(), ended_child.clone()])),
         );
 
         assert_eq!(
@@ -2313,6 +2385,20 @@ mod tests {
                 Some("application/json".to_string()),
                 json!({
                     "messages": [],
+                    "pendingDescendantCards": [{
+                        "sessionId": "ended-child-session",
+                        "sessionTitle": "Prepare the final report",
+                        "item": {
+                            "type": "todo",
+                            "seq": 5,
+                            "title": "Check the final report",
+                            "detail": "Verify the summary before sharing it.",
+                            "completed": false,
+                            "resolution": null,
+                            "sessionEndedAt": "2026-01-01T00:00:00+00:00",
+                            "comment": null
+                        }
+                    }],
                     "backgroundTasks": [],
                     "start": 0,
                     "total": 0,

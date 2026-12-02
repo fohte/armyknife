@@ -255,7 +255,6 @@ fn pending_descendant_cards(
     .into_iter()
     .filter(|session| {
         session.session_id != session_id
-            && session.status != SessionStatus::Ended
             && session
                 .ancestor_session_ids
                 .iter()
@@ -288,7 +287,7 @@ fn pending_descendant_cards(
             })
             .unwrap_or_else(|| load_descendant_session_cards(&session.session_id, loaders));
         for proposal in session_cards.proposals {
-            if proposal.resolved_at.is_some() {
+            if proposal.resolved_at.is_some() || session.status == SessionStatus::Ended {
                 continue;
             }
             match proposal_chat_item(&proposal) {
@@ -320,7 +319,8 @@ fn pending_descendant_cards(
                     added_folded: todo.added_folded,
                     completed: false,
                     resolution: None,
-                    session_ended_at: None,
+                    session_ended_at: (session.status == SessionStatus::Ended)
+                        .then(|| session.updated_at.to_rfc3339()),
                     comment: todo.comment,
                 },
             ));

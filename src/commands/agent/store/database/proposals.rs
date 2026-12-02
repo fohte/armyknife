@@ -21,6 +21,57 @@ pub(crate) struct AgentProposal {
     pub(crate) comment: Option<String>,
 }
 
+struct StoredAgentProposal {
+    session_id: String,
+    seq: i64,
+    body: String,
+    created_at: String,
+    answer: Option<String>,
+    resolved_at: Option<String>,
+    resolution: Option<String>,
+    withdrawal_reason: Option<String>,
+    comment: Option<String>,
+}
+
+fn stored_agent_proposal_from_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<StoredAgentProposal> {
+    Ok(StoredAgentProposal {
+        session_id: row.get(0)?,
+        seq: row.get(1)?,
+        body: row.get(2)?,
+        created_at: row.get(3)?,
+        answer: row.get(4)?,
+        resolved_at: row.get(5)?,
+        resolution: row.get(6)?,
+        withdrawal_reason: row.get(7)?,
+        comment: row.get(8)?,
+    })
+}
+
+fn decode_agent_proposal(stored: StoredAgentProposal) -> Result<AgentProposal> {
+    Ok(AgentProposal {
+        session_id: stored.session_id,
+        seq: stored.seq,
+        body: stored.body,
+        created_at: DateTime::parse_from_rfc3339(&stored.created_at)
+            .context("parsing proposal created_at")?
+            .with_timezone(&Utc),
+        answer: stored.answer,
+        resolved_at: stored
+            .resolved_at
+            .map(|value| {
+                DateTime::parse_from_rfc3339(&value)
+                    .context("parsing proposal resolved_at")
+                    .map(|parsed| parsed.with_timezone(&Utc))
+            })
+            .transpose()?,
+        resolution: ProposalResolution::parse(stored.resolution)?,
+        withdrawal_reason: WithdrawalReason::parse(stored.withdrawal_reason),
+        comment: stored.comment,
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ProposalResolution {
@@ -119,52 +170,8 @@ pub(super) fn agent_proposals_from_connection(
         "SELECT session_id, seq, body, created_at, answer, resolved_at, resolution, withdrawal_reason, comment
          FROM agent_proposal WHERE session_id = ?1 ORDER BY seq",
     )?;
-    let rows = statement.query_map([session_id], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
-            row.get::<_, Option<String>>(4)?,
-            row.get::<_, Option<String>>(5)?,
-            row.get::<_, Option<String>>(6)?,
-            row.get::<_, Option<String>>(7)?,
-            row.get::<_, Option<String>>(8)?,
-        ))
-    })?;
-    rows.map(|row| {
-        let (
-            session_id,
-            seq,
-            body,
-            created_at,
-            answer,
-            resolved_at,
-            resolution,
-            withdrawal_reason,
-            comment,
-        ) = row?;
-        Ok(AgentProposal {
-            session_id,
-            seq,
-            body,
-            created_at: DateTime::parse_from_rfc3339(&created_at)
-                .context("parsing proposal created_at")?
-                .with_timezone(&Utc),
-            answer,
-            resolved_at: resolved_at
-                .map(|value| {
-                    DateTime::parse_from_rfc3339(&value)
-                        .context("parsing proposal resolved_at")
-                        .map(|parsed| parsed.with_timezone(&Utc))
-                })
-                .transpose()?,
-            resolution: ProposalResolution::parse(resolution)?,
-            withdrawal_reason: WithdrawalReason::parse(withdrawal_reason),
-            comment,
-        })
-    })
-    .collect()
+    let rows = statement.query_map([session_id], stored_agent_proposal_from_row)?;
+    rows.map(|row| decode_agent_proposal(row?)).collect()
 }
 
 pub(super) fn pending_agent_proposals_for_sessions_from_connection(
@@ -187,52 +194,11 @@ pub(super) fn pending_agent_proposals_for_sessions_from_connection(
          ORDER BY session_id, seq",
     );
     let mut statement = connection.prepare(&query)?;
-    let rows = statement.query_map(params_from_iter(session_ids.iter()), |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
-            row.get::<_, Option<String>>(4)?,
-            row.get::<_, Option<String>>(5)?,
-            row.get::<_, Option<String>>(6)?,
-            row.get::<_, Option<String>>(7)?,
-            row.get::<_, Option<String>>(8)?,
-        ))
-    })?;
-    rows.map(|row| {
-        let (
-            session_id,
-            seq,
-            body,
-            created_at,
-            answer,
-            resolved_at,
-            resolution,
-            withdrawal_reason,
-            comment,
-        ) = row?;
-        Ok(AgentProposal {
-            session_id,
-            seq,
-            body,
-            created_at: DateTime::parse_from_rfc3339(&created_at)
-                .context("parsing proposal created_at")?
-                .with_timezone(&Utc),
-            answer,
-            resolved_at: resolved_at
-                .map(|value| {
-                    DateTime::parse_from_rfc3339(&value)
-                        .context("parsing proposal resolved_at")
-                        .map(|parsed| parsed.with_timezone(&Utc))
-                })
-                .transpose()?,
-            resolution: ProposalResolution::parse(resolution)?,
-            withdrawal_reason: WithdrawalReason::parse(withdrawal_reason),
-            comment,
-        })
-    })
-    .collect()
+    let rows = statement.query_map(
+        params_from_iter(session_ids.iter()),
+        stored_agent_proposal_from_row,
+    )?;
+    rows.map(|row| decode_agent_proposal(row?)).collect()
 }
 
 #[cfg(test)]

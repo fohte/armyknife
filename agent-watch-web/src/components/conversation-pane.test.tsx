@@ -8397,6 +8397,85 @@ it('resolves a descendant to-do through its owning session and removes it after 
   })
 })
 
+it('shows images attached to a descendant proposal', async () => {
+  const imagePath = '/fixture/child-proposal.png'
+  const servedImagePath =
+    '/api/sessions/child-session/answer-images/fixture-child-image'
+  const childProposal: PendingDescendantCard = {
+    sessionId: 'child-session',
+    sessionTitle: 'Prepare the service overview',
+    item: {
+      type: 'proposal',
+      seq: 7,
+      title: 'Choose a documentation example',
+      summary: `![Service overview](${imagePath})`,
+      options: [
+        {
+          label: 'Use the request flow',
+          description: null,
+          pros: [],
+          cons: [],
+          recommended: true,
+        },
+      ],
+      answer: null,
+      resolved: false,
+      resolution: null,
+      comment: null,
+    },
+    imageSources: { [imagePath]: servedImagePath },
+  }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    return Promise.resolve(
+      jsonResponse(
+        url.split('?')[0]?.endsWith('/messages') === true
+          ? messagesResponse([], [], {
+              start: 0,
+              total: 0,
+              hasUnansweredProposal: false,
+              pendingDescendantCards: [childProposal],
+            })
+          : actions,
+      ),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+
+  const imageReady = await waitForState(
+    () =>
+      container
+        .querySelector<HTMLImageElement>('.chat-proposal-card img')
+        ?.getAttribute('src') === servedImagePath,
+  )
+  if (!imageReady) throw new Error('Expected the descendant image to be served')
+
+  const snapshot = () => ({
+    image: {
+      alt: container
+        .querySelector<HTMLImageElement>('.chat-proposal-card img')
+        ?.getAttribute('alt'),
+      src: container
+        .querySelector<HTMLImageElement>('.chat-proposal-card img')
+        ?.getAttribute('src'),
+    },
+  })
+  expect(snapshot()).toEqual({
+    image: { alt: 'Service overview', src: servedImagePath },
+  })
+})
+
 it('keeps descendant cards after async actions without counting them as messages', async () => {
   const childProposal: PendingDescendantCard = {
     sessionId: 'child-session',

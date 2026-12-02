@@ -109,4 +109,19 @@ it('refreshes ancestors after child proposals are added or resolved', () => {
       rootRevision: 3,
     },
   ])
+
+  act(() => {
+    recordSessionChanges?.(['child-session'], [])
+  })
+
+  const revisionsAfterRemoval = () => ({
+    childRevision: sessionRevisions.get('child-session'),
+    parentRevision: sessionRevisions.get('parent-session'),
+    rootRevision: sessionRevisions.get('root-session'),
+  })
+  expect(revisionsAfterRemoval()).toEqual({
+    childRevision: 4,
+    parentRevision: 4,
+    rootRevision: 4,
+  })
 })

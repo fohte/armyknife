@@ -24,6 +24,62 @@ pub(crate) struct AgentTodo {
     pub(crate) comment: Option<String>,
 }
 
+struct StoredAgentTodo {
+    session_id: String,
+    seq: i64,
+    title: String,
+    detail: Option<String>,
+    folded: bool,
+    added_folded: bool,
+    created_at: String,
+    completed_at: Option<String>,
+    resolution: Option<String>,
+    withdrawal_reason: Option<String>,
+    comment: Option<String>,
+}
+
+fn stored_agent_todo_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredAgentTodo> {
+    Ok(StoredAgentTodo {
+        session_id: row.get(0)?,
+        seq: row.get(1)?,
+        title: row.get(2)?,
+        detail: row.get(3)?,
+        folded: row.get(4)?,
+        added_folded: row.get(5)?,
+        created_at: row.get(6)?,
+        completed_at: row.get(7)?,
+        resolution: row.get(8)?,
+        withdrawal_reason: row.get(9)?,
+        comment: row.get(10)?,
+    })
+}
+
+fn decode_agent_todo(stored: StoredAgentTodo) -> Result<AgentTodo> {
+    let resolution = TodoResolution::parse(stored.resolution, stored.completed_at.as_deref())?;
+    Ok(AgentTodo {
+        session_id: stored.session_id,
+        seq: stored.seq,
+        title: stored.title,
+        detail: stored.detail,
+        folded: stored.folded,
+        added_folded: stored.added_folded,
+        created_at: DateTime::parse_from_rfc3339(&stored.created_at)
+            .context("parsing todo created_at")?
+            .with_timezone(&Utc),
+        completed_at: stored
+            .completed_at
+            .map(|value| {
+                DateTime::parse_from_rfc3339(&value)
+                    .context("parsing todo completed_at")
+                    .map(|parsed| parsed.with_timezone(&Utc))
+            })
+            .transpose()?,
+        resolution,
+        withdrawal_reason: WithdrawalReason::parse(stored.withdrawal_reason),
+        comment: stored.comment,
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum TodoResolution {
@@ -146,59 +202,8 @@ pub(super) fn agent_todos_from_connection(
         "SELECT session_id, seq, title, detail, folded, added_folded, created_at, completed_at, resolution, withdrawal_reason, comment
          FROM agent_todo WHERE session_id = ?1 ORDER BY seq",
     )?;
-    let rows = statement.query_map([session_id], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, Option<String>>(3)?,
-            row.get::<_, bool>(4)?,
-            row.get::<_, bool>(5)?,
-            row.get::<_, String>(6)?,
-            row.get::<_, Option<String>>(7)?,
-            row.get::<_, Option<String>>(8)?,
-            row.get::<_, Option<String>>(9)?,
-            row.get::<_, Option<String>>(10)?,
-        ))
-    })?;
-    rows.map(|row| {
-        let (
-            session_id,
-            seq,
-            title,
-            detail,
-            folded,
-            added_folded,
-            created_at,
-            completed_at,
-            resolution,
-            withdrawal_reason,
-            comment,
-        ) = row?;
-        let resolution = TodoResolution::parse(resolution, completed_at.as_deref())?;
-        Ok(AgentTodo {
-            session_id,
-            seq,
-            title,
-            detail,
-            folded,
-            added_folded,
-            created_at: DateTime::parse_from_rfc3339(&created_at)
-                .context("parsing todo created_at")?
-                .with_timezone(&Utc),
-            completed_at: completed_at
-                .map(|value| {
-                    DateTime::parse_from_rfc3339(&value)
-                        .context("parsing todo completed_at")
-                        .map(|parsed| parsed.with_timezone(&Utc))
-                })
-                .transpose()?,
-            resolution,
-            withdrawal_reason: WithdrawalReason::parse(withdrawal_reason),
-            comment,
-        })
-    })
-    .collect()
+    let rows = statement.query_map([session_id], stored_agent_todo_from_row)?;
+    rows.map(|row| decode_agent_todo(row?)).collect()
 }
 
 pub(super) fn pending_agent_todos_for_sessions_from_connection(
@@ -221,59 +226,11 @@ pub(super) fn pending_agent_todos_for_sessions_from_connection(
          ORDER BY session_id, seq",
     );
     let mut statement = connection.prepare(&query)?;
-    let rows = statement.query_map(params_from_iter(session_ids.iter()), |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, Option<String>>(3)?,
-            row.get::<_, bool>(4)?,
-            row.get::<_, bool>(5)?,
-            row.get::<_, String>(6)?,
-            row.get::<_, Option<String>>(7)?,
-            row.get::<_, Option<String>>(8)?,
-            row.get::<_, Option<String>>(9)?,
-            row.get::<_, Option<String>>(10)?,
-        ))
-    })?;
-    rows.map(|row| {
-        let (
-            session_id,
-            seq,
-            title,
-            detail,
-            folded,
-            added_folded,
-            created_at,
-            completed_at,
-            resolution,
-            withdrawal_reason,
-            comment,
-        ) = row?;
-        let resolution = TodoResolution::parse(resolution, completed_at.as_deref())?;
-        Ok(AgentTodo {
-            session_id,
-            seq,
-            title,
-            detail,
-            folded,
-            added_folded,
-            created_at: DateTime::parse_from_rfc3339(&created_at)
-                .context("parsing todo created_at")?
-                .with_timezone(&Utc),
-            completed_at: completed_at
-                .map(|value| {
-                    DateTime::parse_from_rfc3339(&value)
-                        .context("parsing todo completed_at")
-                        .map(|parsed| parsed.with_timezone(&Utc))
-                })
-                .transpose()?,
-            resolution,
-            withdrawal_reason: WithdrawalReason::parse(withdrawal_reason),
-            comment,
-        })
-    })
-    .collect()
+    let rows = statement.query_map(
+        params_from_iter(session_ids.iter()),
+        stored_agent_todo_from_row,
+    )?;
+    rows.map(|row| decode_agent_todo(row?)).collect()
 }
 
 pub(crate) fn set_agent_todo_folded(
