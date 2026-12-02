@@ -200,8 +200,7 @@ mod tests {
             false,
         )
         .unwrap();
-        let read_store =
-            WatchWebReadStore::open(sessions_dir.path()).expect("watch-web read store should open");
+        let read_store = WatchWebReadStore::open(sessions_dir.path());
 
         assert_eq!(
             (
@@ -251,8 +250,7 @@ mod tests {
             true,
         )
         .unwrap();
-        let read_store =
-            WatchWebReadStore::open(sessions_dir.path()).expect("watch-web read store should open");
+        let read_store = WatchWebReadStore::open(sessions_dir.path());
 
         assert_eq!(
             read_store
@@ -284,8 +282,7 @@ mod tests {
         .unwrap();
 
         mark_watch_web_peer_out_message_delivered(sessions_dir.path(), id, sent_at).unwrap();
-        let read_store =
-            WatchWebReadStore::open(sessions_dir.path()).expect("watch-web read store should open");
+        let read_store = WatchWebReadStore::open(sessions_dir.path());
 
         assert_eq!(
             (
@@ -328,8 +325,7 @@ mod tests {
         .unwrap();
 
         mark_watch_web_peer_out_message_delivered(sessions_dir.path(), id, sent_at).unwrap();
-        let read_store =
-            WatchWebReadStore::open(sessions_dir.path()).expect("watch-web read store should open");
+        let read_store = WatchWebReadStore::open(sessions_dir.path());
 
         assert_eq!(
             (

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, params_from_iter};
+use rusqlite::{Connection, ErrorCode, params_from_iter};
 
 use super::{open_connection, open_usage_connection};
 use crate::commands::agent::types::Session;
@@ -37,10 +37,7 @@ impl ConnectionSlot {
             return Err(anyhow!("watch-web database connection is unavailable"));
         };
         let result = read(connection_ref);
-        if result
-            .as_ref()
-            .is_err_and(|error| error.downcast_ref::<rusqlite::Error>().is_some())
-        {
+        if result.as_ref().is_err_and(connection_must_be_reopened) {
             *connection = None;
         }
         result
@@ -53,6 +50,24 @@ impl ConnectionSlot {
     }
 }
 
+fn connection_must_be_reopened(error: &anyhow::Error) -> bool {
+    let Some(rusqlite::Error::SqliteFailure(sqlite_error, _)) =
+        error.downcast_ref::<rusqlite::Error>()
+    else {
+        return false;
+    };
+
+    matches!(
+        sqlite_error.code,
+        ErrorCode::InternalMalfunction
+            | ErrorCode::SystemIoFailure
+            | ErrorCode::DatabaseCorrupt
+            | ErrorCode::CannotOpen
+            | ErrorCode::FileLockingProtocolFailed
+            | ErrorCode::NotADatabase
+    )
+}
+
 #[derive(Clone)]
 pub(crate) struct WatchWebReadStore {
     connection: ConnectionSlot,
@@ -61,12 +76,12 @@ pub(crate) struct WatchWebReadStore {
 }
 
 impl WatchWebReadStore {
-    pub(crate) fn open(sessions_dir: &Path) -> Result<Self> {
-        Ok(Self {
+    pub(crate) fn open(sessions_dir: &Path) -> Self {
+        Self {
             connection: ConnectionSlot::new(sessions_dir, open_connection),
             session_list_connection: ConnectionSlot::new(sessions_dir, open_connection),
             usage_connection: ConnectionSlot::new(sessions_dir, open_usage_connection),
-        })
+        }
     }
 
     pub(crate) fn list_all_sessions(&self) -> Result<Vec<Session>> {
@@ -287,7 +302,7 @@ mod tests {
     use anyhow::Result;
     use rusqlite::Connection;
 
-    use super::{ConnectionSlot, WatchWebReadStore};
+    use super::{ConnectionSlot, ErrorCode, WatchWebReadStore};
     use crate::commands::agent::store::database;
     use crate::commands::agent::store::{record_usage_from, save_session_to};
     use crate::commands::agent::types::{Engine, Session};
@@ -302,8 +317,7 @@ mod tests {
 
     #[rstest]
     fn reads_committed_usage_from_the_same_long_lived_connection(sessions_dir: TempDir) {
-        let reader = WatchWebReadStore::open(sessions_dir.path())
-            .expect("watch-web read store should initialize");
+        let reader = WatchWebReadStore::open(sessions_dir.path());
         let before_write = (
             reader
                 .usage_snapshots()
@@ -358,8 +372,7 @@ mod tests {
         let temp_dir = tempfile::tempdir().expect("temporary directory should be created");
         let sessions_dir = temp_dir.path().join("sessions");
         std::fs::write(&sessions_dir, "fixture file").expect("fixture file should be written");
-        let reader =
-            WatchWebReadStore::open(&sessions_dir).expect("watch-web read store should initialize");
+        let reader = WatchWebReadStore::open(&sessions_dir);
         let initial_open_failed = reader.list_all_sessions().is_err();
         std::fs::remove_file(&sessions_dir).expect("fixture file should be removed");
         let actual = reader
@@ -376,34 +389,69 @@ mod tests {
     }
 
     fn open_test_connection(_: &Path) -> Result<Connection> {
-        let connection = Connection::open_in_memory()?;
-        connection.execute_batch("CREATE TABLE fixture (value INTEGER NOT NULL)")?;
-        Ok(connection)
+        Connection::open_in_memory().map_err(Into::into)
     }
 
     #[test]
-    fn reopens_after_a_sqlite_read_error() {
+    fn keeps_connection_after_a_data_conversion_error() {
         let slot = ConnectionSlot::new(Path::new("fixture"), open_test_connection);
-        let initial_read_failed = slot
-            .with::<()>(|connection| {
-                connection.execute_batch("DROP TABLE fixture")?;
-                connection.query_row("SELECT COUNT(*) FROM fixture", [], |row| {
-                    row.get::<_, i64>(0)
+        let conversion_failed = slot
+            .with(|connection| {
+                connection.execute_batch("CREATE TEMP TABLE connection_marker")?;
+                connection.query_row("SELECT 1", [], |_| {
+                    Err(rusqlite::Error::FromSqlConversionFailure(
+                        0,
+                        rusqlite::types::Type::Integer,
+                        Box::new(std::io::Error::other("fixture decode failure")),
+                    ))
                 })?;
                 Ok(())
             })
             .is_err();
-        let reopened_read = slot
+        let marker_count = slot
             .with(|connection| {
                 connection
-                    .query_row("SELECT COUNT(*) FROM fixture", [], |row| {
-                        row.get::<_, i64>(0)
-                    })
+                    .query_row(
+                        "SELECT COUNT(*) FROM sqlite_temp_master WHERE name = 'connection_marker'",
+                        [],
+                        |row| row.get::<_, i64>(0),
+                    )
                     .map_err(Into::into)
             })
             .map_err(|error| error.to_string());
 
-        assert_eq!((initial_read_failed, reopened_read), (true, Ok(0)));
+        assert_eq!((conversion_failed, marker_count), (true, Ok(1)));
+    }
+
+    #[test]
+    fn reopens_after_a_connection_failure() {
+        let slot = ConnectionSlot::new(Path::new("fixture"), open_test_connection);
+        let connection_failed = slot
+            .with::<()>(|connection| {
+                connection.execute_batch("CREATE TEMP TABLE connection_marker")?;
+                Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error {
+                        code: ErrorCode::SystemIoFailure,
+                        extended_code: rusqlite::ffi::SQLITE_IOERR,
+                    },
+                    None,
+                )
+                .into())
+            })
+            .is_err();
+        let marker_count = slot
+            .with(|connection| {
+                connection
+                    .query_row(
+                        "SELECT COUNT(*) FROM sqlite_temp_master WHERE name = 'connection_marker'",
+                        [],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .map_err(Into::into)
+            })
+            .map_err(|error| error.to_string());
+
+        assert_eq!((connection_failed, marker_count), (true, Ok(0)));
     }
 
     fn session(
@@ -506,7 +554,6 @@ mod tests {
             .expect("replacement relation should save");
 
         let actual = WatchWebReadStore::open(&sessions_dir_path)
-            .expect("watch-web read store should initialize")
             .list_sessions_with_web_ui_registrations()
             .expect("eligible sessions should load");
         let expected = vec![registered, replacement];

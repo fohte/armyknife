@@ -50,7 +50,7 @@ mod tests {
         record_agent_response_at(&connection, "fixture-session-pine", newer_prompt)?;
 
         assert_eq!(
-            WatchWebReadStore::open(sessions_dir.path())?.agent_response_timestamps()?,
+            WatchWebReadStore::open(sessions_dir.path()).agent_response_timestamps()?,
             HashMap::from([
                 ("fixture-session-maple".to_string(), latest),
                 ("fixture-session-pine".to_string(), newer_prompt),

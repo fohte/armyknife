@@ -62,7 +62,6 @@ mod tests {
         assert_eq!(
             (
                 WatchWebReadStore::open(sessions_dir.path())
-                    .expect("open watch-web read store")
                     .closed_session_ids()
                     .expect("load close markers"),
                 revision_after_close,
@@ -94,7 +93,6 @@ mod tests {
 
         assert_eq!(
             WatchWebReadStore::open(sessions_dir.path())
-                .expect("open watch-web read store")
                 .closed_session_ids()
                 .expect("load close markers"),
             HashSet::new(),

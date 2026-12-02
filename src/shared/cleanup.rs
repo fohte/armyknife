@@ -601,8 +601,7 @@ mod tests {
         let proposals = store::agent_proposals_from(sessions_dir.path(), &session.session_id)
             .expect("proposals should remain queryable");
         let session_ids = vec![session.session_id];
-        let read_store = store::WatchWebReadStore::open(sessions_dir.path())
-            .expect("watch-web read store should open");
+        let read_store = store::WatchWebReadStore::open(sessions_dir.path());
         assert_eq!(
             (
                 todos

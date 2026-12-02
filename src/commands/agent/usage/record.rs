@@ -311,7 +311,7 @@ mod tests {
     }
 
     fn read_store(sessions_dir: &TempDir) -> WatchWebReadStore {
-        WatchWebReadStore::open(sessions_dir.path()).expect("watch-web read store should open")
+        WatchWebReadStore::open(sessions_dir.path())
     }
 
     #[rstest]

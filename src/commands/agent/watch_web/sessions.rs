@@ -1094,7 +1094,7 @@ mod tests {
         async fn load_snapshot(&self) -> anyhow::Result<SessionSnapshot> {
             let (revision, session_revisions) = match self.session_store_dir.as_deref() {
                 Some(sessions_dir) => {
-                    let read_store = store::WatchWebReadStore::open(sessions_dir)?;
+                    let read_store = store::WatchWebReadStore::open(sessions_dir);
                     (
                         read_store.session_store_revision()?,
                         read_store.session_revisions_by_session()?,

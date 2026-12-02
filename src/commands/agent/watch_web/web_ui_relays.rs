@@ -85,8 +85,7 @@ impl WebUiRelays {
         sessions_dir: PathBuf,
         hook_runner: impl Fn(&str, &[(&str, &str)]) -> Result<Option<String>> + Send + Sync + 'static,
     ) -> Self {
-        let read_store = store::WatchWebReadStore::open(&sessions_dir)
-            .expect("watch-web read store should open");
+        let read_store = store::WatchWebReadStore::open(&sessions_dir);
         Self::with_read_store(sessions_dir, read_store, hook_runner)
     }
 

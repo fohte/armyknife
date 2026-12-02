@@ -162,8 +162,7 @@ mod tests {
     #[rstest]
     fn records_and_reads_session_usage_and_latest_engine_quota(sessions_dir: TempDir) {
         record_usage_from(sessions_dir.path(), &usage()).expect("usage should be recorded");
-        let reader =
-            WatchWebReadStore::open(sessions_dir.path()).expect("open watch-web read store");
+        let reader = WatchWebReadStore::open(sessions_dir.path());
 
         assert_eq!(
             (
@@ -191,8 +190,7 @@ mod tests {
         record_usage_from(sessions_dir.path(), &update).expect("latest usage should be recorded");
         let mut expected_update = update;
         expected_update.rate_limits = usage().rate_limits;
-        let reader =
-            WatchWebReadStore::open(sessions_dir.path()).expect("open watch-web read store");
+        let reader = WatchWebReadStore::open(sessions_dir.path());
 
         assert_eq!(
             (
@@ -223,8 +221,7 @@ mod tests {
         stale_update.observed_at -= chrono::Duration::seconds(1);
         record_usage_from(sessions_dir.path(), &stale_update)
             .expect("stale usage should not fail the record command");
-        let reader =
-            WatchWebReadStore::open(sessions_dir.path()).expect("open watch-web read store");
+        let reader = WatchWebReadStore::open(sessions_dir.path());
 
         assert_eq!(
             (

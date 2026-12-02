@@ -596,7 +596,6 @@ mod tests {
                 updated.sweep_signaled,
                 updated.archived_at,
                 store::WatchWebReadStore::open(temp_dir.path())
-                    .expect("watch-web read store should open")
                     .closed_session_ids()
                     .expect("load closed session ids"),
                 compacting_state(temp_dir.path(), "thread-one"),

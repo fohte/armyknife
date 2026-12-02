@@ -209,7 +209,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
     ensure_port_allowed(args.port, own_session_id.as_deref())?;
     let is_agent_session = own_session_id.is_some();
     let sessions_dir = store::sessions_dir()?;
-    let read_store = store::WatchWebReadStore::open(&sessions_dir)?;
+    let read_store = store::WatchWebReadStore::open(&sessions_dir);
     let session_store_watcher = SessionStoreWatcher::start_or_warn(&sessions_dir);
     let session_store_watcher_available = session_store_watcher.is_some();
 
@@ -567,8 +567,7 @@ mod tests {
     #[fixture]
     fn isolated_read_store() -> IsolatedReadStore {
         let sessions_dir = tempfile::tempdir().expect("temporary sessions directory should exist");
-        let store =
-            WatchWebReadStore::open(sessions_dir.path()).expect("watch-web read store should open");
+        let store = WatchWebReadStore::open(sessions_dir.path());
         IsolatedReadStore {
             _sessions_dir: sessions_dir,
             store,
@@ -855,11 +854,9 @@ mod tests {
         #[case] expected_content_type: Option<&str>,
         #[case] expected_body: &str,
     ) {
-        let sessions_dir = tempfile::tempdir().expect("temporary sessions directory should exist");
-        let read_store =
-            WatchWebReadStore::open(sessions_dir.path()).expect("watch-web reader should open");
+        let isolated_read_store = isolated_read_store();
         let response = app(
-            read_store,
+            isolated_read_store.store,
             watch::channel(false).1,
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,

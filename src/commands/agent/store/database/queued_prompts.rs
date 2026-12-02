@@ -638,8 +638,7 @@ mod tests {
             Some(&sessions_dir.path().join("attachments")),
         )
         .unwrap();
-        let read_store =
-            WatchWebReadStore::open(sessions_dir.path()).expect("watch-web read store should open");
+        let read_store = WatchWebReadStore::open(sessions_dir.path());
 
         assert_eq!(
             (

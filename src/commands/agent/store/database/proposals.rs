@@ -361,7 +361,6 @@ mod tests {
             agent_proposals(sessions_dir.path(), "session-a").expect("proposals should load"),
         );
         let unanswered_bodies = WatchWebReadStore::open(sessions_dir.path())
-            .expect("open watch-web read store")
             .unanswered_agent_proposal_bodies(&["session-a".to_string(), "session-b".to_string()])
             .expect("unanswered proposal bodies should load");
         let epoch = Utc
@@ -468,7 +467,6 @@ mod tests {
             .expect("resolution timestamp should save");
 
         let actual = WatchWebReadStore::open(sessions_dir.path())
-            .expect("open watch-web read store")
             .unanswered_agent_proposal_bodies(&["session-a".to_string()])
             .expect("unanswered proposal bodies should load");
 
@@ -490,7 +488,6 @@ mod tests {
             (
                 agent_proposals(sessions_dir.path(), "session-a").expect("proposals should load"),
                 WatchWebReadStore::open(sessions_dir.path())
-                    .expect("open watch-web read store")
                     .unanswered_agent_proposal_bodies(&["session-a".to_string()])
                     .expect("unanswered proposal bodies should load"),
             ),

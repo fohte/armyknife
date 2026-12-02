@@ -2440,8 +2440,7 @@ mod tests {
                 )
                 .expect("attachment record should be inserted");
 
-            let read_store = WatchWebReadStore::open(&temp_session_dir.sessions_path)
-                .expect("watch-web read store should open");
+            let read_store = WatchWebReadStore::open(&temp_session_dir.sessions_path);
             let stored_files = read_store
                 .agent_files(session_id)
                 .expect("file records should load");

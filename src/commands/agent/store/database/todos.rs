@@ -504,7 +504,6 @@ mod tests {
             agent_todos(sessions_dir.path(), "session-a").expect("todos should load"),
         );
         let incomplete = WatchWebReadStore::open(sessions_dir.path())
-            .expect("open watch-web read store")
             .incomplete_agent_todo_titles(&["session-a".to_string(), "session-b".to_string()])
             .expect("incomplete todo titles should load");
         let epoch = Utc
