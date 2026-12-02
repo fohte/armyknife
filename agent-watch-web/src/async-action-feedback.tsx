@@ -230,6 +230,9 @@ export function AsyncActionFeedbackProvider({
           ...(options.timelineIndex === undefined
             ? {}
             : { timelineIndex: options.timelineIndex }),
+          ...(options.untilDoneTarget === undefined
+            ? {}
+            : { untilDoneTarget: options.untilDoneTarget }),
           createdAt: options.createdAt ?? Date.now(),
         },
         ...current.filter((action) => action.id !== replacedActionId),
@@ -261,6 +264,9 @@ export function AsyncActionFeedbackProvider({
           kind: record.kind,
           sessionId: record.sessionId,
           sessionTitle: record.sessionTitle,
+          ...(record.untilDoneTarget === undefined
+            ? {}
+            : { untilDoneTarget: record.untilDoneTarget }),
           status: record.status,
           createdAt: record.createdAt,
           completedAt: record.createdAt,

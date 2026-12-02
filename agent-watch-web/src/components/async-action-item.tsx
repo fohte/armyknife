@@ -85,6 +85,8 @@ export function AsyncActionItem({
   const isRunning = text.icon === 'running'
   const isQueue = text.icon === 'queued'
   const label = form === 'line' ? text.line : text.title
+  const isUntilDoneFailure =
+    action.kind === 'until_done' && action.status === 'untilDoneFailed'
   const hasCloseChecks =
     (action.kind === 'close' || action.kind === 'discard') &&
     action.checks !== undefined
@@ -134,7 +136,27 @@ export function AsyncActionItem({
         size={form === 'line' ? 13 : form === 'row' ? 14 : 15}
       />
       <div className="async-action-item-content">
-        <strong>{label}</strong>
+        {action.kind === 'until_done' && form !== 'line' ? (
+          <div className="async-action-heading">
+            <strong>{label}</strong>
+            {form === 'row' && onOpenSession !== undefined ? (
+              <button
+                aria-label={`Open session: ${action.sessionTitle}`}
+                className="async-action-session-link"
+                type="button"
+                onClick={onOpenSession}
+              >
+                {action.sessionTitle}
+              </button>
+            ) : (
+              <span className="async-action-session">
+                {action.sessionTitle}
+              </span>
+            )}
+          </div>
+        ) : (
+          <strong>{label}</strong>
+        )}
         {form !== 'line' &&
         action.kind !== 'command' &&
         action.kind !== 'until_done' ? (
@@ -349,7 +371,9 @@ export function AsyncActionItem({
               action.status === 'untilDoneFailed'))) &&
         form !== 'line' &&
         onOpenSession !== undefined ? (
-          <div className="async-action-controls">
+          <div
+            className={`async-action-controls${action.kind === 'until_done' ? ` async-action-controls--until-done-${isUntilDoneFailure ? 'failed' : 'resumed'}` : ''}`}
+          >
             <button
               type="button"
               aria-label={
@@ -359,6 +383,15 @@ export function AsyncActionItem({
             >
               Open
             </button>
+            {isUntilDoneFailure && onDetails !== undefined ? (
+              <button
+                type="button"
+                aria-label="Details in Activity"
+                onClick={onDetails}
+              >
+                Details
+              </button>
+            ) : null}
           </div>
         ) : null}
         {isFailure &&

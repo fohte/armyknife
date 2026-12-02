@@ -1144,6 +1144,7 @@ const untilDoneResumed: AsyncAction = {
   kind: 'until_done',
   sessionId: 'example-session-1',
   sessionTitle: 'Review the example rollout',
+  untilDoneTarget: 'PR #42 was merged',
   status: 'untilDoneResumed',
   createdAt: 1_800_000_000_000,
 }
@@ -1153,67 +1154,72 @@ const untilDoneFailed: AsyncAction = {
   kind: 'until_done',
   sessionId: 'example-session-2',
   sessionTitle: 'Update the example guide',
+  untilDoneTarget: 'PR #43',
   status: 'untilDoneFailed',
   error: 'The example request was closed without merging.',
   createdAt: 1_800_000_000_000,
 }
 
 export const UntilDoneResumedToast: Story = {
-  name: 'The resumed session appears in a success toast.',
+  name: 'The success toast names the completed target and session.',
   args: {
     action: untilDoneResumed,
     form: 'toast',
     onOpenSession: () => undefined,
+    onDetails: () => undefined,
   },
 }
 
 export const UntilDoneResumedActivity: Story = {
-  name: 'The resumed session appears in Activity.',
+  name: 'Activity links the resumed session beside its target.',
   args: {
     action: untilDoneResumed,
     form: 'row',
     onOpenSession: () => undefined,
+    onDetails: () => undefined,
   },
 }
 
 export const UntilDoneFailedToast: Story = {
-  name: 'The failed wait shows its reason in a failure toast.',
+  name: 'The failure toast names the target, reason, and actions.',
   args: {
     action: untilDoneFailed,
     form: 'toast',
     onOpenSession: () => undefined,
+    onDetails: () => undefined,
   },
 }
 
 export const UntilDoneFailedActivity: Story = {
-  name: 'The failed wait and its reason appear in Activity.',
+  name: 'Activity links the failed session beside its target.',
   args: {
     action: untilDoneFailed,
     form: 'row',
     onOpenSession: () => undefined,
+    onDetails: () => undefined,
   },
 }
 
 export const UntilDoneResumedToastOnIPhone: Story = {
   ...UntilDoneResumedToast,
-  name: 'The iPhone shows a success toast when the session resumes.',
+  name: 'The iPhone gives the resumed session a full-width Open action.',
   parameters: { viewport: { defaultViewport: 'mobile2' } },
 }
 
 export const UntilDoneResumedActivityOnIPhone: Story = {
   ...UntilDoneResumedActivity,
-  name: 'The resumed session appears in iPhone Activity.',
+  name: 'iPhone Activity links the resumed session beside its target.',
   parameters: { viewport: { defaultViewport: 'mobile2' } },
 }
 
 export const UntilDoneFailedToastOnIPhone: Story = {
   ...UntilDoneFailedToast,
-  name: 'The iPhone failure toast shows the wait reason.',
+  name: 'The iPhone failure toast splits Open and Details evenly.',
   parameters: { viewport: { defaultViewport: 'mobile2' } },
 }
 
 export const UntilDoneFailedActivityOnIPhone: Story = {
   ...UntilDoneFailedActivity,
-  name: 'The failed wait and reason appear in iPhone Activity.',
+  name: 'iPhone Activity splits Open and Details beside the target.',
   parameters: { viewport: { defaultViewport: 'mobile2' } },
 }

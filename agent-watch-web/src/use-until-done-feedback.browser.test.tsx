@@ -77,10 +77,21 @@ function result(
   occurredAt: string,
   reason?: string,
 ): UntilDoneResult {
+  const targetReference =
+    'https://github.com/example-org/example-service/pull/42'
   return {
     outcome,
     taskId: 'example-task',
-    targets: [],
+    targets: [
+      {
+        id: targetReference,
+        kind: 'github_pull_request',
+        reference: targetReference,
+        title: 'Example pull request',
+        url: targetReference,
+        state: outcome === 'resumed' ? 'resolved' : 'failed',
+      },
+    ],
     occurredAt,
     ...(reason === undefined ? {} : { reason }),
   }
@@ -130,7 +141,7 @@ it('toasts once when a session receives a new resumed result', async () => {
 
   const toast = container.querySelector('.async-action-toast-stack')
   const actual = `${String(toast?.querySelectorAll('.async-action-item').length)}\n${toast?.querySelector('strong')?.textContent ?? ''}\n${toast?.querySelector('button')?.textContent ?? ''}`
-  expect(actual).toBe('1\nResumed · Review the example rollout\nOpen')
+  expect(actual).toBe('1\nResumed · PR #42 was merged\nOpen')
   await act(async () => {
     toast?.querySelector('button')?.click()
     await Promise.resolve()
@@ -151,9 +162,9 @@ it('shows the failure reason in the toast', async () => {
   ])
 
   const toast = container.querySelector('.async-action-toast-stack')
-  const actual = `${toast?.querySelector('strong')?.textContent ?? ''}\n${toast?.querySelector('.async-action-error')?.textContent ?? ''}\n${toast?.querySelector('button')?.textContent ?? ''}`
+  const actual = `${toast?.querySelector('strong')?.textContent ?? ''}\n${toast?.querySelector('.async-action-error')?.textContent ?? ''}\n${Array.from(toast?.querySelectorAll('.async-action-controls button') ?? [], (button) => button.textContent).join('\n')}`
   expect(actual).toBe(
-    'Wait failed · Review the example rollout\nThe example request was closed without merging.\nOpen',
+    'Wait failed · PR #42\nThe example request was closed without merging.\nOpen\nDetails',
   )
 })
 
@@ -167,8 +178,78 @@ it('records a result present at load in Activity without toasting it', async () 
   })
 
   const row = container.querySelector('.async-action-activity-list')
-  const actual = `${String(container.querySelectorAll('.async-action-toast-stack .async-action-item').length)}\n${row?.querySelector('strong')?.textContent ?? ''}\n${row?.querySelector('button')?.textContent ?? ''}`
-  expect(actual).toBe('0\nResumed · Review the example rollout\nOpen')
+  const item = row?.querySelector('.async-action-item')
+  const actual = `${String(container.querySelectorAll('.async-action-toast-stack .async-action-item').length)}\n${item?.querySelector('strong')?.textContent ?? ''}\n${item?.querySelector('.async-action-session-link')?.textContent ?? ''}\n${item?.querySelector('.async-action-controls button')?.textContent ?? ''}`
+  expect(actual).toBe(
+    '0\nResumed · PR #42 was merged\nReview the example rollout\nOpen',
+  )
+})
+
+it('keeps an older result in Activity when its session first arrives later', async () => {
+  await render(false, [])
+  await render(true, [
+    session(result('resumed', new Date(Date.now() - 60_000).toISOString())),
+  ])
+  await act(async () => {
+    container.querySelector('button')?.click()
+    await Promise.resolve()
+  })
+
+  const item = container.querySelector(
+    '.async-action-activity-list .async-action-item',
+  )
+  const actual = `${String(container.querySelectorAll('.async-action-toast-stack .async-action-item').length)}\n${item?.querySelector('strong')?.textContent ?? ''}`
+  expect(actual).toBe('0\nResumed · PR #42 was merged')
+})
+
+it('opens the failed result in Activity from its Details action', async () => {
+  await render(true, [session()])
+  await render(true, [
+    session(
+      result(
+        'failed',
+        new Date(Date.now() + 1_000).toISOString(),
+        'The example request was closed without merging.',
+      ),
+    ),
+  ])
+  const detailsButton = container.querySelector<HTMLButtonElement>(
+    '.async-action-toast-stack button[aria-label="Details in Activity"]',
+  )
+  await act(async () => {
+    detailsButton?.click()
+    await Promise.resolve()
+  })
+
+  const activity = container.querySelector('.async-action-activity')
+  const selectedItem = container.querySelector(
+    '.async-action-activity-list .is-selected .async-action-item',
+  )
+  const actual = `${activity?.getAttribute('aria-label') ?? ''}\n${selectedItem?.querySelector('strong')?.textContent ?? ''}`
+  expect(actual).toBe('Activity\nWait failed · PR #42')
+})
+
+it('opens the session from its Activity title link', async () => {
+  const onOpenSession = vi.fn()
+  await render(true, [session()], onOpenSession)
+  await render(
+    true,
+    [session(result('resumed', new Date(Date.now() + 1_000).toISOString()))],
+    onOpenSession,
+  )
+  await act(async () => {
+    container.querySelector('button')?.click()
+    await Promise.resolve()
+  })
+  const sessionLink = container.querySelector<HTMLButtonElement>(
+    '.async-action-activity-list .async-action-session-link',
+  )
+  await act(async () => {
+    sessionLink?.click()
+    await Promise.resolve()
+  })
+
+  expect(onOpenSession.mock.calls).toEqual([['example-session']])
 })
 
 it('does not duplicate an Activity item for a repeated feed result', async () => {
@@ -201,5 +282,5 @@ it('accepts a later valid timestamp after an invalid result timestamp', async ()
 
   const toast = container.querySelector('.async-action-toast-stack')
   const actual = `${String(toast?.querySelectorAll('.async-action-item').length)}\n${toast?.querySelector('strong')?.textContent ?? ''}`
-  expect(actual).toBe('1\nResumed · Review the example rollout')
+  expect(actual).toBe('1\nResumed · PR #42 was merged')
 })

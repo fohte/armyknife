@@ -5,7 +5,7 @@ import type {
   StartAsyncActionOptions,
   UntilDoneActionRecord,
 } from '#async-action-feedback'
-import type { Session } from '#types'
+import type { Session, UntilDoneResult, UntilDoneTarget } from '#types'
 
 type UseUntilDoneFeedbackOptions = {
   startAsyncAction: (options: StartAsyncActionOptions) => number
@@ -19,12 +19,13 @@ export function useUntilDoneFeedback({
   openSession,
 }: UseUntilDoneFeedbackOptions) {
   const seenResults = useRef(new Map<string, number>())
-  const initialized = useRef(false)
+  const pageOpenedAt = useRef(Date.now())
+  const openSessionRef = useRef(openSession)
+  openSessionRef.current = openSession
 
   return useCallback(
     (sessions: readonly Session[]) => {
-      const isInitialSnapshot = !initialized.current
-      const initialRecords: UntilDoneActionRecord[] = []
+      const activityRecords: UntilDoneActionRecord[] = []
 
       for (const session of sessions) {
         const result = session.untilDoneResult
@@ -37,10 +38,12 @@ export function useUntilDoneFeedback({
         if (previous !== undefined && occurredAt <= previous) continue
         seenResults.current.set(session.id, occurredAt)
 
+        const untilDoneTarget = describeUntilDoneTargets(result)
         const record: UntilDoneActionRecord = {
           kind: 'until_done',
           sessionId: session.id,
           sessionTitle: session.title,
+          untilDoneTarget,
           status:
             result.outcome === 'resumed'
               ? 'untilDoneResumed'
@@ -50,12 +53,12 @@ export function useUntilDoneFeedback({
             ? { error: result.reason ?? 'The wait failed.' }
             : {}),
           onOpenSession: () => {
-            openSession(session.id)
+            openSessionRef.current(session.id)
           },
         }
 
-        if (isInitialSnapshot) {
-          initialRecords.push(record)
+        if (occurredAt <= pageOpenedAt.current) {
+          activityRecords.push(record)
           continue
         }
 
@@ -70,17 +73,56 @@ export function useUntilDoneFeedback({
           kind: 'until_done',
           sessionId: record.sessionId,
           sessionTitle: record.sessionTitle,
+          untilDoneTarget: record.untilDoneTarget,
           createdAt: record.createdAt,
           run: () => Promise.resolve(outcome),
           onOpenSession: record.onOpenSession,
         })
       }
 
-      if (isInitialSnapshot) {
-        recordUntilDoneActions?.(initialRecords)
-        initialized.current = true
-      }
+      recordUntilDoneActions?.(activityRecords)
     },
-    [openSession, recordUntilDoneActions, startAsyncAction],
+    [recordUntilDoneActions, startAsyncAction],
   )
+}
+
+function describeUntilDoneTargets(result: UntilDoneResult): string {
+  const descriptions = result.targets.map((target) => {
+    const reference = untilDoneTargetReference(target)
+    if (result.outcome === 'failed') return reference
+
+    const completedAs =
+      target.kind === 'github_pull_request'
+        ? 'was merged'
+        : target.kind === 'github_issue'
+          ? 'was closed'
+          : 'was completed'
+    return `${reference} ${completedAs}`
+  })
+
+  if (descriptions.length === 0) return 'the waited work'
+  if (descriptions.length === 1) return descriptions[0] ?? 'the waited work'
+  const last = descriptions.at(-1)
+  return last === undefined
+    ? 'the waited work'
+    : `${descriptions.slice(0, -1).join(', ')} and ${last}`
+}
+
+function untilDoneTargetReference(target: UntilDoneTarget): string {
+  const number = /(?:pull|issues)\/(\d+)\/?$/u.exec(target.reference)?.[1]
+  if (target.kind === 'github_pull_request') {
+    return number === undefined
+      ? target.title || target.reference
+      : `PR #${number}`
+  }
+  if (target.kind === 'github_issue') {
+    return number === undefined
+      ? target.title || target.reference
+      : `Issue #${number}`
+  }
+
+  const taskId = /(\d+)$/u.exec(target.reference)?.[1]
+  return taskId === undefined
+    ? target.title || target.reference
+    : `tq #${taskId}`
 }

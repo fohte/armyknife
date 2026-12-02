@@ -66,6 +66,7 @@ export type AsyncAction = {
   pullRequestRepo?: string
   pullRequestHeadSha?: string
   timelineIndex?: number
+  untilDoneTarget?: string
   message?: string
   error?: string
   retryable?: boolean
@@ -77,7 +78,12 @@ export type AsyncAction = {
 
 export type UntilDoneActionRecord = Pick<
   AsyncAction,
-  'sessionId' | 'sessionTitle' | 'status' | 'createdAt' | 'error'
+  | 'sessionId'
+  | 'sessionTitle'
+  | 'untilDoneTarget'
+  | 'status'
+  | 'createdAt'
+  | 'error'
 > & {
   kind: 'until_done'
   status: 'untilDoneResumed' | 'untilDoneFailed'
@@ -141,6 +147,7 @@ type StartAsyncActionBaseOptions = {
   pullRequestRepo?: string
   pullRequestHeadSha?: string
   timelineIndex?: number
+  untilDoneTarget?: string
   createdAt?: number
   showToast?: boolean
   run: () => Promise<AsyncActionOutcome>

@@ -173,16 +173,20 @@ export function copyAsyncAction(action: AsyncAction) {
         }
       case 'untilDoneNotifying':
         return { title: 'Wait result received', line: 'Wait result received' }
-      case 'untilDoneResumed':
+      case 'untilDoneResumed': {
+        const target = action.untilDoneTarget ?? 'the waited work'
         return {
-          title: `Resumed · ${action.sessionTitle}`,
-          line: `Resumed · ${action.sessionTitle}`,
+          title: `Resumed · ${target}`,
+          line: `${target} · resumed`,
         }
-      case 'untilDoneFailed':
+      }
+      case 'untilDoneFailed': {
+        const target = action.untilDoneTarget ?? 'the waited work'
         return {
-          title: `Wait failed · ${action.sessionTitle}`,
-          line: `Wait failed · ${action.sessionTitle}`,
+          title: `Wait failed · ${target}`,
+          line: `${target} · wait failed`,
         }
+      }
     }
   })()
   const icon =
