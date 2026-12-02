@@ -49,22 +49,25 @@ const meta = {
         </div>
       )
 
-      return args.form === 'toast' ? (
-        <div
-          className="async-action-toast-stack"
-          style={{
-            position: 'static',
-            width: '100%',
-            maxHeight: 'none',
-            flexDirection: 'column',
-            overflow: 'visible',
-            pointerEvents: 'auto',
-          }}
-        >
-          {item}
+      return (
+        <div style={{ width: 'min(400px, calc(100vw - 32px))' }}>
+          {args.form === 'toast' ? (
+            <div
+              className="async-action-toast-stack"
+              style={{
+                position: 'static',
+                maxHeight: 'none',
+                flexDirection: 'column',
+                overflow: 'visible',
+                pointerEvents: 'auto',
+              }}
+            >
+              {item}
+            </div>
+          ) : (
+            item
+          )}
         </div>
-      ) : (
-        item
       )
     },
   ],
