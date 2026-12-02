@@ -17,7 +17,8 @@ See [docs/architecture.md](docs/architecture.md).
 ## Development
 
 - Build: `cargo build`
-- Test: `mise run test` (runs tests in srt sandbox to prevent filesystem side effects)
+- Test (manual): `mise run test` (runs tests in srt sandbox to prevent filesystem side effects)
+- Agent test policy: Do not run tests locally. Push changes and verify test results with `gh pr checks`.
 - Formatting and linting run automatically via lefthook pre-commit
 - Coverage: `cargo llvm-cov` (generates lcov.info, uploaded to Codecov in CI)
 
