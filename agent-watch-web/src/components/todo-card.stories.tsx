@@ -35,7 +35,7 @@ export const TodoShowsItsChildSession: Story = {
   args: {
     sourceSession: {
       id: 'child-session-report',
-      title: 'Prepare the final report',
+      title: 'Review report',
     },
     onSelectSession: () => undefined,
   },
