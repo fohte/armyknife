@@ -73,8 +73,10 @@ pub(crate) fn process_started_at(pid: u32) -> Option<DateTime<Utc>> {
 
     #[cfg(target_os = "linux")]
     {
-        let ProcessStartTime::Linux(start_ticks) = identity.start_time else {
-            return None;
+        let start_ticks = match identity.start_time {
+            ProcessStartTime::Linux(start_ticks) => start_ticks,
+            #[cfg(test)]
+            ProcessStartTime::MacOs { .. } => return None,
         };
         let boot_time_seconds = linux_boot_time_seconds()?;
         // SAFETY: `_SC_CLK_TCK` does not require a pointer argument.

@@ -770,7 +770,7 @@ fn confirm_paused<T: TmuxStatusSyncer>(
 mod tests {
     use std::cell::Cell;
     use std::cell::RefCell;
-    use std::collections::{BTreeSet, HashMap, HashSet};
+    use std::collections::{HashMap, HashSet};
     use std::path::PathBuf;
 
     use chrono::{DateTime, TimeDelta, Utc};
