@@ -27,6 +27,10 @@ import type { SessionDiscardConfirmationState } from '#use-session-close'
 import type { PendingLaunchView } from '#use-session-launch'
 import type { WaitPaletteState } from '#use-wait-palette'
 
+function reloadPage() {
+  window.location.reload()
+}
+
 type AppWorkspaceState = {
   isMobile: boolean
   view: 'inbox' | 'board'
@@ -167,9 +171,7 @@ export function AppWorkspace({
         onDismiss={() => {
           actions.dismissUpdateNotice(updateNoticeVersion)
         }}
-        onReload={() => {
-          window.location.reload()
-        }}
+        onReload={reloadPage}
         version={updateNoticeVersion}
       />
     ) : undefined
@@ -354,9 +356,7 @@ export function AppWorkspace({
           onDismiss={() => {
             actions.dismissUpdateNotice(updateNoticeVersion)
           }}
-          onReload={() => {
-            window.location.reload()
-          }}
+          onReload={reloadPage}
           version={updateNoticeVersion}
         />
       ) : null}
