@@ -94,6 +94,7 @@ pub(super) enum Call {
 pub(super) struct FakeRuntime {
     pub(super) calls: RefCell<Vec<Call>>,
     pub(super) ended_sessions: RefCell<Vec<String>>,
+    pub(super) recheck_pending_bg_runs: RefCell<Vec<bool>>,
     pub(super) pane_exists: Result<bool>,
     pub(super) pane_session_id: Option<String>,
     pub(super) draft: Option<bool>,
@@ -112,6 +113,7 @@ impl Default for FakeRuntime {
         Self {
             calls: RefCell::new(Vec::new()),
             ended_sessions: RefCell::new(Vec::new()),
+            recheck_pending_bg_runs: RefCell::new(Vec::new()),
             pane_exists: Ok(true),
             pane_session_id: Some("session-1".to_string()),
             draft: Some(false),
@@ -240,8 +242,11 @@ impl CloseRuntime for FakeRuntime {
     fn mark_session_ended_if_unchanged(
         &self,
         expected_session: &Session,
-        _recheck_pending_bg_runs: bool,
+        recheck_pending_bg_runs: bool,
     ) -> Result<bool> {
+        self.recheck_pending_bg_runs
+            .borrow_mut()
+            .push(recheck_pending_bg_runs);
         self.ended_sessions
             .borrow_mut()
             .push(expected_session.session_id.clone());

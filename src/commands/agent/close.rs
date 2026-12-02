@@ -303,34 +303,7 @@ fn prepare_close_session<'a, R: CloseRuntime>(
     runtime: &R,
 ) -> Result<Option<SessionClosePlan<'a>>> {
     let Some(tmux_info) = session.tmux_info.as_ref() else {
-        let unknown_draft_timeout = runtime.unknown_draft_timeout();
-        let orphaned_codex_session = !force
-            && !stop_and_close
-            && orphan::is_orphaned_codex_session(session, unknown_draft_timeout, runtime);
-        if orphaned_codex_session {
-            ensure_session_is_idle(session, SessionStatus::Ended)?;
-            return Ok(Some(SessionClosePlan {
-                tmux_info: None,
-                agent_pid: None,
-                should_end_codex_session: false,
-                draft_inspection: safety::check_unknown_draft_state(
-                    session,
-                    unknown_draft_timeout,
-                )?,
-            }));
-        }
-        let draft_inspection =
-            if !force && !stop_and_close && session.status != SessionStatus::Paused {
-                safety::validate_session_without_tmux_info(session, unknown_draft_timeout)?
-            } else {
-                DraftInspection::NotChecked
-            };
-        return Ok(Some(SessionClosePlan {
-            tmux_info: None,
-            agent_pid: None,
-            should_end_codex_session: false,
-            draft_inspection,
-        }));
+        return orphan::prepare_session_without_tmux_info(session, force, stop_and_close, runtime);
     };
     if !runtime.pane_exists(tmux_info)? {
         return Ok(None);
@@ -718,11 +691,13 @@ mod tests {
             (
                 result.map_err(|error| error.to_string()),
                 runtime.ended_sessions.into_inner(),
+                runtime.recheck_pending_bg_runs.into_inner(),
                 runtime.calls.into_inner(),
             ),
             (
                 Ok(()),
                 vec!["session-1".to_string()],
+                vec![true],
                 vec![
                     Call::PendingBgRun("session-1".to_string()),
                     Call::OrphanedCodexSession("session-1".to_string()),
@@ -763,16 +738,26 @@ mod tests {
     }
 
     #[rstest]
-    #[case::recent_session(Utc::now(), false, vec![])]
+    #[case::recent_session(
+        Utc::now(),
+        false,
+        "Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command",
+        Vec::<String>::new(),
+        Vec::<Call>::new(),
+    )]
     #[case::live_pane(
         Utc::now() - chrono::Duration::hours(1),
         true,
+        "Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command",
+        Vec::<String>::new(),
         vec![pane_exists_call(), pane_session_call(), Call::LatestTurnStatus("session-1".to_string())],
     )]
     fn close_keeps_running_codex_sessions_when_orphan_conditions_are_missing(
         orphaned_codex_session: Session,
         #[case] updated_at: chrono::DateTime<Utc>,
         #[case] has_live_pane: bool,
+        #[case] expected_error: &str,
+        #[case] expected_ended_sessions: Vec<String>,
         #[case] expected_calls: Vec<Call>,
         tmux_info: TmuxInfo,
     ) {
@@ -795,8 +780,8 @@ mod tests {
                 runtime.calls.into_inner(),
             ),
             (
-                Err("Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command".to_string()),
-                Vec::<String>::new(),
+                Err(expected_error.to_string()),
+                expected_ended_sessions,
                 expected_calls,
             ),
         );

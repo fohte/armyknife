@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use chrono::Utc;
 
 use super::super::{
@@ -37,7 +37,6 @@ pub(super) fn mark_session_ended_after_close_if_unchanged(
         expected_session,
         &sessions_dir,
         tasks_root.as_deref(),
-        recheck_pending_bg_runs,
         &SideEffects::all(),
     )
 }
@@ -46,11 +45,9 @@ fn mark_session_ended_after_close_if_unchanged_in(
     expected_session: &Session,
     sessions_dir: &Path,
     tasks_root: Option<&Path>,
-    recheck_pending_bg_runs: bool,
     side_effects: &SideEffects,
 ) -> Result<bool> {
-    let (matched, ended_session) = if recheck_pending_bg_runs {
-        let tasks_root = tasks_root.context("background task registry path is unavailable")?;
+    let (matched, ended_session) = if let Some(tasks_root) = tasks_root {
         super::super::bg_tasks::with_pending_scan_in(
             tasks_root,
             &expected_session.session_id,
@@ -688,7 +685,6 @@ mod tests {
             &expected_session,
             temp_dir.path(),
             None,
-            false,
             &sinks.side_effects,
         );
         let updated = store::load_session_from(temp_dir.path(), "thread-one")
@@ -736,11 +732,13 @@ mod tests {
         );
     }
 
-    #[test]
-    fn guarded_close_keeps_a_codex_session_with_a_registered_background_run() {
+    #[rstest]
+    fn guarded_close_keeps_a_codex_session_with_a_registered_background_run(
+        lifecycle_test_context: LifecycleTestContext,
+    ) {
         let LifecycleTestContext {
             temp_dir, sinks, ..
-        } = lifecycle_test_context();
+        } = lifecycle_test_context;
         let mut expected_session = session(Engine::Codex, SessionStatus::Running, false);
         expected_session.tmux_info = None;
         store::save_session_to(temp_dir.path(), &expected_session).expect("save session");
@@ -766,7 +764,6 @@ mod tests {
             &expected_session,
             temp_dir.path(),
             Some(&tasks_root),
-            true,
             &sinks.side_effects,
         );
         let updated = store::load_session_from(temp_dir.path(), &expected_session.session_id)
@@ -782,6 +779,43 @@ mod tests {
                 sinks.synced.lock().expect("sync lock").clone(),
             ),
             (Ok(false), SessionStatus::Running, vec![], vec![], vec![]),
+        );
+    }
+
+    #[rstest]
+    #[case::no_pending_work(false, SessionStatus::Ended, true)]
+    #[case::permission_request_pending(true, SessionStatus::Running, false)]
+    fn orphan_close_rechecks_pending_permission_requests(
+        lifecycle_test_context: LifecycleTestContext,
+        #[case] pending_permission_request: bool,
+        #[case] expected_status: SessionStatus,
+        #[case] expected_ended: bool,
+    ) {
+        let LifecycleTestContext {
+            temp_dir, sinks, ..
+        } = lifecycle_test_context;
+        let mut expected_session = session(Engine::Codex, SessionStatus::Running, false);
+        expected_session.tmux_info = None;
+        if pending_permission_request {
+            expected_session
+                .pending_permission_agent_ids
+                .insert("fixture-agent".to_string());
+        }
+        store::save_session_to(temp_dir.path(), &expected_session).expect("save session");
+
+        let tasks_root = temp_dir.path().join("agent-bg").join("tasks");
+        let result = mark_session_ended_after_close_if_unchanged_in(
+            &expected_session,
+            temp_dir.path(),
+            Some(&tasks_root),
+            &sinks.side_effects,
+        );
+        let updated = store::load_session_from(temp_dir.path(), &expected_session.session_id)
+            .expect("load session")
+            .expect("session exists");
+        assert_eq!(
+            (result.map_err(|error| error.to_string()), updated.status),
+            (Ok(expected_ended), expected_status),
         );
     }
 

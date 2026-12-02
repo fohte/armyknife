@@ -1,7 +1,42 @@
 use std::time::Duration;
 
+use anyhow::Result;
+
 use super::super::types::{Engine, Session, SessionStatus};
-use super::CloseRuntime;
+use super::{CloseRuntime, DraftInspection, SessionClosePlan, safety};
+
+pub(super) fn prepare_session_without_tmux_info<'a, R: CloseRuntime>(
+    session: &'a Session,
+    force: bool,
+    stop_and_close: bool,
+    runtime: &R,
+) -> Result<Option<SessionClosePlan<'a>>> {
+    let unknown_draft_timeout = runtime.unknown_draft_timeout();
+    let orphaned_codex_session = !force
+        && !stop_and_close
+        && is_orphaned_codex_session(session, unknown_draft_timeout, runtime);
+    if orphaned_codex_session {
+        safety::ensure_session_is_idle(session, SessionStatus::Ended)?;
+        return Ok(Some(SessionClosePlan {
+            tmux_info: None,
+            agent_pid: None,
+            should_end_codex_session: false,
+            draft_inspection: safety::check_unknown_draft_state(session, unknown_draft_timeout)?,
+        }));
+    }
+
+    let draft_inspection = if !force && !stop_and_close && session.status != SessionStatus::Paused {
+        safety::validate_session_without_tmux_info(session, unknown_draft_timeout)?
+    } else {
+        DraftInspection::NotChecked
+    };
+    Ok(Some(SessionClosePlan {
+        tmux_info: None,
+        agent_pid: None,
+        should_end_codex_session: false,
+        draft_inspection,
+    }))
+}
 
 pub(super) fn is_orphaned_codex_session<R: CloseRuntime>(
     session: &Session,
