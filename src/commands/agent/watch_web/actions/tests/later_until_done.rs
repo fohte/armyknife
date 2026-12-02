@@ -406,7 +406,6 @@ async fn inactive_later_retry_does_not_duplicate_an_event_when_deny_fails(
     action_context: ActionContext,
 ) {
     let mut session = session("sample-session");
-    session.status = SessionStatus::Paused;
     action_context.save_session(&session);
     action_context.save_pending_permission_request_with_input(
         &mut session,
@@ -415,6 +414,9 @@ async fn inactive_later_retry_does_not_duplicate_an_event_when_deny_fails(
         "AskUserQuestion",
         &json!({"questions": [{"question": "Which option?"}]}),
     );
+    // Keep the stored request current so the trigger exercises a failed Deny on the no-send path.
+    let mut inactive_session = session;
+    inactive_session.status = SessionStatus::Paused;
     let sessions_dir = action_context.temp_dir.path().join("sessions");
     Connection::open(sessions_dir.join("sessions.db"))
         .unwrap()
@@ -432,14 +434,19 @@ async fn inactive_later_retry_does_not_duplicate_an_event_when_deny_fails(
     let runtime: Arc<dyn super::super::ActionRuntime> = action_context.runtime.clone();
 
     let first_result = send_stop_message_with_runtime(
-        session.clone(),
+        inactive_session.clone(),
         sessions_dir.clone(),
         event_data(),
         runtime.clone(),
     )
     .await;
-    let retry_result =
-        send_stop_message_with_runtime(session, sessions_dir.clone(), event_data(), runtime).await;
+    let retry_result = send_stop_message_with_runtime(
+        inactive_session,
+        sessions_dir.clone(),
+        event_data(),
+        runtime,
+    )
+    .await;
     let mut expected_event = event_data();
     expected_event.attempted_question_request_ids = vec!["question-request-main".to_owned()];
     expected_event.recorded_without_delivery = true;

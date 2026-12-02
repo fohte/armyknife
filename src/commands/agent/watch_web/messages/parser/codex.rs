@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::{self, BufRead};
 
 use chrono::{DateTime, Utc};
@@ -19,6 +20,8 @@ use crate::commands::agent::store::{AgentTodo, WatchWebPeerOutMessage};
 
 mod message_ids;
 mod render;
+
+use self::message_ids::CodexMessageIds;
 
 #[cfg(test)]
 fn parse(reader: impl BufRead, parent: Option<&ParentSession>) -> std::io::Result<Vec<ChatItem>> {
@@ -125,6 +128,34 @@ impl CodexParserState {
         self.lines = lines;
         read_result?;
         parser_error.map_or(Ok(()), Err)
+    }
+
+    pub(in crate::commands::agent::watch_web::messages) fn transcript_timestamps_by_message_id(
+        &self,
+    ) -> io::Result<HashMap<String, DateTime<Utc>>> {
+        let mut parser = self.clone();
+        if let Ok(record) = serde_json::from_slice::<Value>(parser.lines.pending()) {
+            parser.process_record(record)?;
+        }
+        let mut message_ids = CodexMessageIds::default();
+        let mut timestamps = HashMap::new();
+        for event in &parser.events {
+            for effect in &event.effects {
+                let CodexEffect::AssistantMessage { text, turn_id } = effect else {
+                    continue;
+                };
+                if text.decode()?.trim().is_empty() {
+                    continue;
+                }
+                if let (Some(id), Some(timestamp)) =
+                    (message_ids.candidate(turn_id.as_deref()), event.timestamp)
+                {
+                    timestamps.insert(id, timestamp);
+                }
+                message_ids.record(turn_id.as_deref());
+            }
+        }
+        Ok(timestamps)
     }
 
     #[cfg(test)]
@@ -1397,6 +1428,26 @@ mod tests {
                     text: "Assistant response.".to_string(),
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn records_timestamps_for_assistant_message_ids() {
+        let transcript = indoc! {r#"
+            {"type":"turn_context","payload":{"turn_id":"fixture-turn"}}
+            {"type":"response_item","timestamp":"2026-06-03T08:09:10Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Fixture response."}]}}
+        "#};
+        let mut parser = CodexParserState::new();
+        parser.append(Cursor::new(transcript)).unwrap();
+
+        assert_eq!(
+            parser.transcript_timestamps_by_message_id().unwrap(),
+            std::collections::HashMap::from([(
+                "fixture-turn:0".to_owned(),
+                DateTime::parse_from_rfc3339("2026-06-03T08:09:10Z")
+                    .unwrap()
+                    .with_timezone(&Utc),
+            )]),
         );
     }
 

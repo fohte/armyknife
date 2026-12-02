@@ -434,10 +434,12 @@ fn render_parser(
                 &mut messages,
                 input.additions.queued_prompts,
             );
+            let transcript_timestamps = parser.transcript_timestamps_by_message_id()?;
             super::queued_prompt::append_unresolved_prompts(
                 &mut messages,
                 input.additions.queued_prompts,
                 &resolved_ids,
+                &transcript_timestamps,
             );
             Ok((
                 ConversationResponse {
@@ -466,10 +468,12 @@ pub(super) fn render_claude_parser(
     if let Some(path) = input.path {
         subagent_reports::add_descriptions(path, &mut messages);
     }
+    let transcript_timestamps = parser.transcript_timestamps_by_uuid();
     super::queued_prompt::append_recorded_later_events(
         &mut messages,
         input.additions.queued_prompts,
         &resolved_ids,
+        &transcript_timestamps,
     );
     Ok((
         ConversationResponse {

@@ -228,8 +228,14 @@ pub(super) fn append_unresolved_prompts(
     messages: &mut Vec<ChatItem>,
     queued_prompts: &[WatchWebQueuedPrompt],
     resolved_prompt_ids: &[i64],
+    transcript_timestamps: &HashMap<String, DateTime<Utc>>,
 ) {
-    append_recorded_later_events(messages, queued_prompts, resolved_prompt_ids);
+    append_recorded_later_events(
+        messages,
+        queued_prompts,
+        resolved_prompt_ids,
+        transcript_timestamps,
+    );
     let resolved_prompt_ids = resolved_prompt_ids.iter().copied().collect::<HashSet<_>>();
     for prompt in queued_prompts {
         if !prompt.resolved && !resolved_prompt_ids.contains(&prompt.id) {
@@ -242,6 +248,7 @@ pub(super) fn append_recorded_later_events(
     messages: &mut Vec<ChatItem>,
     queued_prompts: &[WatchWebQueuedPrompt],
     resolved_prompt_ids: &[i64],
+    transcript_timestamps: &HashMap<String, DateTime<Utc>>,
 ) {
     let resolved_prompt_ids = resolved_prompt_ids.iter().copied().collect::<HashSet<_>>();
     let mut events = Vec::new();
@@ -269,7 +276,7 @@ pub(super) fn append_recorded_later_events(
 
     let timestamps = messages
         .iter()
-        .map(parsed_message_timestamp)
+        .map(|message| parsed_message_timestamp(message, transcript_timestamps))
         .collect::<Vec<_>>();
     let ordered_timestamps = timestamps.iter().flatten().copied().collect::<Vec<_>>();
     if ordered_timestamps.windows(2).all(|pair| pair[0] <= pair[1]) {
@@ -304,7 +311,13 @@ pub(super) fn append_recorded_later_events(
     }
 }
 
-fn parsed_message_timestamp(message: &ChatItem) -> Option<DateTime<Utc>> {
+fn parsed_message_timestamp(
+    message: &ChatItem,
+    transcript_timestamps: &HashMap<String, DateTime<Utc>>,
+) -> Option<DateTime<Utc>> {
+    if let ChatItem::Assistant { id: Some(id), .. } = message {
+        return transcript_timestamps.get(id).copied();
+    }
     message_timestamp(message)
         .and_then(|timestamp| DateTime::parse_from_rfc3339(timestamp).ok())
         .map(|timestamp| timestamp.with_timezone(&Utc))
@@ -325,6 +338,8 @@ fn message_timestamp(message: &ChatItem) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use chrono::{TimeZone, Utc};
     use rstest::rstest;
 
@@ -376,7 +391,12 @@ mod tests {
         assert_eq!(
             {
                 let mut messages = Vec::new();
-                append_unresolved_prompts(&mut messages, std::slice::from_ref(&prompt), &[]);
+                append_unresolved_prompts(
+                    &mut messages,
+                    std::slice::from_ref(&prompt),
+                    &[],
+                    &HashMap::new(),
+                );
                 messages
             },
             vec![ChatItem::QueuedUser {
@@ -535,7 +555,7 @@ mod tests {
             },
         ];
 
-        append_unresolved_prompts(&mut messages, &[prompt], &[]);
+        append_unresolved_prompts(&mut messages, &[prompt], &[], &HashMap::new());
 
         assert_eq!(
             messages,
