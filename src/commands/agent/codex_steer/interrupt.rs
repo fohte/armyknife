@@ -51,10 +51,10 @@ mod tests {
 
     use rstest::rstest;
     use serde_json::{Value, json};
-    use tungstenite::{Message, WebSocket, client};
+    use tungstenite::{Message, WebSocket};
 
-    use super::super::test_support::accept_with_read_timeout;
-    use super::super::{Client, TURN_STATUS_READ_REQUEST_ID_START};
+    use super::super::TURN_STATUS_READ_REQUEST_ID_START;
+    use super::super::test_support::connected_client_and_server;
     use super::turn_interrupt_request;
 
     const THREAD_ID: &str = "fixture-thread";
@@ -78,7 +78,7 @@ mod tests {
 
     #[test]
     fn interrupts_the_latest_in_progress_turn() {
-        let (mut client, mut server) = connected_client_and_server();
+        let (mut client, mut server) = connected_client_and_server().expect("connected sockets");
         let server_thread = std::thread::spawn(move || {
             let turns_request = read_request(&mut server);
             send_response(
@@ -137,7 +137,7 @@ mod tests {
         #[case] turns: Value,
         #[case] expected_error: &str,
     ) {
-        let (mut client, mut server) = connected_client_and_server();
+        let (mut client, mut server) = connected_client_and_server().expect("connected sockets");
         let server_thread = std::thread::spawn(move || {
             let request = read_request(&mut server);
             send_response(
@@ -161,24 +161,6 @@ mod tests {
             (result, request),
             (Err(expected_error.to_string()), turns_list_request(),),
         );
-    }
-
-    fn connected_client_and_server() -> (Client, WebSocket<UnixStream>) {
-        let (client_stream, server_stream) = UnixStream::pair().expect("socket pair");
-        let server_thread = std::thread::spawn(move || accept_with_read_timeout(server_stream));
-        let (socket, _) = client("ws://localhost/rpc", client_stream).expect("client socket");
-        let server = server_thread
-            .join()
-            .expect("app-server handshake thread")
-            .expect("app-server socket");
-
-        (
-            Client {
-                socket,
-                next_request_id: TURN_STATUS_READ_REQUEST_ID_START,
-            },
-            server,
-        )
     }
 
     fn read_request(socket: &mut WebSocket<UnixStream>) -> Value {

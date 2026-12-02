@@ -850,7 +850,7 @@ The command sends Ctrl+D and waits up to five seconds for the agent to exit, the
 
 If a session has no tmux pane information, close marks it ended without sending input to or stopping a process. Unless the session is paused or `--force` is passed, close still checks for active work and recent activity first.
 
-An orphaned Codex session with no live pane can also be closed without `--force` after the auto-pause timeout has elapsed and the app-server confirms its thread is unloaded and has no rollout.
+An orphaned Codex session without tmux pane information can also be closed without `--force` after the auto-pause timeout has elapsed and the app-server confirms its thread is unloaded and has no rollout.
 
 `new` options:
 

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::Utc;
 
 use super::super::{
@@ -27,11 +27,17 @@ pub(super) fn mark_session_ended_after_close(session_id: &str) -> Result<()> {
 
 pub(super) fn mark_session_ended_after_close_if_unchanged(
     expected_session: &Session,
+    recheck_pending_bg_runs: bool,
 ) -> Result<bool> {
     let sessions_dir = store::sessions_dir()?;
+    let tasks_root = recheck_pending_bg_runs
+        .then(super::super::bg_tasks::tasks_dir)
+        .transpose()?;
     mark_session_ended_after_close_if_unchanged_in(
         expected_session,
         &sessions_dir,
+        tasks_root.as_deref(),
+        recheck_pending_bg_runs,
         &SideEffects::all(),
     )
 }
@@ -39,17 +45,50 @@ pub(super) fn mark_session_ended_after_close_if_unchanged(
 fn mark_session_ended_after_close_if_unchanged_in(
     expected_session: &Session,
     sessions_dir: &Path,
+    tasks_root: Option<&Path>,
+    recheck_pending_bg_runs: bool,
     side_effects: &SideEffects,
 ) -> Result<bool> {
+    let (matched, ended_session) = if recheck_pending_bg_runs {
+        let tasks_root = tasks_root.context("background task registry path is unavailable")?;
+        super::super::bg_tasks::with_pending_scan_in(
+            tasks_root,
+            &expected_session.session_id,
+            |scan| {
+                if scan.stale_cleared {
+                    store::touch_session_in(sessions_dir, &expected_session.session_id)?;
+                }
+                if scan.pending {
+                    return Ok((false, None));
+                }
+                end_session_if_unchanged(expected_session, sessions_dir, true)
+            },
+        )?
+    } else {
+        end_session_if_unchanged(expected_session, sessions_dir, false)?
+    };
+
+    if let Some(session) = ended_session {
+        finish_ended_session(&session.session_id, &session, sessions_dir, side_effects);
+    }
+
+    Ok(matched)
+}
+
+fn end_session_if_unchanged(
+    expected_session: &Session,
+    sessions_dir: &Path,
+    recheck_pending_work: bool,
+) -> Result<(bool, Option<Session>)> {
     let Some(current_session) =
         store::load_session_from(sessions_dir, &expected_session.session_id)?
     else {
-        return Ok(false);
+        return Ok((false, None));
     };
     if current_session.status != expected_session.status
         || current_session.updated_at != expected_session.updated_at
     {
-        return Ok(false);
+        return Ok((false, None));
     }
     if current_session.engine == Engine::Claude {
         store::set_watch_web_compacting(sessions_dir, &expected_session.session_id, false)?;
@@ -60,6 +99,8 @@ fn mark_session_ended_after_close_if_unchanged_in(
     store::update_session_in(sessions_dir, &expected_session.session_id, |session| {
         if session.status != expected_session.status
             || session.updated_at != expected_session.updated_at
+            || (recheck_pending_work
+                && (session.has_pending_bg_tasks() || session.has_pending_permission_requests()))
         {
             return false;
         }
@@ -75,11 +116,7 @@ fn mark_session_ended_after_close_if_unchanged_in(
         true
     })?;
 
-    if let Some(session) = ended_session {
-        finish_ended_session(&session.session_id, &session, sessions_dir, side_effects);
-    }
-
-    Ok(matched)
+    Ok((matched, ended_session))
 }
 
 pub(super) fn mark_session_ended_after_close_in(
@@ -650,6 +687,8 @@ mod tests {
         let result = mark_session_ended_after_close_if_unchanged_in(
             &expected_session,
             temp_dir.path(),
+            None,
+            false,
             &sinks.side_effects,
         );
         let updated = store::load_session_from(temp_dir.path(), "thread-one")
@@ -694,6 +733,55 @@ mod tests {
                 expected_ids,
                 expected_syncs,
             ),
+        );
+    }
+
+    #[test]
+    fn guarded_close_keeps_a_codex_session_with_a_registered_background_run() {
+        let LifecycleTestContext {
+            temp_dir, sinks, ..
+        } = lifecycle_test_context();
+        let mut expected_session = session(Engine::Codex, SessionStatus::Running, false);
+        expected_session.tmux_info = None;
+        store::save_session_to(temp_dir.path(), &expected_session).expect("save session");
+
+        let tasks_root = temp_dir.path().join("agent-bg").join("tasks");
+        let task_id = uuid::Uuid::new_v4().to_string();
+        let task_directory = tasks_root.join(crate::shared::hex::encode(
+            expected_session.session_id.as_bytes(),
+        ));
+        std::fs::create_dir_all(&task_directory).expect("task directory should be created");
+        std::fs::write(
+            task_directory.join(format!("{task_id}.pending")),
+            serde_json::json!({
+                "parent_pid": null,
+                "worker_pid": null,
+                "command_pid": null,
+            })
+            .to_string(),
+        )
+        .expect("pending task marker should be written");
+
+        let result = mark_session_ended_after_close_if_unchanged_in(
+            &expected_session,
+            temp_dir.path(),
+            Some(&tasks_root),
+            true,
+            &sinks.side_effects,
+        );
+        let updated = store::load_session_from(temp_dir.path(), &expected_session.session_id)
+            .expect("load session")
+            .expect("session exists");
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                updated.status,
+                sinks.removed.lock().expect("removed lock").clone(),
+                sinks.archived.lock().expect("archive lock").clone(),
+                sinks.synced.lock().expect("sync lock").clone(),
+            ),
+            (Ok(false), SessionStatus::Running, vec![], vec![], vec![]),
         );
     }
 

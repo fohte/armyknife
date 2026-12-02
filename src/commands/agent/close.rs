@@ -120,8 +120,12 @@ fn close_tracked_session_with_runtime_and_stop<R: CloseRuntime>(
         close_session(&session, force, runtime)?;
     }
     if session.tmux_info.is_none() {
+        let recheck_pending_bg_runs = !force
+            && !stop_and_close
+            && session.engine == Engine::Codex
+            && session.status == SessionStatus::Running;
         let ended = runtime
-            .mark_session_ended_if_unchanged(&session)
+            .mark_session_ended_if_unchanged(&session, recheck_pending_bg_runs)
             .map_err(SessionLifecyclePersistenceError::new)?;
         if !ended {
             bail!(
@@ -162,7 +166,11 @@ trait CloseRuntime {
     fn wait_for_exit(&self, pid: u32) -> bool;
     fn end_codex_session(&self, session_id: &str) -> Result<()>;
     fn mark_session_ended(&self, session_id: &str) -> Result<()>;
-    fn mark_session_ended_if_unchanged(&self, expected_session: &Session) -> Result<bool>;
+    fn mark_session_ended_if_unchanged(
+        &self,
+        expected_session: &Session,
+        recheck_pending_bg_runs: bool,
+    ) -> Result<bool>;
     fn kill_pane(&self, tmux_info: &TmuxInfo) -> Result<()>;
 
     fn unknown_draft_timeout(&self) -> Duration {
@@ -240,8 +248,15 @@ impl CloseRuntime for LiveCloseRuntime {
         super::hook::mark_session_ended_after_close(session_id)
     }
 
-    fn mark_session_ended_if_unchanged(&self, expected_session: &Session) -> Result<bool> {
-        super::hook::mark_session_ended_after_close_if_unchanged(expected_session)
+    fn mark_session_ended_if_unchanged(
+        &self,
+        expected_session: &Session,
+        recheck_pending_bg_runs: bool,
+    ) -> Result<bool> {
+        super::hook::mark_session_ended_after_close_if_unchanged(
+            expected_session,
+            recheck_pending_bg_runs,
+        )
     }
 
     fn kill_pane(&self, tmux_info: &TmuxInfo) -> Result<()> {

@@ -45,6 +45,7 @@ fn is_thread_not_loaded_rejection(error: &RequestError, thread_id: &str) -> bool
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
     use serde_json::{Value, json};
     use tungstenite::Message;
 
@@ -119,44 +120,65 @@ mod tests {
         );
     }
 
-    #[test]
-    fn does_not_treat_a_thread_list_error_as_orphaned_without_exact_rejection() {
+    #[rstest]
+    #[case::different_thread_id(
+        -32600,
+        "thread not loaded: another-thread",
+        "Codex app-server `thread/turns/list` failed: thread not loaded: another-thread (code -32600)"
+    )]
+    #[case::wrong_error_code(
+        -32601,
+        "thread not loaded: fixture-thread-id",
+        "Codex app-server `thread/turns/list` failed: thread not loaded: fixture-thread-id (code -32601)"
+    )]
+    fn does_not_treat_a_thread_list_error_as_orphaned_without_exact_rejection(
+        #[case] code: i32,
+        #[case] message: &str,
+        #[case] expected_error: &str,
+    ) {
         let (mut client, mut server) = connected_client_and_server().expect("connected sockets");
-        let server_thread = std::thread::spawn(move || -> anyhow::Result<Value> {
-            let request = server.read()?.into_text()?;
-            server.send(Message::Text(
-                json!({
-                    "id": TURN_STATUS_READ_REQUEST_ID_START,
-                    "error": {
-                        "code": -32600,
-                        "message": "thread not loaded: another-thread",
-                    },
-                })
-                .to_string()
-                .into(),
+        let message = message.to_owned();
+        let server_thread = std::thread::spawn(
+            move || -> anyhow::Result<(Value, Option<Value>)> {
+                let request = server.read()?.into_text()?;
+                server.send(Message::Text(
+                json!({"id": TURN_STATUS_READ_REQUEST_ID_START, "error": {"code": code, "message": message}})
+                    .to_string()
+                    .into(),
             ))?;
-            serde_json::from_str(&request).map_err(anyhow::Error::from)
-        });
+                let unexpected_resume = match server.read() {
+                    Ok(Message::Text(request)) => Some(serde_json::from_str(&request)?),
+                    Ok(_) | Err(_) => None,
+                };
+                Ok((serde_json::from_str(&request)?, unexpected_resume))
+            },
+        );
 
         let status = client.latest_turn_status_or_orphaned("fixture-thread-id");
         let client_result = status.as_ref().map(|_| ()).map_err(ToString::to_string);
-        let request =
-            join_server(&client.socket, &client_result, server_thread).expect("server request");
+        let requests =
+            join_server(&client.socket, &client_result, server_thread).expect("server requests");
 
         assert_eq!(
-            (status.map(|_| ()).map_err(|error| error.to_string()), request),
             (
-                Err("Codex app-server `thread/turns/list` failed: thread not loaded: another-thread (code -32600)".to_string()),
-                json!({
-                    "id": TURN_STATUS_READ_REQUEST_ID_START,
-                    "method": "thread/turns/list",
-                    "params": {
-                        "threadId": "fixture-thread-id",
-                        "limit": 1,
-                        "sortDirection": "desc",
-                        "itemsView": "notLoaded",
-                    },
-                }),
+                status.map(|_| ()).map_err(|error| error.to_string()),
+                requests
+            ),
+            (
+                Err(expected_error.to_string()),
+                (
+                    json!({
+                        "id": TURN_STATUS_READ_REQUEST_ID_START,
+                        "method": "thread/turns/list",
+                        "params": {
+                            "threadId": "fixture-thread-id",
+                            "limit": 1,
+                            "sortDirection": "desc",
+                            "itemsView": "notLoaded",
+                        },
+                    }),
+                    None,
+                ),
             ),
         );
     }

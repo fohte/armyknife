@@ -237,7 +237,11 @@ impl CloseRuntime for FakeRuntime {
         Ok(())
     }
 
-    fn mark_session_ended_if_unchanged(&self, expected_session: &Session) -> Result<bool> {
+    fn mark_session_ended_if_unchanged(
+        &self,
+        expected_session: &Session,
+        _recheck_pending_bg_runs: bool,
+    ) -> Result<bool> {
         self.ended_sessions
             .borrow_mut()
             .push(expected_session.session_id.clone());
