@@ -195,8 +195,8 @@ pub(crate) fn pending_marker_sessions_in(
     for entry in entries {
         let entry = entry
             .with_context(|| format!("failed to read an entry in {}", tasks_root.display()))?;
-        if entry.file_type()?.is_dir()
-            && let Some(session_id) = session_dirs.get(&entry.file_name())
+        if let Some(session_id) = session_dirs.get(&entry.file_name())
+            && fs::metadata(entry.path())?.is_dir()
         {
             candidates.push(*session_id);
         }
@@ -614,6 +614,7 @@ mod tests {
         let pending_session = "fixture-pending-session";
         let empty_session = "fixture-empty-session";
         let missing_session = "fixture-missing-session";
+        let symlink_session = "fixture-symlink-session";
         let pending_dir = tasks_root
             .path()
             .join(hex::encode(pending_session.as_bytes()));
@@ -626,14 +627,26 @@ mod tests {
             .expect("marker should be written");
         std::fs::write(empty_dir.join("fixture-task.json"), "{}")
             .expect("non-marker file should be written");
+        std::os::unix::fs::symlink(
+            &pending_dir,
+            tasks_root
+                .path()
+                .join(hex::encode(symlink_session.as_bytes())),
+        )
+        .expect("session directory symlink should be created");
 
         assert_eq!(
             pending_marker_sessions_in(
                 tasks_root.path(),
-                &[pending_session, empty_session, missing_session],
+                &[
+                    pending_session,
+                    empty_session,
+                    missing_session,
+                    symlink_session,
+                ],
             )
             .expect("pending markers should be scanned"),
-            HashSet::from([pending_session.to_owned()]),
+            HashSet::from([pending_session.to_owned(), symlink_session.to_owned()]),
         );
     }
 

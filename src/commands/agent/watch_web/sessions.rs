@@ -893,23 +893,12 @@ async fn list_sessions<S: SessionSource>(
 
 fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<SessionSnapshot> {
     let mut all_sessions = read_store.list_all_sessions()?;
-    let session_ids = all_sessions
-        .iter()
-        .map(|session| session.session_id.as_str())
-        .collect::<Vec<_>>();
-    let pending_sessions = bg_tasks::tasks_dir().and_then(|tasks_root| {
-        bg_tasks::pending_marker_sessions_in(&tasks_root, &session_ids)
-            .map(|pending_sessions| (tasks_root, pending_sessions))
-    });
-    for session in &mut all_sessions {
-        match &pending_sessions {
-            Ok((tasks_root, pending_sessions))
-                if pending_sessions.contains(&session.session_id) =>
-            {
-                session_status::include_pending_status_in(session, tasks_root);
+    match bg_tasks::tasks_dir() {
+        Ok(tasks_root) => include_pending_status_for_snapshot(&mut all_sessions, &tasks_root),
+        Err(_) => {
+            for session in &mut all_sessions {
+                session_status::include_pending_status(session);
             }
-            Ok(_) => {}
-            Err(_) => session_status::include_pending_status(session),
         }
     }
     let sessions = all_sessions
@@ -978,6 +967,23 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
             Arc::new(move |session_id| read_store.load_session(session_id))
         },
     })
+}
+
+fn include_pending_status_for_snapshot(sessions: &mut [Session], tasks_root: &std::path::Path) {
+    let session_ids = sessions
+        .iter()
+        .map(|session| session.session_id.as_str())
+        .collect::<Vec<_>>();
+    let pending_sessions = bg_tasks::pending_marker_sessions_in(tasks_root, &session_ids);
+    for session in sessions {
+        match &pending_sessions {
+            Ok(pending_sessions) if pending_sessions.contains(&session.session_id) => {
+                session_status::include_pending_status_in(session, tasks_root);
+            }
+            Ok(_) => {}
+            Err(_) => session_status::include_pending_status_in(session, tasks_root),
+        }
+    }
 }
 
 fn session_tree_related_ids(sessions: &[Session]) -> HashSet<String> {
@@ -1064,6 +1070,36 @@ mod tests {
             model: None,
             effort: None,
         }
+    }
+
+    #[test]
+    fn snapshot_pending_marker_marks_the_session_as_background() {
+        let tasks_root = tempfile::tempdir().expect("task registry directory should be created");
+        let session_id = "fixture-session-with-pending-task";
+        let task_id = "00000000-0000-4000-8000-000000000001";
+        let session_dir = tasks_root
+            .path()
+            .join(crate::shared::hex::encode(session_id.as_bytes()));
+        std::fs::create_dir_all(&session_dir).expect("session task directory should be created");
+        std::fs::write(
+            session_dir.join(format!("{task_id}.pending")),
+            serde_json::to_vec(&serde_json::json!({
+                "parent_pid": std::process::id(),
+                "worker_pid": null,
+                "command_pid": null,
+            }))
+            .expect("task marker should serialize"),
+        )
+        .expect("task marker should be written");
+        let mut sessions = vec![session(SessionStatus::Stopped)];
+        sessions[0].session_id = session_id.to_owned();
+
+        include_pending_status_for_snapshot(&mut sessions, tasks_root.path());
+
+        assert_eq!(
+            (sessions[0].status, sessions[0].display_status()),
+            (SessionStatus::Stopped, DisplayStatus::Background),
+        );
     }
 
     #[derive(Clone)]
