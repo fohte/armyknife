@@ -18,7 +18,7 @@ export type ReviewDocumentPreviousEdit = {
   sectionOrder?: readonly string[]
 }
 
-export type ReviewDocumentFieldChange = {
+type ReviewDocumentFieldChange = {
   field: string
   before: string
   after: string
@@ -110,7 +110,7 @@ export function reviewDocumentPreviousEdits(
   return edits
 }
 
-export function reviewDocumentFieldChanges(
+function reviewDocumentFieldChanges(
   before: JsonValue,
   after: JsonValue,
   path: string,

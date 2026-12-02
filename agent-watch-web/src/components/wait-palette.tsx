@@ -22,7 +22,6 @@ import type {
 
 export type {
   WaitCandidate,
-  WaitCandidateKind,
   WaitPaletteError,
 } from '#components/wait-palette-types'
 

@@ -8,7 +8,7 @@ import type { AttachmentPreview } from '#components/attachment-preview-list'
 import { ImageLightbox } from '#components/image-lightbox'
 import { formatFileSize } from '#lib/format-file-size'
 
-export type ComposerSendState = 'on' | 'dim' | 'off'
+type ComposerSendState = 'on' | 'dim' | 'off'
 
 export type ComposerProps = {
   children: ReactNode
