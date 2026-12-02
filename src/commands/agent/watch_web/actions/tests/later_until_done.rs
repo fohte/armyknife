@@ -206,7 +206,7 @@ async fn later_until_done_resolves_only_pending_questions_after_sending(
                 }),
                 attachments: Vec::new(),
                 resolved: false,
-                receiver_pid: None,
+                receiver_pid: Some(4242),
                 sent_at: event_data().set_at,
             }],
         ),
@@ -255,13 +255,20 @@ async fn later_until_done_resolves_the_question_when_delivery_metadata_cannot_be
     let mut prompts =
         store::watch_web_queued_prompts_from(&sessions_dir, "sample-session").unwrap();
     let message_id = prompts[0].message_id.clone().unwrap();
+    let user_marker = store::watch_web_user_marker_from(&sessions_dir, "sample-session")
+        .unwrap()
+        .unwrap();
     for prompt in &mut prompts {
         prompt.message_id = Some("<message-id>".to_owned());
     }
     let mut calls = action_context.runtime.calls.lock().unwrap().clone();
     for call in &mut calls {
         let content = call["content"].as_str().unwrap();
-        call["content"] = json!(content.replace(&message_id, "<message-id>"));
+        call["content"] = json!(
+            content
+                .replace(&message_id, "<message-id>")
+                .replace(&user_marker, "<user-marker>")
+        );
     }
 
     assert_eq!(
@@ -287,14 +294,17 @@ async fn later_until_done_resolves_the_question_when_delivery_metadata_cannot_be
                 }),
                 attachments: Vec::new(),
                 resolved: false,
-                receiver_pid: None,
+                receiver_pid: Some(4242),
                 sent_at: event_data().set_at,
             }],
             vec![json!({
                 "kind": "message",
                 "sessionId": "sample-session",
                 "content": crate::commands::agent::watch_web::messages::queued_prompt::add_id_marker(
-                    STOP_MESSAGE,
+                    &crate::commands::agent::watch_web_user_marker::prefix_message(
+                        "<user-marker>",
+                        STOP_MESSAGE,
+                    ),
                     "<message-id>",
                 ),
             })],
