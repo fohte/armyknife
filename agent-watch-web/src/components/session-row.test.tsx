@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { SessionRow } from '#components/session-row'
-import type { Session } from '#types'
+import type { Session, UntilDoneResult } from '#types'
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -206,7 +206,7 @@ it('shows the full Inbox row with role, engine, task and repository', () => {
   )
 })
 
-const failedUntilDoneResult = {
+const failedUntilDoneResult: UntilDoneResult = {
   outcome: 'failed',
   taskId: 'fixture-wait-task',
   targets: [
@@ -221,7 +221,7 @@ const failedUntilDoneResult = {
   ],
   occurredAt: '2030-05-02T10:00:00.000Z',
   reason: 'The pull request closed before merging.',
-} as const
+}
 
 function untilDonePreviewSnapshot() {
   const row = container.querySelector<HTMLElement>('[data-session-row-content]')
