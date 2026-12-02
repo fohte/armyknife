@@ -7,6 +7,8 @@ pub(in crate::commands::agent::watch_web) const TODO_COMPLETED_TAG: &str =
 pub(in crate::commands::agent::watch_web) const TODO_REJECTED_TAG: &str = "armyknife-todo-rejected";
 pub(in crate::commands::agent::watch_web) const DECISION_CHANGE_TAG: &str =
     "armyknife-decision-change";
+pub(in crate::commands::agent::watch_web) const UNTIL_DONE_CONTINUE_TAG: &str =
+    "armyknife-until-done-continue";
 pub(in crate::commands::agent::watch_web) const LATER_UNTIL_DONE_STOP_MESSAGE: &str =
     "Stop working now and wait until you receive another message.";
 
@@ -28,6 +30,7 @@ pub(super) fn is_action_event_tag(tag: &str) -> bool {
             | DECISION_CHANGE_TAG
             | VIBE_MODE_ON_TAG
             | VIBE_MODE_OFF_TAG
+            | UNTIL_DONE_CONTINUE_TAG
     )
 }
 
@@ -42,6 +45,7 @@ pub(in crate::commands::agent::watch_web) fn event_text_for_kind(
         | WatchWebActionEventKind::TodoRejected
         | WatchWebActionEventKind::DecisionChange
         | WatchWebActionEventKind::LaterUntilDone => one_line(body),
+        WatchWebActionEventKind::UntilDoneContinue => String::new(),
     }
 }
 
@@ -67,26 +71,44 @@ pub(in crate::commands::agent::watch_web) fn message_content_for_kind(
     kind: WatchWebActionEventKind,
     event_text: &str,
 ) -> String {
-    match kind {
-        WatchWebActionEventKind::LaterUntilDone => LATER_UNTIL_DONE_STOP_MESSAGE.to_owned(),
-        WatchWebActionEventKind::VibeModeOn => {
-            format!("<{VIBE_MODE_ON_TAG}>{VIBE_MODE_ON_NOTICE}</{VIBE_MODE_ON_TAG}>")
+    let (tag, body) = match kind {
+        WatchWebActionEventKind::VibeModeOn => (VIBE_MODE_ON_TAG, VIBE_MODE_ON_NOTICE),
+        WatchWebActionEventKind::VibeModeOff => (VIBE_MODE_OFF_TAG, VIBE_MODE_OFF_NOTICE),
+        WatchWebActionEventKind::TodoCompleted => (TODO_COMPLETED_TAG, event_text),
+        WatchWebActionEventKind::TodoRejected => (TODO_REJECTED_TAG, event_text),
+        WatchWebActionEventKind::DecisionChange => (DECISION_CHANGE_TAG, event_text),
+        WatchWebActionEventKind::UntilDoneContinue => (UNTIL_DONE_CONTINUE_TAG, event_text),
+        WatchWebActionEventKind::LaterUntilDone => {
+            return LATER_UNTIL_DONE_STOP_MESSAGE.to_owned();
         }
-        WatchWebActionEventKind::VibeModeOff => {
-            format!("<{VIBE_MODE_OFF_TAG}>{VIBE_MODE_OFF_NOTICE}</{VIBE_MODE_OFF_TAG}>")
-        }
-        WatchWebActionEventKind::TodoCompleted => {
-            format!("<{TODO_COMPLETED_TAG}>{event_text}</{TODO_COMPLETED_TAG}>")
-        }
-        WatchWebActionEventKind::TodoRejected => {
-            format!("<{TODO_REJECTED_TAG}>{event_text}</{TODO_REJECTED_TAG}>")
-        }
-        WatchWebActionEventKind::DecisionChange => {
-            format!("<{DECISION_CHANGE_TAG}>{event_text}</{DECISION_CHANGE_TAG}>")
-        }
-    }
+    };
+    format!("<{tag}>{body}</{tag}>")
 }
 
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn until_done_continue_messages_are_hidden_from_the_conversation() {
+        let message = "The blockers are done. Continue with the task.";
+        let kind = WatchWebActionEventKind::UntilDoneContinue;
+
+        assert_eq!(
+            (
+                is_action_event_tag(UNTIL_DONE_CONTINUE_TAG),
+                event_text_for_kind(kind, message),
+                message_content_for_kind(kind, message),
+            ),
+            (
+                true,
+                String::new(),
+                format!("<{UNTIL_DONE_CONTINUE_TAG}>{message}</{UNTIL_DONE_CONTINUE_TAG}>"),
+            ),
+        );
+    }
 }

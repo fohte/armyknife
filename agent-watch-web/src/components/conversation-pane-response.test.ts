@@ -196,6 +196,62 @@ it('accepts a compact boundary event from the conversation API', () => {
 
 it.each([
   {
+    name: 'accepts a structured until-done result',
+    result: {
+      outcome: 'failed',
+      taskId: 'sample-task-id',
+      targets: [
+        {
+          id: 'sample-target-id',
+          kind: 'tq_task',
+          reference: 'sample-target-reference',
+          title: 'Sample task',
+          url: null,
+          state: 'failed',
+        },
+      ],
+      occurredAt: '2025-01-02T12:34:56Z',
+      reason: 'Waiting target failure: Sample task was not completed',
+    },
+    expected: true,
+  },
+  {
+    name: 'rejects an unknown until-done target state',
+    result: {
+      outcome: 'failed',
+      taskId: 'sample-task-id',
+      targets: [
+        {
+          id: 'sample-target-id',
+          kind: 'tq_task',
+          reference: 'sample-target-reference',
+          title: 'Sample task',
+          url: null,
+          state: 'pending',
+        },
+      ],
+      occurredAt: '2025-01-02T12:34:56Z',
+      reason: 'Waiting target failure: Sample task was not completed',
+    },
+    expected: false,
+  },
+])('$name', ({ result, expected }) => {
+  expect(
+    isConversationResponse(
+      response({
+        type: 'event',
+        kind: 'armyknife',
+        text: 'Sample task was not completed · needs action',
+        failed: true,
+        timestamp: '2025-01-02T12:34:56Z',
+        untilDoneResult: result,
+      }),
+    ),
+  ).toEqual(expected)
+})
+
+it.each([
+  {
     name: 'complete Later target metadata',
     event: {
       type: 'event',

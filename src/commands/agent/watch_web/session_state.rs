@@ -147,14 +147,40 @@ async fn set_later(
     RoutePath(id): RoutePath<String>,
     Json(request): Json<LaterRequest>,
 ) -> Result<StatusCode, LaterError> {
-    let _session_action_guard = if matches!(request.preset, LaterPreset::UntilDone) {
-        Some(super::actions::lock_session_action(&id).await)
+    let (id, _locks) = if matches!(
+        request.preset,
+        LaterPreset::UntilDone | LaterPreset::BackNow
+    ) {
+        let sessions_dir = match &state.sessions_dir {
+            Some(dir) => dir.clone(),
+            None => store::sessions_dir()
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+                .map_err(LaterError::from)?,
+        };
+        let session_locks = super::session_id::lock_current_action_and_delivery(&sessions_dir, &id)
+            .await
+            .map_err(|error| {
+                if super::is_invalid_session_id_error(&error) {
+                    LaterError::new(StatusCode::NOT_FOUND)
+                } else {
+                    LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
+                }
+            })?;
+        let id = session_locks.session_id.clone();
+        (
+            id,
+            Some((
+                session_locks.delivery_lock,
+                session_locks.session_action_guard,
+            )),
+        )
     } else {
-        None
+        (id, None)
     };
     let session = load_session(&state, &id).map_err(LaterError::from)?;
     if matches!(request.preset, LaterPreset::BackNow) {
         clear_later(&state, &id).map_err(LaterError::from)?;
+        clear_until_done_needs_action(&state, &id).map_err(LaterError::from)?;
         return Ok(StatusCode::NO_CONTENT);
     }
 
@@ -170,6 +196,7 @@ async fn set_later(
             .ok_or_else(|| LaterError::new(StatusCode::CONFLICT))?;
         if deadline <= now {
             clear_later_preserving_blocker_override(&state, &id).map_err(LaterError::from)?;
+            clear_until_done_needs_action(&state, &id).map_err(LaterError::from)?;
             return Ok(StatusCode::NO_CONTENT);
         }
         if deadline > now + maximum_later_window(preset) {
@@ -181,6 +208,7 @@ async fn set_later(
     };
     save_later(&state, &id, later_until, session.updated_at, until_activity)
         .map_err(LaterError::from)?;
+    clear_until_done_needs_action(&state, &id).map_err(LaterError::from)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -293,6 +321,16 @@ fn clear_later_preserving_blocker_override(
         store::clear_watch_web_later(id).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     };
     updated.then_some(()).ok_or(StatusCode::NOT_FOUND)
+}
+
+fn clear_until_done_needs_action(state: &SessionStateStore, id: &str) -> Result<(), StatusCode> {
+    let sessions_dir = match &state.sessions_dir {
+        Some(dir) => dir.clone(),
+        None => store::sessions_dir().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+    };
+    store::set_watch_web_until_done_needs_action_from(&sessions_dir, id, "", false)
+        .map(|_| ())
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 fn save_today(state: &SessionStateStore, id: &str, is_today: bool) -> Result<(), StatusCode> {
@@ -420,6 +458,7 @@ mod tests {
     use crate::commands::agent::store;
     use crate::commands::agent::types::{Engine, Session, SessionStatus};
     use crate::commands::agent::watch_web::EnrichmentUpdates;
+    use crate::commands::agent::watch_web::session_state::blockers::BlockerAddition;
     use axum::body::{Body, to_bytes};
     use axum::http::header::{HOST, ORIGIN};
     use axum::http::{Request, StatusCode};
@@ -456,14 +495,28 @@ mod tests {
             })
         }
 
-        fn add_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<Vec<String>> {
+        fn add_blockers(
+            &self,
+            task_id: String,
+            targets: Vec<String>,
+        ) -> TqOperation<BlockerAddition> {
             let added = Arc::clone(&self.added);
             Box::pin(async move {
+                let targets = targets
+                    .into_iter()
+                    .map(|target| {
+                        if target == "42" {
+                            "sample-task-prerequisite-id".to_owned()
+                        } else {
+                            target
+                        }
+                    })
+                    .collect::<Vec<_>>();
                 added
                     .lock()
                     .map_err(|_| anyhow::anyhow!("recording tq blocker lock was poisoned"))?
                     .push((task_id, targets.clone()));
-                Ok(targets)
+                Ok(blocker_addition(targets))
             })
         }
 
@@ -515,7 +568,7 @@ mod tests {
             &self,
             _task_id: String,
             _targets: Vec<String>,
-        ) -> TqOperation<Vec<String>> {
+        ) -> TqOperation<BlockerAddition> {
             Box::pin(async { Err(anyhow::anyhow!("blocker storage failed")) })
         }
 
@@ -556,14 +609,18 @@ mod tests {
             })
         }
 
-        fn add_blockers(&self, task_id: String, targets: Vec<String>) -> TqOperation<Vec<String>> {
+        fn add_blockers(
+            &self,
+            task_id: String,
+            targets: Vec<String>,
+        ) -> TqOperation<BlockerAddition> {
             let added = Arc::clone(&self.added);
             Box::pin(async move {
                 added
                     .lock()
                     .map_err(|_| anyhow::anyhow!("recording tq blocker lock was poisoned"))?
                     .push((task_id, targets.clone()));
-                Ok(targets)
+                Ok(blocker_addition(targets))
             })
         }
 
@@ -606,7 +663,11 @@ mod tests {
             })
         }
 
-        fn add_blockers(&self, _task_id: String, targets: Vec<String>) -> TqOperation<Vec<String>> {
+        fn add_blockers(
+            &self,
+            _task_id: String,
+            targets: Vec<String>,
+        ) -> TqOperation<BlockerAddition> {
             let sessions_dir = self.sessions_dir.clone();
             let updated_at = self.updated_at;
             Box::pin(async move {
@@ -615,7 +676,7 @@ mod tests {
                     session.updated_at = updated_at;
                     true
                 })?;
-                Ok(targets)
+                Ok(blocker_addition(targets))
             })
         }
 
@@ -634,6 +695,13 @@ mod tests {
 
         fn remove_blockers(&self, _task_id: String, _targets: Vec<String>) -> TqOperation<()> {
             Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn blocker_addition(targets: Vec<String>) -> BlockerAddition {
+        BlockerAddition {
+            newly_added_targets: targets.clone(),
+            targets,
         }
     }
 
@@ -657,12 +725,13 @@ mod tests {
                 state: "waiting".to_owned(),
             };
         }
+        let reference = if reference == "42" {
+            "sample-task-prerequisite-id"
+        } else {
+            reference
+        };
         store::WatchWebWaitTarget {
-            id: if reference == "42" || reference == FIXTURE_TASK_42_ID {
-                FIXTURE_TASK_42_ID.to_owned()
-            } else {
-                reference.to_owned()
-            },
+            id: reference.to_owned(),
             kind: store::WatchWebWaitTargetKind::TqTask,
             reference: reference.to_owned(),
             title: "Fixture task".to_owned(),
@@ -738,7 +807,7 @@ mod tests {
     #[rstest]
     #[case::tq_number_and_issue_url(
         vec![" 42 ".to_string(), "https://github.com/example-team/sample-repo/issues/18".to_string()],
-        vec!["42".to_string(), "https://github.com/example-team/sample-repo/issues/18".to_string()],
+        vec!["sample-task-prerequisite-id".to_string(), "https://github.com/example-team/sample-repo/issues/18".to_string()],
     )]
     #[case::tq_id_and_pull_request_url(
         vec!["b4a7e946-7e25-48ec-942f-799ee238e623".to_string(), "https://github.com/example-team/sample-repo/pull/23".to_string()],
@@ -928,7 +997,7 @@ mod tests {
                 StatusCode::NO_CONTENT,
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                    vec!["42".to_owned()],
+                    vec!["sample-task-prerequisite-id".to_owned()],
                 )],
                 vec![(
                     "test-session".to_owned(),
@@ -947,7 +1016,7 @@ mod tests {
                     until_activity: false,
                     blocker_later_disabled: false,
                     until_done_task_id: Some("a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned()),
-                    until_done_targets: Some(vec!["42".to_owned()]),
+                    until_done_targets: Some(vec!["sample-task-prerequisite-id".to_owned()]),
                     is_today: false,
                     is_compacting: false,
                     primary_task_id: None,
@@ -1062,11 +1131,11 @@ mod tests {
                 vec![
                     (
                         "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                        vec!["42".to_owned()],
+                        vec!["sample-task-prerequisite-id".to_owned()],
                     ),
                     (
                         "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                        vec!["42".to_owned()],
+                        vec!["sample-task-prerequisite-id".to_owned()],
                     ),
                 ],
                 vec![
@@ -1193,7 +1262,7 @@ mod tests {
                 StatusCode::CONFLICT,
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                    vec!["42".to_owned()],
+                    vec!["sample-task-prerequisite-id".to_owned()],
                 )],
                 vec![(
                     "test-session".to_owned(),
@@ -1266,11 +1335,11 @@ mod tests {
                 vec![
                     (
                         "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                        vec!["42".to_owned()],
+                        vec!["sample-task-prerequisite-id".to_owned()],
                     ),
                     (
                         "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                        vec!["42".to_owned()],
+                        vec!["sample-task-prerequisite-id".to_owned()],
                     ),
                 ],
                 vec![
@@ -1540,7 +1609,7 @@ mod tests {
                 },
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                    vec!["42".to_owned()],
+                    vec!["sample-task-prerequisite-id".to_owned()],
                 )],
                 vec![(
                     "test-session".to_owned(),
@@ -1559,7 +1628,7 @@ mod tests {
                     until_activity: false,
                     blocker_later_disabled: false,
                     until_done_task_id: Some("a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned()),
-                    until_done_targets: Some(vec!["42".to_owned()]),
+                    until_done_targets: Some(vec!["sample-task-prerequisite-id".to_owned()]),
                     is_today: false,
                     is_compacting: false,
                     primary_task_id: None,
@@ -1633,11 +1702,11 @@ mod tests {
                 StatusCode::BAD_GATEWAY,
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                    vec!["42".to_owned()],
+                    vec!["sample-task-prerequisite-id".to_owned()],
                 )],
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                    vec!["42".to_owned()],
+                    vec!["sample-task-prerequisite-id".to_owned()],
                 )],
                 previous_state,
                 vec![(
@@ -1744,11 +1813,11 @@ mod tests {
                 vec![
                     (
                         "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                        vec!["42".to_owned()],
+                        vec!["sample-task-prerequisite-id".to_owned()],
                     ),
                     (
                         "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                        vec!["42".to_owned()],
+                        vec!["sample-task-prerequisite-id".to_owned()],
                     ),
                 ],
                 vec![
@@ -1823,6 +1892,56 @@ mod tests {
                 serde_json::json!({"error": "Session is not linked to a tq task."}),
                 Vec::new(),
             ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn until_done_rejects_a_closed_session_without_saving_wait_or_sending_stop(
+        saved_session_dir: TempDir,
+    ) {
+        let dir = saved_session_dir.path();
+        store::mark_session_closed_from(dir, "test-session").unwrap();
+        let added: AddedBlockers = Arc::default();
+        let recorded_stops: RecordedStops = Arc::default();
+        let stops_for_sender = Arc::clone(&recorded_stops);
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(dir.to_path_buf()),
+            tq_blockers: Arc::new(RecordingTqBlockers {
+                added: Arc::clone(&added),
+                removed: None,
+            }),
+            until_done_stopper: Arc::new(move |session, _sessions_dir, event_data| {
+                stops_for_sender
+                    .lock()
+                    .unwrap()
+                    .push((session.session_id, event_data));
+                Box::pin(async { Ok(()) })
+            }),
+            ..SessionStateStore::default()
+        });
+
+        let response = app
+            .oneshot(
+                Request::post("/sessions/test-session/later")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"preset":"until_done","targets":["42"]}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let waits = store::WatchWebReadStore::open(dir)
+            .watch_web_until_done_waits()
+            .unwrap();
+
+        assert_eq!(
+            (
+                response.status(),
+                added.lock().unwrap().clone(),
+                recorded_stops.lock().unwrap().clone(),
+                waits,
+            ),
+            (StatusCode::CONFLICT, Vec::new(), Vec::new(), Vec::new(),),
         );
     }
 
@@ -2171,6 +2290,90 @@ mod tests {
                 before_revision + 1,
             ),
         );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn back_now_on_replaced_session_uses_the_current_session_id(
+        temp_dir: TempDir,
+        session: Session,
+    ) {
+        let dir = temp_dir.path();
+        let mut replaced = session.clone();
+        replaced.session_id = "replaced-session".to_owned();
+        replaced.status = crate::commands::agent::types::SessionStatus::Ended;
+        let mut current = session;
+        current.session_id = "current-session".to_owned();
+        store::save_rewind_sessions(dir, &replaced, &current).unwrap();
+        store::set_watch_web_later_after_until_done_in(
+            dir,
+            &current.session_id,
+            "task-primary",
+            &["https://github.com/example-team/sample-repo/issues/18".to_owned()],
+            current.updated_at,
+        )
+        .unwrap();
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(dir.to_path_buf()),
+            clock: SessionClock::System,
+            ..SessionStateStore::default()
+        });
+        let response = app
+            .oneshot(
+                Request::post("/sessions/replaced-session/later")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"preset":"back_now"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            (
+                response.status(),
+                store::watch_web_session_states_from(dir).unwrap(),
+            ),
+            (
+                StatusCode::NO_CONTENT,
+                vec![store::WatchWebSessionState {
+                    session_id: "current-session".to_owned(),
+                    later_until: None,
+                    activity_snapshot: None,
+                    until_activity: false,
+                    blocker_later_disabled: true,
+                    until_done_task_id: None,
+                    until_done_targets: None,
+                    is_today: false,
+                    is_compacting: false,
+                    primary_task_id: None,
+                }],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::back_now(r#"{"preset":"back_now"}"#)]
+    #[case::until_done(r#"{"preset":"until_done","targets":[]}"#)]
+    #[tokio::test]
+    async fn until_done_later_routes_return_not_found_for_invalid_session_ids(
+        temp_dir: TempDir,
+        #[case] request_body: &str,
+    ) {
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(temp_dir.path().to_path_buf()),
+            ..SessionStateStore::default()
+        });
+        let response = app
+            .oneshot(
+                Request::post("/sessions/bad..id/later")
+                    .header("content-type", "application/json")
+                    .body(Body::from(request_body.to_owned()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
     fn local_time_as_utc(

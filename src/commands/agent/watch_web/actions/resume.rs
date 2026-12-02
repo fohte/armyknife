@@ -20,7 +20,7 @@ use crate::commands::agent::watch_web::EnrichmentUpdates;
 use crate::infra::tmux::layout::ResumeLayoutSpec;
 use crate::shared::config::LayoutNode;
 
-const RESUME_START_TIMEOUT: Duration = Duration::from_secs(20);
+pub(super) const RESUME_START_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub(super) trait EndedSessionHost {
     fn open_layout(&self, spec: ResumeLayoutSpec<'_>) -> anyhow::Result<Option<String>>;
@@ -63,7 +63,7 @@ pub(super) fn resume_ended_session(
 }
 
 #[derive(Clone)]
-pub(super) struct PendingSessionResumes {
+pub(in crate::commands::agent::watch_web) struct PendingSessionResumes {
     states: Arc<Mutex<HashMap<String, ResumeStartupState>>>,
     next_attempt_id: Arc<AtomicU64>,
     updates: EnrichmentUpdates,
@@ -106,7 +106,7 @@ pub(super) enum ResumeStartupStatus {
     Stuck,
 }
 
-fn is_awaiting_session_start(status: SessionStatus) -> bool {
+pub(super) fn is_awaiting_session_start(status: SessionStatus) -> bool {
     // Codex marks a resumed session Stopped before its SessionStart hook advances the generation.
     matches!(
         status,
@@ -115,7 +115,7 @@ fn is_awaiting_session_start(status: SessionStatus) -> bool {
 }
 
 impl PendingSessionResumes {
-    pub(super) fn new(updates: EnrichmentUpdates) -> Self {
+    pub(in crate::commands::agent::watch_web) fn new(updates: EnrichmentUpdates) -> Self {
         Self {
             states: Arc::default(),
             next_attempt_id: Arc::default(),
@@ -280,12 +280,14 @@ pub(super) async fn resume_session(
     State(state): State<ActionState>,
     RoutePath(id): RoutePath<String>,
 ) -> Result<Json<Success>, ApiError> {
+    let current_id = resolve_current_session_id(&state, &id).await?;
+    let _session_action_guard = super::messages::lock_session_action(&current_id).await;
     let LockedResumeSession {
         current_id,
         session_start_generation,
         session,
         _guard,
-    } = lock_resume_session(&state, &id).await?;
+    } = lock_resume_session(&state, &current_id).await?;
     if state
         .resume_pending
         .is_pending(&current_id, session.status, session_start_generation)
@@ -348,13 +350,13 @@ pub(super) async fn resume_session(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum RetryResumeOutcome {
+pub(in crate::commands::agent::watch_web) enum RetryResumeOutcome {
     StartupChanged,
     PaneMismatch,
     Retried,
 }
 
-pub(super) enum RetryResumeError {
+pub(in crate::commands::agent::watch_web) enum RetryResumeError {
     Store(anyhow::Error),
     Runtime(anyhow::Error),
 }
@@ -371,12 +373,14 @@ pub(super) async fn retry_resume(
     State(state): State<ActionState>,
     RoutePath(id): RoutePath<String>,
 ) -> Result<Json<Success>, ApiError> {
+    let current_id = resolve_current_session_id(&state, &id).await?;
+    let _session_action_guard = super::messages::lock_session_action(&current_id).await;
     let LockedResumeSession {
         current_id,
         session_start_generation,
         session,
         _guard,
-    } = lock_resume_session(&state, &id).await?;
+    } = lock_resume_session(&state, &current_id).await?;
     if !matches!(
         state
             .resume_pending

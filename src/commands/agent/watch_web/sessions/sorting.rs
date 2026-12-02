@@ -90,6 +90,11 @@ mod tests {
             is_waiting_for_crit_review: false,
             web_uis: Vec::new(),
             later_until: None,
+            until_done: super::super::until_done::SessionUntilDoneView::new(
+                None,
+                &std::collections::HashMap::new(),
+                None,
+            ),
             is_today: false,
             is_compacting: false,
             todo_later_count: 0,
