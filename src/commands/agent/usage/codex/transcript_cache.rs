@@ -169,19 +169,25 @@ impl TranscriptCache {
                     Err(_) => return cached.session_usage(session_id),
                 };
                 bytes_read = bytes_read.saturating_add(count as u64);
+                let mut line_start = 0;
+                let mut search_from = pending.len();
                 pending.extend_from_slice(&chunk[..count]);
-                let mut processed = 0;
-                while let Some(relative_end) =
-                    pending[processed..].iter().position(|byte| *byte == b'\n')
+                while let Some(relative_end) = pending[search_from..]
+                    .iter()
+                    .position(|byte| *byte == b'\n')
                 {
-                    let end = processed + relative_end;
-                    if let Ok(record) = serde_json::from_slice::<Value>(&pending[processed..end]) {
+                    let end = search_from + relative_end;
+                    if let Ok(record) = serde_json::from_slice::<Value>(&pending[line_start..end]) {
                         usage.apply(&record);
                     }
-                    processed = end + 1;
+                    line_start = end + 1;
+                    search_from = line_start;
                 }
-                if processed > 0 {
-                    pending.drain(..processed);
+                if line_start > 0 {
+                    pending.drain(..line_start);
+                    if pending.capacity() > pending.len().saturating_add(32 * 1024) {
+                        pending.shrink_to_fit();
+                    }
                 }
             }
             if bytes_read > 0 {
