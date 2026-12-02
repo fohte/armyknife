@@ -4,10 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 
 use super::child;
-use super::{
-    CloseArgs, CloseRuntime, EnvVars, LiveCloseRuntime, Session, SessionStatus,
-    safety::validate_session_without_tmux_info,
-};
+use super::{CloseArgs, CloseRuntime, EnvVars, LiveCloseRuntime, Session, SessionStatus};
 use super::{prepare_close_session, worktree_delete};
 use crate::infra::git::GitRepo;
 
@@ -276,17 +273,16 @@ fn close_worktree_session_with_runtime<R: CloseRuntime>(
     }
 }
 
-fn validate_worktree_session(
+fn validate_worktree_session<R: CloseRuntime>(
     session: &Session,
     force: bool,
     current_pane_id: Option<&str>,
-    runtime: &LiveCloseRuntime,
+    runtime: &R,
 ) -> Result<()> {
     if needs_validation_without_tmux_info(session, force) {
         let mut session = session.clone();
         super::super::session_status::include_pending_status(&mut session);
-        return validate_session_without_tmux_info(&session, runtime.unknown_draft_timeout())
-            .map(|_| ());
+        return prepare_close_session(&session, force, false, runtime).map(|_| ());
     }
     if !should_gracefully_close_worktree_session(session, current_pane_id) {
         return Ok(());
@@ -352,6 +348,7 @@ mod tests {
     use indoc::indoc;
     use rstest::rstest;
 
+    use super::super::safety::validate_session_without_tmux_info;
     use super::super::test_support::{
         FakeRuntime, draft_call, graceful_quit_call, kill_pane_call, pane_exists_call,
         pane_session_call, resolve_pid_call, session,

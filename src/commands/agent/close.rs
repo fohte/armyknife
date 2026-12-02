@@ -5,12 +5,16 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
+use process_helpers::resolve_agent_pid_for_pane;
 
 mod child;
+mod orphan;
+mod process_helpers;
 mod safety;
 mod session_close;
 mod target;
 mod worktree;
+pub(crate) use process_helpers::resolve_agent_pid_for_session;
 use target::{close_default_target, close_target, resolve_default_target};
 pub(crate) use worktree::close_worktree_path;
 use worktree::linked_worktree_root;
@@ -24,13 +28,12 @@ use super::graceful_quit::GracefulQuitRequester;
 use super::resume;
 use super::signal::{LibcSignalSender, SignalSender};
 use super::types::{Engine, Session, SessionStatus, TmuxInfo};
-use crate::infra::process::{self, ProcessSnapshot};
+use crate::infra::process;
 use crate::infra::tmux;
 use crate::shared::config::load_config_or_default;
 use crate::shared::env_var::EnvVars;
 use crate::shared::worktree_delete;
 
-const MAX_DESCENDANT_NODES: usize = 64;
 const SIGTERM_GRACE_PERIOD: Duration = Duration::from_secs(5);
 const DEFAULT_AUTO_PAUSE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
@@ -134,27 +137,6 @@ fn close_tracked_session_with_runtime_and_stop<R: CloseRuntime>(
     Ok(())
 }
 
-pub(crate) fn resolve_agent_pid_for_session(session: &Session) -> Result<Option<u32>> {
-    let Some(tmux_info) = session.tmux_info.as_ref() else {
-        return Ok(None);
-    };
-    resolve_agent_pid_for_pane(tmux_info, session.engine)
-}
-
-fn resolve_agent_pid_for_pane(tmux_info: &TmuxInfo, engine: Engine) -> Result<Option<u32>> {
-    let Some(pane_pid) =
-        tmux::get_pane_pid_for_socket(tmux_info.socket_path.as_deref(), &tmux_info.pane_id)?
-    else {
-        return Ok(None);
-    };
-    let snapshot = ProcessSnapshot::capture().context("Could not inspect running processes")?;
-    Ok(snapshot.find_self_or_descendant_by_command(
-        pane_pid,
-        engine.process_name(),
-        MAX_DESCENDANT_NODES,
-    ))
-}
-
 #[derive(Debug, thiserror::Error)]
 #[error(
     "the session closed, but its lifecycle storage cleanup failed; retry Close when storage is available: {0}"
@@ -172,6 +154,7 @@ trait CloseRuntime {
     fn pane_session_id(&self, tmux_info: &TmuxInfo) -> Option<String>;
     fn has_draft(&self, tmux_info: &TmuxInfo, engine: Engine) -> Option<bool>;
     fn latest_codex_turn_status(&self, thread_id: &str) -> Result<Option<String>>;
+    fn is_orphaned_codex_session(&self, thread_id: &str) -> Result<bool>;
     fn resolve_agent_pid(&self, tmux_info: &TmuxInfo, engine: Engine) -> Result<Option<u32>>;
     fn request_graceful_quit(&self, tmux_info: &TmuxInfo, pid: u32) -> io::Result<bool>;
     fn send_sigterm(&self, pid: u32) -> io::Result<()>;
@@ -217,6 +200,14 @@ impl CloseRuntime for LiveCloseRuntime {
     fn latest_codex_turn_status(&self, thread_id: &str) -> Result<Option<String>> {
         let mut client = super::codex_steer::Client::connect()?;
         client.latest_turn_status(thread_id)
+    }
+
+    fn is_orphaned_codex_session(&self, thread_id: &str) -> Result<bool> {
+        let mut client = super::codex_steer::Client::connect()?;
+        Ok(matches!(
+            client.latest_turn_status_or_orphaned(thread_id)?,
+            super::codex_steer::LatestTurnStatusRead::Orphaned
+        ))
     }
 
     fn resolve_agent_pid(&self, tmux_info: &TmuxInfo, engine: Engine) -> Result<Option<u32>> {
@@ -291,14 +282,27 @@ fn prepare_close_session<'a, R: CloseRuntime>(
     runtime: &R,
 ) -> Result<Option<SessionClosePlan<'a>>> {
     let Some(tmux_info) = session.tmux_info.as_ref() else {
-        let draft_inspection = if !force
+        let unknown_draft_timeout = runtime.unknown_draft_timeout();
+        let orphaned_codex_session = !force
             && !stop_and_close
-            && session.status != SessionStatus::Paused
-        {
-            safety::validate_session_without_tmux_info(session, runtime.unknown_draft_timeout())?
-        } else {
-            DraftInspection::NotChecked
-        };
+            && orphan::is_orphaned_codex_session(session, unknown_draft_timeout, runtime);
+        if orphaned_codex_session {
+            return Ok(Some(SessionClosePlan {
+                tmux_info: None,
+                agent_pid: None,
+                should_end_codex_session: false,
+                draft_inspection: safety::check_unknown_draft_state(
+                    session,
+                    unknown_draft_timeout,
+                )?,
+            }));
+        }
+        let draft_inspection =
+            if !force && !stop_and_close && session.status != SessionStatus::Paused {
+                safety::validate_session_without_tmux_info(session, unknown_draft_timeout)?
+            } else {
+                DraftInspection::NotChecked
+            };
         return Ok(Some(SessionClosePlan {
             tmux_info: None,
             agent_pid: None,
@@ -673,6 +677,110 @@ mod tests {
                     .map(str::to_string)
                     .collect(),
                 vec![],
+            ),
+        );
+    }
+
+    #[test]
+    fn close_accepts_a_confirmed_orphaned_codex_session_without_force() {
+        let mut session = session();
+        session.tmux_info = None;
+        session.engine = Engine::Codex;
+        session.status = SessionStatus::Running;
+        session.updated_at = Utc::now() - chrono::Duration::hours(1);
+        let runtime = FakeRuntime {
+            orphaned_codex_session: Ok(true),
+            ..FakeRuntime::default()
+        };
+
+        let result = close_tracked_session_with_runtime(&session, false, &runtime);
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                runtime.ended_sessions.into_inner(),
+                runtime.calls.into_inner(),
+            ),
+            (
+                Ok(()),
+                vec!["session-1".to_string()],
+                vec![Call::OrphanedCodexSession("session-1".to_string())],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::thread_still_exists(Ok(false))]
+    #[case::app_server_error(Err("fixture app-server unavailable".to_string()))]
+    fn close_refuses_unconfirmed_orphaned_codex_sessions(
+        #[case] orphan_check: std::result::Result<bool, String>,
+    ) {
+        let mut session = session();
+        session.tmux_info = None;
+        session.engine = Engine::Codex;
+        session.status = SessionStatus::Running;
+        session.updated_at = Utc::now() - chrono::Duration::hours(1);
+        let runtime = FakeRuntime {
+            orphaned_codex_session: orphan_check,
+            ..FakeRuntime::default()
+        };
+
+        let result = close_tracked_session_with_runtime(&session, false, &runtime);
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                runtime.ended_sessions.into_inner(),
+                runtime.calls.into_inner(),
+            ),
+            (
+                Err("Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command".to_string()),
+                Vec::<String>::new(),
+                vec![Call::OrphanedCodexSession("session-1".to_string())],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::recent_session(Utc::now(), false)]
+    #[case::live_pane(Utc::now() - chrono::Duration::hours(1), true)]
+    fn close_keeps_running_codex_sessions_when_orphan_conditions_are_missing(
+        #[case] updated_at: chrono::DateTime<Utc>,
+        #[case] has_live_pane: bool,
+    ) {
+        let mut session = session();
+        session.engine = Engine::Codex;
+        session.status = SessionStatus::Running;
+        session.updated_at = updated_at;
+        if !has_live_pane {
+            session.tmux_info = None;
+        }
+        let runtime = FakeRuntime {
+            orphaned_codex_session: Ok(true),
+            ..FakeRuntime::default()
+        };
+
+        let result = close_tracked_session_with_runtime(&session, false, &runtime);
+        let expected_calls = if has_live_pane {
+            vec![
+                pane_exists_call(),
+                pane_session_call(),
+                Call::LatestTurnStatus("session-1".to_string()),
+            ]
+        } else {
+            vec![]
+        };
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                runtime.ended_sessions.into_inner(),
+                runtime.calls.into_inner(),
+            ),
+            (
+                Err("Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command".to_string()),
+                Vec::<String>::new(),
+                expected_calls,
             ),
         );
     }

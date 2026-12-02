@@ -21,8 +21,10 @@ use resume::{
     ResumeRetryTiming, THREAD_RESUME_RETRY_INTERVAL, is_unloaded_thread_rejection,
     resume_thread_with_retry,
 };
+pub(super) use resume::{confirms_missing_rollout, resume_thread_once};
 pub(super) use turn_status::{
     latest_turn_details, latest_turn_status, latest_turn_status_and_error_message,
+    latest_turn_status_and_error_message_raw,
 };
 
 const PRE_TURN_TURNS_LIST_REQUEST_ID: u64 = 2;
