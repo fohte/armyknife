@@ -45,6 +45,8 @@ use self::blocker_summary::{
 };
 mod sorting;
 use self::sorting::sort_session_views;
+mod recent_ended;
+use self::recent_ended::recent_ended_session_ids;
 use super::blockers::SessionBlockerView;
 mod project;
 #[cfg(test)]
@@ -883,31 +885,6 @@ async fn list_sessions<S: SessionSource>(
     )?))
 }
 
-fn recent_ended_session_ids(
-    sessions: &[Session],
-    closed_session_ids: &HashSet<String>,
-) -> HashSet<String> {
-    let mut recent_ended_sessions = sessions
-        .iter()
-        .filter(|session| {
-            session.status == SessionStatus::Ended
-                && !closed_session_ids.contains(&session.session_id)
-                && session.last_prompted_at.is_some()
-        })
-        .collect::<Vec<_>>();
-    recent_ended_sessions.sort_by(|left, right| {
-        right
-            .last_prompted_at
-            .cmp(&left.last_prompted_at)
-            .then_with(|| left.session_id.cmp(&right.session_id))
-    });
-    recent_ended_sessions
-        .into_iter()
-        .take(10)
-        .map(|session| session.session_id.clone())
-        .collect()
-}
-
 fn load_snapshot() -> anyhow::Result<SessionSnapshot> {
     let sessions = session_status::list_sessions_with_bg_run_status()?;
     let sessions_by_id = sessions
@@ -1057,24 +1034,6 @@ mod tests {
             model: None,
             effort: None,
         }
-    }
-
-    #[test]
-    fn recent_ended_session_ids_select_the_ten_most_recent_unclosed_sessions() {
-        let sessions = (0..12)
-            .map(|index| {
-                let mut session = session(SessionStatus::Ended);
-                session.session_id = format!("ended-{index}");
-                session.last_prompted_at = Some(Utc.timestamp_opt(1_000 + index, 0).unwrap());
-                session
-            })
-            .collect::<Vec<_>>();
-        let closed_session_ids = HashSet::from(["ended-11".to_string()]);
-
-        assert_eq!(
-            recent_ended_session_ids(&sessions, &closed_session_ids),
-            (1..=10).map(|index| format!("ended-{index}")).collect(),
-        );
     }
 
     #[derive(Clone)]

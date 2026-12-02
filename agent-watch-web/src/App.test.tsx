@@ -836,6 +836,37 @@ it.each([
   ).toEqual([])
 })
 
+it('keeps an ended starred session in Recent instead of Today', () => {
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      {
+        ...session('ended-session', 'Ended session'),
+        isEnded: true,
+        isToday: true,
+        lastPromptedAt: '2026-01-01T00:00:00Z',
+      },
+    ],
+  })
+
+  const snapshot = () => ({
+    todayTitles: Array.from(
+      container.querySelectorAll('.today-nav .session-title'),
+      (title) => title.textContent,
+    ),
+    recentTitles: Array.from(
+      container.querySelectorAll('.recent-nav .session-title'),
+      (title) => title.textContent,
+    ),
+  })
+
+  expect(snapshot()).toEqual({
+    todayTitles: [],
+    recentTitles: ['Ended session'],
+  })
+})
+
 it('reveals a selected Waiting session beyond the Inbox row limit', () => {
   window.history.replaceState(null, '', '/?session=session-waiting-three')
   renderApp()
