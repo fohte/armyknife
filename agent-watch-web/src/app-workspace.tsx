@@ -39,6 +39,7 @@ type AppWorkspaceState = {
   mobileNavOpen: boolean
   inboxCollapsed: boolean
   sessions: readonly Session[]
+  inboxSessions: readonly Session[]
   todaySessions: readonly Session[]
   sessionRefreshRevisions: ReadonlyMap<string, number>
   sessionsReceivedAt: number
@@ -176,7 +177,7 @@ export function AppWorkspace({
     sortStorageAvailable: state.inboxSortStorageAvailable,
     onSortChange: actions.setInboxSort,
     selectedId: state.selectedId,
-    sessions: state.sessions,
+    sessions: state.inboxSessions,
     filterQuery: state.inboxFilterQuery,
     onFilterQueryChange: actions.setInboxFilterQuery,
     saveViewOpen: savedViews.saveViewOpen,

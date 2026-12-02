@@ -49,28 +49,25 @@ export function useAppSessionProjection({
     [nowMs, optimisticSessions],
   )
   const todaySessions = useMemo(
-    () => sessionsWithElapsedTime.filter((session) => session.isToday === true),
+    () =>
+      sessionsWithElapsedTime.filter(
+        (session) => session.isToday === true && session.isEnded !== true,
+      ),
+    [sessionsWithElapsedTime],
+  )
+  const inboxSessions = useMemo(
+    () => sessionsWithElapsedTime.filter((session) => session.isEnded !== true),
     [sessionsWithElapsedTime],
   )
   const orderedSessions = useMemo(
     () => [
-      ...sessionsWithElapsedTime.filter(
-        (session) => session.category === 'needs_action',
-      ),
-      ...sessionsWithElapsedTime.filter(
-        (session) => session.category === 'later',
-      ),
-      ...sessionsWithElapsedTime.filter(
-        (session) => session.category === 'waiting',
-      ),
-      ...sessionsWithElapsedTime.filter(
-        (session) => session.category === 'in_progress',
-      ),
-      ...sessionsWithElapsedTime.filter(
-        (session) => session.category === 'done',
-      ),
+      ...inboxSessions.filter((session) => session.category === 'needs_action'),
+      ...inboxSessions.filter((session) => session.category === 'later'),
+      ...inboxSessions.filter((session) => session.category === 'waiting'),
+      ...inboxSessions.filter((session) => session.category === 'in_progress'),
+      ...inboxSessions.filter((session) => session.category === 'done'),
     ],
-    [sessionsWithElapsedTime],
+    [inboxSessions],
   )
   const inboxFilters = useMemo(
     () => parseInboxFilterQuery(inboxFilterQuery),
@@ -82,7 +79,7 @@ export function useAppSessionProjection({
   )
   const normalizedInboxFilterQuery = formatInboxFilterQuery(inboxFilters)
   const savedViews = useSavedInboxViews(
-    sessionsWithElapsedTime,
+    inboxSessions,
     normalizedInboxFilterQuery,
     view === 'inbox',
     setError,
@@ -108,6 +105,7 @@ export function useAppSessionProjection({
 
   return {
     sessionsWithElapsedTime,
+    inboxSessions,
     todaySessions,
     orderedSessions,
     navigableSessions,

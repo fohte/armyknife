@@ -812,6 +812,30 @@ it('keeps waiting sessions from the feed visible in the Inbox', () => {
   ).toEqual(['Wait for the build'])
 })
 
+it.each([
+  ['desktop', renderApp],
+  ['mobile', renderMobileApp],
+])('keeps ended sessions out of the %s Inbox', (_device, render) => {
+  render()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      {
+        ...session('ended-session', 'Ended session'),
+        isEnded: true,
+        lastPromptedAt: '2026-01-01T00:00:00Z',
+      },
+    ],
+  })
+
+  expect(
+    Array.from(
+      container.querySelectorAll('.inbox-view .session-title'),
+      (title) => title.textContent,
+    ),
+  ).toEqual([])
+})
+
 it('reveals a selected Waiting session beyond the Inbox row limit', () => {
   window.history.replaceState(null, '', '/?session=session-waiting-three')
   renderApp()
