@@ -10,7 +10,7 @@ use tokio::task::JoinHandle;
 
 use super::web_ui_proxy;
 use crate::commands::agent::store;
-use crate::commands::agent::types::{SessionStatus, WebUiRegistration};
+use crate::commands::agent::types::WebUiRegistration;
 use crate::shared::hooks;
 
 const HOOK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -199,15 +199,13 @@ impl WebUiRelays {
         }
 
         let sessions_dir = self.sessions_dir.clone();
-        let sessions =
-            tokio::task::spawn_blocking(move || store::list_all_sessions_from(&sessions_dir))
-                .await
-                .context("failed to join web UI session lookup")??;
+        let sessions = tokio::task::spawn_blocking(move || {
+            store::list_sessions_with_web_ui_registrations_from(&sessions_dir)
+        })
+        .await
+        .context("failed to join web UI session lookup")??;
         let mut desired = HashMap::new();
-        for session in sessions
-            .iter()
-            .filter(|session| session.status != SessionStatus::Ended)
-        {
+        for session in &sessions {
             for registration in &session.web_uis {
                 if super::super::web_ui::local_web_ui_port(&registration.url).is_ok() {
                     desired.insert(

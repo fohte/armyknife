@@ -14,7 +14,6 @@ use crate::commands::agent::types::Session;
 mod activity;
 mod agent_files;
 mod agent_session_pane_binding;
-mod decisions;
 mod deferred_stops;
 mod initial_prompt;
 mod initialization;
@@ -40,10 +39,6 @@ pub(crate) use activity::agent_response_timestamps;
 pub(crate) use agent_files::AgentFile;
 pub(crate) use agent_files::{agent_file, agent_files};
 pub(crate) use agent_session_pane_binding::set_has_parent_agent_process;
-pub(crate) use decisions::{
-    AgentDecision, AgentDecisionCounts, agent_decision_counts_by_session, agent_decisions,
-    insert_agent_decision, set_agent_decision_review,
-};
 pub(crate) use deferred_stops::{
     DeferredStop, clear_deferred_stop, record_deferred_stop, take_mature_deferred_stops,
 };
@@ -87,6 +82,7 @@ pub(crate) use queued_prompts::{
 };
 pub(crate) use replacements::{
     all_unreplaced_sessions, resolve_current_session_id, save_rewind_sessions,
+    sessions_with_web_ui_registrations,
 };
 pub(crate) use session_closures::{clear_session_closed, closed_session_ids, mark_session_closed};
 #[cfg(test)]

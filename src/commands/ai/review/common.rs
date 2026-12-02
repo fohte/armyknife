@@ -157,7 +157,8 @@ pub async fn wait_for_all_reviews<C: DetectionClient>(
         );
         std::io::stdout().flush().ok();
 
-        // Wait before next poll
+        // This polls GitHub review status; this command has no review-webhook receiver.
+        // ast-grep-ignore: no-polling-timer
         tokio::time::sleep(poll_interval).await;
     }
 }

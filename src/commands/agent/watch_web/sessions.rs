@@ -18,7 +18,6 @@ use super::session_enrichment::{
 use crate::commands::agent::proposal::ProposalBody;
 use crate::commands::agent::review_queue::{ReviewDocumentQueue, review_document_queue};
 use crate::commands::agent::session_status;
-use crate::commands::agent::session_title::title_display_name;
 use crate::commands::agent::store;
 #[cfg(test)]
 use crate::commands::agent::tq_session_tasks::SessionTask as LinkedSessionTask;
@@ -53,6 +52,8 @@ use self::project::{
     repo_name_cache, resolve_parent_project, resolve_project, resolve_repo,
     resolve_repos_for_sessions,
 };
+mod title_cache;
+use self::title_cache::{display_name as session_display_name, title_cache};
 mod vibe;
 use self::vibe::{VibeAncestorLoader, states_for_sessions};
 mod feed;
@@ -664,8 +665,11 @@ async fn list_sessions<S: SessionSource>(
                 .agent_status
                 .as_ref()
                 .map(|status| snapshot.agent_config.status_state(&status.kind));
-            let agent_is_waiting = session.status == SessionStatus::Stopped
-                && agent_status_state == Some(config::AgentStatusState::Waiting);
+            let agent_is_waiting = matches!(
+                session.status,
+                SessionStatus::Stopped | SessionStatus::Paused
+            ) && agent_status_state
+                == Some(config::AgentStatusState::Waiting);
             let proposal_title = unanswered_proposal_titles.get(&session.session_id);
             let todo_title = unanswered_todo_titles.get(&session.session_id);
             let folded_todo_summary = snapshot.folded_todo_summaries.get(&session.session_id);
@@ -898,7 +902,12 @@ fn load_snapshot() -> anyhow::Result<SessionSnapshot> {
     let revision = store::session_store_revision()?;
     let title_by_id = all_sessions
         .iter()
-        .map(|session| (session.session_id.clone(), title_display_name(session)))
+        .map(|session| {
+            (
+                session.session_id.clone(),
+                session_display_name(title_cache(), session),
+            )
+        })
         .collect();
     let repo_by_id =
         resolve_repos_for_sessions(&sessions, &all_sessions, repo_name_cache(), resolve_repo);
@@ -1138,9 +1147,12 @@ mod tests {
                 priorities: self.task_priorities.clone(),
                 priority_order: self.task_priority_order.clone(),
                 task_projects: self.task_projects.clone(),
+                task_project_ids: HashMap::new(),
                 project_names: HashMap::new(),
                 github_links: HashMap::new(),
                 blockers: self.task_blockers.clone(),
+                refreshed_task_ids: None,
+                task_details_refresh_failed: false,
             }
         }
 
@@ -2499,6 +2511,21 @@ mod tests {
     }
 
     #[test]
+    fn session_snapshot_title_reflects_manual_label_changes() {
+        let cache = title_cache();
+        let mut session = session(SessionStatus::Running);
+        session.label = Some("initial title".to_string());
+        let initial_title = session_display_name(cache, &session);
+        session.label = Some("updated title".to_string());
+        let updated_title = session_display_name(cache, &session);
+
+        assert_eq!(
+            (initial_title, updated_title),
+            ("initial title".to_string(), "updated title".to_string()),
+        );
+    }
+
+    #[test]
     fn repo_lookup_deduplicates_worktrees_and_reuses_the_cache_across_snapshots() {
         let mut active = session(SessionStatus::Running);
         active.session_id = "active-session".to_string();
@@ -2560,6 +2587,17 @@ mod tests {
         is_paused: bool,
         unread: bool,
         crit_url: Option<&'a str>,
+    }
+
+    struct AgentStatusInboxCase<'a> {
+        session_status: SessionStatus,
+        state: Option<AgentStatusState>,
+        status_kind: Option<&'a str>,
+        category: &'a str,
+        activity_status: &'a str,
+        waiting_reason: Option<&'a str>,
+        kind: Option<&'a str>,
+        is_paused: bool,
     }
 
     struct ExpectedSessionResponse<'a> {
@@ -4151,6 +4189,105 @@ mod tests {
         expected["sessions"][0]["activityStatus"] = serde_json::json!("waiting");
         expected["sessions"][0]["waitingReason"] =
             serde_json::json!("waiting for an external build");
+
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
+    }
+
+    #[rstest]
+    #[case::waiting(AgentStatusInboxCase {
+        session_status: SessionStatus::Paused,
+        state: Some(AgentStatusState::Waiting),
+        status_kind: Some("external_wait"),
+        category: "waiting",
+        activity_status: "waiting",
+        waiting_reason: Some("waiting for an external build"),
+        kind: None,
+        is_paused: true,
+    })]
+    #[case::user(AgentStatusInboxCase {
+        session_status: SessionStatus::Paused,
+        state: Some(AgentStatusState::User),
+        status_kind: Some("needs_user"),
+        category: "needs_action",
+        activity_status: "stopped",
+        waiting_reason: None,
+        kind: Some("Stopped"),
+        is_paused: true,
+    })]
+    #[case::done(AgentStatusInboxCase {
+        session_status: SessionStatus::Paused,
+        state: Some(AgentStatusState::Done),
+        status_kind: Some("work_finished"),
+        category: "done",
+        activity_status: "stopped",
+        waiting_reason: None,
+        kind: None,
+        is_paused: true,
+    })]
+    #[case::without_status(AgentStatusInboxCase {
+        session_status: SessionStatus::Paused,
+        state: None,
+        status_kind: None,
+        category: "done",
+        activity_status: "stopped",
+        waiting_reason: None,
+        kind: None,
+        is_paused: true,
+    })]
+    #[case::ended_user_status(AgentStatusInboxCase {
+        session_status: SessionStatus::Ended,
+        state: Some(AgentStatusState::User),
+        status_kind: Some("needs_user"),
+        category: "done",
+        activity_status: "stopped",
+        waiting_reason: None,
+        kind: None,
+        is_paused: false,
+    })]
+    #[tokio::test]
+    async fn paused_and_ended_sessions_use_agent_status_for_inbox_category_and_waiting_reason(
+        mut source: TestSessionSource,
+        #[case] case: AgentStatusInboxCase<'static>,
+    ) {
+        source.sessions[0].status = case.session_status;
+        source.web_states[0].later_until = None;
+        if let Some(status_kind) = case.status_kind {
+            source.sessions[0].agent_status = Some(AgentStatus {
+                kind: status_kind.to_string(),
+                note: "waiting for an external build".to_string(),
+            });
+            source.agent_statuses.insert(
+                status_kind.to_string(),
+                AgentStatusConfig {
+                    state: case.state.expect("status kind has a state"),
+                },
+            );
+        }
+
+        let mut expected = expected_response(
+            case.category,
+            None,
+            true,
+            ExpectedSessionDetails {
+                kind: case.kind,
+                category_when_not_later: case.category,
+                is_paused: case.is_paused,
+                unread: false,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+        expected["sessions"][0]["activityStatus"] = serde_json::json!(case.activity_status);
+        if let Some(waiting_reason) = case.waiting_reason {
+            expected["sessions"][0]["waitingReason"] = serde_json::json!(waiting_reason);
+        }
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
