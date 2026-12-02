@@ -10,10 +10,12 @@ import type { Session, UntilDoneResult, UntilDoneTarget } from '#types'
 
 type UseUntilDoneFeedbackOptions = {
   startAsyncAction: (options: StartAsyncActionOptions) => number
-  recordUntilDoneActions?: (
-    records: readonly UntilDoneActionRecord[],
-    options?: RecordUntilDoneActionsOptions,
-  ) => void
+  recordUntilDoneActions?:
+    | ((
+        records: readonly UntilDoneActionRecord[],
+        options?: RecordUntilDoneActionsOptions,
+      ) => void)
+    | undefined
   openSession: (sessionId: string) => void
 }
 
@@ -88,7 +90,9 @@ export function useUntilDoneFeedback({
           kind: 'until_done',
           sessionId: record.sessionId,
           sessionTitle: record.sessionTitle,
-          untilDoneTarget: record.untilDoneTarget,
+          ...(record.untilDoneTarget === undefined
+            ? {}
+            : { untilDoneTarget: record.untilDoneTarget }),
           createdAt: record.createdAt,
           run: () => Promise.resolve(outcome),
           onOpenSession: record.onOpenSession,

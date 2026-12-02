@@ -3,10 +3,8 @@ import '#components/async-action-item.css'
 import type { AsyncAction } from '#async-action-feedback'
 import { copyAsyncAction } from '#components/async-action-item-copy'
 
-type UntilDoneAction = AsyncAction & { kind: 'until_done' }
-
 type AsyncActionItemUntilDoneProps = {
-  action: UntilDoneAction
+  action: AsyncAction
   form: 'toast' | 'row'
   onOpenSession?: () => void
   onDetails?: () => void
