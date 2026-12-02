@@ -33,24 +33,39 @@ pub(in crate::commands::agent::watch_web) async fn continue_until_done(
     })
     .await??;
     let session_action_guard = messages::lock_session_action(&current_session_id).await;
-    let expected_task_id = task_id.to_owned();
-    let expected_targets = targets.to_vec();
-    let state_matches = tokio::task::spawn_blocking({
+    let delivery_message_id = tokio::task::spawn_blocking({
         let sessions_dir = sessions_dir.clone();
         let session_id = current_session_id.clone();
+        let task_id = task_id.to_owned();
+        let targets = targets.to_vec();
         move || {
-            store::watch_web_session_states_from(&sessions_dir).map(|states| {
-                states.iter().any(|state| {
-                    state.session_id == session_id
-                        && state.until_done_task_id.as_deref() == Some(expected_task_id.as_str())
-                        && state.until_done_targets.as_deref() == Some(expected_targets.as_slice())
-                })
-            })
+            store::claim_watch_web_until_done_delivery_id_from(
+                &sessions_dir,
+                &session_id,
+                &task_id,
+                &targets,
+            )
         }
     })
     .await??;
-    if !state_matches {
+    let Some(delivery_message_id) = delivery_message_id else {
         return Ok(None);
+    };
+    if let Some(sent_at) = tokio::task::spawn_blocking({
+        let sessions_dir = sessions_dir.clone();
+        let session_id = current_session_id.clone();
+        let message_id = delivery_message_id.clone();
+        move || {
+            store::watch_web_until_done_delivery_sent_at_from(
+                &sessions_dir,
+                &session_id,
+                &message_id,
+            )
+        }
+    })
+    .await??
+    {
+        return Ok(Some((sent_at, session_action_guard)));
     }
     let session = load_current_session_status(&sessions_dir, &current_session_id).await?;
     let marker = if session.engine == Engine::Claude {
@@ -68,6 +83,7 @@ pub(in crate::commands::agent::watch_web) async fn continue_until_done(
     let resumed_at = continue_until_done_with(
         &session,
         message,
+        delivery_message_id,
         {
             let runtime = Arc::clone(&runtime);
             let resume_sessions_dir = sessions_dir.clone();
@@ -165,14 +181,14 @@ pub(in crate::commands::agent::watch_web) async fn continue_until_done(
         },
         {
             let runtime = Arc::clone(&runtime);
-            move |session, message| {
+            move |session, message, message_id| {
                 Box::pin(async move {
                     messages::send_queued_prompt(QueuedPromptDelivery {
                         runtime,
                         sessions_dir,
                         session,
                         marker,
-                        message_id: None,
+                        message_id: Some(message_id),
                         action_event_kind: Some(store::WatchWebActionEventKind::UntilDoneContinue),
                         queued_content: String::new(),
                         message_content: message,
@@ -264,8 +280,9 @@ type SendFuture = Pin<Box<dyn Future<Output = Result<()>> + Send>>;
 async fn continue_until_done_with(
     session: &Session,
     message: &str,
+    message_id: String,
     resume: impl FnOnce(Session) -> ResumeFuture,
-    send: impl FnOnce(Session, String) -> SendFuture,
+    send: impl FnOnce(Session, String, String) -> SendFuture,
 ) -> Result<DateTime<Utc>> {
     let mut session = session.clone();
     if matches!(
@@ -276,7 +293,7 @@ async fn continue_until_done_with(
     {
         tmux_info.pane_id = pane_id;
     }
-    send(session, message.to_owned()).await?;
+    send(session, message.to_owned(), message_id).await?;
     Ok(Utc::now())
 }
 
@@ -353,6 +370,7 @@ mod tests {
         continue_until_done_with(
             &session,
             "Continue with the sample task.",
+            "00000000-0000-4000-8000-000000000001".to_owned(),
             move |session| {
                 Box::pin(async move {
                     resume_calls.lock().unwrap().push(json!({
@@ -366,12 +384,13 @@ mod tests {
                     Ok(Some("%9".to_owned()))
                 })
             },
-            move |session, message| {
+            move |session, message, message_id| {
                 Box::pin(async move {
                     send_calls.lock().unwrap().push(json!({
                         "kind": "message",
                         "sessionId": session.session_id,
                         "paneId": session.tmux_info.map(|tmux_info| tmux_info.pane_id),
+                        "messageId": message_id,
                         "content": message
                     }));
                     Ok(())
@@ -396,6 +415,7 @@ mod tests {
                     "kind": "message",
                     "sessionId": "fixture-session",
                     "paneId": "%9",
+                    "messageId": "00000000-0000-4000-8000-000000000001",
                     "content": "Continue with the sample task."
                 }),
             ],

@@ -1,14 +1,16 @@
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 
-use chrono::Utc;
+use anyhow::Result;
+use chrono::{DateTime, Utc};
 use tokio::sync::broadcast;
 
 use super::blockers::{SessionBlockerKind, SessionBlockerState, SessionBlockerView};
-use super::session_enrichment::SessionEnrichmentCache;
+use super::session_enrichment::{SessionEnrichmentCache, SessionTaskMetadata};
+use crate::commands::agent::store;
 use crate::commands::agent::types::Session;
 use crate::commands::agent::watch_web::sessions::primary_task_id;
-use crate::commands::agent::{session_status, store};
-use crate::infra::tq::{TqChangeResource, TqEvent};
+use crate::infra::tq::{TqChangeEvent, TqChangeResource, TqEvent};
 
 pub(super) const CONTINUE_MESSAGE: &str = "The blockers are done. Continue with the task.";
 
@@ -25,7 +27,16 @@ pub(super) async fn handle_tq_event(
     session_store_events: broadcast::Receiver<()>,
     resume_pending: super::actions::PendingSessionResumes,
 ) {
-    if !matches!(event, TqEvent::Connected | TqEvent::Change(_)) {
+    if !matches!(
+        event,
+        TqEvent::Connected
+            | TqEvent::Change(TqChangeEvent {
+                resource: TqChangeResource::Task
+                    | TqChangeResource::Github
+                    | TqChangeResource::Unknown,
+                ..
+            })
+    ) {
         return;
     }
 
@@ -74,187 +85,195 @@ async fn handle_waits(
             return;
         }
     };
-    let sessions_dir_for_load = sessions_dir.clone();
-    let loaded_sessions = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<Session>> {
-        let mut sessions = store::list_all_sessions_from(&sessions_dir_for_load)?;
-        let active_sessions = session_status::list_sessions_with_bg_run_status()?;
-        let active_by_id = active_sessions
-            .iter()
-            .map(|session| (session.session_id.as_str(), session))
-            .collect::<HashMap<_, _>>();
-        for session in &mut sessions {
-            if let Some(active) = active_by_id.get(session.session_id.as_str()) {
-                *session = (*active).clone();
-            } else {
-                session_status::include_pending_status(session);
-            }
-        }
-        Ok(sessions)
-    })
-    .await;
-    let sessions = match loaded_sessions {
-        Ok(Ok(sessions)) => sessions,
-        Ok(Err(error)) => {
-            tracing::warn!(%error, "failed to load sessions for until-done waits");
-            return;
-        }
-        Err(error) => {
-            tracing::warn!(%error, "failed to join until-done session load");
-            return;
-        }
-    };
-    let states = match tokio::task::spawn_blocking({
+    let waits = match tokio::task::spawn_blocking({
         let sessions_dir = sessions_dir.clone();
-        move || store::watch_web_session_states_from(&sessions_dir)
+        move || store::watch_web_until_done_waits_from(&sessions_dir)
     })
     .await
     {
-        Ok(Ok(states)) => states,
+        Ok(Ok(waits)) => waits,
         Ok(Err(error)) => {
-            tracing::warn!(%error, "failed to load until-done wait state");
+            tracing::warn!(%error, "failed to load until-done waits");
             return;
         }
         Err(error) => {
-            tracing::warn!(%error, "failed to join until-done state load");
+            tracing::warn!(%error, "failed to join until-done wait load");
             return;
         }
     };
-    if !states
-        .iter()
-        .any(|state| state.until_done_task_id.is_some())
+    if waits.is_empty() {
+        return;
+    }
+    let waiting_sessions = match tokio::task::spawn_blocking({
+        let sessions_dir = sessions_dir.clone();
+        let waits = waits.clone();
+        move || -> Result<Vec<Session>> {
+            waits
+                .iter()
+                .filter_map(|wait| {
+                    match store::load_session_from(&sessions_dir, &wait.session_id) {
+                        Ok(Some(session)) => Some(Ok(session)),
+                        Ok(None) => None,
+                        Err(error) => Some(Err(error)),
+                    }
+                })
+                .collect()
+        }
+    })
+    .await
     {
+        Ok(Ok(sessions)) => sessions,
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "failed to load waiting sessions");
+            return;
+        }
+        Err(error) => {
+            tracing::warn!(%error, "failed to join waiting session load");
+            return;
+        }
+    };
+    if waiting_sessions.is_empty() {
         return;
     }
     let (metadata, fresh_task_ids) = enrichment
-        .task_metadata_with_fresh_blocker_task_ids(&sessions)
+        .task_metadata_with_fresh_blocker_task_ids(&waiting_sessions)
         .await;
 
+    let mut sibling_context = None;
     let mut failed_task_ids = HashSet::new();
-    for state in &states {
-        let (Some(task_id), Some(targets)) = (
-            state.until_done_task_id.as_deref(),
-            state.until_done_targets.as_deref(),
-        ) else {
+    for wait in &waits {
+        let Some(session) = waiting_sessions
+            .iter()
+            .find(|session| session.session_id == wait.session_id)
+        else {
             continue;
         };
-        if !fresh_task_ids.contains(task_id) {
-            continue;
-        }
-        if failed_task_ids.contains(task_id) {
+        if !fresh_task_ids.contains(&wait.task_id) {
             continue;
         }
         let blockers = metadata
             .blockers
-            .get(task_id)
+            .get(&wait.task_id)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let Some(resolution) = wait_resolution(blockers, targets) else {
+        let Some(resolution) = wait_resolution(blockers, &wait.targets) else {
             continue;
         };
         if resolution == WaitResolution::Waiting {
             continue;
         }
 
-        let target_views = target_views(blockers, targets);
-        let mut same_task_sessions =
-            sessions_for_task(task_id, &sessions, &states, &metadata.links);
-        if !same_task_sessions.contains(&state.session_id) {
-            same_task_sessions.push(state.session_id.clone());
+        if sibling_context.is_none() {
+            sibling_context = match load_sibling_context(&sessions_dir, enrichment).await {
+                Ok(context) => Some(context),
+                Err(error) => {
+                    tracing::warn!(%error, "failed to load sessions related to an until-done wait");
+                    return;
+                }
+            };
         }
-        let waiting_session_ids = states
+        let Some((all_sessions, all_states, all_metadata)) = sibling_context.as_ref() else {
+            continue;
+        };
+        let target_views = target_views(blockers, &wait.targets);
+        let same_task_sessions =
+            sessions_for_task(&wait.task_id, all_sessions, all_states, &all_metadata.links);
+        let mut same_task_sessions = same_task_sessions;
+        if !same_task_sessions.contains(&wait.session_id) {
+            same_task_sessions.push(wait.session_id.clone());
+        }
+        if resolution == WaitResolution::Failed && !failed_task_ids.insert(wait.task_id.clone()) {
+            continue;
+        }
+        let waiting_session_ids = waits
             .iter()
-            .filter(|candidate| candidate.until_done_task_id.as_deref() == Some(task_id))
+            .filter(|candidate| candidate.task_id == wait.task_id)
             .map(|candidate| candidate.session_id.as_str())
             .collect::<HashSet<_>>();
-        let reason = (resolution == WaitResolution::Failed).then(|| failure_reason(&target_views));
-
         let mut session_action_guards = Vec::new();
-        let occurred_at = match resolution {
-            WaitResolution::Resolved => {
-                let Some(session) = sessions
-                    .iter()
-                    .find(|session| session.session_id == state.session_id)
-                else {
-                    continue;
-                };
-                match super::actions::continue_until_done(
-                    session.clone(),
-                    task_id,
-                    targets,
-                    CONTINUE_MESSAGE,
-                    session_store_events.resubscribe(),
-                    resume_pending.clone(),
-                )
-                .await
-                {
-                    Ok(Some((occurred_at, guard))) => {
-                        session_action_guards.push(guard);
-                        for session_id in same_task_sessions.iter().filter(|session_id| {
-                            *session_id != &state.session_id
-                                && !waiting_session_ids.contains(session_id.as_str())
-                        }) {
-                            session_action_guards
-                                .push(super::actions::lock_session_action(session_id).await);
-                        }
-                        occurred_at
-                    }
-                    Ok(None) => continue,
-                    Err(error) => {
-                        tracing::warn!(%error, session_id = %state.session_id, "failed to continue an until-done session");
-                        continue;
-                    }
-                }
-            }
-            WaitResolution::Failed => {
-                for session_id in &same_task_sessions {
-                    session_action_guards
-                        .push(super::actions::lock_session_action(session_id).await);
-                }
-                Utc::now()
-            }
-            WaitResolution::Waiting => continue,
-        };
-
         if resolution == WaitResolution::Failed {
-            failed_task_ids.insert(task_id.to_owned());
+            for session_id in &same_task_sessions {
+                session_action_guards.push(super::actions::lock_session_action(session_id).await);
+            }
         }
-        let result = store::WatchWebUntilDoneResult {
-            outcome: match resolution {
-                WaitResolution::Resolved => store::WatchWebUntilDoneOutcome::Resumed,
-                WaitResolution::Failed => store::WatchWebUntilDoneOutcome::Failed,
-                WaitResolution::Waiting => continue,
-            },
-            task_id: task_id.to_owned(),
-            targets: target_views,
-            occurred_at,
-            reason,
+        let expected_targets = wait.targets.clone();
+        let continuation_task_id = wait.task_id.clone();
+        let task_id = wait.task_id.clone();
+        let session_store_events = session_store_events.resubscribe();
+        let resume_pending = resume_pending.clone();
+        let continue_session = move || async move {
+            let Some((occurred_at, guard)) = super::actions::continue_until_done(
+                session.clone(),
+                &continuation_task_id,
+                &expected_targets,
+                CONTINUE_MESSAGE,
+                session_store_events,
+                resume_pending,
+            )
+            .await?
+            else {
+                return Ok(None);
+            };
+            Ok(Some((occurred_at, guard)))
         };
-
-        for session_id in &same_task_sessions {
-            if resolution == WaitResolution::Resolved
-                && session_id != &state.session_id
-                && waiting_session_ids.contains(session_id.as_str())
-            {
+        let sessions_dir_for_finish = sessions_dir.clone();
+        let persisted_session_id = wait.session_id.clone();
+        let persisted_task_id = task_id.clone();
+        let persisted_targets = wait.targets.clone();
+        let completion = apply_wait_resolution(
+            resolution,
+            &task_id,
+            target_views,
+            continue_session,
+            move |result| async move {
+                tokio::task::spawn_blocking(move || {
+                    store::finish_watch_web_until_done_from(
+                        &sessions_dir_for_finish,
+                        &persisted_session_id,
+                        &persisted_task_id,
+                        Some(&persisted_targets),
+                        Some(&result),
+                        resolution == WaitResolution::Failed,
+                    )
+                })
+                .await?
+            },
+        )
+        .await;
+        let (result, continuation_guard) = match completion {
+            Ok(Some(completion)) => completion,
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::warn!(%error, session_id = %wait.session_id, "failed to complete an until-done wait");
                 continue;
+            }
+        };
+        if let Some(guard) = continuation_guard {
+            session_action_guards.push(guard);
+        }
+
+        for session_id in same_task_sessions.iter().filter(|session_id| {
+            *session_id != &wait.session_id
+                && (resolution == WaitResolution::Failed
+                    || !waiting_session_ids.contains(session_id.as_str()))
+        }) {
+            if resolution == WaitResolution::Resolved {
+                session_action_guards.push(super::actions::lock_session_action(session_id).await);
             }
             let sessions_dir = sessions_dir.clone();
             let id = session_id.clone();
-            let task = task_id.to_owned();
-            let expected_wait_targets = states
+            let task_id = wait.task_id.clone();
+            let expected_wait_targets = waits
                 .iter()
-                .find(|candidate| {
-                    candidate.session_id == id
-                        && candidate.until_done_task_id.as_deref() == Some(task_id)
-                })
-                .and_then(|candidate| candidate.until_done_targets.clone());
-            let needs_action = resolution == WaitResolution::Failed || id != state.session_id;
-            let session_result = (resolution == WaitResolution::Failed || id == state.session_id)
-                .then(|| result.clone());
+                .find(|candidate| candidate.session_id == id && candidate.task_id == wait.task_id)
+                .map(|candidate| candidate.targets.clone());
+            let needs_action = resolution == WaitResolution::Failed || id != wait.session_id;
+            let session_result = (resolution == WaitResolution::Failed).then(|| result.clone());
             let update_result = tokio::task::spawn_blocking(move || {
                 store::finish_watch_web_until_done_from(
                     &sessions_dir,
                     &id,
-                    &task,
+                    &task_id,
                     expected_wait_targets.as_deref(),
                     session_result.as_ref(),
                     needs_action,
@@ -272,6 +291,69 @@ async fn handle_waits(
             }
         }
     }
+}
+
+async fn load_sibling_context(
+    sessions_dir: &std::path::Path,
+    enrichment: &SessionEnrichmentCache,
+) -> Result<(
+    Vec<Session>,
+    Vec<store::WatchWebSessionState>,
+    SessionTaskMetadata,
+)> {
+    let (sessions, states) = tokio::task::spawn_blocking({
+        let sessions_dir = sessions_dir.to_owned();
+        move || {
+            Ok::<_, anyhow::Error>((
+                store::list_all_sessions_from(&sessions_dir)?,
+                store::watch_web_session_states_from(&sessions_dir)?,
+            ))
+        }
+    })
+    .await??;
+    let metadata = enrichment.task_metadata(&sessions).await;
+    Ok((sessions, states, metadata))
+}
+
+async fn apply_wait_resolution<G, Continue, ContinueFuture, Persist, PersistFuture>(
+    resolution: WaitResolution,
+    task_id: &str,
+    targets: Vec<store::WatchWebUntilDoneTarget>,
+    continue_session: Continue,
+    persist: Persist,
+) -> Result<Option<(store::WatchWebUntilDoneResult, Option<G>)>>
+where
+    Continue: FnOnce() -> ContinueFuture,
+    ContinueFuture: Future<Output = Result<Option<(DateTime<Utc>, G)>>>,
+    Persist: FnOnce(store::WatchWebUntilDoneResult) -> PersistFuture,
+    PersistFuture: Future<Output = Result<bool>>,
+{
+    let (outcome, occurred_at, guard) = match resolution {
+        WaitResolution::Resolved => {
+            let Some((occurred_at, guard)) = continue_session().await? else {
+                return Ok(None);
+            };
+            (
+                store::WatchWebUntilDoneOutcome::Resumed,
+                occurred_at,
+                Some(guard),
+            )
+        }
+        WaitResolution::Failed => (store::WatchWebUntilDoneOutcome::Failed, Utc::now(), None),
+        WaitResolution::Waiting => return Ok(None),
+    };
+    let reason = (resolution == WaitResolution::Failed).then(|| failure_reason(&targets));
+    let result = store::WatchWebUntilDoneResult {
+        outcome,
+        task_id: task_id.to_owned(),
+        targets,
+        occurred_at,
+        reason,
+    };
+    if !persist(result.clone()).await? {
+        return Ok(None);
+    }
+    Ok(Some((result, guard)))
 }
 
 fn sessions_for_task(
@@ -404,6 +486,11 @@ fn failure_reason(targets: &[store::WatchWebUntilDoneTarget]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use chrono::TimeZone;
+    use rstest::rstest;
+
     use super::*;
 
     fn blocker(state: SessionBlockerState) -> SessionBlockerView {
@@ -416,36 +503,167 @@ mod tests {
         }
     }
 
-    #[test]
-    fn completed_targets_resolve_the_wait() {
+    #[rstest]
+    #[case::resolved(SessionBlockerState::Resolved, true, Some(WaitResolution::Resolved))]
+    #[case::failed(SessionBlockerState::Failed, true, Some(WaitResolution::Failed))]
+    #[case::waiting(SessionBlockerState::Waiting, true, Some(WaitResolution::Waiting))]
+    #[case::missing(SessionBlockerState::Waiting, false, None)]
+    fn wait_resolution_matches_target_state(
+        #[case] state: SessionBlockerState,
+        #[case] target_exists: bool,
+        #[case] expected: Option<WaitResolution>,
+    ) {
+        let blockers = target_exists
+            .then(|| blocker(state))
+            .into_iter()
+            .collect::<Vec<_>>();
         assert_eq!(
             wait_resolution(
-                &[blocker(SessionBlockerState::Resolved)],
+                &blockers,
                 &["https://github.com/sample/project/pull/3".to_owned()],
             ),
-            Some(WaitResolution::Resolved),
+            expected,
         );
     }
 
-    #[test]
-    fn failed_targets_fail_the_wait() {
+    #[tokio::test]
+    async fn resolved_wait_continues_before_persisting_the_result() {
+        let occurred_at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let continue_events = Arc::clone(&events);
+        let persist_events = Arc::clone(&events);
+        let persisted_result = Arc::new(Mutex::new(None));
+        let persisted_result_for_callback = Arc::clone(&persisted_result);
+        let target = store::WatchWebUntilDoneTarget {
+            id: "https://github.com/sample/project/pull/3".to_owned(),
+            kind: "github_pull_request".to_owned(),
+            reference: "https://github.com/sample/project/pull/3".to_owned(),
+            title: "Sample pull request".to_owned(),
+            url: Some("https://github.com/sample/project/pull/3".to_owned()),
+            state: "resolved".to_owned(),
+        };
+
+        let completion = apply_wait_resolution(
+            WaitResolution::Resolved,
+            "task-fixture",
+            vec![target.clone()],
+            move || async move {
+                continue_events.lock().unwrap().push("continued");
+                Ok(Some((occurred_at, "action-lock")))
+            },
+            move |result| async move {
+                persist_events.lock().unwrap().push("persisted");
+                *persisted_result_for_callback.lock().unwrap() = Some(result);
+                Ok(true)
+            },
+        )
+        .await;
+        let completion = completion.expect("resolved wait should be processed");
+        let expected_result = store::WatchWebUntilDoneResult {
+            outcome: store::WatchWebUntilDoneOutcome::Resumed,
+            task_id: "task-fixture".to_owned(),
+            targets: vec![target],
+            occurred_at,
+            reason: None,
+        };
+
         assert_eq!(
-            wait_resolution(
-                &[blocker(SessionBlockerState::Failed)],
-                &["https://github.com/sample/project/pull/3".to_owned()],
+            (
+                completion,
+                persisted_result.lock().unwrap().clone(),
+                events.lock().unwrap().clone(),
             ),
-            Some(WaitResolution::Failed),
+            (
+                Some((expected_result.clone(), Some("action-lock"))),
+                Some(expected_result),
+                vec!["continued", "persisted"],
+            ),
         );
     }
 
-    #[test]
-    fn missing_targets_do_not_resolve_the_wait() {
+    #[tokio::test]
+    async fn failed_wait_persists_failure_without_continuing() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let continue_events = Arc::clone(&events);
+        let persist_events = Arc::clone(&events);
+        let persisted_result = Arc::new(Mutex::new(None));
+        let persisted_result_for_callback = Arc::clone(&persisted_result);
+        let target = store::WatchWebUntilDoneTarget {
+            id: "https://github.com/sample/project/pull/3".to_owned(),
+            kind: "github_pull_request".to_owned(),
+            reference: "https://github.com/sample/project/pull/3".to_owned(),
+            title: "Sample pull request".to_owned(),
+            url: Some("https://github.com/sample/project/pull/3".to_owned()),
+            state: "failed".to_owned(),
+        };
+
+        let completion = apply_wait_resolution(
+            WaitResolution::Failed,
+            "task-fixture",
+            vec![target.clone()],
+            move || async move {
+                continue_events.lock().unwrap().push("continued");
+                Ok(Some((Utc::now(), ())))
+            },
+            move |result| async move {
+                persist_events.lock().unwrap().push("persisted");
+                *persisted_result_for_callback.lock().unwrap() = Some(result.clone());
+                Ok(result.outcome == store::WatchWebUntilDoneOutcome::Failed)
+            },
+        )
+        .await;
+        let Some((mut result, guard)) = completion.expect("failed wait should be processed") else {
+            panic!("failed wait should be persisted");
+        };
+        let normalized_time = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+        result.occurred_at = normalized_time;
+        let mut persisted = persisted_result
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("failure should be passed to persistence");
+        persisted.occurred_at = normalized_time;
+
         assert_eq!(
-            wait_resolution(
-                &[],
-                &["https://github.com/sample/project/pull/3".to_owned()]
+            (result, persisted, guard, events.lock().unwrap().clone()),
+            (
+                store::WatchWebUntilDoneResult {
+                    outcome: store::WatchWebUntilDoneOutcome::Failed,
+                    task_id: "task-fixture".to_owned(),
+                    targets: vec![store::WatchWebUntilDoneTarget {
+                        id: "https://github.com/sample/project/pull/3".to_owned(),
+                        kind: "github_pull_request".to_owned(),
+                        reference: "https://github.com/sample/project/pull/3".to_owned(),
+                        title: "Sample pull request".to_owned(),
+                        url: Some("https://github.com/sample/project/pull/3".to_owned()),
+                        state: "failed".to_owned(),
+                    }],
+                    occurred_at: normalized_time,
+                    reason: Some(
+                        "Waiting target failure: Sample pull request was closed without merging"
+                            .to_owned(),
+                    ),
+                },
+                store::WatchWebUntilDoneResult {
+                    outcome: store::WatchWebUntilDoneOutcome::Failed,
+                    task_id: "task-fixture".to_owned(),
+                    targets: vec![store::WatchWebUntilDoneTarget {
+                        id: "https://github.com/sample/project/pull/3".to_owned(),
+                        kind: "github_pull_request".to_owned(),
+                        reference: "https://github.com/sample/project/pull/3".to_owned(),
+                        title: "Sample pull request".to_owned(),
+                        url: Some("https://github.com/sample/project/pull/3".to_owned()),
+                        state: "failed".to_owned(),
+                    }],
+                    occurred_at: normalized_time,
+                    reason: Some(
+                        "Waiting target failure: Sample pull request was closed without merging"
+                            .to_owned(),
+                    ),
+                },
+                None::<()>,
+                vec!["persisted"],
             ),
-            None,
         );
     }
 

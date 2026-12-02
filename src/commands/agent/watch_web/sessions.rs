@@ -443,7 +443,8 @@ impl SessionSource for LiveSessionSource {
         let sessions_dir = store::sessions_dir()?;
         let session_ids = session_ids.to_vec();
         tokio::task::spawn_blocking(move || {
-            let results = store::watch_web_until_done_results_from(&sessions_dir, &session_ids)?;
+            let results =
+                store::watch_web_latest_until_done_results_from(&sessions_dir, &session_ids)?;
             let mut latest_results = HashMap::new();
             for (session_id, result) in results {
                 latest_results.insert(session_id, result);

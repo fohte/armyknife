@@ -42,6 +42,7 @@ pub(crate) use database::{
 };
 pub(crate) use database::{
     WatchWebUntilDoneOutcome, WatchWebUntilDoneResult, WatchWebUntilDoneTarget,
+    WatchWebUntilDoneWait,
 };
 pub(crate) use peer_out_messages::insert_watch_web_peer_out_message_from;
 pub(crate) use peer_out_messages::{
@@ -66,6 +67,36 @@ pub(crate) fn watch_web_until_done_results_from(
     session_ids: &[String],
 ) -> Result<Vec<(String, WatchWebUntilDoneResult)>> {
     database::watch_web_until_done_results(sessions_dir, session_ids)
+}
+
+pub(crate) fn watch_web_latest_until_done_results_from(
+    sessions_dir: &Path,
+    session_ids: &[String],
+) -> Result<Vec<(String, WatchWebUntilDoneResult)>> {
+    database::watch_web_latest_until_done_results(sessions_dir, session_ids)
+}
+
+pub(crate) fn watch_web_until_done_waits_from(
+    sessions_dir: &Path,
+) -> Result<Vec<WatchWebUntilDoneWait>> {
+    database::watch_web_until_done_waits(sessions_dir)
+}
+
+pub(crate) fn claim_watch_web_until_done_delivery_id_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+) -> Result<Option<String>> {
+    database::claim_watch_web_until_done_delivery_id(sessions_dir, session_id, task_id, targets)
+}
+
+pub(crate) fn watch_web_until_done_delivery_sent_at_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+) -> Result<Option<DateTime<Utc>>> {
+    database::watch_web_until_done_delivery_sent_at(sessions_dir, session_id, message_id)
 }
 
 pub(crate) fn watch_web_until_done_needs_action_from(

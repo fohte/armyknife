@@ -3,7 +3,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
 use super::{increment_revision, open_connection};
@@ -35,6 +35,109 @@ pub(crate) struct WatchWebUntilDoneResult {
     pub(crate) occurred_at: DateTime<Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WatchWebUntilDoneWait {
+    pub(crate) session_id: String,
+    pub(crate) task_id: String,
+    pub(crate) targets: Vec<String>,
+}
+
+pub(crate) fn watch_web_until_done_waits(
+    sessions_dir: &Path,
+) -> Result<Vec<WatchWebUntilDoneWait>> {
+    if !sessions_dir.exists() {
+        return Ok(Vec::new());
+    }
+    let connection = open_connection(sessions_dir)?;
+    let mut statement = connection.prepare(
+        "SELECT session_id, until_done_task_id, until_done_targets
+         FROM watch_web_session_state
+         WHERE until_done_task_id IS NOT NULL AND until_done_targets IS NOT NULL",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    rows.map(|row| {
+        let (session_id, task_id, targets) = row?;
+        Ok(WatchWebUntilDoneWait {
+            session_id,
+            task_id,
+            targets: serde_json::from_str(&targets)?,
+        })
+    })
+    .collect()
+}
+
+pub(crate) fn claim_watch_web_until_done_delivery_id(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+) -> Result<Option<String>> {
+    super::validate_session_id(session_id)?;
+    if !sessions_dir.exists() {
+        return Ok(None);
+    }
+    let targets = serde_json::to_string(targets)?;
+    let mut connection = open_connection(sessions_dir)?;
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let existing = transaction
+        .query_row(
+            "SELECT until_done_message_id FROM watch_web_session_state
+             WHERE session_id = ?1 AND until_done_task_id = ?2 AND until_done_targets = ?3",
+            params![session_id, task_id, targets],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?;
+    let Some(existing) = existing else {
+        transaction.rollback()?;
+        return Ok(None);
+    };
+    if let Some(message_id) = existing {
+        transaction.commit()?;
+        return Ok(Some(message_id));
+    }
+    let message_id = uuid::Uuid::new_v4().to_string();
+    transaction.execute(
+        "UPDATE watch_web_session_state SET until_done_message_id = ?4
+         WHERE session_id = ?1 AND until_done_task_id = ?2 AND until_done_targets = ?3
+           AND until_done_message_id IS NULL",
+        params![session_id, task_id, targets, message_id],
+    )?;
+    transaction.commit()?;
+    Ok(Some(message_id))
+}
+
+pub(crate) fn watch_web_until_done_delivery_sent_at(
+    sessions_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+) -> Result<Option<DateTime<Utc>>> {
+    super::validate_session_id(session_id)?;
+    if !sessions_dir.exists() {
+        return Ok(None);
+    }
+    let connection = open_connection(sessions_dir)?;
+    let sent_at = connection
+        .query_row(
+            "SELECT sent_at FROM watch_web_queued_prompt
+             WHERE session_id = ?1 AND message_id = ?2",
+            params![session_id, message_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    let Some(sent_at) = sent_at else {
+        return Ok(None);
+    };
+    Ok(Some(
+        DateTime::parse_from_rfc3339(&sent_at)?.with_timezone(&Utc),
+    ))
 }
 
 pub(crate) fn finish_watch_web_until_done(
@@ -70,7 +173,8 @@ pub(crate) fn finish_watch_web_until_done(
             transaction.execute(
                 "UPDATE watch_web_session_state
                  SET later_until = NULL, activity_snapshot = NULL, until_activity = 0,
-                     until_done_task_id = NULL, until_done_targets = NULL
+                     until_done_task_id = NULL, until_done_targets = NULL,
+                     until_done_message_id = NULL
                  WHERE session_id = ?1 AND until_done_task_id = ?2 AND until_done_targets = ?3",
                 params![session_id, task_id, targets],
             )? > 0
@@ -90,7 +194,8 @@ pub(crate) fn finish_watch_web_until_done(
             } else {
                 transaction.execute(
                     "UPDATE watch_web_session_state
-                     SET later_until = NULL, activity_snapshot = NULL, until_activity = 0
+                     SET later_until = NULL, activity_snapshot = NULL, until_activity = 0,
+                         until_done_message_id = NULL
                      WHERE session_id = ?1",
                     [session_id],
                 )?;
@@ -147,34 +252,73 @@ pub(crate) fn watch_web_until_done_results(
     sessions_dir: &Path,
     session_ids: &[String],
 ) -> Result<Vec<(String, WatchWebUntilDoneResult)>> {
+    watch_web_until_done_results_with_latest_only(sessions_dir, session_ids, false)
+}
+
+pub(crate) fn watch_web_latest_until_done_results(
+    sessions_dir: &Path,
+    session_ids: &[String],
+) -> Result<Vec<(String, WatchWebUntilDoneResult)>> {
+    watch_web_until_done_results_with_latest_only(sessions_dir, session_ids, true)
+}
+
+fn watch_web_until_done_results_with_latest_only(
+    sessions_dir: &Path,
+    session_ids: &[String],
+    latest_only: bool,
+) -> Result<Vec<(String, WatchWebUntilDoneResult)>> {
     if session_ids.is_empty() || !sessions_dir.exists() {
         return Ok(Vec::new());
     }
+    const SESSION_ID_BATCH_SIZE: usize = 500;
     let connection = open_connection(sessions_dir)?;
-    let mut statement = connection.prepare(
-        "SELECT session_id, task_id, outcome, targets, occurred_at, reason
-         FROM watch_web_until_done_result
-         ORDER BY id",
-    )?;
-    let rows = statement
-        .query_map([], |row| {
-            let session_id = row.get::<_, String>(0)?;
-            let task_id = row.get::<_, String>(1)?;
-            let outcome = row.get::<_, String>(2)?;
-            let targets = row.get::<_, String>(3)?;
-            let occurred_at = row.get::<_, String>(4)?;
-            let reason = row.get::<_, Option<String>>(5)?;
-            Ok((session_id, task_id, outcome, targets, occurred_at, reason))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
     let session_ids = session_ids
         .iter()
         .map(String::as_str)
-        .collect::<HashSet<_>>();
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let mut rows = Vec::new();
+    for session_id_batch in session_ids.chunks(SESSION_ID_BATCH_SIZE) {
+        let placeholders = (1..=session_id_batch.len())
+            .map(|index| format!("?{index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let latest_clause = if latest_only {
+            "AND id = (
+                SELECT MAX(latest.id) FROM watch_web_until_done_result AS latest
+                WHERE latest.session_id = watch_web_until_done_result.session_id
+            )"
+        } else {
+            ""
+        };
+        let query = format!(
+            "SELECT id, session_id, task_id, outcome, targets, occurred_at, reason
+             FROM watch_web_until_done_result
+             WHERE session_id IN ({placeholders}) {latest_clause}
+             ORDER BY id",
+        );
+        let mut statement = connection.prepare(&query)?;
+        rows.extend(
+            statement
+                .query_map(params_from_iter(session_id_batch.iter()), |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, Option<String>>(6)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?,
+        );
+    }
+    rows.sort_by_key(|(id, ..)| *id);
     rows.into_iter()
-        .filter(|(session_id, _, _, _, _, _)| session_ids.contains(session_id.as_str()))
         .map(
-            |(session_id, task_id, outcome, targets, occurred_at, reason)| {
+            |(_, session_id, task_id, outcome, targets, occurred_at, reason)| {
                 Ok((
                     session_id,
                     WatchWebUntilDoneResult {
@@ -240,22 +384,35 @@ pub(crate) fn watch_web_until_done_needs_action(
         return Ok(Vec::new());
     }
     let connection = open_connection(sessions_dir)?;
-    let mut statement = connection.prepare(
-        "SELECT session_id FROM watch_web_until_done_needs_action
-         ORDER BY session_id",
-    )?;
-    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    const SESSION_ID_BATCH_SIZE: usize = 500;
     let session_ids = session_ids
         .iter()
         .map(String::as_str)
-        .collect::<HashSet<_>>();
-    rows.filter_map(|row| match row {
-        Ok(session_id) if session_ids.contains(session_id.as_str()) => Some(Ok(session_id)),
-        Ok(_) => None,
-        Err(error) => Some(Err(error)),
-    })
-    .collect::<rusqlite::Result<Vec<_>>>()
-    .map_err(Into::into)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let mut found = Vec::new();
+    for session_id_batch in session_ids.chunks(SESSION_ID_BATCH_SIZE) {
+        let placeholders = (1..=session_id_batch.len())
+            .map(|index| format!("?{index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let query = format!(
+            "SELECT session_id FROM watch_web_until_done_needs_action
+             WHERE session_id IN ({placeholders})
+             ORDER BY session_id",
+        );
+        let mut statement = connection.prepare(&query)?;
+        found.extend(
+            statement
+                .query_map(params_from_iter(session_id_batch.iter()), |row| {
+                    row.get::<_, String>(0)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?,
+        );
+    }
+    found.sort();
+    Ok(found)
 }
 
 fn outcome_db_value(outcome: WatchWebUntilDoneOutcome) -> &'static str {
@@ -288,6 +445,85 @@ mod tests {
         crate::commands::agent::store::save_session_to(temp_dir.path(), &session)
             .expect("session should save");
         temp_dir
+    }
+
+    #[rstest]
+    fn until_done_waits_load_the_saved_targets(saved_session_dir: TempDir, session: Session) {
+        let targets = vec!["sample-blocker-reference".to_owned()];
+        crate::commands::agent::store::set_watch_web_later_after_until_done_in(
+            saved_session_dir.path(),
+            &session.session_id,
+            "task-fixture",
+            &targets,
+            session.updated_at,
+        )
+        .expect("until-done wait should save");
+
+        assert_eq!(
+            watch_web_until_done_waits(saved_session_dir.path())
+                .expect("until-done waits should load"),
+            vec![WatchWebUntilDoneWait {
+                session_id: session.session_id,
+                task_id: "task-fixture".to_owned(),
+                targets,
+            }],
+        );
+    }
+
+    #[rstest]
+    fn until_done_delivery_claim_is_stable_and_records_sent_time(
+        saved_session_dir: TempDir,
+        session: Session,
+    ) {
+        let targets = vec!["sample-blocker-reference".to_owned()];
+        crate::commands::agent::store::set_watch_web_later_after_until_done_in(
+            saved_session_dir.path(),
+            &session.session_id,
+            "task-fixture",
+            &targets,
+            session.updated_at,
+        )
+        .expect("until-done wait should save");
+        let first = claim_watch_web_until_done_delivery_id(
+            saved_session_dir.path(),
+            &session.session_id,
+            "task-fixture",
+            &targets,
+        )
+        .expect("delivery should be claimed");
+        let second = claim_watch_web_until_done_delivery_id(
+            saved_session_dir.path(),
+            &session.session_id,
+            "task-fixture",
+            &targets,
+        )
+        .expect("delivery claim should be reusable");
+        let message_id = first.clone().expect("delivery claim should have an ID");
+        let sent_at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+        crate::commands::agent::store::database::insert_watch_web_queued_prompt(
+            saved_session_dir.path(),
+            &session.session_id,
+            &message_id,
+            "",
+            &[],
+            None,
+            sent_at,
+        )
+        .expect("queued prompt should save");
+
+        assert_eq!(
+            (
+                first,
+                second,
+                watch_web_until_done_delivery_sent_at(
+                    saved_session_dir.path(),
+                    &session.session_id,
+                    &message_id,
+                )
+                .expect("delivery timestamp should load"),
+            ),
+            (Some(message_id.clone()), Some(message_id), Some(sent_at)),
+        );
     }
 
     #[rstest]

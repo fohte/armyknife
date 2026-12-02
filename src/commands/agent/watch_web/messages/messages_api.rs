@@ -8,7 +8,6 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
-use chrono::Local;
 use serde::{Deserialize, Serialize};
 
 use super::conversation::{
@@ -224,10 +223,6 @@ fn until_done_result_text(
         .iter()
         .filter(|target| matches!(target.state.as_str(), "resolved" | "failed"))
         .map(|target| {
-            let title = match target.url.as_deref() {
-                Some(url) => format!("[{}]({url})", target.title),
-                None => target.title.clone(),
-            };
             let action = match (target.kind.as_str(), target.state.as_str()) {
                 ("github_pull_request", "resolved") => "was merged",
                 ("github_pull_request", "failed") => "was closed without merging",
@@ -238,7 +233,7 @@ fn until_done_result_text(
                 (_, "failed") => "failed",
                 _ => "changed",
             };
-            format!("{title} {action}")
+            format!("{} {action}", target.title)
         })
         .collect::<Vec<_>>()
         .join(", ");
@@ -246,10 +241,7 @@ fn until_done_result_text(
         crate::commands::agent::store::WatchWebUntilDoneOutcome::Resumed => "resumed",
         crate::commands::agent::store::WatchWebUntilDoneOutcome::Failed => "needs action",
     };
-    format!(
-        "{targets} · {outcome} · {}",
-        result.occurred_at.with_timezone(&Local).format("%H:%M")
-    )
+    format!("{targets} · {outcome}")
 }
 
 fn until_done_result_event(
@@ -357,10 +349,7 @@ mod tests {
             occurred_at,
             reason: failed.then(|| "Sample change was closed without merging".to_owned()),
         };
-        let expected_text = format!(
-            "[Sample change](https://github.com/sample-org/demo-repo/pull/18) {text_suffix} · {}",
-            occurred_at.with_timezone(&Local).format("%H:%M")
-        );
+        let expected_text = format!("Sample change {text_suffix}");
 
         assert_eq!(
             until_done_result_event(&result),
@@ -416,10 +405,7 @@ mod tests {
                 },
                 super::super::ChatItem::Event {
                     kind: super::super::EventKind::Armyknife,
-                    text: format!(
-                        "[Sample change](https://github.com/sample-org/demo-repo/pull/18) was merged · resumed · {}",
-                        occurred_at.with_timezone(&Local).format("%H:%M")
-                    ),
+                    text: "Sample change was merged · resumed".to_owned(),
                     failed: false,
                     timestamp: Some(occurred_at.to_rfc3339()),
                 },
