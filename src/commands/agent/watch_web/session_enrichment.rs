@@ -1605,12 +1605,13 @@ mod tests {
     #[case::task(TqChangeResource::Task)]
     #[case::github(TqChangeResource::Github)]
     #[tokio::test]
-    async fn task_and_github_events_refresh_only_event_task_details(
+    async fn task_and_github_events_refresh_links_and_event_task_details(
         #[case] resource: TqChangeResource,
         mut event_refresh_harness: EventRefreshHarness,
     ) {
         let session = prime_event_refresh_harness(&mut event_refresh_harness).await;
         let plan = TqRefreshPlan {
+            refresh_session_links: true,
             task_ids: HashSet::from(["task-a".to_string(), "task-b".to_string()]),
             ..TqRefreshPlan::default()
         };
@@ -1633,10 +1634,16 @@ mod tests {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clone(),
+                event_refresh_harness
+                    .session_sets
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
                 actual,
             ),
             (
                 vec![plan],
+                vec![HashSet::from(["session-a".to_string()])],
                 SessionTaskMetadata {
                     links: metadata(HashSet::from(["session-a".to_string()])).links,
                     task_projects: HashMap::from([(
@@ -1712,8 +1719,8 @@ mod tests {
 
     #[rstest]
     #[case::agent_session(TqChangeResource::AgentSession, true, false, true)]
-    #[case::task(TqChangeResource::Task, false, false, true)]
-    #[case::github(TqChangeResource::Github, false, false, true)]
+    #[case::task(TqChangeResource::Task, true, false, true)]
+    #[case::github(TqChangeResource::Github, true, false, true)]
     #[case::project(TqChangeResource::Project, false, true, false)]
     #[tokio::test]
     async fn event_refresh_is_shared_across_different_session_sets(
@@ -2063,6 +2070,7 @@ mod tests {
                     (
                         HashSet::from(["session-first".to_string(), "session-second".to_string(),]),
                         TqRefreshPlan {
+                            refresh_session_links: true,
                             task_ids: HashSet::from(["task-sample".to_string()]),
                             ..TqRefreshPlan::default()
                         },
@@ -2091,7 +2099,8 @@ mod tests {
             let recorded_plans = Arc::clone(&recorded_plans);
             let started = Arc::clone(&fetch_started);
             let release = Arc::clone(&fetch_release);
-            let should_block = plan.task_ids == HashSet::from(["task-a".to_string()]);
+            let should_block =
+                plan.task_ids == HashSet::from(["task-a".to_string()]) && !plan.refresh_projects;
             Box::pin(async move {
                 recorded_plans
                     .lock()
@@ -2133,8 +2142,8 @@ mod tests {
         started.notified().await;
         cache
             .apply_tq_event(&TqEvent::Change(TqChangeEvent {
-                resource: TqChangeResource::Task,
-                id: Some("task-b".to_string()),
+                resource: TqChangeResource::Project,
+                id: None,
                 origin: None,
                 task_ids: None,
             }))
@@ -2162,11 +2171,14 @@ mod tests {
             (
                 vec![
                     TqRefreshPlan {
+                        refresh_session_links: true,
                         task_ids: HashSet::from(["task-a".to_string()]),
                         ..TqRefreshPlan::default()
                     },
                     TqRefreshPlan {
-                        task_ids: HashSet::from(["task-a".to_string(), "task-b".to_string()]),
+                        refresh_session_links: true,
+                        refresh_projects: true,
+                        task_ids: HashSet::from(["task-a".to_string()]),
                         ..TqRefreshPlan::default()
                     }
                 ],
@@ -2241,6 +2253,7 @@ mod tests {
         wait_for_refresh(&mut receiver).await;
 
         let mut retry_plan = TqRefreshPlan::full();
+        retry_plan.refresh_session_links = true;
         retry_plan.refresh_projects = first_plan.refresh_projects;
         retry_plan.task_ids.insert("task-b".to_string());
         assert_eq!(

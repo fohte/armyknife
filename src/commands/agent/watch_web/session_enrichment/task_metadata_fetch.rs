@@ -43,6 +43,7 @@ impl TqRefreshPlan {
             }
             TqChangeResource::Project => self.refresh_projects = true,
             TqChangeResource::Task | TqChangeResource::Github => {
+                self.refresh_session_links = true;
                 let task_ids = task_ids_from_tq_event(event);
                 if task_ids.is_empty() {
                     self.refresh_all = true;
@@ -97,11 +98,13 @@ pub(super) async fn fetch_task_metadata<C: TaskMetadataClient>(
     let mut links = previous.links.clone();
     if !session_ids_to_refresh.is_empty() {
         let tq_sessions = client.list_session_tasks(&session_ids_to_refresh).await?;
-        let refreshed_links = build_all_tasks_by_session(tq_sessions, &session_ids_to_refresh);
+        let mut refreshed_links = build_all_tasks_by_session(tq_sessions, &session_ids_to_refresh);
         for session_id in &session_ids_to_refresh {
-            links.remove(session_id);
+            links.insert(
+                session_id.clone(),
+                refreshed_links.remove(session_id).unwrap_or_default(),
+            );
         }
-        links.extend(refreshed_links);
     }
 
     let mut project_names = previous.project_names.clone();
@@ -114,11 +117,18 @@ pub(super) async fn fetch_task_metadata<C: TaskMetadataClient>(
             })?;
     }
 
-    let newly_linked_task_ids = missing_session_ids
+    let previously_linked_task_ids = previous
+        .links
+        .values()
+        .flatten()
+        .map(|task| task.task_id.clone())
+        .collect::<HashSet<_>>();
+    let newly_linked_task_ids = session_ids_to_refresh
         .iter()
         .filter_map(|session_id| links.get(session_id))
         .flatten()
         .map(|task| task.task_id.clone())
+        .filter(|task_id| !previously_linked_task_ids.contains(task_id))
         .collect::<HashSet<_>>();
     let task_ids = if refresh_all {
         links
@@ -435,6 +445,38 @@ mod tests {
         values.iter().map(|value| (*value).to_string()).collect()
     }
 
+    #[rstest::rstest]
+    #[case::union(
+        TqRefreshPlan {
+            refresh_all: false,
+            refresh_session_links: true,
+            refresh_projects: false,
+            task_ids: ids(&["task-existing"]),
+        },
+        TqRefreshPlan {
+            refresh_all: true,
+            refresh_session_links: false,
+            refresh_projects: true,
+            task_ids: ids(&["task-pending"]),
+        },
+    )]
+    fn include_plan_unions_task_ids_and_refresh_flags(
+        #[case] mut plan: TqRefreshPlan,
+        #[case] pending: TqRefreshPlan,
+    ) {
+        plan.include_plan(pending);
+
+        assert_eq!(
+            plan,
+            TqRefreshPlan {
+                refresh_all: true,
+                refresh_session_links: true,
+                refresh_projects: true,
+                task_ids: ids(&["task-existing", "task-pending"]),
+            },
+        );
+    }
+
     #[test]
     fn maps_tq_task_timestamps_by_task_id() {
         let updated_at = chrono::DateTime::parse_from_rfc3339("2026-10-02T03:04:05Z")
@@ -601,10 +643,11 @@ mod tests {
     #[case::task(TqChangeResource::Task)]
     #[case::github(TqChangeResource::Github)]
     #[tokio::test]
-    async fn task_and_github_refreshes_fetch_only_event_task_ids(
+    async fn task_and_github_refreshes_session_links_and_event_task_ids(
         #[case] resource: TqChangeResource,
     ) {
         let client = RecordingClient {
+            session_tasks: vec![session_tasks("session-a", &["task-old"])],
             tasks: vec![task_summary("task-event", None)],
             ..RecordingClient::default()
         };
@@ -650,9 +693,122 @@ mod tests {
                     refreshed_task_ids: Some(ids(&["task-event", "task-secondary"])),
                     ..SessionTaskMetadata::default()
                 },
-                Vec::<HashSet<String>>::new(),
+                vec![ids(&["session-a"])],
                 vec![ids(&["task-event", "task-secondary"])],
                 0,
+            ),
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::task(TqChangeResource::Task)]
+    #[case::github(TqChangeResource::Github)]
+    #[tokio::test]
+    async fn task_and_github_events_fetch_details_for_newly_linked_tasks(
+        #[case] resource: TqChangeResource,
+    ) {
+        let mut new_task = task_summary("task-new", Some("project-new"));
+        new_task.priority = Some(3);
+        new_task.github_links = vec![TqGithubLink {
+            id: "link-new".to_string(),
+            kind: Some("pull_request".to_string()),
+            owner: Some("example-owner".to_string()),
+            repo: Some("example-repository".to_string()),
+            number: Some(29),
+            title: None,
+            url: None,
+            state: None,
+        }];
+        let client = RecordingClient {
+            session_tasks: vec![session_tasks("session-a", &["task-new"])],
+            tasks: vec![task_summary("task-event", None), new_task],
+            projects: vec![TqProjectSummary {
+                id: "project-new".to_string(),
+                title: "New project".to_string(),
+            }],
+            ..RecordingClient::default()
+        };
+        let previous = SessionTaskMetadata {
+            links: HashMap::from([("session-a".to_string(), Vec::new())]),
+            ..SessionTaskMetadata::default()
+        };
+        let mut plan = TqRefreshPlan::default();
+        plan.include_event(&TqChangeEvent {
+            resource,
+            id: Some("task-event".to_string()),
+            origin: None,
+            task_ids: None,
+        });
+        let actual = fetch_task_metadata(&client, ids(&["session-a"]), previous, plan)
+            .await
+            .expect("event refresh fetches newly linked task details");
+
+        assert_eq!(
+            (
+                actual,
+                client
+                    .session_calls
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                client
+                    .task_calls
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                *client
+                    .project_calls
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            ),
+            (
+                SessionTaskMetadata {
+                    links: HashMap::from([(
+                        "session-a".to_string(),
+                        vec![linked_task("task-new")],
+                    )]),
+                    priorities: HashMap::from([
+                        ("task-event".to_string(), None),
+                        ("task-new".to_string(), Some(3)),
+                    ]),
+                    priority_order: HashMap::from([
+                        ("task-event".to_string(), 0),
+                        ("task-new".to_string(), 1),
+                    ]),
+                    task_projects: HashMap::from([(
+                        "task-new".to_string(),
+                        "New project".to_string(),
+                    )]),
+                    task_project_ids: HashMap::from([(
+                        "task-new".to_string(),
+                        "project-new".to_string(),
+                    )]),
+                    project_names: HashMap::from([(
+                        "project-new".to_string(),
+                        "New project".to_string(),
+                    )]),
+                    github_links: HashMap::from([
+                        ("task-event".to_string(), Vec::new()),
+                        (
+                            "task-new".to_string(),
+                            vec![TqGithubLink {
+                                id: "link-new".to_string(),
+                                kind: Some("pull_request".to_string()),
+                                owner: Some("example-owner".to_string()),
+                                repo: Some("example-repository".to_string()),
+                                number: Some(29),
+                                title: None,
+                                url: None,
+                                state: None,
+                            }],
+                        ),
+                    ]),
+                    refreshed_task_ids: Some(ids(&["task-event", "task-new"])),
+                    ..SessionTaskMetadata::default()
+                },
+                vec![ids(&["session-a"])],
+                vec![ids(&["task-event", "task-new"])],
+                1,
             ),
         );
     }
@@ -715,6 +871,7 @@ mod tests {
     #[tokio::test]
     async fn partial_task_refresh_resolves_an_unknown_project_id() {
         let client = RecordingClient {
+            session_tasks: vec![session_tasks("session-a", &["task-old"])],
             tasks: vec![task_summary("task-event", Some("project-new"))],
             projects: vec![TqProjectSummary {
                 id: "project-new".to_string(),
@@ -773,7 +930,7 @@ mod tests {
                     refreshed_task_ids: Some(ids(&["task-event"])),
                     ..SessionTaskMetadata::default()
                 },
-                Vec::<HashSet<String>>::new(),
+                vec![ids(&["session-a"])],
                 vec![ids(&["task-event"])],
                 1,
             ),
@@ -827,6 +984,48 @@ mod tests {
                 },
                 vec![ids(&["session-new"])],
                 vec![ids(&["task-event", "task-new"])],
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn session_without_tq_links_is_only_fetched_once() {
+        let client = RecordingClient::default();
+        let session_ids = ids(&["session-a"]);
+        let first = fetch_task_metadata(
+            &client,
+            session_ids.clone(),
+            SessionTaskMetadata::default(),
+            TqRefreshPlan::default(),
+        )
+        .await
+        .expect("first metadata fetch succeeds");
+        let actual = fetch_task_metadata(&client, session_ids, first, TqRefreshPlan::default())
+            .await
+            .expect("cached metadata fetch succeeds");
+
+        assert_eq!(
+            (
+                actual,
+                client
+                    .session_calls
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                client
+                    .task_calls
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+            ),
+            (
+                SessionTaskMetadata {
+                    links: HashMap::from([("session-a".to_string(), Vec::new())]),
+                    refreshed_task_ids: Some(HashSet::new()),
+                    ..SessionTaskMetadata::default()
+                },
+                vec![ids(&["session-a"])],
+                Vec::<HashSet<String>>::new(),
             ),
         );
     }
