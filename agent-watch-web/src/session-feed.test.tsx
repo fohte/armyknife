@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import type { AgentUsage } from '#agent-usage'
 import { startSessionFeed } from '#session-feed'
-import type { SessionsResponse } from '#types'
+import type { Session, SessionsResponse } from '#types'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -136,6 +136,8 @@ it('requests deltas and restores the ordered full session response', async () =>
   const responses: {
     response: SessionsResponse
     changedSessionIds: readonly string[]
+    changedSessions: readonly Session[]
+    removedSessionIds: readonly string[]
   }[] = []
   const sessionA = session('session-a', 'First session', 10)
   const sessionB = session('session-b', 'Second session', 11)
@@ -178,8 +180,13 @@ it('requests deltas and restores the ordered full session response', async () =>
   vi.spyOn(Date, 'now').mockImplementation(() => currentTime)
 
   const stop = startSessionFeed(
-    (response, changedSessionIds) => {
-      responses.push({ response, changedSessionIds })
+    (response, changedSessionIds, changedSessions, removedSessionIds) => {
+      responses.push({
+        response,
+        changedSessionIds,
+        changedSessions,
+        removedSessionIds,
+      })
       if (responses.length === 1) {
         firstReceived.resolve(undefined)
       } else if (responses.length === 2) {
@@ -220,6 +227,8 @@ it('requests deltas and restores the ordered full session response', async () =>
           sessions: [sessionA, sessionB],
         },
         changedSessionIds: ['session-a', 'session-b'],
+        changedSessions: [sessionA, sessionB],
+        removedSessionIds: [],
       },
       {
         response: {
@@ -228,6 +237,8 @@ it('requests deltas and restores the ordered full session response', async () =>
           sessions: [sessionC, updatedSessionB],
         },
         changedSessionIds: ['session-b', 'session-c', 'session-a'],
+        changedSessions: [updatedSessionB, sessionC],
+        removedSessionIds: ['session-a'],
       },
       {
         response: {
@@ -236,6 +247,8 @@ it('requests deltas and restores the ordered full session response', async () =>
           sessions: [updatedSessionC, updatedSessionB],
         },
         changedSessionIds: ['session-c'],
+        changedSessions: [updatedSessionC],
+        removedSessionIds: [],
       },
     ],
   })

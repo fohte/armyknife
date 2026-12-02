@@ -160,6 +160,7 @@ function AppContent() {
     needsActionCount,
   } = useAppSessionProjection({
     optimisticSessions,
+    elapsedStartedAtForSession: sessionElapsedStore.getStartedAt,
     nowMs,
     inboxFilterQuery,
     laterExpanded,
@@ -280,17 +281,13 @@ function AppContent() {
   useEffect(
     () =>
       startSessionFeed(
-        (response, changedSessionIds) => {
+        (response, changedSessionIds, changedSessions, removedSessionIds) => {
           const receivedAt = Date.now()
-          const responseSessionsById = new Map(
-            response.sessions.map((session) => [session.id, session]),
-          )
-          for (const sessionId of changedSessionIds) {
-            if (responseSessionsById.has(sessionId)) {
-              sessionElapsedStore.setStartedAt(sessionId, receivedAt)
-            } else {
-              sessionElapsedStore.remove(sessionId)
-            }
+          for (const session of changedSessions) {
+            sessionElapsedStore.setStartedAt(session.id, receivedAt)
+          }
+          for (const sessionId of removedSessionIds) {
+            sessionElapsedStore.remove(sessionId)
           }
           recordSessionSnapshot(response.sessions)
           setWorkTypeNavLabels(response.workTypeNavLabels ?? {})

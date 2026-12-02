@@ -261,6 +261,8 @@ export function startSessionFeed(
   onSessions: (
     response: SessionsResponse,
     changedSessionIds: readonly string[],
+    changedSessions: readonly Session[],
+    removedSessionIds: readonly string[],
   ) => void,
   onError: (message: string | null) => void,
   {
@@ -318,21 +320,39 @@ export function startSessionFeed(
             }
 
             currentSessions = applied.value
-            const changedSessionIds =
-              body.mode === 'full'
-                ? [
-                    ...new Set([
-                      ...previousSessionIds,
-                      ...body.sessions.map((session) => session.id),
-                    ]),
-                  ]
-                : [
-                    ...new Set([
-                      ...body.updatedSessions.map((session) => session.id),
-                      ...body.removedSessionIds,
-                    ]),
-                  ]
-            onSessions(currentSessions.response, changedSessionIds)
+            let changedSessionIds: string[]
+            let changedSessions: readonly Session[]
+            let removedSessionIds: readonly string[]
+            if (body.mode === 'full') {
+              const currentSessionIds = new Set(
+                body.sessions.map((session) => session.id),
+              )
+              changedSessions = body.sessions
+              removedSessionIds = previousSessionIds.filter(
+                (id) => !currentSessionIds.has(id),
+              )
+              changedSessionIds = [
+                ...new Set([
+                  ...previousSessionIds,
+                  ...body.sessions.map((session) => session.id),
+                ]),
+              ]
+            } else {
+              changedSessions = body.updatedSessions
+              removedSessionIds = body.removedSessionIds
+              changedSessionIds = [
+                ...new Set([
+                  ...body.updatedSessions.map((session) => session.id),
+                  ...body.removedSessionIds,
+                ]),
+              ]
+            }
+            onSessions(
+              currentSessions.response,
+              changedSessionIds,
+              changedSessions,
+              removedSessionIds,
+            )
             requestError = false
             reportStatus()
           }

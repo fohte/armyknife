@@ -13,6 +13,7 @@ import { useSavedInboxViews } from '#use-saved-inbox-views'
 
 type UseAppSessionProjectionOptions = {
   optimisticSessions: readonly Session[]
+  elapsedStartedAtForSession: (sessionId: string) => number | null
   nowMs: number
   inboxFilterQuery: string
   laterExpanded: boolean
@@ -23,6 +24,7 @@ type UseAppSessionProjectionOptions = {
 
 export function useAppSessionProjection({
   optimisticSessions,
+  elapsedStartedAtForSession,
   nowMs,
   inboxFilterQuery,
   laterExpanded,
@@ -96,8 +98,13 @@ export function useAppSessionProjection({
     [projectedSessions],
   )
   const workTypeNavGroups = useMemo(
-    () => buildWorkTypeNavGroups(projectedSessions, workTypeNavLabels),
-    [projectedSessions, workTypeNavLabels],
+    () =>
+      buildWorkTypeNavGroups(
+        projectedSessions,
+        workTypeNavLabels,
+        elapsedStartedAtForSession,
+      ),
+    [elapsedStartedAtForSession, projectedSessions, workTypeNavLabels],
   )
   const needsActionCount = filteredOrderedSessions.filter(
     (session) => session.category === 'needs_action',
