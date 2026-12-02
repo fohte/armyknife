@@ -26,6 +26,7 @@ pub(crate) enum WatchWebActionEventKind {
     TodoCompleted,
     TodoRejected,
     DecisionChange,
+    LaterUntilDone,
 }
 
 impl WatchWebActionEventKind {
@@ -36,6 +37,7 @@ impl WatchWebActionEventKind {
             Self::TodoCompleted => "todo_completed",
             Self::TodoRejected => "todo_rejected",
             Self::DecisionChange => "decision_change",
+            Self::LaterUntilDone => "later_until_done",
         }
     }
 
@@ -49,6 +51,7 @@ impl WatchWebActionEventKind {
             "todo_completed" => Ok(Some(Self::TodoCompleted)),
             "todo_rejected" => Ok(Some(Self::TodoRejected)),
             "decision_change" => Ok(Some(Self::DecisionChange)),
+            "later_until_done" => Ok(Some(Self::LaterUntilDone)),
             _ => anyhow::bail!("unknown watch-web action event kind: {value}"),
         }
     }
@@ -460,6 +463,7 @@ mod tests {
     #[case::todo_completed(WatchWebActionEventKind::TodoCompleted)]
     #[case::todo_rejected(WatchWebActionEventKind::TodoRejected)]
     #[case::decision_change(WatchWebActionEventKind::DecisionChange)]
+    #[case::later_until_done(WatchWebActionEventKind::LaterUntilDone)]
     fn round_trips_action_event_kind(
         sessions_dir: TempDir,
         #[case] action_event_kind: WatchWebActionEventKind,

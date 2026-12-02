@@ -26,6 +26,7 @@ mod close;
 mod close_checks;
 mod interrupt_locks;
 mod keyed_mutex_registry;
+pub(super) mod later_until_done;
 mod launch_sessions;
 mod merge_pull_request;
 mod messages;
@@ -596,6 +597,9 @@ mod tests {
 
     #[path = "merge_pull_request.rs"]
     mod merge_pull_request;
+
+    #[path = "later_until_done.rs"]
+    mod later_until_done;
 
     #[derive(Clone)]
     enum FakeCloseFailure {

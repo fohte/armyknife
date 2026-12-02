@@ -7,6 +7,8 @@ pub(in crate::commands::agent::watch_web) const TODO_COMPLETED_TAG: &str =
 pub(in crate::commands::agent::watch_web) const TODO_REJECTED_TAG: &str = "armyknife-todo-rejected";
 pub(in crate::commands::agent::watch_web) const DECISION_CHANGE_TAG: &str =
     "armyknife-decision-change";
+pub(in crate::commands::agent::watch_web) const LATER_UNTIL_DONE_STOP_MESSAGE: &str =
+    "Stop working now and wait until you receive another message.";
 
 const ACTION_MESSAGE_ID_PREFIX: &str = "armyknife-action:";
 
@@ -38,7 +40,8 @@ pub(in crate::commands::agent::watch_web) fn event_text_for_kind(
         WatchWebActionEventKind::VibeModeOff => "Vibe mode turned off".to_owned(),
         WatchWebActionEventKind::TodoCompleted
         | WatchWebActionEventKind::TodoRejected
-        | WatchWebActionEventKind::DecisionChange => one_line(body),
+        | WatchWebActionEventKind::DecisionChange
+        | WatchWebActionEventKind::LaterUntilDone => one_line(body),
     }
 }
 
@@ -46,14 +49,24 @@ pub(in crate::commands::agent::watch_web) fn message_content_for_kind(
     kind: WatchWebActionEventKind,
     event_text: &str,
 ) -> String {
-    let (tag, body) = match kind {
-        WatchWebActionEventKind::VibeModeOn => (VIBE_MODE_ON_TAG, VIBE_MODE_ON_NOTICE),
-        WatchWebActionEventKind::VibeModeOff => (VIBE_MODE_OFF_TAG, VIBE_MODE_OFF_NOTICE),
-        WatchWebActionEventKind::TodoCompleted => (TODO_COMPLETED_TAG, event_text),
-        WatchWebActionEventKind::TodoRejected => (TODO_REJECTED_TAG, event_text),
-        WatchWebActionEventKind::DecisionChange => (DECISION_CHANGE_TAG, event_text),
-    };
-    format!("<{tag}>{body}</{tag}>")
+    match kind {
+        WatchWebActionEventKind::LaterUntilDone => LATER_UNTIL_DONE_STOP_MESSAGE.to_owned(),
+        WatchWebActionEventKind::VibeModeOn => {
+            format!("<{VIBE_MODE_ON_TAG}>{VIBE_MODE_ON_NOTICE}</{VIBE_MODE_ON_TAG}>")
+        }
+        WatchWebActionEventKind::VibeModeOff => {
+            format!("<{VIBE_MODE_OFF_TAG}>{VIBE_MODE_OFF_NOTICE}</{VIBE_MODE_OFF_TAG}>")
+        }
+        WatchWebActionEventKind::TodoCompleted => {
+            format!("<{TODO_COMPLETED_TAG}>{event_text}</{TODO_COMPLETED_TAG}>")
+        }
+        WatchWebActionEventKind::TodoRejected => {
+            format!("<{TODO_REJECTED_TAG}>{event_text}</{TODO_REJECTED_TAG}>")
+        }
+        WatchWebActionEventKind::DecisionChange => {
+            format!("<{DECISION_CHANGE_TAG}>{event_text}</{DECISION_CHANGE_TAG}>")
+        }
+    }
 }
 
 fn one_line(text: &str) -> String {
