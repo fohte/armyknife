@@ -36,7 +36,8 @@ pub(crate) use database::{
     PermissionRequestWaiter, SessionLock, SessionStoreChanges, WakeLock, WatchWebActionEventData,
     WatchWebActionEventKind, WatchWebPeerOutMessage, WatchWebQueuedAttachment,
     WatchWebQueuedPrompt, WatchWebSessionState, WatchWebWaitTarget, WatchWebWaitTargetKind,
-    permission_request_data, resolve_permission_request, resolve_permission_request_with_answers,
+    permission_request_data, permission_request_data_for_agents, resolve_permission_request,
+    resolve_permission_request_with_answers, resolve_permission_requests_with_answers,
     serialize_session,
 };
 pub(crate) use database::{AgentTodo, TodoResolution};
@@ -54,9 +55,9 @@ pub(crate) use queued_prompts::{
     mark_watch_web_queued_prompts_resolved_from,
     record_watch_web_later_until_done_event_delivery_from,
     set_watch_web_queued_prompt_receiver_pid_from,
-    set_watch_web_queued_prompt_resend_message_id_from, watch_web_launch_session_id,
-    watch_web_queued_prompt_message_id_exists_from, watch_web_queued_prompt_resend_message_id_from,
-    watch_web_queued_prompts_from,
+    set_watch_web_queued_prompt_resend_message_id_from, watch_web_later_until_done_events_from,
+    watch_web_launch_session_id, watch_web_queued_prompt_message_id_exists_from,
+    watch_web_queued_prompt_resend_message_id_from, watch_web_queued_prompts_from,
 };
 pub(crate) use todos::{resolve_agent_todo_at, resolve_agent_todo_from_at};
 pub(crate) use usage::record_usage_from;

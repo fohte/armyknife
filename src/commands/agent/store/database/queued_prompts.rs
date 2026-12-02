@@ -26,6 +26,8 @@ pub(crate) struct WatchWebActionEventData {
     pub(crate) targets: Vec<WatchWebWaitTarget>,
     pub(crate) set_at: DateTime<Utc>,
     #[serde(default)]
+    pub(crate) attempted_question_request_ids: Vec<String>,
+    #[serde(default)]
     pub(crate) sent_question_request_ids: Vec<String>,
     #[serde(default)]
     pub(crate) recorded_without_delivery: bool,
@@ -172,6 +174,26 @@ pub(crate) fn record_watch_web_later_until_done_event_delivery(
         "Later event was not saved before delivery metadata"
     );
     Ok(())
+}
+
+pub(crate) fn watch_web_later_until_done_events(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<Vec<WatchWebActionEventData>> {
+    super::validate_session_id(session_id)?;
+    if !sessions_dir.exists() {
+        return Ok(Vec::new());
+    }
+
+    let connection = open_connection(sessions_dir)?;
+    let mut statement = connection.prepare(
+        "SELECT action_event_data FROM watch_web_queued_prompt
+         WHERE session_id = ?1
+           AND action_event_kind = 'later_until_done'
+           AND action_event_data IS NOT NULL",
+    )?;
+    let rows = statement.query_map([session_id], |row| row.get::<_, String>(0))?;
+    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
 }
 
 fn insert_watch_web_queued_prompt_record(
@@ -643,6 +665,7 @@ mod tests {
                 state: "waiting".to_owned(),
             }],
             set_at,
+            attempted_question_request_ids: Vec::new(),
             sent_question_request_ids: Vec::new(),
             recorded_without_delivery: false,
         };
@@ -668,6 +691,28 @@ mod tests {
                 receiver_pid: None,
                 sent_at: set_at,
             }],
+        );
+    }
+
+    #[rstest]
+    fn reads_legacy_later_event_data_with_default_question_metadata() {
+        let set_at = chrono::Utc
+            .with_ymd_and_hms(2026, 3, 14, 9, 26, 53)
+            .unwrap();
+        let event_data = serde_json::from_str::<WatchWebActionEventData>(
+            r#"{"targets":[],"setAt":"2026-03-14T09:26:53Z"}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            event_data,
+            WatchWebActionEventData {
+                targets: Vec::new(),
+                set_at,
+                attempted_question_request_ids: Vec::new(),
+                sent_question_request_ids: Vec::new(),
+                recorded_without_delivery: false,
+            },
         );
     }
 

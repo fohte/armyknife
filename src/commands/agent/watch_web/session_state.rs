@@ -672,16 +672,25 @@ mod tests {
     }
 
     fn save_pending_question(dir: &Path, session: &mut Session, request_id: &str) {
+        save_pending_question_for_agent(dir, session, "main", request_id);
+    }
+
+    fn save_pending_question_for_agent(
+        dir: &Path,
+        session: &mut Session,
+        agent_key: &str,
+        request_id: &str,
+    ) {
         session.status = SessionStatus::WaitingInput;
         session
             .pending_permission_agent_ids
-            .insert("main".to_owned());
+            .insert(agent_key.to_owned());
         session
             .pending_permission_request_ids
-            .insert("main".to_owned(), request_id.to_owned());
+            .insert(agent_key.to_owned(), request_id.to_owned());
         let lock = store::lock_session_for_update(dir, &session.session_id).unwrap();
         lock.register_permission_request(
-            "main",
+            agent_key,
             request_id,
             Some("AskUserQuestion"),
             &serde_json::json!({"questions": [{"question": "Choose a fixture option."}]}),
@@ -695,7 +704,7 @@ mod tests {
         sessions_dir: &Path,
         mut event_data: store::WatchWebActionEventData,
     ) -> store::WatchWebActionEventData {
-        event_data.sent_question_request_ids = session
+        let request_ids: Vec<String> = session
             .pending_permission_request_ids
             .iter()
             .filter_map(|(agent_key, request_id)| {
@@ -708,10 +717,12 @@ mod tests {
                 let request =
                     store::permission_request_data(sessions_dir, &session.session_id, request_id)
                         .unwrap()?;
-                (request.tool_name.as_deref() == Some("AskUserQuestion"))
+                (request.tool_name.as_deref() == Some("AskUserQuestion") && request.pending)
                     .then(|| request_id.clone())
             })
             .collect();
+        event_data.attempted_question_request_ids = request_ids.clone();
+        event_data.sent_question_request_ids = request_ids;
         let message_id = format!("armyknife-action:{}", uuid::Uuid::new_v4());
         store::insert_watch_web_later_until_done_event_from(
             sessions_dir,
@@ -824,6 +835,7 @@ mod tests {
                             .map(|target| test_wait_target(target))
                             .collect(),
                         set_at: configured_at,
+                        attempted_question_request_ids: Vec::new(),
                         sent_question_request_ids: Vec::new(),
                         recorded_without_delivery: false,
                     },
@@ -900,6 +912,7 @@ mod tests {
                     store::WatchWebActionEventData {
                         targets: vec![test_wait_target("42")],
                         set_at: configured_at,
+                        attempted_question_request_ids: vec!["question-request-first".to_owned()],
                         sent_question_request_ids: vec!["question-request-first".to_owned()],
                         recorded_without_delivery: false,
                     },
@@ -924,6 +937,7 @@ mod tests {
                     action_event_data: Some(store::WatchWebActionEventData {
                         targets: vec![test_wait_target("42")],
                         set_at: configured_at,
+                        attempted_question_request_ids: vec!["question-request-first".to_owned()],
                         sent_question_request_ids: vec!["question-request-first".to_owned()],
                         recorded_without_delivery: false,
                     }),
@@ -932,6 +946,215 @@ mod tests {
                     receiver_pid: None,
                     sent_at: configured_at,
                 }],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn an_already_sent_question_does_not_hide_a_new_pending_question(
+        saved_session_dir: TempDir,
+        mut session: Session,
+    ) {
+        let dir = saved_session_dir.path();
+        save_pending_question(dir, &mut session, "question-request-first");
+        let added: AddedBlockers = Arc::default();
+        let recorded_stops: RecordedStops = Arc::default();
+        let stops_for_sender = Arc::clone(&recorded_stops);
+        let dir_for_sender = dir.to_path_buf();
+        let configured_at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(dir.to_path_buf()),
+            clock: SessionClock::Fixed(configured_at),
+            tq_blockers: Arc::new(RecordingTqBlockers {
+                added: Arc::clone(&added),
+                removed: None,
+            }),
+            until_done_stopper: Arc::new(move |session, _sessions_dir, event_data| {
+                let event_data = record_sent_later_event(&session, &dir_for_sender, event_data);
+                stops_for_sender
+                    .lock()
+                    .unwrap()
+                    .push((session.session_id, event_data));
+                Box::pin(async { Ok(()) })
+            }),
+            ..SessionStateStore::default()
+        });
+        let request = || {
+            Request::post("/sessions/test-session/later")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"preset":"until_done","targets":["42"]}"#))
+                .unwrap()
+        };
+
+        let first_response = app.clone().oneshot(request()).await.unwrap();
+        store::resolve_permission_request_with_answers(
+            dir,
+            "test-session",
+            "main",
+            "question-request-first",
+            &store::PermissionRequestDecision::Deny {
+                message: "The user asked the session to wait in Later.".to_owned(),
+                interrupt: false,
+            },
+            None,
+        )
+        .unwrap();
+        let mut resumed_session = store::load_session_from(dir, "test-session")
+            .unwrap()
+            .unwrap();
+        save_pending_question_for_agent(
+            dir,
+            &mut resumed_session,
+            "agent:1",
+            "question-request-next",
+        );
+        let second_response = app.oneshot(request()).await.unwrap();
+        let mut stops = recorded_stops.lock().unwrap().clone();
+        for (_, event_data) in &mut stops {
+            event_data.set_at = configured_at;
+        }
+
+        assert_eq!(
+            (
+                first_response.status(),
+                second_response.status(),
+                added.lock().unwrap().clone(),
+                stops,
+            ),
+            (
+                StatusCode::NO_CONTENT,
+                StatusCode::NO_CONTENT,
+                vec![
+                    (
+                        "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
+                        vec!["42".to_owned()],
+                    ),
+                    (
+                        "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
+                        vec!["42".to_owned()],
+                    ),
+                ],
+                vec![
+                    (
+                        "test-session".to_owned(),
+                        store::WatchWebActionEventData {
+                            targets: vec![test_wait_target("42")],
+                            set_at: configured_at,
+                            attempted_question_request_ids: vec![
+                                "question-request-first".to_owned()
+                            ],
+                            sent_question_request_ids: vec!["question-request-first".to_owned()],
+                            recorded_without_delivery: false,
+                        },
+                    ),
+                    (
+                        "test-session".to_owned(),
+                        store::WatchWebActionEventData {
+                            targets: vec![test_wait_target("42")],
+                            set_at: configured_at,
+                            attempted_question_request_ids: vec![
+                                "question-request-next".to_owned()
+                            ],
+                            sent_question_request_ids: vec!["question-request-next".to_owned()],
+                            recorded_without_delivery: false,
+                        },
+                    ),
+                ],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn a_resolved_question_with_an_unrecorded_delivery_is_not_sent_again(
+        saved_session_dir: TempDir,
+        mut session: Session,
+    ) {
+        let dir = saved_session_dir.path();
+        save_pending_question(dir, &mut session, "question-request-first");
+        let added: AddedBlockers = Arc::default();
+        let recorded_stops: RecordedStops = Arc::default();
+        let stops_for_sender = Arc::clone(&recorded_stops);
+        let dir_for_sender = dir.to_path_buf();
+        let configured_at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(dir.to_path_buf()),
+            clock: SessionClock::Fixed(configured_at),
+            tq_blockers: Arc::new(RecordingTqBlockers {
+                added: Arc::clone(&added),
+                removed: None,
+            }),
+            until_done_stopper: Arc::new(move |session, _sessions_dir, mut event_data| {
+                event_data.attempted_question_request_ids =
+                    vec!["question-request-first".to_owned()];
+                let message_id = format!("armyknife-action:{}", uuid::Uuid::new_v4());
+                store::insert_watch_web_later_until_done_event_from(
+                    &dir_for_sender,
+                    &session.session_id,
+                    &message_id,
+                    "Later until Fixture task",
+                    &event_data,
+                )
+                .unwrap();
+                store::resolve_permission_request_with_answers(
+                    &dir_for_sender,
+                    &session.session_id,
+                    "main",
+                    "question-request-first",
+                    &store::PermissionRequestDecision::Deny {
+                        message: "The user asked the session to wait in Later.".to_owned(),
+                        interrupt: false,
+                    },
+                    None,
+                )
+                .unwrap();
+                stops_for_sender
+                    .lock()
+                    .unwrap()
+                    .push((session.session_id, event_data));
+                Box::pin(async { Ok(()) })
+            }),
+            ..SessionStateStore::default()
+        });
+        let request = || {
+            Request::post("/sessions/test-session/later")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"preset":"until_done","targets":["42"]}"#))
+                .unwrap()
+        };
+
+        let first_response = app.clone().oneshot(request()).await.unwrap();
+        let second_response = app.oneshot(request()).await.unwrap();
+        let mut stops = recorded_stops.lock().unwrap().clone();
+        for (_, event_data) in &mut stops {
+            event_data.set_at = configured_at;
+        }
+
+        assert_eq!(
+            (
+                first_response.status(),
+                second_response.status(),
+                added.lock().unwrap().clone(),
+                stops,
+            ),
+            (
+                StatusCode::NO_CONTENT,
+                StatusCode::NO_CONTENT,
+                vec![(
+                    "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
+                    vec!["42".to_owned()],
+                )],
+                vec![(
+                    "test-session".to_owned(),
+                    store::WatchWebActionEventData {
+                        targets: vec![test_wait_target("42")],
+                        set_at: configured_at,
+                        attempted_question_request_ids: vec!["question-request-first".to_owned()],
+                        sent_question_request_ids: Vec::new(),
+                        recorded_without_delivery: false,
+                    },
+                )],
             ),
         );
     }
@@ -1006,6 +1229,9 @@ mod tests {
                         store::WatchWebActionEventData {
                             targets: vec![test_wait_target("42")],
                             set_at: configured_at,
+                            attempted_question_request_ids: vec![
+                                "question-request-first".to_owned()
+                            ],
                             sent_question_request_ids: vec!["question-request-first".to_owned()],
                             recorded_without_delivery: false,
                         },
@@ -1015,6 +1241,9 @@ mod tests {
                         store::WatchWebActionEventData {
                             targets: vec![test_wait_target("42")],
                             set_at: configured_at,
+                            attempted_question_request_ids: vec![
+                                "question-request-next".to_owned()
+                            ],
                             sent_question_request_ids: vec!["question-request-next".to_owned()],
                             recorded_without_delivery: false,
                         },
@@ -1268,6 +1497,7 @@ mod tests {
                     store::WatchWebActionEventData {
                         targets: vec![test_wait_target("42")],
                         set_at: configured_at,
+                        attempted_question_request_ids: vec!["question-request-first".to_owned()],
                         sent_question_request_ids: vec!["question-request-first".to_owned()],
                         recorded_without_delivery: false,
                     },
@@ -1365,6 +1595,7 @@ mod tests {
                     store::WatchWebActionEventData {
                         targets: vec![test_wait_target("42")],
                         set_at: configured_at,
+                        attempted_question_request_ids: Vec::new(),
                         sent_question_request_ids: Vec::new(),
                         recorded_without_delivery: false,
                     },
@@ -1476,6 +1707,7 @@ mod tests {
                         store::WatchWebActionEventData {
                             targets: vec![test_wait_target("42")],
                             set_at: configured_at,
+                            attempted_question_request_ids: Vec::new(),
                             sent_question_request_ids: Vec::new(),
                             recorded_without_delivery: false,
                         },
@@ -1485,6 +1717,9 @@ mod tests {
                         store::WatchWebActionEventData {
                             targets: vec![test_wait_target("42")],
                             set_at: configured_at,
+                            attempted_question_request_ids: vec![
+                                "question-request-first".to_owned()
+                            ],
                             sent_question_request_ids: vec!["question-request-first".to_owned()],
                             recorded_without_delivery: false,
                         },

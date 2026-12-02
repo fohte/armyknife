@@ -244,6 +244,7 @@ pub(super) fn append_recorded_later_events(
     resolved_prompt_ids: &[i64],
 ) {
     let resolved_prompt_ids = resolved_prompt_ids.iter().copied().collect::<HashSet<_>>();
+    let mut events = Vec::new();
     for prompt in queued_prompts {
         if !prompt.resolved
             || resolved_prompt_ids.contains(&prompt.id)
@@ -259,20 +260,54 @@ pub(super) fn append_recorded_later_events(
         let Some(event_data) = &prompt.action_event_data else {
             continue;
         };
-        insert_by_timestamp(messages, chat_item(prompt), event_data.set_at);
+        events.push((event_data.set_at, chat_item(prompt)));
+    }
+    if events.is_empty() {
+        return;
+    }
+    events.sort_by_key(|(timestamp, _)| *timestamp);
+
+    let timestamps = messages
+        .iter()
+        .map(parsed_message_timestamp)
+        .collect::<Vec<_>>();
+    let ordered_timestamps = timestamps.iter().flatten().copied().collect::<Vec<_>>();
+    if ordered_timestamps.windows(2).all(|pair| pair[0] <= pair[1]) {
+        let mut merged = Vec::with_capacity(messages.len() + events.len());
+        let mut events = events.into_iter().peekable();
+        for (message, timestamp) in messages.drain(..).zip(timestamps) {
+            if let Some(timestamp) = timestamp {
+                while events
+                    .peek()
+                    .is_some_and(|(event_timestamp, _)| *event_timestamp < timestamp)
+                {
+                    if let Some((_, event)) = events.next() {
+                        merged.push(event);
+                    }
+                }
+            }
+            merged.push(message);
+        }
+        merged.extend(events.map(|(_, event)| event));
+        *messages = merged;
+        return;
+    }
+
+    let mut timestamps = timestamps;
+    for (event_timestamp, event) in events {
+        let index = timestamps
+            .iter()
+            .position(|timestamp| timestamp.is_some_and(|timestamp| timestamp > event_timestamp))
+            .unwrap_or(messages.len());
+        messages.insert(index, event);
+        timestamps.insert(index, Some(event_timestamp));
     }
 }
 
-fn insert_by_timestamp(messages: &mut Vec<ChatItem>, item: ChatItem, timestamp: DateTime<Utc>) {
-    let index = messages
-        .iter()
-        .position(|message| {
-            message_timestamp(message)
-                .and_then(|timestamp| DateTime::parse_from_rfc3339(timestamp).ok())
-                .is_some_and(|message_timestamp| message_timestamp.with_timezone(&Utc) > timestamp)
-        })
-        .unwrap_or(messages.len());
-    messages.insert(index, item);
+fn parsed_message_timestamp(message: &ChatItem) -> Option<DateTime<Utc>> {
+    message_timestamp(message)
+        .and_then(|timestamp| DateTime::parse_from_rfc3339(timestamp).ok())
+        .map(|timestamp| timestamp.with_timezone(&Utc))
 }
 
 fn message_timestamp(message: &ChatItem) -> Option<&str> {
@@ -404,6 +439,7 @@ mod tests {
                 },
             ],
             set_at,
+            attempted_question_request_ids: Vec::new(),
             sent_question_request_ids: Vec::new(),
             recorded_without_delivery: false,
         };
@@ -465,6 +501,7 @@ mod tests {
                 state: "waiting".to_owned(),
             }],
             set_at: recorded_at,
+            attempted_question_request_ids: Vec::new(),
             sent_question_request_ids: Vec::new(),
             recorded_without_delivery: true,
         };

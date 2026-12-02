@@ -1,3 +1,4 @@
+import { hasValidOptionalUntilDoneTargets } from '#components/conversation-pane-response/until-done-targets'
 import { isJsonValue } from '#json-value'
 import type {
   BackgroundTask,
@@ -105,35 +106,6 @@ function isProposalAnswer(value: unknown): boolean {
         Number.isInteger(value['choice']) &&
         value['choice'] >= 0)) &&
     (value['comment'] === null || typeof value['comment'] === 'string')
-  )
-}
-
-function isUntilDoneTarget(value: unknown): boolean {
-  return (
-    isRecord(value) &&
-    typeof value['id'] === 'string' &&
-    (value['kind'] === 'tq_task' ||
-      value['kind'] === 'github_issue' ||
-      value['kind'] === 'github_pull_request') &&
-    typeof value['reference'] === 'string' &&
-    typeof value['title'] === 'string' &&
-    (value['url'] === null || typeof value['url'] === 'string') &&
-    (value['state'] === 'waiting' ||
-      value['state'] === 'resolved' ||
-      value['state'] === 'failed')
-  )
-}
-
-function hasValidOptionalUntilDoneTargets(
-  value: Record<string, unknown>,
-): boolean {
-  const targets = value['targets']
-  const setAt = value['setAt']
-  if (targets === undefined && setAt === undefined) return true
-  return (
-    Array.isArray(targets) &&
-    targets.every(isUntilDoneTarget) &&
-    typeof setAt === 'string'
   )
 }
 

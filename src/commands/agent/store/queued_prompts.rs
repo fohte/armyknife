@@ -68,6 +68,13 @@ pub(crate) fn record_watch_web_later_until_done_event_delivery_from(
     )
 }
 
+pub(crate) fn watch_web_later_until_done_events_from(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<Vec<WatchWebActionEventData>> {
+    database::watch_web_later_until_done_events(sessions_dir, session_id)
+}
+
 pub(crate) fn watch_web_launch_session_id(launch_id: &str) -> String {
     format!("watch-web-launch:{launch_id}")
 }

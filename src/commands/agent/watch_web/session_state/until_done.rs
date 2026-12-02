@@ -27,7 +27,7 @@ pub(super) async fn set_later(
     let targets = normalize_targets(request_targets)?;
     let sessions_dir = sessions_dir(state)?;
     if session.engine == Engine::Claude {
-        let question_request_ids = later_until_done::pending_question_request_ids(
+        let question_requests = later_until_done::pending_question_request_ids(
             &session,
             &sessions_dir,
         )
@@ -36,7 +36,7 @@ pub(super) async fn set_later(
             tracing::warn!(%error, session_id = %id, "failed to inspect current AskUserQuestion requests");
             LaterError::new(StatusCode::BAD_GATEWAY)
         })?;
-        if already_sent_for_question(&sessions_dir, id, &question_request_ids)? {
+        if already_sent_for_question(&sessions_dir, id, &question_requests)? {
             later_until_done::resolve_pending_questions(&session, &sessions_dir)
                 .await
                 .map_err(|error| {
@@ -101,7 +101,7 @@ pub(super) async fn set_later(
         }
     };
     if fresh_session.engine == Engine::Claude {
-        let question_request_ids = match later_until_done::pending_question_request_ids(
+        let question_requests = match later_until_done::pending_question_request_ids(
             &fresh_session,
             &sessions_dir,
         )
@@ -114,8 +114,7 @@ pub(super) async fn set_later(
                 return Err(LaterError::new(StatusCode::BAD_GATEWAY));
             }
         };
-        let already_sent = match already_sent_for_question(&sessions_dir, id, &question_request_ids)
-        {
+        let already_sent = match already_sent_for_question(&sessions_dir, id, &question_requests) {
             Ok(already_sent) => already_sent,
             Err(error) => {
                 rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
@@ -143,6 +142,7 @@ pub(super) async fn set_later(
     let event_data = store::WatchWebActionEventData {
         targets: event_targets,
         set_at: state.clock.now(),
+        attempted_question_request_ids: Vec::new(),
         sent_question_request_ids: Vec::new(),
         recorded_without_delivery: false,
     };
@@ -188,25 +188,29 @@ fn normalize_targets(targets: &[String]) -> Result<Vec<String>, LaterError> {
 fn already_sent_for_question(
     sessions_dir: &std::path::Path,
     session_id: &str,
-    request_ids: &[String],
+    requests: &[(String, bool)],
 ) -> Result<bool, LaterError> {
-    if request_ids.is_empty() {
+    if requests.is_empty() {
         return Ok(false);
     }
-    let request_ids = request_ids
-        .iter()
-        .map(String::as_str)
-        .collect::<HashSet<_>>();
-    let prompts = store::watch_web_queued_prompts_from(sessions_dir, session_id)
+    let events = store::watch_web_later_until_done_events_from(sessions_dir, session_id)
         .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?;
-    Ok(prompts.iter().any(|prompt| {
-        prompt.action_event_kind == Some(store::WatchWebActionEventKind::LaterUntilDone)
-            && prompt.action_event_data.as_ref().is_some_and(|event| {
-                event
-                    .sent_question_request_ids
-                    .iter()
-                    .any(|request_id| request_ids.contains(request_id.as_str()))
-            })
+    let sent_request_ids = events
+        .iter()
+        .flat_map(|event| event.sent_question_request_ids.iter().map(String::as_str))
+        .collect::<HashSet<_>>();
+    let answered_attempt_ids = events
+        .iter()
+        .flat_map(|event| {
+            event
+                .attempted_question_request_ids
+                .iter()
+                .map(String::as_str)
+        })
+        .collect::<HashSet<_>>();
+    Ok(requests.iter().all(|(request_id, pending)| {
+        sent_request_ids.contains(request_id.as_str())
+            || (!pending && answered_attempt_ids.contains(request_id.as_str()))
     }))
 }
 

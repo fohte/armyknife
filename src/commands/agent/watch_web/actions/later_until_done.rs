@@ -11,7 +11,7 @@ use super::ActionRuntime;
 use super::messages::{QueuedPromptDelivery, send_queued_prompt};
 use super::runtime::LiveActionRuntime;
 
-type PendingQuestionRequest = (String, String);
+type PendingQuestionRequest = (String, String, bool);
 
 pub(in crate::commands::agent::watch_web) async fn send_stop_message(
     session: Session,
@@ -30,7 +30,7 @@ pub(in crate::commands::agent::watch_web) async fn send_stop_message(
 async fn send_stop_message_with_runtime(
     session: Session,
     sessions_dir: PathBuf,
-    event_data: store::WatchWebActionEventData,
+    mut event_data: store::WatchWebActionEventData,
     runtime: Arc<dyn ActionRuntime>,
 ) -> Result<(), UntilDoneStopError> {
     if session.sweep_signaled || session.status == SessionStatus::Ended {
@@ -67,6 +67,10 @@ async fn send_stop_message_with_runtime(
         .map_err(|error| UntilDoneStopError::Delivery(error.into()))?
         .map_err(UntilDoneStopError::Delivery)?;
     } else {
+        event_data.attempted_question_request_ids = pending_questions
+            .iter()
+            .map(|(_, request_id, _)| request_id.clone())
+            .collect();
         let marker = if session.engine == Engine::Claude {
             let marker_session_id = session.session_id.clone();
             let marker_sessions_dir = sessions_dir.clone();
@@ -106,11 +110,11 @@ async fn send_stop_message_with_runtime(
             let mut delivered_event_data = event_data;
             delivered_event_data.sent_question_request_ids = pending_questions
                 .iter()
-                .map(|(_, request_id)| request_id.clone())
+                .map(|(_, request_id, _)| request_id.clone())
                 .collect();
             let delivered_session_id = session.session_id.clone();
             let delivered_sessions_dir = sessions_dir.clone();
-            tokio::task::spawn_blocking(move || {
+            match tokio::task::spawn_blocking(move || {
                 store::record_watch_web_later_until_done_event_delivery_from(
                     &delivered_sessions_dir,
                     &delivered_session_id,
@@ -119,8 +123,19 @@ async fn send_stop_message_with_runtime(
                 )
             })
             .await
-            .map_err(|error| UntilDoneStopError::Committed(error.into()))?
-            .map_err(UntilDoneStopError::Committed)?;
+            {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => tracing::warn!(
+                    %error,
+                    session_id = %session.session_id,
+                    "failed to record delivered Later question request IDs"
+                ),
+                Err(error) => tracing::warn!(
+                    %error,
+                    session_id = %session.session_id,
+                    "failed to record delivered Later question request IDs"
+                ),
+            }
         }
     }
     if session.engine == Engine::Claude && !pending_questions.is_empty() {
@@ -142,11 +157,11 @@ pub(in crate::commands::agent::watch_web) async fn resolve_pending_questions(
 pub(in crate::commands::agent::watch_web) async fn pending_question_request_ids(
     session: &Session,
     sessions_dir: &Path,
-) -> Result<Vec<String>> {
+) -> Result<Vec<(String, bool)>> {
     Ok(question_requests(session, sessions_dir, false)
         .await?
         .into_iter()
-        .map(|(_, request_id)| request_id)
+        .map(|(_, request_id, pending)| (request_id, pending))
         .collect())
 }
 
@@ -172,14 +187,22 @@ async fn question_requests(
         })
         .map(|(agent_key, request_id)| (agent_key.clone(), request_id.clone()))
         .collect::<Vec<_>>();
+    if pending_permission_requests.is_empty() {
+        return Ok(Vec::new());
+    }
     let session_id = session.session_id.clone();
     let sessions_dir = sessions_dir.to_path_buf();
     tokio::task::spawn_blocking(move || -> Result<Vec<PendingQuestionRequest>> {
         let mut pending_questions = Vec::new();
-        for (agent_key, request_id) in pending_permission_requests {
-            let Some(request) =
-                store::permission_request_data(&sessions_dir, &session_id, &request_id)?
-            else {
+        let requests = store::permission_request_data_for_agents(
+            &sessions_dir,
+            &session_id,
+            &pending_permission_requests,
+        )?;
+        for ((agent_key, request_id), request) in
+            pending_permission_requests.into_iter().zip(requests)
+        {
+            let Some(request) = request else {
                 continue;
             };
             if request.tool_name.as_deref() != Some("AskUserQuestion")
@@ -187,7 +210,7 @@ async fn question_requests(
             {
                 continue;
             }
-            pending_questions.push((agent_key, request_id));
+            pending_questions.push((agent_key, request_id, request.pending));
         }
         Ok(pending_questions)
     })
@@ -202,28 +225,20 @@ async fn resolve_question_requests(
     let session_id = session.session_id.clone();
     let sessions_dir = sessions_dir.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        for (agent_key, request_id) in pending_questions {
-            let Some(request) =
-                store::permission_request_data(&sessions_dir, &session_id, &request_id)?
-            else {
-                continue;
-            };
-            if !request.pending || request.tool_name.as_deref() != Some("AskUserQuestion") {
-                continue;
-            }
-            store::resolve_permission_request_with_answers(
-                &sessions_dir,
-                &session_id,
-                &agent_key,
-                &request_id,
-                &store::PermissionRequestDecision::Deny {
-                    message: "The user asked the session to wait in Later.".to_owned(),
-                    interrupt: false,
-                },
-                None,
-            )?;
-        }
-        Ok::<(), anyhow::Error>(())
+        let requests = pending_questions
+            .into_iter()
+            .map(|(agent_key, request_id, _)| (agent_key, request_id))
+            .collect::<Vec<_>>();
+        store::resolve_permission_requests_with_answers(
+            &sessions_dir,
+            &session_id,
+            &requests,
+            &store::PermissionRequestDecision::Deny {
+                message: "The user asked the session to wait in Later.".to_owned(),
+                interrupt: false,
+            },
+            None,
+        )
     })
     .await??;
     Ok(())

@@ -59,7 +59,8 @@ pub(crate) use permission_denied::{
 pub(crate) use permission_requests::{
     PermissionRequestData, PermissionRequestDecision, PermissionRequestResolution,
     PermissionRequestWait, PermissionRequestWaiter, permission_request_data,
-    resolve_permission_request, resolve_permission_request_with_answers,
+    permission_request_data_for_agents, resolve_permission_request,
+    resolve_permission_request_with_answers, resolve_permission_requests_with_answers,
 };
 #[cfg(test)]
 pub(crate) use proposals::resolve_agent_proposal;
@@ -72,6 +73,7 @@ pub(crate) use queued_prompts::{
     WatchWebActionEventData, WatchWebActionEventKind, WatchWebQueuedAttachment,
     WatchWebQueuedPrompt, WatchWebWaitTarget, WatchWebWaitTargetKind,
     insert_watch_web_later_until_done_event, record_watch_web_later_until_done_event_delivery,
+    watch_web_later_until_done_events,
 };
 pub(crate) use queued_prompts::{
     delete_watch_web_queued_prompts, insert_watch_web_queued_prompt,
