@@ -120,8 +120,15 @@ jobs:
         if: steps.lefthook.outcome == 'failure'
         run: exit 1
 
+<<<<<<< before updating
       - name: Regenerate config schema
         run: cargo run -p config-schema-gen -- docs/config-schema.json
+||||||| last update
+=======
+      - name: Run Rust Clippy
+        if: ${{ !cancelled() && steps.lefthook.outcome != 'skipped' }}
+        run: cargo clippy --all-targets -- -D warnings
+>>>>>>> after updating
 
   unit-test-run:
     if: "!contains(github.event.head_commit.added, '.github/workflows/bootstrap.yml')"
