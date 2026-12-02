@@ -173,7 +173,14 @@ it('refreshes ancestors when a child with pending cards leaves the feed', () => 
   act(() => {
     recordSessionChanges?.(
       [childSession.id],
-      [{ ...childSession, pendingCardRevision: 'pending-cards' }],
+      [
+        {
+          ...childSession,
+          category: 'done',
+          isEnded: true,
+          pendingCardRevision: 'pending-cards',
+        },
+      ],
     )
   })
   act(() => {

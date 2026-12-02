@@ -530,6 +530,9 @@ async fn list_sessions<S: SessionSource>(
                     && !snapshot.closed_session_ids.contains(&session.session_id)
                     && (recent_ended_session_ids.contains(&session.session_id)
                         || snapshot
+                            .unanswered_proposal_titles
+                            .contains_key(&session.session_id)
+                        || snapshot
                             .unanswered_todo_titles
                             .contains_key(&session.session_id)
                         || snapshot
@@ -1420,6 +1423,7 @@ mod tests {
     struct UpdatingTestSessionSource {
         source: TestSessionSource,
         snapshot_count: Arc<AtomicUsize>,
+        resolved_proposal_session_id: Option<String>,
     }
 
     impl SessionSource for UpdatingTestSessionSource {
@@ -1444,6 +1448,10 @@ mod tests {
                 snapshot
                     .session_revisions
                     .insert("child-session".to_string(), 1);
+                if let Some(session_id) = &self.resolved_proposal_session_id {
+                    snapshot.unanswered_proposal_titles.remove(session_id);
+                    snapshot.pending_card_revisions.remove(session_id);
+                }
             }
             Ok(snapshot)
         }
@@ -3524,6 +3532,7 @@ mod tests {
             router_with_source(UpdatingTestSessionSource {
                 source,
                 snapshot_count: Arc::new(AtomicUsize::new(0)),
+                resolved_proposal_session_id: None,
             }),
         );
 
@@ -4273,6 +4282,78 @@ mod tests {
         expected["sessions"][0]["isEnded"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn ended_session_with_pending_proposal_updates_feed_after_resolution(
+        mut source: TestSessionSource,
+    ) {
+        source.sessions.clear();
+        source.all_sessions.truncate(1);
+        source.all_sessions[0].status = SessionStatus::Ended;
+        source
+            .unanswered_proposal_titles
+            .insert("child-session".to_string(), "Sample proposal".to_string());
+        source.pending_card_revisions.insert(
+            "child-session".to_string(),
+            "pending-proposal-signature".to_string(),
+        );
+
+        let router = Router::new().nest(
+            "/api",
+            router_with_source(UpdatingTestSessionSource {
+                source,
+                snapshot_count: Arc::new(AtomicUsize::new(0)),
+                resolved_proposal_session_id: Some("child-session".to_string()),
+            }),
+        );
+        let (full_status, full) = sessions_request(&router, "/api/sessions").await;
+        let token = full["token"].as_str().unwrap().to_string();
+        let (delta_status, _, _, delta) = session_delta(&router, &token).await;
+        let mut full_without_token = full.clone();
+        full_without_token.as_object_mut().unwrap().remove("token");
+
+        let mut expected_full = expected_response(
+            "needs_action",
+            Some("1970-01-01T01:18:20Z"),
+            true,
+            ExpectedSessionDetails {
+                kind: Some("Proposal"),
+                category_when_not_later: "needs_action",
+                is_paused: false,
+                unread: false,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+        expected_full["sessions"][0]["preview"] = serde_json::json!("Sample proposal");
+        expected_full["sessions"][0]["isEnded"] = serde_json::json!(true);
+        expected_full["sessions"][0]["pendingCardRevision"] =
+            serde_json::json!("pending-proposal-signature");
+
+        assert_eq!(
+            (full_status, full_without_token, delta_status, delta),
+            (
+                StatusCode::OK,
+                expected_full,
+                StatusCode::OK,
+                serde_json::json!({
+                    "mode": "delta",
+                    "revision": 8,
+                    "updatedSessions": [],
+                    "removedSessionIds": ["child-session"],
+                    "sessionOrder": [],
+                }),
+            ),
+        );
     }
 
     #[rstest]
