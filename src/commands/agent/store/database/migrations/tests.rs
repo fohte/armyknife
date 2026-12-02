@@ -1009,6 +1009,20 @@ fn migrates_session_database_after_migration_order_change(
 
     let connection = super::super::open_connection(temp_dir.path())
         .expect("legacy and partially migrated databases should migrate");
+    connection
+        .execute_batch(indoc! {"
+            INSERT INTO sessions (session_id, data, rev)
+                VALUES ('fixture-session-migration', '{}', 1);
+            INSERT INTO watch_web_until_done_result (
+                session_id, task_id, outcome, targets, occurred_at
+            ) VALUES (
+                'fixture-session-migration', 'fixture-task-migration', 'completed', '[]', '2026-01-01T00:00:00Z'
+            );
+            INSERT INTO watch_web_until_done_needs_action (session_id, task_id)
+                VALUES ('fixture-session-migration', 'fixture-task-migration');
+            DELETE FROM sessions WHERE session_id = 'fixture-session-migration';
+        "})
+        .expect("until-done records should be removed with their session");
     let actual = connection
         .query_row(
             indoc! {"
@@ -1022,7 +1036,9 @@ fn migrates_session_database_after_migration_order_change(
                     EXISTS(SELECT 1 FROM pragma_table_info('watch_web_session_state') WHERE name = 'until_done_message_sent_at'),
                     EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'watch_web_session_state_until_done_task_id'),
                     EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_review_state'),
-                    EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'agent_review_state_delete_session')
+                    EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'agent_review_state_delete_session'),
+                    (SELECT COUNT(*) FROM watch_web_until_done_result WHERE session_id = 'fixture-session-migration'),
+                    (SELECT COUNT(*) FROM watch_web_until_done_needs_action WHERE session_id = 'fixture-session-migration')
             "},
             [],
             |row| {
@@ -1037,6 +1053,8 @@ fn migrates_session_database_after_migration_order_change(
                     row.get::<_, bool>(7)?,
                     row.get::<_, bool>(8)?,
                     row.get::<_, bool>(9)?,
+                    row.get::<_, i64>(10)?,
+                    row.get::<_, i64>(11)?,
                 ))
             },
         )
@@ -1051,8 +1069,10 @@ fn migrates_session_database_after_migration_order_change(
     assert_eq!(
         actual,
         (
-            (true, true, true, true, true, true, true, true, true, true),
-            current_version()
+            (
+                true, true, true, true, true, true, true, true, true, true, 0, 0
+            ),
+            current_version(),
         ),
     );
 }

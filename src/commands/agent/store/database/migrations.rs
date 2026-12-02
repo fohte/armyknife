@@ -24,6 +24,32 @@ CREATE TRIGGER agent_file_delete_session
         DELETE FROM agent_file WHERE session_id = OLD.session_id;
     END;";
 
+const WATCH_WEB_UNTIL_DONE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS watch_web_until_done_result (
+    id INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    targets TEXT NOT NULL,
+    occurred_at TEXT NOT NULL,
+    reason TEXT
+);
+CREATE INDEX IF NOT EXISTS watch_web_until_done_result_session_id_id
+    ON watch_web_until_done_result (session_id, id);
+CREATE TRIGGER IF NOT EXISTS watch_web_until_done_result_delete_session
+    AFTER DELETE ON sessions
+    BEGIN
+        DELETE FROM watch_web_until_done_result WHERE session_id = OLD.session_id;
+    END;
+CREATE TABLE IF NOT EXISTS watch_web_until_done_needs_action (
+    session_id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS watch_web_until_done_needs_action_delete_session
+    AFTER DELETE ON sessions
+    BEGIN
+        DELETE FROM watch_web_until_done_needs_action WHERE session_id = OLD.session_id;
+    END;";
+
 static MIGRATION_ENTRIES: [M<'static>; 47] = [
     M::up(
         "CREATE TABLE sessions (
@@ -360,33 +386,7 @@ static MIGRATION_ENTRIES: [M<'static>; 47] = [
          ADD COLUMN until_done_targets TEXT;",
     ),
     M::up("ALTER TABLE watch_web_queued_prompt ADD COLUMN action_event_data TEXT;"),
-    M::up(
-        "CREATE TABLE watch_web_until_done_result (
-            id INTEGER PRIMARY KEY,
-            session_id TEXT NOT NULL,
-            task_id TEXT NOT NULL,
-            outcome TEXT NOT NULL,
-            targets TEXT NOT NULL,
-            occurred_at TEXT NOT NULL,
-            reason TEXT
-        );
-        CREATE INDEX watch_web_until_done_result_session_id_id
-            ON watch_web_until_done_result (session_id, id);
-        CREATE TRIGGER watch_web_until_done_result_delete_session
-            AFTER DELETE ON sessions
-            BEGIN
-                DELETE FROM watch_web_until_done_result WHERE session_id = OLD.session_id;
-            END;
-        CREATE TABLE watch_web_until_done_needs_action (
-            session_id TEXT PRIMARY KEY,
-            task_id TEXT NOT NULL
-        );
-        CREATE TRIGGER watch_web_until_done_needs_action_delete_session
-            AFTER DELETE ON sessions
-            BEGIN
-                DELETE FROM watch_web_until_done_needs_action WHERE session_id = OLD.session_id;
-            END;",
-    ),
+    M::up(WATCH_WEB_UNTIL_DONE_SCHEMA),
     M::up(
         "ALTER TABLE watch_web_session_state
          ADD COLUMN until_done_message_id TEXT;
@@ -411,34 +411,8 @@ static MIGRATION_ENTRIES: [M<'static>; 47] = [
                 DELETE FROM agent_review_state WHERE session_id = OLD.session_id;
             END;",
     ),
-    // Databases from the reordered migration sequence can skip this schema while advancing user_version.
-    M::up(
-        "CREATE TABLE IF NOT EXISTS watch_web_until_done_result (
-            id INTEGER PRIMARY KEY,
-            session_id TEXT NOT NULL,
-            task_id TEXT NOT NULL,
-            outcome TEXT NOT NULL,
-            targets TEXT NOT NULL,
-            occurred_at TEXT NOT NULL,
-            reason TEXT
-        );
-        CREATE INDEX IF NOT EXISTS watch_web_until_done_result_session_id_id
-            ON watch_web_until_done_result (session_id, id);
-        CREATE TRIGGER IF NOT EXISTS watch_web_until_done_result_delete_session
-            AFTER DELETE ON sessions
-            BEGIN
-                DELETE FROM watch_web_until_done_result WHERE session_id = OLD.session_id;
-            END;
-        CREATE TABLE IF NOT EXISTS watch_web_until_done_needs_action (
-            session_id TEXT PRIMARY KEY,
-            task_id TEXT NOT NULL
-        );
-        CREATE TRIGGER IF NOT EXISTS watch_web_until_done_needs_action_delete_session
-            AFTER DELETE ON sessions
-            BEGIN
-                DELETE FROM watch_web_until_done_needs_action WHERE session_id = OLD.session_id;
-            END;",
-    ),
+    // A prior migration sequence may advance user_version without creating these tables.
+    M::up(WATCH_WEB_UNTIL_DONE_SCHEMA),
 ];
 
 static MIGRATIONS: LazyLock<Migrations<'static>> =
