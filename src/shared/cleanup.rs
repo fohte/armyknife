@@ -601,6 +601,7 @@ mod tests {
         let proposals = store::agent_proposals_from(sessions_dir.path(), &session.session_id)
             .expect("proposals should remain queryable");
         let session_ids = vec![session.session_id];
+        let read_store = store::WatchWebReadStore::open(sessions_dir.path());
         assert_eq!(
             (
                 todos
@@ -626,9 +627,11 @@ mod tests {
                         )
                     })
                     .collect::<Vec<_>>(),
-                store::incomplete_agent_todo_titles_from(sessions_dir.path(), &session_ids)
+                read_store
+                    .incomplete_agent_todo_titles(&session_ids)
                     .expect("incomplete todo titles should be queryable"),
-                store::unanswered_agent_proposal_bodies_from(sessions_dir.path(), &session_ids)
+                read_store
+                    .unanswered_agent_proposal_bodies(&session_ids)
                     .expect("unanswered proposal bodies should be queryable"),
             ),
             (

@@ -61,6 +61,7 @@ mod tests {
                 vibe_mode: crate::commands::agent::vibe::VibeState::RepoDisabled,
             },
             is_paused: false,
+            is_ended: None,
             activity_status: if category == SessionCategory::InProgress {
                 SessionActivityStatus::Working
             } else {

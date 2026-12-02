@@ -34,6 +34,15 @@ impl SessionStoreWatcher {
         sessions_dir: &Path,
         start: impl FnOnce(&Path) -> notify::Result<Self>,
     ) -> Option<Self> {
+        if let Err(error) = std::fs::create_dir_all(sessions_dir) {
+            tracing::warn!(
+                %error,
+                path = %sessions_dir.display(),
+                "failed to create session store directory; revisions will refresh on connection and web UI relays will sync only at startup or retry deadlines"
+            );
+            return None;
+        }
+
         match start(sessions_dir) {
             Ok(watcher) => Some(watcher),
             Err(error) => {
@@ -113,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_watcher_unavailable_when_a_missing_sessions_dir_cannot_be_watched() {
+    fn creates_missing_sessions_dir_before_starting_watcher() {
         let temp_dir = tempfile::tempdir().expect("temporary directory should be created");
         let sessions_dir = temp_dir.path().join("sessions");
         let started_before_directory_existed = std::cell::Cell::new(false);
@@ -129,7 +138,7 @@ mod tests {
                 started_before_directory_existed.get(),
                 sessions_dir.exists(),
             ),
-            (true, true, false),
+            (true, false, true),
         );
     }
 }

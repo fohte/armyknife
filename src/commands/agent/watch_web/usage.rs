@@ -16,15 +16,26 @@ pub(super) trait UsageSource: Clone + Send + Sync + 'static {
     fn load(&self) -> impl Future<Output = anyhow::Result<UsageResponse>> + Send;
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct LiveUsageSource {
+    store: store::WatchWebReadStore,
     transcript_cache: Arc<Mutex<codex::TranscriptCache>>,
+}
+
+impl LiveUsageSource {
+    pub(super) fn new(store: store::WatchWebReadStore) -> Self {
+        Self {
+            store,
+            transcript_cache: Arc::default(),
+        }
+    }
 }
 
 impl UsageSource for LiveUsageSource {
     async fn load(&self) -> anyhow::Result<UsageResponse> {
+        let store = self.store.clone();
         let transcript_cache = Arc::clone(&self.transcript_cache);
-        tokio::task::spawn_blocking(move || load_usage_response(&transcript_cache)).await?
+        tokio::task::spawn_blocking(move || load_usage_response(&store, &transcript_cache)).await?
     }
 }
 
@@ -267,12 +278,12 @@ pub(super) fn no_updates_subscription() -> UsageSubscription {
 }
 
 fn load_usage_response(
+    read_store: &store::WatchWebReadStore,
     transcript_cache: &Mutex<codex::TranscriptCache>,
 ) -> anyhow::Result<UsageResponse> {
-    let sessions_dir = store::sessions_dir()?;
-    let sessions = store::list_all_sessions_from(&sessions_dir)?;
-    let stored_usage = store::usage_snapshots_from(&sessions_dir)?;
-    let stored_quotas = store::engine_quotas_from(&sessions_dir)?;
+    let sessions = read_store.list_all_sessions()?;
+    let stored_usage = read_store.usage_snapshots()?;
+    let stored_quotas = read_store.engine_quotas()?;
     let codex_quota = crate::shared::dirs::codex_home_dir()
         .as_deref()
         .map(codex::read_latest_quota_from)

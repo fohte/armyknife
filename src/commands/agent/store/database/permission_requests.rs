@@ -118,6 +118,15 @@ pub(crate) fn permission_request_data(
         return Ok(None);
     }
     let connection = open_connection(sessions_dir)?;
+    permission_request_data_from_connection(&connection, session_id, request_id)
+}
+
+pub(super) fn permission_request_data_from_connection(
+    connection: &Connection,
+    session_id: &str,
+    request_id: &str,
+) -> Result<Option<PermissionRequestData>> {
+    super::validate_session_id(session_id)?;
     connection
         .query_row(
             "SELECT tool_name, tool_input, decision IS NULL

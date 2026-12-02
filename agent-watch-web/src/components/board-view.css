@@ -172,13 +172,22 @@
 }
 
 .board-project-repos {
-  overflow: hidden;
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 4px;
   margin: 3px 0 0;
   color: var(--aw-text-secondary);
-  font-family: var(--font-mono);
   font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.board-project-repo {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.board-project-repo:not(:last-child)::after {
+  content: ',';
 }
 
 .board-group {

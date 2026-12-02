@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 use super::open_connection;
@@ -152,6 +152,14 @@ pub(crate) fn watch_web_queued_prompts(
     }
 
     let connection = open_connection(sessions_dir)?;
+    watch_web_queued_prompts_from_connection(&connection, session_id)
+}
+
+pub(super) fn watch_web_queued_prompts_from_connection(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<Vec<WatchWebQueuedPrompt>> {
+    super::validate_session_id(session_id)?;
     let mut statement = connection.prepare(
         "SELECT id, message_id, content, attachments, action_event_kind, resolved, receiver_pid, sent_at
          FROM watch_web_queued_prompt
@@ -304,15 +312,14 @@ mod tests {
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
-    use super::super::peer_out_messages::{
-        insert_watch_web_peer_out_message, watch_web_peer_out_messages,
-    };
+    use super::super::peer_out_messages::insert_watch_web_peer_out_message;
     use super::{
         WatchWebActionEventKind, WatchWebQueuedAttachment, WatchWebQueuedPrompt,
         delete_watch_web_queued_prompts, insert_watch_web_queued_prompt,
         mark_watch_web_queued_prompts_resolved, watch_web_queued_prompt_message_id_exists,
         watch_web_queued_prompts,
     };
+    use crate::commands::agent::store::WatchWebReadStore;
 
     #[fixture]
     fn sessions_dir() -> TempDir {
@@ -635,11 +642,14 @@ mod tests {
             Some(&sessions_dir.path().join("attachments")),
         )
         .unwrap();
+        let read_store = WatchWebReadStore::open(sessions_dir.path());
 
         assert_eq!(
             (
                 watch_web_queued_prompts(sessions_dir.path(), &session.session_id).unwrap(),
-                watch_web_peer_out_messages(sessions_dir.path(), &session.session_id).unwrap(),
+                read_store
+                    .watch_web_peer_out_messages(&session.session_id)
+                    .unwrap(),
             ),
             (Vec::<WatchWebQueuedPrompt>::new(), Vec::new(),),
         );
