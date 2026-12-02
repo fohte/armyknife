@@ -9,10 +9,11 @@ import {
   X,
 } from 'lucide-react'
 
+import { formatCloseFailureSummary } from '#async-action-close-summary'
 import { type AsyncAction } from '#async-action-feedback'
 import { copyAsyncAction } from '#components/async-action-item-copy'
+import { AsyncActionItemUntilDone } from '#components/async-action-item-until-done'
 import { CloseChecksList } from '#components/close-checks-list'
-import type { CloseWorktreeChecks } from '#session-operation-types'
 
 type AsyncActionItemProps = {
   action: AsyncAction
@@ -28,29 +29,6 @@ type AsyncActionItemProps = {
   onShowOutput?: () => void
   onOpenSession?: () => void
   onCompareDraftConflict?: () => void
-}
-
-function closeFailureSummary(checks: CloseWorktreeChecks) {
-  const remaining: string[] = []
-  if (checks.files.length > 0) {
-    remaining.push(
-      `${String(checks.files.length)} uncommitted ${checks.files.length === 1 ? 'file' : 'files'}`,
-    )
-  }
-  if (checks.merged === false) remaining.push('branch not merged')
-  else if (checks.branch !== null && checks.merged === null) {
-    remaining.push('branch merge status unknown')
-  }
-  if (checks.processes.length > 0) {
-    remaining.push(
-      `${String(checks.processes.length)} running ${checks.processes.length === 1 ? 'process' : 'processes'}`,
-    )
-  } else if (checks.processInspectionUnavailable) {
-    remaining.push('process inspection unavailable')
-  }
-  return remaining.length === 0
-    ? 'The worktree is clear'
-    : `Left in the worktree: ${remaining.join(', ')}`
 }
 
 export function AsyncActionItem({
@@ -85,8 +63,6 @@ export function AsyncActionItem({
   const isRunning = text.icon === 'running'
   const isQueue = text.icon === 'queued'
   const label = form === 'line' ? text.line : text.title
-  const isUntilDoneFailure =
-    action.kind === 'until_done' && action.status === 'untilDoneFailed'
   const hasCloseChecks =
     (action.kind === 'close' || action.kind === 'discard') &&
     action.checks !== undefined
@@ -116,7 +92,7 @@ export function AsyncActionItem({
     action.kind === 'close' &&
     action.status === 'closeFailed' &&
     action.checks !== undefined
-      ? closeFailureSummary(action.checks)
+      ? formatCloseFailureSummary(action.checks)
       : undefined
   const launchInitialMessage = action.initialMessage?.split(/\r?\n/u)[0]
   return (
@@ -137,23 +113,12 @@ export function AsyncActionItem({
       />
       <div className="async-action-item-content">
         {action.kind === 'until_done' && form !== 'line' ? (
-          <div className="async-action-heading">
-            <strong>{label}</strong>
-            {form === 'row' && onOpenSession !== undefined ? (
-              <button
-                aria-label={`Open session: ${action.sessionTitle}`}
-                className="async-action-session-link"
-                type="button"
-                onClick={onOpenSession}
-              >
-                {action.sessionTitle}
-              </button>
-            ) : (
-              <span className="async-action-session">
-                {action.sessionTitle}
-              </span>
-            )}
-          </div>
+          <AsyncActionItemUntilDone
+            action={action}
+            form={form}
+            onOpenSession={onOpenSession}
+            onDetails={onDetails}
+          />
         ) : (
           <strong>{label}</strong>
         )}
@@ -185,10 +150,14 @@ export function AsyncActionItem({
             Stopped after 30 s.
           </span>
         ) : null}
-        {action.message !== undefined ? <span>{action.message}</span> : null}
+        {(action.kind !== 'until_done' || form === 'line') &&
+        action.message !== undefined ? (
+          <span>{action.message}</span>
+        ) : null}
         {closeSummary !== undefined && form !== 'row' ? (
           <span className="async-action-close-summary">{closeSummary}</span>
         ) : action.error !== undefined &&
+          (action.kind !== 'until_done' || form === 'line') &&
           (!hasCloseChecks || action.status === 'deleteFailed') ? (
           <span className="async-action-error">{action.error}</span>
         ) : null}
@@ -365,33 +334,14 @@ export function AsyncActionItem({
             </button>
           </div>
         ) : null}
-        {((action.kind === 'launch' && action.status === 'launched') ||
-          (action.kind === 'until_done' &&
-            (action.status === 'untilDoneResumed' ||
-              action.status === 'untilDoneFailed'))) &&
+        {action.kind === 'launch' &&
+        action.status === 'launched' &&
         form !== 'line' &&
         onOpenSession !== undefined ? (
-          <div
-            className={`async-action-controls${action.kind === 'until_done' ? ` async-action-controls--until-done-${isUntilDoneFailure ? 'failed' : 'resumed'}` : ''}`}
-          >
-            <button
-              type="button"
-              aria-label={
-                action.kind === 'until_done' ? 'Open the session' : undefined
-              }
-              onClick={onOpenSession}
-            >
+          <div className="async-action-controls">
+            <button type="button" onClick={onOpenSession}>
               Open
             </button>
-            {isUntilDoneFailure && onDetails !== undefined ? (
-              <button
-                type="button"
-                aria-label="Details in Activity"
-                onClick={onDetails}
-              >
-                Details
-              </button>
-            ) : null}
           </div>
         ) : null}
         {isFailure &&

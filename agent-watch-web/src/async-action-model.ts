@@ -90,6 +90,10 @@ export type UntilDoneActionRecord = Pick<
   onOpenSession: () => void
 }
 
+export type RecordUntilDoneActionsOptions = {
+  showToast?: boolean
+}
+
 export type AsyncActionOutcome =
   | { status: 'reviewDocumentActionSucceeded' }
   | {

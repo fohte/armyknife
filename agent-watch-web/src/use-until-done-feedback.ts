@@ -2,6 +2,7 @@ import { useCallback, useRef } from 'react'
 
 import type {
   AsyncActionOutcome,
+  RecordUntilDoneActionsOptions,
   StartAsyncActionOptions,
   UntilDoneActionRecord,
 } from '#async-action-feedback'
@@ -9,7 +10,10 @@ import type { Session, UntilDoneResult, UntilDoneTarget } from '#types'
 
 type UseUntilDoneFeedbackOptions = {
   startAsyncAction: (options: StartAsyncActionOptions) => number
-  recordUntilDoneActions?: (records: readonly UntilDoneActionRecord[]) => void
+  recordUntilDoneActions?: (
+    records: readonly UntilDoneActionRecord[],
+    options?: RecordUntilDoneActionsOptions,
+  ) => void
   openSession: (sessionId: string) => void
 }
 
@@ -26,6 +30,7 @@ export function useUntilDoneFeedback({
   return useCallback(
     (sessions: readonly Session[]) => {
       const activityRecords: UntilDoneActionRecord[] = []
+      const newResultRecords: UntilDoneActionRecord[] = []
 
       for (const session of sessions) {
         const result = session.untilDoneResult
@@ -62,6 +67,16 @@ export function useUntilDoneFeedback({
           continue
         }
 
+        newResultRecords.push(record)
+      }
+
+      recordUntilDoneActions?.(activityRecords)
+      if (recordUntilDoneActions !== undefined) {
+        recordUntilDoneActions(newResultRecords, { showToast: true })
+        return
+      }
+
+      for (const record of newResultRecords) {
         const outcome: AsyncActionOutcome =
           record.status === 'untilDoneResumed'
             ? { status: 'untilDoneResumed' }
@@ -79,8 +94,6 @@ export function useUntilDoneFeedback({
           onOpenSession: record.onOpenSession,
         })
       }
-
-      recordUntilDoneActions?.(activityRecords)
     },
     [recordUntilDoneActions, startAsyncAction],
   )
@@ -121,8 +134,5 @@ function untilDoneTargetReference(target: UntilDoneTarget): string {
       : `Issue #${number}`
   }
 
-  const taskId = /(\d+)$/u.exec(target.reference)?.[1]
-  return taskId === undefined
-    ? target.title || target.reference
-    : `tq #${taskId}`
+  return target.title || target.reference
 }

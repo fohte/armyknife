@@ -7,7 +7,7 @@ import {
   useAsyncActionStarter,
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
-import type { Session, UntilDoneResult } from '#types'
+import type { Session, UntilDoneResult, UntilDoneTarget } from '#types'
 import { useUntilDoneFeedback } from '#use-until-done-feedback'
 
 let container: HTMLDivElement
@@ -52,9 +52,12 @@ function FeedbackHarness({
   )
 }
 
-function session(untilDoneResult?: UntilDoneResult): Session {
+function session(
+  untilDoneResult?: UntilDoneResult,
+  id = 'example-session',
+): Session {
   return {
-    id: 'example-session',
+    id,
     category: 'later',
     isPaused: true,
     kind: null,
@@ -76,6 +79,7 @@ function result(
   outcome: UntilDoneResult['outcome'],
   occurredAt: string,
   reason?: string,
+  target?: UntilDoneTarget,
 ): UntilDoneResult {
   const targetReference =
     'https://github.com/example-org/example-service/pull/42'
@@ -83,7 +87,7 @@ function result(
     outcome,
     taskId: 'example-task',
     targets: [
-      {
+      target ?? {
         id: targetReference,
         kind: 'github_pull_request',
         reference: targetReference,
@@ -167,6 +171,52 @@ it('shows the failure reason in the toast', async () => {
     'Wait failed · PR #42\nThe example request was closed without merging.\nOpen\nDetails',
   )
 })
+
+it.each([
+  {
+    name: 'GitHub issue target',
+    target: {
+      id: 'https://github.com/example-org/example-service/issues/43',
+      kind: 'github_issue',
+      reference: 'https://github.com/example-org/example-service/issues/43',
+      title: 'Example issue',
+      url: 'https://github.com/example-org/example-service/issues/43',
+      state: 'resolved',
+    } satisfies UntilDoneTarget,
+    expected: 'Resumed · Issue #43 was closed',
+  },
+  {
+    name: 'TQ task target',
+    target: {
+      id: 'task-uuid-2',
+      kind: 'tq_task',
+      reference: 'task-uuid-2',
+      title: 'Example task',
+      url: null,
+      state: 'resolved',
+    } satisfies UntilDoneTarget,
+    expected: 'Resumed · Example task was completed',
+  },
+])(
+  '$name uses the awaited target in the toast heading',
+  async ({ target, expected }) => {
+    await render(true, [session()])
+    await render(true, [
+      session(
+        result(
+          'resumed',
+          new Date(Date.now() + 1_000).toISOString(),
+          undefined,
+          target,
+        ),
+      ),
+    ])
+
+    expect(
+      container.querySelector('.async-action-toast-stack strong')?.textContent,
+    ).toBe(expected)
+  },
+)
 
 it('records a result present at load in Activity without toasting it', async () => {
   await render(true, [
@@ -271,6 +321,37 @@ it('does not duplicate an Activity item for a repeated feed result', async () =>
     '.async-action-activity-list .async-action-item',
   ).length
   expect(`${String(toastCount)}\n${String(activityCount)}`).toBe('1\n1')
+})
+
+it('records multiple new results from one feed update as one toast batch', async () => {
+  await render(true, [session()])
+  await render(true, [
+    session(
+      result('resumed', new Date(Date.now() + 1_000).toISOString()),
+      'example-session-a',
+    ),
+    session(
+      result(
+        'failed',
+        new Date(Date.now() + 2_000).toISOString(),
+        'The example request failed.',
+      ),
+      'example-session-b',
+    ),
+  ])
+
+  const toastCount = container.querySelectorAll(
+    '.async-action-toast-stack .async-action-item',
+  ).length
+  await act(async () => {
+    container.querySelector('button')?.click()
+    await Promise.resolve()
+  })
+  const activityCount = container.querySelectorAll(
+    '.async-action-activity-list .async-action-item',
+  ).length
+
+  expect(`${String(toastCount)}\n${String(activityCount)}`).toBe('2\n2')
 })
 
 it('accepts a later valid timestamp after an invalid result timestamp', async () => {

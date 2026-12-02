@@ -12,6 +12,7 @@ import {
   type AsyncAction,
   type AsyncActionOutcome,
   isAsyncActionRunningStatus,
+  type RecordUntilDoneActionsOptions,
   runningStatusFor,
   type StartAsyncActionOptions,
   type UntilDoneActionRecord,
@@ -26,6 +27,7 @@ export type {
   AsyncAction,
   AsyncActionOutcome,
   AsyncActionStatus,
+  RecordUntilDoneActionsOptions,
   StartAsyncActionOptions,
   UntilDoneActionRecord,
 } from '#async-action-model'
@@ -254,7 +256,10 @@ export function AsyncActionFeedbackProvider({
   )
 
   const recordUntilDoneActions = useCallback(
-    (records: readonly UntilDoneActionRecord[]) => {
+    (
+      records: readonly UntilDoneActionRecord[],
+      options?: RecordUntilDoneActionsOptions,
+    ) => {
       if (records.length === 0) return
       const recordedActions = records.map((record): AsyncAction => {
         const id = nextId.current++
@@ -274,8 +279,23 @@ export function AsyncActionFeedbackProvider({
         }
       })
       setActions((current) => [...recordedActions, ...current])
+      if (options?.showToast !== true) return
+
+      const resumedActionIds = recordedActions
+        .filter((action) => action.status === 'untilDoneResumed')
+        .map((action) => action.id)
+      setToastIds((current) => [
+        ...recordedActions.map((action) => action.id),
+        ...current,
+      ])
+      for (const id of resumedActionIds) {
+        const timer = setTimeout(() => {
+          dismissToast(id)
+        }, AUTO_DISMISS_MS)
+        timers.current.set(id, timer)
+      }
     },
-    [],
+    [dismissToast],
   )
 
   const retry = useCallback(
