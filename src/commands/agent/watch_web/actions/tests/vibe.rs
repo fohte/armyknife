@@ -160,6 +160,7 @@ async fn codex_vibe_notifications_record_the_kind_and_normalized_event_text(
                 message_id: Some("<prompt-id>".to_owned()),
                 content: expected_event_text.to_owned(),
                 action_event_kind: Some(action_event_kind),
+                action_event_data: None,
                 attachments: Vec::new(),
                 resolved: false,
                 receiver_pid: None,

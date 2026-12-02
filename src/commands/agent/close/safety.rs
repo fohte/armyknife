@@ -7,6 +7,22 @@ use chrono::Utc;
 use super::super::bg_tasks::{self, PendingTask};
 use super::super::types::{BG_RUN_PENDING_TASK_MARKER, Session, SessionStatus, TmuxInfo};
 use super::{CloseRuntime, DraftInspection};
+use crate::shared::config::load_config_or_default;
+
+pub(super) fn configured_unknown_draft_timeout() -> Duration {
+    let config = load_config_or_default();
+    match super::super::auto_pause::parse_duration(&config.agent.auto_pause.timeout) {
+        Ok(timeout) => timeout,
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.close.auto_pause_timeout_invalid",
+                error = %error,
+                "Using the default timeout when draft state is unavailable"
+            );
+            super::DEFAULT_AUTO_PAUSE_TIMEOUT
+        }
+    }
+}
 
 pub(super) fn ensure_session_is_idle(
     session: &Session,

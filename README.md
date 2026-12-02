@@ -591,7 +591,7 @@ Claude Code session monitoring with tmux integration. The canonical command is `
 | `crit client-started --url <url> --pid <pid>`                                                    |         | Record that a crit client started waiting on a review; the wait ends when `<pid>` exits                   |
 | `bg run -- <cmd> [args...]`                                                                      |         | Run a command detached and notify this session when it finishes                                           |
 | `bg reminder-hook`                                                                               |         | Internal PostToolUse hook for Claude Code background Bash reminders                                       |
-| `sweep`                                                                                          |         | Reconcile failed or interrupted Codex turns, pause idle sessions, and close merged sessions               |
+| `sweep`                                                                                          |         | Reconcile Codex turns and orphaned sessions, pause idle sessions, and close merged sessions               |
 | `auto-compact schedule --session <id>`                                                           |         | Detached worker spawned by the Stop hook (not for direct use)                                             |
 | `window-status <window_id>`                                                                      |         | Print status symbols for the sessions in a tmux window                                                    |
 | `pane-has-paused <pane_id>`                                                                      |         | Print `1` when the pane holds a Paused Claude Code session, else empty                                    |
@@ -851,6 +851,8 @@ The command sends Ctrl+D and waits up to five seconds for the agent to exit, the
 If a session has no tmux pane information, close marks it ended without sending input to or stopping a process. Unless the session is paused or `--force` is passed, close still checks for active work and recent activity first.
 
 When a session target has living direct children, `a agent close` lists them and requires `--children close` or `--children keep`. `close` recursively closes those children; `keep` closes only the target. Omitting the choice exits with an error. No choice is needed when there are no living direct children.
+
+An orphaned Codex session without tmux pane information can also be closed without `--force` after the auto-pause timeout has elapsed and the app-server confirms its thread is unloaded and has no rollout.
 
 `new` options:
 
@@ -1131,6 +1133,8 @@ Sessions that stay in the `stopped` state for longer than the configured timeout
 
 Sweep also checks the latest app-server turn for each running Codex session. It marks failed turns as `failed` and interrupted turns as `stopped`, or `waiting` when a permission request is pending. If the app-server cannot be reached, that session is skipped for the current pass.
 
+When a running Codex session has no live pane, has exceeded `agent.auto_pause.timeout`, and the app-server rejects both turn listing and resume with the specific unloaded-thread and missing-rollout errors, sweep marks it `ended`. The sweep summary reports these sessions as `codex_orphaned`.
+
 For failed Codex turns, sweep stores the app-server error message as the session's last message so the watch-web session preview explains why the turn failed. When no error message is available, it stores a generic failure message.
 
 `a agent sweep` scans every stored session record once. On the first shutdown request for a Codex session with a recorded tmux pane, it sends Ctrl+D so Codex can restore the terminal, then falls back to SIGTERM if the process remains alive. Codex sessions without a pane and Claude Code sessions receive SIGTERM directly. Later sweeps re-send SIGTERM while the process remains alive; the status stays `stopped` until exit is confirmed. A Claude Code session with an active [Remote Control](https://code.claude.com/docs/en/remote-control) connection is never signaled, so it stays reachable from claude.ai and the mobile app; once the connection closes, it is paused like any other idle session. If sweep cannot read the connection state, it skips the session for that pass. Run sweep periodically via a launchd agent so idle sessions eventually get paused even while no hook is firing.
@@ -1308,7 +1312,7 @@ Files sent by an agent are served by `GET /api/sessions/{id}/files/{file_id}` on
 - `POST /api/sessions/{id}/read`
 - `POST /api/sessions/{id}/primary-task` with `{"taskId":"..."}` to choose the primary linked tq task
 - `POST /api/sessions/{id}/close` to close a session; send `{"keepWorktree":true}` to preserve its linked worktree. To discard worktree changes, send a `discard` object with the confirmed `path`, `branch`, `changes` (`status` and `path`), and commit SHA values. The server rechecks that current changes and unmerged commits are included in that confirmation before stopping the session and again before deletion. A changed snapshot returns `409` with `code: "close_checks_changed"` and current checks; `keepWorktree` cannot be combined with `discard`.
-- `POST /api/sessions/{id}/later` with `{"preset":"one_hour"}` (also accepts `this_evening`, `tomorrow`, `next_week`, `until_it_changes`, and `back_now`); use `{"preset":"until_done","targets":["42","https://github.com/sample-org/demo-repo/pull/18"]}` to add tq task numbers, IDs, or GitHub issue / PR URLs as blockers of the session's primary tq task. This returns `400` when the session has no linked tq task.
+- `POST /api/sessions/{id}/later` with `{"preset":"one_hour"}` (also accepts `this_evening`, `tomorrow`, `next_week`, `until_it_changes`, and `back_now`); use `{"preset":"until_done","targets":["42","https://github.com/sample-org/demo-repo/pull/18"]}` to add tq task numbers, IDs, or GitHub issue / PR URLs as blockers of the session's primary tq task. The wait is recorded as a conversation event; active sessions receive a fixed stop message after blockers are saved, and pending `AskUserQuestion` requests are answered. This returns `400` when the session has no linked tq task.
 - `POST /api/sessions/{id}/today` with `{"isToday":true}` or `{"isToday":false}`
 - `POST /api/sessions/{id}/title` with `{"title":"A fixture title"}`; an empty or whitespace-only title restores the automatic title
 
@@ -1378,6 +1382,8 @@ pnpm install --frozen-lockfile
 Run the same install command after pulling updates to replace the app in `/Applications`; it does not invoke `sudo` and requires write access to `/Applications`. The installer stages the new app before replacing the existing one and restores the previous app if the replacement fails. If it cannot remove the previous app after a successful update, it leaves a backup and prints a warning. If Agent Watch is running during an update, macOS displays a notification asking you to reopen it.
 
 The app opens the watch-web server at `http://127.0.0.1:4317`; it does not start or stop the server. If the initial page load fails, the app shows the command to start the server and retries. If an already loaded page loses the connection, watch-web reports the reconnecting state in that page and keeps its current session. The app is unsigned, so macOS may ask you to confirm the first launch.
+
+The long-task JavaScript profiler is disabled by default. To enable it, open **View > Toggle Developer Tools**, run `localStorage.setItem('agent-watch-web:freeze-profiler-enabled', 'true')` in the Console, then reload the page. To disable it, run `localStorage.removeItem('agent-watch-web:freeze-profiler-enabled')` and reload.
 
 For development, set `AGENT_WATCH_URL` to an `http://localhost` or `http://127.0.0.1` URL with the development server's port, then run `pnpm run start` from `agent-watch-desktop`.
 

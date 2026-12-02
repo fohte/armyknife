@@ -1,5 +1,61 @@
 # Changelog
 
+## [0.1.1073](https://github.com/fohte/armyknife/compare/v0.1.1072...v0.1.1073) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent:** handle orphaned Codex sessions ([#2589](https://github.com/fohte/armyknife/issues/2589)) ([97741d5](https://github.com/fohte/armyknife/commit/97741d50acc8719c89326768beb11cb898fa26c9))
+
+## [0.1.1072](https://github.com/fohte/armyknife/compare/v0.1.1071...v0.1.1072) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** reset viewport on blur ([#2586](https://github.com/fohte/armyknife/issues/2586)) ([167f61c](https://github.com/fohte/armyknife/commit/167f61c2993df6974f8a274f6b16d52c1e93a954))
+
+## [0.1.1071](https://github.com/fohte/armyknife/compare/v0.1.1070...v0.1.1071) (2026-12-02)
+
+
+### Performance Improvements
+
+* **agent-watch-web:** avoid tmux for review state ([#2585](https://github.com/fohte/armyknife/issues/2585)) ([5b9259b](https://github.com/fohte/armyknife/commit/5b9259b9c22d941b775d82ec6a7994319a7c8b41))
+
+## [0.1.1070](https://github.com/fohte/armyknife/compare/v0.1.1069...v0.1.1070) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** stop sessions in Later ([#2583](https://github.com/fohte/armyknife/issues/2583)) ([4f081cd](https://github.com/fohte/armyknife/commit/4f081cde68fd51b6926ac17c88bb1efdf6286c4f))
+
+## [0.1.1069](https://github.com/fohte/armyknife/compare/v0.1.1068...v0.1.1069) (2026-12-02)
+
+
+### Performance Improvements
+
+* **agent-watch-web:** persist review state ([#2581](https://github.com/fohte/armyknife/issues/2581)) ([2c5c928](https://github.com/fohte/armyknife/commit/2c5c928c6f45939666cbd50f50d385bc6226bdac))
+
+## [0.1.1068](https://github.com/fohte/armyknife/compare/v0.1.1067...v0.1.1068) (2026-12-02)
+
+
+### Performance Improvements
+
+* **agent-watch-web:** skip unchanged scans ([#2579](https://github.com/fohte/armyknife/issues/2579)) ([478aecd](https://github.com/fohte/armyknife/commit/478aecd79665811118258ec974e4954fe5c3eaba))
+
+## [0.1.1067](https://github.com/fohte/armyknife/compare/v0.1.1066...v0.1.1067) (2026-12-02)
+
+
+### Performance Improvements
+
+* **agent-watch-web:** scan only pending sessions ([#2577](https://github.com/fohte/armyknife/issues/2577)) ([dd1ee5c](https://github.com/fohte/armyknife/commit/dd1ee5c5045f7dbce86773258a06a1c485bb5a88))
+
+## [0.1.1066](https://github.com/fohte/armyknife/compare/v0.1.1065...v0.1.1066) (2026-12-02)
+
+
+### Features
+
+* **agent-watch-web:** gate long-task profiling ([#2575](https://github.com/fohte/armyknife/issues/2575)) ([1c1f061](https://github.com/fohte/armyknife/commit/1c1f061ecc8d612e3be8b5b7acd32ff13dc8589c))
+
 ## [0.1.1065](https://github.com/fohte/armyknife/compare/v0.1.1064...v0.1.1065) (2026-12-02)
 
 

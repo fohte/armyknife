@@ -70,6 +70,7 @@ fn saved_queued_prompt() -> WatchWebQueuedPrompt {
         message_id: Some("fixture-message-cyan".to_owned()),
         content: "Delivered request.".to_owned(),
         action_event_kind: None,
+        action_event_data: None,
         attachments: Vec::new(),
         resolved: false,
         receiver_pid: None,

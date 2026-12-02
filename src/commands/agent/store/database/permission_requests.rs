@@ -121,6 +121,89 @@ pub(crate) fn permission_request_data(
     permission_request_data_from_connection(&connection, session_id, request_id)
 }
 
+pub(crate) fn permission_request_data_for_agents(
+    sessions_dir: &Path,
+    session_id: &str,
+    requests: &[(String, String)],
+) -> Result<Vec<Option<PermissionRequestData>>> {
+    super::validate_session_id(session_id)?;
+    if requests.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !sessions_dir.exists() {
+        return Ok(vec![None; requests.len()]);
+    }
+
+    let connection = open_connection(sessions_dir)?;
+    let mut statement = connection.prepare(
+        "SELECT tool_name, tool_input, decision IS NULL
+         FROM permission_request_decision
+         WHERE session_id = ?1 AND agent_key = ?2 AND request_id = ?3",
+    )?;
+    let mut data = Vec::with_capacity(requests.len());
+    for (agent_key, request_id) in requests {
+        let request = statement
+            .query_row(params![session_id, agent_key, request_id], |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, bool>(2)?,
+                ))
+            })
+            .optional()?
+            .map(|(tool_name, tool_input, pending)| {
+                Ok::<_, anyhow::Error>(PermissionRequestData {
+                    tool_name,
+                    tool_input: serde_json::from_str(&tool_input)?,
+                    pending,
+                })
+            })
+            .transpose()?;
+        data.push(request);
+    }
+    Ok(data)
+}
+
+pub(crate) fn resolve_permission_requests_with_answers(
+    sessions_dir: &Path,
+    session_id: &str,
+    requests: &[(String, String)],
+    decision: &PermissionRequestDecision,
+    answers: Option<&Value>,
+) -> Result<()> {
+    super::validate_session_id(session_id)?;
+    if requests.is_empty() {
+        return Ok(());
+    }
+
+    let mut connection = open_connection(sessions_dir)?;
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let Some(mut session) = read_session_strict(&transaction, session_id)? else {
+        transaction.commit()?;
+        return Ok(());
+    };
+    let decision = serde_json::to_string(decision)?;
+    let answers = answers.map(serde_json::to_string).transpose()?;
+    let mut resolved_any = false;
+    for (agent_key, request_id) in requests {
+        if !permission_request_is_current(&session, agent_key, request_id) {
+            continue;
+        }
+        resolved_any |= transaction.execute(
+            "UPDATE permission_request_decision
+             SET decision = ?1, answers = ?2
+             WHERE session_id = ?3 AND agent_key = ?4 AND request_id = ?5 AND decision IS NULL",
+            params![decision, answers, session_id, agent_key, request_id],
+        )? == 1;
+    }
+    if resolved_any {
+        session.updated_at = Utc::now();
+        write_session(&transaction, &session)?;
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
 pub(super) fn permission_request_data_from_connection(
     connection: &Connection,
     session_id: &str,

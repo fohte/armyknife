@@ -26,6 +26,7 @@ mod close;
 mod close_checks;
 mod interrupt_locks;
 mod keyed_mutex_registry;
+pub(super) mod later_until_done;
 mod launch_sessions;
 mod merge_pull_request;
 mod messages;
@@ -154,6 +155,10 @@ fn router_with_state(state: ActionState) -> Router {
         )
         .with_state(state)
         .merge(launch_sessions::router())
+}
+
+pub(super) async fn lock_session_action(session_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    messages::lock_session_action(session_id).await
 }
 
 #[derive(Clone)]
@@ -607,8 +612,8 @@ mod tests {
         Operation(String),
     }
 
-    struct FakeRuntime {
-        calls: Mutex<Vec<Value>>,
+    pub(super) struct FakeRuntime {
+        pub(super) calls: Mutex<Vec<Value>>,
         message_error: Mutex<Option<String>>,
         rewind_not_available: Mutex<bool>,
         after_message: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -941,9 +946,9 @@ mod tests {
         }
     }
 
-    struct ActionContext {
-        temp_dir: TempDir,
-        runtime: Arc<FakeRuntime>,
+    pub(super) struct ActionContext {
+        pub(super) temp_dir: TempDir,
+        pub(super) runtime: Arc<FakeRuntime>,
         resume_updates: super::super::EnrichmentUpdates,
         process_is_alive: Arc<Mutex<bool>>,
         current_peer_pid: Arc<Mutex<Option<u32>>>,
@@ -1056,7 +1061,7 @@ mod tests {
             (router, proposal_answer_locks)
         }
 
-        fn save_session(&self, session: &Session) {
+        pub(super) fn save_session(&self, session: &Session) {
             store::save_session_to(&self.temp_dir.path().join("sessions"), session).unwrap();
         }
 
@@ -1083,7 +1088,7 @@ mod tests {
             );
         }
 
-        fn save_pending_permission_request_with_input(
+        pub(super) fn save_pending_permission_request_with_input(
             &self,
             session: &mut Session,
             agent_key: &str,
@@ -1104,7 +1109,7 @@ mod tests {
             lock.save(session).unwrap();
         }
 
-        fn load_session(&self, session_id: &str) -> Session {
+        pub(super) fn load_session(&self, session_id: &str) -> Session {
             store::load_session_from(&self.temp_dir.path().join("sessions"), session_id)
                 .unwrap()
                 .unwrap()
@@ -1130,7 +1135,7 @@ mod tests {
             *self.runtime.pane_command_matches.lock().unwrap() = matches;
         }
 
-        fn set_message_error(&self, message: &str) {
+        pub(super) fn set_message_error(&self, message: &str) {
             *self.runtime.message_error.lock().unwrap() = Some(message.to_string());
         }
 
@@ -1158,7 +1163,7 @@ mod tests {
             *self.runtime.close_error.lock().unwrap() = Some(error);
         }
 
-        fn set_after_message(&self, callback: impl FnOnce() + Send + 'static) {
+        pub(super) fn set_after_message(&self, callback: impl FnOnce() + Send + 'static) {
             *self.runtime.after_message.lock().unwrap() = Some(Box::new(callback));
         }
 
@@ -1200,7 +1205,7 @@ mod tests {
     }
 
     #[fixture]
-    fn action_context() -> ActionContext {
+    pub(super) fn action_context() -> ActionContext {
         let temp_dir = TempDir::new().unwrap();
         let runtime = Arc::new(FakeRuntime::default());
         *runtime.sessions_dir.lock().unwrap() = Some(temp_dir.path().join("sessions"));
@@ -1222,7 +1227,7 @@ mod tests {
         )
     }
 
-    fn session(session_id: &str) -> Session {
+    pub(super) fn session(session_id: &str) -> Session {
         Session {
             launch_id: None,
             session_id: session_id.to_string(),

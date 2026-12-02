@@ -139,6 +139,7 @@ pub(super) async fn resend(
         marker,
         message_id: Some(resend_message_id.clone()),
         action_event_kind: prompt.action_event_kind,
+        action_event_data: prompt.action_event_data.clone(),
         queued_content: prompt.content.clone(),
         message_content,
         queued_attachments: prompt.attachments.clone(),

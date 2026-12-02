@@ -4,11 +4,22 @@ use std::io;
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
-use chrono::Utc;
+use chrono::{Duration, Utc};
 use rstest::fixture;
 
 use super::super::types::{Engine, Session, SessionStatus, TmuxInfo};
 use super::CloseRuntime;
+
+#[fixture]
+pub(super) fn tmux_info() -> TmuxInfo {
+    TmuxInfo {
+        session_name: "test".to_string(),
+        window_name: "agent".to_string(),
+        window_index: 1,
+        pane_id: "%42".to_string(),
+        socket_path: Some("/tmp/tmux-test/socket".to_string()),
+    }
+}
 
 #[fixture]
 pub(super) fn session() -> Session {
@@ -30,13 +41,7 @@ pub(super) fn session() -> Session {
         cwd: PathBuf::from("/tmp/test-repo"),
         transcript_path: None,
         tty: None,
-        tmux_info: Some(TmuxInfo {
-            session_name: "test".to_string(),
-            window_name: "agent".to_string(),
-            window_index: 1,
-            pane_id: "%42".to_string(),
-            socket_path: Some("/tmp/tmux-test/socket".to_string()),
-        }),
+        tmux_info: Some(tmux_info()),
         status: SessionStatus::Stopped,
         created_at: Utc::now(),
         updated_at: Utc::now(),
@@ -61,6 +66,15 @@ pub(super) fn session() -> Session {
     }
 }
 
+#[fixture]
+pub(super) fn orphaned_codex_session(mut session: Session) -> Session {
+    session.tmux_info = None;
+    session.status = SessionStatus::Running;
+    session.updated_at = Utc::now() - Duration::hours(1);
+    session.engine = Engine::Codex;
+    session
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Call {
     PaneExists(Option<String>, String),
@@ -68,6 +82,8 @@ pub(super) enum Call {
     Draft(Option<String>, String, Engine),
     ResolvePid(Option<String>, String, Engine),
     LatestTurnStatus(String),
+    PendingBgRun(String),
+    OrphanedCodexSession(String),
     GracefulQuit(Option<String>, String, u32),
     Sigterm(u32),
     WaitForExit(u32),
@@ -78,10 +94,13 @@ pub(super) enum Call {
 pub(super) struct FakeRuntime {
     pub(super) calls: RefCell<Vec<Call>>,
     pub(super) ended_sessions: RefCell<Vec<String>>,
+    pub(super) recheck_pending_work: RefCell<Vec<bool>>,
     pub(super) pane_exists: Result<bool>,
     pub(super) pane_session_id: Option<String>,
     pub(super) draft: Option<bool>,
     pub(super) turn_status: std::result::Result<Option<String>, String>,
+    pub(super) pending_bg_run: std::result::Result<bool, String>,
+    pub(super) orphaned_codex_session: std::result::Result<bool, String>,
     pub(super) pid: Option<u32>,
     pub(super) pid_error: Option<String>,
     pub(super) graceful_result: io::Result<bool>,
@@ -94,10 +113,13 @@ impl Default for FakeRuntime {
         Self {
             calls: RefCell::new(Vec::new()),
             ended_sessions: RefCell::new(Vec::new()),
+            recheck_pending_work: RefCell::new(Vec::new()),
             pane_exists: Ok(true),
             pane_session_id: Some("session-1".to_string()),
             draft: Some(false),
             turn_status: Ok(None),
+            pending_bg_run: Ok(false),
+            orphaned_codex_session: Ok(false),
             pid: Some(42),
             pid_error: None,
             graceful_result: Ok(true),
@@ -142,6 +164,26 @@ impl CloseRuntime for FakeRuntime {
             .push(Call::LatestTurnStatus(thread_id.to_string()));
         match &self.turn_status {
             Ok(status) => Ok(status.clone()),
+            Err(error) => bail!(error.clone()),
+        }
+    }
+
+    fn has_pending_bg_run(&self, session_id: &str) -> Result<bool> {
+        self.calls
+            .borrow_mut()
+            .push(Call::PendingBgRun(session_id.to_string()));
+        match &self.pending_bg_run {
+            Ok(pending) => Ok(*pending),
+            Err(error) => bail!(error.clone()),
+        }
+    }
+
+    fn is_orphaned_codex_session(&self, thread_id: &str) -> Result<bool> {
+        self.calls
+            .borrow_mut()
+            .push(Call::OrphanedCodexSession(thread_id.to_string()));
+        match &self.orphaned_codex_session {
+            Ok(orphaned) => Ok(*orphaned),
             Err(error) => bail!(error.clone()),
         }
     }
@@ -197,7 +239,14 @@ impl CloseRuntime for FakeRuntime {
         Ok(())
     }
 
-    fn mark_session_ended_if_unchanged(&self, expected_session: &Session) -> Result<bool> {
+    fn mark_session_ended_if_unchanged(
+        &self,
+        expected_session: &Session,
+        recheck_pending_work: bool,
+    ) -> Result<bool> {
+        self.recheck_pending_work
+            .borrow_mut()
+            .push(recheck_pending_work);
         self.ended_sessions
             .borrow_mut()
             .push(expected_session.session_id.clone());
