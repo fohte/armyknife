@@ -45,6 +45,16 @@ function laterGroupItem(target: UntilDoneTarget): LaterGroupItem {
   }
 }
 
+function sessionsByProject(sessions: readonly Session[]) {
+  const projects = new Map<string, Session[]>()
+  for (const session of sessions) {
+    const projectSessions = projects.get(session.project) ?? []
+    projectSessions.push(session)
+    projects.set(session.project, projectSessions)
+  }
+  return Array.from(projects)
+}
+
 function separateWaitingGroups(sessions: readonly Session[]) {
   const groups = new Map<string, LaterGroupData>()
   const regularLater: Session[] = []
@@ -106,6 +116,19 @@ export function InboxLaterContent({
           hasFinishedTarget && waitingCount > 0
             ? `${String(waitingCount)} left`
             : undefined
+        const renderSessionItems = (sessions: readonly Session[]) =>
+          sessions.map((session) => (
+            <InboxSessionListItem
+              key={session.id}
+              session={session}
+              selectedId={selectedId}
+              onSelect={onSelect}
+              isMobile={isMobile}
+              onLater={onLater}
+              onCloseSession={onCloseSession}
+              onOpenActions={onOpenActions}
+            />
+          ))
 
         return (
           <LaterGroup
@@ -127,18 +150,18 @@ export function InboxLaterContent({
               })
             }}
           >
-            {group.sessions.map((session) => (
-              <InboxSessionListItem
-                key={session.id}
-                session={session}
-                selectedId={selectedId}
-                onSelect={onSelect}
-                isMobile={isMobile}
-                onLater={onLater}
-                onCloseSession={onCloseSession}
-                onOpenActions={onOpenActions}
-              />
-            ))}
+            {groupByProject
+              ? sessionsByProject(group.sessions).map(
+                  ([project, projectSessions]) => (
+                    <li className="later-group-project" key={project}>
+                      <h3 className="inbox-project-heading">{project}</h3>
+                      <ul className="session-list">
+                        {renderSessionItems(projectSessions)}
+                      </ul>
+                    </li>
+                  ),
+                )
+              : renderSessionItems(group.sessions)}
           </LaterGroup>
         )
       })}

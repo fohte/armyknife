@@ -435,6 +435,11 @@ it('shows wait groups before timed Later sessions', () => {
         pullRequest,
         task,
       ]),
+      laterSessionWithWait(
+        'sample-wait-group-secondary',
+        'Add retry coverage',
+        [pullRequest, task],
+      ),
       {
         ...laterSessionWithWait(
           'sample-timed-later',
@@ -455,6 +460,7 @@ it('shows wait groups before timed Later sessions', () => {
           reference: item.querySelector('.later-group-reference')?.textContent,
           state: item.querySelector('.later-group-state')?.textContent,
           status: item.getAttribute('data-status'),
+          href: item.querySelector('.later-group-link')?.getAttribute('href'),
         }),
       ),
       sessionTitles: Array.from(
@@ -462,6 +468,8 @@ it('shows wait groups before timed Later sessions', () => {
         (title) => title.textContent,
       ),
       leftCount: group.querySelector('.later-group-left-count')?.textContent,
+      sessionCount: group.querySelector('.later-group-session-count')
+        ?.textContent,
     })),
     laterContentOrder: Array.from(
       container.querySelectorAll('.later-group, .later-session-list'),
@@ -481,16 +489,78 @@ it('shows wait groups before timed Later sessions', () => {
       {
         label: 'Waiting for PR #6817 and tq #6818',
         targets: [
-          { reference: 'PR #6817', state: 'Done', status: 'done' },
-          { reference: 'tq #6818', state: 'Waiting', status: 'waiting' },
+          {
+            reference: 'PR #6817',
+            state: 'Done',
+            status: 'done',
+            href: 'https://example.test/org/service/pull/6817',
+          },
+          {
+            reference: 'tq #6818',
+            state: 'Waiting',
+            status: 'waiting',
+            href: 'https://tq.fohte.net/tasks/fixture-task-6818',
+          },
         ],
-        sessionTitles: ['Continue after the check'],
+        sessionTitles: ['Continue after the check', 'Add retry coverage'],
         leftCount: '1 left',
+        sessionCount: '2 sessions',
       },
     ],
     laterContentOrder: ['wait-group', 'timed-later'],
     timedLaterTitles: ['Check the next window'],
   })
+})
+
+it('keeps project headings inside wait groups when Inbox uses project sort', () => {
+  const target: UntilDoneTarget = {
+    id: 'https://example.test/org/service/issues/6821',
+    kind: 'github_issue',
+    reference: 'https://example.test/org/service/issues/6821',
+    title: 'Track retry behavior',
+    url: 'https://example.test/org/service/issues/6821',
+    state: 'waiting',
+  }
+
+  renderInbox({
+    sessions: [
+      {
+        ...laterSessionWithWait(
+          'sample-zeta-wait',
+          'Update zeta retry handling',
+          [target],
+        ),
+        project: 'zeta',
+      },
+      {
+        ...laterSessionWithWait(
+          'sample-alpha-wait',
+          'Update alpha retry handling',
+          [target],
+        ),
+        project: 'alpha',
+      },
+    ],
+    sort: 'project',
+  })
+
+  const snapshot = () =>
+    Array.from(
+      container.querySelectorAll('.later-group-project'),
+      (projectGroup) => ({
+        project: projectGroup.querySelector('.inbox-project-heading')
+          ?.textContent,
+        sessions: Array.from(
+          projectGroup.querySelectorAll('.session-title'),
+          (title) => title.textContent,
+        ),
+      }),
+    )
+
+  expect(snapshot()).toEqual([
+    { project: 'alpha', sessions: ['Update alpha retry handling'] },
+    { project: 'zeta', sessions: ['Update zeta retry handling'] },
+  ])
 })
 
 it('returns a failed wait to Needs action with its result preview', () => {
