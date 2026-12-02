@@ -17,9 +17,10 @@ See [docs/architecture.md](docs/architecture.md).
 ## Development
 
 - Build: `cargo build`
-- Test: `mise run test` (runs tests in srt sandbox to prevent filesystem side effects)
+- Test (for humans): `mise run test` (runs tests in srt sandbox to prevent filesystem side effects)
+- Agent test policy: Do not run tests locally, including `cargo test`, `mise run test`, `cargo llvm-cov`, and Vitest or browser tests in `agent-watch-web` and `agent-watch-desktop`. Push changes, open a PR, and verify test results with `gh pr checks`.
 - Formatting and linting run automatically via lefthook pre-commit
-- Coverage: `cargo llvm-cov` (generates lcov.info, uploaded to Codecov in CI)
+- Coverage (CI): `cargo llvm-cov` generates lcov.info for upload to Codecov.
 
 ## Architecture
 
@@ -40,7 +41,7 @@ Generic framework for interactive document editing:
 ## Standards
 
 - Comments: English (public repo), explain WHY not WHAT
-- Tests: Use `test` skill when writing/running tests. Tests must be isolated without side effects (no shared state, no serial execution)
+- Tests: Use the `test` skill when writing tests (agents do not run them locally; see Agent test policy). Tests must be isolated without side effects (no shared state, no serial execution)
 - Documentation: Update README.md when adding, changing, or removing commands/subcommands
 
 ### Release workflow
