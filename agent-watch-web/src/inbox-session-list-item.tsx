@@ -1,6 +1,7 @@
 import { Button } from '@fohte/ui/button'
 import { Clock3, X } from 'lucide-react'
 import {
+  memo,
   type PointerEvent as ReactPointerEvent,
   useEffect,
   useRef,
@@ -12,7 +13,7 @@ import { AsyncActionItem } from '#components/async-action-item'
 import { SessionRow } from '#components/session-row'
 import type { Session } from '#types'
 
-export function InboxSessionListItem({
+export const InboxSessionListItem = memo(function InboxSessionListItem({
   session,
   selectedId,
   onSelect,
@@ -262,4 +263,4 @@ export function InboxSessionListItem({
       )}
     </li>
   )
-}
+})

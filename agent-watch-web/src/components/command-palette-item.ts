@@ -57,26 +57,8 @@ function aggregateSubtitle(sessions: readonly Session[]) {
   return `${String(sessions.length)} sessions · ${String(needsActionCount)} need action · ${repos.join(', ')}`
 }
 
-export function itemDetail(item: PaletteItem) {
+export function itemDetail(item: Exclude<PaletteItem, { type: 'session' }>) {
   switch (item.type) {
-    case 'session': {
-      if (
-        item.session.category === 'later' ||
-        item.session.category === 'done'
-      ) {
-        return ''
-      }
-      const elapsedSeconds = Math.floor(item.session.elapsedSeconds)
-      if (elapsedSeconds < 60) return `${String(elapsedSeconds)}s`
-
-      const elapsedMinutes = Math.floor(elapsedSeconds / 60)
-      if (elapsedMinutes < 60) return `${String(elapsedMinutes)}m`
-
-      const elapsedHours = Math.floor(elapsedMinutes / 60)
-      if (elapsedHours < 24) return `${String(elapsedHours)}h`
-
-      return `${String(Math.floor(elapsedHours / 24))}d`
-    }
     case 'task':
       return ''
     case 'project':

@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.1.1068](https://github.com/fohte/armyknife/compare/v0.1.1067...v0.1.1068) (2026-12-02)
+
+
+### Performance Improvements
+
+* **agent-watch-web:** skip unchanged scans ([#2579](https://github.com/fohte/armyknife/issues/2579)) ([478aecd](https://github.com/fohte/armyknife/commit/478aecd79665811118258ec974e4954fe5c3eaba))
+
+## [0.1.1067](https://github.com/fohte/armyknife/compare/v0.1.1066...v0.1.1067) (2026-12-02)
+
+
+### Performance Improvements
+
+* **agent-watch-web:** scan only pending sessions ([#2577](https://github.com/fohte/armyknife/issues/2577)) ([dd1ee5c](https://github.com/fohte/armyknife/commit/dd1ee5c5045f7dbce86773258a06a1c485bb5a88))
+
+## [0.1.1066](https://github.com/fohte/armyknife/compare/v0.1.1065...v0.1.1066) (2026-12-02)
+
+
+### Features
+
+* **agent-watch-web:** gate long-task profiling ([#2575](https://github.com/fohte/armyknife/issues/2575)) ([1c1f061](https://github.com/fohte/armyknife/commit/1c1f061ecc8d612e3be8b5b7acd32ff13dc8589c))
+
+## [0.1.1065](https://github.com/fohte/armyknife/compare/v0.1.1064...v0.1.1065) (2026-12-02)
+
+
+### Performance Improvements
+
+* **agent-watch-web:** reduce renderer CPU usage ([#2572](https://github.com/fohte/armyknife/issues/2572)) ([135ab5c](https://github.com/fohte/armyknife/commit/135ab5ca9098641ecb338b076bc5f8768d7dbce2))
+
 ## [0.1.1064](https://github.com/fohte/armyknife/compare/v0.1.1063...v0.1.1064) (2026-12-02)
 
 

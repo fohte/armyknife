@@ -403,6 +403,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
           <ConversationStatusBand
             state={statusBandState}
             elapsedSeconds={session.elapsedSeconds}
+            sessionId={session.id}
             activeTool={activeTool}
             backgroundTasks={backgroundTasks}
             isMobile={isMobile}

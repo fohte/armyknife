@@ -1,6 +1,7 @@
 import { type Dispatch, type SetStateAction, useRef } from 'react'
 
 import { AppWorkspaceLaterOverlays } from '#app-workspace-later-overlays'
+import { AppWorkspaceSessionConfirmations } from '#app-workspace-session-confirmations'
 import type { BoardProject, WorkTypeNavGroup } from '#board-model'
 import type { PaletteItem } from '#command-palette-model'
 import type { CommandPaletteShortcut } from '#command-palette-shortcut'
@@ -12,8 +13,6 @@ import { MobileNavDrawer } from '#components/mobile-nav-drawer'
 import { NewSessionForm } from '#components/new-session-form'
 import { NewSessionPicker } from '#components/new-session-picker'
 import { ResizableColumns } from '#components/resizable-columns'
-import { SessionCloseConfirmation } from '#components/session-close-confirmation'
-import { SessionDiscardConfirmation } from '#components/session-discard-confirmation'
 import { UpdateNotice } from '#components/update-notice'
 import type { InboxSort } from '#inbox-sort'
 import type { LaunchSessionRequest } from '#new-session-api'
@@ -21,11 +20,16 @@ import type { useSessionHistory } from '#session-history'
 import type { LaterPreset, LaterPresetTimes } from '#session-navigation'
 import type { SessionOperation } from '#session-operations'
 import type { Session } from '#types'
+import { useAppWorkspaceSessionCallbacks } from '#use-app-workspace-session-callbacks'
 import type { useNewSession } from '#use-new-session'
 import type { useSavedInboxViews } from '#use-saved-inbox-views'
 import type { SessionDiscardConfirmationState } from '#use-session-close'
 import type { PendingLaunchView } from '#use-session-launch'
 import type { WaitPaletteState } from '#use-wait-palette'
+
+function reloadPage() {
+  window.location.reload()
+}
 
 type AppWorkspaceState = {
   isMobile: boolean
@@ -154,6 +158,11 @@ export function AppWorkspace({
   paletteShortcut,
 }: AppWorkspaceProps) {
   const mainFocusRef = useRef<HTMLElement>(null)
+  const onSelectInboxSession = useAppWorkspaceSessionCallbacks({
+    newSessionMode: state.newSessionMode,
+    switchFromNewSessionToSession: actions.switchFromNewSessionToSession,
+    openConversation: actions.openConversation,
+  })
   const closeConfirmationSession = state.closeConfirmationSession
   const mobileUpdateNotice =
     state.isMobile && updateNoticeVersion !== null ? (
@@ -162,9 +171,7 @@ export function AppWorkspace({
         onDismiss={() => {
           actions.dismissUpdateNotice(updateNoticeVersion)
         }}
-        onReload={() => {
-          window.location.reload()
-        }}
+        onReload={reloadPage}
         version={updateNoticeVersion}
       />
     ) : undefined
@@ -197,13 +204,7 @@ export function AppWorkspace({
     onShowMoreWaiting: () => {
       actions.setShowAllWaiting(true)
     },
-    onSelect: (id: string) => {
-      if (state.newSessionMode === 'form') {
-        actions.switchFromNewSessionToSession(id, true)
-        return
-      }
-      actions.openConversation(id)
-    },
+    onSelect: onSelectInboxSession,
     onLater: actions.onLater,
     onCloseSession: actions.requestCloseSession,
     laterExpanded: state.laterExpanded,
@@ -355,9 +356,7 @@ export function AppWorkspace({
           onDismiss={() => {
             actions.dismissUpdateNotice(updateNoticeVersion)
           }}
-          onReload={() => {
-            window.location.reload()
-          }}
+          onReload={reloadPage}
           version={updateNoticeVersion}
         />
       ) : null}
@@ -476,29 +475,15 @@ export function AppWorkspace({
             state={newSession}
           />
         ) : null}
-        {closeConfirmationSession === undefined ? null : (
-          <SessionCloseConfirmation
-            session={closeConfirmationSession}
-            mobile={state.isMobile}
-            onCancel={actions.cancelCloseConfirmation}
-            onConfirm={() => {
-              actions.confirmCloseSession(closeConfirmationSession.id)
-            }}
-          />
-        )}
-        {state.discardConfirmation === undefined ? null : (
-          <SessionDiscardConfirmation
-            sessionName={state.discardConfirmation.sessionName}
-            branchName={state.discardConfirmation.branchName}
-            worktreePath={state.discardConfirmation.worktreePath}
-            changes={state.discardConfirmation.changes}
-            commits={state.discardConfirmation.commits}
-            reviewAgain={state.discardConfirmation.reviewAgain}
-            mobile={state.isMobile}
-            onCancel={actions.cancelDiscardConfirmation}
-            onDiscard={actions.confirmDiscardChanges}
-          />
-        )}
+        <AppWorkspaceSessionConfirmations
+          isMobile={state.isMobile}
+          closeConfirmationSession={closeConfirmationSession}
+          discardConfirmation={state.discardConfirmation}
+          onCancelClose={actions.cancelCloseConfirmation}
+          onConfirmClose={actions.confirmCloseSession}
+          onCancelDiscard={actions.cancelDiscardConfirmation}
+          onConfirmDiscard={actions.confirmDiscardChanges}
+        />
       </div>
     </div>
   )
