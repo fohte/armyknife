@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1076](https://github.com/fohte/armyknife/compare/v0.1.1075...v0.1.1076) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent:** clear stale Claude task records ([#2595](https://github.com/fohte/armyknife/issues/2595)) ([e80ffe9](https://github.com/fohte/armyknife/commit/e80ffe9f3ed8a870012b6eba1331623bcc7e2f29))
+
 ## [0.1.1075](https://github.com/fohte/armyknife/compare/v0.1.1074...v0.1.1075) (2026-12-02)
 
 
