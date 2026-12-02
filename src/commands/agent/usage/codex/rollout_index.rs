@@ -4,6 +4,7 @@ use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow};
@@ -16,12 +17,14 @@ type RolloutKey = (Reverse<std::time::SystemTime>, PathBuf);
 #[derive(Clone)]
 pub(crate) struct RolloutQuotaIndex {
     inner: Arc<Mutex<RolloutQuotaIndexInner>>,
+    watcher_available: Arc<AtomicBool>,
 }
 
 struct RolloutQuotaIndexInner {
     codex_home: PathBuf,
     rollouts: BTreeMap<RolloutKey, IndexedRollout>,
     keys_by_path: HashMap<PathBuf, RolloutKey>,
+    directory_rollout_counts: HashMap<PathBuf, usize>,
     cached_reads: HashMap<PathBuf, CachedRolloutRead>,
     latest_quota: Option<EngineQuota>,
 }
@@ -44,8 +47,6 @@ struct CachedRolloutRead {
     offset: u64,
     pending: Vec<u8>,
     quota: Option<EngineQuota>,
-    #[cfg(test)]
-    bytes_read: u64,
 }
 
 impl RolloutQuotaIndex {
@@ -56,9 +57,11 @@ impl RolloutQuotaIndex {
                 codex_home,
                 rollouts: BTreeMap::new(),
                 keys_by_path: HashMap::new(),
+                directory_rollout_counts: HashMap::new(),
                 cached_reads: HashMap::new(),
                 latest_quota: None,
             })),
+            watcher_available: Arc::new(AtomicBool::new(true)),
         }
     }
 
@@ -73,7 +76,7 @@ impl RolloutQuotaIndex {
             .inner
             .lock()
             .map_err(|_| anyhow!("Codex rollout index lock is poisoned"))?
-            .rescan_with(scan_paths, signature_for)?;
+            .rescan_with(scan_paths, signature_for, &mut |_| {})?;
         Ok(index)
     }
 
@@ -84,7 +87,30 @@ impl RolloutQuotaIndex {
             .map_err(|_| anyhow!("Codex rollout index lock is poisoned"))
     }
 
+    pub(crate) fn watcher_available(&self) -> bool {
+        self.watcher_available.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_watcher_available(&self, available: bool) {
+        self.watcher_available.store(available, Ordering::Relaxed);
+    }
+
     pub(crate) fn apply_paths(&self, paths: &[PathBuf]) -> Result<bool> {
+        self.apply_paths_with(
+            paths,
+            &mut rollout_paths_from,
+            &mut file_signature,
+            &mut |_| {},
+        )
+    }
+
+    fn apply_paths_with(
+        &self,
+        paths: &[PathBuf],
+        scan_paths: &mut impl FnMut(&Path) -> Result<Vec<PathBuf>>,
+        signature_for: &mut impl FnMut(&Path) -> Result<Option<FileSignature>>,
+        bytes_read: &mut impl FnMut(u64),
+    ) -> Result<bool> {
         let mut index = self
             .inner
             .lock()
@@ -97,7 +123,7 @@ impl RolloutQuotaIndex {
             .iter()
             .any(|path| index.is_relevant_directory_event(path))
         {
-            index.rescan_with(rollout_paths_from, file_signature)?;
+            index.rescan_with(scan_paths, signature_for, bytes_read)?;
             return Ok(true);
         }
         let relevant_paths = paths
@@ -109,9 +135,9 @@ impl RolloutQuotaIndex {
         }
 
         for path in relevant_paths {
-            index.update_path(&path)?;
+            index.update_path_with(&path, signature_for)?;
         }
-        index.refresh_latest_quota()?;
+        index.refresh_latest_quota_with(signature_for, bytes_read)?;
         Ok(true)
     }
 
@@ -120,7 +146,7 @@ impl RolloutQuotaIndex {
             .inner
             .lock()
             .map_err(|_| anyhow!("Codex rollout index lock is poisoned"))?;
-        index.rescan_with(rollout_paths_from, file_signature)
+        index.rescan_with(rollout_paths_from, file_signature, &mut |_| {})
     }
 }
 
@@ -129,6 +155,7 @@ impl RolloutQuotaIndexInner {
         &mut self,
         mut scan_paths: impl FnMut(&Path) -> Result<Vec<PathBuf>>,
         mut signature_for: impl FnMut(&Path) -> Result<Option<FileSignature>>,
+        bytes_read: &mut impl FnMut(u64),
     ) -> Result<()> {
         let paths = self.scan_paths(&mut scan_paths)?;
         let current_paths = paths.iter().cloned().collect::<HashSet<_>>();
@@ -144,7 +171,7 @@ impl RolloutQuotaIndexInner {
         for path in paths {
             self.update_path_with(&path, &mut signature_for)?;
         }
-        self.refresh_latest_quota_with(&mut signature_for)
+        self.refresh_latest_quota_with(&mut signature_for, bytes_read)
     }
 
     fn is_rollout_path(&self, path: &Path) -> bool {
@@ -159,11 +186,7 @@ impl RolloutQuotaIndexInner {
 
     fn is_relevant_directory_event(&self, path: &Path) -> bool {
         self.is_session_path(path)
-            && (path.is_dir()
-                || self
-                    .keys_by_path
-                    .keys()
-                    .any(|indexed_path| indexed_path != path && indexed_path.starts_with(path)))
+            && (path.is_dir() || self.directory_rollout_counts.contains_key(path))
     }
 
     fn is_session_path(&self, path: &Path) -> bool {
@@ -185,10 +208,6 @@ impl RolloutQuotaIndexInner {
         paths.sort();
         paths.dedup();
         Ok(paths)
-    }
-
-    fn update_path(&mut self, path: &Path) -> Result<()> {
-        self.update_path_with(path, &mut file_signature)
     }
 
     fn update_path_with(
@@ -217,6 +236,7 @@ impl RolloutQuotaIndexInner {
                     quota_loaded: false,
                 },
             );
+            self.update_directory_rollout_count(path, true);
         } else {
             self.remove_path(path);
         }
@@ -231,16 +251,46 @@ impl RolloutQuotaIndexInner {
     fn remove_indexed_path(&mut self, path: &Path) {
         if let Some(key) = self.keys_by_path.remove(path) {
             self.rollouts.remove(&key);
+            self.update_directory_rollout_count(path, false);
         }
     }
 
-    fn refresh_latest_quota(&mut self) -> Result<()> {
-        self.refresh_latest_quota_with(&mut file_signature)
+    fn update_directory_rollout_count(&mut self, path: &Path, add: bool) {
+        let Some(root) = [
+            self.codex_home.join("sessions"),
+            self.codex_home.join("archived_sessions"),
+        ]
+        .into_iter()
+        .find(|root| path.starts_with(root)) else {
+            return;
+        };
+        let mut directory = path.parent();
+        while let Some(path) = directory {
+            if !path.starts_with(&root) {
+                break;
+            }
+            if add {
+                *self
+                    .directory_rollout_counts
+                    .entry(path.to_path_buf())
+                    .or_default() += 1;
+            } else if let Some(count) = self.directory_rollout_counts.get_mut(path) {
+                *count -= 1;
+                if *count == 0 {
+                    self.directory_rollout_counts.remove(path);
+                }
+            }
+            if path == root {
+                break;
+            }
+            directory = path.parent();
+        }
     }
 
     fn refresh_latest_quota_with(
         &mut self,
         signature_for: &mut impl FnMut(&Path) -> Result<Option<FileSignature>>,
+        bytes_read: &mut impl FnMut(u64),
     ) -> Result<()> {
         let missing_paths = {
             self.latest_quota = None;
@@ -256,7 +306,7 @@ impl RolloutQuotaIndexInner {
                     let cached_read = cached_reads.remove(path);
                     let read =
                         read_rollout_quota(path, &rollout.signature, cached_read, signature_for);
-                    let (cached_read, stable, _) = match read {
+                    let (cached_read, stable, count) = match read {
                         Ok(read) => read,
                         Err(error) if is_not_found(&error) => {
                             missing_paths.push(path.clone());
@@ -264,6 +314,7 @@ impl RolloutQuotaIndexInner {
                         }
                         Err(error) => return Err(error),
                     };
+                    bytes_read(count);
                     rollout.quota = cached_read.quota.clone();
                     cached_reads.insert(path.clone(), cached_read);
                     if stable {
@@ -340,8 +391,6 @@ fn read_rollout_quota(
             offset: 0,
             pending: Vec::new(),
             quota: None,
-            #[cfg(test)]
-            bytes_read: 0,
         },
     };
 
@@ -355,10 +404,6 @@ fn read_rollout_quota(
             .read_to_end(&mut appended)
             .with_context(|| format!("reading Codex rollout {}", path.display()))?;
         bytes_read = appended.len() as u64;
-        #[cfg(test)]
-        {
-            cached.bytes_read = cached.bytes_read.saturating_add(bytes_read);
-        }
         cached.offset = cached.offset.saturating_add(appended.len() as u64);
         cached.pending.extend_from_slice(&appended);
         let mut line_start = 0;
@@ -462,18 +507,6 @@ mod tests {
         index
     }
 
-    fn cached_bytes_read(index: &RolloutQuotaIndex, path: &Path) -> u64 {
-        let path = super::canonicalize_event_path(path);
-        index
-            .inner
-            .lock()
-            .expect("index lock should be available")
-            .cached_reads
-            .get(&path)
-            .expect("rollout read should be cached")
-            .bytes_read
-    }
-
     fn quota_free_record() -> String {
         let mut record = indoc! {r#"
             {"type":"event_msg","timestamp":"2026-11-16T12:30:00Z","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":1}}}}
@@ -556,7 +589,6 @@ mod tests {
             .write_all(quota_free_tail.as_bytes())
             .expect("quota-free tail should be appended");
         let index = initialized_index(rollout.codex_home.path());
-        let bytes_read_before_append = cached_bytes_read(&index, &rollout.path);
         let appended = quota_record("2026-11-16T13:00:00Z", 100);
         File::options()
             .append(true)
@@ -565,18 +597,32 @@ mod tests {
             .write_all(appended.as_bytes())
             .expect("quota record should be appended");
 
+        let mut scans = 0;
+        let mut scan_paths = |root: &Path| {
+            scans += 1;
+            rollout_paths_from(root)
+        };
+        let mut signature_for = |path: &Path| file_signature(path);
+        let mut bytes_read = 0;
         let changed = index
-            .apply_paths(std::slice::from_ref(&rollout.path))
+            .apply_paths_with(
+                std::slice::from_ref(&rollout.path),
+                &mut scan_paths,
+                &mut signature_for,
+                &mut |count| bytes_read += count,
+            )
             .expect("appended rollout should update the index");
 
         assert_eq!(
             (
                 changed,
-                cached_bytes_read(&index, &rollout.path) - bytes_read_before_append,
+                scans,
+                bytes_read,
                 index.latest_quota().expect("quota should be readable"),
             ),
             (
                 true,
+                0,
                 appended.len() as u64,
                 Some(expected_quota(100.0, "2026-11-16T13:00:00Z")),
             ),
