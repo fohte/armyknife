@@ -848,6 +848,14 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
     // Update session fields
     session.updated_at = now;
 
+    if event == HookEvent::SessionStart
+        && matches!(input.source.as_deref(), Some("startup" | "resume"))
+    {
+        // A new Claude process cannot continue background tasks from the process it replaces.
+        session.pending_bg_task_ids.clear();
+        session.pending_agent_task_ids.clear();
+    }
+
     // Any hook event other than SessionEnd means the process is still
     // responding, so a pending sweep signal (see `Session::sweep_signaled`)
     // is no longer relevant -- clear it so a later SessionEnd isn't
@@ -5218,6 +5226,54 @@ mod tests {
                 reloaded.pending_agent_task_ids
             ),
             (set_of(&["bg-1"]), set_of(&["task-1"])),
+        );
+    }
+
+    #[rstest]
+    #[case::startup_clears_old_tasks("startup", false)]
+    #[case::resume_clears_old_tasks("resume", false)]
+    #[case::compact_preserves_live_tasks("compact", true)]
+    fn session_start_handles_pending_tasks_for_process_source(
+        #[case] source: &str,
+        #[case] expected_pending: bool,
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        let sessions_dir = temp_dir.path();
+
+        let mut existing = create_test_session(None);
+        existing.pending_bg_task_ids.insert("bg-1".to_string());
+        existing
+            .pending_agent_task_ids
+            .insert("agent-task-1".to_string());
+        store::save_session_to(sessions_dir, &existing).expect("save");
+
+        let input = create_test_input_with_source(None, Some(source));
+        process_hook_event_impl(
+            HookEvent::SessionStart,
+            input,
+            sessions_dir,
+            &SideEffects::none(),
+        )
+        .expect("session start should succeed");
+
+        let reloaded = store::load_session_from(sessions_dir, &existing.session_id)
+            .expect("load")
+            .expect("session exists");
+        let expected_pending_bg_task_ids = expected_pending
+            .then(|| set_of(&["bg-1"]))
+            .unwrap_or_default();
+        let expected_pending_agent_task_ids = expected_pending
+            .then(|| set_of(&["agent-task-1"]))
+            .unwrap_or_default();
+        assert_eq!(
+            (
+                reloaded.pending_bg_task_ids,
+                reloaded.pending_agent_task_ids,
+            ),
+            (
+                expected_pending_bg_task_ids,
+                expected_pending_agent_task_ids,
+            ),
         );
     }
 

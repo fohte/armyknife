@@ -1,6 +1,8 @@
 #[cfg(target_os = "linux")]
 use std::fs;
 
+use chrono::{DateTime, Utc};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ProcessIdentity {
     pub(super) parent_pid: u32,
@@ -65,6 +67,83 @@ pub(crate) fn process_start_time_matches(pid: u32, expected: &str) -> bool {
     process_start_time(pid).as_deref() == Some(expected)
 }
 
+/// Returns the process start time as a UTC timestamp when the OS exposes it.
+pub(crate) fn process_started_at(pid: u32) -> Option<DateTime<Utc>> {
+    let identity = process_identity(pid)?;
+
+    #[cfg(target_os = "linux")]
+    {
+        let ProcessStartTime::Linux(start_ticks) = identity.start_time else {
+            return None;
+        };
+        let boot_time_seconds = linux_boot_time_seconds()?;
+        // SAFETY: `_SC_CLK_TCK` does not require a pointer argument.
+        let clock_ticks_per_second = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        if clock_ticks_per_second <= 0 {
+            return None;
+        }
+        linux_process_started_at(
+            boot_time_seconds,
+            start_ticks,
+            u64::try_from(clock_ticks_per_second).ok()?,
+        )
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let ProcessStartTime::MacOs {
+            seconds,
+            microseconds,
+        } = identity.start_time
+        else {
+            return None;
+        };
+        macos_process_started_at(seconds, microseconds)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = identity;
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_boot_time_seconds() -> Option<u64> {
+    fs::read_to_string("/proc/stat")
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("btime ")?.parse().ok())
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_process_started_at(
+    boot_time_seconds: u64,
+    start_ticks: u64,
+    clock_ticks_per_second: u64,
+) -> Option<DateTime<Utc>> {
+    if clock_ticks_per_second == 0 {
+        return None;
+    }
+
+    let seconds = boot_time_seconds.checked_add(start_ticks / clock_ticks_per_second)?;
+    let seconds = i64::try_from(seconds).ok()?;
+    let subsecond_ticks = start_ticks % clock_ticks_per_second;
+    let nanoseconds = u32::try_from(
+        u128::from(subsecond_ticks) * 1_000_000_000 / u128::from(clock_ticks_per_second),
+    )
+    .ok()?;
+    DateTime::from_timestamp(seconds, nanoseconds)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_process_started_at(seconds: u64, microseconds: u64) -> Option<DateTime<Utc>> {
+    if microseconds >= 1_000_000 {
+        return None;
+    }
+    DateTime::from_timestamp(i64::try_from(seconds).ok()?, (microseconds * 1_000) as u32)
+}
+
 #[cfg(any(target_os = "linux", test))]
 fn parse_linux_process_stat(pid: u32, stat: &[u8]) -> Option<ProcessIdentity> {
     const PARENT_PID_INDEX_AFTER_COMMAND: usize = 1;
@@ -126,8 +205,46 @@ fn read_process_bsdinfo(pid: libc::pid_t) -> Option<libc::proc_bsdinfo> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProcessIdentity, ProcessStartTime, parse_linux_process_stat};
+    use super::{
+        ProcessIdentity, ProcessStartTime, linux_process_started_at, macos_process_started_at,
+        parse_linux_process_stat,
+    };
     use rstest::rstest;
+
+    #[rstest]
+    #[case::linux_tick_fraction(
+        1_700_000_000,
+        15,
+        10,
+        Some(chrono::DateTime::from_timestamp(1_700_000_001, 500_000_000).expect("timestamp")),
+    )]
+    #[case::zero_tick_rate(1_700_000_000, 15, 0, None)]
+    fn linux_process_started_at_cases(
+        #[case] boot_time_seconds: u64,
+        #[case] start_ticks: u64,
+        #[case] clock_ticks_per_second: u64,
+        #[case] expected: Option<chrono::DateTime<chrono::Utc>>,
+    ) {
+        assert_eq!(
+            linux_process_started_at(boot_time_seconds, start_ticks, clock_ticks_per_second),
+            expected,
+        );
+    }
+
+    #[rstest]
+    #[case::microsecond_precision(
+        1_700_000_000,
+        123_456,
+        Some(chrono::DateTime::from_timestamp(1_700_000_000, 123_456_000).expect("timestamp")),
+    )]
+    #[case::invalid_microseconds(1_700_000_000, 1_000_000, None)]
+    fn macos_process_started_at_cases(
+        #[case] seconds: u64,
+        #[case] microseconds: u64,
+        #[case] expected: Option<chrono::DateTime<chrono::Utc>>,
+    ) {
+        assert_eq!(macos_process_started_at(seconds, microseconds), expected,);
+    }
 
     #[rstest]
     #[case::linux(ProcessStartTime::Linux(123), "linux:123")]
