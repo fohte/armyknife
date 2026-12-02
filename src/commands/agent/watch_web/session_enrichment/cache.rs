@@ -92,13 +92,6 @@ impl SessionEnrichmentCache {
         self.blockers.updates.notify();
     }
 
-    #[cfg_attr(
-        test,
-        expect(
-            dead_code,
-            reason = "Only production TQ events invalidate all blocker caches."
-        )
-    )]
     pub(in crate::commands::agent::watch_web) async fn invalidate_all_blockers(&self) {
         self.blockers.invalidate(false).await;
     }

@@ -1,10 +1,11 @@
 use std::future::Future;
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use tokio::sync::{OwnedMutexGuard, broadcast};
+use tokio::sync::{Mutex, OwnedMutexGuard, broadcast};
 
 use super::super::super::store;
 use super::super::super::types::{Engine, Session, SessionStatus};
@@ -13,32 +14,61 @@ use super::messages::{self, QueuedPromptDelivery};
 use super::resume::{
     PendingSessionResumes, RESUME_START_TIMEOUT, ResumeStartupStatus, is_awaiting_session_start,
 };
-use super::runtime::LiveActionRuntime;
-use crate::commands::agent::session_status;
+
+pub(in crate::commands::agent::watch_web) struct UntilDoneContinuation<'a> {
+    pub(in crate::commands::agent::watch_web) sessions_dir: &'a Path,
+    pub(in crate::commands::agent::watch_web) session: Session,
+    pub(in crate::commands::agent::watch_web) task_id: &'a str,
+    pub(in crate::commands::agent::watch_web) targets: &'a [String],
+    pub(in crate::commands::agent::watch_web) message: &'a str,
+    pub(in crate::commands::agent::watch_web) session_store_events: broadcast::Receiver<()>,
+    pub(in crate::commands::agent::watch_web) resume_pending: PendingSessionResumes,
+    pub(in crate::commands::agent::watch_web) runtime: Arc<dyn ActionRuntime>,
+}
 
 pub(in crate::commands::agent::watch_web) async fn continue_until_done(
-    session: Session,
-    task_id: &str,
-    targets: &[String],
-    message: &str,
-    session_store_events: broadcast::Receiver<()>,
-    resume_pending: PendingSessionResumes,
+    continuation: UntilDoneContinuation<'_>,
 ) -> Result<Option<(DateTime<Utc>, OwnedMutexGuard<()>, std::fs::File)>> {
-    let runtime: Arc<dyn ActionRuntime> = Arc::new(LiveActionRuntime);
-    let sessions_dir = store::sessions_dir()?;
+    let UntilDoneContinuation {
+        sessions_dir,
+        session,
+        task_id,
+        targets,
+        message,
+        session_store_events,
+        resume_pending,
+        runtime,
+    } = continuation;
+    let sessions_dir = sessions_dir.to_owned();
     let requested_session_id = session.session_id.clone();
     let current_session_id = tokio::task::spawn_blocking({
         let sessions_dir = sessions_dir.clone();
         move || store::resolve_current_session_id_from(&sessions_dir, &requested_session_id)
     })
     .await??;
-    let session_action_guard = messages::lock_session_action(&current_session_id).await;
     let delivery_lock = tokio::task::spawn_blocking({
         let sessions_dir = sessions_dir.clone();
         let session_id = current_session_id.clone();
         move || store::lock_watch_web_until_done_delivery_from(&sessions_dir, &session_id)
     })
     .await??;
+    let session_action_guard = Arc::new(Mutex::new(Some(
+        messages::lock_session_action(&current_session_id).await,
+    )));
+    let current_session =
+        load_current_session_status(&sessions_dir, &current_session_id, Arc::clone(&runtime))
+            .await?;
+    if current_session.archived_at.is_some()
+        || store::is_session_closed_from(&sessions_dir, &current_session_id)?
+        || !store::watch_web_until_done_wait_matches_from(
+            &sessions_dir,
+            &current_session_id,
+            task_id,
+            targets,
+        )?
+    {
+        return Ok(None);
+    }
     let delivery_message_id = tokio::task::spawn_blocking({
         let sessions_dir = sessions_dir.clone();
         let session_id = current_session_id.clone();
@@ -73,8 +103,12 @@ pub(in crate::commands::agent::watch_web) async fn continue_until_done(
     let task_id = task_id.to_owned();
     let targets = targets.to_vec();
     let sessions_dir_for_delivery = sessions_dir.clone();
+    let session_id_for_log = current_session_id.clone();
+    let session_action_guard_for_delivery = Arc::clone(&session_action_guard);
     let resumed_at = continue_until_done_if_unsent(sent_at, || async move {
-        let session = load_current_session_status(&sessions_dir, &current_session_id).await?;
+        let session =
+            load_current_session_status(&sessions_dir, &current_session_id, Arc::clone(&runtime))
+                .await?;
         let marker = if session.engine == Engine::Claude {
             let marker_sessions_dir = sessions_dir.clone();
             let marker_session_id = session.session_id.clone();
@@ -98,12 +132,17 @@ pub(in crate::commands::agent::watch_web) async fn continue_until_done(
                 let runtime = Arc::clone(&runtime);
                 let resume_sessions_dir = sessions_dir.clone();
                 let resume_pending = resume_pending.clone();
+                let guard_for_resume = Arc::clone(&session_action_guard_for_delivery);
                 move |session| {
                     let mut session_store_events = session_store_events;
                     Box::pin(async move {
                         let session_id = session.session_id.clone();
-                        let current_session =
-                            load_current_session_status(&resume_sessions_dir, &session_id).await?;
+                        let current_session = load_current_session_status(
+                            &resume_sessions_dir,
+                            &session_id,
+                            Arc::clone(&runtime),
+                        )
+                        .await?;
                         let current_generation = {
                             let sessions_dir = resume_sessions_dir.clone();
                             let session_id = session_id.clone();
@@ -136,7 +175,13 @@ pub(in crate::commands::agent::watch_web) async fn continue_until_done(
                                 let pane_id = tokio::task::spawn_blocking(move || {
                                     runtime.resume_session(&current_session)
                                 })
-                                .await??;
+                                .await
+                                .map_err(anyhow::Error::from)?
+                                .map_err(|error| {
+                                    anyhow::anyhow!(
+                                        "failed to resume the waiting session: {error:#}"
+                                    )
+                                })?;
                                 resume_pending
                                     .mark_pending(session_id.clone(), current_generation)
                                     .await;
@@ -174,13 +219,17 @@ pub(in crate::commands::agent::watch_web) async fn continue_until_done(
                             }
                         }
                         if wait_for_start {
+                            drop(guard_for_resume.lock().await.take());
                             let (generation, status) = wait_for_session_start(
                                 &resume_sessions_dir,
                                 &session_id,
                                 current_generation,
                                 &mut session_store_events,
                             )
-                            .await?;
+                            .await
+                            .context("failed waiting for the resumed session to start")?;
+                            *guard_for_resume.lock().await =
+                                Some(messages::lock_session_action(&session_id).await);
                             let _ = resume_pending
                                 .startup_status(&session_id, status, generation)
                                 .await;
@@ -191,11 +240,37 @@ pub(in crate::commands::agent::watch_web) async fn continue_until_done(
             },
             {
                 let runtime = Arc::clone(&runtime);
-                move |session, message, message_id| {
+                let send_sessions_dir = sessions_dir.clone();
+                let send_session_id = current_session_id.clone();
+                let send_task_id = task_id.clone();
+                let send_targets = targets.clone();
+                let action_guard = Arc::clone(&session_action_guard_for_delivery);
+                move |_session, message, message_id| {
                     Box::pin(async move {
+                        let guard =
+                            action_guard.lock().await.take().ok_or_else(|| {
+                                anyhow::anyhow!("session action lock is unavailable")
+                            })?;
+                        let session = load_current_session_status(
+                            &send_sessions_dir,
+                            &send_session_id,
+                            Arc::clone(&runtime),
+                        )
+                        .await?;
+                        if session.archived_at.is_some()
+                            || store::is_session_closed_from(&send_sessions_dir, &send_session_id)?
+                            || !store::watch_web_until_done_wait_matches_from(
+                                &send_sessions_dir,
+                                &send_session_id,
+                                &send_task_id,
+                                &send_targets,
+                            )?
+                        {
+                            anyhow::bail!("until-done wait was cancelled before delivery");
+                        }
                         messages::send_queued_prompt(QueuedPromptDelivery {
                             runtime,
-                            sessions_dir,
+                            sessions_dir: send_sessions_dir,
                             session,
                             marker,
                             message_id: Some(message_id),
@@ -210,27 +285,52 @@ pub(in crate::commands::agent::watch_web) async fn continue_until_done(
                         })
                         .await
                         .map(|_| ())
-                        .map_err(|error| anyhow::anyhow!(error.message))
+                        .map_err(|error| {
+                            anyhow::anyhow!("failed to send continuation: {}", error.message)
+                        })?;
+                        *action_guard.lock().await = Some(guard);
+                        Ok(())
                     })
                 }
             },
         )
         .await?;
+        let session_id_for_sent = current_session_id.clone();
         let sent = tokio::task::spawn_blocking(move || {
             store::mark_watch_web_until_done_delivery_sent_from(
                 &sessions_dir_for_delivery,
-                &current_session_id,
+                &session_id_for_sent,
                 &task_id,
                 &targets,
                 &delivery_message_id,
                 resumed_at,
             )
         })
-        .await??;
-        anyhow::ensure!(sent, "until-done wait changed before delivery was recorded");
+        .await;
+        match sent {
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) => tracing::debug!(
+                session_id = %session_id_for_log,
+                "until-done delivery was sent after its wait was cleared"
+            ),
+            Ok(Err(error)) => tracing::warn!(
+                %error,
+                session_id = %session_id_for_log,
+                "failed to record sent until-done delivery"
+            ),
+            Err(error) => tracing::warn!(
+                %error,
+                session_id = %session_id_for_log,
+                "failed to join sent until-done delivery record"
+            ),
+        }
         Ok(resumed_at)
     })
     .await?;
+    let session_action_guard =
+        session_action_guard.lock().await.take().ok_or_else(|| {
+            anyhow::anyhow!("session action lock was not retained after delivery")
+        })?;
     Ok(Some((resumed_at, session_action_guard, delivery_lock)))
 }
 
@@ -251,6 +351,7 @@ where
 async fn load_current_session_status(
     sessions_dir: &std::path::Path,
     session_id: &str,
+    runtime: Arc<dyn ActionRuntime>,
 ) -> Result<Session> {
     let sessions_dir = sessions_dir.to_owned();
     let session_id = session_id.to_owned();
@@ -259,13 +360,14 @@ async fn load_current_session_status(
             store::load_session_from(&sessions_dir, &session_id)?.ok_or_else(|| {
                 anyhow::anyhow!("session {session_id} disappeared before continuation")
             })?;
-        if let Some(active) = session_status::list_sessions_with_bg_run_status()?
+        if let Some(active) = runtime
+            .list_sessions_with_bg_run_status()?
             .into_iter()
             .find(|active| active.session_id == session_id)
         {
             session = active;
         } else {
-            session_status::include_pending_status(&mut session);
+            runtime.include_pending_status(&mut session);
         }
         Ok(session)
     })

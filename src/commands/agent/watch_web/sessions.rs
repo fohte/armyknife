@@ -61,14 +61,14 @@ use self::vibe::{VibeAncestorLoader, states_for_sessions};
 mod feed;
 mod task_selection;
 mod tree;
-mod until_done_view;
+mod until_done;
 mod wait_candidates;
 use self::feed::{
     SessionSnapshotCache, SessionsFeedResponse, SessionsQuery, session_feed_response,
 };
 use self::question_preview::question_previews;
 pub(super) use self::task_selection::primary_task_id;
-use self::until_done_view::{UntilDoneView, until_done_view};
+use self::until_done::{SessionUntilDoneView, UntilDoneState};
 mod todo_summary;
 use self::todo_summary::{FoldedTodoSummary, summarize as summarize_todos};
 
@@ -221,9 +221,8 @@ struct SessionView {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     web_uis: Vec<WebUiRegistration>,
     later_until: Option<DateTime<Utc>>,
-    until_done: UntilDoneView,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    until_done_result: Option<store::WatchWebUntilDoneResult>,
+    #[serde(flatten)]
+    until_done: SessionUntilDoneView,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     blockers: Vec<SessionBlockerView>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -342,14 +341,8 @@ trait SessionSource: Clone + Send + Sync + 'static {
     fn until_done_state<'a>(
         &'a self,
         _session_ids: &'a [String],
-    ) -> impl Future<
-        Output = anyhow::Result<(
-            HashMap<String, store::WatchWebUntilDoneResult>,
-            HashSet<String>,
-        )>,
-    > + Send
-    + 'a {
-        async { Ok((HashMap::new(), HashSet::new())) }
+    ) -> impl Future<Output = anyhow::Result<UntilDoneState>> + Send + 'a {
+        async { Ok(UntilDoneState::default()) }
     }
 
     fn fetch_pull_requests(
@@ -440,29 +433,8 @@ impl SessionSource for LiveSessionSource {
             .await
     }
 
-    async fn until_done_state(
-        &self,
-        session_ids: &[String],
-    ) -> anyhow::Result<(
-        HashMap<String, store::WatchWebUntilDoneResult>,
-        HashSet<String>,
-    )> {
-        let sessions_dir = store::sessions_dir()?;
-        let session_ids = session_ids.to_vec();
-        tokio::task::spawn_blocking(move || {
-            let results =
-                store::watch_web_latest_until_done_results_from(&sessions_dir, &session_ids)?;
-            let mut latest_results = HashMap::new();
-            for (session_id, result) in results {
-                latest_results.insert(session_id, result);
-            }
-            let needs_action =
-                store::watch_web_until_done_needs_action_from(&sessions_dir, &session_ids)?
-                    .into_iter()
-                    .collect();
-            Ok((latest_results, needs_action))
-        })
-        .await?
+    async fn until_done_state(&self, session_ids: &[String]) -> anyhow::Result<UntilDoneState> {
+        until_done::load_state(session_ids).await
     }
 
     async fn fetch_pull_requests(
@@ -558,13 +530,15 @@ async fn list_sessions<S: SessionSource>(
         .iter()
         .map(|session| session.session_id.clone())
         .collect::<Vec<_>>();
-    let (until_done_results, until_done_needs_action) = source
+    let until_done_state = source
         .until_done_state(&session_ids)
         .await
         .map_err(|error| {
             tracing::warn!(%error, "failed to load until-done session state");
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
+    let until_done_results = until_done_state.results;
+    let until_done_needs_action = until_done_state.needs_action;
 
     let sessions_to_check = response_sessions
         .iter()
@@ -745,10 +719,11 @@ async fn list_sessions<S: SessionSource>(
                 until_done_targets.is_some(),
                 state.is_some_and(|state| state.blocker_later_disabled),
             );
-            if until_done_needs_action.contains(&session.session_id) {
-                category = SessionCategory::NeedsAction;
-                category_when_not_later = SessionCategory::NeedsAction;
-            }
+            (category, category_when_not_later) = until_done::needs_action_categories(
+                category,
+                category_when_not_later,
+                until_done_needs_action.contains(&session.session_id),
+            );
             let waiting = agent_is_waiting && category_when_not_later == SessionCategory::Waiting;
             let crit_url = session.crit_urls.last().cloned();
             let crit_exposed_url = crit_url.as_ref().and_then(|url| {
@@ -867,8 +842,11 @@ async fn list_sessions<S: SessionSource>(
                 is_waiting_for_crit_review,
                 web_uis,
                 later_until: state.and_then(|state| state.later_until),
-                until_done: until_done_view(state, &task_metadata.blockers),
-                until_done_result: until_done_results.get(&session.session_id).cloned(),
+                until_done: SessionUntilDoneView::new(
+                    state,
+                    &task_metadata.blockers,
+                    until_done_results.get(&session.session_id).cloned(),
+                ),
                 blockers: blocker_summary.blockers,
                 waiting_for_blocker_count,
                 is_today: state.is_some_and(|state| state.is_today),
@@ -1210,29 +1188,25 @@ mod tests {
             (metadata, fresh_task_ids)
         }
 
-        async fn until_done_state(
-            &self,
-            session_ids: &[String],
-        ) -> anyhow::Result<(
-            HashMap<String, store::WatchWebUntilDoneResult>,
-            HashSet<String>,
-        )> {
+        async fn until_done_state(&self, session_ids: &[String]) -> anyhow::Result<UntilDoneState> {
             let session_ids = session_ids
                 .iter()
                 .map(String::as_str)
                 .collect::<HashSet<_>>();
-            Ok((
-                self.until_done_results
+            Ok(UntilDoneState {
+                results: self
+                    .until_done_results
                     .iter()
                     .filter(|(session_id, _)| session_ids.contains(session_id.as_str()))
                     .map(|(session_id, result)| (session_id.clone(), result.clone()))
                     .collect(),
-                self.until_done_needs_action
+                needs_action: self
+                    .until_done_needs_action
                     .iter()
                     .filter(|session_id| session_ids.contains(session_id.as_str()))
                     .cloned()
                     .collect(),
-            ))
+            })
         }
 
         async fn fetch_pull_requests(

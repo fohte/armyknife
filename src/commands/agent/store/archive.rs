@@ -331,6 +331,9 @@ where
         warn_cleanup_entry_failure(session_id, "save_archive_state", &error);
         return false;
     }
+    if let Err(error) = super::database::clear_watch_web_until_done_wait(dir, session_id) {
+        warn_cleanup_entry_failure(session_id, "clear_until_done_wait", &error);
+    }
     true
 }
 
@@ -567,6 +570,59 @@ mod tests {
                     ],
                 ),
             ),
+        );
+    }
+
+    #[rstest]
+    fn archiving_a_stale_session_clears_its_until_done_state(test_session_dir: TestSessionDir) {
+        let now = Utc::now();
+        let session_id = "session-with-until-done-wait";
+        let mut session = make_session(session_id, Engine::Claude);
+        session.updated_at = now;
+        super::super::save_session_to(&test_session_dir.sessions_dir, &session)
+            .expect("session save should succeed");
+        let targets = vec!["https://github.com/sample-org/sample-repo/pull/23".to_owned()];
+        super::super::database::set_watch_web_later_after_until_done(
+            &test_session_dir.sessions_dir,
+            session_id,
+            "sample-task",
+            &targets,
+            session.updated_at,
+        )
+        .expect("until-done wait should save");
+        super::super::database::set_watch_web_until_done_needs_action(
+            &test_session_dir.sessions_dir,
+            session_id,
+            "sample-task",
+            true,
+        )
+        .expect("needs-action state should save");
+
+        let archived = archive_stale_session(
+            &test_session_dir.sessions_dir,
+            session_id,
+            &session,
+            false,
+            now,
+            &|_| false,
+        );
+
+        assert_eq!(
+            (
+                archived,
+                super::super::load_session_from(&test_session_dir.sessions_dir, session_id)
+                    .expect("session lookup should succeed")
+                    .and_then(|session| session.archived_at),
+                super::super::WatchWebReadStore::open(&test_session_dir.sessions_dir)
+                    .watch_web_until_done_waits()
+                    .expect("waits should load"),
+                super::super::database::watch_web_until_done_needs_action(
+                    &test_session_dir.sessions_dir,
+                    &[session_id.to_owned()],
+                )
+                .expect("needs-action state should load"),
+            ),
+            (true, Some(now), Vec::new(), Vec::new()),
         );
     }
 

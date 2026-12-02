@@ -81,6 +81,15 @@ pub(super) enum ChatItem {
         #[serde(skip_serializing_if = "Option::is_none")]
         timestamp: Option<String>,
     },
+    #[serde(rename = "event")]
+    UntilDoneResultEvent {
+        kind: EventKind,
+        text: String,
+        failed: bool,
+        timestamp: Option<String>,
+        #[serde(rename = "untilDoneResult")]
+        result: crate::commands::agent::store::WatchWebUntilDoneResult,
+    },
     FileAttachment {
         files: Vec<super::super::file_attachments::ChatFile>,
         caption: Option<String>,

@@ -23,13 +23,6 @@ mod session_state;
 mod session_store_watcher;
 mod sessions;
 mod stale_session_cleanup;
-#[cfg_attr(
-    test,
-    expect(
-        dead_code,
-        reason = "The production event handler is kept out of unit-test execution."
-    )
-)]
 mod until_done;
 mod usage;
 mod web_ui_proxy;
@@ -38,8 +31,8 @@ mod web_ui_relays;
 use std::ffi::{OsStr, OsString};
 use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::LazyLock;
-use tokio::sync::{broadcast, watch};
+use std::sync::{Arc, LazyLock};
+use tokio::sync::{broadcast, mpsc, watch};
 
 use anyhow::Result;
 use axum::Router;
@@ -183,11 +176,27 @@ async fn forward_tq_events<E: TqEventReceiver + 'static>(
     mut shutdown: watch::Receiver<bool>,
     cache: SessionEnrichmentCache,
     mut session_store_events: broadcast::Receiver<()>,
-    _resume_pending: actions::PendingSessionResumes,
+    resume_pending: actions::PendingSessionResumes,
 ) {
     if *shutdown.borrow() {
         return;
     }
+    let (until_done_wakeup, mut until_done_wakeups) = mpsc::channel(1);
+    let until_done_cache = cache.clone();
+    let until_done_events = session_store_events.resubscribe();
+    let until_done_resume_pending = resume_pending.clone();
+    let until_done_runtime = actions::live_until_done_runtime();
+    let _until_done_worker = tokio::spawn(async move {
+        while until_done_wakeups.recv().await.is_some() {
+            until_done::handle_waits(
+                &until_done_cache,
+                until_done_events.resubscribe(),
+                until_done_resume_pending.clone(),
+                Arc::clone(&until_done_runtime),
+            )
+            .await;
+        }
+    });
     let mut session_store_watcher_open = true;
     loop {
         tokio::select! {
@@ -195,26 +204,16 @@ async fn forward_tq_events<E: TqEventReceiver + 'static>(
             event = events.recv() => match event {
                 Some(event) => {
                     cache.apply_tq_event(&event).await;
-                    #[cfg(not(test))]
-                    until_done::handle_tq_event(
-                        &event,
-                        &cache,
-                        session_store_events.resubscribe(),
-                        _resume_pending.clone(),
-                    )
-                    .await;
+                    if until_done::should_handle_tq_event(&event) {
+                        until_done::invalidate_blockers_for_tq_event(&event, &cache).await;
+                        let _ = until_done_wakeup.try_send(());
+                    }
                 }
                 None => break,
             },
             store_event = session_store_events.recv(), if session_store_watcher_open => match store_event {
                 Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {
-                    #[cfg(not(test))]
-                    until_done::handle_session_store_event(
-                        &cache,
-                        session_store_events.resubscribe(),
-                        _resume_pending.clone(),
-                    )
-                    .await;
+                    let _ = until_done_wakeup.try_send(());
                 }
                 Err(broadcast::error::RecvError::Closed) => session_store_watcher_open = false,
             },

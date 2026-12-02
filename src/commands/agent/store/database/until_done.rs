@@ -57,6 +57,67 @@ pub(crate) fn lock_watch_web_until_done_delivery(
     )
 }
 
+pub(crate) fn watch_web_until_done_wait_matches(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+) -> Result<bool> {
+    super::validate_session_id(session_id)?;
+    if !sessions_dir.exists() {
+        return Ok(false);
+    }
+    let targets = serde_json::to_string(targets)?;
+    let connection = open_connection(sessions_dir)?;
+    connection
+        .query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM watch_web_session_state
+                WHERE session_id = ?1 AND until_done_task_id = ?2 AND until_done_targets = ?3
+            )",
+            params![session_id, task_id, targets],
+            |row| row.get(0),
+        )
+        .map_err(Into::into)
+}
+
+pub(crate) fn clear_watch_web_until_done_wait(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<bool> {
+    super::validate_session_id(session_id)?;
+    if !sessions_dir.exists() {
+        return Ok(false);
+    }
+    let mut connection = open_connection(sessions_dir)?;
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let changed = transaction.execute(
+        "UPDATE watch_web_session_state
+         SET later_until = NULL, activity_snapshot = NULL, until_activity = 0,
+             until_done_task_id = NULL, until_done_targets = NULL,
+             until_done_message_id = NULL, until_done_message_sent_at = NULL
+         WHERE session_id = ?1
+           AND (until_done_task_id IS NOT NULL OR until_done_targets IS NOT NULL)",
+        [session_id],
+    )?;
+    let cleared_needs_action = transaction.execute(
+        "DELETE FROM watch_web_until_done_needs_action WHERE session_id = ?1",
+        [session_id],
+    )?;
+    if changed + cleared_needs_action > 0 {
+        let revision = increment_revision(&transaction)?;
+        let updated = transaction.execute(
+            "UPDATE sessions SET rev = ?1 WHERE session_id = ?2",
+            params![revision, session_id],
+        )?;
+        if updated != 1 {
+            anyhow::bail!("session {session_id} disappeared while clearing its until-done wait");
+        }
+    }
+    transaction.commit()?;
+    Ok(changed + cleared_needs_action > 0)
+}
+
 pub(super) fn watch_web_until_done_waits_from_connection(
     connection: &Connection,
 ) -> Result<Vec<WatchWebUntilDoneWait>> {
@@ -244,25 +305,26 @@ pub(crate) fn finish_watch_web_until_done(
         }
     };
     if !cleared {
+        if result.is_some_and(|result| result.outcome == WatchWebUntilDoneOutcome::Resumed) {
+            insert_until_done_result(&transaction, session_id, result, result_targets)?;
+            let revision = increment_revision(&transaction)?;
+            let updated = transaction.execute(
+                "UPDATE sessions SET rev = ?1 WHERE session_id = ?2",
+                params![revision, session_id],
+            )?;
+            if updated != 1 {
+                anyhow::bail!(
+                    "session {session_id} disappeared while recording its until-done result"
+                );
+            }
+            transaction.commit()?;
+            return Ok(true);
+        }
         transaction.rollback()?;
         return Ok(false);
     }
 
-    if let (Some(result), Some(targets)) = (result, result_targets) {
-        transaction.execute(
-            "INSERT INTO watch_web_until_done_result
-                (session_id, task_id, outcome, targets, occurred_at, reason)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                session_id,
-                result.task_id,
-                outcome_db_value(result.outcome),
-                targets,
-                result.occurred_at.to_rfc3339(),
-                result.reason,
-            ],
-        )?;
-    }
+    insert_until_done_result(&transaction, session_id, result, result_targets)?;
     if needs_action {
         transaction.execute(
             "INSERT INTO watch_web_until_done_needs_action (session_id, task_id)
@@ -286,6 +348,30 @@ pub(crate) fn finish_watch_web_until_done(
     }
     transaction.commit()?;
     Ok(true)
+}
+
+fn insert_until_done_result(
+    transaction: &rusqlite::Transaction<'_>,
+    session_id: &str,
+    result: Option<&WatchWebUntilDoneResult>,
+    targets: Option<String>,
+) -> Result<()> {
+    if let (Some(result), Some(targets)) = (result, targets) {
+        transaction.execute(
+            "INSERT INTO watch_web_until_done_result
+                (session_id, task_id, outcome, targets, occurred_at, reason)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                session_id,
+                result.task_id,
+                outcome_db_value(result.outcome),
+                targets,
+                result.occurred_at.to_rfc3339(),
+                result.reason,
+            ],
+        )?;
+    }
+    Ok(())
 }
 
 pub(crate) fn watch_web_until_done_results(

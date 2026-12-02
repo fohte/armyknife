@@ -16,6 +16,34 @@ mod group_updates;
 
 pub(super) const CONTINUE_MESSAGE: &str = "The blockers are done. Continue with the task.";
 
+trait WaitMetadataSource {
+    fn fresh_metadata<'a>(
+        &'a self,
+        sessions: &'a [Session],
+    ) -> impl Future<Output = (SessionTaskMetadata, HashSet<String>)> + Send + 'a;
+
+    fn metadata<'a>(
+        &'a self,
+        sessions: &'a [Session],
+    ) -> impl Future<Output = SessionTaskMetadata> + Send + 'a;
+}
+
+impl WaitMetadataSource for SessionEnrichmentCache {
+    fn fresh_metadata<'a>(
+        &'a self,
+        sessions: &'a [Session],
+    ) -> impl Future<Output = (SessionTaskMetadata, HashSet<String>)> + Send + 'a {
+        self.task_metadata_with_fresh_blocker_task_ids(sessions)
+    }
+
+    fn metadata<'a>(
+        &'a self,
+        sessions: &'a [Session],
+    ) -> impl Future<Output = SessionTaskMetadata> + Send + 'a {
+        self.task_metadata(sessions)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WaitResolution {
     Waiting,
@@ -23,13 +51,8 @@ enum WaitResolution {
     Failed,
 }
 
-pub(super) async fn handle_tq_event(
-    event: &TqEvent,
-    enrichment: &SessionEnrichmentCache,
-    session_store_events: broadcast::Receiver<()>,
-    resume_pending: super::actions::PendingSessionResumes,
-) {
-    if !matches!(
+pub(super) fn should_handle_tq_event(event: &TqEvent) -> bool {
+    matches!(
         event,
         TqEvent::Connected
             | TqEvent::Change(TqChangeEvent {
@@ -38,10 +61,16 @@ pub(super) async fn handle_tq_event(
                     | TqChangeResource::Unknown,
                 ..
             })
-    ) {
+    )
+}
+
+pub(super) async fn invalidate_blockers_for_tq_event(
+    event: &TqEvent,
+    enrichment: &SessionEnrichmentCache,
+) {
+    if !should_handle_tq_event(event) {
         return;
     }
-
     if let TqEvent::Change(change) = event
         && matches!(
             change.resource,
@@ -63,22 +92,13 @@ pub(super) async fn handle_tq_event(
             }
         }
     }
-
-    handle_waits(enrichment, session_store_events, resume_pending).await;
 }
 
-pub(super) async fn handle_session_store_event(
+pub(super) async fn handle_waits(
     enrichment: &SessionEnrichmentCache,
     session_store_events: broadcast::Receiver<()>,
     resume_pending: super::actions::PendingSessionResumes,
-) {
-    handle_waits(enrichment, session_store_events, resume_pending).await;
-}
-
-async fn handle_waits(
-    enrichment: &SessionEnrichmentCache,
-    session_store_events: broadcast::Receiver<()>,
-    resume_pending: super::actions::PendingSessionResumes,
+    runtime: std::sync::Arc<dyn super::actions::ActionRuntime>,
 ) {
     let sessions_dir = match store::sessions_dir() {
         Ok(path) => path,
@@ -87,15 +107,39 @@ async fn handle_waits(
             return;
         }
     };
+    handle_waits_from(
+        &sessions_dir,
+        enrichment,
+        session_store_events,
+        resume_pending,
+        runtime,
+    )
+    .await;
+}
+
+async fn handle_waits_from(
+    sessions_dir: &std::path::Path,
+    metadata_source: &impl WaitMetadataSource,
+    session_store_events: broadcast::Receiver<()>,
+    resume_pending: super::actions::PendingSessionResumes,
+    runtime: std::sync::Arc<dyn super::actions::ActionRuntime>,
+) {
     let (waits, waiting_sessions) = match tokio::task::spawn_blocking({
-        let sessions_dir = sessions_dir.clone();
+        let sessions_dir = sessions_dir.to_owned();
         move || -> Result<_> {
             let read_store = store::WatchWebReadStore::open(&sessions_dir);
             let waits = read_store.watch_web_until_done_waits()?;
+            let closed_session_ids = read_store.closed_session_ids()?;
             let waiting_sessions = waits
                 .iter()
                 .filter_map(|wait| match read_store.load_session(&wait.session_id) {
-                    Ok(Some(session)) => Some(Ok(session)),
+                    Ok(Some(session))
+                        if session.archived_at.is_none()
+                            && !closed_session_ids.contains(&session.session_id) =>
+                    {
+                        Some(Ok(session))
+                    }
+                    Ok(Some(_)) => None,
                     Ok(None) => None,
                     Err(error) => Some(Err(error)),
                 })
@@ -125,9 +169,7 @@ async fn handle_waits(
         .iter()
         .map(|session| (session.session_id.as_str(), session))
         .collect::<HashMap<_, _>>();
-    let (metadata, fresh_task_ids) = enrichment
-        .task_metadata_with_fresh_blocker_task_ids(&waiting_sessions)
-        .await;
+    let (metadata, fresh_task_ids) = metadata_source.fresh_metadata(&waiting_sessions).await;
 
     let mut sibling_context = None;
     let mut failed_task_ids = HashSet::new();
@@ -151,7 +193,7 @@ async fn handle_waits(
         }
 
         if sibling_context.is_none() {
-            sibling_context = match load_sibling_context(&sessions_dir, enrichment).await {
+            sibling_context = match load_sibling_context(sessions_dir, metadata_source).await {
                 Ok(context) => Some(context),
                 Err(error) => {
                     tracing::warn!(%error, "failed to load sessions related to an until-done wait");
@@ -183,54 +225,65 @@ async fn handle_waits(
         let task_id = wait.task_id.clone();
         let session_store_events = session_store_events.resubscribe();
         let resume_pending = resume_pending.clone();
+        let runtime = std::sync::Arc::clone(&runtime);
         let continue_session = move || async move {
             let Some((occurred_at, action_guard, delivery_lock)) =
-                super::actions::continue_until_done(
-                    (**session).clone(),
-                    &continuation_task_id,
-                    &expected_targets,
-                    CONTINUE_MESSAGE,
+                super::actions::continue_until_done(super::actions::UntilDoneContinuation {
+                    sessions_dir,
+                    session: (**session).clone(),
+                    task_id: &continuation_task_id,
+                    targets: &expected_targets,
+                    message: CONTINUE_MESSAGE,
                     session_store_events,
                     resume_pending,
-                )
+                    runtime,
+                })
                 .await?
             else {
                 return Ok(None);
             };
             Ok(Some((occurred_at, (action_guard, delivery_lock))))
         };
-        let sessions_dir_for_finish = sessions_dir.clone();
+        let completion =
+            apply_wait_resolution(resolution, &task_id, target_views, continue_session).await;
+        let (result, continuation_guard) = match completion {
+            Some(completion) => completion,
+            None => continue,
+        };
+        let failed = result.outcome == store::WatchWebUntilDoneOutcome::Failed;
+        if failed && session_action_guards.is_empty() {
+            for session_id in &same_task_sessions {
+                session_action_guards.push(super::actions::lock_session_action(session_id).await);
+            }
+        }
+        let sessions_dir_for_finish = sessions_dir.to_owned();
         let persisted_session_id = wait.session_id.clone();
         let persisted_task_id = task_id.clone();
         let persisted_targets = wait.targets.clone();
-        let completion = apply_wait_resolution(
-            resolution,
-            &task_id,
-            target_views,
-            continue_session,
-            move |result| async move {
-                tokio::task::spawn_blocking(move || {
-                    store::finish_watch_web_until_done_from(
-                        &sessions_dir_for_finish,
-                        &persisted_session_id,
-                        &persisted_task_id,
-                        Some(&persisted_targets),
-                        Some(&result),
-                        resolution == WaitResolution::Failed,
-                    )
-                })
-                .await?
-            },
-        )
+        let result_for_finish = result.clone();
+        let persisted = tokio::task::spawn_blocking(move || {
+            store::finish_watch_web_until_done_from(
+                &sessions_dir_for_finish,
+                &persisted_session_id,
+                &persisted_task_id,
+                Some(&persisted_targets),
+                Some(&result_for_finish),
+                failed,
+            )
+        })
         .await;
-        let (result, continuation_guard) = match completion {
-            Ok(Some(completion)) => completion,
-            Ok(None) => continue,
-            Err(error) => {
-                tracing::warn!(%error, session_id = %wait.session_id, "failed to complete an until-done wait");
+        match persisted {
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) => continue,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, session_id = %wait.session_id, "failed to persist an until-done result");
                 continue;
             }
-        };
+            Err(error) => {
+                tracing::warn!(%error, session_id = %wait.session_id, "failed to join until-done result persistence");
+                continue;
+            }
+        }
         let mut delivery_lock = None;
         if let Some((guard, lock)) = continuation_guard {
             session_action_guards.push(guard);
@@ -238,13 +291,13 @@ async fn handle_waits(
         }
         group_updates::update_related_sessions(
             group_updates::RelatedSessionUpdates {
-                sessions_dir: &sessions_dir,
+                sessions_dir,
                 task_id: &wait.task_id,
                 primary_session_id: &wait.session_id,
                 same_task_sessions: &same_task_sessions,
                 waits: &waits,
                 result: &result,
-                failed: resolution == WaitResolution::Failed,
+                failed,
             },
             &mut session_action_guards,
         )
@@ -255,7 +308,7 @@ async fn handle_waits(
 
 async fn load_sibling_context(
     sessions_dir: &std::path::Path,
-    enrichment: &SessionEnrichmentCache,
+    metadata_source: &impl WaitMetadataSource,
 ) -> Result<(
     Vec<Session>,
     Vec<store::WatchWebSessionState>,
@@ -271,38 +324,44 @@ async fn load_sibling_context(
         }
     })
     .await??;
-    let metadata = enrichment.task_metadata(&sessions).await;
+    let metadata = metadata_source.metadata(&sessions).await;
     Ok((sessions, states, metadata))
 }
 
-async fn apply_wait_resolution<G, Continue, ContinueFuture, Persist, PersistFuture>(
+async fn apply_wait_resolution<G, Continue, ContinueFuture>(
     resolution: WaitResolution,
     task_id: &str,
     targets: Vec<store::WatchWebUntilDoneTarget>,
     continue_session: Continue,
-    persist: Persist,
-) -> Result<Option<(store::WatchWebUntilDoneResult, Option<G>)>>
+) -> Option<(store::WatchWebUntilDoneResult, Option<G>)>
 where
     Continue: FnOnce() -> ContinueFuture,
     ContinueFuture: Future<Output = Result<Option<(DateTime<Utc>, G)>>>,
-    Persist: FnOnce(store::WatchWebUntilDoneResult) -> PersistFuture,
-    PersistFuture: Future<Output = Result<bool>>,
 {
-    let (outcome, occurred_at, guard) = match resolution {
-        WaitResolution::Resolved => {
-            let Some((occurred_at, guard)) = continue_session().await? else {
-                return Ok(None);
-            };
-            (
+    let (outcome, occurred_at, guard, reason) = match resolution {
+        WaitResolution::Resolved => match continue_session().await {
+            Ok(Some((occurred_at, guard))) => (
                 store::WatchWebUntilDoneOutcome::Resumed,
                 occurred_at,
                 Some(guard),
-            )
-        }
-        WaitResolution::Failed => (store::WatchWebUntilDoneOutcome::Failed, Utc::now(), None),
-        WaitResolution::Waiting => return Ok(None),
+                None,
+            ),
+            Ok(None) => return None,
+            Err(error) => (
+                store::WatchWebUntilDoneOutcome::Failed,
+                Utc::now(),
+                None,
+                Some(format!("Continuation failed: {error:#}")),
+            ),
+        },
+        WaitResolution::Failed => (
+            store::WatchWebUntilDoneOutcome::Failed,
+            Utc::now(),
+            None,
+            Some(failure_reason(&targets)),
+        ),
+        WaitResolution::Waiting => return None,
     };
-    let reason = (resolution == WaitResolution::Failed).then(|| failure_reason(&targets));
     let result = store::WatchWebUntilDoneResult {
         outcome,
         task_id: task_id.to_owned(),
@@ -310,10 +369,7 @@ where
         occurred_at,
         reason,
     };
-    if !persist(result.clone()).await? {
-        return Ok(None);
-    }
-    Ok(Some((result, guard)))
+    Some((result, guard))
 }
 
 fn sessions_for_task(
@@ -328,6 +384,10 @@ fn sessions_for_task(
         .collect::<HashMap<_, _>>();
     sessions
         .iter()
+        .filter(|session| {
+            session.status != crate::commands::agent::types::SessionStatus::Ended
+                && session.archived_at.is_none()
+        })
         .filter(|session| {
             let state = state_by_id.get(session.session_id.as_str());
             let linked_tasks = links
@@ -446,12 +506,23 @@ fn failure_reason(targets: &[store::WatchWebUntilDoneTarget]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+    use std::path::{Path, PathBuf};
+    use std::pin::Pin;
     use std::sync::{Arc, Mutex};
 
     use chrono::TimeZone;
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
+    use tempfile::TempDir;
 
     use super::*;
+    use crate::commands::agent::tq_session_tasks::SessionTask;
+    use crate::commands::agent::types::{Engine, SessionStatus, TmuxInfo};
+    use crate::commands::agent::watch_web::actions::resume::{
+        RetryResumeError, RetryResumeOutcome,
+    };
+    use crate::commands::agent::watch_web::actions::{ActionRuntime, CommandResult};
+    use crate::commands::agent::watch_web::session_enrichment::SessionTaskMetadata;
 
     fn blocker(state: SessionBlockerState) -> SessionBlockerView {
         SessionBlockerView {
@@ -461,6 +532,452 @@ mod tests {
             state,
             references: vec!["https://github.com/sample/project/pull/3".to_owned()],
         }
+    }
+
+    #[derive(Clone)]
+    struct StaticMetadataSource {
+        task_id: String,
+        blocker_state: SessionBlockerState,
+    }
+
+    impl StaticMetadataSource {
+        fn metadata(&self, sessions: &[Session]) -> SessionTaskMetadata {
+            let links = sessions
+                .iter()
+                .map(|session| {
+                    (
+                        session.session_id.clone(),
+                        vec![SessionTask {
+                            task_id: self.task_id.clone(),
+                            task_number: 7,
+                            task_title: "Sample task".to_owned(),
+                            parent_task_id: None,
+                            is_closed: false,
+                        }],
+                    )
+                })
+                .collect();
+            SessionTaskMetadata {
+                links,
+                blockers: HashMap::from([(
+                    self.task_id.clone(),
+                    vec![blocker(self.blocker_state)],
+                )]),
+                ..SessionTaskMetadata::default()
+            }
+        }
+    }
+
+    impl WaitMetadataSource for StaticMetadataSource {
+        async fn fresh_metadata(
+            &self,
+            sessions: &[Session],
+        ) -> (SessionTaskMetadata, HashSet<String>) {
+            (
+                self.metadata(sessions),
+                HashSet::from([self.task_id.clone()]),
+            )
+        }
+
+        async fn metadata(&self, sessions: &[Session]) -> SessionTaskMetadata {
+            self.metadata(sessions)
+        }
+    }
+
+    struct TestRuntime {
+        sessions_dir: PathBuf,
+        calls: Arc<Mutex<Vec<&'static str>>>,
+        resume_fails: bool,
+        send_fails: bool,
+        store_events: tokio::sync::broadcast::Sender<()>,
+    }
+
+    impl ActionRuntime for TestRuntime {
+        fn list_sessions_with_bg_run_status(&self) -> anyhow::Result<Vec<Session>> {
+            Ok(Vec::new())
+        }
+
+        fn include_pending_status(&self, _session: &mut Session) {}
+
+        fn resume_session(&self, session: &Session) -> anyhow::Result<Option<String>> {
+            self.calls.lock().unwrap().push("resume");
+            if self.resume_fails {
+                anyhow::bail!("synthetic resume failure");
+            }
+            let lock = store::lock_session_for_update(&self.sessions_dir, &session.session_id)?;
+            let mut current = lock
+                .load()?
+                .ok_or_else(|| anyhow::anyhow!("fixture session disappeared"))?;
+            current.status = SessionStatus::Running;
+            if let Some(tmux_info) = current.tmux_info.as_mut() {
+                tmux_info.pane_id = "%9".to_owned();
+            }
+            lock.record_watch_web_session_start()?;
+            lock.save(&current)?;
+            let _ = self.store_events.send(());
+            Ok(Some("%9".to_owned()))
+        }
+
+        fn retry_resume(
+            &self,
+            _session: &Session,
+            _check_generation: &mut dyn FnMut() -> Result<bool, RetryResumeError>,
+        ) -> std::result::Result<RetryResumeOutcome, RetryResumeError> {
+            Ok(RetryResumeOutcome::Retried)
+        }
+
+        fn send_message(&self, _session: &Session, _content: &str) -> anyhow::Result<Option<u32>> {
+            self.calls.lock().unwrap().push("send");
+            if self.send_fails {
+                anyhow::bail!("synthetic send failure");
+            }
+            Ok(None)
+        }
+
+        fn execute_command(&self, _cwd: &Path, _command: &str) -> anyhow::Result<CommandResult> {
+            Ok(CommandResult {
+                exit_code: 0,
+                stdout: String::new(),
+                stderr: String::new(),
+                timed_out: false,
+            })
+        }
+
+        fn rewind_session(
+            &self,
+            _sessions_dir: &Path,
+            _session: &Session,
+            _message_id: &str,
+            _mode: crate::commands::agent::watch_web::rewind::RewindMode,
+        ) -> anyhow::Result<String> {
+            Ok("sample-message".to_owned())
+        }
+
+        fn pane_current_command(&self, _tmux_info: &TmuxInfo) -> Option<String> {
+            None
+        }
+
+        fn capture_pane(&self, _tmux_info: &TmuxInfo) -> anyhow::Result<String> {
+            Ok(String::new())
+        }
+
+        fn send_claude_escape_if_agent_is_running(
+            &self,
+            _tmux_info: &TmuxInfo,
+            _current_command: &str,
+        ) -> anyhow::Result<bool> {
+            Ok(false)
+        }
+
+        fn interrupt_codex(&self, _thread_id: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn focus(&self, _tmux_info: &TmuxInfo) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn close_session<'a>(
+            &'a self,
+            _session: &'a Session,
+            _keep_worktree: bool,
+            _stop_and_close: bool,
+            _discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
+        ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + 'a>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn merge_pull_request<'a>(
+            &'a self,
+            _owner: &'a str,
+            _repo: &'a str,
+            _pr_number: u64,
+            _expected_head_sha: &'a str,
+        ) -> Pin<
+            Box<
+                dyn Future<Output = anyhow::Result<crate::commands::gh::WatchWebPrMergeResult>>
+                    + Send
+                    + 'a,
+            >,
+        > {
+            Box::pin(async { Ok(crate::commands::gh::WatchWebPrMergeResult::Merged) })
+        }
+    }
+
+    fn session(session_id: &str, status: SessionStatus, archived: bool) -> Session {
+        Session {
+            launch_id: None,
+            session_id: session_id.to_owned(),
+            archived_at: archived.then(Utc::now),
+            pr_context: None,
+            created_pr_urls: Vec::new(),
+            crit_urls: Vec::new(),
+            crit_not_waiting_urls: BTreeSet::new(),
+            web_uis: Vec::new(),
+            pending_human_review_ids: BTreeSet::new(),
+            cwd: PathBuf::from("/workspace/sample"),
+            transcript_path: None,
+            tty: None,
+            tmux_info: Some(TmuxInfo {
+                session_name: "sample".to_owned(),
+                window_name: "sample".to_owned(),
+                window_index: 0,
+                pane_id: "%2".to_owned(),
+                socket_path: None,
+            }),
+            status,
+            agent_status: None,
+            agent_status_clear_pending: false,
+            created_at: Utc.timestamp_opt(1_234_567, 0).unwrap(),
+            updated_at: Utc.timestamp_opt(1_234_567, 0).unwrap(),
+            last_prompted_at: None,
+            last_message: None,
+            current_tool: None,
+            current_tool_name: None,
+            label: None,
+            work_type: None,
+            work_type_pinned: false,
+            vibe_enabled: false,
+            launched_with_vibe: false,
+            child_launch: Default::default(),
+            ancestor_session_ids: Vec::new(),
+            pending_bg_task_ids: BTreeSet::new(),
+            pending_agent_task_ids: BTreeSet::new(),
+            pending_permission_agent_ids: BTreeSet::new(),
+            pending_permission_request_ids: BTreeMap::new(),
+            read_at: None,
+            sweep_signaled: false,
+            stop_blocked_by_armyknife: false,
+            engine: Engine::Codex,
+            model: None,
+            effort: None,
+        }
+    }
+
+    async fn run_wait_handler(
+        sessions_dir: &Path,
+        runtime: Arc<TestRuntime>,
+        source: &StaticMetadataSource,
+    ) {
+        handle_waits_from(
+            sessions_dir,
+            source,
+            runtime.store_events.subscribe(),
+            super::super::actions::PendingSessionResumes::new(
+                super::super::EnrichmentUpdates::new(),
+            ),
+            runtime,
+        )
+        .await;
+    }
+
+    fn save_wait(sessions_dir: &Path, session: &Session, task_id: &str, target: &str) {
+        store::save_session_to(sessions_dir, session).expect("session should save");
+        store::set_watch_web_later_after_until_done_in(
+            sessions_dir,
+            &session.session_id,
+            task_id,
+            &[target.to_owned()],
+            session.updated_at,
+        )
+        .expect("until-done wait should save");
+    }
+
+    #[fixture]
+    fn temp_sessions_dir() -> TempDir {
+        TempDir::new().expect("temporary sessions directory should be created")
+    }
+
+    fn setup_waiter(
+        sessions_dir: &Path,
+        session_id: &str,
+        status: SessionStatus,
+        archived: bool,
+        blocker_state: SessionBlockerState,
+        resume_fails: bool,
+        send_fails: bool,
+    ) -> (Arc<TestRuntime>, StaticMetadataSource) {
+        let session = session(session_id, status, archived);
+        save_wait(
+            sessions_dir,
+            &session,
+            "sample-task",
+            "https://github.com/sample/project/pull/3",
+        );
+        let (store_events, _) = tokio::sync::broadcast::channel(8);
+        let runtime = Arc::new(TestRuntime {
+            sessions_dir: sessions_dir.to_owned(),
+            calls: Arc::new(Mutex::new(Vec::new())),
+            resume_fails,
+            send_fails,
+            store_events,
+        });
+        (runtime, metadata_source(blocker_state))
+    }
+
+    fn normalize_result_time(
+        result: Option<store::WatchWebUntilDoneResult>,
+    ) -> Option<store::WatchWebUntilDoneResult> {
+        result.map(|mut result| {
+            result.occurred_at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+            result
+        })
+    }
+
+    fn latest_result(
+        sessions_dir: &Path,
+        session_id: &str,
+    ) -> Option<store::WatchWebUntilDoneResult> {
+        store::watch_web_latest_until_done_results_from(sessions_dir, &[session_id.to_owned()])
+            .expect("until-done results should load")
+            .into_iter()
+            .next()
+            .map(|(_, result)| result)
+    }
+
+    fn expected_result(
+        outcome: store::WatchWebUntilDoneOutcome,
+        occurred_at: chrono::DateTime<Utc>,
+        reason: Option<&str>,
+    ) -> store::WatchWebUntilDoneResult {
+        store::WatchWebUntilDoneResult {
+            outcome,
+            task_id: "sample-task".to_owned(),
+            targets: vec![store::WatchWebUntilDoneTarget {
+                id: "https://github.com/sample/project/pull/3".to_owned(),
+                kind: "github_pull_request".to_owned(),
+                reference: "https://github.com/sample/project/pull/3".to_owned(),
+                title: "Sample pull request".to_owned(),
+                url: Some("https://github.com/sample/project/pull/3".to_owned()),
+                state: "resolved".to_owned(),
+            }],
+            occurred_at,
+            reason: reason.map(str::to_owned),
+        }
+    }
+
+    fn metadata_source(state: SessionBlockerState) -> StaticMetadataSource {
+        StaticMetadataSource {
+            task_id: "sample-task".to_owned(),
+            blocker_state: state,
+        }
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn resolved_wait_resumes_and_sends_once_across_rechecks(temp_sessions_dir: TempDir) {
+        let (runtime, source) = setup_waiter(
+            temp_sessions_dir.path(),
+            "sample-session",
+            SessionStatus::Ended,
+            false,
+            SessionBlockerState::Resolved,
+            false,
+            false,
+        );
+
+        run_wait_handler(temp_sessions_dir.path(), Arc::clone(&runtime), &source).await;
+        run_wait_handler(temp_sessions_dir.path(), Arc::clone(&runtime), &source).await;
+
+        let actual = (
+            normalize_result_time(latest_result(temp_sessions_dir.path(), "sample-session")),
+            store::WatchWebReadStore::open(temp_sessions_dir.path())
+                .watch_web_until_done_waits()
+                .expect("waits should load"),
+            runtime.calls.lock().unwrap().clone(),
+        );
+        let expected = (
+            Some(expected_result(
+                store::WatchWebUntilDoneOutcome::Resumed,
+                Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
+                None,
+            )),
+            Vec::new(),
+            vec!["resume", "send"],
+        );
+
+        assert_eq!(actual, expected);
+    }
+
+    #[rstest]
+    #[case::resume(
+        SessionStatus::Ended,
+        true,
+        false,
+        vec!["resume"],
+        "Continuation failed: failed to resume the waiting session: synthetic resume failure",
+    )]
+    #[case::send(
+        SessionStatus::WaitingInput,
+        false,
+        true,
+        vec!["send"],
+        "Continuation failed: failed to send continuation: synthetic send failure",
+    )]
+    #[tokio::test]
+    async fn continuation_failure_is_recorded_and_not_retried(
+        temp_sessions_dir: TempDir,
+        #[case] status: SessionStatus,
+        #[case] resume_fails: bool,
+        #[case] send_fails: bool,
+        #[case] expected_calls: Vec<&'static str>,
+        #[case] expected_reason: &str,
+    ) {
+        let (runtime, source) = setup_waiter(
+            temp_sessions_dir.path(),
+            "sample-session",
+            status,
+            false,
+            SessionBlockerState::Resolved,
+            resume_fails,
+            send_fails,
+        );
+
+        run_wait_handler(temp_sessions_dir.path(), Arc::clone(&runtime), &source).await;
+        run_wait_handler(temp_sessions_dir.path(), Arc::clone(&runtime), &source).await;
+
+        let actual = (
+            normalize_result_time(latest_result(temp_sessions_dir.path(), "sample-session")),
+            store::watch_web_until_done_needs_action_from(
+                temp_sessions_dir.path(),
+                &["sample-session".to_owned()],
+            )
+            .expect("needs-action sessions should load"),
+            store::WatchWebReadStore::open(temp_sessions_dir.path())
+                .watch_web_until_done_waits()
+                .expect("waits should load"),
+            runtime.calls.lock().unwrap().clone(),
+        );
+        let expected = (
+            Some(expected_result(
+                store::WatchWebUntilDoneOutcome::Failed,
+                Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
+                Some(expected_reason),
+            )),
+            vec!["sample-session".to_owned()],
+            Vec::new(),
+            expected_calls,
+        );
+
+        assert_eq!(actual, expected);
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn archived_waiting_session_is_not_resumed(temp_sessions_dir: TempDir) {
+        let (runtime, source) = setup_waiter(
+            temp_sessions_dir.path(),
+            "sample-session",
+            SessionStatus::Ended,
+            true,
+            SessionBlockerState::Resolved,
+            false,
+            false,
+        );
+
+        run_wait_handler(temp_sessions_dir.path(), Arc::clone(&runtime), &source).await;
+
+        assert_eq!(runtime.calls.lock().unwrap().clone(), Vec::<&str>::new(),);
     }
 
     #[rstest]
@@ -491,9 +1008,6 @@ mod tests {
         let occurred_at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
         let events = Arc::new(Mutex::new(Vec::new()));
         let continue_events = Arc::clone(&events);
-        let persist_events = Arc::clone(&events);
-        let persisted_result = Arc::new(Mutex::new(None));
-        let persisted_result_for_callback = Arc::clone(&persisted_result);
         let target = store::WatchWebUntilDoneTarget {
             id: "https://github.com/sample/project/pull/3".to_owned(),
             kind: "github_pull_request".to_owned(),
@@ -511,14 +1025,8 @@ mod tests {
                 continue_events.lock().unwrap().push("continued");
                 Ok(Some((occurred_at, "action-lock")))
             },
-            move |result| async move {
-                persist_events.lock().unwrap().push("persisted");
-                *persisted_result_for_callback.lock().unwrap() = Some(result);
-                Ok(true)
-            },
         )
         .await;
-        let completion = completion.expect("resolved wait should be processed");
         let expected_result = store::WatchWebUntilDoneResult {
             outcome: store::WatchWebUntilDoneOutcome::Resumed,
             task_id: "task-fixture".to_owned(),
@@ -528,26 +1036,18 @@ mod tests {
         };
 
         assert_eq!(
-            (
-                completion,
-                persisted_result.lock().unwrap().clone(),
-                events.lock().unwrap().clone(),
-            ),
+            (completion, events.lock().unwrap().clone(),),
             (
                 Some((expected_result.clone(), Some("action-lock"))),
-                Some(expected_result),
-                vec!["continued", "persisted"],
+                vec!["continued"],
             ),
         );
     }
 
     #[tokio::test]
-    async fn failed_wait_persists_failure_without_continuing() {
+    async fn failed_wait_does_not_continue_and_keeps_target_failure_reason() {
         let events = Arc::new(Mutex::new(Vec::new()));
         let continue_events = Arc::clone(&events);
-        let persist_events = Arc::clone(&events);
-        let persisted_result = Arc::new(Mutex::new(None));
-        let persisted_result_for_callback = Arc::clone(&persisted_result);
         let target = store::WatchWebUntilDoneTarget {
             id: "https://github.com/sample/project/pull/3".to_owned(),
             kind: "github_pull_request".to_owned(),
@@ -565,56 +1065,21 @@ mod tests {
                 continue_events.lock().unwrap().push("continued");
                 Ok(Some((Utc::now(), ())))
             },
-            move |result| async move {
-                persist_events.lock().unwrap().push("persisted");
-                *persisted_result_for_callback.lock().unwrap() = Some(result.clone());
-                Ok(result.outcome == store::WatchWebUntilDoneOutcome::Failed)
-            },
         )
         .await;
-        let Some((mut result, guard)) = completion.expect("failed wait should be processed") else {
-            panic!("failed wait should be persisted");
+        let Some((mut result, guard)) = completion else {
+            panic!("failed wait should be handled");
         };
         let normalized_time = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
         result.occurred_at = normalized_time;
-        let mut persisted = persisted_result
-            .lock()
-            .unwrap()
-            .clone()
-            .expect("failure should be passed to persistence");
-        persisted.occurred_at = normalized_time;
 
         assert_eq!(
-            (result, persisted, guard, events.lock().unwrap().clone()),
+            (result, guard, events.lock().unwrap().clone()),
             (
                 store::WatchWebUntilDoneResult {
                     outcome: store::WatchWebUntilDoneOutcome::Failed,
                     task_id: "task-fixture".to_owned(),
-                    targets: vec![store::WatchWebUntilDoneTarget {
-                        id: "https://github.com/sample/project/pull/3".to_owned(),
-                        kind: "github_pull_request".to_owned(),
-                        reference: "https://github.com/sample/project/pull/3".to_owned(),
-                        title: "Sample pull request".to_owned(),
-                        url: Some("https://github.com/sample/project/pull/3".to_owned()),
-                        state: "failed".to_owned(),
-                    }],
-                    occurred_at: normalized_time,
-                    reason: Some(
-                        "Waiting target failure: Sample pull request was closed without merging"
-                            .to_owned(),
-                    ),
-                },
-                store::WatchWebUntilDoneResult {
-                    outcome: store::WatchWebUntilDoneOutcome::Failed,
-                    task_id: "task-fixture".to_owned(),
-                    targets: vec![store::WatchWebUntilDoneTarget {
-                        id: "https://github.com/sample/project/pull/3".to_owned(),
-                        kind: "github_pull_request".to_owned(),
-                        reference: "https://github.com/sample/project/pull/3".to_owned(),
-                        title: "Sample pull request".to_owned(),
-                        url: Some("https://github.com/sample/project/pull/3".to_owned()),
-                        state: "failed".to_owned(),
-                    }],
+                    targets: vec![target],
                     occurred_at: normalized_time,
                     reason: Some(
                         "Waiting target failure: Sample pull request was closed without merging"
@@ -622,7 +1087,7 @@ mod tests {
                     ),
                 },
                 None::<()>,
-                vec!["persisted"],
+                Vec::<&str>::new(),
             ),
         );
     }

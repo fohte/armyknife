@@ -247,11 +247,12 @@ fn until_done_result_text(
 fn until_done_result_event(
     result: &crate::commands::agent::store::WatchWebUntilDoneResult,
 ) -> super::ChatItem {
-    super::ChatItem::Event {
+    super::ChatItem::UntilDoneResultEvent {
         kind: super::EventKind::Armyknife,
         text: until_done_result_text(result),
         failed: result.outcome == crate::commands::agent::store::WatchWebUntilDoneOutcome::Failed,
         timestamp: Some(result.occurred_at.to_rfc3339()),
+        result: result.clone(),
     }
 }
 
@@ -297,6 +298,7 @@ fn chat_item_timestamp(item: &super::ChatItem) -> Option<chrono::DateTime<chrono
         | super::ChatItem::UserWithContent { timestamp, .. }
         | super::ChatItem::Peer { timestamp, .. }
         | super::ChatItem::Event { timestamp, .. }
+        | super::ChatItem::UntilDoneResultEvent { timestamp, .. }
         | super::ChatItem::FileAttachment { timestamp, .. } => timestamp.as_deref(),
         _ => None,
     }?;
@@ -309,6 +311,7 @@ fn chat_item_timestamp(item: &super::ChatItem) -> Option<chrono::DateTime<chrono
 mod tests {
     use chrono::{TimeZone, Utc};
     use rstest::rstest;
+    use serde_json::json;
 
     use super::*;
     use crate::commands::agent::store::{
@@ -350,15 +353,37 @@ mod tests {
             reason: failed.then(|| "Sample change was closed without merging".to_owned()),
         };
         let expected_text = format!("Sample change {text_suffix}");
+        let mut expected_result = json!({
+            "outcome": match outcome {
+                WatchWebUntilDoneOutcome::Resumed => "resumed",
+                WatchWebUntilDoneOutcome::Failed => "failed",
+            },
+            "taskId": "task-fixture",
+            "targets": [{
+                "id": "https://github.com/sample-org/demo-repo/pull/18",
+                "kind": "github_pull_request",
+                "reference": "https://github.com/sample-org/demo-repo/pull/18",
+                "title": "Sample change",
+                "url": "https://github.com/sample-org/demo-repo/pull/18",
+                "state": target_state,
+            }],
+            "occurredAt": occurred_at.to_rfc3339(),
+        });
+        if let Some(reason) = result.reason.as_ref() {
+            expected_result["reason"] = json!(reason);
+        }
 
         assert_eq!(
-            until_done_result_event(&result),
-            super::super::ChatItem::Event {
-                kind: super::super::EventKind::Armyknife,
-                text: expected_text,
-                failed,
-                timestamp: Some(occurred_at.to_rfc3339()),
-            },
+            serde_json::to_value(until_done_result_event(&result))
+                .expect("divider should serialize"),
+            json!({
+                "type": "event",
+                "kind": "armyknife",
+                "text": expected_text,
+                "failed": failed,
+                "timestamp": occurred_at.to_rfc3339(),
+                "untilDoneResult": expected_result,
+            }),
         );
     }
 
@@ -403,11 +428,12 @@ mod tests {
                     failed: false,
                     timestamp: Some("2023-11-14T22:13:19Z".to_owned()),
                 },
-                super::super::ChatItem::Event {
+                super::super::ChatItem::UntilDoneResultEvent {
                     kind: super::super::EventKind::Armyknife,
                     text: "Sample change was merged · resumed".to_owned(),
                     failed: false,
                     timestamp: Some(occurred_at.to_rfc3339()),
+                    result,
                 },
                 super::super::ChatItem::Assistant {
                     id: None,

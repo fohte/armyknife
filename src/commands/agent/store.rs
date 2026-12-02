@@ -152,6 +152,26 @@ pub(crate) fn finish_watch_web_until_done_from(
     )
 }
 
+pub(crate) fn clear_watch_web_until_done_wait_from(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<bool> {
+    database::clear_watch_web_until_done_wait(sessions_dir, session_id)
+}
+
+pub(crate) fn watch_web_until_done_wait_matches_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    task_id: &str,
+    targets: &[String],
+) -> Result<bool> {
+    database::watch_web_until_done_wait_matches(sessions_dir, session_id, task_id, targets)
+}
+
+pub(crate) fn is_session_closed_from(sessions_dir: &Path, session_id: &str) -> Result<bool> {
+    database::is_session_closed(sessions_dir, session_id)
+}
+
 /// Threshold in seconds for sort stability.
 /// Sessions updated within this window are sorted by created_at instead,
 /// preventing rapid reordering during concurrent agent execution.

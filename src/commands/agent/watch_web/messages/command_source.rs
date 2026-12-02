@@ -43,6 +43,7 @@ fn message_contains_markdown_source(message: &ChatItem, expected: &str) -> bool 
             detail, comment, ..
         } => detail.as_deref() == Some(expected) || comment.as_deref() == Some(expected),
         ChatItem::Event { .. }
+        | ChatItem::UntilDoneResultEvent { .. }
         | ChatItem::FileAttachment { .. }
         | ChatItem::Thinking { .. }
         | ChatItem::ToolSummary { .. }

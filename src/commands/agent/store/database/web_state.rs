@@ -153,6 +153,10 @@ pub(super) fn record_watch_web_session_start_in_transaction(
          ON CONFLICT(session_id) DO UPDATE SET generation = generation + 1",
         [session_id],
     )?;
+    connection.execute(
+        "DELETE FROM watch_web_until_done_needs_action WHERE session_id = ?1",
+        [session_id],
+    )?;
     Ok(())
 }
 
@@ -528,6 +532,35 @@ mod tests {
                     primary_task_id: None,
                 }],
             ),
+        );
+    }
+
+    #[rstest]
+    fn session_start_clears_until_done_needs_action(
+        saved_session_dir: TempDir,
+        session: crate::commands::agent::types::Session,
+    ) {
+        let dir = saved_session_dir.path();
+        crate::commands::agent::store::set_watch_web_until_done_needs_action_from(
+            dir,
+            &session.session_id,
+            "task-sample",
+            true,
+        )
+        .expect("needs-action state should be saved");
+        let lock = super::super::lock_session_for_update(dir, &session.session_id)
+            .expect("session lock should open");
+        lock.record_watch_web_session_start()
+            .expect("session start should be recorded");
+        lock.save(&session).expect("session should save");
+
+        assert_eq!(
+            crate::commands::agent::store::watch_web_until_done_needs_action_from(
+                dir,
+                std::slice::from_ref(&session.session_id),
+            )
+            .expect("needs-action state should load"),
+            Vec::<String>::new(),
         );
     }
 

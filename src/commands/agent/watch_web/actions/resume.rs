@@ -350,13 +350,13 @@ pub(super) async fn resume_session(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum RetryResumeOutcome {
+pub(in crate::commands::agent::watch_web) enum RetryResumeOutcome {
     StartupChanged,
     PaneMismatch,
     Retried,
 }
 
-pub(super) enum RetryResumeError {
+pub(in crate::commands::agent::watch_web) enum RetryResumeError {
     Store(anyhow::Error),
     Runtime(anyhow::Error),
 }

@@ -36,19 +36,12 @@ mod proposal_answer_locks;
 mod proposals;
 mod queued_prompts;
 mod request_fields;
-mod resume;
-mod rewind;
+pub(super) mod resume;
+pub(super) mod rewind;
 mod runtime;
 mod support;
 mod title;
 mod todos;
-#[cfg_attr(
-    test,
-    expect(
-        dead_code,
-        reason = "The production continuation entrypoint is not invoked by unit tests."
-    )
-)]
 mod until_done;
 mod vibe;
 
@@ -64,7 +57,11 @@ use support::{
     Success, load_session, load_session_start_generation, require_tmux, resolve_current_session_id,
     resolve_sessions_dir, run_blocking, send_claude_escape,
 };
-pub(super) use until_done::continue_until_done;
+pub(super) use until_done::{UntilDoneContinuation, continue_until_done};
+
+pub(super) fn live_until_done_runtime() -> Arc<dyn ActionRuntime> {
+    Arc::new(LiveActionRuntime)
+}
 
 pub(super) fn router(
     message_loaders: RouteLoaders,
@@ -199,14 +196,16 @@ type CloseChecksInspector = Arc<
 >;
 
 #[derive(Clone)]
-struct CommandResult {
-    exit_code: i32,
-    stdout: String,
-    stderr: String,
-    timed_out: bool,
+pub(super) struct CommandResult {
+    pub(super) exit_code: i32,
+    pub(super) stdout: String,
+    pub(super) stderr: String,
+    pub(super) timed_out: bool,
 }
 
-trait ActionRuntime: Send + Sync {
+pub(super) trait ActionRuntime: Send + Sync {
+    fn list_sessions_with_bg_run_status(&self) -> Result<Vec<Session>>;
+    fn include_pending_status(&self, session: &mut Session);
     fn resume_session(&self, session: &Session) -> Result<Option<String>>;
     fn retry_resume(
         &self,
@@ -681,6 +680,12 @@ mod tests {
     }
 
     impl ActionRuntime for FakeRuntime {
+        fn list_sessions_with_bg_run_status(&self) -> Result<Vec<Session>> {
+            Ok(Vec::new())
+        }
+
+        fn include_pending_status(&self, _session: &mut Session) {}
+
         fn resume_session(&self, session: &Session) -> Result<Option<String>> {
             self.calls.lock().unwrap().push(json!({
                 "kind": "resume",
