@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 
 import type { BoardProject } from '#board-model'
 import { MobileNavigationActions } from '#components/mobile-navigation-actions'
+import { RepositoryLabel } from '#components/repository-label'
 import { SessionPausedBadge } from '#components/session-paused-badge'
 import { SessionRow } from '#components/session-row'
 
@@ -85,7 +86,15 @@ function ProjectColumn({
           <div className="board-project-quiet">Nothing needed</div>
         )}
         {project.repos.length > 0 ? (
-          <p className="board-project-repos">{project.repos.join(', ')}</p>
+          <p className="board-project-repos">
+            {project.repos.map((repository) => (
+              <RepositoryLabel
+                key={repository}
+                className="board-project-repo"
+                repository={repository}
+              />
+            ))}
+          </p>
         ) : null}
       </header>
       {GROUPS.map(({ category, title, className }) => {

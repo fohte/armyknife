@@ -98,8 +98,7 @@
   overflow-wrap: anywhere;
 }
 
-.session-link-card-task-row,
-.session-link-card-repo {
+.session-link-card-task-row {
   overflow-wrap: anywhere;
 }
 
@@ -109,8 +108,7 @@
   color: var(--aw-text-secondary);
 }
 
-.session-link-card-task-reference,
-.session-link-card-repo {
+.session-link-card-task-reference {
   font-family: var(--font-mono);
 }
 
@@ -132,13 +130,8 @@
 }
 
 .session-link-card-repo {
-  max-width: 42%;
-  flex: none;
   margin-left: auto;
-  overflow: hidden;
   color: var(--aw-text-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .session-link-card-kind[data-session-kind='question'],

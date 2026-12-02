@@ -168,6 +168,26 @@ export const BoardShowsActiveProjectsFirst: Story = {
   name: 'The board puts projects that need attention first',
 }
 
+export const BoardShowsLongRepositoryNames: Story = {
+  name: 'Project repositories use the shared abbreviated labels',
+  args: {
+    projects: buildBoardProjects([
+      createSession({
+        id: 'sample-project-action',
+        category: 'needs_action',
+        project: 'sample project',
+        repo: 'sample-organization/very-long-repository-name',
+      }),
+      createSession({
+        id: 'sample-project-working',
+        category: 'in_progress',
+        project: 'sample project',
+        repo: 'sample-organization/another-long-repository-name',
+      }),
+    ]),
+  },
+}
+
 export const BoardShowsWaitingSessions: Story = {
   name: 'The Waiting group appears between action and working sessions',
   args: {

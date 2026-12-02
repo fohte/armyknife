@@ -172,6 +172,21 @@ export const RecentSessionsAppearNewestFirst: Story = {
   },
 }
 
+export const RecentSessionKeepsTitleReadableWithLongRepository: Story = {
+  name: 'Recent keeps the session title readable next to a long repository name',
+  args: {
+    sessions: [
+      {
+        ...todaySession,
+        id: 'recent-session-long-repository',
+        title: 'Review the deployment checklist',
+        repo: 'sample-organization/very-long-repository-name',
+        lastPromptedAt: '2026-01-01T11:00:00.000Z',
+      },
+    ],
+  },
+}
+
 export const RecentSessionsAppearOnMobile: Story = {
   name: 'Mobile navigation shows the Recent section',
   args: {
