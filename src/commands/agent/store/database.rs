@@ -14,7 +14,6 @@ use crate::commands::agent::types::Session;
 mod activity;
 mod agent_files;
 mod agent_session_pane_binding;
-mod decisions;
 mod deferred_stops;
 mod initial_prompt;
 mod initialization;
@@ -42,10 +41,6 @@ pub(crate) use agent_files::agent_file;
 #[cfg(test)]
 pub(crate) use agent_files::agent_files;
 pub(crate) use agent_session_pane_binding::set_has_parent_agent_process;
-pub(crate) use decisions::{
-    AgentDecision, AgentDecisionCounts, agent_decision_counts_by_session, agent_decisions,
-    insert_agent_decision, set_agent_decision_review,
-};
 pub(crate) use deferred_stops::{
     DeferredStop, clear_deferred_stop, record_deferred_stop, take_mature_deferred_stops,
 };

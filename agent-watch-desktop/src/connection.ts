@@ -3,6 +3,8 @@ import { isAllowedWatchUrl } from './navigation.js'
 type ConnectionControllerActions = {
   showWaitingPage: () => void
   replaceWaitingPage: (url: string) => void
+  startProbing: () => void
+  stopProbing: () => void
 }
 
 type ConnectionController = {
@@ -28,18 +30,21 @@ export const createConnectionController = (
         : defaultUrl
       state = 'waiting'
       actions.showWaitingPage()
+      actions.startProbing()
     },
     mainFrameDidLoad: (loadedUrl) => {
       if (!isAllowedWatchUrl(loadedUrl, watchOrigin)) return
 
       state = 'loaded'
       retryUrl = defaultUrl
+      actions.stopProbing()
     },
     probe: (serverResponded) => {
       if (state !== 'waiting' || !serverResponded) return
 
       const url = retryUrl
       state = 'loading'
+      actions.stopProbing()
       actions.replaceWaitingPage(url)
     },
   }

@@ -20,7 +20,6 @@ mod codex_subagent_stop;
 mod compact_transcript_slim;
 mod crit;
 mod current;
-mod decision;
 mod display;
 mod error;
 mod file;
@@ -188,10 +187,6 @@ pub enum AgentCommands {
     #[command(subcommand)]
     Status(StatusCommands),
 
-    /// Record provisional decisions made by the calling session
-    #[command(subcommand)]
-    Decision(decision::DecisionCommands),
-
     /// Record structured proposals for watch-web
     #[command(subcommand)]
     Proposal(ProposalCommands),
@@ -306,7 +301,6 @@ impl AgentCommands {
             Self::Focus(args) => focus::run(args)?,
             Self::MarkRead(args) => mark_read::run(args)?,
             Self::Status(command) => status::run(command)?,
-            Self::Decision(command) => decision::run(command)?,
             Self::Proposal(command) => proposal::run(command)?,
             Self::Todo(command) => todo::run(command)?,
             Self::Message(command) => message_link::run(command)?,
@@ -330,5 +324,22 @@ impl AgentCommands {
             Self::UnreportedStopNotification(args) => unreported_stop_notification::run(args)?,
         }
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use crate::cli::Cli;
+
+    #[test]
+    fn decision_subcommand_is_not_registered() {
+        let mut command = Cli::command();
+        let decision = command
+            .find_subcommand_mut("agent")
+            .and_then(|agent| agent.find_subcommand("decision"));
+
+        assert_eq!(decision.map(|subcommand| subcommand.get_name()), None);
     }
 }
