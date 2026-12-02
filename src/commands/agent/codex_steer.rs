@@ -494,9 +494,12 @@ pub(crate) mod test_support {
     use std::time::Duration;
 
     use anyhow::anyhow;
+    use rstest::fixture;
     use tungstenite::{WebSocket, accept, client};
 
     use super::{Client, TURN_STATUS_READ_REQUEST_ID_START};
+
+    pub(crate) type ConnectedClientAndServer = (Client, WebSocket<UnixStream>);
 
     pub(crate) fn accept_with_read_timeout(
         stream: UnixStream,
@@ -521,6 +524,11 @@ pub(crate) mod test_support {
             },
             server,
         ))
+    }
+
+    #[fixture]
+    pub(crate) fn connected_client_and_server_fixture() -> ConnectedClientAndServer {
+        connected_client_and_server().expect("connected sockets")
     }
 
     pub(crate) fn join_server<T>(

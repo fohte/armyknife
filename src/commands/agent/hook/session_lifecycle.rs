@@ -783,24 +783,37 @@ mod tests {
     }
 
     #[rstest]
-    #[case::no_pending_work(false, SessionStatus::Ended, true)]
-    #[case::permission_request_pending(true, SessionStatus::Running, false)]
+    #[case::no_pending_work(
+        BTreeSet::new(),
+        SessionStatus::Ended,
+        true,
+        vec!["thread-one".to_string()],
+        vec!["thread-one".to_string()],
+        Some(SessionStatus::Ended),
+    )]
+    #[case::permission_request_pending(
+        BTreeSet::from(["fixture-agent".to_string()]),
+        SessionStatus::Running,
+        false,
+        Vec::<String>::new(),
+        Vec::<String>::new(),
+        None,
+    )]
     fn orphan_close_rechecks_pending_permission_requests(
         lifecycle_test_context: LifecycleTestContext,
-        #[case] pending_permission_request: bool,
+        #[case] pending_permission_agent_ids: BTreeSet<String>,
         #[case] expected_status: SessionStatus,
         #[case] expected_ended: bool,
+        #[case] expected_removed: Vec<String>,
+        #[case] expected_archived: Vec<String>,
+        #[case] expected_sync_status: Option<SessionStatus>,
     ) {
         let LifecycleTestContext {
             temp_dir, sinks, ..
         } = lifecycle_test_context;
         let mut expected_session = session(Engine::Codex, SessionStatus::Running, false);
         expected_session.tmux_info = None;
-        if pending_permission_request {
-            expected_session
-                .pending_permission_agent_ids
-                .insert("fixture-agent".to_string());
-        }
+        expected_session.pending_permission_agent_ids = pending_permission_agent_ids;
         store::save_session_to(temp_dir.path(), &expected_session).expect("save session");
 
         let tasks_root = temp_dir.path().join("agent-bg").join("tasks");
@@ -813,9 +826,31 @@ mod tests {
         let updated = store::load_session_from(temp_dir.path(), &expected_session.session_id)
             .expect("load session")
             .expect("session exists");
+        let expected_synced = expected_sync_status
+            .map(|status| {
+                vec![(
+                    None,
+                    Some(status),
+                    Some(expected_session.session_id.clone()),
+                    temp_dir.path().to_path_buf(),
+                )]
+            })
+            .unwrap_or_default();
         assert_eq!(
-            (result.map_err(|error| error.to_string()), updated.status),
-            (Ok(expected_ended), expected_status),
+            (
+                result.map_err(|error| error.to_string()),
+                updated.status,
+                sinks.removed.lock().expect("removed lock").clone(),
+                sinks.archived.lock().expect("archive lock").clone(),
+                sinks.synced.lock().expect("sync lock").clone(),
+            ),
+            (
+                Ok(expected_ended),
+                expected_status,
+                expected_removed,
+                expected_archived,
+                expected_synced,
+            ),
         );
     }
 

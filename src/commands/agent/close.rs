@@ -492,6 +492,7 @@ fn ensure_pane_session<R: CloseRuntime>(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::io;
 
     use chrono::Utc;
@@ -771,14 +772,14 @@ mod tests {
     #[rstest]
     #[case::recent_session(
         Utc::now(),
-        false,
+        None,
         "Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command",
         Vec::<String>::new(),
         Vec::<Call>::new(),
     )]
     #[case::live_pane(
         Utc::now() - chrono::Duration::hours(1),
-        true,
+        Some(tmux_info()),
         "Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command",
         Vec::<String>::new(),
         vec![pane_exists_call(), pane_session_call(), Call::LatestTurnStatus("session-1".to_string())],
@@ -786,17 +787,14 @@ mod tests {
     fn close_keeps_running_codex_sessions_when_orphan_conditions_are_missing(
         orphaned_codex_session: Session,
         #[case] updated_at: chrono::DateTime<Utc>,
-        #[case] has_live_pane: bool,
+        #[case] tmux_info: Option<TmuxInfo>,
         #[case] expected_error: &str,
         #[case] expected_ended_sessions: Vec<String>,
         #[case] expected_calls: Vec<Call>,
-        tmux_info: TmuxInfo,
     ) {
         let mut session = orphaned_codex_session;
         session.updated_at = updated_at;
-        if has_live_pane {
-            session.tmux_info = Some(tmux_info);
-        }
+        session.tmux_info = tmux_info;
         let runtime = FakeRuntime {
             orphaned_codex_session: Ok(true),
             ..FakeRuntime::default()
@@ -821,13 +819,13 @@ mod tests {
     #[rstest]
     #[case::pending_background_run(
         true,
-        false,
+        BTreeSet::new(),
         "Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command",
         vec![Call::PendingBgRun("session-1".to_string())],
     )]
     #[case::pending_permission_request(
         false,
-        true,
+        BTreeSet::from(["fixture-agent".to_string()]),
         "Agent session `session-1` has pending permission requests; resolve them and retry this command",
         vec![
             Call::PendingBgRun("session-1".to_string()),
@@ -837,15 +835,11 @@ mod tests {
     fn close_preserves_safety_for_an_orphaned_codex_session_with_pending_work(
         mut orphaned_codex_session: Session,
         #[case] pending_background_run: bool,
-        #[case] pending_permission_request: bool,
+        #[case] pending_permission_agent_ids: BTreeSet<String>,
         #[case] expected_error: &str,
         #[case] expected_calls: Vec<Call>,
     ) {
-        if pending_permission_request {
-            orphaned_codex_session
-                .pending_permission_agent_ids
-                .insert("fixture-agent".to_string());
-        }
+        orphaned_codex_session.pending_permission_agent_ids = pending_permission_agent_ids;
         let runtime = FakeRuntime {
             pending_bg_run: Ok(pending_background_run),
             orphaned_codex_session: Ok(true),

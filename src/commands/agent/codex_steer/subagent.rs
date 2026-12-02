@@ -78,7 +78,10 @@ mod tests {
     use serde_json::{Value, json};
     use tungstenite::Message;
 
-    use super::super::{TURN_STATUS_READ_REQUEST_ID_START, test_support};
+    use super::super::TURN_STATUS_READ_REQUEST_ID_START;
+    use super::super::test_support::{
+        ConnectedClientAndServer, connected_client_and_server_fixture,
+    };
 
     fn request_value(message: Message) -> anyhow::Result<Value> {
         let text = message
@@ -90,9 +93,11 @@ mod tests {
     #[rstest]
     #[case::with_turns(true)]
     #[case::without_turns(false)]
-    fn reads_subagent_thread_with_requested_turn_history(#[case] include_turns: bool) {
-        let (mut client, mut server) =
-            test_support::connected_client_and_server().expect("connected sockets");
+    fn reads_subagent_thread_with_requested_turn_history(
+        connected_client_and_server_fixture: ConnectedClientAndServer,
+        #[case] include_turns: bool,
+    ) {
+        let (mut client, mut server) = connected_client_and_server_fixture;
         let server_thread = std::thread::spawn(move || {
             let request =
                 request_value(server.read().expect("thread/read request")).expect("request JSON");
@@ -130,10 +135,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn adds_a_message_with_the_queue_only_request() {
-        let (mut client, mut server) =
-            test_support::connected_client_and_server().expect("connected sockets");
+    #[rstest]
+    fn adds_a_message_with_the_queue_only_request(
+        connected_client_and_server_fixture: ConnectedClientAndServer,
+    ) {
+        let (mut client, mut server) = connected_client_and_server_fixture;
         let server_thread = std::thread::spawn(move || {
             let mut request =
                 request_value(server.read().expect("queue/add request")).expect("request JSON");
@@ -186,11 +192,11 @@ mod tests {
         Err("Codex app-server `thread/queue/add` failed: queue rejected (code 409)".to_string()),
     )]
     fn reports_queue_add_failures(
+        connected_client_and_server_fixture: ConnectedClientAndServer,
         #[case] response: Value,
         #[case] expected_error: std::result::Result<(), String>,
     ) {
-        let (mut client, mut server) =
-            test_support::connected_client_and_server().expect("connected sockets");
+        let (mut client, mut server) = connected_client_and_server_fixture;
         let server_thread = std::thread::spawn(move || {
             let mut request =
                 request_value(server.read().expect("queue/add request")).expect("request JSON");

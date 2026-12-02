@@ -467,6 +467,25 @@ mod tests {
         }
     }
 
+    struct OrphanConditionContext {
+        sessions_dir: TempDir,
+        session: Session,
+        tmux_info: TmuxInfo,
+    }
+
+    #[fixture]
+    fn orphan_condition_context(
+        sessions_dir: TempDir,
+        orphaned_codex_session: Session,
+        tmux_info: TmuxInfo,
+    ) -> OrphanConditionContext {
+        OrphanConditionContext {
+            sessions_dir,
+            session: orphaned_codex_session,
+            tmux_info,
+        }
+    }
+
     fn session(
         session_id: &str,
         status: SessionStatus,
@@ -980,54 +999,88 @@ mod tests {
         );
     }
 
-    #[derive(Clone, Copy, Debug)]
-    enum MissingOrphanCondition {
-        RecentActivity,
-        LivePane,
-        LoadedThread,
-        OtherAppServerError,
-        PendingSessionTask,
-        PendingPermission,
-        PendingBackgroundRun,
+    type SessionMutation = fn(&mut Session, &TmuxInfo);
+    type TurnStatusRead = fn(bool) -> Result<LatestTurnStatusRead>;
+
+    fn leave_session_unchanged(_: &mut Session, _: &TmuxInfo) {}
+
+    fn make_session_recent(session: &mut Session, _: &TmuxInfo) {
+        session.updated_at = Utc::now();
+    }
+
+    fn attach_live_pane(session: &mut Session, tmux_info: &TmuxInfo) {
+        session.tmux_info = Some(tmux_info.clone());
+    }
+
+    fn add_pending_session_task(session: &mut Session, _: &TmuxInfo) {
+        session
+            .pending_bg_task_ids
+            .insert("fixture-task".to_string());
+    }
+
+    fn add_pending_permission_request(session: &mut Session, _: &TmuxInfo) {
+        session
+            .pending_permission_agent_ids
+            .insert("fixture-agent".to_string());
+    }
+
+    fn read_turn_status(check_orphan: bool) -> Result<LatestTurnStatusRead> {
+        if check_orphan {
+            Ok(LatestTurnStatusRead::Orphaned)
+        } else {
+            Ok(LatestTurnStatusRead::Available(Some((
+                "inProgress".to_string(),
+                None,
+            ))))
+        }
+    }
+
+    fn read_loaded_thread(_: bool) -> Result<LatestTurnStatusRead> {
+        Ok(LatestTurnStatusRead::Available(Some((
+            "inProgress".to_string(),
+            None,
+        ))))
+    }
+
+    fn read_app_server_error(_: bool) -> Result<LatestTurnStatusRead> {
+        anyhow::bail!("fixture app-server unavailable");
     }
 
     #[rstest]
-    #[case::recent_session(MissingOrphanCondition::RecentActivity, false)]
-    #[case::live_pane(MissingOrphanCondition::LivePane, false)]
-    #[case::loaded_thread(MissingOrphanCondition::LoadedThread, true)]
-    #[case::other_app_server_error(MissingOrphanCondition::OtherAppServerError, true)]
-    #[case::pending_session_task(MissingOrphanCondition::PendingSessionTask, false)]
-    #[case::pending_permission(MissingOrphanCondition::PendingPermission, false)]
-    #[case::pending_background_run(MissingOrphanCondition::PendingBackgroundRun, false)]
+    #[case::recent_session(make_session_recent, false, false, read_turn_status, false)]
+    #[case::live_pane(attach_live_pane, true, false, read_turn_status, false)]
+    #[case::loaded_thread(leave_session_unchanged, false, false, read_loaded_thread, true)]
+    #[case::other_app_server_error(
+        leave_session_unchanged,
+        false,
+        false,
+        read_app_server_error,
+        true
+    )]
+    #[case::pending_session_task(add_pending_session_task, false, false, read_turn_status, false)]
+    #[case::pending_permission(
+        add_pending_permission_request,
+        false,
+        false,
+        read_turn_status,
+        false
+    )]
+    #[case::pending_background_run(leave_session_unchanged, false, true, read_turn_status, false)]
     fn does_not_end_a_codex_session_when_an_orphan_condition_is_missing(
-        sessions_dir: TempDir,
-        mut orphaned_codex_session: Session,
-        tmux_info: TmuxInfo,
-        #[case] missing_condition: MissingOrphanCondition,
+        orphan_condition_context: OrphanConditionContext,
+        #[case] mutate_session: SessionMutation,
+        #[case] pane_alive: bool,
+        #[case] pending_bg_run: bool,
+        #[case] read_result: TurnStatusRead,
         #[case] expected_orphan_check: bool,
     ) {
-        match missing_condition {
-            MissingOrphanCondition::RecentActivity => {
-                orphaned_codex_session.updated_at = Utc::now()
-            }
-            MissingOrphanCondition::LivePane => {
-                orphaned_codex_session.tmux_info = Some(tmux_info.clone());
-            }
-            MissingOrphanCondition::PendingSessionTask => {
-                orphaned_codex_session
-                    .pending_bg_task_ids
-                    .insert("fixture-task".to_string());
-            }
-            MissingOrphanCondition::PendingPermission => {
-                orphaned_codex_session
-                    .pending_permission_agent_ids
-                    .insert("fixture-agent".to_string());
-            }
-            MissingOrphanCondition::LoadedThread
-            | MissingOrphanCondition::OtherAppServerError
-            | MissingOrphanCondition::PendingBackgroundRun => {}
-        }
-        save_session_to(sessions_dir.path(), &orphaned_codex_session).expect("save session");
+        let OrphanConditionContext {
+            sessions_dir,
+            mut session,
+            tmux_info,
+        } = orphan_condition_context;
+        mutate_session(&mut session, &tmux_info);
+        save_session_to(sessions_dir.path(), &session).expect("save session");
 
         let syncer = RecordingTmuxStatusSyncer::default();
         let mut orphan_checks = Vec::new();
@@ -1040,38 +1093,11 @@ mod tests {
                 tasks_root: sessions_dir.path().join("agent-bg").join("tasks"),
                 read_turn_status: |thread_id: &str, check_orphan: bool| {
                     orphan_checks.push((thread_id.to_string(), check_orphan));
-                    match (missing_condition, check_orphan) {
-                        (MissingOrphanCondition::OtherAppServerError, _) => {
-                            anyhow::bail!("fixture app-server unavailable");
-                        }
-                        (MissingOrphanCondition::LoadedThread, true) => Ok(
-                            LatestTurnStatusRead::Available(Some(("inProgress".to_string(), None))),
-                        ),
-                        (_, true) => Ok(LatestTurnStatusRead::Orphaned),
-                        (_, false) => Ok(LatestTurnStatusRead::Available(Some((
-                            "inProgress".to_string(),
-                            None,
-                        )))),
-                    }
+                    read_result(check_orphan)
                 },
-                pane_exists: |_: &TmuxInfo| {
-                    Ok(matches!(
-                        missing_condition,
-                        MissingOrphanCondition::LivePane
-                    ))
-                },
-                pane_exists_after_probe: |_: &TmuxInfo| {
-                    Ok(matches!(
-                        missing_condition,
-                        MissingOrphanCondition::LivePane
-                    ))
-                },
-                has_pending_bg_run: |_: &Session| {
-                    matches!(
-                        missing_condition,
-                        MissingOrphanCondition::PendingBackgroundRun
-                    )
-                },
+                pane_exists: |_: &TmuxInfo| Ok(pane_alive),
+                pane_exists_after_probe: |_: &TmuxInfo| Ok(pane_alive),
+                has_pending_bg_run: |_: &Session| pending_bg_run,
             },
         )
         .expect("skip non-orphaned session");

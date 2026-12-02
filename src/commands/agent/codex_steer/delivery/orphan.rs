@@ -50,12 +50,16 @@ mod tests {
     use tungstenite::Message;
 
     use super::super::super::TURN_STATUS_READ_REQUEST_ID_START;
-    use super::super::super::test_support::{connected_client_and_server, join_server};
+    use super::super::super::test_support::{
+        ConnectedClientAndServer, connected_client_and_server_fixture, join_server,
+    };
     use super::*;
 
-    #[test]
-    fn confirms_orphaned_thread_with_exact_list_and_resume_rejections() {
-        let (mut client, mut server) = connected_client_and_server().expect("connected sockets");
+    #[rstest]
+    fn confirms_orphaned_thread_with_exact_list_and_resume_rejections(
+        connected_client_and_server_fixture: ConnectedClientAndServer,
+    ) {
+        let (mut client, mut server) = connected_client_and_server_fixture;
         let server_thread = std::thread::spawn(move || -> anyhow::Result<Vec<Value>> {
             let list_request = server.read()?.into_text()?;
             server.send(Message::Text(
@@ -132,11 +136,12 @@ mod tests {
         "Codex app-server `thread/turns/list` failed: thread not loaded: fixture-thread-id (code -32601)"
     )]
     fn does_not_treat_a_thread_list_error_as_orphaned_without_exact_rejection(
+        connected_client_and_server_fixture: ConnectedClientAndServer,
         #[case] code: i32,
         #[case] message: &str,
         #[case] expected_error: &str,
     ) {
-        let (mut client, mut server) = connected_client_and_server().expect("connected sockets");
+        let (mut client, mut server) = connected_client_and_server_fixture;
         let message = message.to_owned();
         let server_thread = std::thread::spawn(
             move || -> anyhow::Result<(Value, Option<Value>)> {
@@ -183,9 +188,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn does_not_resume_a_thread_when_turns_list_succeeds() {
-        let (mut client, mut server) = connected_client_and_server().expect("connected sockets");
+    #[rstest]
+    fn does_not_resume_a_thread_when_turns_list_succeeds(
+        connected_client_and_server_fixture: ConnectedClientAndServer,
+    ) {
+        let (mut client, mut server) = connected_client_and_server_fixture;
         let server_thread = std::thread::spawn(move || -> anyhow::Result<Value> {
             let request = server.read()?.into_text()?;
             server.send(Message::Text(
@@ -226,9 +233,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn does_not_treat_a_resumable_thread_as_orphaned() {
-        let (mut client, mut server) = connected_client_and_server().expect("connected sockets");
+    #[rstest]
+    fn does_not_treat_a_resumable_thread_as_orphaned(
+        connected_client_and_server_fixture: ConnectedClientAndServer,
+    ) {
+        let (mut client, mut server) = connected_client_and_server_fixture;
         let server_thread = std::thread::spawn(move || -> anyhow::Result<Vec<Value>> {
             let list_request = server.read()?.into_text()?;
             server.send(Message::Text(

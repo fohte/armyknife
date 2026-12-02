@@ -54,7 +54,9 @@ mod tests {
     use tungstenite::{Message, WebSocket};
 
     use super::super::TURN_STATUS_READ_REQUEST_ID_START;
-    use super::super::test_support::connected_client_and_server;
+    use super::super::test_support::{
+        ConnectedClientAndServer, connected_client_and_server_fixture,
+    };
     use super::turn_interrupt_request;
 
     const THREAD_ID: &str = "fixture-thread";
@@ -76,9 +78,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn interrupts_the_latest_in_progress_turn() {
-        let (mut client, mut server) = connected_client_and_server().expect("connected sockets");
+    #[rstest]
+    fn interrupts_the_latest_in_progress_turn(
+        connected_client_and_server_fixture: ConnectedClientAndServer,
+    ) {
+        let (mut client, mut server) = connected_client_and_server_fixture;
         let server_thread = std::thread::spawn(move || {
             let turns_request = read_request(&mut server);
             send_response(
@@ -134,10 +138,11 @@ mod tests {
     )]
     #[test]
     fn does_not_interrupt_without_an_in_progress_turn(
+        connected_client_and_server_fixture: ConnectedClientAndServer,
         #[case] turns: Value,
         #[case] expected_error: &str,
     ) {
-        let (mut client, mut server) = connected_client_and_server().expect("connected sockets");
+        let (mut client, mut server) = connected_client_and_server_fixture;
         let server_thread = std::thread::spawn(move || {
             let request = read_request(&mut server);
             send_response(

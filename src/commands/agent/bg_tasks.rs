@@ -78,27 +78,6 @@ pub(crate) fn register(
     Ok(())
 }
 
-#[cfg(test)]
-fn register_in(
-    tasks_root: &Path,
-    session_id: &str,
-    task_id: &str,
-    description: &str,
-    command: &[String],
-    stdout_path: &Path,
-) -> Result<()> {
-    with_registry_lock(tasks_root, || {
-        register_locked(
-            tasks_root,
-            session_id,
-            task_id,
-            description,
-            command,
-            stdout_path,
-        )
-    })
-}
-
 fn register_if_active_in(
     tasks_root: &Path,
     session_id: &str,
@@ -681,7 +660,7 @@ mod tests {
 
     use super::{
         PendingTask, REDACTED_CREDENTIAL, marker_path, pending_marker_sessions_in,
-        pending_tasks_in, register_if_active_in, register_in,
+        pending_tasks_in, register_if_active_in,
     };
     use crate::shared::hex;
 
@@ -767,13 +746,14 @@ mod tests {
         let session_id = "fixture-session";
         let task_id = uuid::Uuid::new_v4().to_string();
         let stdout_path = PathBuf::from("/fixture/background.stdout");
-        register_in(
+        register_if_active_in(
             tasks_root.path(),
             session_id,
             &task_id,
             "Run synthetic task",
             &["synthetic-command".to_owned(), "--flag".to_owned()],
             &stdout_path,
+            || Ok(false),
         )
         .expect("background task should be registered");
 
