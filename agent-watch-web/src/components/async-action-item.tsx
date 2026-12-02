@@ -31,6 +31,12 @@ type AsyncActionItemProps = {
   onCompareDraftConflict?: () => void
 }
 
+function isUntilDoneAction(
+  action: AsyncAction,
+): action is AsyncAction & { kind: 'until_done' } {
+  return action.kind === 'until_done'
+}
+
 export function AsyncActionItem({
   action,
   form,
@@ -112,7 +118,7 @@ export function AsyncActionItem({
         size={form === 'line' ? 13 : form === 'row' ? 14 : 15}
       />
       <div className="async-action-item-content">
-        {action.kind === 'until_done' && form !== 'line' ? (
+        {isUntilDoneAction(action) && form !== 'line' ? (
           <AsyncActionItemUntilDone
             action={action}
             form={form}
