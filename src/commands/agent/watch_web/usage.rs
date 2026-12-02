@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -7,6 +8,7 @@ use axum::response::sse::Event;
 use tokio::sync::{broadcast, watch};
 use tokio::time::{self, Instant};
 
+use super::codex_rollout_watcher::CodexRolloutWatcher;
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, Session};
 use crate::commands::agent::usage::codex;
@@ -20,13 +22,19 @@ pub(super) trait UsageSource: Clone + Send + Sync + 'static {
 pub(super) struct LiveUsageSource {
     store: store::WatchWebReadStore,
     transcript_cache: Arc<Mutex<codex::TranscriptCache>>,
+    codex_home: Option<PathBuf>,
+    codex_rollout_watcher: Arc<Mutex<CodexRolloutWatcher>>,
 }
 
 impl LiveUsageSource {
     pub(super) fn new(store: store::WatchWebReadStore) -> Self {
+        let codex_home = crate::shared::dirs::codex_home_dir();
+        let codex_rollout_watcher = CodexRolloutWatcher::start_or_warn(codex_home.as_deref());
         Self {
             store,
             transcript_cache: Arc::default(),
+            codex_home,
+            codex_rollout_watcher: Arc::new(Mutex::new(codex_rollout_watcher)),
         }
     }
 }
@@ -35,7 +43,17 @@ impl UsageSource for LiveUsageSource {
     async fn load(&self) -> anyhow::Result<UsageResponse> {
         let store = self.store.clone();
         let transcript_cache = Arc::clone(&self.transcript_cache);
-        tokio::task::spawn_blocking(move || load_usage_response(&store, &transcript_cache)).await?
+        let codex_home = self.codex_home.clone();
+        let codex_rollout_watcher = Arc::clone(&self.codex_rollout_watcher);
+        tokio::task::spawn_blocking(move || {
+            load_usage_response(
+                &store,
+                &transcript_cache,
+                codex_home.as_deref(),
+                &codex_rollout_watcher,
+            )
+        })
+        .await?
     }
 }
 
@@ -280,15 +298,17 @@ pub(super) fn no_updates_subscription() -> UsageSubscription {
 fn load_usage_response(
     read_store: &store::WatchWebReadStore,
     transcript_cache: &Mutex<codex::TranscriptCache>,
+    codex_home: Option<&Path>,
+    codex_rollout_watcher: &Mutex<CodexRolloutWatcher>,
 ) -> anyhow::Result<UsageResponse> {
     let sessions = read_store.list_all_sessions()?;
     let stored_usage = read_store.usage_snapshots()?;
     let stored_quotas = read_store.engine_quotas()?;
-    let codex_quota = crate::shared::dirs::codex_home_dir()
-        .as_deref()
-        .map(codex::read_latest_quota_from)
-        .transpose()?
-        .flatten();
+    let codex_quota = if let Some(codex_home) = codex_home {
+        recover_codex_rollout_watcher(codex_rollout_watcher).read_latest_quota(codex_home)?
+    } else {
+        None
+    };
     let mut transcript_cache = recover_transcript_cache(transcript_cache);
     Ok(usage_response(
         sessions,
@@ -297,6 +317,20 @@ fn load_usage_response(
         codex_quota,
         &mut transcript_cache,
     ))
+}
+
+fn recover_codex_rollout_watcher(
+    codex_rollout_watcher: &Mutex<CodexRolloutWatcher>,
+) -> MutexGuard<'_, CodexRolloutWatcher> {
+    match codex_rollout_watcher.lock() {
+        Ok(watcher) => watcher,
+        Err(poisoned) => {
+            let watcher = poisoned.into_inner();
+            watcher.mark_dirty();
+            codex_rollout_watcher.clear_poison();
+            watcher
+        }
+    }
 }
 
 fn recover_transcript_cache(
