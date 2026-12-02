@@ -263,6 +263,41 @@ it('requests deltas and restores the ordered full session response', async () =>
   )
 })
 
+it('preserves ended-session metadata from the session feed', async () => {
+  const source = new FakeEventSource()
+  const receivedResponse = deferred<undefined>()
+  const endedSession = {
+    ...session('ended-session', 'Ended session', 12),
+    isEnded: true,
+  }
+  const responses: unknown[] = []
+  const stop = startSessionFeed(
+    (response) => {
+      responses.push(response)
+      receivedResponse.resolve(undefined)
+    },
+    () => {},
+    {
+      fetcher: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          jsonResponse({ revision: 1, sessions: [endedSession] }),
+        ),
+      createEventSource: () => source,
+    },
+  )
+
+  await receivedResponse.promise
+  stop()
+
+  expect(responses).toEqual([
+    {
+      revision: 1,
+      sessions: [endedSession],
+    },
+  ])
+})
+
 it('validates usage events and reports usage stream errors', () => {
   const source = new FakeEventSource()
   const usage: AgentUsage = {
@@ -540,6 +575,7 @@ const invalidSessionCases: {
   overrides: Record<string, unknown>
 }[] = [
   { name: 'a non-boolean paused state', overrides: { isPaused: 'true' } },
+  { name: 'a non-boolean ended state', overrides: { isEnded: 'true' } },
   {
     name: 'an inherited vibe state without an ancestor ID',
     overrides: { isPaused: false, vibeMode: { mode: 'inherited' } },

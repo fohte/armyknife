@@ -89,6 +89,7 @@ function isSession(value: unknown): value is Session {
 
   return (
     typeof value['id'] === 'string' &&
+    (value['isEnded'] === undefined || typeof value['isEnded'] === 'boolean') &&
     (value['launchId'] === undefined ||
       value['launchId'] === null ||
       typeof value['launchId'] === 'string') &&

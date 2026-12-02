@@ -152,6 +152,7 @@ function AppContent() {
   const {
     sessionsWithElapsedTime,
     todaySessions,
+    inboxSessions,
     orderedSessions,
     navigableSessions,
     savedViews,
@@ -512,6 +513,7 @@ function AppContent() {
           mobileNavOpen,
           inboxCollapsed,
           sessions: sessionsWithElapsedTime,
+          inboxSessions,
           todaySessions,
           sessionRefreshRevisions: sessionRevisions,
           sessionsReceivedAt,
