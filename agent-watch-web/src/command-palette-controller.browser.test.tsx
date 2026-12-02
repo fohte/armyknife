@@ -82,7 +82,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('skips ended and folded-todo sessions during bulk close', async () => {
+it('excludes ended sessions from Close done but still closes them individually', async () => {
   const operations: SessionOperation[] = []
   const runOperation: HarnessProps['runOperation'] = (operation) => {
     operations.push(operation)
@@ -104,11 +104,14 @@ it('skips ended and folded-todo sessions during bulk close', async () => {
   })
 
   await act(async () => {
+    await currentController().runCommand({
+      type: 'command',
+      id: 'close-done',
+      label: 'Close all done',
+      description: 'Close every done session',
+    })
     await currentController().closeDoneSessions([
-      session('finished-without-later-todos', 'done'),
       { ...session('ended-session', 'done'), isEnded: true },
-      session('finished-with-folded-todos', 'done', 2),
-      session('still-running', 'in_progress'),
     ])
   })
 
@@ -116,6 +119,11 @@ it('skips ended and folded-todo sessions during bulk close', async () => {
     {
       type: 'close',
       sessionId: 'finished-without-later-todos',
+      keepWorktree: false,
+    },
+    {
+      type: 'close',
+      sessionId: 'ended-session',
       keepWorktree: false,
     },
   ])

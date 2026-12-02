@@ -92,7 +92,6 @@ export function useCommandPaletteController({
       const newDoneSessions = sessionsToClose.filter((session) => {
         if (
           session.category !== 'done' ||
-          session.isEnded === true ||
           (session.todoLaterCount ?? 0) > 0 ||
           pendingCloseSessionIds.current.has(session.id) ||
           seenSessionIds.has(session.id)
@@ -278,7 +277,9 @@ export function useCommandPaletteController({
           navigate((current) => ({ ...current, view: 'board' }))
           return
         case 'close-done': {
-          await closeDoneSessions(sessions)
+          await closeDoneSessions(
+            sessions.filter((session) => session.isEnded !== true),
+          )
           return
         }
         default:
