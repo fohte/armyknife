@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1058](https://github.com/fohte/armyknife/compare/v0.1.1057...v0.1.1058) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** read usage incrementally ([#2556](https://github.com/fohte/armyknife/issues/2556)) ([acbefe6](https://github.com/fohte/armyknife/commit/acbefe6d18b7986a4438730a1b3fcbef53346ff5))
+
 ## [0.1.1057](https://github.com/fohte/armyknife/compare/v0.1.1056...v0.1.1057) (2026-12-01)
 
 
