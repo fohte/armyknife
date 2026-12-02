@@ -39,8 +39,10 @@ pub(super) fn router(
     let draft_documents = DraftDocumentWatcher::start_or_warn();
     #[cfg(test)]
     let draft_documents = DraftDocumentWatcher::without_watcher();
-    let usage =
-        usage::UsageMonitor::new(usage::LiveUsageSource, session_store_events.resubscribe());
+    let usage = usage::UsageMonitor::new(
+        usage::LiveUsageSource::default(),
+        session_store_events.resubscribe(),
+    );
     Router::new()
         .route("/events", get(events))
         .with_state(EventUpdates {

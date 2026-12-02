@@ -2,7 +2,6 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -13,16 +12,8 @@ use crate::commands::agent::types::Engine;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TranscriptFileIdentity {
-    #[cfg(unix)]
     device: u64,
-    #[cfg(unix)]
     inode: u64,
-    #[cfg(windows)]
-    volume_serial_number: Option<u32>,
-    #[cfg(windows)]
-    file_index: Option<u64>,
-    #[cfg(not(any(unix, windows)))]
-    created: Option<std::time::SystemTime>,
 }
 
 #[derive(Clone, Default)]
@@ -128,96 +119,95 @@ impl CachedTranscript {
     }
 }
 
-static ROLLOUT_TRANSCRIPT_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedTranscript>>> =
-    OnceLock::new();
-
-pub(crate) fn read_transcript(path: &Path, session_id: &str) -> Option<SessionUsage> {
-    let mut file = File::open(path).ok()?;
-    let metadata = file.metadata().ok()?;
-    let identity = transcript_file_identity(&metadata);
-    let mut cache = ROLLOUT_TRANSCRIPT_CACHE
-        .get_or_init(Default::default)
-        .lock()
-        .ok()?;
-    let cached = cache
-        .entry(path.to_path_buf())
-        .or_insert_with(|| CachedTranscript {
-            identity: identity.clone(),
-            offset: 0,
-            pending: Vec::new(),
-            pending_record: None,
-            usage: TranscriptUsage::default(),
-        });
-    // Codex rollouts are append-only, so unchanged prefixes are trusted between refreshes.
-    if cached.identity != identity || metadata.len() < cached.offset {
-        *cached = CachedTranscript {
-            identity,
-            offset: 0,
-            pending: Vec::new(),
-            pending_record: None,
-            usage: TranscriptUsage::default(),
-        };
-    }
-
-    if metadata.len() > cached.offset {
-        if file.seek(SeekFrom::Start(cached.offset)).is_err() {
-            return cached.session_usage(session_id);
-        }
-        let pending_length = cached.pending.len();
-        let mut appended = std::mem::take(&mut cached.pending);
-        if file.read_to_end(&mut appended).is_err() {
-            appended.truncate(pending_length);
-            appended.shrink_to_fit();
-            cached.pending = appended;
-            return cached.session_usage(session_id);
-        }
-        let bytes_read = appended.len().saturating_sub(pending_length);
-        cached.offset = cached.offset.saturating_add(bytes_read as u64);
-        let mut start = 0;
-        while let Some(relative_end) = appended[start..].iter().position(|byte| *byte == b'\n') {
-            let end = start + relative_end;
-            if let Ok(record) = serde_json::from_slice::<Value>(&appended[start..end]) {
-                cached.usage.apply(&record);
-            }
-            start = end + 1;
-        }
-        cached.pending_record = serde_json::from_slice(&appended[start..]).ok();
-        cached.pending = appended[start..].to_vec();
-    }
-
-    cached.session_usage(session_id)
+#[derive(Default)]
+pub(crate) struct TranscriptCache {
+    entries: HashMap<PathBuf, CachedTranscript>,
 }
 
-pub(crate) fn retain_transcript_cache(paths: &HashSet<PathBuf>) {
-    let Some(cache) = ROLLOUT_TRANSCRIPT_CACHE.get() else {
-        return;
-    };
-    if let Ok(mut cache) = cache.lock() {
-        cache.retain(|path, _| paths.contains(path));
+impl TranscriptCache {
+    pub(crate) fn read_transcript(
+        &mut self,
+        path: &Path,
+        session_id: &str,
+    ) -> Option<SessionUsage> {
+        let mut file = File::open(path).ok()?;
+        let metadata = file.metadata().ok()?;
+        let identity = transcript_file_identity(&metadata);
+        let cached = self
+            .entries
+            .entry(path.to_path_buf())
+            .or_insert_with(|| CachedTranscript {
+                identity: identity.clone(),
+                offset: 0,
+                pending: Vec::new(),
+                pending_record: None,
+                usage: TranscriptUsage::default(),
+            });
+        // Codex rollouts are append-only, so unchanged prefixes are trusted between refreshes.
+        if cached.identity != identity || metadata.len() < cached.offset {
+            *cached = CachedTranscript {
+                identity,
+                offset: 0,
+                pending: Vec::new(),
+                pending_record: None,
+                usage: TranscriptUsage::default(),
+            };
+        }
+
+        if metadata.len() > cached.offset {
+            if file.seek(SeekFrom::Start(cached.offset)).is_err() {
+                return cached.session_usage(session_id);
+            }
+            let mut pending = cached.pending.clone();
+            let mut usage = cached.usage.clone();
+            let mut bytes_read = 0_u64;
+            let mut chunk = [0_u8; 8 * 1024];
+            loop {
+                let count = match file.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(count) => count,
+                    Err(_) => return cached.session_usage(session_id),
+                };
+                bytes_read = bytes_read.saturating_add(count as u64);
+                pending.extend_from_slice(&chunk[..count]);
+                let mut processed = 0;
+                while let Some(relative_end) =
+                    pending[processed..].iter().position(|byte| *byte == b'\n')
+                {
+                    let end = processed + relative_end;
+                    if let Ok(record) = serde_json::from_slice::<Value>(&pending[processed..end]) {
+                        usage.apply(&record);
+                    }
+                    processed = end + 1;
+                }
+                if processed > 0 {
+                    pending.drain(..processed);
+                }
+            }
+            if bytes_read > 0 {
+                cached.offset = cached.offset.saturating_add(bytes_read);
+                cached.pending_record = serde_json::from_slice(&pending).ok();
+                cached.pending = pending;
+                cached.usage = usage;
+            }
+        }
+
+        cached.session_usage(session_id)
+    }
+
+    pub(crate) fn retain(&mut self, paths: &HashSet<PathBuf>) {
+        self.entries.retain(|path, _| paths.contains(path));
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
     }
 }
 
 fn transcript_file_identity(metadata: &fs::Metadata) -> TranscriptFileIdentity {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        TranscriptFileIdentity {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        TranscriptFileIdentity {
-            volume_serial_number: metadata.volume_serial_number(),
-            file_index: metadata.file_index(),
-        }
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        TranscriptFileIdentity {
-            created: metadata.created().ok(),
-        }
+    use std::os::unix::fs::MetadataExt;
+    TranscriptFileIdentity {
+        device: metadata.dev(),
+        inode: metadata.ino(),
     }
 }

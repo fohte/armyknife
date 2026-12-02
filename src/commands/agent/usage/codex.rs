@@ -30,7 +30,7 @@ struct CachedQuota {
 static ROLLOUT_QUOTA_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedQuota>>> = OnceLock::new();
 mod transcript_cache;
 
-pub(crate) use transcript_cache::{read_transcript, retain_transcript_cache};
+pub(crate) use transcript_cache::TranscriptCache;
 
 pub(crate) fn read_latest_quota_from(codex_home: &Path) -> Result<Option<EngineQuota>> {
     let mut paths = Vec::new();
@@ -366,7 +366,7 @@ mod tests {
     use rstest::{fixture, rstest};
     use tempfile::tempdir;
 
-    use super::{read_latest_quota_from, read_transcript};
+    use super::{TranscriptCache, read_latest_quota_from};
     use crate::commands::agent::types::Engine;
     use crate::commands::agent::usage::model::{
         ContextUsage, EngineQuota, RateLimitWindow, RateLimits, SessionUsage,
@@ -396,18 +396,30 @@ mod tests {
         }
     }
 
+    #[fixture]
+    fn transcript_cache() -> TranscriptCache {
+        TranscriptCache::default()
+    }
+
     #[rstest]
-    fn reads_only_appended_transcript_content(rollout_directory: tempfile::TempDir) {
+    fn reads_only_appended_transcript_content(
+        rollout_directory: tempfile::TempDir,
+        mut transcript_cache: TranscriptCache,
+    ) {
         let transcript = rollout_directory.path().join("fixture-rollout.jsonl");
         fs::write(&transcript, transcript_record("model-one", "low"))
             .expect("fixture rollout should be written");
 
         assert_eq!(
-            read_transcript(&transcript, "fixture-session"),
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
             Some(expected_transcript_usage("model-one", "low")),
         );
 
-        let appended = "{\"type\":\"turn_context\",\"payload\":{\"effort\":\"high\"}}\n";
+        fs::write(&transcript, transcript_record("model-two", "low"))
+            .expect("fixture prefix should be rewritten at the same length");
+        let appended = indoc! {r#"
+            {"type":"turn_context","payload":{"effort":"high"}}
+        "#};
         File::options()
             .append(true)
             .open(&transcript)
@@ -416,19 +428,22 @@ mod tests {
             .expect("fixture record should be appended");
 
         assert_eq!(
-            read_transcript(&transcript, "fixture-session"),
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
             Some(expected_transcript_usage("model-one", "high")),
         );
     }
 
     #[rstest]
-    fn completes_a_partially_written_transcript_record(rollout_directory: tempfile::TempDir) {
+    fn completes_a_partially_written_transcript_record(
+        rollout_directory: tempfile::TempDir,
+        mut transcript_cache: TranscriptCache,
+    ) {
         let transcript = rollout_directory.path().join("fixture-rollout.jsonl");
         let complete_record = transcript_record("model-one", "high");
         let split_at = complete_record.find("\"timestamp\"").unwrap();
         fs::write(&transcript, &complete_record[..split_at])
             .expect("partial fixture rollout should be written");
-        let _ = read_transcript(&transcript, "fixture-session");
+        let _ = transcript_cache.read_transcript(&transcript, "fixture-session");
 
         File::options()
             .append(true)
@@ -438,18 +453,21 @@ mod tests {
             .expect("fixture record should be completed");
 
         assert_eq!(
-            read_transcript(&transcript, "fixture-session"),
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
             Some(expected_transcript_usage("model-one", "high")),
         );
     }
 
     #[rstest]
-    fn rereads_transcript_after_file_replacement(rollout_directory: tempfile::TempDir) {
+    fn rereads_transcript_after_file_replacement(
+        rollout_directory: tempfile::TempDir,
+        mut transcript_cache: TranscriptCache,
+    ) {
         let transcript = rollout_directory.path().join("fixture-rollout.jsonl");
         fs::write(&transcript, transcript_record("model-one", "low"))
             .expect("fixture rollout should be written");
         assert_eq!(
-            read_transcript(&transcript, "fixture-session"),
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
             Some(expected_transcript_usage("model-one", "low")),
         );
 
@@ -460,19 +478,22 @@ mod tests {
         fs::rename(&replacement, &transcript).expect("replacement rollout should take its place");
 
         assert_eq!(
-            read_transcript(&transcript, "fixture-session"),
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
             Some(expected_transcript_usage("model-two", "high")),
         );
     }
 
     #[rstest]
-    fn rereads_transcript_after_truncation(rollout_directory: tempfile::TempDir) {
+    fn rereads_transcript_after_truncation(
+        rollout_directory: tempfile::TempDir,
+        mut transcript_cache: TranscriptCache,
+    ) {
         let transcript = rollout_directory.path().join("fixture-rollout.jsonl");
         let long_record = transcript_record("fixture-model-amber", "low");
         fs::write(&transcript, format!("{long_record}{long_record}"))
             .expect("fixture rollout should be written");
         assert_eq!(
-            read_transcript(&transcript, "fixture-session"),
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
             Some(expected_transcript_usage("fixture-model-amber", "low")),
         );
 
@@ -480,13 +501,15 @@ mod tests {
             .expect("fixture rollout should be truncated");
 
         assert_eq!(
-            read_transcript(&transcript, "fixture-session"),
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
             Some(expected_transcript_usage("model-one", "high")),
         );
     }
 
-    #[test]
-    fn reads_latest_codex_usage_and_quota_from_rollout_records() {
+    #[rstest]
+    fn reads_latest_codex_usage_and_quota_from_rollout_records(
+        mut transcript_cache: TranscriptCache,
+    ) {
         let directory = tempdir().expect("temporary directory should be created");
         let transcript = directory.path().join("fixture-rollout.jsonl");
         fs::write(
@@ -503,7 +526,7 @@ mod tests {
         .expect("fixture rollout should be written");
 
         assert_eq!(
-            read_transcript(&transcript, "fixture-session"),
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
             Some(SessionUsage {
                 session_id: "fixture-session".to_owned(),
                 engine: Engine::Codex,
@@ -565,6 +588,7 @@ mod tests {
     )]
     fn classifies_codex_quota_by_window_duration(
         rollout_directory: tempfile::TempDir,
+        mut transcript_cache: TranscriptCache,
         #[case] rollout_event: &str,
         #[case] expected_rate_limits: Option<RateLimits>,
     ) {
@@ -581,11 +605,16 @@ mod tests {
             observed_at: Utc.with_ymd_and_hms(2026, 11, 16, 12, 0, 0).unwrap(),
         });
 
-        assert_eq!(read_transcript(&transcript, "fixture-session"), expected,);
+        assert_eq!(
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            expected,
+        );
     }
 
-    #[test]
-    fn keeps_previous_quota_when_a_longer_rollout_tail_has_no_rate_limits() {
+    #[rstest]
+    fn keeps_previous_quota_when_a_longer_rollout_tail_has_no_rate_limits(
+        mut transcript_cache: TranscriptCache,
+    ) {
         let directory = tempdir().expect("temporary directory should be created");
         let codex_home = directory.path();
         let session_dir = codex_home.join("sessions/2026/11/16");
@@ -602,7 +631,7 @@ mod tests {
             .expect("fixture rollout should be written");
 
         assert_eq!(
-            read_transcript(&transcript, "fixture-session"),
+            transcript_cache.read_transcript(&transcript, "fixture-session"),
             Some(SessionUsage {
                 session_id: "fixture-session".to_owned(),
                 engine: Engine::Codex,
