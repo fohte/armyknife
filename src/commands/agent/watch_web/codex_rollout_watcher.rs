@@ -9,6 +9,8 @@ use crate::commands::agent::usage::codex::RolloutQuotaIndex;
 
 type RolloutWatchers = Arc<Mutex<HashMap<PathBuf, notify::RecommendedWatcher>>>;
 
+const ROLLOUT_ROOT_NAMES: [&str; 2] = ["sessions", "archived_sessions"];
+
 pub(super) struct CodexRolloutWatcher {
     _codex_home_watcher: notify::RecommendedWatcher,
     _rollout_watchers: RolloutWatchers,
@@ -55,22 +57,36 @@ fn spawn_index_rescan(
     codex_home: &Path,
     rollout_watchers: &RolloutWatchers,
 ) {
+    let rollout_watchers = Arc::clone(rollout_watchers);
+    spawn_index_rescan_with(
+        runtime,
+        index,
+        event_sender,
+        codex_home,
+        move |index, codex_home| match rollout_watchers.lock() {
+            Ok(watchers) => {
+                set_watcher_availability_from_registered_roots(index, codex_home, |root| {
+                    watchers.contains_key(root)
+                })
+            }
+            Err(_) => index.set_watcher_available(false),
+        },
+    );
+}
+
+fn spawn_index_rescan_with(
+    runtime: &tokio::runtime::Handle,
+    index: &RolloutQuotaIndex,
+    event_sender: &broadcast::Sender<()>,
+    codex_home: &Path,
+    update_watcher_availability: impl FnOnce(&RolloutQuotaIndex, &Path) + Send + 'static,
+) {
     let index = index.clone();
     let event_sender = event_sender.clone();
     let codex_home = codex_home.to_path_buf();
-    let rollout_watchers = Arc::clone(rollout_watchers);
     drop(runtime.spawn_blocking(move || {
         match index.rescan() {
-            Ok(()) => {
-                match rollout_watchers.lock() {
-                    Ok(watchers) => index.set_watcher_available(
-                        all_existing_rollout_roots_watched(&codex_home, |root| {
-                            watchers.contains_key(root)
-                        }),
-                    ),
-                    Err(_) => index.set_watcher_available(false),
-                }
-            }
+            Ok(()) => update_watcher_availability(&index, &codex_home),
             Err(error) => {
                 index.set_watcher_available(false);
                 tracing::warn!(%error, "failed to rescan Codex rollouts after rollout roots changed");
@@ -261,16 +277,20 @@ fn canonical_codex_home(codex_home: &Path) -> notify::Result<PathBuf> {
         .map_err(|error| notify::Error::generic(&format!("canonicalizing Codex home: {error}")))
 }
 
-fn all_existing_rollout_roots_watched(
+fn set_watcher_availability_from_registered_roots(
+    index: &RolloutQuotaIndex,
     codex_home: &Path,
     mut is_watched: impl FnMut(&Path) -> bool,
-) -> bool {
-    ["sessions", "archived_sessions"]
-        .into_iter()
-        .all(|directory| {
-            let root = codex_home.join(directory);
-            !root.is_dir() || is_watched(&root)
-        })
+) {
+    index.set_watcher_available(
+        rollout_root_paths(codex_home).all(|root| !root.is_dir() || is_watched(&root)),
+    );
+}
+
+fn rollout_root_paths(codex_home: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    ROLLOUT_ROOT_NAMES
+        .iter()
+        .map(|directory| codex_home.join(directory))
 }
 
 fn register_rollout_watch_roots(
@@ -278,8 +298,7 @@ fn register_rollout_watch_roots(
     mut watch: impl FnMut(&Path, RecursiveMode) -> notify::Result<()>,
 ) -> notify::Result<()> {
     watch(codex_home, RecursiveMode::NonRecursive)?;
-    for directory in ["sessions", "archived_sessions"] {
-        let path = codex_home.join(directory);
+    for path in rollout_root_paths(codex_home) {
         if path.is_dir() {
             watch(&path, RecursiveMode::Recursive)?;
         }
@@ -293,18 +312,15 @@ fn update_rollout_root_registrations(
     registered_roots: &mut HashSet<PathBuf>,
     mut update_watch: impl FnMut(&Path, Option<RecursiveMode>) -> notify::Result<()>,
 ) -> notify::Result<bool> {
-    let rollout_roots = [
-        codex_home.join("sessions"),
-        codex_home.join("archived_sessions"),
-    ];
+    let rollout_roots = rollout_root_paths(codex_home).collect::<HashSet<_>>();
     let paths = match event {
         Some(event) => event
             .paths
             .iter()
-            .filter(|path| rollout_roots.contains(path))
+            .filter(|path| rollout_roots.contains(*path))
             .cloned()
             .collect::<HashSet<_>>(),
-        None => rollout_roots.into_iter().collect(),
+        None => rollout_roots,
     };
     let is_remove_event = event.is_some_and(|event| matches!(&event.kind, EventKind::Remove(_)));
     let mut changed = false;
@@ -342,8 +358,9 @@ mod tests {
     use tokio::sync::broadcast;
 
     use super::{
-        all_existing_rollout_roots_watched, canonical_codex_home, forward_codex_home_event_with,
-        forward_rollout_event, register_rollout_watch_roots, update_rollout_root_registrations,
+        canonical_codex_home, forward_codex_home_event_with, forward_rollout_event,
+        register_rollout_watch_roots, set_watcher_availability_from_registered_roots,
+        spawn_index_rescan_with, update_rollout_root_registrations,
     };
     use crate::commands::agent::types::Engine;
     use crate::commands::agent::usage::codex::RolloutQuotaIndex;
@@ -422,19 +439,61 @@ mod tests {
         let archived_sessions = codex_home.path().join("archived_sessions");
         fs::create_dir(&sessions).expect("sessions directory should be created");
         fs::create_dir(&archived_sessions).expect("archived sessions directory should be created");
+        let index = RolloutQuotaIndex::empty(codex_home.path());
+        index.set_watcher_available(true);
         let sessions_only = HashSet::from([sessions.clone()]);
         let both_roots = HashSet::from([sessions, archived_sessions]);
 
+        set_watcher_availability_from_registered_roots(&index, codex_home.path(), |root| {
+            sessions_only.contains(root)
+        });
+        let only_sessions_watched = index.watcher_available();
+        set_watcher_availability_from_registered_roots(&index, codex_home.path(), |root| {
+            both_roots.contains(root)
+        });
+
+        assert_eq!(
+            (only_sessions_watched, index.watcher_available()),
+            (false, true),
+        );
+    }
+
+    #[tokio::test]
+    async fn rescan_worker_keeps_the_index_unavailable_when_a_root_is_unwatched() {
+        let codex_home = tempdir().expect("temporary Codex home should be created");
+        let sessions = codex_home.path().join("sessions");
+        let archived_sessions = codex_home.path().join("archived_sessions");
+        fs::create_dir(&sessions).expect("sessions directory should be created");
+        fs::create_dir(&archived_sessions).expect("archived sessions directory should be created");
+        let index = RolloutQuotaIndex::empty(codex_home.path());
+        index.set_watcher_available(false);
+        let registered_roots = HashSet::from([sessions]);
+        let (event_sender, mut event_receiver) = broadcast::channel(1);
+
+        spawn_index_rescan_with(
+            &tokio::runtime::Handle::current(),
+            &index,
+            &event_sender,
+            codex_home.path(),
+            move |index, codex_home| {
+                set_watcher_availability_from_registered_roots(index, codex_home, |root| {
+                    registered_roots.contains(root)
+                });
+            },
+        );
+        event_receiver
+            .recv()
+            .await
+            .expect("completed rescan should notify usage refreshes");
+
         assert_eq!(
             (
-                all_existing_rollout_roots_watched(codex_home.path(), |root| {
-                    sessions_only.contains(root)
-                }),
-                all_existing_rollout_roots_watched(codex_home.path(), |root| {
-                    both_roots.contains(root)
-                }),
+                index.watcher_available(),
+                index
+                    .latest_quota()
+                    .expect("empty index should have no quota"),
             ),
-            (false, true),
+            (false, None),
         );
     }
 
