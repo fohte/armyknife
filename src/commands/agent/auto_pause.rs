@@ -63,17 +63,21 @@ pub fn decide_pause_with_effective(
         return PauseDecision::BgTaskPending;
     }
 
-    let elapsed = now.signed_duration_since(effective_updated_at);
-    let Ok(elapsed_std) = elapsed.to_std() else {
-        // Negative elapsed time (clock skew) -- treat as not yet elapsed.
-        return PauseDecision::NotYetElapsed;
-    };
-
-    if elapsed_std >= timeout {
+    if has_timeout_elapsed(effective_updated_at, now, timeout) {
         PauseDecision::Pause
     } else {
         PauseDecision::NotYetElapsed
     }
+}
+
+pub(crate) fn has_timeout_elapsed(
+    updated_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+    timeout: Duration,
+) -> bool {
+    now.signed_duration_since(updated_at)
+        .to_std()
+        .is_ok_and(|elapsed| elapsed >= timeout)
 }
 
 /// Errors returned by [`parse_duration`].

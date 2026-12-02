@@ -30,6 +30,7 @@ mod launch_lock;
 mod rpc;
 mod subagent;
 
+pub(crate) use delivery::LatestTurnStatusRead;
 use rpc::{
     ignore_interrupted_read, send_request, send_request_and_collect_notifications,
     send_request_and_collect_notifications_until, send_request_response,
@@ -493,7 +494,12 @@ pub(crate) mod test_support {
     use std::time::Duration;
 
     use anyhow::anyhow;
-    use tungstenite::{WebSocket, accept};
+    use rstest::fixture;
+    use tungstenite::{WebSocket, accept, client};
+
+    use super::{Client, TURN_STATUS_READ_REQUEST_ID_START};
+
+    pub(crate) type ConnectedClientAndServer = (Client, WebSocket<UnixStream>);
 
     pub(crate) fn accept_with_read_timeout(
         stream: UnixStream,
@@ -501,6 +507,28 @@ pub(crate) mod test_support {
         // Bound server reads so a broken client path cannot strand the test thread.
         stream.set_read_timeout(Some(Duration::from_secs(5)))?;
         accept(stream).map_err(anyhow::Error::from)
+    }
+
+    pub(crate) fn connected_client_and_server() -> anyhow::Result<(Client, WebSocket<UnixStream>)> {
+        let (client_stream, server_stream) = UnixStream::pair()?;
+        let server = std::thread::spawn(move || accept_with_read_timeout(server_stream));
+        let (socket, _) = client("ws://localhost/rpc", client_stream)?;
+        let server = server
+            .join()
+            .map_err(|_| anyhow!("Codex app-server test thread panicked"))??;
+
+        Ok((
+            Client {
+                socket,
+                next_request_id: TURN_STATUS_READ_REQUEST_ID_START,
+            },
+            server,
+        ))
+    }
+
+    #[fixture]
+    pub(crate) fn connected_client_and_server_fixture() -> ConnectedClientAndServer {
+        connected_client_and_server().expect("connected sockets")
     }
 
     pub(crate) fn join_server<T>(
@@ -532,24 +560,7 @@ pub(crate) mod test_support {
 mod tests {
     use super::*;
     use rstest::rstest;
-    use test_support::{accept_with_read_timeout, join_server};
-
-    fn connected_client_and_server() -> anyhow::Result<(Client, WebSocket<UnixStream>)> {
-        let (client_stream, server_stream) = UnixStream::pair()?;
-        let server = std::thread::spawn(move || accept_with_read_timeout(server_stream));
-        let (socket, _) = client("ws://localhost/rpc", client_stream)?;
-        let server = server
-            .join()
-            .map_err(|_| anyhow!("Codex app-server test thread panicked"))??;
-
-        Ok((
-            Client {
-                socket,
-                next_request_id: TURN_STATUS_READ_REQUEST_ID_START,
-            },
-            server,
-        ))
-    }
+    use test_support::{connected_client_and_server, join_server};
 
     #[test]
     fn collects_all_model_list_pages() {

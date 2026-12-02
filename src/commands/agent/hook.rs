@@ -241,8 +241,12 @@ pub(super) fn mark_session_ended_after_close(session_id: &str) -> Result<()> {
 
 pub(super) fn mark_session_ended_after_close_if_unchanged(
     expected_session: &Session,
+    recheck_pending_work: bool,
 ) -> Result<bool> {
-    session_lifecycle::mark_session_ended_after_close_if_unchanged(expected_session)
+    session_lifecycle::mark_session_ended_after_close_if_unchanged(
+        expected_session,
+        recheck_pending_work,
+    )
 }
 
 /// Ends prior sessions attached to `pane_id` when another session takes it.
