@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use super::{CRIT_KEY, QueueRuntime, QueueState, Review, ReviewDocumentQueue};
 use crate::commands::agent::crit::toggle::{LiveCritPaneRuntime, show_review_pane};
 use crate::commands::agent::store;
-use crate::commands::agent::types::{Session, resolve_session_option, resolve_session_option_with};
+use crate::commands::agent::types::{Session, resolve_session_option};
 use crate::commands::agent::{display_label, repo_name};
 use crate::infra::tmux;
 
@@ -98,35 +98,41 @@ fn set_or_unset(pane_id: &str, option: &str, value: Option<&str>) -> Result<()> 
     Ok(())
 }
 
-fn record_review_state(pane_id: &str) -> Result<()> {
-    record_review_state_with(
-        pane_id,
-        |option| tmux::get_pane_option(pane_id, option),
-        |session_id, pane_id, managed, shown| {
-            if let Err(error) = store::record_review_state(session_id, pane_id, managed, shown) {
-                tracing::warn!(
-                    event = "agent.review_queue.state_record_failed",
-                    session = %session_id,
-                    pane = %pane_id,
-                    error = %error,
-                );
-            }
-            Ok(())
-        },
-    )
+fn record_review_state(pane_id: &str, shown: Option<&str>) {
+    let session_id = resolve_session_option(|option| tmux::get_pane_option(pane_id, option));
+    let _ = persist_review_state(session_id.as_deref(), pane_id, shown);
 }
 
-fn record_review_state_with(
-    pane_id: &str,
-    mut get_option: impl FnMut(&str) -> Option<String>,
-    mut persist: impl FnMut(&str, &str, bool, Option<&str>) -> Result<()>,
-) -> Result<()> {
-    let Some(session_id) = resolve_session_option_with(|option| Ok(get_option(option)))? else {
-        return Ok(());
+fn record_review_editor_state(pane_id: &str, has_editors: bool) {
+    let Some(session_id) = resolve_session_option(|option| tmux::get_pane_option(pane_id, option))
+    else {
+        return;
     };
-    let shown = get_option(SHOWN_OPTION);
-    let managed = shown.is_some() || get_option(EDITORS_OPTION).is_some();
-    persist(&session_id, pane_id, managed, shown.as_deref())
+    if let Err(error) = store::record_review_editor_state(&session_id, pane_id, has_editors) {
+        tracing::warn!(
+            event = "agent.review_queue.state_record_failed",
+            session = %session_id,
+            pane = %pane_id,
+            error = %error,
+        );
+    }
+}
+
+fn persist_review_state(
+    session_id: Option<&str>,
+    pane_id: &str,
+    shown: Option<&str>,
+) -> Option<()> {
+    let session_id = session_id?;
+    if let Err(error) = store::record_review_state(session_id, pane_id, shown) {
+        tracing::warn!(
+            event = "agent.review_queue.state_record_failed",
+            session = %session_id,
+            pane = %pane_id,
+            error = %error,
+        );
+    }
+    Some(())
 }
 
 impl QueueRuntime for LiveQueueRuntime {
@@ -143,9 +149,7 @@ impl QueueRuntime for LiveQueueRuntime {
             .transpose()
             .context("failed to serialize the registered editor reviews")?;
         set_or_unset(parent, EDITORS_OPTION, json.as_deref())?;
-        if editors.is_empty() && tmux::get_pane_option(parent, SHOWN_OPTION).is_none() {
-            record_review_state(parent)?;
-        }
+        record_review_editor_state(parent, !editors.is_empty());
         Ok(())
     }
 
@@ -166,8 +170,9 @@ impl QueueRuntime for LiveQueueRuntime {
 
     fn set_state(&self, parent: &str, state: &QueueState) -> Result<()> {
         set_or_unset(parent, SHOWN_OPTION, state.shown.as_deref())?;
+        record_review_state(parent, state.shown.as_deref());
         set_or_unset(parent, LAST_OPTION, state.last.as_deref())?;
-        record_review_state(parent)
+        Ok(())
     }
 
     fn is_displayed(&self, parent: &str) -> Result<bool> {
@@ -230,58 +235,12 @@ impl QueueRuntime for LiveQueueRuntime {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use super::persist_review_state;
 
-    use rstest::rstest;
+    #[test]
+    fn skips_review_state_recording_without_a_session_option() {
+        let recorded = persist_review_state(None, "%7", None);
 
-    use super::{EDITORS_OPTION, SHOWN_OPTION, record_review_state_with};
-    use crate::commands::agent::types::TMUX_SESSION_OPTION;
-
-    #[rstest]
-    #[case::shown(Some("fixture-review"), false, true, Some("fixture-review"))]
-    #[case::hidden(None, true, true, None)]
-    #[case::unmanaged(None, false, false, None)]
-    fn builds_review_state_snapshot(
-        #[case] shown: Option<&str>,
-        #[case] has_editors: bool,
-        #[case] expected_managed: bool,
-        #[case] expected_shown: Option<&str>,
-    ) {
-        let mut options = HashMap::from([(
-            TMUX_SESSION_OPTION.to_string(),
-            "fixture-session".to_string(),
-        )]);
-        if let Some(shown) = shown {
-            options.insert(SHOWN_OPTION.to_string(), shown.to_string());
-        }
-        if has_editors {
-            options.insert(EDITORS_OPTION.to_string(), "[]".to_string());
-        }
-        let mut recorded = None;
-
-        record_review_state_with(
-            "%7",
-            |option| options.get(option).cloned(),
-            |session_id, pane_id, managed, shown| {
-                recorded = Some((
-                    session_id.to_string(),
-                    pane_id.to_string(),
-                    managed,
-                    shown.map(str::to_string),
-                ));
-                Ok(())
-            },
-        )
-        .expect("review state should be persisted");
-
-        assert_eq!(
-            recorded,
-            Some((
-                "fixture-session".to_string(),
-                "%7".to_string(),
-                expected_managed,
-                expected_shown.map(str::to_string),
-            )),
-        );
+        assert_eq!(recorded, None);
     }
 }

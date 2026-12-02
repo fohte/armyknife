@@ -363,6 +363,7 @@ static MIGRATION_ENTRIES: [M<'static>; 42] = [
         "CREATE TABLE agent_review_state (
             session_id TEXT PRIMARY KEY,
             pane_id TEXT NOT NULL,
+            has_editors INTEGER NOT NULL CHECK (has_editors IN (0, 1)),
             managed INTEGER NOT NULL CHECK (managed IN (0, 1)),
             shown TEXT
         );
