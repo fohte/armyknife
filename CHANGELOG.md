@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1068](https://github.com/fohte/armyknife/compare/v0.1.1067...v0.1.1068) (2026-12-02)
+
+
+### Performance Improvements
+
+* **agent-watch-web:** skip unchanged scans ([#2579](https://github.com/fohte/armyknife/issues/2579)) ([478aecd](https://github.com/fohte/armyknife/commit/478aecd79665811118258ec974e4954fe5c3eaba))
+
 ## [0.1.1067](https://github.com/fohte/armyknife/compare/v0.1.1066...v0.1.1067) (2026-12-02)
 
 
