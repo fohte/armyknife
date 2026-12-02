@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1059](https://github.com/fohte/armyknife/compare/v0.1.1058...v0.1.1059) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** cache empty tq lookups ([#2555](https://github.com/fohte/armyknife/issues/2555)) ([e589325](https://github.com/fohte/armyknife/commit/e5893254e9311a495c51ed60df94e897900ff906))
+
 ## [0.1.1058](https://github.com/fohte/armyknife/compare/v0.1.1057...v0.1.1058) (2026-12-02)
 
 
