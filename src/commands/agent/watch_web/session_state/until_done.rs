@@ -20,7 +20,14 @@ pub(super) async fn set_later(
     id: &str,
     request_targets: &[String],
 ) -> Result<StatusCode, LaterError> {
+    let sessions_dir = sessions_dir(state)?;
     if session.status == SessionStatus::Ended || session.sweep_signaled {
+        return Err(LaterError::new(StatusCode::CONFLICT));
+    }
+    if session.archived_at.is_some()
+        || store::is_session_closed_from(&sessions_dir, id)
+            .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
+    {
         return Err(LaterError::new(StatusCode::CONFLICT));
     }
     if request_targets.is_empty() {
@@ -30,7 +37,6 @@ pub(super) async fn set_later(
         ));
     }
     let targets = normalize_targets(request_targets)?;
-    let sessions_dir = sessions_dir(state)?;
     if session.engine == Engine::Claude {
         let question_requests = later_until_done::question_request_status(
             &session,
@@ -110,6 +116,15 @@ pub(super) async fn set_later(
             return Err(LaterError::from(status));
         }
     };
+    if fresh_session.archived_at.is_some()
+        || fresh_session.status == SessionStatus::Ended
+        || fresh_session.sweep_signaled
+        || store::is_session_closed_from(&sessions_dir, id)
+            .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
+    {
+        rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
+        return Err(LaterError::new(StatusCode::CONFLICT));
+    }
     if fresh_session.engine == Engine::Claude {
         let question_requests = match later_until_done::question_request_status(
             &fresh_session,
@@ -173,9 +188,7 @@ pub(super) async fn set_later(
     if let Some(enrichment) = &state.enrichment {
         enrichment.seed_blockers_for_task(&task.id, &targets).await;
     }
-    if super::clear_until_done_needs_action(state, id).is_err() {
-        tracing::warn!(session_id = %id, "failed to clear the until-done Needs action state");
-    }
+    super::clear_until_done_needs_action(state, id).map_err(LaterError::from)?;
     tracing::debug!(task_id = %task.id, "added until-done tq task blockers");
     Ok(StatusCode::NO_CONTENT)
 }

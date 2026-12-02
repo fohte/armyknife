@@ -1,8 +1,10 @@
+import type { UntilDoneTarget } from '#types'
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-function isUntilDoneTarget(value: unknown): boolean {
+export function isUntilDoneTarget(value: unknown): value is UntilDoneTarget {
   return (
     isRecord(value) &&
     typeof value['id'] === 'string' &&

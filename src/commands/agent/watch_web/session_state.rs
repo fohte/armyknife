@@ -147,6 +147,9 @@ async fn set_later(
     RoutePath(id): RoutePath<String>,
     Json(request): Json<LaterRequest>,
 ) -> Result<StatusCode, LaterError> {
+    let _delivery_lock = lock_until_done_delivery(&state, &id, request.preset)
+        .await
+        .map_err(LaterError::from)?;
     let _session_action_guard = if matches!(
         request.preset,
         LaterPreset::UntilDone | LaterPreset::BackNow
@@ -188,6 +191,28 @@ async fn set_later(
         .map_err(LaterError::from)?;
     clear_until_done_needs_action(&state, &id).map_err(LaterError::from)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn lock_until_done_delivery(
+    state: &SessionStateStore,
+    session_id: &str,
+    preset: LaterPreset,
+) -> Result<Option<std::fs::File>, StatusCode> {
+    if !matches!(preset, LaterPreset::UntilDone | LaterPreset::BackNow) {
+        return Ok(None);
+    }
+    let sessions_dir = match &state.sessions_dir {
+        Some(dir) => dir.clone(),
+        None => store::sessions_dir().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+    };
+    let session_id = session_id.to_owned();
+    tokio::task::spawn_blocking(move || {
+        store::lock_watch_web_until_done_delivery_from(&sessions_dir, &session_id)
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map(Some)
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 #[derive(Serialize)]
@@ -1869,6 +1894,56 @@ mod tests {
                 serde_json::json!({"error": "Session is not linked to a tq task."}),
                 Vec::new(),
             ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn until_done_rejects_a_closed_session_without_saving_wait_or_sending_stop(
+        saved_session_dir: TempDir,
+    ) {
+        let dir = saved_session_dir.path();
+        store::mark_session_closed_from(dir, "test-session").unwrap();
+        let added: AddedBlockers = Arc::default();
+        let recorded_stops: RecordedStops = Arc::default();
+        let stops_for_sender = Arc::clone(&recorded_stops);
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(dir.to_path_buf()),
+            tq_blockers: Arc::new(RecordingTqBlockers {
+                added: Arc::clone(&added),
+                removed: None,
+            }),
+            until_done_stopper: Arc::new(move |session, _sessions_dir, event_data| {
+                stops_for_sender
+                    .lock()
+                    .unwrap()
+                    .push((session.session_id, event_data));
+                Box::pin(async { Ok(()) })
+            }),
+            ..SessionStateStore::default()
+        });
+
+        let response = app
+            .oneshot(
+                Request::post("/sessions/test-session/later")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"preset":"until_done","targets":["42"]}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let waits = store::WatchWebReadStore::open(dir)
+            .watch_web_until_done_waits()
+            .unwrap();
+
+        assert_eq!(
+            (
+                response.status(),
+                added.lock().unwrap().clone(),
+                recorded_stops.lock().unwrap().clone(),
+                waits,
+            ),
+            (StatusCode::CONFLICT, Vec::new(), Vec::new(), Vec::new(),),
         );
     }
 

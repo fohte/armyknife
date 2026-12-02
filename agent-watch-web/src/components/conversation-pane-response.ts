@@ -1,4 +1,7 @@
-import { hasValidOptionalUntilDoneTargets } from '#components/conversation-pane-response/until-done-targets'
+import {
+  hasValidOptionalUntilDoneTargets,
+  isUntilDoneTarget,
+} from '#components/conversation-pane-response/until-done-targets'
 import { isJsonValue } from '#json-value'
 import type {
   BackgroundTask,
@@ -10,7 +13,6 @@ import type {
   ToolGroupItem,
   UntilDone,
   UntilDoneResult,
-  UntilDoneTarget,
 } from '#types'
 import { isVibeMode } from '#vibe-mode'
 
@@ -23,22 +25,6 @@ export {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
-}
-
-function isUntilDoneTarget(value: unknown): value is UntilDoneTarget {
-  return (
-    isRecord(value) &&
-    typeof value['id'] === 'string' &&
-    (value['kind'] === 'tq_task' ||
-      value['kind'] === 'github_issue' ||
-      value['kind'] === 'github_pull_request') &&
-    typeof value['reference'] === 'string' &&
-    typeof value['title'] === 'string' &&
-    (value['url'] === null || typeof value['url'] === 'string') &&
-    (value['state'] === 'waiting' ||
-      value['state'] === 'resolved' ||
-      value['state'] === 'failed')
-  )
 }
 
 export function isUntilDone(value: unknown): value is UntilDone {
