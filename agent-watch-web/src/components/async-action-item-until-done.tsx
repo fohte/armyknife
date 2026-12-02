@@ -8,8 +8,8 @@ type UntilDoneAction = AsyncAction & { kind: 'until_done' }
 type AsyncActionItemUntilDoneProps = {
   action: UntilDoneAction
   form: 'toast' | 'row'
-  onOpenSession?: () => void
-  onDetails?: () => void
+  onOpenSession?: (() => void) | undefined
+  onDetails?: (() => void) | undefined
 }
 
 export function AsyncActionItemUntilDone({
