@@ -109,6 +109,17 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         .timeout
         .clone()
         .unwrap_or_else(|| config.agent.auto_pause.timeout.clone());
+    let orphan_timeout = match auto_pause::parse_duration(&config.agent.auto_pause.timeout) {
+        Ok(timeout) => timeout,
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.sweep.auto_pause_timeout_invalid",
+                error = %error,
+                "Using the default timeout when checking for orphaned Codex sessions"
+            );
+            Duration::from_secs(30 * 60)
+        }
+    };
     let sessions_dir = store::sessions_dir()?;
     tracing::info!(
         event = "agent.sweep.start",
@@ -148,6 +159,7 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
             &sessions_dir,
             &LiveTmuxStatusSyncer,
             args.dry_run,
+            orphan_timeout,
         )
     };
     let (report, codex_updates, merged_closed, redelivery_started) = run_sweep_passes(
@@ -178,6 +190,7 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         active = report.active,
         codex_failed = codex_updates.failed,
         codex_interrupted = codex_updates.interrupted,
+        codex_orphaned = codex_updates.orphaned,
         merged_closed,
         crit_links_cleared,
         redelivery_started,
@@ -201,11 +214,12 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         || args.dry_run
     {
         eprintln!(
-            "[armyknife] agent sweep: scanned={} paused={} codex_failed={} codex_interrupted={} merged_closed={} crit_links_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
+            "[armyknife] agent sweep: scanned={} paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} crit_links_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
             report.scanned,
             report.paused,
             codex_updates.failed,
             codex_updates.interrupted,
+            codex_updates.orphaned,
             merged_closed,
             crit_links_cleared,
             redelivery_started,
@@ -1028,6 +1042,7 @@ mod tests {
                 Ok(codex_turn_status::CodexTurnUpdates {
                     failed: 3,
                     interrupted: 0,
+                    orphaned: 0,
                 })
             },
             || async {
@@ -1056,6 +1071,7 @@ mod tests {
                     codex_turn_status::CodexTurnUpdates {
                         failed: 3,
                         interrupted: 0,
+                        orphaned: 0,
                     },
                     2,
                     4,

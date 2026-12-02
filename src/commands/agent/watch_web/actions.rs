@@ -26,6 +26,7 @@ mod close;
 mod close_checks;
 mod interrupt_locks;
 mod keyed_mutex_registry;
+pub(super) mod later_until_done;
 mod launch_sessions;
 mod merge_pull_request;
 mod messages;
@@ -36,28 +37,36 @@ mod proposal_answer_locks;
 mod proposals;
 mod queued_prompts;
 mod request_fields;
-mod resume;
-mod rewind;
+pub(super) mod resume;
+pub(super) mod rewind;
 mod runtime;
 mod support;
 mod title;
 mod todos;
+mod until_done;
 mod vibe;
 
 pub(super) use api_error::ApiError;
 use interrupt_locks::InterruptLocks;
 use keyed_mutex_registry::KeyedMutexRegistry;
+pub(super) use messages::lock_session_action;
 use permission_denied_locks::PermissionDeniedLocks;
 use proposal_answer_locks::ProposalAnswerLocks;
+pub(super) use resume::PendingSessionResumes;
 use runtime::LiveActionRuntime;
 use support::{
     Success, load_session, load_session_start_generation, require_tmux, resolve_current_session_id,
     resolve_sessions_dir, run_blocking, send_claude_escape,
 };
+pub(super) use until_done::{UntilDoneContinuation, continue_until_done};
+
+pub(super) fn live_until_done_runtime() -> Arc<dyn ActionRuntime> {
+    Arc::new(LiveActionRuntime)
+}
 
 pub(super) fn router(
     message_loaders: RouteLoaders,
-    resume_updates: super::EnrichmentUpdates,
+    resume_pending: PendingSessionResumes,
 ) -> Router {
     router_with_state(ActionState {
         sessions_dir: None,
@@ -70,7 +79,7 @@ pub(super) fn router(
         bang_command_locks: KeyedMutexRegistry::default(),
         interrupt_locks: InterruptLocks::default(),
         resume_locks: KeyedMutexRegistry::default(),
-        resume_pending: resume::PendingSessionResumes::new(resume_updates),
+        resume_pending,
         process_is_alive: Arc::new(crate::infra::process::is_process_alive),
         current_peer_pid: Arc::new(|session_id| {
             crate::commands::agent::claude_registry::load_peer_connection(session_id)
@@ -188,14 +197,15 @@ type CloseChecksInspector = Arc<
 >;
 
 #[derive(Clone)]
-struct CommandResult {
-    exit_code: i32,
-    stdout: String,
-    stderr: String,
-    timed_out: bool,
+pub(super) struct CommandResult {
+    pub(super) exit_code: i32,
+    pub(super) stdout: String,
+    pub(super) stderr: String,
+    pub(super) timed_out: bool,
 }
 
-trait ActionRuntime: Send + Sync {
+pub(super) trait ActionRuntime: Send + Sync {
+    fn include_pending_status(&self, session: &mut Session);
     fn resume_session(&self, session: &Session) -> Result<Option<String>>;
     fn retry_resume(
         &self,
@@ -606,8 +616,8 @@ mod tests {
         Operation(String),
     }
 
-    struct FakeRuntime {
-        calls: Mutex<Vec<Value>>,
+    pub(super) struct FakeRuntime {
+        pub(super) calls: Mutex<Vec<Value>>,
         message_error: Mutex<Option<String>>,
         rewind_not_available: Mutex<bool>,
         after_message: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -670,6 +680,8 @@ mod tests {
     }
 
     impl ActionRuntime for FakeRuntime {
+        fn include_pending_status(&self, _session: &mut Session) {}
+
         fn resume_session(&self, session: &Session) -> Result<Option<String>> {
             self.calls.lock().unwrap().push(json!({
                 "kind": "resume",
@@ -936,9 +948,9 @@ mod tests {
         }
     }
 
-    struct ActionContext {
-        temp_dir: TempDir,
-        runtime: Arc<FakeRuntime>,
+    pub(super) struct ActionContext {
+        pub(super) temp_dir: TempDir,
+        pub(super) runtime: Arc<FakeRuntime>,
         resume_updates: super::super::EnrichmentUpdates,
         process_is_alive: Arc<Mutex<bool>>,
         current_peer_pid: Arc<Mutex<Option<u32>>>,
@@ -1051,14 +1063,14 @@ mod tests {
             (router, proposal_answer_locks)
         }
 
-        fn save_session(&self, session: &Session) {
+        pub(super) fn save_session(&self, session: &Session) {
             store::save_session_to(&self.temp_dir.path().join("sessions"), session).unwrap();
         }
 
         fn record_session_start(&self, session: &Session) {
             let sessions_dir = self.temp_dir.path().join("sessions");
             let lock = store::lock_session_for_update(&sessions_dir, &session.session_id).unwrap();
-            lock.record_watch_web_session_start().unwrap();
+            lock.record_watch_web_session_start(true).unwrap();
             lock.save(session).unwrap();
         }
 
@@ -1078,7 +1090,7 @@ mod tests {
             );
         }
 
-        fn save_pending_permission_request_with_input(
+        pub(super) fn save_pending_permission_request_with_input(
             &self,
             session: &mut Session,
             agent_key: &str,
@@ -1099,7 +1111,7 @@ mod tests {
             lock.save(session).unwrap();
         }
 
-        fn load_session(&self, session_id: &str) -> Session {
+        pub(super) fn load_session(&self, session_id: &str) -> Session {
             store::load_session_from(&self.temp_dir.path().join("sessions"), session_id)
                 .unwrap()
                 .unwrap()
@@ -1125,7 +1137,7 @@ mod tests {
             *self.runtime.pane_command_matches.lock().unwrap() = matches;
         }
 
-        fn set_message_error(&self, message: &str) {
+        pub(super) fn set_message_error(&self, message: &str) {
             *self.runtime.message_error.lock().unwrap() = Some(message.to_string());
         }
 
@@ -1153,7 +1165,7 @@ mod tests {
             *self.runtime.close_error.lock().unwrap() = Some(error);
         }
 
-        fn set_after_message(&self, callback: impl FnOnce() + Send + 'static) {
+        pub(super) fn set_after_message(&self, callback: impl FnOnce() + Send + 'static) {
             *self.runtime.after_message.lock().unwrap() = Some(Box::new(callback));
         }
 
@@ -1195,7 +1207,7 @@ mod tests {
     }
 
     #[fixture]
-    fn action_context() -> ActionContext {
+    pub(super) fn action_context() -> ActionContext {
         let temp_dir = TempDir::new().unwrap();
         let runtime = Arc::new(FakeRuntime::default());
         *runtime.sessions_dir.lock().unwrap() = Some(temp_dir.path().join("sessions"));
@@ -1217,7 +1229,7 @@ mod tests {
         )
     }
 
-    fn session(session_id: &str) -> Session {
+    pub(super) fn session(session_id: &str) -> Session {
         Session {
             launch_id: None,
             session_id: session_id.to_string(),
@@ -2644,6 +2656,43 @@ mod tests {
                 }] }),
                 normalize_session(session),
             ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn close_resolves_replaced_session_before_locking_and_closing(
+        action_context: ActionContext,
+    ) {
+        let mut replaced = session("replaced-session");
+        replaced.status = SessionStatus::Ended;
+        let mut current = session("current-session");
+        current.status = SessionStatus::Stopped;
+        store::save_rewind_sessions(
+            &action_context.temp_dir.path().join("sessions"),
+            &replaced,
+            &current,
+        )
+        .unwrap();
+
+        let response = action_context
+            .router()
+            .oneshot(post_empty("/sessions/replaced-session/close"))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            response_snapshot(response, &action_context).await,
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true },
+                "calls": [{
+                    "kind": "close",
+                    "sessionId": "current-session",
+                    "keepWorktree": false,
+                    "stopAndClose": false,
+                }],
+            }),
         );
     }
 

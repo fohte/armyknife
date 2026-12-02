@@ -72,6 +72,7 @@ function SessionLinkCard({
           <SessionLinkStatusDetails
             preview={session.preview}
             elapsedSeconds={elapsedSeconds}
+            sessionId={session.id}
             leadingSeparator
           />
         </div>
@@ -82,11 +83,15 @@ function SessionLinkCard({
           <SessionLinkStatusDetails
             preview={session.preview}
             elapsedSeconds={elapsedSeconds}
+            sessionId={session.id}
           />
         </div>
       ) : elapsedSeconds !== undefined ? (
         <div className="session-link-card-status">
-          <SessionLinkStatusDetails elapsedSeconds={elapsedSeconds} />
+          <SessionLinkStatusDetails
+            elapsedSeconds={elapsedSeconds}
+            sessionId={session.id}
+          />
         </div>
       ) : null}
       {session.task !== null || session.repo.length > 0 ? (
@@ -124,13 +129,15 @@ function SessionLinkCard({
 function SessionLinkStatusDetails({
   preview,
   elapsedSeconds,
+  sessionId,
   leadingSeparator = false,
 }: {
   preview?: string | null | undefined
   elapsedSeconds?: number | undefined
+  sessionId: string
   leadingSeparator?: boolean
 }) {
-  const startedAt = useSessionElapsedStartedAt()
+  const startedAt = useSessionElapsedStartedAt(sessionId)
   const hasPreview =
     preview !== null && preview !== undefined && preview.length > 0
   const hasElapsed = elapsedSeconds !== undefined

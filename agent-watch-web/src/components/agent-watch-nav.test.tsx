@@ -558,6 +558,7 @@ it('opens the selected session from Recent', () => {
       {
         ...baseTodaySession,
         id: 'recent-session',
+        isEnded: true,
         lastPromptedAt: '2026-01-01T00:00:00Z',
       },
     ],

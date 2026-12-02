@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::path::Path;
 
 use anyhow::Result;
@@ -14,8 +13,21 @@ pub(crate) fn mark_session_closed(sessions_dir: &Path, session_id: &str) -> Resu
         "INSERT OR IGNORE INTO agent_session_close (session_id) VALUES (?1)",
         [session_id],
     )?;
-    if inserted > 0 {
-        super::increment_revision(&transaction)?;
+    let cleared_wait = super::until_done::clear_watch_web_until_done_wait_in_transaction(
+        &transaction,
+        session_id,
+        None,
+    )?;
+    let cleared_needs_action = transaction.execute(
+        "DELETE FROM watch_web_until_done_needs_action WHERE session_id = ?1",
+        [session_id],
+    )?;
+    if inserted + cleared_wait + cleared_needs_action > 0 {
+        let revision = super::increment_revision(&transaction)?;
+        transaction.execute(
+            "UPDATE sessions SET rev = ?1 WHERE session_id = ?2",
+            rusqlite::params![revision, session_id],
+        )?;
     }
     transaction.commit()?;
     Ok(())
@@ -40,24 +52,34 @@ pub(crate) fn clear_session_closed(sessions_dir: &Path, session_id: &str) -> Res
     Ok(())
 }
 
-pub(crate) fn closed_session_ids(sessions_dir: &Path) -> Result<HashSet<String>> {
+pub(crate) fn is_session_closed(sessions_dir: &Path, session_id: &str) -> Result<bool> {
+    validate_session_id(session_id)?;
     if !sessions_dir.exists() {
-        return Ok(HashSet::new());
+        return Ok(false);
     }
-
     let connection = open_connection(sessions_dir)?;
-    let mut statement = connection.prepare("SELECT session_id FROM agent_session_close")?;
-    let session_ids = statement
-        .query_map([], |row| row.get(0))?
-        .collect::<rusqlite::Result<HashSet<_>>>()?;
-    Ok(session_ids)
+    connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_session_close WHERE session_id = ?1)",
+            [session_id],
+            |row| row.get(0),
+        )
+        .map_err(Into::into)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use tempfile::TempDir;
 
-    use super::*;
+    use super::mark_session_closed;
+    use crate::commands::agent::store::WatchWebReadStore;
+    use crate::commands::agent::store::database::web_state::test_support::{session, temp_dir};
+    use crate::commands::agent::store::database::{
+        open_connection, save_session, set_watch_web_later_after_until_done,
+        set_watch_web_until_done_needs_action, watch_web_until_done_needs_action,
+    };
 
     #[test]
     fn closed_session_ids_are_persisted() {
@@ -71,7 +93,9 @@ mod tests {
 
         assert_eq!(
             (
-                closed_session_ids(sessions_dir.path()).expect("load close markers"),
+                WatchWebReadStore::open(sessions_dir.path())
+                    .closed_session_ids()
+                    .expect("load close markers"),
                 revision_after_close,
                 super::super::session_store_revision(sessions_dir.path())
                     .expect("read revision after repeated close marker"),
@@ -100,8 +124,50 @@ mod tests {
             .expect("delete session row");
 
         assert_eq!(
-            closed_session_ids(sessions_dir.path()).expect("load close markers"),
+            WatchWebReadStore::open(sessions_dir.path())
+                .closed_session_ids()
+                .expect("load close markers"),
             HashSet::new(),
+        );
+    }
+
+    #[test]
+    fn closing_a_session_clears_its_until_done_state() {
+        let sessions_dir = temp_dir();
+        let session = session();
+        let targets = vec!["https://github.com/sample-org/sample-repo/pull/23".to_owned()];
+        save_session(sessions_dir.path(), &session).expect("session should save");
+        set_watch_web_later_after_until_done(
+            sessions_dir.path(),
+            &session.session_id,
+            "sample-task",
+            &targets,
+            session.updated_at,
+        )
+        .expect("until-done wait should save");
+        set_watch_web_until_done_needs_action(
+            sessions_dir.path(),
+            &session.session_id,
+            "sample-task",
+            true,
+        )
+        .expect("needs-action state should save");
+
+        mark_session_closed(sessions_dir.path(), &session.session_id)
+            .expect("session should close");
+
+        assert_eq!(
+            (
+                WatchWebReadStore::open(sessions_dir.path())
+                    .watch_web_until_done_waits()
+                    .expect("waits should load"),
+                watch_web_until_done_needs_action(
+                    sessions_dir.path(),
+                    std::slice::from_ref(&session.session_id),
+                )
+                .expect("needs-action state should load"),
+            ),
+            (Vec::new(), Vec::new()),
         );
     }
 }

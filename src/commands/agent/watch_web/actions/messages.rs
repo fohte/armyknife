@@ -27,7 +27,9 @@ pub(super) const MAX_MESSAGE_BODY_BYTES: usize = 72 * 1024 * 1024;
 static SESSION_ACTION_LOCKS: LazyLock<KeyedMutexRegistry<String>> =
     LazyLock::new(KeyedMutexRegistry::default);
 
-pub(super) async fn lock_session_action(session_id: &str) -> OwnedMutexGuard<()> {
+pub(in crate::commands::agent::watch_web) async fn lock_session_action(
+    session_id: &str,
+) -> OwnedMutexGuard<()> {
     SESSION_ACTION_LOCKS
         .get_or_create(session_id.to_owned())
         .await
@@ -89,6 +91,7 @@ pub(super) async fn send_message(
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     let session_id = session.session_id.clone();
+    let sessions_dir_for_needs_action = sessions_dir.clone();
     let message_id_exists = run_blocking({
         let sessions_dir = sessions_dir.clone();
         let message_id = message_id.clone();
@@ -146,6 +149,7 @@ pub(super) async fn send_message(
             marker,
             message_id: Some(message_id),
             action_event_kind: None,
+            action_event_data: None,
             queued_content,
             message_content: content,
             queued_attachments,
@@ -174,6 +178,21 @@ pub(super) async fn send_message(
             return Err(error);
         }
     };
+    let session_id_for_needs_action = pending_session_id.clone();
+    if let Err(error) = run_blocking(move || {
+        store::clear_watch_web_until_done_needs_action_from(
+            &sessions_dir_for_needs_action,
+            &session_id_for_needs_action,
+        )
+    })
+    .await
+    {
+        tracing::warn!(
+            session_id = %pending_session_id,
+            error = %error.message,
+            "failed to clear until-done needs-action state after delivering a watch-web message"
+        );
+    }
     Ok(Json(MessageSuccess {
         ok: true,
         queued_prompt_id,
@@ -194,6 +213,7 @@ pub(super) struct QueuedPromptDelivery {
     pub(super) marker: Option<String>,
     pub(super) message_id: Option<String>,
     pub(super) action_event_kind: Option<store::WatchWebActionEventKind>,
+    pub(super) action_event_data: Option<store::WatchWebActionEventData>,
     pub(super) queued_content: String,
     pub(super) message_content: String,
     pub(super) queued_attachments: Vec<store::WatchWebQueuedAttachment>,
@@ -253,6 +273,7 @@ where
         marker,
         message_id,
         action_event_kind,
+        action_event_data,
         queued_content,
         message_content,
         queued_attachments,
@@ -260,21 +281,34 @@ where
         cleanup_attachments_on_failure,
     } = delivery;
     let message_id = message_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let sent_at = Utc::now();
+    let sent_at = action_event_data
+        .as_ref()
+        .map_or_else(Utc::now, |event_data| event_data.set_at);
     let queued_prompt_id = run_blocking({
         let sessions_dir = sessions_dir.clone();
         let session_id = session.session_id.clone();
         let message_id = message_id.clone();
+        let action_event_data = action_event_data.clone();
         move || {
-            store::insert_watch_web_queued_prompt_from(
-                &sessions_dir,
-                &session_id,
-                &message_id,
-                &queued_content,
-                &queued_attachments,
-                action_event_kind,
-                sent_at,
-            )
+            if let Some(event_data) = action_event_data {
+                store::insert_watch_web_later_until_done_event_from(
+                    &sessions_dir,
+                    &session_id,
+                    &message_id,
+                    &queued_content,
+                    &event_data,
+                )
+            } else {
+                store::insert_watch_web_queued_prompt_from(
+                    &sessions_dir,
+                    &session_id,
+                    &message_id,
+                    &queued_content,
+                    &queued_attachments,
+                    action_event_kind,
+                    sent_at,
+                )
+            }
         }
     })
     .await;

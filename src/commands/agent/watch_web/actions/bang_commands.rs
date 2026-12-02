@@ -107,6 +107,7 @@ pub(super) async fn execute(
         marker,
         message_id: None,
         action_event_kind: None,
+        action_event_data: None,
         queued_content,
         message_content: result_message,
         queued_attachments: Vec::new(),

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use anyhow::{Result, ensure};
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use super::{
     decode_session, increment_revision, open_connection, validate_session_id, write_session,
@@ -66,8 +66,8 @@ pub(crate) fn save_rewind_sessions(
 
     transaction.execute(
         "INSERT INTO watch_web_session_state
-            (session_id, is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets)
-         SELECT ?2, is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets
+            (session_id, is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets, until_done_message_id, until_done_message_sent_at)
+         SELECT ?2, is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets, until_done_message_id, until_done_message_sent_at
          FROM watch_web_session_state WHERE session_id = ?1
          ON CONFLICT(session_id) DO UPDATE SET
              is_today = excluded.is_today,
@@ -75,7 +75,9 @@ pub(crate) fn save_rewind_sessions(
              watch_web_user_marker = excluded.watch_web_user_marker,
              blocker_later_disabled = excluded.blocker_later_disabled,
              until_done_task_id = excluded.until_done_task_id,
-             until_done_targets = excluded.until_done_targets",
+             until_done_targets = excluded.until_done_targets,
+             until_done_message_id = excluded.until_done_message_id,
+             until_done_message_sent_at = excluded.until_done_message_sent_at",
         params![previous.session_id, forked.session_id],
     )?;
     let forked_revision = increment_revision(&transaction)?;
@@ -96,6 +98,12 @@ pub(crate) fn all_unreplaced_sessions(sessions_dir: &Path) -> Result<Vec<Session
         return Ok(Vec::new());
     }
     let connection = open_connection(sessions_dir)?;
+    all_unreplaced_sessions_from_connection(&connection)
+}
+
+pub(crate) fn all_unreplaced_sessions_from_connection(
+    connection: &Connection,
+) -> Result<Vec<Session>> {
     let mut statement = connection.prepare(
         "SELECT sessions.session_id, sessions.data
          FROM sessions
@@ -103,6 +111,37 @@ pub(crate) fn all_unreplaced_sessions(sessions_dir: &Path) -> Result<Vec<Session
              SELECT 1 FROM session_replacement
              WHERE session_replacement.session_id = sessions.session_id
          )",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut sessions = Vec::new();
+    for row in rows {
+        let (session_id, data) = row?;
+        if let Some(session) = decode_session(&session_id, &data) {
+            sessions.push(session);
+        }
+    }
+    Ok(sessions)
+}
+
+pub(crate) fn sessions_with_web_ui_registrations_from_connection(
+    connection: &Connection,
+) -> Result<Vec<Session>> {
+    let mut statement = connection.prepare(
+        "SELECT sessions.session_id, sessions.data
+         FROM sessions
+         WHERE NOT EXISTS (
+             SELECT 1 FROM session_replacement
+             WHERE session_replacement.session_id = sessions.session_id
+         )
+         -- Mirror Session::is_living, and reject empty web_uis before decoding.
+         AND CASE WHEN json_valid(sessions.data) THEN (
+             json_extract(sessions.data, '$.status') != 'ended'
+             AND json_extract(sessions.data, '$.archived_at') IS NULL
+             AND json_type(sessions.data, '$.web_uis') = 'array'
+             AND json_array_length(sessions.data, '$.web_uis') > 0
+         ) ELSE 1 END",
     )?;
     let rows = statement.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))

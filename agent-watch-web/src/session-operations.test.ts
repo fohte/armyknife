@@ -1488,6 +1488,22 @@ it.each(sessionReducerCases)(
   },
 )
 
+it('keeps unaffected session objects during an optimistic session operation', () => {
+  const untouchedSession = { ...session, id: 'untouched-session' }
+  const sessions = [session, untouchedSession]
+  const projectedSessions = applySessionOperation(sessions, {
+    type: 'title',
+    sessionId: session.id,
+    title: 'Updated task',
+  })
+
+  const identity = () => [
+    projectedSessions[0] === sessions[0],
+    projectedSessions[1] === sessions[1],
+  ]
+  expect(identity()).toEqual([false, true])
+})
+
 const conversationReducerCases: [
   string,
   SessionOperation,

@@ -330,13 +330,9 @@ it('omits the task row when no tq task is linked', () => {
     task:
       document.querySelector('.session-link-card-task-row')?.textContent ??
       null,
-    repo: repositoryLabelText(
-      document.querySelector('.session-link-card-repo'),
-    ),
   })
   expect(getActual()).toEqual({
     task: null,
-    repo: '…/example-service',
   })
 })
 

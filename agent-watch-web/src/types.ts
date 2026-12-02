@@ -36,6 +36,29 @@ export type PullRequest = {
   isCurrentBranch?: boolean
 }
 
+export type UntilDoneTarget = {
+  id: string
+  kind: 'tq_task' | 'github_issue' | 'github_pull_request'
+  reference: string
+  title: string
+  url: string | null
+  state: 'waiting' | 'resolved' | 'failed'
+}
+
+export type UntilDone = {
+  waiting: boolean
+  taskId?: string
+  targets: UntilDoneTarget[]
+}
+
+export type UntilDoneResult = {
+  outcome: 'resumed' | 'failed'
+  taskId: string
+  targets: UntilDoneTarget[]
+  occurredAt: string
+  reason?: string
+}
+
 type ParentSession = {
   id: string
   title: string | null
@@ -47,6 +70,7 @@ export type Session = {
   engine?: 'claude' | 'codex'
   workType?: string | null
   category: SessionCategory
+  isEnded?: boolean
   isPaused: boolean
   activityStatus?: 'working' | 'waiting' | 'stopped'
   waitingReason?: string | null
@@ -82,6 +106,8 @@ export type Session = {
   isToday?: boolean
   todoLaterCount?: number
   todoLaterTitle?: string | null
+  untilDone?: UntilDone
+  untilDoneResult?: UntilDoneResult
 }
 
 export type SessionTreeNode = {
@@ -166,6 +192,9 @@ export type ChatItem =
       text: string
       failed: boolean
       timestamp?: string
+      untilDoneResult?: UntilDoneResult
+      targets?: UntilDoneTarget[]
+      setAt?: string
     }
   | {
       type: 'file_attachment'

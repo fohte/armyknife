@@ -241,8 +241,12 @@ pub(super) fn mark_session_ended_after_close(session_id: &str) -> Result<()> {
 
 pub(super) fn mark_session_ended_after_close_if_unchanged(
     expected_session: &Session,
+    recheck_pending_work: bool,
 ) -> Result<bool> {
-    session_lifecycle::mark_session_ended_after_close_if_unchanged(expected_session)
+    session_lifecycle::mark_session_ended_after_close_if_unchanged(
+        expected_session,
+        recheck_pending_work,
+    )
 }
 
 /// Ends prior sessions attached to `pane_id` when another session takes it.
@@ -1113,7 +1117,10 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
     }
 
     if event == HookEvent::SessionStart && input.agent_id.is_none() {
-        session_lock.record_watch_web_session_start()?;
+        session_lock.record_watch_web_session_start(input.source.as_deref() != Some("compact"))?;
+    }
+    if event == HookEvent::UserPromptSubmit && input.agent_id.is_none() {
+        session_lock.clear_watch_web_until_done_needs_action()?;
     }
 
     if vibe_setting_requested {
@@ -3545,6 +3552,59 @@ mod tests {
     }
 
     #[rstest]
+    #[case::user_prompt_submit(HookEvent::UserPromptSubmit, None, None, Vec::new())]
+    #[case::subagent_prompt_submit(
+        HookEvent::UserPromptSubmit,
+        None,
+        Some("fixture-agent"),
+        vec!["until-done-session".to_owned()]
+    )]
+    #[case::compact_session_start(
+        HookEvent::SessionStart,
+        Some("compact"),
+        None,
+        vec!["until-done-session".to_owned()]
+    )]
+    #[case::resume_session_start(HookEvent::SessionStart, Some("resume"), None, Vec::new())]
+    fn until_done_needs_action_clears_for_user_prompts_but_survives_compaction(
+        #[case] event: HookEvent,
+        #[case] source: Option<&str>,
+        #[case] agent_id: Option<&str>,
+        #[case] expected: Vec<String>,
+        hook_status_sessions_dir: tempfile::TempDir,
+    ) {
+        let sessions_dir = hook_status_sessions_dir.path();
+        save_test_session(sessions_dir, "until-done-session", |session| {
+            session.status = SessionStatus::Stopped;
+        });
+        store::set_watch_web_until_done_needs_action_from(
+            sessions_dir,
+            "until-done-session",
+            "sample-task-id",
+            true,
+        )
+        .expect("needs-action state should save");
+        let mut input =
+            create_test_input_with_session_and_source("until-done-session", None, source);
+        input.agent_id = agent_id.map(str::to_owned);
+        if event == HookEvent::UserPromptSubmit {
+            input.prompt = Some("Continue with the sample task.".to_owned());
+        }
+
+        process_hook_event_without_instruction(event, input, sessions_dir, &SideEffects::none())
+            .expect("hook should save the session");
+
+        assert_eq!(
+            store::watch_web_until_done_needs_action_from(
+                sessions_dir,
+                &["until-done-session".to_owned()],
+            )
+            .expect("needs-action state should load"),
+            expected,
+        );
+    }
+
+    #[rstest]
     fn idle_compaction_preserves_stopped_session_status(
         hook_status_sessions_dir: tempfile::TempDir,
     ) {
@@ -4572,7 +4632,8 @@ mod tests {
         )?;
 
         let finished_at = Utc::now();
-        let actual = store::agent_response_timestamps_from(sessions_dir)?
+        let actual = store::WatchWebReadStore::open(sessions_dir)
+            .agent_response_timestamps()?
             .into_iter()
             .map(|(session_id, timestamp)| {
                 (
@@ -4611,7 +4672,8 @@ mod tests {
         let actual = (
             session.status,
             session.current_tool_name,
-            store::agent_response_timestamps_from(sessions_dir)?
+            store::WatchWebReadStore::open(sessions_dir)
+                .agent_response_timestamps()?
                 .get("test-123")
                 .is_some_and(|timestamp| *timestamp >= started_at && *timestamp <= finished_at),
         );
@@ -4664,7 +4726,8 @@ mod tests {
         )?;
 
         let finished_at = Utc::now();
-        let actual = store::agent_response_timestamps_from(sessions_dir)?
+        let actual = store::WatchWebReadStore::open(sessions_dir)
+            .agent_response_timestamps()?
             .into_iter()
             .map(|(session_id, timestamp)| {
                 (
@@ -4704,7 +4767,7 @@ mod tests {
         )?;
 
         assert_eq!(
-            store::agent_response_timestamps_from(sessions_dir)?,
+            store::WatchWebReadStore::open(sessions_dir).agent_response_timestamps()?,
             std::collections::HashMap::from([("test-123".to_string(), responded_at)]),
         );
         Ok(())
@@ -5725,7 +5788,9 @@ mod tests {
                     .expect("session should load")
                     .expect("session should exist")
                     .status,
-                store::closed_session_ids_from(sessions_dir).expect("close markers should load"),
+                store::WatchWebReadStore::open(sessions_dir)
+                    .closed_session_ids()
+                    .expect("close markers should load"),
             ),
             (SessionStatus::Stopped, std::collections::HashSet::new()),
         );

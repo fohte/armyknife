@@ -60,12 +60,49 @@ async fn send_message_records_the_receiving_pid(action_context: ActionContext) {
                 message_id: Some("fixture-message-id".to_owned()),
                 content: "Continue the fixture task.".to_owned(),
                 action_event_kind: None,
+                action_event_data: None,
                 attachments: Vec::new(),
                 resolved: false,
                 receiver_pid: Some(4242),
                 sent_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
             }],
         ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn send_message_clears_until_done_needs_action_after_delivery(action_context: ActionContext) {
+    let session = session("sample-session");
+    action_context.save_session(&session);
+    let sessions_dir = action_context.temp_dir.path().join("sessions");
+    store::set_watch_web_until_done_needs_action_from(
+        &sessions_dir,
+        "sample-session",
+        "sample-task-id",
+        true,
+    )
+    .unwrap();
+
+    let response = action_context
+        .router()
+        .oneshot(post(
+            "/sessions/sample-session/messages",
+            json!({ "content": "Continue the fixture task." }),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (
+            response.status(),
+            store::watch_web_until_done_needs_action_from(
+                &sessions_dir,
+                &["sample-session".to_owned()],
+            )
+            .unwrap(),
+        ),
+        (StatusCode::OK, Vec::new()),
     );
 }
 
@@ -104,7 +141,7 @@ async fn send_message_tracks_startup_only_for_paused_sessions(
         started_session.status = SessionStatus::Running;
         action_context.set_after_message(move || {
             let lock = store::lock_session_for_update(&sessions_dir, "sample-session").unwrap();
-            lock.record_watch_web_session_start().unwrap();
+            lock.record_watch_web_session_start(true).unwrap();
             lock.save(&started_session).unwrap();
         });
     }

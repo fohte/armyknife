@@ -79,6 +79,7 @@ export function buildBoardProjects(
 export function buildWorkTypeNavGroups(
   sessions: readonly Session[],
   workTypeNavLabels: Readonly<Record<string, string>>,
+  getElapsedAnchorAt?: (sessionId: string) => number | null,
 ): WorkTypeNavGroup[] {
   const workTypesByLabel = new Map<string, Set<string>>()
   for (const [workType, label] of Object.entries(workTypeNavLabels)) {
@@ -100,11 +101,17 @@ export function buildWorkTypeNavGroups(
           session.workType !== undefined &&
           workTypes.has(session.workType),
       )
-      .toSorted(compareNavSessions),
+      .toSorted((left, right) =>
+        compareNavSessions(left, right, getElapsedAnchorAt),
+      ),
   })).sort((left, right) => left.label.localeCompare(right.label, 'en'))
 }
 
-function compareNavSessions(left: Session, right: Session) {
+function compareNavSessions(
+  left: Session,
+  right: Session,
+  getElapsedAnchorAt?: (sessionId: string) => number | null,
+) {
   const categoryOrder: Record<string, number> = {
     needs_action: 0,
     in_progress: 1,
@@ -113,10 +120,17 @@ function compareNavSessions(left: Session, right: Session) {
     done: 4,
   }
 
-  return (
-    (categoryOrder[left.category] ?? 5) -
-      (categoryOrder[right.category] ?? 5) ||
-    left.elapsedSeconds - right.elapsedSeconds ||
-    left.id.localeCompare(right.id, 'en')
-  )
+  const categoryDifference =
+    (categoryOrder[left.category] ?? 5) - (categoryOrder[right.category] ?? 5)
+  if (categoryDifference !== 0) return categoryDifference
+
+  const leftAnchorAt = getElapsedAnchorAt?.(left.id) ?? null
+  const rightAnchorAt = getElapsedAnchorAt?.(right.id) ?? null
+  const elapsedDifference =
+    leftAnchorAt !== null && rightAnchorAt !== null
+      ? rightAnchorAt -
+        right.elapsedSeconds * 1_000 -
+        (leftAnchorAt - left.elapsedSeconds * 1_000)
+      : left.elapsedSeconds - right.elapsedSeconds
+  return elapsedDifference || left.id.localeCompare(right.id, 'en')
 }

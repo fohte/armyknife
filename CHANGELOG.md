@@ -1,5 +1,110 @@
 # Changelog
 
+## [0.1.1074](https://github.com/fohte/armyknife/compare/v0.1.1073...v0.1.1074) (2026-12-02)
+
+
+### Features
+
+* **agent-watch-web:** resume when blockers finish ([#2593](https://github.com/fohte/armyknife/issues/2593)) ([d4813f0](https://github.com/fohte/armyknife/commit/d4813f0e47ee8c0239424ff591d3ba7a5a5840fc))
+
+## [0.1.1073](https://github.com/fohte/armyknife/compare/v0.1.1072...v0.1.1073) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent:** handle orphaned Codex sessions ([#2589](https://github.com/fohte/armyknife/issues/2589)) ([97741d5](https://github.com/fohte/armyknife/commit/97741d50acc8719c89326768beb11cb898fa26c9))
+
+## [0.1.1072](https://github.com/fohte/armyknife/compare/v0.1.1071...v0.1.1072) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** reset viewport on blur ([#2586](https://github.com/fohte/armyknife/issues/2586)) ([167f61c](https://github.com/fohte/armyknife/commit/167f61c2993df6974f8a274f6b16d52c1e93a954))
+
+## [0.1.1071](https://github.com/fohte/armyknife/compare/v0.1.1070...v0.1.1071) (2026-12-02)
+
+
+### Performance Improvements
+
+* **agent-watch-web:** avoid tmux for review state ([#2585](https://github.com/fohte/armyknife/issues/2585)) ([5b9259b](https://github.com/fohte/armyknife/commit/5b9259b9c22d941b775d82ec6a7994319a7c8b41))
+
+## [0.1.1070](https://github.com/fohte/armyknife/compare/v0.1.1069...v0.1.1070) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** stop sessions in Later ([#2583](https://github.com/fohte/armyknife/issues/2583)) ([4f081cd](https://github.com/fohte/armyknife/commit/4f081cde68fd51b6926ac17c88bb1efdf6286c4f))
+
+## [0.1.1069](https://github.com/fohte/armyknife/compare/v0.1.1068...v0.1.1069) (2026-12-02)
+
+
+### Performance Improvements
+
+* **agent-watch-web:** persist review state ([#2581](https://github.com/fohte/armyknife/issues/2581)) ([2c5c928](https://github.com/fohte/armyknife/commit/2c5c928c6f45939666cbd50f50d385bc6226bdac))
+
+## [0.1.1068](https://github.com/fohte/armyknife/compare/v0.1.1067...v0.1.1068) (2026-12-02)
+
+
+### Performance Improvements
+
+* **agent-watch-web:** skip unchanged scans ([#2579](https://github.com/fohte/armyknife/issues/2579)) ([478aecd](https://github.com/fohte/armyknife/commit/478aecd79665811118258ec974e4954fe5c3eaba))
+
+## [0.1.1067](https://github.com/fohte/armyknife/compare/v0.1.1066...v0.1.1067) (2026-12-02)
+
+
+### Performance Improvements
+
+* **agent-watch-web:** scan only pending sessions ([#2577](https://github.com/fohte/armyknife/issues/2577)) ([dd1ee5c](https://github.com/fohte/armyknife/commit/dd1ee5c5045f7dbce86773258a06a1c485bb5a88))
+
+## [0.1.1066](https://github.com/fohte/armyknife/compare/v0.1.1065...v0.1.1066) (2026-12-02)
+
+
+### Features
+
+* **agent-watch-web:** gate long-task profiling ([#2575](https://github.com/fohte/armyknife/issues/2575)) ([1c1f061](https://github.com/fohte/armyknife/commit/1c1f061ecc8d612e3be8b5b7acd32ff13dc8589c))
+
+## [0.1.1065](https://github.com/fohte/armyknife/compare/v0.1.1064...v0.1.1065) (2026-12-02)
+
+
+### Performance Improvements
+
+* **agent-watch-web:** reduce renderer CPU usage ([#2572](https://github.com/fohte/armyknife/issues/2572)) ([135ab5c](https://github.com/fohte/armyknife/commit/135ab5ca9098641ecb338b076bc5f8768d7dbce2))
+
+## [0.1.1064](https://github.com/fohte/armyknife/compare/v0.1.1063...v0.1.1064) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** reuse database connections ([#2570](https://github.com/fohte/armyknife/issues/2570)) ([96a5140](https://github.com/fohte/armyknife/commit/96a5140e9755743d21c3aae7368669f8133498e5))
+
+## [0.1.1063](https://github.com/fohte/armyknife/compare/v0.1.1062...v0.1.1063) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** hide ended sessions in Inbox ([#2568](https://github.com/fohte/armyknife/issues/2568)) ([b63195d](https://github.com/fohte/armyknife/commit/b63195d2cd05cc6c511e05939678ad0c29f545f0))
+
+## [0.1.1062](https://github.com/fohte/armyknife/compare/v0.1.1061...v0.1.1062) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** unify repository shortening ([#2566](https://github.com/fohte/armyknife/issues/2566)) ([6b466bb](https://github.com/fohte/armyknife/commit/6b466bb6260b5d35de1d49691b920c28d5bd8945))
+
+## [0.1.1061](https://github.com/fohte/armyknife/compare/v0.1.1060...v0.1.1061) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** cache titles and repo names ([#2563](https://github.com/fohte/armyknife/issues/2563)) ([50c8587](https://github.com/fohte/armyknife/commit/50c8587dc985709a5706b6a78d3ae74f84d7eb15))
+
+## [0.1.1060](https://github.com/fohte/armyknife/compare/v0.1.1059...v0.1.1060) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** filter relay sessions ([#2560](https://github.com/fohte/armyknife/issues/2560)) ([9a8e323](https://github.com/fohte/armyknife/commit/9a8e3234d8b3d2e94916e5b1f5d1264321a74779))
+
 ## [0.1.1059](https://github.com/fohte/armyknife/compare/v0.1.1058...v0.1.1059) (2026-12-02)
 
 

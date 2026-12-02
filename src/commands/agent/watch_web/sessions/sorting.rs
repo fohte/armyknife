@@ -61,6 +61,7 @@ mod tests {
                 vibe_mode: crate::commands::agent::vibe::VibeState::RepoDisabled,
             },
             is_paused: false,
+            is_ended: None,
             activity_status: if category == SessionCategory::InProgress {
                 SessionActivityStatus::Working
             } else {
@@ -89,6 +90,11 @@ mod tests {
             is_waiting_for_crit_review: false,
             web_uis: Vec::new(),
             later_until: None,
+            until_done: super::super::until_done::SessionUntilDoneView::new(
+                None,
+                &std::collections::HashMap::new(),
+                None,
+            ),
             is_today: false,
             is_compacting: false,
             todo_later_count: 0,

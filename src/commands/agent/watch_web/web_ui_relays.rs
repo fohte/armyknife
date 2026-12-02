@@ -10,7 +10,7 @@ use tokio::task::JoinHandle;
 
 use super::web_ui_proxy;
 use crate::commands::agent::store;
-use crate::commands::agent::types::{SessionStatus, WebUiRegistration};
+use crate::commands::agent::types::WebUiRegistration;
 use crate::shared::hooks;
 
 const HOOK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -59,6 +59,7 @@ struct Relay {
 
 pub(super) struct WebUiRelays {
     sessions_dir: PathBuf,
+    read_store: store::WatchWebReadStore,
     hook_runner: Arc<HookRunner>,
     expose_backoff: RetryBackoff,
     unexpose_backoff: RetryBackoff,
@@ -73,18 +74,29 @@ pub(super) struct WebUiRelays {
 }
 
 impl WebUiRelays {
-    pub(super) fn new(sessions_dir: PathBuf) -> Self {
-        Self::with_hook_runner(sessions_dir, |name, env| {
+    pub(super) fn new(sessions_dir: PathBuf, read_store: store::WatchWebReadStore) -> Self {
+        Self::with_read_store(sessions_dir, read_store, |name, env| {
             hooks::run_hook_capture_stdout_with_timeout(name, env, HOOK_TIMEOUT)
         })
     }
 
+    #[cfg(test)]
     fn with_hook_runner(
         sessions_dir: PathBuf,
         hook_runner: impl Fn(&str, &[(&str, &str)]) -> Result<Option<String>> + Send + Sync + 'static,
     ) -> Self {
+        let read_store = store::WatchWebReadStore::open(&sessions_dir);
+        Self::with_read_store(sessions_dir, read_store, hook_runner)
+    }
+
+    fn with_read_store(
+        sessions_dir: PathBuf,
+        read_store: store::WatchWebReadStore,
+        hook_runner: impl Fn(&str, &[(&str, &str)]) -> Result<Option<String>> + Send + Sync + 'static,
+    ) -> Self {
         Self {
             sessions_dir,
+            read_store,
             hook_runner: Arc::new(hook_runner),
             expose_backoff: RetryBackoff::default(),
             unexpose_backoff: RetryBackoff::default(),
@@ -198,16 +210,14 @@ impl WebUiRelays {
             }
         }
 
-        let sessions_dir = self.sessions_dir.clone();
-        let sessions =
-            tokio::task::spawn_blocking(move || store::list_all_sessions_from(&sessions_dir))
-                .await
-                .context("failed to join web UI session lookup")??;
+        let read_store = self.read_store.clone();
+        let sessions = tokio::task::spawn_blocking(move || {
+            read_store.list_sessions_with_web_ui_registrations()
+        })
+        .await
+        .context("failed to join web UI session lookup")??;
         let mut desired = HashMap::new();
-        for session in sessions
-            .iter()
-            .filter(|session| session.status != SessionStatus::Ended)
-        {
+        for session in &sessions {
             for registration in &session.web_uis {
                 if super::super::web_ui::local_web_ui_port(&registration.url).is_ok() {
                     desired.insert(
