@@ -44,8 +44,19 @@ let connectionController:
   ReturnType<typeof createConnectionController> | undefined
 let retryTimer: NodeJS.Timeout | undefined
 const quitLifecycle = createQuitLifecycle(() => {
-  if (retryTimer !== undefined) clearInterval(retryTimer)
+  stopProbing()
 })
+
+const startProbing = () => {
+  if (retryTimer !== undefined) return
+  retryTimer = setInterval(() => void refreshConnection(), retryIntervalMs)
+}
+
+function stopProbing() {
+  if (retryTimer === undefined) return
+  clearInterval(retryTimer)
+  retryTimer = undefined
+}
 
 const reportPromise = (promise: Promise<unknown>, message: string) => {
   void ResultAsync.fromPromise(promise, (cause) => cause).match(
@@ -91,6 +102,8 @@ const createMainWindow = () => {
         'failed to show waiting page',
       )
     },
+    startProbing,
+    stopProbing,
     replaceWaitingPage: (url) => {
       if (mainWindow === undefined || mainWindow.isDestroyed()) return
       reportPromise(
@@ -128,8 +141,6 @@ const createMainWindow = () => {
 
   installApplicationMenu()
   reportPromise(mainWindow.loadURL(target.url), 'failed to load watch-web')
-  retryTimer = setInterval(() => void refreshConnection(), retryIntervalMs)
-  void refreshConnection()
 }
 
 const configureWebContents = (contents: Electron.WebContents) => {
