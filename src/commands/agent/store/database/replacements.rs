@@ -117,6 +117,38 @@ pub(crate) fn all_unreplaced_sessions(sessions_dir: &Path) -> Result<Vec<Session
     Ok(sessions)
 }
 
+pub(crate) fn sessions_with_web_ui_registrations(sessions_dir: &Path) -> Result<Vec<Session>> {
+    if !sessions_dir.exists() {
+        return Ok(Vec::new());
+    }
+    let connection = open_connection(sessions_dir)?;
+    let mut statement = connection.prepare(
+        "SELECT sessions.session_id, sessions.data
+         FROM sessions
+         WHERE NOT EXISTS (
+             SELECT 1 FROM session_replacement
+             WHERE session_replacement.session_id = sessions.session_id
+         )
+         AND CASE WHEN json_valid(sessions.data) THEN (
+             json_extract(sessions.data, '$.status') != 'ended'
+             AND json_extract(sessions.data, '$.archived_at') IS NULL
+             AND json_type(sessions.data, '$.web_uis') = 'array'
+             AND json_array_length(sessions.data, '$.web_uis') > 0
+         ) ELSE 0 END",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut sessions = Vec::new();
+    for row in rows {
+        let (session_id, data) = row?;
+        if let Some(session) = decode_session(&session_id, &data) {
+            sessions.push(session);
+        }
+    }
+    Ok(sessions)
+}
+
 pub(crate) fn resolve_current_session_id(sessions_dir: &Path, session_id: &str) -> Result<String> {
     validate_session_id(session_id)?;
     let connection = open_connection(sessions_dir)?;

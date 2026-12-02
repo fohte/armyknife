@@ -87,6 +87,7 @@ pub(crate) use queued_prompts::{
 };
 pub(crate) use replacements::{
     all_unreplaced_sessions, resolve_current_session_id, save_rewind_sessions,
+    sessions_with_web_ui_registrations,
 };
 pub(crate) use session_closures::{clear_session_closed, closed_session_ids, mark_session_closed};
 #[cfg(test)]

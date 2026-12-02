@@ -535,6 +535,14 @@ pub(crate) fn list_all_sessions_from(sessions_dir: &Path) -> Result<Vec<Session>
     Ok(sessions)
 }
 
+pub(crate) fn list_sessions_with_web_ui_registrations_from(
+    sessions_dir: &Path,
+) -> Result<Vec<Session>> {
+    let mut sessions = database::sessions_with_web_ui_registrations(sessions_dir)?;
+    sort_sessions(&mut sessions);
+    Ok(sessions)
+}
+
 pub(crate) fn all_session_rows_from(sessions_dir: &Path) -> Result<Vec<Session>> {
     database::all_sessions(sessions_dir)
 }
@@ -1331,6 +1339,42 @@ mod tests {
                 "running-session".to_string()
             ]
         );
+    }
+
+    #[rstest::rstest]
+    fn list_sessions_with_web_ui_registrations_filters_ineligible_sessions(
+        temp_session_dir: TempSessionDir,
+    ) {
+        let mut registered = create_test_session("registered-session");
+        registered
+            .web_uis
+            .push(crate::commands::agent::types::WebUiRegistration {
+                name: "preview".to_owned(),
+                url: "http://127.0.0.1:4173".to_owned(),
+                exposed_url: None,
+            });
+        let mut ended = registered.clone();
+        ended.session_id = "ended-session".to_owned();
+        ended.status = SessionStatus::Ended;
+        let mut without_web_ui = registered.clone();
+        without_web_ui.session_id = "no-web-ui-session".to_owned();
+        without_web_ui.web_uis.clear();
+        save_session_to(&temp_session_dir.sessions_path, &registered)
+            .expect("registered session should save");
+        save_session_to(&temp_session_dir.sessions_path, &ended)
+            .expect("ended session should save");
+        save_session_to(&temp_session_dir.sessions_path, &without_web_ui)
+            .expect("session without web UI should save");
+
+        let sessions =
+            list_sessions_with_web_ui_registrations_from(&temp_session_dir.sessions_path)
+                .expect("eligible sessions should load");
+        let session_ids = sessions
+            .into_iter()
+            .map(|session| session.session_id)
+            .collect::<Vec<_>>();
+
+        assert_eq!(session_ids, vec!["registered-session"]);
     }
 
     #[rstest::rstest]
