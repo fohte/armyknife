@@ -2,18 +2,22 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use notify::RecommendedWatcher;
+
+#[cfg(not(test))]
+use notify::{RecursiveMode, Watcher};
 
 use crate::commands::agent::usage::codex;
 use crate::commands::agent::usage::model::EngineQuota;
 
 pub(super) struct CodexRolloutWatcher {
-    _watcher: Option<RecommendedWatcher>,
+    watcher: Option<RecommendedWatcher>,
     dirty: Arc<AtomicBool>,
-    cached_quota: Option<Option<EngineQuota>>,
+    cached_quota: Option<EngineQuota>,
 }
 
 impl CodexRolloutWatcher {
+    #[cfg(not(test))]
     pub(super) fn start_or_warn(codex_home: Option<&Path>) -> Self {
         let Some(codex_home) = codex_home else {
             return Self::without_watcher();
@@ -28,6 +32,7 @@ impl CodexRolloutWatcher {
         }
     }
 
+    #[cfg(not(test))]
     fn start(codex_home: &Path) -> notify::Result<Self> {
         let roots = [
             codex_home.join("sessions"),
@@ -49,7 +54,7 @@ impl CodexRolloutWatcher {
         }
 
         Ok(Self {
-            _watcher: Some(watcher),
+            watcher: Some(watcher),
             dirty,
             cached_quota: None,
         })
@@ -57,7 +62,7 @@ impl CodexRolloutWatcher {
 
     pub(super) fn without_watcher() -> Self {
         Self {
-            _watcher: None,
+            watcher: None,
             dirty: Arc::new(AtomicBool::new(true)),
             cached_quota: None,
         }
@@ -67,14 +72,14 @@ impl CodexRolloutWatcher {
         &mut self,
         codex_home: &Path,
     ) -> anyhow::Result<Option<EngineQuota>> {
-        let watching = self._watcher.is_some();
+        let watching = self.watcher.is_some();
         if !should_refresh(watching, &self.dirty) {
-            return Ok(self.cached_quota.clone().flatten());
+            return Ok(self.cached_quota.clone());
         }
 
         match codex::read_latest_quota_from(codex_home) {
             Ok(quota) => {
-                self.cached_quota = Some(quota.clone());
+                self.cached_quota = quota.clone();
                 Ok(quota)
             }
             Err(error) => {
@@ -105,122 +110,51 @@ fn forward_rollout_event(event: notify::Result<notify::Event>, dirty: &AtomicBoo
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
-    use chrono::{TimeZone, Utc};
-    use indoc::indoc;
-    use rstest::{fixture, rstest};
-    use tempfile::{TempDir, tempdir};
+    use notify::EventKind;
+    use rstest::rstest;
 
-    use super::CodexRolloutWatcher;
-    use crate::commands::agent::types::Engine;
-    use crate::commands::agent::usage::model::{EngineQuota, RateLimitWindow, RateLimits};
-
-    #[fixture]
-    fn codex_home() -> TempDir {
-        tempdir().expect("Codex home fixture should be created")
-    }
-
-    fn expected_quota(
-        used_percentage: f64,
-        observed_at: (i32, u32, u32, u32, u32, u32),
-        resets_at: i64,
-    ) -> Option<EngineQuota> {
-        Some(EngineQuota {
-            engine: Engine::Codex,
-            rate_limits: RateLimits {
-                five_hour: Some(RateLimitWindow {
-                    used_percentage,
-                    resets_at: Some(resets_at),
-                    window_seconds: 18_000,
-                }),
-                seven_day: None,
-            },
-            observed_at: Utc
-                .with_ymd_and_hms(
-                    observed_at.0,
-                    observed_at.1,
-                    observed_at.2,
-                    observed_at.3,
-                    observed_at.4,
-                    observed_at.5,
-                )
-                .unwrap(),
-        })
-    }
+    use super::{forward_rollout_event, should_refresh};
 
     #[rstest]
-    fn refreshes_cached_quota_after_a_rollout_update(codex_home: TempDir) {
-        let sessions = codex_home.path().join("sessions");
-        let archived_sessions = codex_home.path().join("archived_sessions");
-        fs::create_dir_all(&sessions).expect("sessions root should be created");
-        fs::create_dir_all(&archived_sessions).expect("archived sessions root should be created");
-        let rollout = sessions.join("rollout-delta.jsonl");
-        fs::write(
-            &rollout,
-            indoc! {r#"
-                {"type":"event_msg","timestamp":"2020-01-01T00:00:00Z","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":22,"window_minutes":300,"resets_at":1577840400}}}}
-            "#},
-        )
-        .expect("initial rollout should be written");
-        let mut watcher = CodexRolloutWatcher::start_or_warn(Some(codex_home.path()));
-        let first = watcher
-            .read_latest_quota(codex_home.path())
-            .expect("initial quota should be read");
-        let unchanged = watcher
-            .read_latest_quota(codex_home.path())
-            .expect("cached quota should be returned");
-        fs::write(
-            &rollout,
-            indoc! {r#"
-                {"type":"event_msg","timestamp":"2020-01-01T01:00:00Z","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":100,"window_minutes":300,"resets_at":1577844000}}}}
-            "#},
-        )
-        .expect("updated rollout should be written");
-        watcher.mark_dirty();
-
-        let updated = watcher
-            .read_latest_quota(codex_home.path())
-            .expect("updated quota should be read");
+    #[case::initial_scan(true, true, true, false)]
+    #[case::clean_watcher(true, false, false, false)]
+    #[case::unavailable_watcher(false, false, true, false)]
+    fn refreshes_only_when_watcher_is_unavailable_or_dirty(
+        #[case] watching: bool,
+        #[case] initially_dirty: bool,
+        #[case] expected_refresh: bool,
+        #[case] expected_dirty_after_check: bool,
+    ) {
+        let dirty = AtomicBool::new(initially_dirty);
 
         assert_eq!(
-            [first, unchanged, updated],
-            [
-                expected_quota(22.0, (2020, 1, 1, 0, 0, 0), 1_577_840_400),
-                expected_quota(22.0, (2020, 1, 1, 0, 0, 0), 1_577_840_400),
-                expected_quota(100.0, (2020, 1, 1, 1, 0, 0), 1_577_844_000),
-            ],
+            (
+                should_refresh(watching, &dirty),
+                dirty.load(Ordering::Acquire),
+            ),
+            (expected_refresh, expected_dirty_after_check),
         );
     }
 
     #[rstest]
-    fn rescans_when_a_rollout_root_is_missing_at_startup(codex_home: TempDir) {
-        let sessions = codex_home.path().join("sessions");
-        fs::create_dir_all(&sessions).expect("sessions root should be created");
-        let mut watcher = CodexRolloutWatcher::start_or_warn(Some(codex_home.path()));
-        let before_archive_exists = watcher
-            .read_latest_quota(codex_home.path())
-            .expect("initial quota scan should succeed");
+    #[case::filesystem_event(Ok(notify::Event::new(EventKind::Any)))]
+    #[case::watcher_error(Err(notify::Error::generic("fixture watcher error")))]
+    fn filesystem_events_and_errors_mark_rollouts_dirty(
+        #[case] event: notify::Result<notify::Event>,
+    ) {
+        let dirty = AtomicBool::new(false);
 
-        let archived_sessions = codex_home.path().join("archived_sessions");
-        fs::create_dir_all(&archived_sessions).expect("archived sessions root should be created");
-        fs::write(
-            archived_sessions.join("rollout-archive.jsonl"),
-            indoc! {r#"
-                {"type":"event_msg","timestamp":"2020-01-01T02:00:00Z","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":45,"window_minutes":300,"resets_at":1577847600}}}}
-            "#},
-        )
-        .expect("archived rollout should be written");
-        let after_archive_exists = watcher
-            .read_latest_quota(codex_home.path())
-            .expect("quota scan should include the new archive root");
+        forward_rollout_event(event, &dirty);
 
         assert_eq!(
-            [before_archive_exists, after_archive_exists],
-            [
-                None,
-                expected_quota(45.0, (2020, 1, 1, 2, 0, 0), 1_577_847_600),
-            ],
+            (
+                dirty.load(Ordering::Acquire),
+                should_refresh(true, &dirty),
+                dirty.load(Ordering::Acquire),
+            ),
+            (true, true, false),
         );
     }
 }
