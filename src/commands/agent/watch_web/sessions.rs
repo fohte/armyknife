@@ -3604,7 +3604,6 @@ mod tests {
                 serde_json::json!({
                     "mode": "delta",
                     "revision": 8,
-                    "workTypeNavLabels": {"fixture-work-type": "Synthetic label"},
                     "updatedSessions": [],
                     "removedSessionIds": [],
                     "sessionOrder": ["child-session"],
@@ -4349,6 +4348,7 @@ mod tests {
                 serde_json::json!({
                     "mode": "delta",
                     "revision": 8,
+                    "workTypeNavLabels": {"fixture-work-type": "Synthetic label"},
                     "updatedSessions": [],
                     "removedSessionIds": ["child-session"],
                     "sessionOrder": [],
