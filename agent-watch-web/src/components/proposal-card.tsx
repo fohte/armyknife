@@ -264,14 +264,13 @@ export function ProposalCard({
           `Proposal · ${status}`
         ) : (
           <>
-            <span>Proposal · From</span>
+            <span>Proposal · {status} · From</span>
             <ConversationParentLink
               parent={sourceSession}
               isMobile={isMobile}
               onSelectSession={onSelectSession}
               ariaLabel={`Open session: ${sourceSession.title}`}
             />
-            <span>· {status}</span>
           </>
         )}
       </h2>

@@ -104,6 +104,12 @@
   min-height: 44px;
 }
 
+.chat-todo-card .chat-todo-descendant-heading .conversation-parent,
+.chat-todo-card .chat-todo-descendant-heading .mobile-conversation-parent {
+  color: var(--aw-text-muted);
+  font-size: inherit;
+}
+
 .chat-todo-card--folded .chat-todo-heading {
   padding: 8px 14px 0;
 }

@@ -63,14 +63,13 @@ function TodoCardHeading(props: TodoCardHeadingProps) {
   }
   return (
     <h2 className="chat-todo-descendant-heading">
-      <span>To-do · From</span>
+      <span>To-do · {props.status} · From</span>
       <ConversationParentLink
         parent={props.sourceSession}
         isMobile={props.isMobile}
         onSelectSession={props.onSelectSession}
         ariaLabel={`Open session: ${props.sourceSession.title}`}
       />
-      <span>· {props.status}</span>
     </h2>
   )
 }
