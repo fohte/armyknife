@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1061](https://github.com/fohte/armyknife/compare/v0.1.1060...v0.1.1061) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** cache titles and repo names ([#2563](https://github.com/fohte/armyknife/issues/2563)) ([50c8587](https://github.com/fohte/armyknife/commit/50c8587dc985709a5706b6a78d3ae74f84d7eb15))
+
 ## [0.1.1060](https://github.com/fohte/armyknife/compare/v0.1.1059...v0.1.1060) (2026-12-02)
 
 
