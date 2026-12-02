@@ -192,6 +192,8 @@ async fn debounce_store_events(
     event_channel_open: &mut bool,
 ) -> bool {
     loop {
+        // The timer coalesces store events while subscriber changes remain observable.
+        // ast-grep-ignore: no-polling-timer
         tokio::select! {
             () = time::sleep(USAGE_REFRESH_DEBOUNCE) => return *subscribers.borrow() > 0,
             changed = subscribers.changed() => {

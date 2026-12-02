@@ -179,6 +179,8 @@ pub(super) async fn monitor_reply_review_completion_with<F, Fut, Finish, FinishF
     FinishFut: Future<Output = anyhow::Result<bool>>,
 {
     loop {
+        // GitHub's reply-review status has no notification stream in this wait path.
+        // ast-grep-ignore: no-polling-timer
         tokio::time::sleep(poll_interval).await;
         let status = match fetch_status().await {
             Ok(status) => status,

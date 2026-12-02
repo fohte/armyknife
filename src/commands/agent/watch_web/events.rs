@@ -217,6 +217,8 @@ async fn run_revision_monitor(
             if *subscriber_receiver.borrow() == 0 {
                 break;
             }
+            // Store events are debounced while subscriber changes can wake this select.
+            // ast-grep-ignore: no-polling-timer
             tokio::select! {
                 changed = subscriber_receiver.changed() => {
                     if changed.is_err() {
@@ -318,6 +320,8 @@ async fn publish_revision_with_retries(
             return PublishRevisionOutcome::RetriesExhausted;
         }
 
+        // Retry attempts are capped and stop when the last subscriber leaves.
+        // ast-grep-ignore: no-polling-timer
         let sleep = time::sleep(retry_delay);
         tokio::pin!(sleep);
         loop {

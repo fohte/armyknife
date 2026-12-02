@@ -436,6 +436,8 @@ fn same_action_content(
 async fn wait_for_review_child_exit(path: &Path) -> anyhow::Result<()> {
     tokio::time::timeout(Duration::from_secs(5), async {
         while LockGuard::is_review_child_running(path) {
+            // The lock guard publishes child liveness only through the lock file.
+            // ast-grep-ignore: no-polling-timer
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })

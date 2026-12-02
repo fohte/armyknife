@@ -42,6 +42,8 @@ impl MessagingClient for Client {
                     "timed out waiting for Claude messaging socket at tmux location {tmux_location}"
                 );
             }
+            // The registry entry appears after resume without a readiness event.
+            // ast-grep-ignore: no-polling-timer
             thread::sleep(REGISTRY_POLL_INTERVAL);
         }
     }

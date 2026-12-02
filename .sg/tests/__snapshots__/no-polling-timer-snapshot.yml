@@ -1,0 +1,98 @@
+id: no-polling-timer
+snapshots:
+  "async fn poll() {\n    loop {\n        tokio::select! {\n            () = tokio::time::sleep(Duration::from_millis(10)) => {}\n        }\n    }\n}\n":
+    labels:
+      - source: |-
+          tokio::select! {
+                      () = tokio::time::sleep(Duration::from_millis(10)) => {}
+                  }
+        style: primary
+        start: 37
+        end: 132
+      - source: |-
+          loop {
+                  tokio::select! {
+                      () = tokio::time::sleep(Duration::from_millis(10)) => {}
+                  }
+              }
+        style: secondary
+        start: 22
+        end: 138
+  "async fn poll() {\n    loop {\n        tokio::time::interval(Duration::from_secs(1)).tick().await;\n    }\n}\n":
+    labels:
+      - source: tokio::time::interval(Duration::from_secs(1))
+        style: primary
+        start: 37
+        end: 82
+      - source: |-
+          loop {
+                  tokio::time::interval(Duration::from_secs(1)).tick().await;
+              }
+        style: secondary
+        start: 22
+        end: 102
+  "async fn poll() {\n    while is_running() {\n        tokio::time::interval_at(start, period).tick().await;\n    }\n}\n":
+    labels:
+      - source: tokio::time::interval_at(start, period)
+        style: primary
+        start: 51
+        end: 90
+      - source: |-
+          while is_running() {
+                  tokio::time::interval_at(start, period).tick().await;
+              }
+        style: secondary
+        start: 22
+        end: 110
+  "async fn poll_imported_interval() {\n    use tokio::time::interval;\n    loop {\n        interval(period).tick().await;\n    }\n}\n":
+    labels:
+      - source: interval(period)
+        style: primary
+        start: 86
+        end: 102
+      - source: |-
+          loop {
+                  interval(period).tick().await;
+              }
+        style: secondary
+        start: 71
+        end: 122
+  "async fn poll_imported_interval_at() {\n    use tokio::time::interval_at;\n    loop {\n        interval_at(start, period).tick().await;\n    }\n}\n":
+    labels:
+      - source: interval_at(start, period)
+        style: primary
+        start: 92
+        end: 118
+      - source: |-
+          loop {
+                  interval_at(start, period).tick().await;
+              }
+        style: secondary
+        start: 77
+        end: 138
+  "fn poll() {\n    for _ in 0..3 {\n        std::thread::sleep(Duration::from_millis(10));\n    }\n}\n":
+    labels:
+      - source: std::thread::sleep(Duration::from_millis(10))
+        style: primary
+        start: 40
+        end: 85
+      - source: |-
+          for _ in 0..3 {
+                  std::thread::sleep(Duration::from_millis(10));
+              }
+        style: secondary
+        start: 16
+        end: 92
+  "fn poll() {\n    while is_running() {\n        sleep(Duration::from_millis(10));\n    }\n}\n":
+    labels:
+      - source: sleep(Duration::from_millis(10))
+        style: primary
+        start: 45
+        end: 77
+      - source: |-
+          while is_running() {
+                  sleep(Duration::from_millis(10));
+              }
+        style: secondary
+        start: 16
+        end: 84

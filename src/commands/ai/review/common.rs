@@ -157,7 +157,8 @@ pub async fn wait_for_all_reviews<C: DetectionClient>(
         );
         std::io::stdout().flush().ok();
 
-        // Wait before next poll
+        // The GitHub API exposes review completion through status reads until the configured timeout.
+        // ast-grep-ignore: no-polling-timer
         tokio::time::sleep(poll_interval).await;
     }
 }

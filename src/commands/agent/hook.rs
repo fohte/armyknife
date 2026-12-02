@@ -1586,7 +1586,8 @@ where
             return current;
         }
 
-        // Message is still unchanged, wait before retrying.
+        // The handler may persist the response after this read without a notification channel.
+        // ast-grep-ignore: no-polling-timer
         thread::sleep(retry_delay);
     }
 

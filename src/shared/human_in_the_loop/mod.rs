@@ -555,7 +555,11 @@ fn poll_fifo_signal(
         }
 
         match check(&mut file)? {
-            FifoPollAction::Continue => sleep(FIFO_POLL_INTERVAL),
+            FifoPollAction::Continue => {
+                // The nonblocking FIFO and caller liveness check are observed together.
+                // ast-grep-ignore: no-polling-timer
+                sleep(FIFO_POLL_INTERVAL)
+            }
             FifoPollAction::Signaled(signal) => return Ok(signal),
             FifoPollAction::Abort(error) => return Err(error),
         }

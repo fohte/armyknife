@@ -396,6 +396,8 @@ fn wait_for_name(host: &dyn Host, session_id: &str) -> Result<String> {
         if Instant::now() >= deadline {
             bail!("Timed out waiting for session {session_id} to reappear after resume");
         }
+        // Session registration is written to the host store without a wake notification.
+        // ast-grep-ignore: no-polling-timer
         thread::sleep(NAME_POLL_INTERVAL);
     }
 }

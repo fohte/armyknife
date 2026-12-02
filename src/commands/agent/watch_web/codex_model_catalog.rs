@@ -67,6 +67,8 @@ fn wait_for_socket(server: &mut AppServerProcess) -> anyhow::Result<UnixStream> 
                 if Instant::now() >= deadline {
                     bail!("Timed out waiting for Codex app-server socket: {error}");
                 }
+                // The app-server publishes readiness by creating its Unix socket before the deadline.
+                // ast-grep-ignore: no-polling-timer
                 thread::sleep(RETRY_INTERVAL);
             }
         }

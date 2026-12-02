@@ -301,6 +301,8 @@ fn reconcile_appends(
         if latest_len == current_len && copied_to == current_len {
             return Ok(copied_to);
         }
+        // The transcript must stop growing before the replacement can be finalized.
+        // ast-grep-ignore: no-polling-timer
         thread::sleep(Duration::from_millis(5));
     }
 }
@@ -409,6 +411,8 @@ where
                     stage_final_appends(source, replacement, copied_to)?;
                     bail!("timed out inspecting old transcript writers: {formatted_error}");
                 }
+                // Writer inspection can fail transiently while the replacement deadline is active.
+                // ast-grep-ignore: no-polling-timer
                 thread::sleep(POLL_INTERVAL);
                 continue;
             }
@@ -434,6 +438,8 @@ where
             stage_final_appends(source, replacement, copied_to)?;
             bail!("timed out waiting for old transcript writers to close");
         }
+        // Open writer handles are checked until they close or the deadline expires.
+        // ast-grep-ignore: no-polling-timer
         thread::sleep(POLL_INTERVAL);
     }
 }

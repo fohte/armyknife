@@ -1,0 +1,74 @@
+id: no-polling-timer
+valid:
+  - |
+    async fn wait_for_event() {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+  - |
+    fn wait_for_event() {
+        loop {
+            receive_event();
+        }
+    }
+  - |
+    fn log_message() {
+        loop {
+            println!("sleep(Duration::from_secs(1))");
+        }
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn polling_fixture() {
+            loop {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+invalid:
+  - |
+    async fn poll() {
+        loop {
+            tokio::time::interval(Duration::from_secs(1)).tick().await;
+        }
+    }
+  - |
+    async fn poll() {
+        while is_running() {
+            tokio::time::interval_at(start, period).tick().await;
+        }
+    }
+  - |
+    async fn poll_imported_interval() {
+        use tokio::time::interval;
+        loop {
+            interval(period).tick().await;
+        }
+    }
+  - |
+    async fn poll_imported_interval_at() {
+        use tokio::time::interval_at;
+        loop {
+            interval_at(start, period).tick().await;
+        }
+    }
+  - |
+    fn poll() {
+        for _ in 0..3 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+  - |
+    fn poll() {
+        while is_running() {
+            sleep(Duration::from_millis(10));
+        }
+    }
+  - |
+    async fn poll() {
+        loop {
+            tokio::select! {
+                () = tokio::time::sleep(Duration::from_millis(10)) => {}
+            }
+        }
+    }

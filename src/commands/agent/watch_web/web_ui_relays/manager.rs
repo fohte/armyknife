@@ -93,6 +93,8 @@ impl WebUiRelays {
         }
         loop {
             let retry_at = self.next_attempt_at(Instant::now());
+            // The select coalesces store event bursts before syncing relays.
+            // ast-grep-ignore: no-polling-timer
             tokio::select! {
                 event = store_events.recv(), if store_events_open => {
                     match event {

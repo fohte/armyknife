@@ -151,6 +151,8 @@ fn wait_for_completion<T>(
         if Instant::now() >= deadline {
             return stop().map(|status| (status, true));
         }
+        // The child exit status is checked through the injected try_wait callback until timeout.
+        // ast-grep-ignore: no-polling-timer
         thread::sleep(PROCESS_CHECK_INTERVAL);
     }
 }

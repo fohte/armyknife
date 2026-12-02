@@ -17,7 +17,11 @@ fn wait_until(
     for attempt in 0..attempts {
         match check() {
             Ok(true) => return true,
-            Ok(false) if attempt + 1 < attempts => std::thread::sleep(interval),
+            Ok(false) if attempt + 1 < attempts => {
+                // shpool session creation has no notification before queue labels are refreshed.
+                // ast-grep-ignore: no-polling-timer
+                std::thread::sleep(interval)
+            }
             Ok(false) | Err(_) => return false,
         }
     }

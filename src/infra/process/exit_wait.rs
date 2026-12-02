@@ -93,6 +93,8 @@ fn poll_for_exit_or_dir_change(
             }
             None => FALLBACK_POLL_INTERVAL,
         };
+        // This fallback is used only when kqueue cannot watch the requested process or directory.
+        // ast-grep-ignore: no-polling-timer
         thread::sleep(sleep);
     }
 }

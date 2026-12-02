@@ -94,6 +94,8 @@ fn acquire_inner(
         if started_at.elapsed() >= WAKE_WAIT_TIMEOUT {
             anyhow::bail!("timed out waiting for session wake lock: {session_id}");
         }
+        // A competing wake lease is visible only when the database claim is retried.
+        // ast-grep-ignore: no-polling-timer
         thread::sleep(WAKE_RETRY_DELAY);
     }
 }

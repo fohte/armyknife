@@ -177,6 +177,8 @@ where
                 ) =>
             {
                 let left = request_time_left(method, &mut time_left)?;
+                // The nonblocking socket reports idle reads by timeout; the RPC deadline bounds retries.
+                // ast-grep-ignore: no-polling-timer
                 sleep(RPC_READ_POLL_INTERVAL.min(left));
             }
             Err(error) => {

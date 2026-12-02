@@ -41,6 +41,8 @@ impl GracefulQuitRequester for LibcSignalSender {
             if Instant::now() >= deadline {
                 return Ok(false);
             }
+            // Process exit is observed by pid checks until the graceful-quit deadline.
+            // ast-grep-ignore: no-polling-timer
             thread::sleep(EXIT_POLL_INTERVAL);
         }
     }

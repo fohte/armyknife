@@ -1,0 +1,43 @@
+id: no-polling-timer
+language: rust
+severity: error
+files:
+  - 'src/**/*.rs'
+ignores:
+  - '**/tests/**'
+message: |
+  Do not poll inside a loop with timers. Wait for an event (such as a file watcher,
+  channel, process exit, or kqueue) instead.
+rule:
+  any:
+    - all:
+        - inside:
+            any:
+              - kind: loop_expression
+              - kind: while_expression
+              - kind: for_expression
+            stopBy: end
+        - any:
+            - pattern: interval($$$ARGS)
+            - pattern: interval_at($$$ARGS)
+            - pattern: $PATH::interval($$$ARGS)
+            - pattern: $PATH::interval_at($$$ARGS)
+            - pattern: sleep($$$ARGS)
+            - pattern: $PATH::sleep($$$ARGS)
+    - all:
+        - kind: macro_invocation
+        - regex: '(?s)\b(?:tokio::)?select!\s*\{.*\b(?:interval|interval_at|sleep)\s*\('
+        - inside:
+            any:
+              - kind: loop_expression
+              - kind: while_expression
+              - kind: for_expression
+            stopBy: end
+  not:
+    inside:
+      stopBy: end
+      pattern:
+        selector: mod_item
+        context: |-
+          #[cfg(test)]
+          mod $NAME { $$$ }

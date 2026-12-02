@@ -332,6 +332,8 @@ where
             Some(status) => return Ok(ChildTurn::Unknown(status.to_owned())),
         }
         if read_number + 1 < max_reads {
+            // Thread status is only observable by rereading the bounded response set.
+            // ast-grep-ignore: no-polling-timer
             sleep(poll_interval);
         }
     }

@@ -202,6 +202,8 @@ pub(crate) fn wait_for_finish_ack(reader: &mut File, timeout: Duration) -> io::R
                 "review process did not acknowledge the finish request",
             ));
         }
+        // The FIFO reader has no readiness notification, so the timeout check follows each read.
+        // ast-grep-ignore: no-polling-timer
         std::thread::sleep(super::FIFO_POLL_INTERVAL);
     }
 }

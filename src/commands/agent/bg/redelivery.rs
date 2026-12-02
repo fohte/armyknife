@@ -130,6 +130,8 @@ fn redeliver_messages(
                     if remaining.is_zero() {
                         break Err(error);
                     }
+                    // Delivery retries are limited to this notification's retry window.
+                    // ast-grep-ignore: no-polling-timer
                     sleep(RETRY_INTERVAL.min(remaining));
                     if now() >= deadline {
                         break Err(error);

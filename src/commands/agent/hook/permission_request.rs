@@ -82,6 +82,8 @@ fn wait_until_deadline(
         };
         match wait {
             PermissionRequestWait::Pending => {
+                // Decisions are observed by rereading the session store until the deadline.
+                // ast-grep-ignore: no-polling-timer
                 thread::sleep(POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())))
             }
             PermissionRequestWait::Finished => return Ok(()),

@@ -247,6 +247,8 @@ fn lock_legacy_files(paths: &[PathBuf]) -> Result<Vec<File>> {
                 Err(std::fs::TryLockError::WouldBlock)
                     if started_at.elapsed() < LEGACY_LOCK_TIMEOUT =>
                 {
+                    // The legacy cross-process lock exposes availability only through try_lock.
+                    // ast-grep-ignore: no-polling-timer
                     std::thread::sleep(LEGACY_LOCK_RETRY);
                 }
                 Err(std::fs::TryLockError::WouldBlock) => {

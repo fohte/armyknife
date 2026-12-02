@@ -243,6 +243,8 @@ fn wait_for_action_result_until(
                 "Timed out waiting for the watch-web action result. The action may still be running in watch-web; do not retry submit or push.",
             ));
         }
+        // The action result is published as a file without a watcher notification.
+        // ast-grep-ignore: no-polling-timer
         std::thread::sleep(Duration::from_millis(100));
     }
 }
