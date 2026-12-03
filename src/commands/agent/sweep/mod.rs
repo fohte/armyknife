@@ -829,7 +829,7 @@ where
                     let process_started_at = probe.process_started_at(pid);
                     let process_start_time_resolution = probe.process_start_time_resolution();
                     match classify_paused_process_start(
-                        process_started_at.clone(),
+                        process_started_at,
                         session.updated_at,
                         process_start_time_resolution,
                     ) {
