@@ -208,6 +208,52 @@ jobs:
           files: lcov.info
           fail_ci_if_error: false
 
+  unit-test-macos-upgrade:
+    if: "!contains(github.event.head_commit.added, '.github/workflows/bootstrap.yml')"
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      SCCACHE_GHA_ENABLED: 'true'
+      SCCACHE_SKIP_CACHE_CHECK: 'true'
+      RUSTC_WRAPPER: 'sccache'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - run: rustup show
+
+      - run: rustup target add aarch64-apple-darwin
+
+      - name: Run sccache-cache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: 2026.11.14
+
+      - name: Enable pnpm through Corepack
+        run: |
+          corepack enable
+          mise reshim
+
+      - name: Install and build agent-watch-web
+        working-directory: agent-watch-web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - name: Build release-mode binary
+        env:
+          ARMYKNIFE_RELEASE_BUILD: '1'
+        run: cargo build --release --target aarch64-apple-darwin
+
+      - name: Run macOS upgrade E2E
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/macos-upgrade-e2e.sh "$GITHUB_WORKSPACE/target/aarch64-apple-darwin/release/a"
+
   unit-test-agent-watch-web:
     if: "!contains(github.event.head_commit.added, '.github/workflows/bootstrap.yml')"
     runs-on: ubuntu-latest
@@ -320,6 +366,7 @@ jobs:
     timeout-minutes: 30
     needs:
       - unit-test-run
+      - unit-test-macos-upgrade
       - unit-test-agent-watch-web
       - unit-test-agent-watch-desktop
       - knip
