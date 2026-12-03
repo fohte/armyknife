@@ -67,14 +67,19 @@ pub(super) struct UpdateLock {
 
 impl UpdateLock {
     pub(super) fn acquire(root: &Path) -> Result<Self> {
+        Self::acquire_with(root, || {
+            eprintln!("Another update is in progress; waiting for it to finish...");
+        })
+    }
+
+    fn acquire_with(root: &Path, on_wait: impl FnOnce()) -> Result<Self> {
         let file = open_lock_file(root)?;
-        if !try_lock_file(&file)
+        if try_lock_file(&file)
             .with_context(|| format!("failed to lock update directory {}", root.display()))?
         {
-            eprintln!("Another update is in progress; waiting for it to finish...");
-        } else {
             return Ok(Self { _file: file });
         }
+        on_wait();
         lock_file(&file)
             .with_context(|| format!("failed to lock update directory {}", root.display()))?;
         Ok(Self { _file: file })
@@ -297,6 +302,9 @@ pub(super) fn prune_versions(
 mod tests {
     use std::fs;
     use std::path::Path;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
 
     use rstest::rstest;
 
@@ -375,6 +383,45 @@ mod tests {
         let _lock = UpdateLock::acquire(&root).unwrap();
 
         assert!(UpdateLock::try_acquire(&root).is_ok_and(|lock| lock.is_none()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn blocking_lock_waits_until_the_current_update_releases_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("versions");
+        let current_lock = UpdateLock::acquire(&root).unwrap();
+        let waiter_root = root.clone();
+        let (waiting_sender, waiting_receiver) = mpsc::channel();
+        let (acquired_sender, acquired_receiver) = mpsc::channel();
+        let waiter = thread::spawn(move || {
+            let lock = UpdateLock::acquire_with(&waiter_root, || {
+                waiting_sender.send(()).unwrap();
+            })
+            .unwrap();
+            acquired_sender.send(()).unwrap();
+            lock
+        });
+
+        let wait_was_reported = waiting_receiver
+            .recv_timeout(Duration::from_secs(5))
+            .is_ok();
+        let acquired_before_release = acquired_receiver.try_recv().is_ok();
+        drop(current_lock);
+        let acquired_after_release = acquired_receiver
+            .recv_timeout(Duration::from_secs(5))
+            .is_ok();
+        let waiter_joined = waiter.join().is_ok();
+
+        assert_eq!(
+            (
+                wait_was_reported,
+                acquired_before_release,
+                acquired_after_release,
+                waiter_joined,
+            ),
+            (true, false, true, true),
+        );
     }
 
     #[cfg(unix)]

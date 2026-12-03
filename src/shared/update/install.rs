@@ -461,4 +461,16 @@ mod tests {
             "1.2.4",
         );
     }
+
+    #[test]
+    fn leaves_the_rejection_marker_unchanged_for_transient_auto_errors() {
+        let directory = tempfile::tempdir().unwrap();
+        let marker = rejected_version_path(directory.path());
+        fs::write(&marker, "1.2.5").unwrap();
+        let error = anyhow::anyhow!("release download failed");
+
+        record_auto_rejection(directory.path(), "1.2.4", &error);
+
+        assert_eq!(fs::read_to_string(marker).unwrap(), "1.2.5");
+    }
 }
