@@ -516,6 +516,7 @@ mod tests {
     struct FakeProbe {
         pids: RefCell<HashMap<String, Vec<u32>>>,
         process_start_times: HashMap<u32, DateTime<Utc>>,
+        process_start_time_resolution: TimeDelta,
         drafts: RefCell<HashSet<String>>,
         codex_process_states: RefCell<HashMap<String, bool>>,
         failed_queries: RefCell<HashSet<String>>,
@@ -560,6 +561,11 @@ mod tests {
                     .iter()
                     .map(|(pid, started_at)| (*pid, started_at.to_owned())),
             );
+            self
+        }
+
+        fn with_process_start_time_resolution(mut self, resolution: TimeDelta) -> Self {
+            self.process_start_time_resolution = resolution;
             self
         }
 
@@ -670,6 +676,9 @@ mod tests {
                 && self.process_start_times.contains_key(&pid)
         }
 
+        fn process_start_time_resolution(&self) -> TimeDelta {
+            self.process_start_time_resolution
+        }
         fn has_remote_control(&self, _session: &Session, pid: u32) -> bool {
             self.remote_control_pids.contains(&pid)
         }
@@ -1643,7 +1652,7 @@ mod tests {
 
     #[rstest]
     fn counts_mixed_paused_processes_once_and_signals_only_the_eligible_pid(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::hours(1);
+        let old = Utc::now() - TimeDelta::minutes(11);
         save_session_to(
             &test_dir.path,
             &make_session("sess-paused-mixed", SessionStatus::Paused, old),
@@ -1654,11 +1663,11 @@ mod tests {
         let probe = FakeProbe::with_multiple_pids("sess-paused-mixed", &[4242, 5252])
             .with_process_start_times(&[
                 (4242, old - TimeDelta::minutes(1)),
-                (5252, old + TimeDelta::minutes(1)),
+                (5252, old + TimeDelta::minutes(9)),
             ]);
         let first_report = sweep_impl(
             &test_dir.path,
-            Duration::from_secs(1),
+            Duration::from_secs(10 * 60),
             &sender,
             &probe,
             &RecordingTmuxStatusSyncer::default(),
@@ -1672,7 +1681,7 @@ mod tests {
 
         let second_report = sweep_impl(
             &test_dir.path,
-            Duration::from_secs(1),
+            Duration::from_secs(10 * 60),
             &sender,
             &probe,
             &RecordingTmuxStatusSyncer::default(),
@@ -1788,7 +1797,7 @@ mod tests {
         false,
         false,
     )]
-    #[case::newer_process_is_left_running(
+    #[case::ambiguous_start_time_keeps_session_active(
         SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
         false,
         false,
@@ -1812,18 +1821,18 @@ mod tests {
         false,
         true,
     )]
-    fn protects_paused_live_process_when_remote_or_dry_run(
+    fn preserves_paused_process_protections(
         test_dir: TestDir,
         #[case] expected_report: SweepReport,
         #[case] remote_control: bool,
         #[case] dry_run: bool,
-        #[case] process_started_after_pause: bool,
+        #[case] process_start_ambiguous: bool,
         #[case] process_start_unavailable: bool,
         #[case] draft_observed: bool,
     ) {
         let updated_at = Utc::now() - TimeDelta::hours(1);
-        let process_started_at = if process_started_after_pause {
-            updated_at + TimeDelta::seconds(1)
+        let process_started_at = if process_start_ambiguous {
+            updated_at
         } else {
             updated_at - TimeDelta::minutes(1)
         };
@@ -1877,6 +1886,86 @@ mod tests {
                 Vec::new(),
                 Vec::new(),
                 (SessionStatus::Paused, false, updated_at),
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::process_idle_for_timeout(
+        TimeDelta::hours(1),
+        TimeDelta::seconds(1),
+        60,
+        TimeDelta::zero(),
+        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+        SweepReport { scanned: 1, signaled: 1, ..SweepReport::default() },
+        vec![(4242, libc::SIGTERM)],
+    )]
+    #[case::process_within_timeout(
+        TimeDelta::minutes(1),
+        TimeDelta::seconds(59),
+        10,
+        TimeDelta::zero(),
+        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+        Vec::new(),
+    )]
+    #[case::process_start_time_resolution_has_not_elapsed(
+        TimeDelta::minutes(10),
+        TimeDelta::seconds(538),
+        60,
+        TimeDelta::seconds(10),
+        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+        Vec::new(),
+    )]
+    fn handles_paused_process_started_after_pause(
+        test_dir: TestDir,
+        #[case] session_idle_age: TimeDelta,
+        #[case] process_started_after_pause: TimeDelta,
+        #[case] timeout_seconds: u64,
+        #[case] process_start_time_resolution: TimeDelta,
+        #[case] expected_first_report: SweepReport,
+        #[case] expected_second_report: SweepReport,
+        #[case] expected_signals: Vec<(u32, i32)>,
+    ) {
+        let now = Utc::now();
+        let updated_at = now - session_idle_age;
+        let process_started_at = updated_at + process_started_after_pause;
+        save_session_to(
+            &test_dir.path,
+            &make_session("sess-paused-restored", SessionStatus::Paused, updated_at),
+        )
+        .expect("save");
+
+        let sender = RecordingSender::default();
+        let probe = FakeProbe::with_pids(&[("sess-paused-restored", 4242)])
+            .with_process_start_times(&[(4242, process_started_at)])
+            .with_process_start_time_resolution(process_start_time_resolution);
+        let first_report = sweep_impl(
+            &test_dir.path,
+            Duration::from_secs(timeout_seconds),
+            &sender,
+            &probe,
+            &RecordingTmuxStatusSyncer::default(),
+            false,
+        )
+        .expect("first sweep");
+        let second_report = sweep_impl(
+            &test_dir.path,
+            Duration::from_secs(timeout_seconds),
+            &sender,
+            &probe,
+            &RecordingTmuxStatusSyncer::default(),
+            false,
+        )
+        .expect("second sweep");
+
+        assert_eq!(
+            (first_report, second_report, sender.calls.borrow().clone(),),
+            (
+                expected_first_report,
+                expected_second_report,
+                expected_signals,
             ),
         );
     }

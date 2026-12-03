@@ -172,6 +172,7 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
 
             let mut eligible_pids = Vec::new();
             let mut protected_process = false;
+            let process_start_time_resolution = probe.process_start_time_resolution();
             for pid in pids {
                 let Some(start_info) = probe.process_start_info(pid) else {
                     tracing::info!(
@@ -185,7 +186,7 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                 match classify_paused_process_start(
                     Some(start_info.started_at),
                     session.updated_at,
-                    probe.process_start_time_resolution(),
+                    process_start_time_resolution,
                 ) {
                     PausedProcessStart::BeforePause => {
                         if probe.has_remote_control(session, pid) {
@@ -200,12 +201,26 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                         }
                     }
                     PausedProcessStart::AfterPause => {
-                        tracing::info!(
-                            event = "agent.sweep.paused_process_started_after_pause",
-                            session = %session.session_id,
-                            pid,
-                        );
-                        protected_process = true;
+                        let process_idle_timeout_elapsed = start_info
+                            .started_at
+                            .checked_add_signed(process_start_time_resolution)
+                            .is_some_and(|latest_started_at| {
+                                super::auto_pause::has_timeout_elapsed(
+                                    latest_started_at,
+                                    now,
+                                    timeout,
+                                )
+                            });
+                        if process_idle_timeout_elapsed {
+                            eligible_pids.push((pid, start_info.token));
+                        } else {
+                            tracing::info!(
+                                event = "agent.sweep.paused_process_started_after_pause",
+                                session = %session.session_id,
+                                pid,
+                            );
+                            protected_process = true;
+                        }
                     }
                     PausedProcessStart::Ambiguous => {
                         tracing::info!(

@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1098](https://github.com/fohte/armyknife/compare/v0.1.1097...v0.1.1098) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent/sweep:** stop late resumes after timeout ([#2651](https://github.com/fohte/armyknife/issues/2651)) ([f76c551](https://github.com/fohte/armyknife/commit/f76c5512b96d914aa4692d3f584c2e87a5ffc08d))
+
+## [0.1.1097](https://github.com/fohte/armyknife/compare/v0.1.1096...v0.1.1097) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent/sweep:** stop lingering agent processes ([#2649](https://github.com/fohte/armyknife/issues/2649)) ([a951e63](https://github.com/fohte/armyknife/commit/a951e63047f1e8a406316fe02f0b5a06fa54d2c2))
+
 ## [0.1.1096](https://github.com/fohte/armyknife/compare/v0.1.1095...v0.1.1096) (2026-12-03)
 
 
