@@ -22,12 +22,16 @@ pub(super) async fn set_later(
 ) -> Result<StatusCode, LaterError> {
     let sessions_dir = sessions_dir(state)?;
     if session.status == SessionStatus::Ended || session.sweep_signaled {
+        #[cfg(test)]
+        eprintln!("until-done conflict: selected session is ended or sweep-signaled");
         return Err(LaterError::new(StatusCode::CONFLICT));
     }
     if session.archived_at.is_some()
         || store::is_session_closed_from(&sessions_dir, id)
             .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
     {
+        #[cfg(test)]
+        eprintln!("until-done conflict: selected session is archived or closed");
         return Err(LaterError::new(StatusCode::CONFLICT));
     }
     if request_targets.is_empty() {
@@ -70,6 +74,10 @@ pub(super) async fn set_later(
     expected_session_ids.push(id.to_owned());
     expected_session_ids.sort();
     if locked_session_ids != expected_session_ids {
+        #[cfg(test)]
+        eprintln!(
+            "until-done conflict: lock IDs differ: locked={locked_session_ids:?}, expected={expected_session_ids:?}"
+        );
         return Err(LaterError::new(StatusCode::CONFLICT));
     }
     let fresh_primary = load_session(state, id).map_err(LaterError::from)?;
@@ -79,6 +87,13 @@ pub(super) async fn set_later(
         || store::is_session_closed_from(&sessions_dir, id)
             .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
     {
+        #[cfg(test)]
+        eprintln!(
+            "until-done conflict: selected session changed: status={:?}, archived={}, sweep-signaled={}",
+            fresh_primary.status,
+            fresh_primary.archived_at.is_some(),
+            fresh_primary.sweep_signaled
+        );
         return Err(LaterError::new(StatusCode::CONFLICT));
     }
     let refreshed_primary_task_id = load_primary_task_id(state, id).map_err(LaterError::from)?;
@@ -91,6 +106,12 @@ pub(super) async fn set_later(
             LaterError::new(StatusCode::BAD_GATEWAY)
         })?;
     if refreshed_task.as_ref().map(|current| current.id.as_str()) != Some(task.id.as_str()) {
+        #[cfg(test)]
+        eprintln!(
+            "until-done conflict: selected task changed: before={}, after={:?}",
+            task.id,
+            refreshed_task.as_ref().map(|current| current.id.as_str())
+        );
         return Err(LaterError::new(StatusCode::CONFLICT));
     }
     let mut refreshed_sibling_ids =
@@ -99,6 +120,10 @@ pub(super) async fn set_later(
     let mut sibling_session_ids = sibling_session_ids;
     sibling_session_ids.sort();
     if refreshed_sibling_ids != sibling_session_ids {
+        #[cfg(test)]
+        eprintln!(
+            "until-done conflict: sibling IDs changed: before={sibling_session_ids:?}, after={refreshed_sibling_ids:?}"
+        );
         return Err(LaterError::new(StatusCode::CONFLICT));
     }
     let mut primary_stop_already_sent = false;
@@ -166,6 +191,13 @@ pub(super) async fn set_later(
         || store::is_session_closed_from(&sessions_dir, id)
             .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
     {
+        #[cfg(test)]
+        eprintln!(
+            "until-done conflict: fresh selected session is ended, archived, sweep-signaled, or closed: status={:?}, archived={}, sweep-signaled={}",
+            fresh_session.status,
+            fresh_session.archived_at.is_some(),
+            fresh_session.sweep_signaled
+        );
         rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
         return Err(LaterError::new(StatusCode::CONFLICT));
     }
@@ -455,6 +487,8 @@ fn question_stop_disposition(
         .iter()
         .any(|(request_id, pending)| !pending && !requests.sent_request_ids.contains(request_id))
     {
+        #[cfg(test)]
+        eprintln!("until-done conflict: question request was already resolved without a sent stop");
         return Err(LaterError::new(StatusCode::CONFLICT));
     }
     if requests
