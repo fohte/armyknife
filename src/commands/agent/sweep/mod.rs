@@ -827,18 +827,24 @@ where
             match probe.resolve_pid_for_paused(&session) {
                 Ok(Some(pid)) => {
                     let process_started_at = probe.process_started_at(pid);
+                    let process_start_time_resolution = probe.process_start_time_resolution();
                     match classify_paused_process_start(
                         process_started_at.clone(),
                         session.updated_at,
-                        probe.process_start_time_resolution(),
+                        process_start_time_resolution,
                     ) {
                         PausedProcessStart::BeforePause => {}
                         PausedProcessStart::AfterPause => {
-                            if !process_started_at.is_some_and(|started_at| {
-                                auto_pause::has_timeout_elapsed(started_at, now, timeout)
-                            }) {
+                            let process_idle_timeout_elapsed = process_started_at
+                                .and_then(|started_at| {
+                                    started_at.checked_add_signed(process_start_time_resolution)
+                                })
+                                .is_some_and(|latest_started_at| {
+                                    auto_pause::has_timeout_elapsed(latest_started_at, now, timeout)
+                                });
+                            if !process_idle_timeout_elapsed {
                                 tracing::info!(
-                                    event = "agent.sweep.paused_process_started_after_pause_within_idle_timeout",
+                                    event = "agent.sweep.paused_process_started_after_pause",
                                     session = %session.session_id,
                                     pid = pid,
                                 );
@@ -1194,6 +1200,7 @@ mod tests {
     struct FakeProbe {
         pids: RefCell<HashMap<String, u32>>,
         process_start_times: HashMap<u32, DateTime<Utc>>,
+        process_start_time_resolution: TimeDelta,
         drafts: RefCell<HashSet<String>>,
         codex_process_states: RefCell<HashMap<String, bool>>,
         failed_queries: RefCell<HashSet<String>>,
@@ -1229,6 +1236,11 @@ mod tests {
                     .iter()
                     .map(|(pid, started_at)| (*pid, started_at.to_owned())),
             );
+            self
+        }
+
+        fn with_process_start_time_resolution(mut self, resolution: TimeDelta) -> Self {
+            self.process_start_time_resolution = resolution;
             self
         }
 
@@ -1307,6 +1319,10 @@ mod tests {
 
         fn process_started_at(&self, pid: u32) -> Option<DateTime<Utc>> {
             self.process_start_times.get(&pid).cloned()
+        }
+
+        fn process_start_time_resolution(&self) -> TimeDelta {
+            self.process_start_time_resolution
         }
 
         fn has_remote_control(&self, _session: &Session, pid: u32) -> bool {
@@ -2346,6 +2362,7 @@ mod tests {
         TimeDelta::hours(1),
         TimeDelta::seconds(1),
         60,
+        TimeDelta::zero(),
         SweepReport { scanned: 1, signaled: 1, ..SweepReport::default() },
         vec![(4242, libc::SIGTERM)],
     )]
@@ -2353,6 +2370,15 @@ mod tests {
         TimeDelta::minutes(1),
         TimeDelta::seconds(59),
         10,
+        TimeDelta::zero(),
+        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+        Vec::new(),
+    )]
+    #[case::process_start_time_resolution_has_not_elapsed(
+        TimeDelta::minutes(10),
+        TimeDelta::seconds(538),
+        60,
+        TimeDelta::seconds(10),
         SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
         Vec::new(),
     )]
@@ -2361,6 +2387,7 @@ mod tests {
         #[case] session_idle_age: TimeDelta,
         #[case] process_started_after_pause: TimeDelta,
         #[case] timeout_seconds: u64,
+        #[case] process_start_time_resolution: TimeDelta,
         #[case] expected_report: SweepReport,
         #[case] expected_signals: Vec<(u32, i32)>,
     ) {
@@ -2379,7 +2406,8 @@ mod tests {
             Duration::from_secs(timeout_seconds),
             &sender,
             &FakeProbe::with_pids(&[("sess-paused-restored", 4242)])
-                .with_process_start_times(&[(4242, process_started_at)]),
+                .with_process_start_times(&[(4242, process_started_at)])
+                .with_process_start_time_resolution(process_start_time_resolution),
             &RecordingTmuxStatusSyncer::default(),
             false,
         )
