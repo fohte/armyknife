@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1077](https://github.com/fohte/armyknife/compare/v0.1.1076...v0.1.1077) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent:** preserve session DB migration order ([#2599](https://github.com/fohte/armyknife/issues/2599)) ([b146ca1](https://github.com/fohte/armyknife/commit/b146ca1d86521bc8032a020e046c2d8356d38446))
+
 ## [0.1.1076](https://github.com/fohte/armyknife/compare/v0.1.1075...v0.1.1076) (2026-12-02)
 
 
