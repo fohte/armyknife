@@ -987,10 +987,10 @@ mod tests {
     pub(super) struct ActionContext {
         pub(super) temp_dir: TempDir,
         pub(super) runtime: Arc<FakeRuntime>,
-        resume_updates: super::super::EnrichmentUpdates,
+        pub(super) resume_updates: super::super::EnrichmentUpdates,
         process_is_alive: Arc<Mutex<bool>>,
         current_peer_pid: Arc<Mutex<Option<u32>>>,
-        session_action_locks: SessionActionLocks,
+        pub(super) session_action_locks: SessionActionLocks,
     }
 
     impl ActionContext {

@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -279,57 +278,6 @@ async fn restart_when_idle_waits_for_the_codex_thread_to_be_idle(
             action_context.runtime.calls.lock().unwrap().clone(),
         ),
         (Ok(()), expected_pending, expected_calls),
-    );
-}
-
-#[rstest]
-#[tokio::test]
-async fn restart_when_idle_worker_processes_a_store_event(action_context: ActionContext) {
-    let mut session = session("fixture-session");
-    session.status = SessionStatus::Stopped;
-    session.updated_at = chrono::Utc::now() - chrono::Duration::seconds(11);
-    session.pending_permission_agent_ids = BTreeSet::from(["fixture-permission".to_string()]);
-    action_context.save_session(&session);
-    set_pending_restart(&action_context, true);
-
-    let (events_sender, events_receiver) = tokio::sync::broadcast::channel(8);
-    let (shutdown_sender, shutdown_receiver) = tokio::sync::watch::channel(false);
-    let pending_status_checked = action_context.runtime.pending_status_checks.notified();
-    let restart_notification = action_context.runtime.restart_notifications.notified();
-    let worker = tokio::spawn(super::super::restart_when_idle::run(
-        action_context.temp_dir.path().join("sessions"),
-        events_receiver,
-        shutdown_receiver,
-        action_context.runtime.clone(),
-        super::super::resume::PendingSessionResumes::new(action_context.resume_updates.clone()),
-        action_context.session_action_locks.clone(),
-    ));
-    tokio::time::timeout(Duration::from_secs(2), pending_status_checked)
-        .await
-        .unwrap();
-
-    session.pending_permission_agent_ids.clear();
-    action_context.save_session(&session);
-    events_sender.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(2), restart_notification)
-        .await
-        .unwrap();
-    shutdown_sender.send(true).unwrap();
-    worker.await.unwrap();
-
-    assert_eq!(
-        (
-            pending_restart(&action_context),
-            action_context.runtime.calls.lock().unwrap().clone(),
-        ),
-        (
-            false,
-            vec![json!({
-                "kind": "restart",
-                "sessionId": "fixture-session",
-                "engine": Engine::Claude,
-            })],
-        ),
     );
 }
 

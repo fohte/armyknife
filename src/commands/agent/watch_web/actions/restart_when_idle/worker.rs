@@ -1,12 +1,11 @@
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use tokio::sync::{Mutex, broadcast, watch};
+use futures_util::future::BoxFuture;
+use tokio::sync::{broadcast, watch};
 
 use super::super::{
     ActionRuntime, PendingSessionResumes, SessionActionLocks, live_until_done_runtime,
@@ -14,14 +13,12 @@ use super::super::{
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
 
+mod retry_scheduler;
+
+use retry_scheduler::{RetryContext, RetryScheduler};
+
 const CODEX_RETRY_INTERVAL: Duration = Duration::from_secs(3);
 const MAX_CODEX_RETRIES: u8 = 5;
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct RetryContext {
-    codex_retries: u8,
-    claude_grace_elapsed_for: Option<DateTime<Utc>>,
-}
 
 enum RestartDecision {
     Wait,
@@ -34,118 +31,6 @@ enum RestartDecision {
         retry_count: u8,
     },
     Restart,
-}
-
-#[derive(Clone, Default)]
-struct RetryScheduler {
-    pending: Arc<Mutex<HashMap<String, u64>>>,
-    codex_retries: Arc<Mutex<HashMap<String, u8>>>,
-    next_token: Arc<AtomicU64>,
-}
-
-impl RetryScheduler {
-    async fn schedule(
-        &self,
-        delay: Duration,
-        sessions_dir: PathBuf,
-        runtime: Arc<dyn ActionRuntime>,
-        resume_pending: PendingSessionResumes,
-        session_action_locks: SessionActionLocks,
-        session_id: String,
-        context: RetryContext,
-        shutdown: Option<watch::Receiver<bool>>,
-    ) -> bool {
-        let token = self.next_token.fetch_add(1, Ordering::Relaxed);
-        {
-            let mut pending = self.pending.lock().await;
-            if pending.contains_key(&session_id) {
-                return false;
-            }
-            pending.insert(session_id.clone(), token);
-        }
-
-        let scheduler = self.clone();
-        tokio::spawn(async move {
-            let mut shutdown = shutdown;
-            if let Some(signal) = shutdown.as_mut() {
-                tokio::select! {
-                    () = tokio::time::sleep(delay) => {}
-                    _ = signal.changed() => {
-                        scheduler.remove_if_current(&session_id, token).await;
-                        return;
-                    }
-                }
-            } else {
-                tokio::time::sleep(delay).await;
-            }
-
-            if !scheduler.remove_if_current(&session_id, token).await
-                || shutdown
-                    .as_ref()
-                    .is_some_and(|signal| signal.has_changed().is_err() || *signal.borrow())
-            {
-                return;
-            }
-
-            if let Err(error) = process_pending_with_retry(
-                sessions_dir,
-                runtime,
-                resume_pending,
-                session_action_locks,
-                session_id,
-                context,
-                scheduler,
-                shutdown,
-            )
-            .await
-            {
-                tracing::warn!(error = %format!("{error:#}"), "failed to retry restart-when-idle request");
-            }
-        });
-        true
-    }
-
-    async fn remove_if_current(&self, session_id: &str, token: u64) -> bool {
-        let mut pending = self.pending.lock().await;
-        if pending.get(session_id) != Some(&token) {
-            return false;
-        }
-        pending.remove(session_id);
-        true
-    }
-
-    async fn cancel(&self, session_id: &str) {
-        self.pending.lock().await.remove(session_id);
-        self.codex_retries.lock().await.remove(session_id);
-    }
-
-    async fn retry_count(&self, session_id: &str) -> u8 {
-        self.codex_retries
-            .lock()
-            .await
-            .get(session_id)
-            .copied()
-            .unwrap_or_default()
-    }
-
-    async fn set_retry_count(&self, session_id: &str, retries: u8) {
-        self.codex_retries
-            .lock()
-            .await
-            .insert(session_id.to_string(), retries);
-    }
-
-    async fn retain_pending(&self, session_ids: &[String]) {
-        let pending_session_ids = session_ids.iter().cloned().collect::<HashSet<_>>();
-        self.pending
-            .lock()
-            .await
-            .retain(|session_id, _| pending_session_ids.contains(session_id));
-        self.codex_retries
-            .lock()
-            .await
-            .retain(|session_id, _| pending_session_ids.contains(session_id));
-    }
 }
 
 pub(in crate::commands::agent::watch_web) fn spawn_restart_when_idle(
@@ -165,7 +50,7 @@ pub(in crate::commands::agent::watch_web) fn spawn_restart_when_idle(
     ));
 }
 
-pub(in crate::commands::agent::watch_web) async fn run(
+async fn run(
     sessions_dir: PathBuf,
     mut events: broadcast::Receiver<()>,
     mut shutdown: watch::Receiver<bool>,
@@ -277,7 +162,7 @@ pub(in crate::commands::agent::watch_web) async fn process_pending(
     result
 }
 
-async fn process_pending_with_retry(
+fn process_pending_with_retry(
     sessions_dir: PathBuf,
     runtime: Arc<dyn ActionRuntime>,
     resume_pending: PendingSessionResumes,
@@ -286,8 +171,8 @@ async fn process_pending_with_retry(
     context: RetryContext,
     retries: RetryScheduler,
     shutdown: Option<watch::Receiver<bool>>,
-) -> Result<()> {
-    process_pending_inner(
+) -> BoxFuture<'static, Result<()>> {
+    Box::pin(process_pending_inner(
         sessions_dir,
         runtime,
         resume_pending,
@@ -296,8 +181,7 @@ async fn process_pending_with_retry(
         context,
         retries,
         shutdown,
-    )
-    .await
+    ))
 }
 
 async fn process_pending_inner(
@@ -560,7 +444,18 @@ fn next_codex_retry_context(context: RetryContext) -> Option<RetryContext> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::tests::{ActionContext, action_context, session};
     use super::*;
+    use crate::commands::agent::store;
+    use crate::commands::agent::types::Engine;
+    use serde_json::json;
+
+    fn has_pending_restart(context: &ActionContext) -> bool {
+        store::watch_web_session_states_from(&context.temp_dir.path().join("sessions"))
+            .unwrap()
+            .iter()
+            .any(|state| state.session_id == "fixture-session" && state.restart_when_idle)
+    }
 
     #[test]
     fn codex_idle_rechecks_stop_after_the_retry_limit() {
@@ -577,6 +472,59 @@ mod tests {
         assert_eq!(
             retry_count,
             vec![Some(1), Some(2), Some(3), Some(4), Some(5), None, None]
+        );
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn restart_worker_processes_a_store_event(action_context: ActionContext) {
+        let mut session = session("fixture-session");
+        session.status = SessionStatus::Stopped;
+        session.updated_at = Utc::now() - chrono::Duration::seconds(11);
+        session.pending_permission_agent_ids =
+            std::collections::BTreeSet::from(["fixture-permission".to_string()]);
+        let sessions_dir = action_context.temp_dir.path().join("sessions");
+        store::save_session_to(&sessions_dir, &session).unwrap();
+        store::set_watch_web_restart_when_idle(&sessions_dir, &session.session_id, true).unwrap();
+
+        let (events_sender, events_receiver) = broadcast::channel(8);
+        let (shutdown_sender, shutdown_receiver) = watch::channel(false);
+        let pending_status_checked = action_context.runtime.pending_status_checks.notified();
+        let restart_notification = action_context.runtime.restart_notifications.notified();
+        let worker = tokio::spawn(run(
+            sessions_dir.clone(),
+            events_receiver,
+            shutdown_receiver,
+            action_context.runtime.clone(),
+            PendingSessionResumes::new(action_context.resume_updates.clone()),
+            action_context.session_action_locks.clone(),
+        ));
+        tokio::time::timeout(Duration::from_secs(2), pending_status_checked)
+            .await
+            .unwrap();
+
+        session.pending_permission_agent_ids.clear();
+        store::save_session_to(&sessions_dir, &session).unwrap();
+        events_sender.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), restart_notification)
+            .await
+            .unwrap();
+        shutdown_sender.send(true).unwrap();
+        worker.await.unwrap();
+
+        assert_eq!(
+            (
+                has_pending_restart(&action_context),
+                action_context.runtime.calls.lock().unwrap().clone(),
+            ),
+            (
+                false,
+                vec![json!({
+                    "kind": "restart",
+                    "sessionId": "fixture-session",
+                    "engine": Engine::Claude,
+                })],
+            ),
         );
     }
 }
