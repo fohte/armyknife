@@ -110,7 +110,7 @@ fn ensure_single_line(note: &str) -> Result<()> {
 mod tests {
     use super::*;
     use crate::commands::agent::types::{Engine, Session, SessionStatus};
-    use chrono::{DateTime, Utc};
+    use chrono::Utc;
     use clap::Parser;
     use indoc::indoc;
     use rstest::{fixture, rstest};
