@@ -21,24 +21,42 @@ pub(crate) fn respawn_restarted_session(session: &Session) -> Result<String, Res
     };
     let mut read_current_command =
         || tmux::get_pane_current_command_for_socket(socket_path, pane_id);
+    let cwd = Path::new(&session.cwd);
+    let mut known_entries = process::dir_entry_names(cwd).unwrap_or_default();
+    let mut watched_command: Option<String> = None;
+    let mut watched_pids = Vec::new();
     let mut wait_for_shell_event = |command: &str, timeout| {
-        let pane_pid = tmux::get_pane_pid_for_socket(socket_path, pane_id)
-            .ok()
-            .flatten();
-        let pids = pane_pid
-            .and_then(|pane_pid| {
-                ProcessSnapshot::capture()
-                    .and_then(|snapshot| snapshot.find_descendant_by_command(pane_pid, command, 64))
-            })
-            .into_iter()
-            .collect::<Vec<_>>();
-        let cwd = Path::new(&session.cwd);
-        let known_entries = process::dir_entry_names(cwd).unwrap_or_default();
+        if watched_command.as_deref() != Some(command) {
+            watched_command = Some(command.to_owned());
+            let pane_pid = tmux::get_pane_pid_for_socket(socket_path, pane_id)
+                .ok()
+                .flatten();
+            watched_pids = pane_pid
+                .and_then(|pane_pid| {
+                    ProcessSnapshot::capture().and_then(|snapshot| {
+                        snapshot.find_descendant_by_command(pane_pid, command, 64)
+                    })
+                })
+                .into_iter()
+                .collect();
+        }
 
-        !matches!(
-            process::wait_for_exit_or_dir_change(&pids, cwd, &known_entries, Some(timeout)),
-            Wake::TimedOut
-        )
+        match process::wait_for_exit_or_dir_change(
+            &watched_pids,
+            cwd,
+            &known_entries,
+            Some(timeout),
+        ) {
+            Wake::Exited(_) => {
+                watched_command = None;
+                true
+            }
+            Wake::DirChanged => {
+                known_entries = process::dir_entry_names(cwd).unwrap_or_default();
+                true
+            }
+            Wake::TimedOut => false,
+        }
     };
 
     respawn_restarted_session_with(
@@ -62,7 +80,7 @@ fn respawn_restarted_session_with(
     respawn: impl FnOnce() -> Result<String, RespawnError>,
 ) -> Result<String, RespawnError> {
     check_restart_pane(session_id, read_session_binding().as_deref())?;
-    wait_for_shell_prompt(
+    wait_for_shell_prompt_or_deadline(
         &mut read_current_command,
         timeout,
         &mut now,
@@ -83,7 +101,8 @@ fn check_restart_pane(
     }
 }
 
-fn wait_for_shell_prompt(
+/// Force restart must reach `respawn-pane -k` when the wrapper does not return in time.
+fn wait_for_shell_prompt_or_deadline(
     read_current_command: &mut impl FnMut() -> Option<String>,
     timeout: Duration,
     now: &mut impl FnMut() -> Instant,
@@ -198,6 +217,50 @@ mod tests {
                 expected_command_reads,
                 expected_waits,
                 vec!["%17".to_owned()],
+            ),
+        );
+    }
+
+    #[test]
+    fn restart_rechecks_pane_binding_after_waiting_for_shell() {
+        let mut bindings = VecDeque::from([Some("fixture-session"), Some("other-session")]);
+        let mut commands = VecDeque::from(["a", "zsh"]);
+        let mut binding_reads = 0;
+        let mut command_reads = 0;
+        let mut waited = Vec::new();
+        let mut respawns = Vec::new();
+        let start = Instant::now();
+
+        let result = respawn_restarted_session_with(
+            "fixture-session",
+            || {
+                binding_reads += 1;
+                bindings.pop_front().map(str::to_owned)
+            },
+            || {
+                command_reads += 1;
+                commands.pop_front().map(str::to_owned)
+            },
+            Duration::from_millis(250),
+            || start,
+            |_, remaining| {
+                waited.push(remaining);
+                true
+            },
+            || {
+                respawns.push("%17".to_owned());
+                Ok("%17".to_owned())
+            },
+        );
+
+        assert_eq!(
+            (result, binding_reads, command_reads, waited, respawns),
+            (
+                Err(RespawnError::PaneSessionMismatch),
+                2,
+                2,
+                vec![Duration::from_millis(250)],
+                Vec::<String>::new(),
             ),
         );
     }

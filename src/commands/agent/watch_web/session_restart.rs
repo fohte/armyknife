@@ -128,6 +128,7 @@ mod tests {
     use std::sync::Mutex;
 
     use chrono::Utc;
+    use indoc::indoc;
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
@@ -294,12 +295,12 @@ mod tests {
         if failure_point == FailurePoint::PausePersistence {
             rusqlite::Connection::open(sessions_dir.join("sessions.db"))
                 .unwrap()
-                .execute_batch(
+                .execute_batch(indoc! {
                     "CREATE TRIGGER fail_restart_pause
-                     BEFORE UPDATE OF data ON sessions
-                     WHEN json_extract(NEW.data, '$.status') = 'paused'
-                     BEGIN SELECT RAISE(ABORT, 'fixture pause persistence failed'); END;",
-                )
+                         BEFORE UPDATE OF data ON sessions
+                         WHEN json_extract(NEW.data, '$.status') = 'paused'
+                         BEGIN SELECT RAISE(ABORT, 'fixture pause persistence failed'); END;"
+                })
                 .unwrap();
         }
         let host = FakeHost {

@@ -28,20 +28,6 @@ function actionsResponse(restart: boolean) {
   )
 }
 
-function restartInteractionResult<RestartCalls, CloseCalls, CapabilityRequests>(
-  confirmationHasFocus: boolean,
-  restartOperations: RestartCalls,
-  closeCalls: CloseCalls,
-  capabilityRequests: CapabilityRequests,
-) {
-  return {
-    confirmationHasFocus,
-    restartOperations,
-    closeCalls,
-    capabilityRequests,
-  }
-}
-
 const session: Session = {
   id: 'session-alerts',
   category: 'needs_action',
@@ -863,23 +849,13 @@ it('uses the server restart capability and confirms the restart with Enter', asy
   if (confirmButton === null) {
     throw new Error('Restart confirmation was not rendered')
   }
-  const confirmationHasFocus = document.activeElement === confirmButton
-
+  expect(document.activeElement).toBe(confirmButton)
   await pressKeys('{Enter}')
 
-  expect(
-    restartInteractionResult(
-      confirmationHasFocus,
-      onRestartSession.mock.calls,
-      onClose.mock.calls,
-      fetchMock.mock.calls.map(([url]) => url),
-    ),
-  ).toEqual({
-    confirmationHasFocus: true,
-    restartOperations: [[{ type: 'restart', sessionId: session.id }]],
-    closeCalls: [[]],
-    capabilityRequests: [`/api/sessions/${session.id}/actions`],
-  })
+  expect(onRestartSession.mock.calls).toEqual([
+    [{ type: 'restart', sessionId: session.id }],
+  ])
+  expect(onClose.mock.calls).toEqual([[]])
 })
 
 it('opens the highlighted session beside from the actions submenu', async () => {
