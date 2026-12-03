@@ -84,10 +84,12 @@ impl SessionClock {
 }
 
 pub(super) fn router(
+    sessions_dir: Option<PathBuf>,
     enrichment: SessionEnrichmentCache,
     session_action_locks: super::actions::SessionActionLocks,
 ) -> Router {
     router_with_store(SessionStateStore {
+        sessions_dir,
         enrichment: Some(enrichment),
         session_action_locks,
         ..SessionStateStore::default()
@@ -844,6 +846,7 @@ mod tests {
         let configured_at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(dir.to_path_buf()),
+            session_action_locks: super::super::actions::SessionActionLocks::default(),
             clock: SessionClock::Fixed(configured_at),
             tq_blockers: Arc::new(tq_blockers),
             enrichment: Some(SessionEnrichmentCache::new(updates.clone())),

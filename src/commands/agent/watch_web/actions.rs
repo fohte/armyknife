@@ -61,6 +61,13 @@ use support::{
 };
 pub(super) use until_done::{UntilDoneContinuation, continue_until_done};
 
+pub(in crate::commands::agent::watch_web) async fn session_action_lock(
+    locks: &SessionActionLocks,
+    session_id: &str,
+) -> Arc<tokio::sync::Mutex<()>> {
+    locks.get_or_create(session_id.to_owned()).await
+}
+
 pub(super) fn live_until_done_runtime() -> Arc<dyn ActionRuntime> {
     Arc::new(LiveActionRuntime)
 }

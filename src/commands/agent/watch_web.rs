@@ -315,6 +315,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
     );
 
     let mut listener = listener;
+    let session_action_locks = actions::SessionActionLocks::default();
     loop {
         let (restart_sender, restart_receiver) = watch::channel(false);
         let mut shutdown_receiver = restart_sender.subscribe();
@@ -323,6 +324,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
             SessionStoreWatcher::subscribe_or_closed(session_store_watcher.as_ref());
         let relay_session_store_events = session_store_events.resubscribe();
         let server_read_store = read_store.clone();
+        let server_session_action_locks = session_action_locks.clone();
         let watch_web_server = async move {
             let (relay_shutdown_sender, relay_shutdown_receiver) = watch::channel(false);
             // Relay registrations are shared, so a development process must not reconcile them.
@@ -345,6 +347,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
                     },
                     output_shutdown_receiver,
                     crate::infra::tq::subscribe_events(),
+                    server_session_action_locks,
                 ),
             )
             .with_graceful_shutdown(async move {
@@ -425,6 +428,7 @@ fn app(
     session_store_watch: SessionStoreWatch,
     output_shutdown_signal: watch::Receiver<bool>,
     tq_events: Option<TqEventSubscription>,
+    session_action_locks: actions::SessionActionLocks,
 ) -> Router {
     let session_store = read_store.clone();
     let user_marker_store = read_store.clone();
@@ -499,6 +503,7 @@ fn app(
         session_store_watch,
         output_shutdown_signal,
         tq_events,
+        session_action_locks,
     )
 }
 
@@ -554,12 +559,13 @@ fn app_with_assets_and_loader_and_restart_signal(
         },
         watch::channel(false).1,
         None,
+        actions::SessionActionLocks::default(),
     )
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "Keep the router dependencies explicit while adding the optional tq event subscription"
+    reason = "Keep router dependencies explicit for tq events and server-scoped action locks"
 )]
 fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     dist: &'static Dir<'static>,
@@ -571,6 +577,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     session_store_watch: SessionStoreWatch,
     output_shutdown_signal: watch::Receiver<bool>,
     tq_events: Option<TqEventSubscription>,
+    session_action_locks: actions::SessionActionLocks,
 ) -> Router {
     let SessionStoreWatch {
         events: session_store_events,
@@ -579,7 +586,6 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     let until_done_session_store_events = session_store_events.resubscribe();
     let enrichment_updates = EnrichmentUpdates::new();
     let resume_pending = actions::PendingSessionResumes::new(enrichment_updates.clone());
-    let session_action_locks = actions::SessionActionLocks::default();
     let session_enrichment = SessionEnrichmentCache::new(enrichment_updates.clone());
     if let Some(tq_events) = tq_events {
         tokio::spawn(forward_tq_events(
@@ -598,6 +604,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             session_action_locks.clone(),
         ))
         .merge(session_state::router(
+            None,
             session_enrichment.clone(),
             session_action_locks.clone(),
         ))
@@ -1023,6 +1030,7 @@ mod tests {
             },
             watch::channel(false).1,
             None,
+            actions::SessionActionLocks::default(),
         )
         .oneshot(request(method, uri, host, origin))
         .await
@@ -1131,6 +1139,7 @@ mod tests {
             },
             shutdown_signal,
             None,
+            actions::SessionActionLocks::default(),
         );
         let response = router
             .oneshot(request(
@@ -1336,6 +1345,7 @@ mod tests {
             },
             watch::channel(false).1,
             None,
+            actions::SessionActionLocks::default(),
         )
         .oneshot(
             Request::builder()
