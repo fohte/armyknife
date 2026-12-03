@@ -34,12 +34,9 @@ fn exit_mode(command: &Commands) -> ExitMode {
     }
 }
 
-async fn run() -> Result<ExitMode> {
-    let Cli { command } = Cli::parse();
-    let exit_mode = exit_mode(&command);
-
-    if !matches!(
-        &command,
+fn should_auto_update(command: &Commands) -> bool {
+    !matches!(
+        command,
         Commands::Update
             | Commands::Completions { .. }
             | Commands::Doctor(_)
@@ -47,11 +44,20 @@ async fn run() -> Result<ExitMode> {
             | Commands::Agent(AgentCommands::Attribution(_))
             | Commands::Agent(AgentCommands::ArchiveDetached(_))
             | Commands::Agent(AgentCommands::Bg(BgCommands::ReminderHook(_)))
-    ) {
+            | Commands::Agent(AgentCommands::Hook(_))
+    )
+}
+
+async fn run() -> Result<ExitMode> {
+    let Cli { command } = Cli::parse();
+    let exit_mode = exit_mode(&command);
+
+    if should_auto_update(&command) {
         // Avoid running the updater twice when `a update` was requested,
         // and skip for completions to keep output clean.
         // Skip for `doctor` so the diagnostic snapshot reflects the current
         // binary rather than the post-update one.
+        // Hooks run for every event, so they must not wait for a synchronous update.
         update::auto_update().await;
     }
 
@@ -78,8 +84,9 @@ async fn run() -> Result<ExitMode> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Commands, ExitMode, exit_mode};
+    use super::{Cli, Commands, ExitMode, exit_mode, should_auto_update};
     use armyknife::commands::agent::{AgentCommands, WatchArgs};
+    use clap::Parser;
     use rstest::rstest;
 
     #[rstest]
@@ -90,5 +97,17 @@ mod tests {
     #[case::other_command(Commands::Update, ExitMode::RuntimeShutdown)]
     fn test_exit_mode(#[case] command: Commands, #[case] expected: ExitMode) {
         assert_eq!(exit_mode(&command), expected);
+    }
+
+    #[rstest]
+    #[case::agent_hook(&["a", "agent", "hook", "stop"], false)]
+    #[case::config_command(&["a", "config", "get", "sample"], true)]
+    #[case::update_command(&["a", "update"], false)]
+    fn test_should_auto_update(#[case] argv: &[&str], #[case] expected: bool) {
+        let command = Cli::try_parse_from(argv)
+            .expect("command line should parse")
+            .command;
+
+        assert_eq!(should_auto_update(&command), expected);
     }
 }
