@@ -21,6 +21,7 @@ mod rewind;
 mod security;
 mod session_enrichment;
 mod session_id;
+mod session_restart;
 mod session_state;
 mod session_store_watcher;
 mod sessions;

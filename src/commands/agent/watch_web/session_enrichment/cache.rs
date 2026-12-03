@@ -525,6 +525,7 @@ mod tests {
                 title: title.into(),
                 state: PrState::Open,
                 url: url.into(),
+                merged_at: None,
             },
             ci_state: PrCiState::Successful,
             head_sha: Some("sample-head".to_string()),

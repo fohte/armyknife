@@ -2,15 +2,26 @@ use std::cmp::Ordering;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 
 use anyhow::{Context, Result};
 
 use super::lock::FileLock;
 use crate::shared::dirs;
 
+mod installed;
+mod location;
+
+pub(in crate::shared::update) use installed::{
+    files_equal, installed_version, verified_installed_version,
+};
+pub(super) use location::{
+    install_location, record_active_install_location, record_install_location,
+    record_pending_install_location,
+};
+
 const BIN_NAME: &str = "a";
 const PREVIOUS_VERSIONS_TO_KEEP: usize = 3;
+const REPLACED_DIR: &str = ".replaced";
 
 pub(super) fn versions_dir() -> Result<PathBuf> {
     dirs::armyknife_state_dir()
@@ -38,28 +49,50 @@ pub(super) fn versioned_binary_path(root: &Path, version: &str) -> Result<PathBu
         .join(format!("{BIN_NAME}{}", std::env::consts::EXE_SUFFIX)))
 }
 
-pub(super) fn installed_version(executable: &Path) -> Result<String> {
-    let output = crate::shared::command::new(executable)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .output()
-        .with_context(|| {
-            format!(
-                "failed to read installed version from {}",
-                executable.display()
-            )
-        })?;
-    anyhow::ensure!(
-        output.status.success(),
-        "failed to read installed version from {}",
-        executable.display()
-    );
-    let output = String::from_utf8_lossy(&output.stdout);
-    let version = output
-        .split_whitespace()
-        .last()
-        .context("installed binary returned an invalid version string")?;
-    Ok(validate_version(version)?.to_owned())
+pub(super) fn replaced_binary_path(root: &Path) -> PathBuf {
+    root.join(REPLACED_DIR)
+        .join(format!("{BIN_NAME}{}", std::env::consts::EXE_SUFFIX))
+}
+
+pub(super) fn is_kept_executable(root: &Path, executable: &Path) -> Result<bool> {
+    let canonical_root = match fs::canonicalize(root) {
+        Ok(path) => path,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to resolve {}", root.display()));
+        }
+    };
+    let canonical_executable = canonicalize_allow_missing(executable)?;
+    Ok(canonical_executable.starts_with(canonical_root))
+}
+
+fn canonicalize_allow_missing(path: &Path) -> Result<PathBuf> {
+    let mut existing = path.to_owned();
+    let mut missing = Vec::new();
+    loop {
+        match fs::canonicalize(&existing) {
+            Ok(mut canonical) => {
+                for component in missing.into_iter().rev() {
+                    canonical.push(component);
+                }
+                return Ok(canonical);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let Some(file_name) = existing.file_name() else {
+                    return Err(error)
+                        .with_context(|| format!("failed to resolve {}", path.display()));
+                };
+                missing.push(file_name.to_owned());
+                if !existing.pop() {
+                    return Err(error)
+                        .with_context(|| format!("failed to resolve {}", path.display()));
+                }
+            }
+            Err(error) => {
+                return Err(error).with_context(|| format!("failed to resolve {}", path.display()));
+            }
+        }
+    }
 }
 
 pub(super) struct UpdateLock {
@@ -146,7 +179,7 @@ fn sort_versions_descending(versions: &mut Vec<String>) -> Result<()> {
     Ok(())
 }
 
-fn stored_versions(root: &Path) -> Result<Vec<String>> {
+pub(super) fn stored_versions(root: &Path) -> Result<Vec<String>> {
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -208,6 +241,7 @@ pub(super) fn prune_versions(
     for entry in entries {
         let entry = entry?;
         if entry.file_type()?.is_dir()
+            && entry.file_name().to_str() != Some(REPLACED_DIR)
             && !entry
                 .file_name()
                 .to_str()
@@ -232,8 +266,8 @@ mod tests {
     use rstest::rstest;
 
     use super::{
-        UpdateLock, copy_executable_atomically, prune_versions, retained_versions,
-        validate_version, versioned_binary_path,
+        UpdateLock, copy_executable_atomically, is_kept_executable, prune_versions,
+        retained_versions, validate_version, versioned_binary_path,
     };
 
     #[rstest]
@@ -242,6 +276,25 @@ mod tests {
     #[case::path_traversal("../sample", None)]
     fn validates_version_path_components(#[case] value: &str, #[case] expected: Option<&str>) {
         assert_eq!(validate_version(value).ok(), expected);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn detects_kept_executable_under_a_symlinked_state_directory() {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("state");
+        let root = state.join("versions").join("target");
+        let kept = versioned_binary_path(&root, "1.2.2").unwrap();
+        fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        fs::write(&kept, b"kept").unwrap();
+        let state_alias = directory.path().join("state-alias");
+        symlink(&state, &state_alias).unwrap();
+        let alias_root = state_alias.join("versions").join("target");
+        let alias_kept = versioned_binary_path(&alias_root, "1.2.2").unwrap();
+
+        assert!(is_kept_executable(&alias_root, &alias_kept).unwrap());
     }
 
     fn write_version(root: &Path, version: &str) {

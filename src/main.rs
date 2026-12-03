@@ -11,13 +11,14 @@ static PROCESS_FAILURE_RECORDED: AtomicBool = AtomicBool::new(false);
 
 #[tokio::main]
 async fn main() {
+    shared::log::init();
+    shared::update::record_active_install_location();
     install_panic_hook();
     let (command, command_kind) = match parse_command() {
         Ok(parsed) => parsed,
         Err(error) => {
             shared::run_journal::install_signal_handlers(false);
             shared::run_journal::start("cli-parse");
-            shared::log::init();
             shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), None);
             if matches!(
                 error.kind(),
@@ -33,7 +34,6 @@ async fn main() {
     let watch_web = matches!(&command, Commands::Agent(AgentCommands::WatchWeb(_)));
     shared::run_journal::install_signal_handlers(watch_web);
     shared::run_journal::start(&command_kind);
-    shared::log::init();
     match run(command).await {
         Ok((mode, track_exit)) => {
             if track_exit {

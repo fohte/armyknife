@@ -670,11 +670,11 @@ function scrollMessageGapIntoView() {
 
 async function waitForState(condition: () => boolean) {
   const deadline = Date.now() + 1000
-  await act(async () => {
-    while (!condition() && Date.now() < deadline) {
+  while (!condition() && Date.now() < deadline) {
+    await act(async () => {
       await new Promise((resolve) => window.setTimeout(resolve, 10))
-    }
-  })
+    })
+  }
   return condition()
 }
 
@@ -12408,21 +12408,25 @@ it('shows a server attachment validation error and retains the rejected attachme
       status,
       headers: { 'Content-Type': 'application/json' },
     })
-  const fetcher = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(jsonResponse(messagesResponse([])))
-    .mockResolvedValueOnce(
-      jsonResponse({
-        message: true,
-        answerQuestion: false,
-        interrupt: false,
-        openInTerminal: true,
-        rewind: false,
-      }),
-    )
-    .mockResolvedValueOnce(
-      jsonResponse({ error: 'file attachment data is invalid' }, 400),
-    )
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
+    if (requestUrl(input).endsWith('/actions')) {
+      return Promise.resolve(
+        jsonResponse({
+          message: true,
+          answerQuestion: false,
+          interrupt: false,
+          openInTerminal: true,
+          rewind: false,
+        }),
+      )
+    }
+    if (init?.method === 'POST') {
+      return Promise.resolve(
+        jsonResponse({ error: 'file attachment data is invalid' }, 400),
+      )
+    }
+    return Promise.resolve(jsonResponse(messagesResponse([])))
+  })
   vi.stubGlobal('fetch', fetcher)
   root = createRoot(container)
   act(() => {
@@ -12438,8 +12442,9 @@ it('shows a server attachment validation error and retains the rejected attachme
   expect(
     await waitForState(
       () =>
-        container.querySelector<HTMLTextAreaElement>('textarea')?.disabled ===
-        false,
+        container
+          .querySelector('.conversation-composer')
+          ?.getAttribute('data-actions-settled') === 'true',
     ),
   ).toBe(true)
 

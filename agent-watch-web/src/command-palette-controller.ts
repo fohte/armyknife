@@ -87,6 +87,20 @@ export function useCommandPaletteController({
     },
     [runOperation, setError],
   )
+  const restartSession = useCallback(
+    async (sessionId: string) => {
+      const result = await runOperation({ type: 'restart', sessionId })
+      result.match(
+        () => {
+          setError(null)
+        },
+        (error) => {
+          setError(error.message || 'Could not restart the session.')
+        },
+      )
+    },
+    [runOperation, setError],
+  )
   const closeDoneSessions = useCallback(
     async (sessionsToClose: readonly Session[], keepWorktree = false) => {
       const seenSessionIds = new Set<string>()
@@ -317,6 +331,7 @@ export function useCommandPaletteController({
     openMessageInInbox,
     openTodaySession,
     focusSession,
+    restartSession,
     pendingFocusSessionId,
     closeDoneSessions,
     toggleToday,

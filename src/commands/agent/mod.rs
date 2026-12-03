@@ -50,6 +50,7 @@ mod session_store_event;
 pub(crate) mod session_title;
 mod signal;
 mod status;
+mod stop;
 pub(crate) mod store;
 mod sweep;
 #[cfg(test)]
