@@ -69,6 +69,13 @@ enum TerminationSignal {
 }
 
 #[cfg(unix)]
+#[derive(Clone, Copy)]
+enum SignalDisposition {
+    Ignored,
+    Other,
+}
+
+#[cfg(unix)]
 impl TerminationSignal {
     const fn number(self) -> i32 {
         match self {
@@ -98,7 +105,7 @@ pub fn start(command: &str) {
     );
 }
 
-/// Records termination signals before restoring their default process behavior.
+/// Records termination signals without replacing inherited ignore dispositions.
 pub fn install_signal_handlers(watch_web: bool) {
     #[cfg(unix)]
     install_unix_signal_handlers(watch_web);
@@ -107,10 +114,10 @@ pub fn install_signal_handlers(watch_web: bool) {
     let _ = watch_web;
 }
 
-/// Restores OS defaults before Tokio waits for remaining blocking tasks during shutdown.
+/// Restores registered dispositions before Tokio waits for remaining blocking tasks during shutdown.
 pub fn restore_default_signal_handlers() {
     #[cfg(unix)]
-    restore_default_signal_handlers_with(|signal, handler| {
+    restore_default_signal_handlers_with(read_signal_disposition, |signal, handler| {
         // SAFETY: SIG_DFL is the OS default action for these supported signals.
         unsafe { libc::signal(signal, handler) }
     });
@@ -118,10 +125,14 @@ pub fn restore_default_signal_handlers() {
 
 #[cfg(unix)]
 fn restore_default_signal_handlers_with(
+    mut get_disposition: impl FnMut(i32) -> std::io::Result<SignalDisposition>,
     mut restore_default: impl FnMut(i32, libc::sighandler_t) -> libc::sighandler_t,
 ) {
     for signal in TERMINATION_SIGNALS {
         let signal_number = signal.number();
+        if !should_register_signal_handler_with(signal_number, &mut get_disposition) {
+            continue;
+        }
         if restore_default(signal_number, libc::SIG_DFL) == libc::SIG_ERR {
             tracing::warn!(
                 signal = signal_number,
@@ -130,6 +141,57 @@ fn restore_default_signal_handlers_with(
             );
         }
     }
+}
+
+#[cfg(unix)]
+fn for_each_non_ignored_termination_signal(
+    mut get_disposition: impl FnMut(i32) -> std::io::Result<SignalDisposition>,
+    mut register: impl FnMut(TerminationSignal),
+) {
+    for signal in TERMINATION_SIGNALS {
+        if should_register_signal_handler_with(signal.number(), &mut get_disposition) {
+            register(signal);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn should_register_signal_handler_with(
+    signal: i32,
+    mut get_disposition: impl FnMut(i32) -> std::io::Result<SignalDisposition>,
+) -> bool {
+    match get_disposition(signal) {
+        Ok(SignalDisposition::Ignored) => false,
+        Ok(SignalDisposition::Other) => true,
+        Err(error) => {
+            tracing::warn!(signal, %error, "failed to inspect signal disposition");
+            false
+        }
+    }
+}
+
+#[cfg(unix)]
+fn read_signal_disposition(signal: i32) -> std::io::Result<SignalDisposition> {
+    let mut action = std::mem::MaybeUninit::<libc::sigaction>::zeroed();
+    // SAFETY: A null `act` requests a read-only query, and `action` is a valid output pointer.
+    let result = unsafe { libc::sigaction(signal, std::ptr::null(), action.as_mut_ptr()) };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+
+    // SAFETY: Successful `sigaction` initializes the old action output.
+    let action = unsafe { action.assume_init() };
+    Ok(if action.sa_sigaction == libc::SIG_IGN {
+        SignalDisposition::Ignored
+    } else {
+        SignalDisposition::Other
+    })
+}
+
+/// Avoids replacing an inherited ignore disposition in Watch Web's signal listener.
+#[cfg(unix)]
+pub(crate) fn should_register_unix_signal_handler(signal: i32) -> bool {
+    should_register_signal_handler_with(signal, read_signal_disposition)
 }
 
 #[cfg(unix)]
@@ -142,21 +204,21 @@ fn install_unix_signal_handlers(watch_web: bool) {
         WATCH_WEB_SIGNAL_READINESS.store(0, Ordering::Release);
     }
 
-    let signal_streams = TERMINATION_SIGNALS
-        .into_iter()
-        .filter_map(|termination_signal| {
-            let signal_stream = tokio::signal::unix::signal(termination_signal.kind()).ok()?;
-            Some(
-                stream::unfold(signal_stream, move |mut signal_stream| async move {
-                    signal_stream
-                        .recv()
-                        .await
-                        .map(|()| (termination_signal.number(), signal_stream))
-                })
-                .boxed(),
-            )
-        })
-        .collect::<Vec<_>>();
+    let mut signal_streams = Vec::new();
+    for_each_non_ignored_termination_signal(read_signal_disposition, |termination_signal| {
+        let Ok(signal_stream) = tokio::signal::unix::signal(termination_signal.kind()) else {
+            return;
+        };
+        signal_streams.push(
+            stream::unfold(signal_stream, move |mut signal_stream| async move {
+                signal_stream
+                    .recv()
+                    .await
+                    .map(|()| (termination_signal.number(), signal_stream))
+            })
+            .boxed(),
+        );
+    });
     if signal_streams.is_empty() {
         return;
     }
@@ -502,9 +564,10 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        PANIC_EXIT_CODE, RunMetadata, error_fingerprint, finish_error_with_state,
-        finish_exit_code_with_active, finish_panic_with_state, finish_signal_with_state,
-        finish_usage_with_active, is_network_error, record_exec_handoff_with_state,
+        PANIC_EXIT_CODE, RunMetadata, SignalDisposition, TerminationSignal, error_fingerprint,
+        finish_error_with_state, finish_exit_code_with_active, finish_panic_with_state,
+        finish_signal_with_state, finish_usage_with_active,
+        for_each_non_ignored_termination_signal, is_network_error, record_exec_handoff_with_state,
         restore_default_signal_handlers_with, should_reraise_signal, start_with_config,
     };
 
@@ -921,20 +984,52 @@ mod tests {
 
     #[cfg(unix)]
     #[rstest]
-    fn restores_all_registered_signal_defaults() {
-        let mut actual = Vec::new();
-        restore_default_signal_handlers_with(|signal, handler| {
-            actual.push((signal, handler));
-            libc::SIG_DFL
-        });
-
-        assert_eq!(
-            actual,
-            vec![
-                (libc::SIGINT, libc::SIG_DFL),
-                (libc::SIGTERM, libc::SIG_DFL),
-                (libc::SIGHUP, libc::SIG_DFL),
-            ],
+    #[case::ignored_interrupt(
+        libc::SIGINT,
+        vec![libc::SIGTERM, libc::SIGHUP]
+    )]
+    #[case::ignored_termination(
+        libc::SIGTERM,
+        vec![libc::SIGINT, libc::SIGHUP]
+    )]
+    #[case::ignored_hangup(
+        libc::SIGHUP,
+        vec![libc::SIGINT, libc::SIGTERM]
+    )]
+    fn preserves_ignored_signal_dispositions(
+        #[case] ignored_signal: i32,
+        #[case] expected_signals: Vec<i32>,
+    ) {
+        let mut installed = Vec::new();
+        for_each_non_ignored_termination_signal(
+            |signal| {
+                Ok(if signal == ignored_signal {
+                    SignalDisposition::Ignored
+                } else {
+                    SignalDisposition::Other
+                })
+            },
+            |signal| installed.push(signal.number()),
         );
+        let mut actual = Vec::new();
+        restore_default_signal_handlers_with(
+            |signal| {
+                Ok(if signal == ignored_signal {
+                    SignalDisposition::Ignored
+                } else {
+                    SignalDisposition::Other
+                })
+            },
+            |signal, handler| {
+                actual.push((signal, handler));
+                libc::SIG_DFL
+            },
+        );
+        let expected_restored = expected_signals
+            .iter()
+            .map(|signal| (*signal, libc::SIG_DFL))
+            .collect::<Vec<_>>();
+
+        assert_eq!((installed, actual), (expected_signals, expected_restored));
     }
 }

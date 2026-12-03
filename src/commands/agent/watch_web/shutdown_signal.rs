@@ -2,44 +2,56 @@ use std::future::Future;
 
 pub(super) async fn process_shutdown_signal() {
     let mut terminate =
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(signal) => signal,
-            Err(error) => {
-                tracing::warn!(%error, "failed to listen for termination signal");
-                return std::future::pending::<()>().await;
-            }
-        };
-    crate::shared::run_journal::mark_watch_web_signal_handler_ready(libc::SIGTERM);
+        listen_for_shutdown_signal(libc::SIGTERM, tokio::signal::unix::SignalKind::terminate());
     let mut interrupt =
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()) {
-            Ok(signal) => {
-                crate::shared::run_journal::mark_watch_web_signal_handler_ready(libc::SIGINT);
-                Some(signal)
-            }
-            Err(error) => {
-                tracing::warn!(%error, "failed to listen for interrupt signal");
-                None
-            }
-        };
-    let interrupt_signal = async {
-        if let Some(interrupt) = &mut interrupt {
-            if interrupt.recv().await.is_none() {
-                std::future::pending::<()>().await
-            }
-        } else {
-            std::future::pending::<()>().await
-        }
-    };
+        listen_for_shutdown_signal(libc::SIGINT, tokio::signal::unix::SignalKind::interrupt());
     process_shutdown_signal_with(
-        interrupt_signal,
-        async {
-            if terminate.recv().await.is_none() {
-                std::future::pending::<()>().await
-            }
-        },
+        wait_for_signal(&mut interrupt),
+        wait_for_signal(&mut terminate),
         crate::shared::run_journal::finish_graceful_signal,
     )
     .await;
+}
+
+fn listen_for_shutdown_signal(
+    signal_number: i32,
+    kind: tokio::signal::unix::SignalKind,
+) -> Option<tokio::signal::unix::Signal> {
+    match register_signal_if_allowed(
+        signal_number,
+        crate::shared::run_journal::should_register_unix_signal_handler,
+        || tokio::signal::unix::signal(kind),
+    ) {
+        Ok(Some(signal)) => {
+            crate::shared::run_journal::mark_watch_web_signal_handler_ready(signal_number);
+            Some(signal)
+        }
+        Ok(None) => None,
+        Err(error) => {
+            tracing::warn!(signal = signal_number, %error, "failed to listen for shutdown signal");
+            None
+        }
+    }
+}
+
+fn register_signal_if_allowed<T, E>(
+    signal_number: i32,
+    should_register: impl FnOnce(i32) -> bool,
+    register: impl FnOnce() -> Result<T, E>,
+) -> Result<Option<T>, E> {
+    if !should_register(signal_number) {
+        return Ok(None);
+    }
+    register().map(Some)
+}
+
+async fn wait_for_signal(signal: &mut Option<tokio::signal::unix::Signal>) {
+    let Some(signal) = signal else {
+        return std::future::pending::<()>().await;
+    };
+    if signal.recv().await.is_none() {
+        std::future::pending::<()>().await;
+    }
 }
 
 async fn process_shutdown_signal_with(
@@ -60,7 +72,22 @@ mod tests {
 
     use rstest::rstest;
 
-    use super::process_shutdown_signal_with;
+    use super::{process_shutdown_signal_with, register_signal_if_allowed};
+
+    #[test]
+    fn leaves_ignored_shutdown_signals_unregistered() {
+        let mut registration_attempts = 0;
+        let actual = register_signal_if_allowed(
+            libc::SIGINT,
+            |_| false,
+            || {
+                registration_attempts += 1;
+                Ok::<_, ()>(())
+            },
+        );
+
+        assert_eq!((actual, registration_attempts), (Ok(None), 0));
+    }
 
     #[cfg(unix)]
     #[rstest]
