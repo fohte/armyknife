@@ -152,6 +152,7 @@ function WorkspaceProbe({
     workTypeNavLabels: {},
     pendingFocusSessionId: null,
     closeConfirmationSession: confirmationSession,
+    closeConfirmationChildren: [],
     discardConfirmation,
   }
   const actions: AppWorkspaceProps['actions'] = {

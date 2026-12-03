@@ -25,6 +25,9 @@ export function requestFor(operation: SessionOperation) {
         body: {
           keepWorktree: operation.keepWorktree,
           ...(operation.stopAndClose === true ? { stopAndClose: true } : {}),
+          ...(operation.closeChildren === undefined
+            ? {}
+            : { closeChildren: operation.closeChildren }),
           ...(operation.discard === undefined
             ? {}
             : { discard: operation.discard }),
