@@ -43,11 +43,19 @@ struct JournalEntry<'a> {
 
 /// Starts recording a release build's command run. Journal failures never affect the command.
 pub fn start(command: &str) {
-    if !crate::shared::dirs::is_release_build() {
+    start_with_config(
+        command,
+        crate::shared::dirs::is_release_build(),
+        crate::shared::dirs::armyknife_state_dir(),
+    );
+}
+
+fn start_with_config(command: &str, release_build: bool, state_dir: Option<PathBuf>) {
+    if !release_build {
         return;
     }
 
-    let Some(state_dir) = crate::shared::dirs::armyknife_state_dir() else {
+    let Some(state_dir) = state_dir else {
         return;
     };
     let journal_path = state_dir.join("run-journal.jsonl");
@@ -88,7 +96,7 @@ pub fn finish_panic(message: &str) {
     finish("panic", Some(message.to_owned()), false);
 }
 
-/// Records an immediate non-zero exit before `std::process::exit` skips destructors.
+/// Records an immediate exit (success for `0`, error otherwise) before `std::process::exit` skips destructors.
 pub fn finish_exit_code(code: i32) {
     if code == 0 {
         finish_success();
@@ -144,11 +152,15 @@ fn entry<'a>(
 }
 
 fn append_entry(path: &Path, entry: &JournalEntry<'_>) -> bool {
+    append_entry_with_limit(path, entry, MAX_JOURNAL_SIZE)
+}
+
+fn append_entry_with_limit(path: &Path, entry: &JournalEntry<'_>, max_size: usize) -> bool {
     let Ok(mut line) = serde_json::to_vec(entry) else {
         return false;
     };
     line.push(b'\n');
-    if line.len() >= MAX_LINE_SIZE {
+    if line.len() >= MAX_LINE_SIZE || line.len() > max_size {
         return false;
     }
 
@@ -158,6 +170,7 @@ fn append_entry(path: &Path, entry: &JournalEntry<'_>) -> bool {
     if fs::create_dir_all(parent).is_err() {
         return false;
     }
+    // Rotation replaces the journal inode, so all processes lock a stable sidecar.
     let lock_path = path.with_extension("jsonl.lock");
     let Ok(lock_file) = OpenOptions::new()
         .create(true)
@@ -171,28 +184,87 @@ fn append_entry(path: &Path, entry: &JournalEntry<'_>) -> bool {
         return false;
     };
 
-    if rotate_if_needed(path, &line).is_err() {
+    if repair_incomplete_tail(path).is_err() || rotate_if_needed(path, &line, max_size).is_err() {
         return false;
     }
 
     let Ok(mut journal) = OpenOptions::new().create(true).append(true).open(path) else {
         return false;
     };
-    matches!(journal.write(&line), Ok(written) if written == line.len())
+    let Ok(original_len) = journal.metadata().map(|metadata| metadata.len()) else {
+        return false;
+    };
+    if matches!(journal.write(&line), Ok(written) if written == line.len()) {
+        true
+    } else {
+        let _ = journal.set_len(original_len);
+        false
+    }
 }
 
-fn rotate_if_needed(path: &Path, new_line: &[u8]) -> std::io::Result<()> {
-    let mut existing = Vec::new();
-    match File::open(path) {
-        Ok(mut file) => file.read_to_end(&mut existing)?,
+fn repair_incomplete_tail(path: &Path) -> std::io::Result<()> {
+    use std::io::{Seek, SeekFrom};
+
+    let mut journal = match OpenOptions::new().read(true).write(true).open(path) {
+        Ok(journal) => journal,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
     };
-    if existing.len().saturating_add(new_line.len()) <= MAX_JOURNAL_SIZE {
+    let size = journal.metadata()?.len();
+    if size == 0 {
         return Ok(());
     }
 
-    let budget = MAX_JOURNAL_SIZE.saturating_sub(new_line.len());
+    let mut last_byte = [0];
+    journal.seek(SeekFrom::Start(size - 1))?;
+    journal.read_exact(&mut last_byte)?;
+    if last_byte[0] == b'\n' {
+        return Ok(());
+    }
+
+    let mut buffer = [0; 4096];
+    let mut end = size;
+    while end > 0 {
+        let start = end.saturating_sub(buffer.len() as u64);
+        let length = (end - start) as usize;
+        journal.seek(SeekFrom::Start(start))?;
+        journal.read_exact(&mut buffer[..length])?;
+        if let Some(last_newline) = buffer[..length].iter().rposition(|byte| *byte == b'\n') {
+            journal.set_len(start + last_newline as u64 + 1)?;
+            return Ok(());
+        }
+        end = start;
+    }
+    journal.set_len(0)
+}
+
+fn rotate_if_needed(path: &Path, new_line: &[u8], max_size: usize) -> std::io::Result<()> {
+    let existing_size = match fs::metadata(path) {
+        Ok(metadata) => metadata.len(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if existing_size.saturating_add(new_line.len() as u64) <= max_size as u64 {
+        return Ok(());
+    }
+
+    let mut existing = Vec::new();
+    File::open(path)?.read_to_end(&mut existing)?;
+    let retained = retain_recent_rows(&existing, new_line.len(), max_size);
+
+    let temporary_path = path.with_extension("jsonl.tmp");
+    let mut temporary = OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .open(&temporary_path)?;
+    temporary.write_all(&retained)?;
+    drop(temporary);
+    fs::rename(temporary_path, path)
+}
+
+fn retain_recent_rows(existing: &[u8], new_line_len: usize, max_size: usize) -> Vec<u8> {
+    let budget = max_size.saturating_sub(new_line_len);
     let mut retained_lines = Vec::new();
     let mut retained_size = 0;
     for line in existing.split_inclusive(|byte| *byte == b'\n').rev() {
@@ -202,18 +274,11 @@ fn rotate_if_needed(path: &Path, new_line: &[u8]) -> std::io::Result<()> {
         retained_lines.push(line);
         retained_size += line.len();
     }
-
-    let temporary_path = path.with_extension("jsonl.tmp");
-    let mut temporary = OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .open(&temporary_path)?;
-    for line in retained_lines.iter().rev() {
-        temporary.write_all(line)?;
+    let mut retained = Vec::with_capacity(retained_size);
+    for line in retained_lines.into_iter().rev() {
+        retained.extend_from_slice(line);
     }
-    drop(temporary);
-    fs::rename(temporary_path, path)
+    retained
 }
 
 fn error_fingerprint(message: &str) -> String {
@@ -300,21 +365,21 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        MAX_JOURNAL_SIZE, RunMetadata, append_entry, entry, error_fingerprint, is_network_error,
+        RunMetadata, append_entry_with_limit, entry, error_fingerprint, finish_error,
+        is_network_error, start_with_config,
     };
 
     #[fixture]
-    fn journal() -> (TempDir, RunMetadata) {
-        let tempdir = TempDir::new().expect("temporary directory should be created");
-        let path = tempdir.path().join("run-journal.jsonl");
-        (
-            tempdir,
-            RunMetadata {
-                command: "agent peer list".to_owned(),
-                version: "0.0.0".to_owned(),
-                journal_path: path,
-            },
-        )
+    fn tempdir() -> TempDir {
+        TempDir::new().expect("temporary directory should be created")
+    }
+
+    fn metadata(state_dir: &TempDir, command: &str) -> RunMetadata {
+        RunMetadata {
+            command: command.to_owned(),
+            version: "0.0.0".to_owned(),
+            journal_path: state_dir.path().join("run-journal.jsonl"),
+        }
     }
 
     #[rstest]
@@ -351,24 +416,12 @@ mod tests {
     }
 
     #[rstest]
-    fn appends_start_and_finish_as_jsonl_entries(journal: (TempDir, RunMetadata)) {
-        let (_tempdir, metadata) = journal;
-        assert!(append_entry(
-            &metadata.journal_path,
-            &entry(&metadata, "start", None, None, None),
-        ));
-        assert!(append_entry(
-            &metadata.journal_path,
-            &entry(
-                &metadata,
-                "finish",
-                Some("error"),
-                Some("request failed".to_owned()),
-                Some(false),
-            ),
-        ));
+    fn appends_start_and_finish_as_jsonl_entries(tempdir: TempDir) {
+        let state_dir = tempdir.path().to_path_buf();
+        start_with_config("agent peer list", true, Some(state_dir.clone()));
+        finish_error(&anyhow::anyhow!("request failed 404 at /example/cache"));
 
-        let mut actual = fs::read_to_string(&metadata.journal_path)
+        let mut actual = fs::read_to_string(state_dir.join("run-journal.jsonl"))
             .expect("journal should be readable")
             .lines()
             .map(|line| serde_json::from_str::<Value>(line).expect("each row should be JSON"))
@@ -379,6 +432,7 @@ mod tests {
                 .expect("journal row should be an object");
             row.insert("pid".to_owned(), json!(0));
             row.insert("timestamp_ms".to_owned(), json!(0));
+            row.insert("version".to_owned(), json!("<version>"));
         }
 
         assert_eq!(
@@ -388,7 +442,7 @@ mod tests {
                     "schema_version": 1,
                     "event": "start",
                     "pid": 0,
-                    "version": "0.0.0",
+                    "version": "<version>",
                     "command": "agent peer list",
                     "timestamp_ms": 0,
                     "result": null,
@@ -399,11 +453,11 @@ mod tests {
                     "schema_version": 1,
                     "event": "finish",
                     "pid": 0,
-                    "version": "0.0.0",
+                    "version": "<version>",
                     "command": "agent peer list",
                     "timestamp_ms": 0,
                     "result": "error",
-                    "error_fingerprint": "request failed",
+                    "error_fingerprint": "request failed <number> at <path>",
                     "is_network_error": false,
                 }),
             ],
@@ -411,22 +465,81 @@ mod tests {
     }
 
     #[rstest]
-    fn rotates_old_rows_before_the_journal_size_limit(journal: (TempDir, RunMetadata)) {
-        let (_tempdir, metadata) = journal;
-        fs::write(&metadata.journal_path, vec![b'x'; MAX_JOURNAL_SIZE + 1])
-            .expect("oversized journal should be written");
+    fn rotates_old_rows_and_keeps_the_recent_valid_row(tempdir: TempDir) {
+        let old = metadata(&tempdir, "agent peer old");
+        let recent = metadata(&tempdir, "agent peer recent");
+        let current = metadata(&tempdir, "agent peer current");
+        let old_line = [
+            serde_json::to_vec(&entry(&old, "start", None, None, None))
+                .expect("old row should serialize"),
+            vec![b'\n'],
+        ]
+        .concat();
+        let recent_line = [
+            serde_json::to_vec(&entry(&recent, "finish", Some("ok"), None, Some(false)))
+                .expect("recent row should serialize"),
+            vec![b'\n'],
+        ]
+        .concat();
+        let current_entry = entry(&current, "start", None, None, None);
+        let current_line = [
+            serde_json::to_vec(&current_entry).expect("new row should serialize"),
+            vec![b'\n'],
+        ]
+        .concat();
+        let existing = [old_line, recent_line.clone()].concat();
+        fs::write(&old.journal_path, existing).expect("old rows should be written");
+        let max_size = recent_line.len() + current_line.len();
 
-        assert!(append_entry(
-            &metadata.journal_path,
-            &entry(&metadata, "start", None, None, None),
+        assert!(append_entry_with_limit(
+            &old.journal_path,
+            &current_entry,
+            max_size,
         ));
 
-        let journal = fs::read(&metadata.journal_path).expect("journal should be readable");
-        assert!(journal.len() <= MAX_JOURNAL_SIZE);
         assert_eq!(
-            serde_json::from_slice::<Value>(&journal[..journal.len() - 1])
-                .expect("retained row should be valid JSON")["event"],
-            "start",
+            fs::read(&old.journal_path).expect("journal should be readable"),
+            [recent_line, current_line].concat(),
+        );
+    }
+
+    #[rstest]
+    fn removes_an_incomplete_tail_before_appending(tempdir: TempDir) {
+        let previous = metadata(&tempdir, "agent peer previous");
+        let current = metadata(&tempdir, "agent peer current");
+        let previous_line = [
+            serde_json::to_vec(&entry(&previous, "start", None, None, None))
+                .expect("previous row should serialize"),
+            vec![b'\n'],
+        ]
+        .concat();
+        let current_entry = entry(
+            &current,
+            "finish",
+            Some("error"),
+            Some("interrupted".to_owned()),
+            Some(false),
+        );
+        let current_line = [
+            serde_json::to_vec(&current_entry).expect("new row should serialize"),
+            vec![b'\n'],
+        ]
+        .concat();
+        fs::write(
+            &previous.journal_path,
+            [previous_line.clone(), b"{\"partial\"".to_vec()].concat(),
+        )
+        .expect("incomplete journal tail should be written");
+
+        assert!(append_entry_with_limit(
+            &previous.journal_path,
+            &current_entry,
+            previous_line.len() + current_line.len(),
+        ));
+
+        assert_eq!(
+            fs::read(&previous.journal_path).expect("journal should be readable"),
+            [previous_line, current_line].concat(),
         );
     }
 }

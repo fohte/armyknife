@@ -16,6 +16,7 @@ async fn main() {
         Ok(parsed) => parsed,
         Err(error) => {
             shared::run_journal::start("cli-parse");
+            shared::log::init();
             shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), None);
             if matches!(
                 error.kind(),
@@ -125,8 +126,18 @@ fn should_auto_update_for_build(command: &Commands, release_build: bool) -> bool
 }
 
 fn parse_command() -> std::result::Result<(Commands, String), clap::Error> {
-    let mut command = Cli::command();
-    let matches = command.clone().try_get_matches()?;
+    parse_command_from(Cli::command(), std::env::args_os())
+}
+
+fn parse_command_from<I, T>(
+    command: Command,
+    arguments: I,
+) -> std::result::Result<(Commands, String), clap::Error>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString> + Clone,
+{
+    let matches = command.clone().try_get_matches_from(arguments)?;
     let mut command_names = Vec::new();
     collect_command_names(&command, &matches, &mut command_names);
     let cli = Cli::from_arg_matches(&matches)?;
@@ -180,11 +191,11 @@ async fn run(command: Commands) -> Result<(ExitMode, bool)> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Cli, Commands, ExitMode, exit_mode, should_auto_update_for_build,
+        Cli, Commands, ExitMode, exit_mode, parse_command_from, should_auto_update_for_build,
         should_record_process_failure,
     };
     use armyknife::commands::agent::{AgentCommands, WatchArgs};
-    use clap::Parser;
+    use clap::{CommandFactory, Parser};
     use rstest::rstest;
     use std::sync::atomic::AtomicBool;
 
@@ -252,5 +263,20 @@ mod tests {
                     force: true,
                 })
         );
+    }
+
+    #[rstest]
+    #[case::canonical_agent_name(&["a", "agent", "peer", "list"], "agent peer list")]
+    #[case::agent_alias(&["a", "cc", "peer", "list"], "agent peer list")]
+    fn resolves_canonical_nested_command_names(#[case] argv: &[&str], #[case] expected: &str) {
+        let arguments = argv
+            .iter()
+            .map(std::ffi::OsString::from)
+            .collect::<Vec<_>>();
+        let command_kind = parse_command_from(Cli::command(), arguments)
+            .map(|(_, command_kind)| command_kind)
+            .expect("nested command should parse");
+
+        assert_eq!(command_kind, expected);
     }
 }
