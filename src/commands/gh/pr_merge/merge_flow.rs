@@ -2,6 +2,7 @@ use anyhow::{Context, bail};
 
 use crate::infra::github::{AsyncMergeFallback, AsyncMergeResult, PrState};
 
+use super::cli_merge_aftercare::pr_merge_hook_env;
 use super::{
     MergeOutcome, PrMergeClient, PrSnapshot, ensure_pr_is_open_and_safe, unmerged_lower_pr,
 };
@@ -52,7 +53,7 @@ pub(super) async fn run_merge_with_expected_head(
     };
 
     let pr_number_string = pr_number.to_string();
-    let hook_env = super::pr_merge_hook_env(
+    let hook_env = pr_merge_hook_env(
         &pr_number_string,
         owner,
         repo,
