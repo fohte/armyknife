@@ -2220,6 +2220,9 @@ it('clears the missing linked message notice when switching sessions', async () 
     sessions: [firstSession, secondSession],
   })
   await flushAppUpdates()
+  const missingNoticeBeforeSwitch =
+    container.querySelector('.conversation-link-missing-notice')?.textContent ??
+    null
 
   window.history.pushState(
     null,
@@ -2232,6 +2235,7 @@ it('clears the missing linked message notice when switching sessions', async () 
   await flushAppUpdates()
 
   const snapshot = () => ({
+    missingNoticeBeforeSwitch,
     secondSessionMessage:
       container.querySelector(
         `[data-message-id="${secondMessage.id}"] .markdown-message`,
@@ -2242,6 +2246,8 @@ it('clears the missing linked message notice when switching sessions', async () 
     url: window.location.search,
   })
   expect(snapshot()).toEqual({
+    missingNoticeBeforeSwitch:
+      'The linked message is no longer in this sessionShowing the latest messages.',
     secondSessionMessage: 'Message in the second session.',
     missingMessageNotice: null,
     url: '?session=fixture-second-session&screen=conversation',
@@ -2279,6 +2285,7 @@ it('retries a failed message lookup when the same link is opened again', async (
     stableDigest: 'fixture-retry-message-digest',
   }
   let aroundRequestCount = 0
+  let latestPollCount = 0
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
     if (url.endsWith(`/messages?around=${linkedMessageId}`)) {
@@ -2302,6 +2309,7 @@ it('retries a failed message lookup when the same link is opened again', async (
       return Promise.resolve(jsonResponse(latestResponse))
     }
     if (url.includes('stableDigest=fixture-retry-message-digest')) {
+      latestPollCount += 1
       return Promise.resolve(jsonResponse(latestResponse))
     }
     if (url === '/api/sessions/fixture-session/actions') {
@@ -2332,6 +2340,7 @@ it('retries a failed message lookup when the same link is opened again', async (
   })
   await flushAppUpdates()
   const aroundRequestCountAfterPoll = aroundRequestCount
+  const latestPollObserved = latestPollCount > 0
   const alertAfterPoll =
     container.querySelector('[role="alert"]')?.textContent ?? null
 
@@ -2343,6 +2352,7 @@ it('retries a failed message lookup when the same link is opened again', async (
 
   const snapshot = () => ({
     aroundRequestCountAfterPoll,
+    latestPollObserved,
     alertAfterPoll,
     aroundRequestCount,
     linkedMessageVisible:
@@ -2357,6 +2367,7 @@ it('retries a failed message lookup when the same link is opened again', async (
   })
   expect(snapshot()).toEqual({
     aroundRequestCountAfterPoll: 1,
+    latestPollObserved: true,
     alertAfterPoll:
       'Could not open the linked message. Reopen the link to retry.',
     aroundRequestCount: 2,
@@ -2623,6 +2634,19 @@ it.each([{ mobile: false }, { mobile: true }])(
       }
     }
     const afterPoll = polledState()
+    const pollDiagnostics = {
+      messageRequests: fetcher.mock.calls
+        .map(([input]) => requestUrl(input))
+        .filter((url) => url.includes('/messages?'))
+        .slice(-8),
+      renderedMessageIds: Array.from(
+        container.querySelectorAll('.conversation-scroll [data-message-id]'),
+        (element) => element.getAttribute('data-message-id'),
+      ),
+      conversationError:
+        container.querySelector('.conversation-pane [role="alert"]')
+          ?.textContent ?? null,
+    }
 
     act(() => {
       container
@@ -2653,7 +2677,11 @@ it.each([{ mobile: false }, { mobile: true }])(
       afterPoll,
       afterBackToLatest,
     })
-    expect(finalState()).toEqual({
+    const actualFinalState = finalState()
+    expect(
+      actualFinalState,
+      `Linked conversation diagnostics: ${JSON.stringify({ state: actualFinalState, ...pollDiagnostics })}`,
+    ).toEqual({
       landed: {
         highlighted: 'true',
         gap: '39 messages not loaded · they load when you scroll here',
