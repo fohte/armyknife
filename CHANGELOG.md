@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1078](https://github.com/fohte/armyknife/compare/v0.1.1077...v0.1.1078) (2026-12-03)
+
+
+### Dependencies
+
+* update rusqlite dependencies ([#2249](https://github.com/fohte/armyknife/issues/2249)) ([8cb2ca4](https://github.com/fohte/armyknife/commit/8cb2ca4768cee2be46d6c112d8a807331c6e7ee5))
+
 ## [0.1.1077](https://github.com/fohte/armyknife/compare/v0.1.1076...v0.1.1077) (2026-12-03)
 
 
