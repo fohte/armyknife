@@ -23,12 +23,16 @@ type Story = StoryObj<typeof meta>
 
 export const TheCritReviewPaneIsOpen: Story = {
   name: 'The crit review pane is open',
+  args: {
+    previewMessage: 'The review content is shown here.',
+  },
 }
 
 export const CritReviewFillsTheScreen: Story = {
   name: 'The crit review fills the screen',
   args: {
     defaultFullscreen: true,
+    previewMessage: 'The review content is shown here.',
   },
 }
 
@@ -40,6 +44,7 @@ export const CanvasPageFillsTheScreen: Story = {
     targetUrlOverride:
       'http://localhost:43123/studio/pages/sample#page-fakehash',
     defaultFullscreen: true,
+    previewMessage: 'The canvas page is shown here.',
   },
 }
 
@@ -52,6 +57,7 @@ export const PhoneCanvasPageHasCloseButton: Story = {
       'http://localhost:43123/studio/pages/sample#page-fakehash',
     defaultFullscreen: true,
     size: 'phone',
+    previewMessage: 'The canvas page is shown here.',
   },
 }
 
@@ -97,6 +103,7 @@ export const RemotePaneOpensTheExposedUrl: Story = {
   args: {
     exposedUrl: 'https://review.example.invalid/review/sample',
     hostname: 'watch.example.invalid',
+    previewMessage: 'The review content is shown here.',
   },
 }
 
