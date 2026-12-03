@@ -14,7 +14,7 @@ use super::{stored_versions, validate_version, versioned_binary_path};
 
 const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
-pub(super) fn installed_version(executable: &Path) -> Result<String> {
+pub(in crate::shared::update) fn installed_version(executable: &Path) -> Result<String> {
     let stdout_file = tempfile::tempfile().context("failed to create version probe output file")?;
     let mut stdout_reader = stdout_file.try_clone()?;
     let mut child = crate::shared::command::new(executable)
@@ -93,7 +93,7 @@ where
     )
 }
 
-pub(super) fn verified_installed_version(
+pub(in crate::shared::update) fn verified_installed_version(
     root: &Path,
     executable: &Path,
     preferred_version: Option<&str>,
@@ -135,7 +135,7 @@ fn matching_kept_version(
     Ok(matched_version)
 }
 
-pub(super) fn files_equal(left: &Path, right: &Path) -> Result<bool> {
+pub(in crate::shared::update) fn files_equal(left: &Path, right: &Path) -> Result<bool> {
     let mut left_file = File::open(left)
         .with_context(|| format!("failed to read executable {}", left.display()))?;
     let mut right_file = File::open(right)

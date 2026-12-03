@@ -24,8 +24,6 @@ use super::versions::{
 };
 use backup::preserve_previous_version;
 use candidate::discard_candidate;
-#[cfg(test)]
-use current::UpdateInstall;
 use current::{
     CurrentVersionSource, current_install_for_update, record_update_result,
     target_for_current_request,
@@ -55,6 +53,7 @@ struct ActivationOptions {
     explicit_target: bool,
     force: bool,
     candidate_downloaded: bool,
+    current_version_source: CurrentVersionSource,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -185,9 +184,21 @@ pub(super) fn install_latest_silently() -> Result<Option<String>> {
         return Ok(None);
     };
     super::auto::mark_update_check_time();
-    let (install_exe, current_version) = current_install(&root)?;
-    let target_version = release::latest_release_version(&current_version)?;
-    if !self_update::version::bump_is_greater(&current_version, &target_version)? {
+    let running_executable = std::env::current_exe()?;
+    let Some(update_install) = current::current_install_for_auto_update(
+        &root,
+        &running_executable,
+        |executable, preferred| {
+            verified_installed_version(&root, executable, preferred, installed_version)
+        },
+    )?
+    else {
+        return Ok(None);
+    };
+    let install_exe = &update_install.executable;
+    let current_version = &update_install.version;
+    let target_version = release::latest_release_version(current_version)?;
+    if !self_update::version::bump_is_greater(current_version, &target_version)? {
         clear_rejected_version(&root);
         return Ok(None);
     }
@@ -197,10 +208,10 @@ pub(super) fn install_latest_silently() -> Result<Option<String>> {
 
     let update_result = install_version_locked(
         &root,
-        &install_exe,
-        &current_version,
+        install_exe,
+        current_version,
         &target_version,
-        CurrentVersionSource::Verified,
+        update_install.source,
         InstallOptions {
             explicit_target: false,
             force: false,
@@ -214,7 +225,7 @@ pub(super) fn install_latest_silently() -> Result<Option<String>> {
     match release::suppress_auto_update_error(update_result)? {
         Some(true) => {
             clear_rejected_version(&root);
-            super::rollback::track_update(&current_version, &target_version);
+            super::rollback::track_update(current_version, &target_version);
             Ok(Some(target_version))
         }
         Some(false) | None => Ok(None),
@@ -281,11 +292,7 @@ where
     C: FnOnce(&Path) -> Result<()>,
 {
     let (install_exe, current_version) = current_install_from(root, running_executable)?;
-    let source = if is_kept_executable(root, running_executable)? {
-        CurrentVersionSource::Recorded
-    } else {
-        CurrentVersionSource::Verified
-    };
+    let source = current::version_source_for_executable(root, running_executable)?;
     if version == current_version {
         return Ok(());
     }
@@ -300,8 +307,12 @@ where
         root,
         &current_version,
         version,
-        false,
-        source,
+        ActivationOptions {
+            explicit_target: true,
+            force: false,
+            candidate_downloaded: false,
+            current_version_source: source,
+        },
         check,
     )?;
     Ok(())
@@ -345,11 +356,11 @@ fn install_version_locked(
             root,
             current_version,
             target_version,
-            current_version_source,
             ActivationOptions {
                 explicit_target: options.explicit_target,
                 force: options.force,
                 candidate_downloaded: false,
+                current_version_source,
             },
         )?;
         return Ok(true);
@@ -387,11 +398,11 @@ fn install_version_locked(
         root,
         current_version,
         target_version,
-        current_version_source,
         ActivationOptions {
             explicit_target: options.explicit_target,
             force: options.force,
             candidate_downloaded: true,
+            current_version_source,
         },
     )?;
     Ok(true)
@@ -403,7 +414,6 @@ fn activate_candidate(
     root: &Path,
     current_version: &str,
     target_version: &str,
-    current_version_source: CurrentVersionSource,
     options: ActivationOptions,
 ) -> Result<()> {
     activate_candidate_with_source(
@@ -412,33 +422,8 @@ fn activate_candidate(
         root,
         current_version,
         target_version,
-        options.candidate_downloaded,
-        current_version_source,
+        options,
         |path| self_check::check_candidate(path, options.explicit_target, options.force),
-    )
-}
-
-fn activate_candidate_with<C>(
-    candidate: &Path,
-    install_exe: &Path,
-    root: &Path,
-    current_version: &str,
-    target_version: &str,
-    candidate_downloaded: bool,
-    check: C,
-) -> Result<()>
-where
-    C: FnOnce(&Path) -> Result<()>,
-{
-    activate_candidate_with_source(
-        candidate,
-        install_exe,
-        root,
-        current_version,
-        target_version,
-        candidate_downloaded,
-        CurrentVersionSource::Verified,
-        check,
     )
 }
 
@@ -448,15 +433,14 @@ fn activate_candidate_with_source<C>(
     root: &Path,
     current_version: &str,
     target_version: &str,
-    candidate_downloaded: bool,
-    current_version_source: CurrentVersionSource,
+    options: ActivationOptions,
     check: C,
 ) -> Result<()>
 where
     C: FnOnce(&Path) -> Result<()>,
 {
     if let Err(error) = check(candidate) {
-        if candidate_downloaded {
+        if options.candidate_downloaded {
             return match discard_candidate(candidate) {
                 Ok(()) => Err(error),
                 Err(cleanup_error) => Err(error.context(format!(
@@ -468,10 +452,15 @@ where
     }
     let previous = versioned_binary_path(root, current_version)?;
     if install_exe.is_file()
-        && (current_version_source == CurrentVersionSource::Unknown
+        && (options.current_version_source == CurrentVersionSource::Unknown
             || (previous != install_exe && previous != candidate))
     {
-        preserve_previous_version(install_exe, root, current_version, current_version_source)?;
+        preserve_previous_version(
+            install_exe,
+            root,
+            current_version,
+            options.current_version_source,
+        )?;
     }
     record_pending_install_location(root, install_exe, current_version, target_version)?;
     if let Err(error) = copy_executable_atomically(candidate, install_exe) {
@@ -496,9 +485,9 @@ mod tests {
     use rstest::rstest;
 
     use super::{
-        CurrentVersionSource, KeptRollbackAction, RequestedTarget, UpdateInstall,
-        activate_candidate_with, activate_candidate_with_source, current_install_for_update,
-        kept_rollback_action, record_update_result, resolve_requested_target, switch_to_kept_from,
+        ActivationOptions, CurrentVersionSource, KeptRollbackAction, RequestedTarget,
+        activate_candidate_with_source, current_install_for_update, kept_rollback_action,
+        record_update_result, resolve_requested_target, switch_to_kept_from,
         target_for_current_request, validate_force_usage,
     };
 
@@ -587,13 +576,18 @@ mod tests {
         fs::write(&candidate, b"candidate").unwrap();
         fs::write(&rejected_version, "1.2.4").unwrap();
 
-        let result = activate_candidate_with(
+        let result = activate_candidate_with_source(
             &candidate,
             &current,
             &root,
             "1.2.3",
             "1.2.2",
-            candidate_downloaded,
+            ActivationOptions {
+                explicit_target: true,
+                force: false,
+                candidate_downloaded,
+                current_version_source: CurrentVersionSource::Verified,
+            },
             |_| Err(anyhow::anyhow!("session database: failed")),
         );
 
@@ -742,8 +736,12 @@ mod tests {
             &root,
             &update_install.version,
             "1.2.2",
-            false,
-            update_install.source,
+            ActivationOptions {
+                explicit_target: true,
+                force: false,
+                candidate_downloaded: false,
+                current_version_source: update_install.source,
+            },
             |_| {
                 checked = true;
                 Ok(())
@@ -802,8 +800,12 @@ mod tests {
             &root,
             "1.2.3",
             "1.2.4",
-            false,
-            CurrentVersionSource::Verified,
+            ActivationOptions {
+                explicit_target: true,
+                force: false,
+                candidate_downloaded: false,
+                current_version_source: CurrentVersionSource::Verified,
+            },
             |_| Ok(()),
         );
 
