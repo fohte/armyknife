@@ -66,7 +66,7 @@ it('explains which work delays a pending restart', () => {
     container.querySelector('.conversation-ended-hint')?.textContent ?? ''
   const copy = `${title}\n${hint}`
   expect(copy).toBe(
-    'Restarts when idle\nAfter this turn, background tasks, and subagents finish',
+    'Restarts when idle\nAfter this turn, background tasks, and subagents finish. Pending permission requests must also be resolved.',
   )
 })
 

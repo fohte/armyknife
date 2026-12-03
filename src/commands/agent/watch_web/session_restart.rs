@@ -177,10 +177,11 @@ fn mark_restart_started(
 }
 
 pub(in crate::commands::agent::watch_web) fn is_idle_in_store(session: &Session) -> bool {
-    session.status == SessionStatus::Paused
-        || (session.status == SessionStatus::Stopped
-            && !session.has_pending_bg_tasks()
-            && !session.has_pending_permission_requests())
+    matches!(
+        session.status,
+        SessionStatus::Stopped | SessionStatus::Paused
+    ) && !session.has_pending_bg_tasks()
+        && !session.has_pending_permission_requests()
 }
 
 fn clear_restart_marker(sessions_dir: &Path, session_id: &str) -> Result<()> {
@@ -440,6 +441,39 @@ mod tests {
                 ],
                 SessionStatus::Paused,
             ),
+        );
+    }
+
+    #[rstest]
+    fn paused_session_waits_for_pending_background_and_permission_work(
+        restart_fixture: (TempDir, Session),
+    ) {
+        let (directory, mut session) = restart_fixture;
+        let sessions_dir = directory.path().join("sessions");
+        session.status = SessionStatus::Paused;
+        session.pending_agent_task_ids =
+            std::collections::BTreeSet::from(["fixture-subagent".to_string()]);
+        session.pending_permission_agent_ids =
+            std::collections::BTreeSet::from(["fixture-agent".to_string()]);
+        store::save_session_to(&sessions_dir, &session).unwrap();
+        let host = FakeHost {
+            calls: Mutex::new(Vec::new()),
+            failure_point: None,
+            stop_outcome: StopOutcome::Stopped,
+        };
+
+        let result = restart_session_when_idle(&sessions_dir, &session, &host, |_| true);
+
+        assert_eq!(
+            (
+                result.unwrap(),
+                host.calls.into_inner().unwrap(),
+                store::load_session_from(&sessions_dir, &session.session_id)
+                    .unwrap()
+                    .unwrap()
+                    .status,
+            ),
+            (false, Vec::new(), SessionStatus::Paused),
         );
     }
 

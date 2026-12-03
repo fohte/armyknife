@@ -173,6 +173,50 @@ async fn restart_when_idle_restarts_an_already_idle_session_immediately(
 }
 
 #[rstest]
+#[tokio::test(start_paused = true)]
+async fn restart_when_idle_waits_ten_seconds_after_a_claude_stop(action_context: ActionContext) {
+    let mut session = session("fixture-session");
+    session.status = SessionStatus::Stopped;
+    session.updated_at = chrono::Utc::now();
+    action_context.save_session(&session);
+    set_pending_restart(&action_context, true);
+    let restarted = action_context.runtime.restart_notifications.notified();
+    tokio::pin!(restarted);
+
+    process_pending_restart(&action_context).await.unwrap();
+    tokio::time::advance(Duration::from_secs(9)).await;
+    tokio::task::yield_now().await;
+
+    assert_eq!(
+        (
+            pending_restart(&action_context),
+            action_context.runtime.calls.lock().unwrap().clone(),
+        ),
+        (true, Vec::new()),
+    );
+
+    tokio::time::advance(Duration::from_secs(1)).await;
+    tokio::time::timeout(Duration::from_secs(2), &mut restarted)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (
+            pending_restart(&action_context),
+            action_context.runtime.calls.lock().unwrap().clone(),
+        ),
+        (
+            false,
+            vec![json!({
+                "kind": "restart",
+                "sessionId": "fixture-session",
+                "engine": Engine::Claude,
+            })],
+        ),
+    );
+}
+
+#[rstest]
 #[tokio::test]
 async fn restart_when_idle_restarts_a_paused_session_immediately(action_context: ActionContext) {
     let mut session = session("fixture-session");

@@ -59,7 +59,8 @@ export function ConversationLifecycleBand({
         <span className="conversation-ended-copy">
           <span className="conversation-ended-title">Restarts when idle</span>
           <span className="conversation-ended-hint">
-            After this turn, background tasks, and subagents finish
+            After this turn, background tasks, and subagents finish. Pending
+            permission requests must also be resolved.
           </span>
         </span>
         <Button
