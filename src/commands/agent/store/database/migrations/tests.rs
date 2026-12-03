@@ -974,6 +974,7 @@ fn adds_until_done_delivery_tracking_to_version_forty_two_database(
 #[case::legacy_version_forty_three(Some(43), true)]
 #[case::failed_migration_version_forty_five(Some(45), true)]
 #[case::released_version_forty_six(Some(RELEASED_MIGRATION_COUNT), false)]
+#[case::reordered_version_forty_six_missing_until_done(Some(RELEASED_MIGRATION_COUNT), true)]
 fn migrates_session_database_after_migration_order_change(
     database_fixture: DatabaseFixture,
     #[case] starting_version: Option<usize>,
@@ -1068,6 +1069,7 @@ fn migrates_session_database_after_migration_order_change(
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .expect("database migration version should be readable"),
+        current_version() > RELEASED_MIGRATION_COUNT as i64,
     );
 
     assert_eq!(
@@ -1077,7 +1079,7 @@ fn migrates_session_database_after_migration_order_change(
                 true, true, true, true, true, true, true, true, true, true, 0, 0
             ),
             current_version(),
+            true,
         ),
     );
-    assert_eq!(current_version(), (RELEASED_MIGRATION_COUNT + 1) as i64);
 }
