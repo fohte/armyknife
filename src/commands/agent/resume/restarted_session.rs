@@ -235,7 +235,7 @@ mod tests {
             "fixture-session",
             || {
                 binding_reads += 1;
-                bindings.pop_front().map(str::to_owned)
+                bindings.pop_front().flatten().map(str::to_owned)
             },
             || {
                 command_reads += 1;

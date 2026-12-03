@@ -145,7 +145,10 @@ export function CommandPalette({
     ).match(
       (actions) => {
         if (isCurrent) {
-          setRestartCapability({ sessionId, available: actions.restart })
+          setRestartCapability({
+            sessionId,
+            available: actions.restart === true,
+          })
         }
       },
       () => {
