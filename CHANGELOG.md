@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1090](https://github.com/fohte/armyknife/compare/v0.1.1089...v0.1.1090) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent/store:** track migrations by name ([#2634](https://github.com/fohte/armyknife/issues/2634)) ([b6b436a](https://github.com/fohte/armyknife/commit/b6b436a16e84b6b76dd5e75c2232fddefd34e811))
+
 ## [0.1.1089](https://github.com/fohte/armyknife/compare/v0.1.1088...v0.1.1089) (2026-12-03)
 
 
