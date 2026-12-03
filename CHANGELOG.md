@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.1.1084](https://github.com/fohte/armyknife/compare/v0.1.1083...v0.1.1084) (2026-12-03)
+
+
+### Dependencies
+
+* update rust crate regex to v1.13.2 ([#2618](https://github.com/fohte/armyknife/issues/2618)) ([974ee02](https://github.com/fohte/armyknife/commit/974ee02b2dfdaddbed11deeb91218a696df0b76a))
+
+## [0.1.1083](https://github.com/fohte/armyknife/compare/v0.1.1082...v0.1.1083) (2026-12-03)
+
+
+### Dependencies
+
+* update rust crate clap to v4.6.10 ([#2615](https://github.com/fohte/armyknife/issues/2615)) ([4ff3324](https://github.com/fohte/armyknife/commit/4ff332420b5986987186191d55426763d077a673))
+
+## [0.1.1082](https://github.com/fohte/armyknife/compare/v0.1.1081...v0.1.1082) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent-hook:** skip auto-updates for hooks ([#2614](https://github.com/fohte/armyknife/issues/2614)) ([ba32efa](https://github.com/fohte/armyknife/commit/ba32efa64a7343622089ab1268ba4fd881c959d9))
+
+## [0.1.1081](https://github.com/fohte/armyknife/compare/v0.1.1080...v0.1.1081) (2026-12-03)
+
+
+### Dependencies
+
+* update dependency shadcn to v4.23.1 ([#2611](https://github.com/fohte/armyknife/issues/2611)) ([b30128c](https://github.com/fohte/armyknife/commit/b30128c749c3c3297ddfbae0488cb9026ce36bcb))
+* update rust crate anyhow to v1.0.105 ([#2613](https://github.com/fohte/armyknife/issues/2613)) ([4dac2f6](https://github.com/fohte/armyknife/commit/4dac2f66ccc11686bd32557bc427f74fa09b6945))
+
+## [0.1.1080](https://github.com/fohte/armyknife/compare/v0.1.1079...v0.1.1080) (2026-12-03)
+
+
+### Features
+
+* **gh/pr-merge:** add post-merge hook ([#2609](https://github.com/fohte/armyknife/issues/2609)) ([36c8da7](https://github.com/fohte/armyknife/commit/36c8da71ebf891b92121c69e718ee45cdbe472ce))
+
 ## [0.1.1079](https://github.com/fohte/armyknife/compare/v0.1.1078...v0.1.1079) (2026-12-03)
 
 
