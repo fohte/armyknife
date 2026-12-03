@@ -794,12 +794,23 @@ mod tests {
     }
 
     #[rstest]
-    #[case::force(true, false)]
-    #[case::stop_and_close(false, true)]
-    fn paneless_running_codex_close_skips_pending_work_recheck(
+    #[case::force(true, false, Ok(()), vec!["session-1"], vec![false], vec![])]
+    #[case::stop_and_close_rejects_active_session(
+        false,
+        true,
+        Err("Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command".to_string()),
+        vec![],
+        vec![],
+        vec![Call::PendingBgRun("session-1".to_string()), Call::OrphanedCodexSession("session-1".to_string())],
+    )]
+    fn paneless_running_codex_close_respects_stop_and_close_safety(
         orphaned_codex_session: Session,
         #[case] force: bool,
         #[case] stop_and_close: bool,
+        #[case] expected_result: std::result::Result<(), String>,
+        #[case] expected_ended_sessions: Vec<&str>,
+        #[case] expected_pending_work_rechecks: Vec<bool>,
+        #[case] expected_calls: Vec<Call>,
     ) {
         let runtime = FakeRuntime::default();
 
@@ -818,10 +829,13 @@ mod tests {
                 runtime.calls.into_inner(),
             ),
             (
-                Ok(()),
-                vec!["session-1".to_string()],
-                vec![false],
-                Vec::<Call>::new(),
+                expected_result,
+                expected_ended_sessions
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect(),
+                expected_pending_work_rechecks,
+                expected_calls,
             ),
         );
     }

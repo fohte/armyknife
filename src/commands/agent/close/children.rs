@@ -567,6 +567,8 @@ mod tests {
                 indoc! {"
                     Session `worktree-parent` has living direct children:
                       - external-child (stopped)
+                    Session `worktree-descendant` has living direct children:
+                      - external-grandchild (stopped)
                 "}
                 .to_string(),
             ),
