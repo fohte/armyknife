@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1081](https://github.com/fohte/armyknife/compare/v0.1.1080...v0.1.1081) (2026-12-03)
+
+
+### Dependencies
+
+* update dependency shadcn to v4.23.1 ([#2611](https://github.com/fohte/armyknife/issues/2611)) ([b30128c](https://github.com/fohte/armyknife/commit/b30128c749c3c3297ddfbae0488cb9026ce36bcb))
+* update rust crate anyhow to v1.0.105 ([#2613](https://github.com/fohte/armyknife/issues/2613)) ([4dac2f6](https://github.com/fohte/armyknife/commit/4dac2f66ccc11686bd32557bc427f74fa09b6945))
+
 ## [0.1.1080](https://github.com/fohte/armyknife/compare/v0.1.1079...v0.1.1080) (2026-12-03)
 
 
