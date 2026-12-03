@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
+use self_update::update::ReleaseUpdate;
 
 use crate::shared::command;
 
@@ -72,21 +73,14 @@ fn base_update_builder_with_authentication(
 }
 
 pub(super) fn latest_release_version(current_version: &str) -> Result<String> {
-    let mut builder = self_update::backends::github::ReleaseList::configure();
-    builder.repo_owner(REPO_OWNER).repo_name(REPO_NAME);
-    if let Some(token) = resolve_github_token() {
-        builder.auth_token(&token);
-    }
-    let releases = builder.build()?.fetch()?;
-    releases
-        .iter()
-        .find(|release| {
-            self_update::version::bump_is_compatible(current_version, &release.version)
-                .unwrap_or(false)
-        })
-        .or_else(|| releases.first())
-        .map(|release| release.version.clone())
-        .context("no published armyknife releases were found")
+    let (builder, _) = base_update_builder_with_authentication(current_version);
+    latest_release_version_from_builder(builder)
+}
+
+fn latest_release_version_from_builder(
+    builder: self_update::backends::github::UpdateBuilder,
+) -> Result<String> {
+    Ok(builder.build()?.get_latest_release()?.version)
 }
 
 pub(super) fn download_release(
@@ -219,11 +213,65 @@ mod tests {
     use std::time::Duration;
 
     use rstest::rstest;
+    use serde_json::json;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::{
-        is_release_assets_pending_message, release_asset_retry_interval, resolve_github_token_with,
-        suppress_auto_update_error, update_with_retry,
+        is_release_assets_pending_message, latest_release_version_from_builder,
+        release_asset_retry_interval, resolve_github_token_with, suppress_auto_update_error,
+        update_with_retry,
     };
+
+    #[tokio::test]
+    async fn resolves_latest_release_with_one_request_to_latest_endpoint() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/sample-owner/sample-repo/releases/latest"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "tag_name": "v9.8.7",
+                "created_at": "2026-01-01T00:00:00Z",
+                "assets": [],
+            })))
+            .mount(&server)
+            .await;
+
+        let mut builder = self_update::backends::github::Update::configure();
+        builder
+            .repo_owner("sample-owner")
+            .repo_name("sample-repo")
+            .bin_name("sample-binary")
+            .current_version("9.8.6")
+            .with_url(&server.uri());
+        let version =
+            tokio::task::spawn_blocking(move || latest_release_version_from_builder(builder))
+                .await
+                .expect("latest release request should complete")
+                .expect("latest release should be resolved");
+        let requests = server.received_requests().await;
+        let actual_requests = requests
+            .iter()
+            .map(|request| {
+                (
+                    request.method.to_string(),
+                    request.url.path().to_owned(),
+                    request.url.query().map(str::to_owned),
+                )
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            (version, actual_requests),
+            (
+                "9.8.7".to_string(),
+                vec![(
+                    "GET".to_string(),
+                    "/repos/sample-owner/sample-repo/releases/latest".to_string(),
+                    None,
+                )],
+            ),
+        );
+    }
 
     #[rstest]
     #[case::armyknife_wins_over_others(
