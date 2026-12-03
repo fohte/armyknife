@@ -15,7 +15,7 @@ pub(super) async fn discard(
     State(state): State<ActionState>,
     RoutePath((id, message_id)): RoutePath<(String, String)>,
 ) -> Result<Json<Success>, ApiError> {
-    let _guard = lock_session_action(&id).await;
+    let _guard = lock_session_action(&state.session_action_locks, &id).await;
     let session = load_session(state.clone(), id).await?;
     let (sessions_dir, prompt) = load_undelivered_prompt(&state, &session, &message_id).await?;
     let session_id = session.session_id.clone();
@@ -52,7 +52,7 @@ pub(super) async fn resend(
     State(state): State<ActionState>,
     RoutePath((id, message_id)): RoutePath<(String, String)>,
 ) -> Result<Json<ResendSuccess>, ApiError> {
-    let _guard = lock_session_action(&id).await;
+    let _guard = lock_session_action(&state.session_action_locks, &id).await;
     let session = load_session(state.clone(), id).await?;
     if session.status == SessionStatus::Ended {
         return Err(ApiError::conflict("session has ended"));

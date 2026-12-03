@@ -49,6 +49,7 @@ mod vibe;
 pub(super) use api_error::ApiError;
 use interrupt_locks::InterruptLocks;
 use keyed_mutex_registry::KeyedMutexRegistry;
+pub(super) type SessionActionLocks = KeyedMutexRegistry<String>;
 pub(super) use messages::lock_session_action;
 use permission_denied_locks::PermissionDeniedLocks;
 use proposal_answer_locks::ProposalAnswerLocks;
@@ -67,6 +68,7 @@ pub(super) fn live_until_done_runtime() -> Arc<dyn ActionRuntime> {
 pub(super) fn router(
     message_loaders: RouteLoaders,
     resume_pending: PendingSessionResumes,
+    session_action_locks: SessionActionLocks,
 ) -> Router {
     router_with_state(ActionState {
         sessions_dir: None,
@@ -79,6 +81,7 @@ pub(super) fn router(
         bang_command_locks: KeyedMutexRegistry::default(),
         interrupt_locks: InterruptLocks::default(),
         resume_locks: KeyedMutexRegistry::default(),
+        session_action_locks,
         resume_pending,
         process_is_alive: Arc::new(crate::infra::process::is_process_alive),
         current_peer_pid: Arc::new(|session_id| {
@@ -180,6 +183,7 @@ struct ActionState {
     bang_command_locks: KeyedMutexRegistry<(String, String, Vec<String>)>,
     interrupt_locks: InterruptLocks,
     resume_locks: KeyedMutexRegistry<String>,
+    session_action_locks: SessionActionLocks,
     resume_pending: resume::PendingSessionResumes,
     process_is_alive: ProcessLiveness,
     current_peer_pid: CurrentPeerPidResolver,
@@ -959,6 +963,7 @@ mod tests {
         resume_updates: super::super::EnrichmentUpdates,
         process_is_alive: Arc<Mutex<bool>>,
         current_peer_pid: Arc<Mutex<Option<u32>>>,
+        session_action_locks: SessionActionLocks,
     }
 
     impl ActionContext {
@@ -1006,6 +1011,7 @@ mod tests {
                 bang_command_locks: KeyedMutexRegistry::default(),
                 interrupt_locks: InterruptLocks::default(),
                 resume_locks: KeyedMutexRegistry::default(),
+                session_action_locks: self.session_action_locks.clone(),
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
@@ -1030,6 +1036,7 @@ mod tests {
                 bang_command_locks: KeyedMutexRegistry::default(),
                 interrupt_locks: InterruptLocks::default(),
                 resume_locks: KeyedMutexRegistry::default(),
+                session_action_locks: self.session_action_locks.clone(),
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
@@ -1058,6 +1065,7 @@ mod tests {
                 bang_command_locks: KeyedMutexRegistry::default(),
                 interrupt_locks: InterruptLocks::default(),
                 resume_locks: KeyedMutexRegistry::default(),
+                session_action_locks: self.session_action_locks.clone(),
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
@@ -1222,6 +1230,7 @@ mod tests {
             resume_updates: super::super::EnrichmentUpdates::new(),
             process_is_alive: Arc::new(Mutex::new(false)),
             current_peer_pid: Arc::new(Mutex::new(None)),
+            session_action_locks: SessionActionLocks::default(),
         }
     }
 

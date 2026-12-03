@@ -19,6 +19,7 @@ pub(super) struct RelatedSessionUpdates<'a> {
 pub(super) async fn update_related_sessions(
     updates: RelatedSessionUpdates<'_>,
     session_action_guards: &mut Vec<OwnedMutexGuard<()>>,
+    session_action_locks: &actions::SessionActionLocks,
 ) {
     let waiting_session_ids = updates
         .waits
@@ -31,7 +32,8 @@ pub(super) async fn update_related_sessions(
             && (updates.failed || !waiting_session_ids.contains(session_id.as_str()))
     }) {
         if !updates.failed {
-            session_action_guards.push(actions::lock_session_action(session_id).await);
+            session_action_guards
+                .push(actions::lock_session_action(session_action_locks, session_id).await);
         }
         let sessions_dir = updates.sessions_dir.to_owned();
         let id = session_id.clone();
@@ -174,6 +176,7 @@ mod tests {
         )
         .expect("primary session failure should save");
 
+        let session_action_locks = actions::SessionActionLocks::default();
         update_related_sessions(
             RelatedSessionUpdates {
                 sessions_dir: sessions_dir.path(),
@@ -185,6 +188,7 @@ mod tests {
                 failed: true,
             },
             &mut Vec::new(),
+            &session_action_locks,
         )
         .await;
 
