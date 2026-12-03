@@ -444,12 +444,9 @@ mod tests {
         .to_string();
         let observed_at = Utc.with_ymd_and_hms(2026, 11, 16, 12, 0, 0).unwrap();
 
-        let (debug_warnings, (recorded, warnings)) =
-            capture_json_events(tracing::Level::DEBUG, || {
-                capture_json_events(tracing::Level::WARN, || {
-                    record_status_line_from(sessions_dir.path(), Cursor::new(raw), || observed_at)
-                })
-            });
+        let (recorded, warnings) = capture_json_events(tracing::Level::WARN, || {
+            record_status_line_from(sessions_dir.path(), Cursor::new(raw), || observed_at)
+        });
         let recorded = recorded
             .expect("valid status-line fields should be recorded")
             .expect("session id should produce a usage record");
@@ -483,9 +480,8 @@ mod tests {
         };
 
         assert_eq!(
-            (debug_warnings, recorded, warnings),
+            (recorded, warnings),
             (
-                vec![],
                 expected_record,
                 vec![serde_json::json!({
                     "session_id": "sample-session-copper",
@@ -493,6 +489,75 @@ mod tests {
                     "serde_error": serde_error,
                     "message": "ignoring invalid Claude status-line field",
                 })],
+            ),
+        );
+    }
+
+    #[test]
+    fn records_events_after_an_unscoped_thread_registers_a_callsite() {
+        use crate::shared::testing::capture_json_events;
+
+        fn emit_probe_event() {
+            tracing::warn!(event = "test.capture_probe", "capture probe event");
+        }
+
+        let raw = serde_json::json!({
+            "session_id": "fixture-session-amber",
+            "effort": {"level": 3},
+        })
+        .to_string();
+        let observed_at = Utc.with_ymd_and_hms(2026, 11, 16, 12, 0, 0).unwrap();
+        let worker_raw = raw.clone();
+        let worker_observed_at = observed_at;
+
+        let ((worker_usage, captured_usage), events) =
+            capture_json_events(tracing::Level::WARN, || {
+                let worker_usage = std::thread::spawn(move || {
+                    emit_probe_event();
+                    parse_claude_status_line(&worker_raw, worker_observed_at)
+                })
+                .join()
+                .expect("unscoped trace thread should finish")
+                .expect("valid session fields should be parsed")
+                .expect("session id should produce a usage record");
+
+                emit_probe_event();
+                let captured_usage = parse_claude_status_line(&raw, observed_at)
+                    .expect("valid session fields should be parsed")
+                    .expect("session id should produce a usage record");
+
+                (worker_usage, captured_usage)
+            });
+        let serde_error = serde_json::from_value::<String>(serde_json::json!(3))
+            .expect_err("numeric effort levels should fail string deserialization")
+            .to_string();
+        let expected_usage = SessionUsage {
+            session_id: "fixture-session-amber".to_owned(),
+            engine: Engine::Claude,
+            model: None,
+            effort: None,
+            context: None,
+            rate_limits: RateLimits::default(),
+            version: None,
+            observed_at,
+        };
+
+        assert_eq!(
+            ((worker_usage, captured_usage), events),
+            (
+                (expected_usage.clone(), expected_usage),
+                vec![
+                    serde_json::json!({
+                        "event": "test.capture_probe",
+                        "message": "capture probe event",
+                    }),
+                    serde_json::json!({
+                        "session_id": "fixture-session-amber",
+                        "field": "effort.level",
+                        "serde_error": serde_error,
+                        "message": "ignoring invalid Claude status-line field",
+                    }),
+                ],
             ),
         );
     }

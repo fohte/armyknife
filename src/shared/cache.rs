@@ -121,25 +121,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn base_dir_uses_an_explicit_temporary_cache_home() {
-        let cache_home = tempfile::tempdir().expect("temporary cache home should be created");
-        let expected = PathBuf::from(cache_home.path()).join("armyknife");
-
-        assert_eq!(
-            base_dir_with(
-                Some(cache_home.path().to_path_buf()),
-                std::env::temp_dir().as_path(),
-                42,
-            ),
-            expected,
-        );
-    }
-
-    #[test]
-    fn base_dir_uses_a_nonexistent_cache_home_under_the_temporary_directory() {
+    #[rstest]
+    #[case::existing_cache_home(false)]
+    #[case::nonexistent_nested_cache_home(true)]
+    fn base_dir_uses_a_temporary_cache_home(#[case] nested: bool) {
         let temp_dir = tempfile::tempdir().expect("temporary directory should be created");
-        let cache_home = temp_dir.path().join("nested").join("cache");
+        let cache_home = if nested {
+            temp_dir.path().join("nested").join("cache")
+        } else {
+            temp_dir.path().to_path_buf()
+        };
         let expected = cache_home.join("armyknife");
 
         assert_eq!(

@@ -1,10 +1,45 @@
 use std::io::{self, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[cfg(test)]
 use std::future::Future;
 
 struct TraceBufferWriter(Arc<Mutex<Vec<u8>>>);
+
+#[derive(Debug)]
+struct CallsiteInterestLayer;
+
+impl<S> tracing_subscriber::Layer<S> for CallsiteInterestLayer
+where
+    S: tracing::Subscriber,
+{
+    fn register_callsite(
+        &self,
+        _: &'static tracing::Metadata<'static>,
+    ) -> tracing::subscriber::Interest {
+        tracing::subscriber::Interest::sometimes()
+    }
+
+    fn enabled(
+        &self,
+        _: &tracing::Metadata<'_>,
+        _: tracing_subscriber::layer::Context<'_, S>,
+    ) -> bool {
+        false
+    }
+}
+
+static CALLSITE_INTEREST_SUBSCRIBER: OnceLock<()> = OnceLock::new();
+
+fn ensure_callsite_interest_subscriber() {
+    use tracing_subscriber::prelude::*;
+
+    CALLSITE_INTEREST_SUBSCRIBER.get_or_init(|| {
+        let subscriber = tracing_subscriber::registry().with(CallsiteInterestLayer);
+        tracing::subscriber::set_global_default(subscriber)
+            .expect("tests must not set a global tracing subscriber");
+    });
+}
 
 impl Write for TraceBufferWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -26,6 +61,8 @@ pub(crate) fn capture_json_events<T>(
     operation: impl FnOnce() -> T,
 ) -> (T, Vec<serde_json::Value>) {
     use tracing_subscriber::prelude::*;
+
+    ensure_callsite_interest_subscriber();
 
     let log_output = Arc::new(Mutex::new(Vec::new()));
     let writer_output = log_output.clone();
@@ -59,6 +96,8 @@ pub(crate) async fn capture_json_events_async<T>(
 ) -> (T, Vec<serde_json::Value>) {
     use tracing::instrument::WithSubscriber;
     use tracing_subscriber::prelude::*;
+
+    ensure_callsite_interest_subscriber();
 
     let log_output = Arc::new(Mutex::new(Vec::new()));
     let writer_output = log_output.clone();
