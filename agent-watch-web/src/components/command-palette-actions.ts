@@ -4,6 +4,7 @@ export type PaletteAction = { id: string; label: string }
 
 export function getCommandPaletteActions(
   item: PaletteItem | null,
+  canRestart = false,
 ): PaletteAction[] {
   if (item?.type === 'session') {
     return [
@@ -15,6 +16,7 @@ export function getCommandPaletteActions(
         ? [{ id: 'terminal', label: 'Open in terminal' }]
         : []),
       { id: 'close', label: 'Close this session' },
+      ...(canRestart ? [{ id: 'restart', label: 'Restart session' }] : []),
     ]
   }
   if (item?.type === 'command') {

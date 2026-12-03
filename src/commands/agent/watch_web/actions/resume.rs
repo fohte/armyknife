@@ -123,7 +123,7 @@ impl PendingSessionResumes {
         }
     }
 
-    async fn is_pending(
+    pub(super) async fn is_pending(
         &self,
         session_id: &str,
         status: SessionStatus,
