@@ -17,6 +17,14 @@ pub(super) struct SelfCheckRejected {
     message: String,
 }
 
+impl SelfCheckRejected {
+    pub(super) fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
 pub(super) fn should_skip_self_check(explicit_target: bool, force: bool) -> bool {
     explicit_target && force
 }
@@ -243,12 +251,10 @@ fn diagnostic_suffix(diagnostics: &str) -> String {
 }
 
 fn rejection(binary: &Path, message: String) -> anyhow::Error {
-    anyhow::Error::new(SelfCheckRejected {
-        message: format!(
-            "update rejected for {}: {message}\nUse `a update --to <version> --force` to switch anyway.",
-            binary.display()
-        ),
-    })
+    anyhow::Error::new(SelfCheckRejected::new(format!(
+        "update rejected for {}: {message}\nUse `a update --to <version> --force` to switch anyway.",
+        binary.display()
+    )))
 }
 
 #[cfg(test)]

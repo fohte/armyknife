@@ -14,6 +14,21 @@ use super::versions::{
 
 const REJECTED_VERSION_FILE: &str = ".rejected-version";
 
+#[derive(Clone, Copy)]
+struct InstallOptions {
+    explicit_target: bool,
+    force: bool,
+    show_download_progress: bool,
+    show_output: bool,
+}
+
+#[derive(Clone, Copy)]
+struct ActivationOptions {
+    explicit_target: bool,
+    force: bool,
+    candidate_downloaded: bool,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum RequestedTarget {
     Latest,
@@ -60,10 +75,12 @@ pub(super) fn do_update(args: &UpdateArgs) -> Result<()> {
         &current_exe,
         &current_version,
         &target_version,
-        args.to.is_some(),
-        args.force,
-        true,
-        true,
+        InstallOptions {
+            explicit_target: args.to.is_some(),
+            force: args.force,
+            show_download_progress: true,
+            show_output: true,
+        },
     )?;
     if switched {
         println!("Updated to version {target_version}!");
@@ -103,10 +120,12 @@ pub(super) fn install_latest_silently() -> Result<Option<String>> {
         &current_exe,
         &current_version,
         &target_version,
-        false,
-        false,
-        false,
-        false,
+        InstallOptions {
+            explicit_target: false,
+            force: false,
+            show_download_progress: false,
+            show_output: false,
+        },
     );
     if let Err(error) = &update_result {
         record_auto_rejection(&root, &target_version, error);
@@ -141,9 +160,11 @@ pub fn switch_to_kept(version: &str) -> Result<()> {
         &root,
         &current_version,
         &version,
-        true,
-        false,
-        false,
+        ActivationOptions {
+            explicit_target: true,
+            force: false,
+            candidate_downloaded: false,
+        },
     )?;
     println!("Switched to version {version}.");
     Ok(())
@@ -154,10 +175,7 @@ fn install_version_locked(
     current_exe: &Path,
     current_version: &str,
     target_version: &str,
-    explicit_target: bool,
-    force: bool,
-    show_download_progress: bool,
-    show_output: bool,
+    options: InstallOptions,
 ) -> Result<bool> {
     let candidate = versioned_binary_path(root, target_version)?;
     if candidate.is_file() {
@@ -167,9 +185,11 @@ fn install_version_locked(
             root,
             current_version,
             target_version,
-            explicit_target,
-            force,
-            false,
+            ActivationOptions {
+                explicit_target: options.explicit_target,
+                force: options.force,
+                candidate_downloaded: false,
+            },
         )?;
         return Ok(true);
     }
@@ -183,8 +203,8 @@ fn install_version_locked(
         current_version,
         target_version,
         &candidate,
-        show_download_progress,
-        show_output,
+        options.show_download_progress,
+        options.show_output,
     ) {
         Ok(status) => status,
         Err(error) => {
@@ -206,9 +226,11 @@ fn install_version_locked(
         root,
         current_version,
         target_version,
-        explicit_target,
-        force,
-        true,
+        ActivationOptions {
+            explicit_target: options.explicit_target,
+            force: options.force,
+            candidate_downloaded: true,
+        },
     )?;
     Ok(true)
 }
@@ -219,9 +241,7 @@ fn activate_candidate(
     root: &Path,
     current_version: &str,
     target_version: &str,
-    explicit_target: bool,
-    force: bool,
-    candidate_downloaded: bool,
+    options: ActivationOptions,
 ) -> Result<()> {
     activate_candidate_with(
         candidate,
@@ -229,8 +249,8 @@ fn activate_candidate(
         root,
         current_version,
         target_version,
-        candidate_downloaded,
-        |path| self_check::check_candidate(path, explicit_target, force),
+        options.candidate_downloaded,
+        |path| self_check::check_candidate(path, options.explicit_target, options.force),
     )
 }
 
@@ -450,9 +470,7 @@ mod tests {
     #[test]
     fn records_auto_rejection_after_a_self_check_failure() {
         let directory = tempfile::tempdir().unwrap();
-        let error = anyhow::Error::new(SelfCheckRejected {
-            message: "self-check failed".to_string(),
-        });
+        let error = anyhow::Error::new(SelfCheckRejected::new("self-check failed"));
 
         record_auto_rejection(directory.path(), "1.2.4", &error);
 
