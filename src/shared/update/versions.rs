@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -15,7 +15,7 @@ pub(in crate::shared::update) use installed::{
     files_equal, installed_version, verified_installed_version,
 };
 pub(super) use location::{
-    InstallLocation, install_location, record_active_install_location, record_install_location,
+    install_location, record_active_install_location, record_install_location,
     record_pending_install_location,
 };
 

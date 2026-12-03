@@ -129,6 +129,7 @@ pub(super) fn target_for_current_request(
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
 
     use rstest::rstest;
 
@@ -136,8 +137,18 @@ mod tests {
         CurrentVersionSource, current_install_for_auto_update, version_source_for_executable,
     };
     use crate::shared::update::versions::{
-        record_install_location, record_pending_install_location,
+        record_install_location, record_pending_install_location, verified_installed_version,
     };
+
+    fn verify_installed_version_without_a_probe(
+        root: &Path,
+        executable: &Path,
+        preferred: Option<&str>,
+    ) -> anyhow::Result<Option<String>> {
+        verified_installed_version(root, executable, preferred, |_| {
+            Err(anyhow::anyhow!("version probe timed out"))
+        })
+    }
 
     #[rstest]
     #[case::kept_binary(true, CurrentVersionSource::Recorded)]
@@ -181,8 +192,8 @@ mod tests {
         fs::write(&installed, b"installed").unwrap();
         record_install_location(&root, &installed, "1.2.2").unwrap();
 
-        let current = current_install_for_auto_update(&root, &kept, |_, _| {
-            Err(anyhow::anyhow!("probe should not be needed"))
+        let current = current_install_for_auto_update(&root, &kept, |executable, preferred| {
+            verify_installed_version_without_a_probe(&root, executable, preferred)
         })
         .unwrap()
         .unwrap();
@@ -245,8 +256,8 @@ mod tests {
         fs::write(&installed, b"unrecognized executable").unwrap();
         record_install_location(&root, &installed, "1.2.3").unwrap();
 
-        let current = current_install_for_auto_update(&root, &kept, |_, _| {
-            Err(anyhow::anyhow!("version probe timed out"))
+        let current = current_install_for_auto_update(&root, &kept, |executable, preferred| {
+            verify_installed_version_without_a_probe(&root, executable, preferred)
         })
         .unwrap();
 

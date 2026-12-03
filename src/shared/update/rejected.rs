@@ -62,6 +62,7 @@ pub(super) fn is_auto_version_rejected(
 }
 
 pub(super) fn write_rejected_version(root: &Path, version: &str) -> Result<()> {
+    fs::create_dir_all(root).context("failed to create the update state directory")?;
     fs::write(rejected_version_path(root), version)
         .context("failed to record the rejected update version")
 }
