@@ -1187,7 +1187,7 @@ mod tests {
                 expected_initial,
                 expected_cached_after_branch_change,
                 expected_branch_refreshed.clone(),
-                expected_branch_refreshed,
+                expected_branch_refreshed.clone(),
                 expected_branch_refreshed.clone(),
                 expected_branch_refreshed,
                 expected_after_status_change,
