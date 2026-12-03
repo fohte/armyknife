@@ -50,6 +50,12 @@ enum PullRequestKey {
     Branch(BranchPrKey),
     Number(NumberPrKey),
 }
+
+#[derive(Default)]
+struct RequestedSessionEngines {
+    generation: u64,
+    engines: HashMap<String, Option<Engine>>,
+}
 pub(super) type FetchFuture<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'static>>;
 type TaskMetadataFetcher = Arc<
     dyn Fn(HashSet<String>, SessionTaskMetadata, TqRefreshPlan) -> FetchFuture<SessionTaskMetadata>
@@ -84,7 +90,7 @@ pub(super) struct SessionEnrichmentCache {
     pull_request_fetcher: PullRequestFetcher,
     session_pr_snapshots: Arc<tokio::sync::Mutex<HashMap<String, SessionPrSnapshot>>>,
     pending_tq_refresh: Arc<std::sync::Mutex<Option<TqRefreshPlan>>>,
-    requested_session_engines: Arc<std::sync::Mutex<HashMap<String, Engine>>>,
+    requested_session_engines: Arc<std::sync::Mutex<RequestedSessionEngines>>,
 }
 
 impl SessionEnrichmentCache {
@@ -152,7 +158,9 @@ impl SessionEnrichmentCache {
             pull_request_fetcher,
             session_pr_snapshots: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             pending_tq_refresh: Arc::new(std::sync::Mutex::new(None)),
-            requested_session_engines: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            requested_session_engines: Arc::new(std::sync::Mutex::new(
+                RequestedSessionEngines::default(),
+            )),
         }
     }
 
@@ -183,14 +191,15 @@ impl SessionEnrichmentCache {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             for session in sessions {
-                requested_engines.insert(session.session_id.clone(), session.engine);
-                requested_engines.extend(
-                    session
-                        .ancestor_session_ids
-                        .iter()
-                        .cloned()
-                        .map(|session_id| (session_id, session.engine)),
-                );
+                requested_engines
+                    .engines
+                    .insert(session.session_id.clone(), Some(session.engine));
+                for ancestor_session_id in &session.ancestor_session_ids {
+                    requested_engines
+                        .engines
+                        .entry(ancestor_session_id.clone())
+                        .or_insert(None);
+                }
             }
         }
         let current_session_ids = session_ids.clone();
@@ -313,19 +322,19 @@ impl SessionEnrichmentCache {
             )
             .await
             .0;
-        let requested_session_ids = self
-            .tq
-            .state
+        let state = self.tq.state.lock().await;
+        let mut requested_engines = self
+            .requested_session_engines
             .lock()
-            .await
-            .last_requested
-            .keys()
-            .cloned()
-            .collect::<HashSet<_>>();
-        self.requested_session_engines
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|session_id, _| requested_session_ids.contains(session_id));
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if requested_engines.generation != state.last_requested_generation {
+            requested_engines
+                .engines
+                .retain(|session_id, _| state.last_requested.contains_key(session_id));
+            requested_engines.generation = state.last_requested_generation;
+        }
+        drop(requested_engines);
+        drop(state);
         let task_ids = metadata
             .links
             .values()

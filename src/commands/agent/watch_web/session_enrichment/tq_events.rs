@@ -55,7 +55,11 @@ impl SessionEnrichmentCache {
                                 TqSessionProvider::ClaudeCode => Engine::Claude,
                                 TqSessionProvider::Codex => Engine::Codex,
                             };
-                            requested_engines.get(&session_id.session_id) == Some(&engine)
+                            match requested_engines.engines.get(&session_id.session_id) {
+                                Some(Some(requested_engine)) => requested_engine == &engine,
+                                Some(None) => true,
+                                None => false,
+                            }
                         })
                         .map(|session_id| session_id.session_id.clone())
                         .collect::<HashSet<_>>()
@@ -252,7 +256,7 @@ mod tests {
         PullRequestFetcher, SessionEnrichmentCache, SessionTaskMetadata, TaskMetadataFetcher,
         TqRefreshPlan,
     };
-    use crate::commands::agent::types::Session;
+    use crate::commands::agent::types::{Engine, Session};
     use crate::commands::agent::watch_web::blockers::{SessionBlockerState, blocker_from_target};
     use crate::infra::tq::{
         TqChangeEvent, TqChangeResource, TqEvent, TqProviderSessionId, TqSessionProvider,
@@ -1449,11 +1453,11 @@ mod tests {
     async fn provider_session_event_includes_sessions_linked_to_a_cached_task(
         mut event_refresh_harness: EventRefreshHarness,
     ) {
-        let sessions = [
-            session("session-a", None),
-            session("session-b", None),
-            session("session-c", None),
-        ];
+        let session_a = session("session-a", None);
+        let mut session_b = session("session-b", None);
+        session_b.engine = Engine::Codex;
+        let session_c = session("session-c", None);
+        let sessions = [session_a, session_b, session_c];
         prime_event_refresh_harness_sessions(&mut event_refresh_harness, &sessions).await;
         let requests = vec![sessions[0].clone(), sessions[1].clone()];
 
@@ -1465,7 +1469,7 @@ mod tests {
                 origin: None,
                 task_ids: Some(vec!["task-session-a".to_string()]),
                 provider_session_ids: Some(vec![TqProviderSessionId {
-                    provider: TqSessionProvider::ClaudeCode,
+                    provider: TqSessionProvider::Codex,
                     session_id: "session-b".to_string(),
                 }]),
             }))
@@ -1568,6 +1572,90 @@ mod tests {
                 event_refresh_harness.receiver.has_changed(),
             ),
             (Vec::new(), Vec::new(), Ok(false)),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn provider_session_event_refreshes_an_ancestor_with_unknown_engine(
+        mut event_refresh_harness: EventRefreshHarness,
+    ) {
+        let mut child = session("session-child", None);
+        child.engine = Engine::Codex;
+        child.ancestor_session_ids = vec!["session-parent".to_string()];
+        prime_event_refresh_harness_sessions(
+            &mut event_refresh_harness,
+            std::slice::from_ref(&child),
+        )
+        .await;
+
+        event_refresh_harness
+            .cache
+            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+                resource: TqChangeResource::AgentSession,
+                id: None,
+                origin: None,
+                task_ids: None,
+                provider_session_ids: Some(vec![TqProviderSessionId {
+                    provider: TqSessionProvider::ClaudeCode,
+                    session_id: "session-parent".to_string(),
+                }]),
+            }))
+            .await;
+        let _ = event_refresh_harness.receiver.changed().await;
+        let _ = event_refresh_harness
+            .cache
+            .task_metadata(std::slice::from_ref(&child))
+            .await;
+        wait_for_refresh(&mut event_refresh_harness.receiver).await;
+        let actual = event_refresh_harness
+            .cache
+            .task_metadata(std::slice::from_ref(&child))
+            .await;
+
+        assert_eq!(
+            (
+                event_refresh_harness
+                    .plans
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                event_refresh_harness
+                    .session_sets
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                actual,
+            ),
+            (
+                vec![TqRefreshPlan {
+                    refresh_session_links: true,
+                    session_ids: HashSet::from(["session-parent".to_string()]),
+                    task_ids: HashSet::from(["task-session-parent".to_string()]),
+                    ..TqRefreshPlan::default()
+                }],
+                vec![HashSet::from(["session-parent".to_string()])],
+                SessionTaskMetadata {
+                    links: metadata(HashSet::from([
+                        "session-child".to_string(),
+                        "session-parent".to_string(),
+                    ]))
+                    .links,
+                    task_projects: HashMap::from([(
+                        "task-session-a".to_string(),
+                        "Old name".to_string(),
+                    )]),
+                    task_project_ids: HashMap::from([(
+                        "task-session-a".to_string(),
+                        "project-a".to_string(),
+                    )]),
+                    project_names: HashMap::from([(
+                        "project-a".to_string(),
+                        "Old name".to_string(),
+                    )]),
+                    ..SessionTaskMetadata::default()
+                },
+            ),
         );
     }
 
