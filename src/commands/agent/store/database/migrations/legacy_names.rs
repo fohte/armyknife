@@ -1,4 +1,3 @@
-pub(super) const LEGACY_RELEASED_MIGRATION_COUNT: usize = 43;
 pub(super) const AGENT_REVIEW_STATE_MIGRATION_INDEX: usize = 45;
 pub(super) struct LegacyAgentReviewStateLayout {
     pub(super) user_version: usize,
@@ -8,12 +7,12 @@ pub(super) struct LegacyAgentReviewStateLayout {
 // Released databases at these counts place this migration after different canonical prefixes.
 pub(super) const LEGACY_AGENT_REVIEW_STATE_LAYOUTS: [LegacyAgentReviewStateLayout; 2] = [
     LegacyAgentReviewStateLayout {
-        user_version: LEGACY_RELEASED_MIGRATION_COUNT - 1,
-        preceding_migration_count: LEGACY_RELEASED_MIGRATION_COUNT - 2,
+        user_version: 42,
+        preceding_migration_count: 41,
     },
     LegacyAgentReviewStateLayout {
-        user_version: LEGACY_RELEASED_MIGRATION_COUNT,
-        preceding_migration_count: LEGACY_RELEASED_MIGRATION_COUNT - 1,
+        user_version: 43,
+        preceding_migration_count: 42,
     },
 ];
 

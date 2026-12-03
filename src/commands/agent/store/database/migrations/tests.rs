@@ -13,6 +13,7 @@ use super::*;
 
 const RELEASED_MIGRATION_COUNT: usize = 47;
 const PREVIOUS_RELEASED_MIGRATION_COUNT: usize = RELEASED_MIGRATION_COUNT - 1;
+const RELEASED_AGENT_REVIEW_STATE_INDEX: usize = 45;
 
 // SQLite records only a migration count, so the released SQL order is part of the schema contract.
 const RELEASED_MIGRATION_PREFIX: [M<'static>; RELEASED_MIGRATION_COUNT] = [
@@ -472,12 +473,14 @@ fn database_fixture() -> DatabaseFixture {
 }
 
 fn released_migration_entries(user_version: usize) -> Vec<M<'static>> {
-    let reordered_layout = LEGACY_AGENT_REVIEW_STATE_LAYOUTS
-        .iter()
-        .find(|layout| layout.user_version == user_version);
-    if let Some(layout) = reordered_layout {
-        let mut entries = RELEASED_MIGRATION_PREFIX[..layout.preceding_migration_count].to_vec();
-        entries.push(RELEASED_MIGRATION_PREFIX[AGENT_REVIEW_STATE_MIGRATION_INDEX].clone());
+    let released_prefix_count = match user_version {
+        42 => Some(41),
+        43 => Some(42),
+        _ => None,
+    };
+    if let Some(prefix_count) = released_prefix_count {
+        let mut entries = RELEASED_MIGRATION_PREFIX[..prefix_count].to_vec();
+        entries.push(RELEASED_MIGRATION_PREFIX[RELEASED_AGENT_REVIEW_STATE_INDEX].clone());
         entries
     } else {
         RELEASED_MIGRATION_PREFIX[..user_version].to_vec()
@@ -539,6 +542,23 @@ fn accept_migration_error(
     }
 
     Err(error).context("migrating session database")
+}
+
+fn run_released_positional_migrations(
+    connection: &mut Connection,
+    migrations: &[M<'static>],
+    current_version: usize,
+) -> anyhow::Result<bool> {
+    let user_version: i64 =
+        connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if user_version >= current_version as i64 {
+        return Ok(false);
+    }
+
+    if let Err(error) = Migrations::from_slice(migrations).to_latest(connection) {
+        accept_migration_error(connection, error, current_version)?;
+    }
+    Ok(true)
 }
 
 #[rstest]
@@ -666,7 +686,7 @@ fn serializes_simultaneous_migrations_from_two_connections(database_fixture: Dat
 }
 
 #[rstest]
-fn released_positional_migration_runner_accepts_a_new_database_without_changes(
+fn released_positional_migration_runner_accepts_database_too_far_ahead(
     database_fixture: DatabaseFixture,
 ) {
     let DatabaseFixture { mut connection, .. } = database_fixture;
@@ -698,6 +718,43 @@ fn released_positional_migration_runner_accepts_a_new_database_without_changes(
             after,
         ),
         (true, true, current_migration_database_state(), before,),
+    );
+}
+
+#[rstest]
+#[case::current_release_guard_skips_current_database(RELEASED_MIGRATION_COUNT, None)]
+#[case::previous_release_guard_skips_version_forty_two_database(
+    PREVIOUS_RELEASED_MIGRATION_COUNT,
+    Some(42)
+)]
+fn released_positional_runner_guard_preserves_named_database(
+    database_fixture: DatabaseFixture,
+    #[case] released_current_version: usize,
+    #[case] starting_version: Option<usize>,
+) {
+    let DatabaseFixture { mut connection, .. } = database_fixture;
+    if let Some(starting_version) = starting_version {
+        let released_migrations = released_migration_entries(starting_version);
+        Migrations::from_slice(&released_migrations)
+            .to_latest(&mut connection)
+            .expect("historical released layout should create its database");
+    }
+    migrate_if_needed(&mut connection).expect("named migration runner should upgrade the database");
+    let before =
+        migration_database_state(&connection).expect("named database state should be queryable");
+    let released_migrations = &RELEASED_MIGRATION_PREFIX[..released_current_version];
+    let migrations_ran = run_released_positional_migrations(
+        &mut connection,
+        released_migrations,
+        released_current_version,
+    )
+    .expect("released positional runner should accept the named database");
+    let after = migration_database_state(&connection)
+        .expect("database state after the released runner should be queryable");
+
+    assert_eq!(
+        (migrations_ran, before.clone(), after),
+        (false, current_migration_database_state(), before),
     );
 }
 
@@ -1884,7 +1941,7 @@ fn adds_until_done_delivery_tracking_to_version_forty_two_database(
 #[rstest]
 #[case::new_database(None, false)]
 #[case::legacy_version_forty_two(Some(42), true)]
-#[case::legacy_version_forty_three(Some(LEGACY_RELEASED_MIGRATION_COUNT), true)]
+#[case::legacy_version_forty_three(Some(43), true)]
 #[case::released_version_forty_six(Some(PREVIOUS_RELEASED_MIGRATION_COUNT), false)]
 fn migrates_session_database_after_migration_order_change(
     database_fixture: DatabaseFixture,

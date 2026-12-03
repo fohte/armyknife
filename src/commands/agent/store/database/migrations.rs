@@ -7,8 +7,8 @@ mod entries;
 
 pub(super) use entries::{
     AGENT_REVIEW_STATE_MIGRATION_INDEX, LEGACY_AGENT_REVIEW_STATE_LAYOUTS,
-    LEGACY_RELEASED_MIGRATION_COUNT, LEGACY_RELEASED_MIGRATION_NAMES, LegacyAgentReviewStateLayout,
-    MIGRATION_ENTRIES, MigrationEntry,
+    LEGACY_RELEASED_MIGRATION_NAMES, LegacyAgentReviewStateLayout, MIGRATION_ENTRIES,
+    MigrationEntry,
 };
 
 const MIGRATION_TRACKING_TABLE: &str = "agent_schema_migration";
