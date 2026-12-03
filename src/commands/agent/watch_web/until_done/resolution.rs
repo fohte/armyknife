@@ -6,7 +6,7 @@ use crate::commands::agent::store;
 use crate::commands::agent::types::Session;
 use crate::commands::agent::watch_web::sessions::primary_task_id;
 
-pub(super) fn sessions_for_task(
+pub(in crate::commands::agent::watch_web) fn sessions_for_task(
     task_id: &str,
     sessions: &[Session],
     states: &[store::WatchWebSessionState],

@@ -1058,7 +1058,7 @@ mod tests {
                         vec![test_wait_target("sample-task-prerequisite-id")],
                     ),
                 ],
-                vec!["sibling-session", "test-session"],
+                vec!["sibling-session".to_owned(), "test-session".to_owned()],
                 vec![(
                     FIXTURE_PRIMARY_TASK_ID.to_owned(),
                     vec!["sample-task-prerequisite-id".to_owned()],

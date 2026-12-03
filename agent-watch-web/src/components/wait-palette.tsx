@@ -29,6 +29,7 @@ type WaitPaletteProps = {
   sessionTitle: string
   sessionCategory?: string
   sessionTask: WaitCandidate | null
+  linkedSessionCount: number
   candidates: readonly WaitCandidate[]
   relatedCandidates?: readonly WaitCandidate[]
   recentCandidates?: readonly WaitCandidate[]
@@ -107,6 +108,7 @@ export function WaitPalette({
   sessionTitle,
   sessionCategory = 'needs_action',
   sessionTask,
+  linkedSessionCount,
   candidates,
   relatedCandidates = [],
   recentCandidates = [],
@@ -396,9 +398,8 @@ export function WaitPalette({
             <aside className="wait-palette-no-task">
               <h2>This session has no tq task</h2>
               <p>
-                What it waits for is saved as blockers on its tq task. Link a tq
-                task, so every active session on that task waits with it. Create
-                or link a task first.
+                What it waits for is saved as blockers on its tq task, so every
+                session of that task waits with it. Create or link a task first.
               </p>
             </aside>
           ) : (
@@ -442,7 +443,7 @@ export function WaitPalette({
         {!noTask && selectedCandidates.length > 0 ? (
           <div aria-label="Wait summary" className="wait-palette-summary">
             <p>Waits until {joinedWaitConditions(selectedCandidates)}</p>
-            <p>{savedBlockersSentence(sessionTask)}</p>
+            <p>{savedBlockersSentence(sessionTask, linkedSessionCount)}</p>
           </div>
         ) : null}
         {noTask ? null : (

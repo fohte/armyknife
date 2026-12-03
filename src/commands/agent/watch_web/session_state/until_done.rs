@@ -253,7 +253,7 @@ async fn lock_related_sessions(
     sessions_dir: &std::path::Path,
     selected_session_id: &str,
     sibling_session_ids: &[String],
-) -> Result<Vec<super::session_id::CurrentSessionLocks>, LaterError> {
+) -> Result<Vec<super::super::session_id::CurrentSessionLocks>, LaterError> {
     let mut session_ids = sibling_session_ids.to_vec();
     session_ids.push(selected_session_id.to_owned());
     session_ids.sort();
@@ -261,7 +261,7 @@ async fn lock_related_sessions(
     let mut locks = Vec::with_capacity(session_ids.len());
     for session_id in session_ids {
         let session_locks =
-            super::session_id::lock_current_action_and_delivery(sessions_dir, &session_id)
+            super::super::session_id::lock_current_action_and_delivery(sessions_dir, &session_id)
                 .await
                 .map_err(|error| {
                     if super::super::is_invalid_session_id_error(&error) {
@@ -272,7 +272,7 @@ async fn lock_related_sessions(
                 })?;
         if locks
             .iter()
-            .any(|existing: &super::session_id::CurrentSessionLocks| {
+            .any(|existing: &super::super::session_id::CurrentSessionLocks| {
                 existing.session_id == session_locks.session_id
             })
         {

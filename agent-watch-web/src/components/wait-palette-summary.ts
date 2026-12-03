@@ -35,8 +35,19 @@ export function joinedWaitConditions(candidates: readonly WaitCandidate[]) {
   return `${values.slice(0, -1).join(', ')} and ${values.at(-1) ?? ''}`
 }
 
-export function savedBlockersSentence(task: WaitCandidate) {
-  return task.number === undefined
-    ? 'Saved on its tq task, so every active session on that task goes to Later.'
-    : `Saved on tq #${String(task.number)}, so every active session on that task goes to Later.`
+export function savedBlockersSentence(
+  task: WaitCandidate,
+  linkedSessionCount: number,
+) {
+  const taskReference =
+    task.number === undefined ? 'its tq task' : `tq #${String(task.number)}`
+  const sessionDescription =
+    linkedSessionCount <= 0
+      ? 'every active session on that task goes'
+      : linkedSessionCount === 1
+        ? 'its session goes'
+        : linkedSessionCount === 2
+          ? 'both of its sessions go'
+          : `all ${String(linkedSessionCount)} of its sessions go`
+  return `Saved on ${taskReference}, so ${sessionDescription} to Later.`
 }

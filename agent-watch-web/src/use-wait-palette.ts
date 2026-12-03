@@ -17,6 +17,7 @@ export type WaitPaletteState = {
   sessionTitle: string
   sessionCategory: string
   sessionTask: WaitCandidate | null
+  linkedSessionCount: number
   relatedCandidates: readonly WaitCandidate[]
   candidates: readonly WaitCandidate[]
   recentCandidates: readonly WaitCandidate[]
@@ -145,6 +146,14 @@ export function useWaitPalette({
 
   const session = sessions.find(({ id }) => id === sessionId)
   const currentTask = session?.task ?? null
+  const linkedSessionCount =
+    currentTask === null
+      ? 0
+      : sessions.filter(
+          (candidate) =>
+            isWaitableSession(candidate) &&
+            candidate.task?.id === currentTask.id,
+        ).length
   const relatedCandidates = useMemo(() => {
     const relatedTaskReferences = new Set(
       relatedRecords
@@ -362,6 +371,7 @@ export function useWaitPalette({
             title: currentTask.title,
             number: currentTask.number,
           },
+    linkedSessionCount,
     relatedCandidates,
     candidates: matchingCandidates,
     recentCandidates,
