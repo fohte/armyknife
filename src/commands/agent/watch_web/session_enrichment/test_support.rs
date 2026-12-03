@@ -258,6 +258,12 @@ fn build_event_refresh_harness(
         let recorded_session_sets = Arc::clone(&recorded_session_sets);
         let event_task_sessions = Arc::clone(&event_task_sessions);
         Box::pin(async move {
+            let previously_linked_task_ids = previous
+                .links
+                .values()
+                .flatten()
+                .map(|task| task.task_id.clone())
+                .collect::<HashSet<_>>();
             let newly_requested_session_ids = session_ids
                 .iter()
                 .filter(|session_id| !previous.links.contains_key(*session_id))
@@ -293,6 +299,13 @@ fn build_event_refresh_harness(
                     }
                 }
             }
+            let newly_linked_task_ids = session_ids_to_refresh
+                .iter()
+                .filter_map(|session_id| previous.links.get(session_id))
+                .flatten()
+                .map(|task| task.task_id.clone())
+                .filter(|task_id| !previously_linked_task_ids.contains(task_id))
+                .collect::<HashSet<_>>();
             if plan.is_full() || is_initial_request {
                 previous.task_project_ids =
                     HashMap::from([("task-session-a".to_string(), "project-a".to_string())]);
@@ -304,10 +317,13 @@ fn build_event_refresh_harness(
             previous.refreshed_task_ids =
                 if plan.is_full() || (is_initial_request && plan.task_ids.is_empty()) {
                     None
-                } else if plan.refresh_projects {
-                    Some(HashSet::new())
                 } else {
-                    Some(plan.task_ids.clone())
+                    Some(
+                        plan.task_ids
+                            .union(&newly_linked_task_ids)
+                            .cloned()
+                            .collect(),
+                    )
                 };
             if plan.refresh_projects {
                 previous.project_names =

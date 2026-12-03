@@ -1196,7 +1196,6 @@ mod tests {
                 "project-a".to_string(),
             )]),
             project_names: HashMap::from([("project-a".to_string(), "Old name".to_string())]),
-            refreshed_task_ids: Some(HashSet::from(["task-unlinked".to_string()])),
             ..SessionTaskMetadata::default()
         };
 
