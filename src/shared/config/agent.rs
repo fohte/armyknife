@@ -11,8 +11,8 @@ use super::{
 
 /// Configuration for reminders sent when a background task exceeds its timeout.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct BgTaskReminderConfig {
     /// How long a background task may run before a reminder is sent.
     /// Accepts human-friendly durations such as "13m". When omitted, reminders are disabled.
@@ -56,8 +56,8 @@ fn default_bg_task_reminder_excluded_commands() -> Vec<String> {
 
 /// `a agent` settings.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct AgentConfig {
     /// Fallback CLI when `--type` and `--engine` are omitted and the matching
     /// launch profile's engine is unset (default: "claude"). Overridable for a

@@ -6,6 +6,7 @@ import type { SessionDiscardConfirmationState } from '#use-session-close'
 export function AppWorkspaceSessionConfirmations({
   isMobile,
   closeConfirmationSession,
+  closeConfirmationChildren,
   discardConfirmation,
   onCancelClose,
   onConfirmClose,
@@ -14,9 +15,10 @@ export function AppWorkspaceSessionConfirmations({
 }: {
   isMobile: boolean
   closeConfirmationSession: Session | undefined
+  closeConfirmationChildren: readonly Session[]
   discardConfirmation: SessionDiscardConfirmationState | undefined
   onCancelClose: () => void
-  onConfirmClose: (sessionId: string) => void
+  onConfirmClose: (sessionId: string, closeChildren: boolean) => void
   onCancelDiscard: () => void
   onConfirmDiscard: () => void
 }) {
@@ -25,10 +27,11 @@ export function AppWorkspaceSessionConfirmations({
       {closeConfirmationSession === undefined ? null : (
         <SessionCloseConfirmation
           session={closeConfirmationSession}
+          children={closeConfirmationChildren}
           mobile={isMobile}
           onCancel={onCancelClose}
-          onConfirm={() => {
-            onConfirmClose(closeConfirmationSession.id)
+          onConfirm={(closeChildren) => {
+            onConfirmClose(closeConfirmationSession.id, closeChildren)
           }}
         />
       )}

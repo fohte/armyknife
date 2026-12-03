@@ -34,24 +34,35 @@ fn exit_mode(command: &Commands) -> ExitMode {
     }
 }
 
+fn should_auto_update(command: &Commands) -> bool {
+    should_auto_update_for_build(command, shared::dirs::is_release_build())
+}
+
+fn should_auto_update_for_build(command: &Commands, release_build: bool) -> bool {
+    release_build
+        && !matches!(
+            command,
+            Commands::Update
+                | Commands::Completions { .. }
+                | Commands::Doctor(_)
+                | Commands::Agent(AgentCommands::Current(_))
+                | Commands::Agent(AgentCommands::Attribution(_))
+                | Commands::Agent(AgentCommands::ArchiveDetached(_))
+                | Commands::Agent(AgentCommands::Bg(BgCommands::ReminderHook(_)))
+                | Commands::Agent(AgentCommands::Hook(_))
+        )
+}
+
 async fn run() -> Result<ExitMode> {
     let Cli { command } = Cli::parse();
     let exit_mode = exit_mode(&command);
 
-    if !matches!(
-        &command,
-        Commands::Update
-            | Commands::Completions { .. }
-            | Commands::Doctor(_)
-            | Commands::Agent(AgentCommands::Current(_))
-            | Commands::Agent(AgentCommands::Attribution(_))
-            | Commands::Agent(AgentCommands::ArchiveDetached(_))
-            | Commands::Agent(AgentCommands::Bg(BgCommands::ReminderHook(_)))
-    ) {
+    if should_auto_update(&command) {
         // Avoid running the updater twice when `a update` was requested,
         // and skip for completions to keep output clean.
         // Skip for `doctor` so the diagnostic snapshot reflects the current
         // binary rather than the post-update one.
+        // Hooks run for every event, so they must not wait for a synchronous update.
         update::auto_update().await;
     }
 
@@ -78,8 +89,9 @@ async fn run() -> Result<ExitMode> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Commands, ExitMode, exit_mode};
+    use super::{Cli, Commands, ExitMode, exit_mode, should_auto_update_for_build};
     use armyknife::commands::agent::{AgentCommands, WatchArgs};
+    use clap::Parser;
     use rstest::rstest;
 
     #[rstest]
@@ -90,5 +102,26 @@ mod tests {
     #[case::other_command(Commands::Update, ExitMode::RuntimeShutdown)]
     fn test_exit_mode(#[case] command: Commands, #[case] expected: ExitMode) {
         assert_eq!(exit_mode(&command), expected);
+    }
+
+    #[rstest]
+    #[case::release_config_command(&["a", "config", "get", "sample"], true, true)]
+    #[case::development_config_command(&["a", "config", "get", "sample"], false, false)]
+    #[case::release_agent_hook(&["a", "agent", "hook", "stop"], true, false)]
+    #[case::release_update_command(&["a", "update"], true, false)]
+    #[case::development_update_command(&["a", "update"], false, false)]
+    fn test_should_auto_update(
+        #[case] argv: &[&str],
+        #[case] release_build: bool,
+        #[case] expected: bool,
+    ) {
+        let command = Cli::try_parse_from(argv)
+            .expect("command line should parse")
+            .command;
+
+        assert_eq!(
+            should_auto_update_for_build(&command, release_build),
+            expected
+        );
     }
 }

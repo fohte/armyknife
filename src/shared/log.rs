@@ -2,7 +2,8 @@
 //!
 //! Initialised once from `main()`; every subsequent `tracing::info!`
 //! / `tracing::warn!` call lands as a single JSON line in
-//! `~/.cache/armyknife/logs/armyknife.log.YYYY-MM-DD` (daily rotation,
+//! `~/.cache/armyknife/logs/armyknife.log.YYYY-MM-DD` for release builds or
+//! `~/.cache/armyknife-dev/logs/armyknife.log.YYYY-MM-DD` for development builds (daily rotation,
 //! 7 files retained).
 //!
 //! Logger init failures are swallowed: a CLI binary dying because the cache
@@ -30,7 +31,7 @@ const FILENAME_PREFIX: &str = "armyknife.log";
 const RETENTION: usize = 7;
 
 /// Returns the directory where rotated log files live.
-/// `~/.cache/armyknife/logs/` on every platform; `None` when no home dir.
+/// The profile-specific cache log directory; `None` when no cache dir is available.
 pub fn logs_dir() -> Option<PathBuf> {
     super::cache::base_dir().map(|d| d.join("logs"))
 }

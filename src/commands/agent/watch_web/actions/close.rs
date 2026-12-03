@@ -23,6 +23,7 @@ where
 pub(super) struct CloseRequest {
     keep_worktree: bool,
     stop_and_close: bool,
+    close_children: Option<bool>,
     discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
 }
 
@@ -59,6 +60,7 @@ pub(super) async fn close(
             &session,
             request.keep_worktree,
             request.stop_and_close,
+            request.close_children,
             request.discard.clone(),
         )
         .await

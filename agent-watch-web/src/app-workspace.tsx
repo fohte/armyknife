@@ -78,6 +78,7 @@ type AppWorkspaceState = {
   workTypeNavLabels: Readonly<Record<string, string>>
   pendingFocusSessionId: string | null
   closeConfirmationSession: Session | undefined
+  closeConfirmationChildren: readonly Session[]
   discardConfirmation: SessionDiscardConfirmationState | undefined
 }
 
@@ -114,7 +115,7 @@ type AppWorkspaceActions = {
   closeDoneSession: (id: string, keepWorktree?: boolean) => void
   requestCloseSession: (id: string) => void
   cancelCloseConfirmation: () => void
-  confirmCloseSession: (id: string) => void
+  confirmCloseSession: (id: string, closeChildren: boolean) => void
   cancelDiscardConfirmation: () => void
   confirmDiscardChanges: () => void
   onLater: (id: string) => void
@@ -478,6 +479,7 @@ export function AppWorkspace({
         <AppWorkspaceSessionConfirmations
           isMobile={state.isMobile}
           closeConfirmationSession={closeConfirmationSession}
+          closeConfirmationChildren={state.closeConfirmationChildren}
           discardConfirmation={state.discardConfirmation}
           onCancelClose={actions.cancelCloseConfirmation}
           onConfirmClose={actions.confirmCloseSession}
