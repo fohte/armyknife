@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.1.1097](https://github.com/fohte/armyknife/compare/v0.1.1096...v0.1.1097) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent/sweep:** stop lingering agent processes ([#2649](https://github.com/fohte/armyknife/issues/2649)) ([a951e63](https://github.com/fohte/armyknife/commit/a951e63047f1e8a406316fe02f0b5a06fa54d2c2))
+
+## [0.1.1096](https://github.com/fohte/armyknife/compare/v0.1.1095...v0.1.1096) (2026-12-03)
+
+
+### Bug Fixes
+
+* **update:** stop infinite latest release lookup ([#2647](https://github.com/fohte/armyknife/issues/2647)) ([526e34a](https://github.com/fohte/armyknife/commit/526e34aca0ae2641825bc108c42c28ebde796016))
+
+## [0.1.1095](https://github.com/fohte/armyknife/compare/v0.1.1094...v0.1.1095) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** stop polling PR lookups ([#2644](https://github.com/fohte/armyknife/issues/2644)) ([61bfe08](https://github.com/fohte/armyknife/commit/61bfe08c467a0c3d02c581dbb202de8da085e82d))
+
 ## [0.1.1094](https://github.com/fohte/armyknife/compare/v0.1.1093...v0.1.1094) (2026-12-03)
 
 
