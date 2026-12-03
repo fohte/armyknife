@@ -38,12 +38,20 @@ impl TqRefreshPlan {
                     if matches!(
                         event.resource,
                         TqChangeResource::Task | TqChangeResource::Github
-                    ) {
+                    ) && event.provider_session_ids.is_none()
+                    {
                         self.refresh_all = true;
                     }
                 } else {
                     self.refresh_session_links = true;
                     self.task_ids.extend(task_ids);
+                }
+                if event
+                    .provider_session_ids
+                    .as_ref()
+                    .is_some_and(|session_ids| !session_ids.is_empty())
+                {
+                    self.refresh_session_links = true;
                 }
             }
             TqChangeResource::Project => self.refresh_projects = true,
@@ -568,9 +576,33 @@ mod tests {
             id: None,
             origin: None,
             task_ids: None,
+            provider_session_ids: None,
         });
 
         assert_eq!(plan, expected);
+    }
+
+    #[test]
+    fn provider_session_event_without_task_ids_uses_a_targeted_plan() {
+        let mut plan = TqRefreshPlan::default();
+        plan.include_event(&TqChangeEvent {
+            resource: TqChangeResource::Task,
+            id: None,
+            origin: None,
+            task_ids: None,
+            provider_session_ids: Some(vec![crate::infra::tq::TqProviderSessionId {
+                provider: crate::infra::tq::TqSessionProvider::ClaudeCode,
+                session_id: "session-placeholder".to_string(),
+            }]),
+        });
+
+        assert_eq!(
+            plan,
+            TqRefreshPlan {
+                refresh_session_links: true,
+                ..TqRefreshPlan::default()
+            },
+        );
     }
 
     #[tokio::test]
@@ -669,6 +701,7 @@ mod tests {
             id: Some("task-event".to_string()),
             origin: None,
             task_ids: Some(vec!["task-secondary".to_string()]),
+            provider_session_ids: None,
         });
         let actual = fetch_task_metadata(&client, ids(&["session-a"]), previous, plan)
             .await
@@ -749,6 +782,7 @@ mod tests {
             id: Some("task-event".to_string()),
             origin: None,
             task_ids: None,
+            provider_session_ids: None,
         });
         let actual = fetch_task_metadata(&client, ids(&["session-a"]), previous, plan)
             .await
@@ -897,6 +931,7 @@ mod tests {
             id: Some("task-event".to_string()),
             origin: None,
             task_ids: None,
+            provider_session_ids: None,
         });
         let actual = fetch_task_metadata(&client, ids(&["session-a"]), previous, plan)
             .await

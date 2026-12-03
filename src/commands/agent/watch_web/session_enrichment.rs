@@ -50,6 +50,7 @@ enum PullRequestKey {
     Branch(BranchPrKey),
     Number(NumberPrKey),
 }
+
 pub(super) type FetchFuture<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'static>>;
 type TaskMetadataFetcher = Arc<
     dyn Fn(HashSet<String>, SessionTaskMetadata, TqRefreshPlan) -> FetchFuture<SessionTaskMetadata>
