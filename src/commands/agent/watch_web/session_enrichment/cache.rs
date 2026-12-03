@@ -44,7 +44,7 @@ impl SessionEnrichmentCache {
                     prune: prune_blocker_results,
                     can_refresh: |_, _| true,
                     fetched_keys: Arc::new(|_, expired, _| expired.clone()),
-                    on_discarded_result: Arc::new(|_| {}),
+                    on_discarded_result: Arc::new(|_, _| {}),
                 },
             )
             .await
@@ -181,14 +181,33 @@ where
     }
 
     pub(super) async fn invalidate_keys(&self, keys: &HashSet<K>) {
+        self.invalidate_keys_with(keys, || {}).await;
+    }
+
+    pub(super) async fn invalidate_keys_with<F>(&self, keys: &HashSet<K>, update_context: F)
+    where
+        F: FnOnce(),
+    {
         let mut state = self.state.lock().await;
+        update_context();
         for key in keys {
             invalidate_key(&mut state, key);
         }
     }
+
+    pub(super) async fn invalidate_keys_with_owned<F>(&self, keys: HashSet<K>, update_context: F)
+    where
+        F: FnOnce(HashSet<K>),
+    {
+        let mut state = self.state.lock().await;
+        for key in &keys {
+            invalidate_key(&mut state, key);
+        }
+        update_context(keys);
+    }
 }
 
-fn invalidate_key<T, K>(state: &mut CacheState<T, K>, key: &K)
+pub(super) fn invalidate_key<T, K>(state: &mut CacheState<T, K>, key: &K)
 where
     K: Clone + Eq + Hash,
 {
