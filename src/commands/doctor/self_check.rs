@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::time::Duration;
 
@@ -91,37 +92,26 @@ fn copy_legacy_session_state(source_dir: &Path, target_dir: &Path) -> Result<()>
         let file_name = entry.file_name();
         let file_name = file_name.to_string_lossy();
 
-        if file_name == "legacy-json" && source.is_dir() {
-            copy_directory(&source, &target)?;
-        } else if file_type.is_file()
+        if file_type.is_file()
             && (source
                 .extension()
                 .is_some_and(|extension| extension == "json")
                 || file_name.ends_with(".json.lock"))
         {
-            fs::copy(&source, &target)
-                .with_context(|| format!("copying legacy session file {}", source.display()))?;
+            copy_optional_file(&source, &target)?;
         }
     }
     Ok(())
 }
 
-fn copy_directory(source: &Path, target: &Path) -> Result<()> {
-    fs::create_dir_all(target)
-        .with_context(|| format!("creating copied directory {}", target.display()))?;
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
-        let source_path = entry.path();
-        let target_path = target.join(entry.file_name());
-        let file_type = entry.file_type()?;
-        if file_type.is_dir() {
-            copy_directory(&source_path, &target_path)?;
-        } else if file_type.is_file() {
-            fs::copy(&source_path, &target_path)
-                .with_context(|| format!("copying legacy backup {}", source_path.display()))?;
+fn copy_optional_file(source: &Path, target: &Path) -> Result<()> {
+    match fs::copy(source, target) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => {
+            Err(error).with_context(|| format!("copying legacy session file {}", source.display()))
         }
     }
-    Ok(())
 }
 
 fn copy_config_files(source_dir: &Path, target_dir: &Path) -> Result<()> {
@@ -142,7 +132,7 @@ fn copy_config_files(source_dir: &Path, target_dir: &Path) -> Result<()> {
         let extension = source.extension();
         let yaml_file =
             extension.is_some_and(|extension| extension == "yaml" || extension == "yml");
-        if yaml_file {
+        if yaml_file && fs::metadata(&source)?.is_file() {
             let target = target_dir.join(entry.file_name());
             fs::copy(&source, &target)
                 .with_context(|| format!("copying config file {}", source.display()))?;
@@ -155,6 +145,7 @@ fn copy_config_files(source_dir: &Path, target_dir: &Path) -> Result<()> {
 mod tests {
     use std::fs;
 
+    use indoc::indoc;
     use rusqlite::params;
 
     use super::{copy_config_files, prepare_session_copy};
@@ -191,16 +182,18 @@ mod tests {
     fn config_copy_keeps_only_top_level_yaml_files() {
         let source = tempfile::TempDir::new().expect("source directory should be created");
         let target = tempfile::TempDir::new().expect("target directory should be created");
-        fs::write(
-            source.path().join("doctor.yaml"),
-            "editor:\n  editor_command: nvim\n",
-        )
-        .expect("config should be written");
+        let config = indoc! {"
+            editor:
+              editor_command: nvim
+        "};
+        fs::write(source.path().join("doctor.yaml"), config).expect("config should be written");
         fs::write(source.path().join("ignored.json"), "{}")
             .expect("unrelated file should be written");
         fs::create_dir(source.path().join("nested")).expect("nested directory should be created");
         fs::write(source.path().join("nested/config.yaml"), "invalid: true\n")
             .expect("nested config should be written");
+        fs::create_dir(source.path().join("ignored.yaml"))
+            .expect("yaml-named directory should be created");
 
         copy_config_files(source.path(), target.path()).expect("config should be copied");
 
@@ -210,10 +203,37 @@ mod tests {
                 target.path().join("ignored.json").exists(),
                 target.path().join("nested").exists(),
             ),
+            (Some(config.to_string()), false, false),
+        );
+    }
+
+    #[test]
+    fn session_copy_keeps_pending_legacy_files_without_changing_the_source() {
+        let source = tempfile::TempDir::new().expect("source directory should be created");
+        let target = tempfile::TempDir::new().expect("target directory should be created");
+        let legacy_json = indoc! {r#"
+            {"session_id":"fixture-session"}
+        "#};
+        fs::write(source.path().join("fixture-session.json"), legacy_json)
+            .expect("legacy session should be written");
+        fs::write(source.path().join("fixture-session.json.lock"), "lock")
+            .expect("legacy lock should be written");
+
+        let copied_dir = target.path().join("copy");
+        prepare_session_copy(source.path(), &copied_dir).expect("legacy state should be copied");
+
+        assert_eq!(
             (
-                Some("editor:\n  editor_command: nvim\n".to_string()),
-                false,
-                false
+                fs::read_to_string(source.path().join("fixture-session.json")).ok(),
+                fs::read_to_string(copied_dir.join("fixture-session.json")).ok(),
+                fs::read_to_string(source.path().join("fixture-session.json.lock")).ok(),
+                fs::read_to_string(copied_dir.join("fixture-session.json.lock")).ok(),
+            ),
+            (
+                Some(legacy_json.to_string()),
+                Some(legacy_json.to_string()),
+                Some("lock".to_string()),
+                Some("lock".to_string()),
             ),
         );
     }
@@ -223,12 +243,18 @@ mod tests {
         let config_dir = tempfile::TempDir::new().expect("config directory should be created");
         fs::write(
             config_dir.path().join("doctor.yaml"),
-            "notification:\n  enabled: invalid\n",
+            indoc! {"
+                notification:
+                  enabled: invalid
+            "},
         )
         .expect("invalid config should be written");
 
-        let result = crate::shared::config::load_config_from_dir_with_env(config_dir.path())
-            .map_err(|_| "invalid config");
+        let result =
+            temp_env::with_vars([("ARMYKNIFE_NOTIFICATION__ENABLED", None::<&str>)], || {
+                crate::shared::config::load_config_from_dir_with_env(config_dir.path())
+                    .map_err(|_| "invalid config")
+            });
 
         assert_eq!(result, Err("invalid config"));
     }
