@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1088](https://github.com/fohte/armyknife/compare/v0.1.1087...v0.1.1088) (2026-12-03)
+
+
+### Bug Fixes
+
+* **cache:** isolate development build data ([#2624](https://github.com/fohte/armyknife/issues/2624)) ([7d3ddd8](https://github.com/fohte/armyknife/commit/7d3ddd8df4e9e645a766810bc2df396c80dc7f3e))
+
+## [0.1.1087](https://github.com/fohte/armyknife/compare/v0.1.1086...v0.1.1087) (2026-12-03)
+
+
+### Features
+
+* **doctor:** add a state self-check ([#2627](https://github.com/fohte/armyknife/issues/2627)) ([2a4d502](https://github.com/fohte/armyknife/commit/2a4d5026c4bbf821de9b44b7ecaae4ae8f9ec903))
+
 ## [0.1.1086](https://github.com/fohte/armyknife/compare/v0.1.1085...v0.1.1086) (2026-12-03)
 
 

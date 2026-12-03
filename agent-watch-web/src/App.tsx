@@ -225,6 +225,7 @@ function AppContent() {
 
   const {
     confirmationSession: closeConfirmationSession,
+    confirmationChildren: closeConfirmationChildren,
     discardConfirmation,
     requestCloseSession,
     cancelCloseConfirmation,
@@ -427,6 +428,7 @@ function AppContent() {
           workTypeNavLabels,
           pendingFocusSessionId,
           closeConfirmationSession,
+          closeConfirmationChildren,
           discardConfirmation,
         }}
         updateNoticeVersion={

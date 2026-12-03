@@ -165,6 +165,17 @@ const requests: {
     body: { keepWorktree: false },
   },
   {
+    name: 'keep child sessions running while closing a parent',
+    operation: {
+      type: 'close',
+      sessionId: 'test-session',
+      keepWorktree: false,
+      closeChildren: false,
+    },
+    path: 'close',
+    body: { keepWorktree: false, closeChildren: false },
+  },
+  {
     name: 'discard a confirmed worktree snapshot while closing a session',
     operation: {
       type: 'close',

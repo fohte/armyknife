@@ -6446,16 +6446,38 @@ it.each([
     renderApp()
     publishSessions({
       revision: 1,
-      sessions: [session(sessionId, 'Session with retained worktree', 'done')],
+      sessions: [
+        session(sessionId, 'Session with retained worktree', 'done'),
+        session(
+          'child-session',
+          'Living child session',
+          'in_progress',
+          8,
+          'sample project',
+          null,
+          [sessionId],
+        ),
+      ],
     })
     act(() => {
-      container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
+      container
+        .querySelector<HTMLButtonElement>('.done-section [data-session-row]')
+        ?.click()
     })
     await act(async () => {
       await flushAsyncState()
     })
     await act(async () => {
       container.querySelector<HTMLButtonElement>('.conversation-close')?.click()
+      await flushAsyncState()
+    })
+    await act(async () => {
+      document
+        .querySelector<HTMLInputElement>('input[name="session-close-children"]')
+        ?.click()
+      document
+        .querySelector<HTMLButtonElement>('.confirm-dialog-confirm')
+        ?.click()
       await flushAsyncState()
     })
     const initialFailure = {
@@ -6465,7 +6487,7 @@ it.each([
     }
     expect(initialFailure).toEqual({
       error: null,
-      toast: `Close failedSession with retained worktree${summary}Close and keep worktreeRetryDetails`,
+      toast: `Close failedSession with retained worktree${summary}Close anywayKeep worktreeDiscard changes…RetryDetails`,
     })
     await act(async () => {
       container
@@ -6485,9 +6507,16 @@ it.each([
     expect(closeRetrySnapshot()).toEqual({
       initialFailure: {
         error: null,
-        toast: `Close failedSession with retained worktree${summary}Close and keep worktreeRetryDetails`,
+        toast: `Close failedSession with retained worktree${summary}Close anywayKeep worktreeDiscard changes…RetryDetails`,
       },
-      closeBodies: [{ keepWorktree: false }, { keepWorktree: true }],
+      closeBodies: [
+        {
+          keepWorktree: false,
+          stopAndClose: true,
+          closeChildren: true,
+        },
+        { keepWorktree: true, stopAndClose: true, closeChildren: true },
+      ],
     })
   },
 )
@@ -6717,13 +6746,27 @@ it('requires a new review when the worktree changes during discard confirmation'
   renderApp()
   publishSessions({
     revision: 1,
-    sessions: [session('session-sample-discard', 'Review sample changes')],
+    sessions: [
+      session('session-sample-discard', 'Review sample changes'),
+      session(
+        'child-session',
+        'Living child session',
+        'in_progress',
+        8,
+        'sample project',
+        null,
+        ['session-sample-discard'],
+      ),
+    ],
   })
   act(() => {
     container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
     dispatchKey(window, 'e')
   })
   await act(async () => {
+    document
+      .querySelector<HTMLInputElement>('input[name="session-close-children"]')
+      ?.click()
     document
       .querySelector<HTMLButtonElement>('.confirm-dialog-confirm')
       ?.click()
@@ -6799,10 +6842,11 @@ it('requires a new review when the worktree changes during discard confirmation'
     conversation: ['Closed session and deleted worktree'],
   })
   expect(closeBodies).toEqual([
-    { keepWorktree: false, stopAndClose: true },
+    { keepWorktree: false, stopAndClose: true, closeChildren: true },
     {
       keepWorktree: false,
       stopAndClose: true,
+      closeChildren: true,
       discard: {
         path: '/worktrees/sample-discard',
         branch: 'feature/sample-discard',
@@ -6813,6 +6857,7 @@ it('requires a new review when the worktree changes during discard confirmation'
     {
       keepWorktree: false,
       stopAndClose: true,
+      closeChildren: true,
       discard: {
         path: '/worktrees/sample-discard',
         branch: 'feature/sample-discard',
@@ -6932,10 +6977,11 @@ it('offers retry and terminal access when a process blocks discard', async () =>
       'Did not delete worktreeReview sample process guardRunning in the worktree: 23456 (sample-server). Stop it, then Retry.RetryOpen in terminal',
     actions: ['Retry', 'Open in terminal'],
     closeBodies: [
-      { keepWorktree: false, stopAndClose: true },
+      { keepWorktree: false, stopAndClose: true, closeChildren: false },
       {
         keepWorktree: false,
         stopAndClose: true,
+        closeChildren: false,
         discard: {
           path: '/worktrees/sample-process-guard',
           branch: 'feature/sample-process-guard',
@@ -7032,8 +7078,8 @@ it('offers a keep-worktree retry after a non-Done session close fails', async ()
         'Close failedAnswer a questionLeft in the worktree: branch not mergedClose anywayKeep worktreeDiscard changes…RetryDetails',
     },
     closeBodies: [
-      { keepWorktree: false, stopAndClose: true },
-      { keepWorktree: true, stopAndClose: true },
+      { keepWorktree: false, stopAndClose: true, closeChildren: false },
+      { keepWorktree: true, stopAndClose: true, closeChildren: false },
     ],
   })
 })
@@ -7067,6 +7113,65 @@ it('closes the selected Done session with E without confirmation', async () => {
   expect(closeUrls).toEqual(['/api/sessions/session-done/close'])
 })
 
+it('asks how to handle living children before closing a Done session', async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockImplementation(mockSessionActionFetch)
+  vi.stubGlobal('fetch', fetchMock)
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('parent-session', 'Finished parent session', 'done'),
+      session(
+        'child-session',
+        'Living child session',
+        'in_progress',
+        8,
+        'sample project',
+        null,
+        ['parent-session'],
+      ),
+    ],
+  })
+
+  act(() => {
+    container
+      .querySelector<HTMLButtonElement>('.done-section [data-session-row]')
+      ?.click()
+    dispatchKey(window, 'e')
+  })
+
+  const confirmation = document.querySelector<HTMLElement>(
+    '.session-close-confirmation',
+  )
+  const keepChildrenChoice = confirmation?.querySelectorAll<HTMLInputElement>(
+    'input[name="session-close-children"]',
+  )[1]
+  await act(async () => {
+    keepChildrenChoice?.click()
+    confirmation
+      ?.querySelector<HTMLButtonElement>('.confirm-dialog-confirm')
+      ?.click()
+    await flushAsyncState()
+  })
+
+  const closeBodies = fetchMock.mock.calls
+    .filter(([request]) => requestUrl(request).endsWith('/close'))
+    .map(([, init]) =>
+      typeof init?.body === 'string'
+        ? (JSON.parse(init.body) as unknown)
+        : null,
+    )
+  expect(closeBodies).toEqual([
+    {
+      keepWorktree: false,
+      stopAndClose: true,
+      closeChildren: false,
+    },
+  ])
+})
+
 it('dismisses non-Done close confirmation from the backdrop', () => {
   const fetchMock = vi
     .fn<typeof fetch>()
@@ -7098,6 +7203,112 @@ it('dismisses non-Done close confirmation from the backdrop', () => {
   })
   expect(snapshot()).toEqual({ confirmationOpen: false, closeRequests: 0 })
 })
+
+it.each([
+  { choiceIndex: 0, closeChildren: true },
+  { choiceIndex: 1, closeChildren: false },
+])(
+  'requires and submits the child close choice $closeChildren',
+  async ({ choiceIndex, closeChildren }) => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementation(mockSessionActionFetch)
+    vi.stubGlobal('fetch', fetchMock)
+    window.history.replaceState(null, '', '/?session=parent-session')
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [
+        session('parent-session', 'Parent session', 'in_progress'),
+        session(
+          'child-session',
+          'Child session',
+          'in_progress',
+          8,
+          'sample project',
+          null,
+          ['parent-session'],
+        ),
+        {
+          ...session(
+            'ended-child-session',
+            'Ended child session',
+            'needs_action',
+            8,
+            'sample project',
+            null,
+            ['parent-session'],
+          ),
+          isEnded: true,
+        },
+        {
+          ...session(
+            'archived-child-session',
+            'Archived child session',
+            'in_progress',
+            8,
+            'sample project',
+            null,
+            ['parent-session'],
+          ),
+          isArchived: true,
+        },
+      ],
+    })
+
+    act(() => {
+      dispatchKey(window, 'e')
+    })
+
+    const dialog = document.querySelector('.session-close-confirmation')
+    if (dialog === null) throw new Error('Expected close confirmation')
+    const confirm = dialog.querySelector<HTMLButtonElement>(
+      '.confirm-dialog-confirm',
+    )
+    if (confirm === null) throw new Error('Expected close confirmation action')
+    const confirmationSnapshot = () => ({
+      children: Array.from(
+        dialog.querySelectorAll(
+          '.session-close-confirmation-children > ul > li',
+        ),
+        (row) => ({
+          title: row.querySelector('strong')?.textContent ?? '',
+          status: row.querySelector('span')?.textContent ?? '',
+        }),
+      ),
+      confirmDisabled: confirm.disabled,
+    })
+    expect(confirmationSnapshot()).toEqual({
+      children: [{ title: 'Child session', status: 'in progress' }],
+      confirmDisabled: true,
+    })
+
+    const choices = dialog.querySelectorAll<HTMLInputElement>(
+      'input[name="session-close-children"]',
+    )
+    const choice = choices.item(choiceIndex)
+    await act(async () => {
+      choice.click()
+      confirm.click()
+      await flushAsyncState()
+    })
+
+    const closeBody = fetchMock.mock.calls
+      .filter(([request]) => requestUrl(request).endsWith('/close'))
+      .map(([, init]) =>
+        typeof init?.body === 'string'
+          ? (JSON.parse(init.body) as unknown)
+          : null,
+      )
+    expect(closeBody).toEqual([
+      {
+        keepWorktree: false,
+        stopAndClose: true,
+        closeChildren,
+      },
+    ])
+  },
+)
 
 it('keeps session shortcuts from acting behind close confirmation', () => {
   const fetchMock = vi
@@ -7282,7 +7493,7 @@ it('confirms closing a non-Done session from the Inbox shortcut', async () => {
           ? (JSON.parse(init.body) as unknown)
           : null,
       ),
-  ).toEqual([{ keepWorktree: false, stopAndClose: true }])
+  ).toEqual([{ keepWorktree: false, stopAndClose: true, closeChildren: false }])
 })
 
 it('cancels closing a non-Done session with Escape', () => {

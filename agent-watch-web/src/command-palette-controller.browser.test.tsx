@@ -128,3 +128,31 @@ it('excludes ended sessions from Close done but still closes them individually',
     },
   ])
 })
+
+it('leaves Done sessions with living children out of bulk close', async () => {
+  const operations: SessionOperation[] = []
+  const parent = session('parent-session', 'done')
+  const child = {
+    ...session('child-session', 'in_progress'),
+    ancestorSessionIds: [parent.id],
+  }
+  const runOperation: HarnessProps['runOperation'] = (operation) => {
+    operations.push(operation)
+    return Promise.resolve(ok(null))
+  }
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ControllerHarness
+        sessions={[parent, child]}
+        runOperation={runOperation}
+      />,
+    )
+  })
+
+  await act(async () => {
+    await currentController().closeDoneSessions([parent])
+  })
+
+  expect(operations).toEqual([])
+})

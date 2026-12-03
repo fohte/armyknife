@@ -24,9 +24,8 @@ const ATTACHMENT_RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 type DirectoryLoader = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 
 pub(super) fn storage_directory() -> anyhow::Result<PathBuf> {
-    let directory = crate::shared::dirs::state_dir()
+    let directory = crate::shared::dirs::armyknife_state_dir()
         .context("user state directory is unavailable")?
-        .join("armyknife")
         .join("agent-watch-images");
     match fs::symlink_metadata(&directory) {
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
