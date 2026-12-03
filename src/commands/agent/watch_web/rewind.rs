@@ -41,7 +41,7 @@ pub(super) struct LiveHost;
 
 impl Host for LiveHost {
     fn stop_agent(&self, session: &Session) -> Result<()> {
-        crate::commands::agent::stop::stop_agent(session, false)
+        crate::commands::agent::stop::stop_agent(session, false).map(|_| ())
     }
 
     fn rewind_claude_files(&self, session: &Session, message_id: &str) -> Result<()> {

@@ -9,8 +9,11 @@ use super::RespawnError;
 
 const SHELL_PROMPT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Restarts an agent in its recorded pane after the wrapper returns or the wait expires.
-pub(crate) fn respawn_restarted_session(session: &Session) -> Result<String, RespawnError> {
+/// Restarts in the recorded pane, allowing a forced respawn only after stopping the agent.
+pub(crate) fn respawn_restarted_session(
+    session: &Session,
+    agent_was_stopped: bool,
+) -> Result<String, RespawnError> {
     let tmux_info = session.tmux_info.as_ref().ok_or(RespawnError::NoTmuxPane)?;
     let socket_path = tmux_info.socket_path.as_deref();
     let pane_id = tmux_info.pane_id.as_str();
@@ -61,6 +64,7 @@ pub(crate) fn respawn_restarted_session(session: &Session) -> Result<String, Res
 
     respawn_restarted_session_with(
         &session.session_id,
+        agent_was_stopped,
         &mut read_session_binding,
         &mut read_current_command,
         SHELL_PROMPT_TIMEOUT,
@@ -72,6 +76,7 @@ pub(crate) fn respawn_restarted_session(session: &Session) -> Result<String, Res
 
 fn respawn_restarted_session_with(
     session_id: &str,
+    agent_was_stopped: bool,
     mut read_session_binding: impl FnMut() -> Option<String>,
     mut read_current_command: impl FnMut() -> Option<String>,
     timeout: Duration,
@@ -80,12 +85,17 @@ fn respawn_restarted_session_with(
     respawn: impl FnOnce() -> Result<String, RespawnError>,
 ) -> Result<String, RespawnError> {
     check_restart_pane(session_id, read_session_binding().as_deref())?;
-    wait_for_shell_prompt_or_deadline(
-        &mut read_current_command,
-        timeout,
-        &mut now,
-        &mut wait_for_event,
-    );
+    if agent_was_stopped {
+        wait_for_shell_prompt_or_deadline(
+            &mut read_current_command,
+            timeout,
+            &mut now,
+            &mut wait_for_event,
+        );
+    } else {
+        let current_command = read_current_command();
+        super::check_idle_at_shell_prompt(current_command.as_deref())?;
+    }
     check_restart_pane(session_id, read_session_binding().as_deref())?;
     respawn()
 }
@@ -184,6 +194,7 @@ mod tests {
 
         let result = respawn_restarted_session_with(
             "fixture-session",
+            true,
             || {
                 binding_reads += 1;
                 Some("fixture-session".to_owned())
@@ -221,6 +232,76 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case::stopped_agent_forces_respawn_after_deadline(
+        true,
+        2,
+        vec![Duration::from_millis(250)],
+        vec![(Duration::from_millis(250), false)],
+        Ok("%17".to_owned()),
+        vec!["%17".to_owned()],
+    )]
+    #[case::missing_agent_preserves_the_busy_pane_guard(
+        false,
+        1,
+        Vec::new(),
+        Vec::new(),
+        Err(RespawnError::PaneBusy("nvim".to_owned())),
+        Vec::new(),
+    )]
+    fn restart_only_forces_respawn_after_stopping_the_agent(
+        #[case] agent_was_stopped: bool,
+        #[case] expected_binding_reads: usize,
+        #[case] expected_waits: Vec<Duration>,
+        #[case] event_results: Vec<(Duration, bool)>,
+        #[case] expected_result: Result<String, RespawnError>,
+        #[case] expected_respawns: Vec<String>,
+    ) {
+        let mut binding_reads = 0;
+        let mut command_reads = 0;
+        let mut waits = Vec::new();
+        let mut event_results = VecDeque::from(event_results);
+        let mut respawns = Vec::new();
+        let elapsed = Cell::new(Duration::ZERO);
+        let start = Instant::now();
+
+        let result = respawn_restarted_session_with(
+            "fixture-session",
+            agent_was_stopped,
+            || {
+                binding_reads += 1;
+                Some("fixture-session".to_owned())
+            },
+            || {
+                command_reads += 1;
+                Some("nvim".to_owned())
+            },
+            Duration::from_millis(250),
+            || start + elapsed.get(),
+            |_, duration| {
+                waits.push(duration);
+                let (advance, has_event) = event_results.pop_front().unwrap_or((duration, false));
+                elapsed.set(elapsed.get() + advance);
+                has_event
+            },
+            || {
+                respawns.push("%17".to_owned());
+                Ok("%17".to_owned())
+            },
+        );
+
+        assert_eq!(
+            (result, binding_reads, command_reads, waits, respawns),
+            (
+                expected_result,
+                expected_binding_reads,
+                1,
+                expected_waits,
+                expected_respawns,
+            ),
+        );
+    }
+
     #[test]
     fn restart_rechecks_pane_binding_after_waiting_for_shell() {
         let mut bindings = VecDeque::from([Some("fixture-session"), Some("other-session")]);
@@ -233,6 +314,7 @@ mod tests {
 
         let result = respawn_restarted_session_with(
             "fixture-session",
+            true,
             || {
                 binding_reads += 1;
                 bindings.pop_front().flatten().map(str::to_owned)

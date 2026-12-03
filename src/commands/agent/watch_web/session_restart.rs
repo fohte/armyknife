@@ -4,6 +4,7 @@ use anyhow::{Context, Result, ensure};
 use chrono::Utc;
 
 use super::store;
+use crate::commands::agent::stop::StopOutcome;
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
 
 #[derive(Debug, thiserror::Error)]
@@ -11,22 +12,25 @@ use crate::commands::agent::types::{Engine, Session, SessionStatus};
 pub(in crate::commands::agent::watch_web) struct SessionNotRestartableError;
 
 pub(super) trait Host: Send + Sync {
-    fn stop_agent(&self, session: &Session) -> Result<()>;
-    fn respawn_session(&self, session: &Session) -> Result<()>;
+    fn stop_agent(&self, session: &Session) -> Result<StopOutcome>;
+    fn respawn_session(&self, session: &Session, stop_outcome: StopOutcome) -> Result<()>;
 }
 
 pub(super) struct LiveHost;
 
 impl Host for LiveHost {
-    fn stop_agent(&self, session: &Session) -> Result<()> {
+    fn stop_agent(&self, session: &Session) -> Result<StopOutcome> {
         verify_pane_binding(session)?;
         crate::commands::agent::stop::stop_agent(session, session.engine == Engine::Codex)
     }
 
-    fn respawn_session(&self, session: &Session) -> Result<()> {
-        crate::commands::agent::resume::respawn_restarted_session(session)
-            .map(|_| ())
-            .map_err(anyhow::Error::from)
+    fn respawn_session(&self, session: &Session, stop_outcome: StopOutcome) -> Result<()> {
+        crate::commands::agent::resume::respawn_restarted_session(
+            session,
+            stop_outcome == StopOutcome::Stopped,
+        )
+        .map(|_| ())
+        .map_err(anyhow::Error::from)
     }
 }
 
@@ -69,16 +73,21 @@ pub(in crate::commands::agent::watch_web) fn restart_session(
     );
 
     let session = mark_restart_started(sessions_dir, &session.session_id)?;
-    if let Err(error) = host.stop_agent(&session) {
-        if let Err(marker_error) = clear_restart_marker(sessions_dir, &session.session_id) {
-            return Err(error).context(format!(
-                "could not clear the restart marker after stop failed: {marker_error:#}"
-            ));
+    let stop_outcome = match host.stop_agent(&session) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            if let Err(marker_error) = clear_restart_marker(sessions_dir, &session.session_id) {
+                return Err(error).context(format!(
+                    "could not clear the restart marker after stop failed: {marker_error:#}"
+                ));
+            }
+            return Err(error);
         }
-        return Err(error);
-    }
+    };
 
-    if let Err(error) = pause_session_after_stop(sessions_dir, &session.session_id) {
+    if let Err(error) = pause_session_after_stop(sessions_dir, &session.session_id)
+        .context("could not persist the paused session after stopping the agent")
+    {
         if let Err(marker_error) = clear_restart_marker(sessions_dir, &session.session_id) {
             return Err(error).context(format!(
                 "could not clear the restart marker after pausing failed: {marker_error:#}"
@@ -86,7 +95,7 @@ pub(in crate::commands::agent::watch_web) fn restart_session(
         }
         return Err(error);
     }
-    host.respawn_session(&session)
+    host.respawn_session(&session, stop_outcome)
 }
 
 fn mark_restart_started(sessions_dir: &Path, session_id: &str) -> Result<Session> {
@@ -145,20 +154,21 @@ mod tests {
     struct FakeHost {
         calls: Mutex<Vec<String>>,
         failure_point: Option<FailurePoint>,
+        stop_outcome: StopOutcome,
     }
 
     impl Host for FakeHost {
-        fn stop_agent(&self, _session: &Session) -> Result<()> {
+        fn stop_agent(&self, _session: &Session) -> Result<StopOutcome> {
             self.calls.lock().unwrap().push("stop".to_string());
             if self.failure_point == Some(FailurePoint::Stop) {
                 anyhow::bail!("agent stop failed");
             }
-            Ok(())
+            Ok(self.stop_outcome)
         }
 
-        fn respawn_session(&self, session: &Session) -> Result<()> {
+        fn respawn_session(&self, session: &Session, stop_outcome: StopOutcome) -> Result<()> {
             self.calls.lock().unwrap().push(format!(
-                "respawn:{}",
+                "respawn:{stop_outcome:?}:{}",
                 crate::commands::agent::resurrect::resume_command_for_session(session)
             ));
             if self.failure_point == Some(FailurePoint::Respawn) {
@@ -214,6 +224,7 @@ mod tests {
         let host = FakeHost {
             calls: Mutex::new(Vec::new()),
             failure_point: None,
+            stop_outcome: StopOutcome::Stopped,
         };
 
         let result = restart_session(&directory.path().join("sessions"), &session, &host)
@@ -233,7 +244,7 @@ mod tests {
                 Ok(()),
                 vec![
                     "stop".to_string(),
-                    format!("respawn:{expected_resume_command}"),
+                    format!("respawn:Stopped:{expected_resume_command}"),
                 ],
                 SessionStatus::Paused,
                 false,
@@ -261,6 +272,7 @@ mod tests {
         let host = FakeHost {
             calls: Mutex::new(Vec::new()),
             failure_point: None,
+            stop_outcome: StopOutcome::Stopped,
         };
 
         let result = restart_session(&directory.path().join("sessions"), &session, &host)
@@ -272,20 +284,28 @@ mod tests {
     }
 
     #[rstest]
-    #[case::stop(FailurePoint::Stop, vec!["stop"], SessionStatus::Running)]
+    #[case::stop(
+        FailurePoint::Stop,
+        "agent stop failed",
+        vec!["stop"],
+        SessionStatus::Running
+    )]
     #[case::pause_persistence(
         FailurePoint::PausePersistence,
+        "could not persist the paused session after stopping the agent",
         vec!["stop"],
         SessionStatus::Running,
     )]
     #[case::respawn(
         FailurePoint::Respawn,
-        vec!["stop", "respawn:a agent resume fixture-session --engine claude"],
+        "pane respawn failed",
+        vec!["stop", "respawn:Stopped:a agent resume fixture-session --engine claude"],
         SessionStatus::Paused,
     )]
     fn failed_restart_stages_leave_the_restart_marker_clear(
         restart_fixture: (TempDir, Session),
         #[case] failure_point: FailurePoint,
+        #[case] expected_error: &str,
         #[case] expected_calls: Vec<&str>,
         #[case] expected_status: SessionStatus,
     ) {
@@ -306,22 +326,24 @@ mod tests {
         let host = FakeHost {
             calls: Mutex::new(Vec::new()),
             failure_point: Some(failure_point),
+            stop_outcome: StopOutcome::Stopped,
         };
 
-        let result = restart_session(&sessions_dir, &session, &host);
+        let result =
+            restart_session(&sessions_dir, &session, &host).map_err(|error| error.to_string());
         let failed = store::load_session_from(&sessions_dir, &session.session_id)
             .unwrap()
             .unwrap();
         assert_eq!(
             (
-                result.is_err(),
+                result,
                 host.calls.into_inner().unwrap(),
                 failed.status,
                 failed.sweep_signaled,
                 can_restart(&failed),
             ),
             (
-                true,
+                Err(expected_error.to_owned()),
                 expected_calls
                     .into_iter()
                     .map(str::to_owned)
