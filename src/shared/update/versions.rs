@@ -67,20 +67,35 @@ pub(super) struct UpdateLock {
 
 impl UpdateLock {
     pub(super) fn acquire(root: &Path) -> Result<Self> {
-        fs::create_dir_all(root)
-            .with_context(|| format!("failed to create versions directory {}", root.display()))?;
-        let path = root.join(".lock");
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(&path)
-            .with_context(|| format!("failed to open update lock {}", path.display()))?;
+        let file = open_lock_file(root)?;
         lock_file(&file)
             .with_context(|| format!("failed to lock update directory {}", root.display()))?;
         Ok(Self { _file: file })
     }
+
+    pub(super) fn try_acquire(root: &Path) -> Result<Option<Self>> {
+        let file = open_lock_file(root)?;
+        if try_lock_file(&file)
+            .with_context(|| format!("failed to lock update directory {}", root.display()))?
+        {
+            Ok(Some(Self { _file: file }))
+        } else {
+            Ok(None)
+        }
+    }
+}
+
+fn open_lock_file(root: &Path) -> Result<File> {
+    fs::create_dir_all(root)
+        .with_context(|| format!("failed to create versions directory {}", root.display()))?;
+    let path = root.join(".lock");
+    OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("failed to open update lock {}", path.display()))
 }
 
 #[cfg(unix)]
@@ -101,6 +116,34 @@ fn lock_file(file: &File) -> io::Result<()> {
 
 #[cfg(not(unix))]
 fn lock_file(_file: &File) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "update locking is supported only on Unix",
+    ))
+}
+
+#[cfg(unix)]
+fn try_lock_file(file: &File) -> io::Result<bool> {
+    use std::os::fd::AsRawFd;
+
+    loop {
+        // SAFETY: `file` remains open for the lifetime of the update lock.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(true);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        if error.kind() == io::ErrorKind::WouldBlock {
+            return Ok(false);
+        }
+        return Err(error);
+    }
+}
+
+#[cfg(not(unix))]
+fn try_lock_file(_file: &File) -> io::Result<bool> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "update locking is supported only on Unix",
@@ -196,22 +239,30 @@ fn stored_versions(root: &Path) -> Result<Vec<String>> {
 fn retained_versions(
     root: &Path,
     active_version: &str,
-    previous_count: usize,
+    previous_version: &str,
 ) -> Result<Vec<String>> {
     let active_version = validate_version(active_version)?.to_owned();
+    let previous_version = validate_version(previous_version)?.to_owned();
     let versions = stored_versions(root)?;
     let mut retained = vec![active_version.clone()];
-    retained.extend(
-        versions
-            .into_iter()
-            .filter(|version| version != &active_version)
-            .take(previous_count),
-    );
+    if previous_version != active_version && versions.contains(&previous_version) {
+        retained.push(previous_version);
+    }
+    let other_previous = versions
+        .into_iter()
+        .filter(|version| !retained.contains(version))
+        .take(PREVIOUS_VERSIONS_TO_KEEP.saturating_sub(retained.len().saturating_sub(1)))
+        .collect::<Vec<_>>();
+    retained.extend(other_previous);
     Ok(retained)
 }
 
-pub(super) fn prune_versions(root: &Path, active_version: &str) -> Result<()> {
-    let retained = retained_versions(root, active_version, PREVIOUS_VERSIONS_TO_KEEP)?;
+pub(super) fn prune_versions(
+    root: &Path,
+    active_version: &str,
+    previous_version: &str,
+) -> Result<()> {
+    let retained = retained_versions(root, active_version, previous_version)?;
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -235,7 +286,7 @@ pub(super) fn prune_versions(root: &Path, active_version: &str) -> Result<()> {
     Ok(())
 }
 
-/// Switches to a kept release after validating it against the current state.
+/// Restores a kept release through the normal self-check and atomic activation path.
 pub fn switch_to_kept(version: &str) -> Result<()> {
     crate::shared::update::install::switch_to_kept(version)
 }
@@ -248,8 +299,8 @@ mod tests {
     use rstest::rstest;
 
     use super::{
-        copy_executable_atomically, prune_versions, retained_versions, validate_version,
-        versioned_binary_path,
+        UpdateLock, copy_executable_atomically, prune_versions, retained_versions,
+        validate_version, versioned_binary_path,
     };
 
     #[rstest]
@@ -267,7 +318,7 @@ mod tests {
     }
 
     #[test]
-    fn retains_active_version_and_three_newest_previous_versions() {
+    fn retains_active_version_previous_version_and_two_newest_others() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
         for version in ["0.1.10", "0.1.11", "0.1.12", "0.1.13", "0.1.14"] {
@@ -275,12 +326,12 @@ mod tests {
         }
 
         assert_eq!(
-            retained_versions(root, "0.1.10", 3).unwrap(),
+            retained_versions(root, "0.1.10", "0.1.11").unwrap(),
             vec![
                 "0.1.10".to_string(),
+                "0.1.11".to_string(),
                 "0.1.14".to_string(),
                 "0.1.13".to_string(),
-                "0.1.12".to_string(),
             ],
         );
     }
@@ -294,7 +345,7 @@ mod tests {
         }
         fs::write(root.join(".lock"), "").unwrap();
 
-        prune_versions(root, "0.1.10").unwrap();
+        prune_versions(root, "0.1.10", "0.1.11").unwrap();
         let mut actual = fs::read_dir(root)
             .unwrap()
             .filter_map(Result::ok)
@@ -307,11 +358,21 @@ mod tests {
             vec![
                 ".lock".to_string(),
                 "0.1.10".to_string(),
-                "0.1.12".to_string(),
+                "0.1.11".to_string(),
                 "0.1.13".to_string(),
                 "0.1.14".to_string(),
             ],
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nonblocking_lock_reports_when_an_update_is_in_progress() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("versions");
+        let _lock = UpdateLock::acquire(&root).unwrap();
+
+        assert!(UpdateLock::try_acquire(&root).is_ok_and(|lock| lock.is_none()));
     }
 
     #[cfg(unix)]

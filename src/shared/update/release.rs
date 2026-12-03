@@ -155,6 +155,14 @@ pub(super) fn should_ignore_auto_update_error(error: &anyhow::Error) -> bool {
     should_retry_release_asset_error(error)
 }
 
+pub(super) fn suppress_auto_update_error<T>(result: Result<T>) -> Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if should_ignore_auto_update_error(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 fn should_retry_release_asset_error(error: &anyhow::Error) -> bool {
     RELEASE_TARGETS.contains(&self_update::get_target()) && is_release_assets_pending(error)
 }
@@ -214,7 +222,7 @@ mod tests {
 
     use super::{
         is_release_assets_pending_message, release_asset_retry_interval, resolve_github_token_with,
-        update_with_retry,
+        suppress_auto_update_error, update_with_retry,
     };
 
     #[rstest]
@@ -258,6 +266,20 @@ mod tests {
     #[case::other_release_error("No releases found", false)]
     fn detects_pending_asset_error(#[case] message: &str, #[case] expected: bool) {
         assert_eq!(is_release_assets_pending_message(message), expected);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[rstest]
+    #[case::pending_asset("No asset found for target: `example-target`", true)]
+    #[case::other_release_error("No releases found", false)]
+    fn suppresses_only_pending_assets_for_auto_updates(
+        #[case] message: &str,
+        #[case] expected: bool,
+    ) {
+        let error = anyhow::Error::new(self_update::errors::Error::Release(message.to_string()));
+        let actual =
+            suppress_auto_update_error::<()>(Err(error)).is_ok_and(|result| result.is_none());
+        assert_eq!(actual, expected);
     }
 
     #[rstest]

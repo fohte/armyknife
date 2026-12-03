@@ -1,16 +1,15 @@
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
-use std::process::{Output, Stdio};
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
+use std::process::{Child, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use thiserror::Error;
 
 const SELF_CHECK_TIMEOUT: Duration = Duration::from_secs(120);
 const PROCESS_TERMINATION_WAIT: Duration = Duration::from_secs(1);
+const PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Error)]
 #[error("{message}")]
@@ -60,58 +59,37 @@ fn self_check_output(binary: &Path) -> Result<Output> {
                 format!("could not start `doctor --self-check`: {error}"),
             )
         })?;
-    let process_id = child.id();
-    let (status_sender, status_receiver) = mpsc::channel();
-    if let Err(error) = thread::Builder::new()
-        .name("armyknife-self-check-wait".to_string())
-        .spawn(move || {
-            let _ = status_sender.send(child.wait());
-        })
-    {
-        let termination = kill_child_process(process_id);
-        return Err(rejection(
+    let started_at = Instant::now();
+    let outcome = wait_for_child_with(
+        &mut child,
+        SELF_CHECK_TIMEOUT,
+        PROCESS_TERMINATION_WAIT,
+        || started_at.elapsed(),
+        |child: &mut Child| child.try_wait(),
+        |child: &mut Child| child.kill(),
+        std::thread::sleep,
+    )
+    .map_err(|error| {
+        rejection(
             binary,
-            format!(
-                "could not start the self-check wait thread: {error}; {}",
-                termination_message(&termination)
-            ),
-        ));
-    }
+            format!("could not wait for `doctor --self-check`: {error}"),
+        )
+    })?;
 
-    let status = match status_receiver.recv_timeout(SELF_CHECK_TIMEOUT) {
-        Ok(Ok(status)) => status,
-        Ok(Err(error)) => {
-            return Err(rejection(
-                binary,
-                format!("could not wait for `doctor --self-check`: {error}"),
-            ));
-        }
-        Err(mpsc::RecvTimeoutError::Disconnected) => {
-            return Err(rejection(
-                binary,
-                "self-check process status was not received".to_string(),
-            ));
-        }
-        Err(mpsc::RecvTimeoutError::Timeout) => {
-            let termination = kill_child_process(process_id);
-            let wait_result = status_receiver.recv_timeout(PROCESS_TERMINATION_WAIT);
-            let process_exit_confirmed = wait_result.is_ok();
-            let termination_message = match (&termination, wait_result) {
-                (Ok(()), Ok(_)) => "the candidate process was terminated".to_string(),
-                (Ok(()), Err(_)) => "SIGKILL was sent; process exit was not confirmed".to_string(),
-                (Err(_), Ok(_)) => {
-                    "the candidate process exited as the timeout elapsed".to_string()
-                }
-                (Err(error), Err(_)) => {
-                    format!("failed to terminate the candidate process: {error}")
-                }
-            };
-            let stdout = if process_exit_confirmed {
+    let status = match outcome {
+        ChildWaitOutcome::Exited(status) => status,
+        ChildWaitOutcome::TimedOut {
+            termination,
+            exit_status,
+        } => {
+            let termination_message =
+                timeout_termination_message(&termination, exit_status.is_some());
+            let stdout = if exit_status.is_some() {
                 read_capture(stdout_reader).unwrap_or_default()
             } else {
                 Vec::new()
             };
-            let stderr = if process_exit_confirmed {
+            let stderr = if exit_status.is_some() {
                 read_capture(stderr_reader).unwrap_or_default()
             } else {
                 Vec::new()
@@ -139,28 +117,77 @@ fn self_check_output(binary: &Path) -> Result<Output> {
     })
 }
 
-#[cfg(unix)]
-fn kill_child_process(process_id: u32) -> io::Result<()> {
-    // SAFETY: The process ID came from the child process started for this check.
-    if unsafe { libc::kill(process_id as libc::pid_t, libc::SIGKILL) } == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
+#[derive(Debug, PartialEq, Eq)]
+enum ChildWaitOutcome<T> {
+    Exited(T),
+    TimedOut {
+        termination: std::result::Result<(), String>,
+        exit_status: Option<T>,
+    },
+}
+
+fn wait_for_child_with<P, T, N, W, K, S>(
+    process: &mut P,
+    timeout: Duration,
+    termination_wait: Duration,
+    mut elapsed: N,
+    mut try_wait: W,
+    mut terminate: K,
+    mut sleep: S,
+) -> io::Result<ChildWaitOutcome<T>>
+where
+    N: FnMut() -> Duration,
+    W: FnMut(&mut P) -> io::Result<Option<T>>,
+    K: FnMut(&mut P) -> io::Result<()>,
+    S: FnMut(Duration),
+{
+    // Child has no timed wait API, so retain it while checking its exit state in bounded intervals.
+    let started_at = elapsed();
+    loop {
+        if let Some(status) = try_wait(process)? {
+            return Ok(ChildWaitOutcome::Exited(status));
+        }
+        let remaining = timeout.saturating_sub(elapsed().saturating_sub(started_at));
+        if remaining.is_zero() {
+            break;
+        }
+        // ast-grep-ignore: no-polling-timer
+        sleep(PROCESS_POLL_INTERVAL.min(remaining));
+    }
+
+    let termination = terminate(process).map_err(|error| error.to_string());
+    let termination_started_at = elapsed();
+    loop {
+        if let Some(status) = try_wait(process)? {
+            return Ok(ChildWaitOutcome::TimedOut {
+                termination,
+                exit_status: Some(status),
+            });
+        }
+        let remaining =
+            termination_wait.saturating_sub(elapsed().saturating_sub(termination_started_at));
+        if remaining.is_zero() {
+            return Ok(ChildWaitOutcome::TimedOut {
+                termination,
+                exit_status: None,
+            });
+        }
+        // ast-grep-ignore: no-polling-timer
+        sleep(PROCESS_POLL_INTERVAL.min(remaining));
     }
 }
 
-#[cfg(not(unix))]
-fn kill_child_process(_process_id: u32) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "terminating a timed-out self-check is supported only on Unix",
-    ))
-}
-
-fn termination_message(result: &io::Result<()>) -> String {
-    match result {
-        Ok(()) => "SIGKILL was sent to the candidate process".to_string(),
-        Err(error) => format!("failed to terminate the candidate process: {error}"),
+fn timeout_termination_message(
+    termination: &std::result::Result<(), String>,
+    process_exited: bool,
+) -> String {
+    match (termination, process_exited) {
+        (Ok(()), true) => "the candidate process was terminated".to_string(),
+        (Ok(()), false) => "termination was sent; process exit was not confirmed".to_string(),
+        (Err(error), true) => {
+            format!("the candidate exited as the timeout elapsed; termination failed: {error}")
+        }
+        (Err(error), false) => format!("failed to terminate the candidate process: {error}"),
     }
 }
 
@@ -230,8 +257,11 @@ mod tests {
     use rstest::rstest;
 
     use super::{
-        is_self_check_unsupported_result, should_skip_self_check, validate_self_check_result,
+        ChildWaitOutcome, is_self_check_unsupported_result, should_skip_self_check,
+        validate_self_check_result, wait_for_child_with,
     };
+    use std::cell::Cell;
+    use std::time::Duration;
 
     #[rstest]
     #[case::automatic_update(false, false, false)]
@@ -277,6 +307,43 @@ mod tests {
                 Error: configuration check failed: unknown key
             "}
             .to_string()),
+        );
+    }
+
+    #[test]
+    fn timeout_terminates_the_child_and_bounds_exit_wait() {
+        struct FakeChild {
+            termination_requested: bool,
+        }
+
+        let mut child = FakeChild {
+            termination_requested: false,
+        };
+        let elapsed = Cell::new(Duration::ZERO);
+        let outcome = wait_for_child_with(
+            &mut child,
+            Duration::from_secs(1),
+            Duration::from_millis(100),
+            || elapsed.get(),
+            |_child| Ok(None::<u8>),
+            |child| {
+                child.termination_requested = true;
+                Ok(())
+            },
+            |duration| elapsed.set(elapsed.get() + duration),
+        )
+        .map_err(|error| error.to_string());
+
+        assert_eq!(
+            (outcome, child.termination_requested, elapsed.get(),),
+            (
+                Ok(ChildWaitOutcome::TimedOut {
+                    termination: Ok(()),
+                    exit_status: None,
+                }),
+                true,
+                Duration::from_millis(1_100),
+            ),
         );
     }
 }

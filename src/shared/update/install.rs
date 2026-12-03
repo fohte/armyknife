@@ -83,7 +83,10 @@ fn validate_force_usage(target: Option<&str>, force: bool) -> Result<()> {
 
 pub(super) fn install_latest_silently() -> Result<Option<String>> {
     let root = versions_dir()?;
-    let _lock = UpdateLock::acquire(&root)?;
+    let Some(_lock) = UpdateLock::try_acquire(&root)? else {
+        return Ok(None);
+    };
+    super::auto::mark_update_check_time();
     let current_exe = std::env::current_exe()?;
     let current_version = installed_version(&current_exe)?;
     let target_version = release::latest_release_version(&current_version)?;
@@ -91,11 +94,11 @@ pub(super) fn install_latest_silently() -> Result<Option<String>> {
         clear_rejected_version(&root);
         return Ok(None);
     }
-    if is_auto_version_rejected(rejected_version(&root).as_deref(), &target_version) {
+    if is_auto_version_rejected(rejected_version(&root).as_deref(), &target_version)? {
         return Ok(None);
     }
 
-    match install_version_locked(
+    match release::suppress_auto_update_error(install_version_locked(
         &root,
         &current_exe,
         &current_version,
@@ -104,14 +107,12 @@ pub(super) fn install_latest_silently() -> Result<Option<String>> {
         false,
         false,
         false,
-    ) {
-        Ok(true) => {
+    ))? {
+        Some(true) => {
             clear_rejected_version(&root);
             Ok(Some(target_version))
         }
-        Ok(false) => Ok(None),
-        Err(error) if release::should_ignore_auto_update_error(&error) => Ok(None),
-        Err(error) => Err(error),
+        Some(false) | None => Ok(None),
     }
 }
 
@@ -254,7 +255,7 @@ where
         copy_executable_atomically(current_exe, &previous)?;
     }
     copy_executable_atomically(candidate, current_exe)?;
-    if let Err(error) = prune_versions(root, target_version) {
+    if let Err(error) = prune_versions(root, target_version, current_version) {
         eprintln!("Failed to prune old versions: {error}");
     }
     Ok(())
@@ -301,8 +302,17 @@ fn rejected_version(root: &Path) -> Option<String> {
         .filter(|version| !version.is_empty())
 }
 
-fn is_auto_version_rejected(rejected_version: Option<&str>, target_version: &str) -> bool {
-    rejected_version == Some(target_version)
+fn is_auto_version_rejected(rejected_version: Option<&str>, target_version: &str) -> Result<bool> {
+    let Some(rejected_version) = rejected_version else {
+        return Ok(false);
+    };
+    let Ok(rejected_version) = validate_version(rejected_version) else {
+        return Ok(false);
+    };
+    Ok(!self_update::version::bump_is_greater(
+        target_version,
+        rejected_version,
+    )?)
 }
 
 fn write_rejected_version(root: &Path, version: &str) -> Result<()> {
@@ -363,14 +373,18 @@ mod tests {
 
     #[rstest]
     #[case::same_rejected_release(Some("1.2.4"), "1.2.4", true)]
+    #[case::older_release(Some("1.2.4"), "1.2.3", true)]
     #[case::new_release(Some("1.2.4"), "1.2.5", false)]
     #[case::no_rejection(None, "1.2.4", false)]
-    fn skips_only_the_rejected_automatic_release(
+    fn skips_rejected_release_until_a_newer_release_is_available(
         #[case] rejected: Option<&str>,
         #[case] latest: &str,
         #[case] expected: bool,
     ) {
-        assert_eq!(is_auto_version_rejected(rejected, latest), expected);
+        assert_eq!(
+            is_auto_version_rejected(rejected, latest).unwrap(),
+            expected
+        );
     }
 
     #[test]

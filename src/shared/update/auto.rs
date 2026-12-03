@@ -30,7 +30,7 @@ fn write_last_check_time(path: &Path, timestamp: u64) -> std::io::Result<()> {
     fs::write(path, timestamp.to_string())
 }
 
-fn update_last_check_time() {
+pub(super) fn mark_update_check_time() {
     let Some(path) = cache::update_last_check() else {
         return;
     };
@@ -46,7 +46,6 @@ pub(super) async fn auto_update() {
     if !should_check_for_update() {
         return;
     }
-    update_last_check_time();
 
     let result = tokio::task::spawn_blocking(super::install::install_latest_silently).await;
     match result {
