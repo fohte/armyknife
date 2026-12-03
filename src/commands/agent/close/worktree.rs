@@ -1060,52 +1060,54 @@ mod tests {
         let result = close_worktree_with_children(
             context,
             false,
-            |latest_sessions: Vec<Session>| {
-                let calls = &calls;
-                async move {
-                    calls.borrow_mut().push(format!(
-                        "close selected descendants: {}",
-                        latest_sessions
-                            .iter()
-                            .map(|session| session.session_id.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                    ));
-                    Ok(std::collections::HashSet::from(["session-2".to_string()]))
-                }
-            },
-            |_| {
-                let calls = &calls;
-                async move {
+            WorktreeCloseOperations {
+                close_children: |latest_sessions: Vec<Session>| {
+                    let calls = &calls;
+                    async move {
+                        calls.borrow_mut().push(format!(
+                            "close selected descendants: {}",
+                            latest_sessions
+                                .iter()
+                                .map(|session| session.session_id.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        ));
+                        Ok(std::collections::HashSet::from(["session-2".to_string()]))
+                    }
+                },
+                close_remaining_children: |_: Vec<Session>| {
+                    let calls = &calls;
+                    async move {
+                        calls
+                            .borrow_mut()
+                            .push("close remaining descendants".to_string());
+                        Ok(())
+                    }
+                },
+                prepare: async {
+                    calls.borrow_mut().push("prepare".to_string());
+                    Ok::<(), anyhow::Error>(())
+                },
+                validate_session: |session: &Session, _, _| {
                     calls
                         .borrow_mut()
-                        .push("close remaining descendants".to_string());
+                        .push(format!("validate {}", session.session_id));
                     Ok(())
-                }
-            },
-            async {
-                calls.borrow_mut().push("prepare".to_string());
-                Ok::<(), anyhow::Error>(())
-            },
-            |session, _, _| {
-                calls
-                    .borrow_mut()
-                    .push(format!("validate {}", session.session_id));
-                Ok(())
-            },
-            |session_id| {
-                calls.borrow_mut().push(format!("load {session_id}"));
-                load_candidate_session(&session_refs, session_id)
-            },
-            |session, _, _| {
-                calls
-                    .borrow_mut()
-                    .push(format!("close {}", session.session_id));
-                Ok(())
-            },
-            |_| async {
-                calls.borrow_mut().push("remove worktree".to_string());
-                Ok(())
+                },
+                load_session: |session_id: &str| {
+                    calls.borrow_mut().push(format!("load {session_id}"));
+                    load_candidate_session(&session_refs, session_id)
+                },
+                close_session: |session: &Session, _, _| {
+                    calls
+                        .borrow_mut()
+                        .push(format!("close {}", session.session_id));
+                    Ok(())
+                },
+                remove_worktree: |_| async {
+                    calls.borrow_mut().push("remove worktree".to_string());
+                    Ok(())
+                },
             },
         )
         .await;
