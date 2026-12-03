@@ -236,17 +236,17 @@ pub(super) async fn set_later(
             primary_stop_already_sent = true;
         }
     }
-    if siblings::requires_fresh_stop_message(fresh_session.status) {
+    let primary_requires_fresh_stop = siblings::requires_fresh_stop_message(fresh_session.status);
+    if primary_requires_fresh_stop {
         primary_stop_already_sent = false;
     }
 
-    if !primary_stop_already_sent {
+    if !primary_stop_already_sent && !primary_requires_fresh_stop {
         match siblings::has_matching_stop_message(
             &sessions_dir,
             id,
             &task.id,
             &targets,
-            fresh_session.status,
             previous_state.as_ref(),
             &event_targets,
             &primary_question_request_ids,

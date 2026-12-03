@@ -159,21 +159,24 @@ async fn stop_sibling_session(
             QuestionStopDisposition::AlreadySent
         ) && !requires_fresh_stop_message(session.status);
     }
-    let matching_stop_message = has_matching_stop_message(
-        sessions_dir,
-        id,
-        task_id,
-        targets,
-        session.status,
-        previous_state.as_ref(),
-        &event_data.targets,
-        &current_question_request_ids,
-    )
-    .await
-    .map_err(|error| {
-        tracing::warn!(%error, session_id = %id, "failed to check for a previous sibling Later stop message");
-        LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
-    })?;
+    let matching_stop_message = if requires_fresh_stop_message(session.status) {
+        false
+    } else {
+        has_matching_stop_message(
+            sessions_dir,
+            id,
+            task_id,
+            targets,
+            previous_state.as_ref(),
+            &event_data.targets,
+            &current_question_request_ids,
+        )
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, session_id = %id, "failed to check for a previous sibling Later stop message");
+            LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
+        })?
+    };
 
     if matching_stop_message {
         if stop_already_sent
@@ -222,14 +225,10 @@ pub(super) async fn has_matching_stop_message(
     session_id: &str,
     task_id: &str,
     targets: &[String],
-    session_status: SessionStatus,
     previous_state: Option<&store::WatchWebSessionState>,
     event_targets: &[store::WatchWebWaitTarget],
     current_question_request_ids: &[String],
 ) -> anyhow::Result<bool> {
-    if requires_fresh_stop_message(session_status) {
-        return Ok(false);
-    }
     let state_matches = previous_state.is_some_and(|saved| {
         saved.until_done_task_id.as_deref() == Some(task_id)
             && saved.until_done_targets.as_deref() == Some(targets)

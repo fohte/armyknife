@@ -2658,7 +2658,7 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn until_done_retries_question_resolution_without_resending_after_stop(
+    async fn until_done_resends_for_active_primary_after_committed_question_stop(
         saved_session_dir: TempDir,
         mut session: Session,
     ) {
@@ -2667,6 +2667,8 @@ mod tests {
         let added: AddedBlockers = Arc::default();
         let recorded_stops: RecordedStops = Arc::default();
         let stops_for_sender = Arc::clone(&recorded_stops);
+        let attempts = Arc::new(Mutex::new(0));
+        let attempts_for_sender = Arc::clone(&attempts);
         let dir_for_sender = dir.to_path_buf();
         let configured_at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
         let app = router_with_store(SessionStateStore {
@@ -2677,16 +2679,24 @@ mod tests {
                 removed: None,
             }),
             until_done_stopper: Arc::new(move |session, _sessions_dir, event_data| {
+                let attempt = {
+                    let mut attempts = attempts_for_sender.lock().unwrap();
+                    *attempts += 1;
+                    *attempts
+                };
                 let event_data = record_sent_later_event(&session, &dir_for_sender, event_data);
                 stops_for_sender
                     .lock()
                     .unwrap()
                     .push((session.session_id, event_data));
-                Box::pin(async {
+                let result = if attempt == 1 {
                     Err(UntilDoneStopError::Committed(anyhow::anyhow!(
                         "fixture question resolution failed"
                     )))
-                })
+                } else {
+                    Ok(())
+                };
+                Box::pin(async move { result })
             }),
             ..SessionStateStore::default()
         });
@@ -2704,11 +2714,6 @@ mod tests {
         };
 
         let first_response = app.clone().oneshot(request()).await.unwrap();
-        let mut stopped_session = store::load_session_from(dir, "test-session")
-            .unwrap()
-            .unwrap();
-        stopped_session.status = SessionStatus::Stopped;
-        store::save_session_to(dir, &stopped_session).unwrap();
         let second_response = app.oneshot(request()).await.unwrap();
         let question =
             store::permission_request_data(dir, "test-session", "question-request-first").unwrap();
@@ -2721,6 +2726,7 @@ mod tests {
             (
                 first_response.status(),
                 second_response.status(),
+                *attempts.lock().unwrap(),
                 question,
                 added.lock().unwrap().clone(),
                 stopped_events,
@@ -2729,6 +2735,7 @@ mod tests {
             (
                 StatusCode::BAD_GATEWAY,
                 StatusCode::NO_CONTENT,
+                2,
                 Some(store::PermissionRequestData {
                     tool_name: Some("AskUserQuestion".to_owned()),
                     tool_input: serde_json::json!({
@@ -2736,20 +2743,40 @@ mod tests {
                     }),
                     pending: false,
                 }),
-                vec![(
-                    "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                    vec![FIXTURE_TASK_42_ID.to_owned()],
-                )],
-                vec![(
-                    "test-session".to_owned(),
-                    store::WatchWebActionEventData {
-                        targets: vec![test_wait_target(FIXTURE_TASK_42_ID)],
-                        set_at: configured_at,
-                        attempted_question_request_ids: vec!["question-request-first".to_owned()],
-                        sent_question_request_ids: vec!["question-request-first".to_owned()],
-                        recorded_without_delivery: false,
-                    },
-                )],
+                vec![
+                    (
+                        "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
+                        vec![FIXTURE_TASK_42_ID.to_owned()],
+                    ),
+                    (
+                        "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
+                        vec![FIXTURE_TASK_42_ID.to_owned()],
+                    )
+                ],
+                vec![
+                    (
+                        "test-session".to_owned(),
+                        store::WatchWebActionEventData {
+                            targets: vec![test_wait_target(FIXTURE_TASK_42_ID)],
+                            set_at: configured_at,
+                            attempted_question_request_ids: vec![
+                                "question-request-first".to_owned()
+                            ],
+                            sent_question_request_ids: vec!["question-request-first".to_owned()],
+                            recorded_without_delivery: false,
+                        },
+                    ),
+                    (
+                        "test-session".to_owned(),
+                        store::WatchWebActionEventData {
+                            targets: vec![test_wait_target(FIXTURE_TASK_42_ID)],
+                            set_at: configured_at,
+                            attempted_question_request_ids: Vec::new(),
+                            sent_question_request_ids: Vec::new(),
+                            recorded_without_delivery: false,
+                        },
+                    )
+                ],
                 vec![store::WatchWebSessionState {
                     session_id: session.session_id,
                     later_until: None,
