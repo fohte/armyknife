@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1089](https://github.com/fohte/armyknife/compare/v0.1.1088...v0.1.1089) (2026-12-03)
+
+
+### Features
+
+* **agent:** support child choices on close ([#2620](https://github.com/fohte/armyknife/issues/2620)) ([bdd4671](https://github.com/fohte/armyknife/commit/bdd46719183e356de65752339795875f2b72e6ff))
+
+
+### Bug Fixes
+
+* **config:** load configs with unknown keys ([#2630](https://github.com/fohte/armyknife/issues/2630)) ([23df720](https://github.com/fohte/armyknife/commit/23df7209bb6aab9834d378f4c14b49ddd6040e20))
+
 ## [0.1.1088](https://github.com/fohte/armyknife/compare/v0.1.1087...v0.1.1088) (2026-12-03)
 
 
