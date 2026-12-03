@@ -344,10 +344,10 @@ fn is_auto_version_rejected(rejected_version: Option<&str>, target_version: &str
     let Ok(rejected_version) = validate_version(rejected_version) else {
         return Ok(false);
     };
-    Ok(!self_update::version::bump_is_greater(
-        target_version,
-        rejected_version,
-    )?)
+    Ok(
+        self_update::version::cmp_versions(target_version, rejected_version)?
+            != std::cmp::Ordering::Greater,
+    )
 }
 
 fn write_rejected_version(root: &Path, version: &str) -> Result<()> {

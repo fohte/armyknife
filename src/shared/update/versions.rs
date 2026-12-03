@@ -198,13 +198,7 @@ pub(super) fn copy_executable_atomically(source: &Path, destination: &Path) -> R
 }
 
 fn compare_versions(left: &str, right: &str) -> Result<Ordering> {
-    if self_update::version::bump_is_greater(left, right)? {
-        return Ok(Ordering::Greater);
-    }
-    if self_update::version::bump_is_greater(right, left)? {
-        return Ok(Ordering::Less);
-    }
-    Ok(Ordering::Equal)
+    Ok(self_update::version::cmp_versions(left, right)?)
 }
 
 fn sort_versions_descending(versions: &mut Vec<String>) -> Result<()> {
