@@ -322,6 +322,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
         let (restart_sender, restart_receiver) = watch::channel(false);
         let mut shutdown_receiver = restart_sender.subscribe();
         let relay_sessions_dir = sessions_dir.clone();
+        let server_sessions_dir = sessions_dir.clone();
         let session_store_events =
             SessionStoreWatcher::subscribe_or_closed(session_store_watcher.as_ref());
         let relay_session_store_events = session_store_events.resubscribe();
@@ -346,7 +347,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
                     SessionStoreWatch {
                         events: session_store_events,
                         available: session_store_watcher_available,
-                        sessions_dir: Some(sessions_dir.clone()),
+                        sessions_dir: Some(server_sessions_dir),
                     },
                     output_shutdown_receiver,
                     crate::infra::tq::subscribe_events(),
