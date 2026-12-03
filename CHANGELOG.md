@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1086](https://github.com/fohte/armyknife/compare/v0.1.1085...v0.1.1086) (2026-12-03)
+
+
+### Dependencies
+
+* update rust crate toml_edit to v0.25.21 ([#2622](https://github.com/fohte/armyknife/issues/2622)) ([43cc496](https://github.com/fohte/armyknife/commit/43cc4962210d61f5970bb2ea9abb3306f5c0b202))
+* update rust crate zstd to v0.14.5 ([#2626](https://github.com/fohte/armyknife/issues/2626)) ([b0ce682](https://github.com/fohte/armyknife/commit/b0ce682f9c350178263db6529bb8cde46c561e0e))
+
 ## [0.1.1085](https://github.com/fohte/armyknife/compare/v0.1.1084...v0.1.1085) (2026-12-03)
 
 
