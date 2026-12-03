@@ -4,7 +4,7 @@ mod release;
 mod self_check;
 mod versions;
 
-pub use versions::switch_to_kept;
+pub use install::switch_to_kept;
 
 pub async fn auto_update() {
     auto::auto_update().await;

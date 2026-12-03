@@ -68,6 +68,13 @@ pub(super) struct UpdateLock {
 impl UpdateLock {
     pub(super) fn acquire(root: &Path) -> Result<Self> {
         let file = open_lock_file(root)?;
+        if !try_lock_file(&file)
+            .with_context(|| format!("failed to lock update directory {}", root.display()))?
+        {
+            eprintln!("Another update is in progress; waiting for it to finish...");
+        } else {
+            return Ok(Self { _file: file });
+        }
         lock_file(&file)
             .with_context(|| format!("failed to lock update directory {}", root.display()))?;
         Ok(Self { _file: file })
@@ -284,11 +291,6 @@ pub(super) fn prune_versions(
         }
     }
     Ok(())
-}
-
-/// Restores a kept release through the normal self-check and atomic activation path.
-pub fn switch_to_kept(version: &str) -> Result<()> {
-    crate::shared::update::install::switch_to_kept(version)
 }
 
 #[cfg(test)]

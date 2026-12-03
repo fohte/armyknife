@@ -98,7 +98,7 @@ pub(super) fn install_latest_silently() -> Result<Option<String>> {
         return Ok(None);
     }
 
-    match release::suppress_auto_update_error(install_version_locked(
+    let update_result = install_version_locked(
         &root,
         &current_exe,
         &current_version,
@@ -107,7 +107,11 @@ pub(super) fn install_latest_silently() -> Result<Option<String>> {
         false,
         false,
         false,
-    ))? {
+    );
+    if let Err(error) = &update_result {
+        record_auto_rejection(&root, &target_version, error);
+    }
+    match release::suppress_auto_update_error(update_result)? {
         Some(true) => {
             clear_rejected_version(&root);
             Ok(Some(target_version))
@@ -116,7 +120,8 @@ pub(super) fn install_latest_silently() -> Result<Option<String>> {
     }
 }
 
-pub(super) fn switch_to_kept(version: &str) -> Result<()> {
+/// Restores a kept release through the normal self-check and atomic activation path.
+pub fn switch_to_kept(version: &str) -> Result<()> {
     let version = validate_version(version)?.to_owned();
     let root = versions_dir()?;
     let _lock = UpdateLock::acquire(&root)?;
@@ -137,6 +142,7 @@ pub(super) fn switch_to_kept(version: &str) -> Result<()> {
         &current_version,
         &version,
         true,
+        false,
         false,
     )?;
     println!("Switched to version {version}.");
@@ -163,6 +169,7 @@ fn install_version_locked(
             target_version,
             explicit_target,
             force,
+            false,
         )?;
         return Ok(true);
     }
@@ -201,6 +208,7 @@ fn install_version_locked(
         target_version,
         explicit_target,
         force,
+        true,
     )?;
     Ok(true)
 }
@@ -213,22 +221,17 @@ fn activate_candidate(
     target_version: &str,
     explicit_target: bool,
     force: bool,
+    candidate_downloaded: bool,
 ) -> Result<()> {
-    let result = activate_candidate_with(
+    activate_candidate_with(
         candidate,
         current_exe,
         root,
         current_version,
         target_version,
+        candidate_downloaded,
         |path| self_check::check_candidate(path, explicit_target, force),
-    );
-    if let Err(error) = &result
-        && error.downcast_ref::<SelfCheckRejected>().is_some()
-        && let Err(marker_error) = write_rejected_version(root, target_version)
-    {
-        eprintln!("Failed to record rejected update version: {marker_error}");
-    }
-    result
+    )
 }
 
 fn activate_candidate_with<C>(
@@ -237,18 +240,22 @@ fn activate_candidate_with<C>(
     root: &Path,
     current_version: &str,
     target_version: &str,
+    candidate_downloaded: bool,
     check: C,
 ) -> Result<()>
 where
     C: FnOnce(&Path) -> Result<()>,
 {
     if let Err(error) = check(candidate) {
-        return match discard_candidate(candidate) {
-            Ok(()) => Err(error),
-            Err(cleanup_error) => Err(error.context(format!(
-                "failed to discard rejected candidate: {cleanup_error}"
-            ))),
-        };
+        if candidate_downloaded {
+            return match discard_candidate(candidate) {
+                Ok(()) => Err(error),
+                Err(cleanup_error) => Err(error.context(format!(
+                    "failed to discard rejected candidate: {cleanup_error}"
+                ))),
+            };
+        }
+        return Err(error);
     }
     let previous = versioned_binary_path(root, current_version)?;
     if previous != current_exe {
@@ -295,6 +302,14 @@ fn rejected_version_path(root: &Path) -> PathBuf {
     root.join(REJECTED_VERSION_FILE)
 }
 
+fn record_auto_rejection(root: &Path, version: &str, error: &anyhow::Error) {
+    if error.downcast_ref::<SelfCheckRejected>().is_some()
+        && let Err(marker_error) = write_rejected_version(root, version)
+    {
+        eprintln!("Failed to record rejected update version: {marker_error}");
+    }
+}
+
 fn rejected_version(root: &Path) -> Option<String> {
     fs::read_to_string(rejected_version_path(root))
         .ok()
@@ -335,7 +350,8 @@ mod tests {
     use rstest::rstest;
 
     use super::{
-        RequestedTarget, activate_candidate_with, is_auto_version_rejected,
+        REJECTED_VERSION_FILE, RequestedTarget, SelfCheckRejected, activate_candidate_with,
+        is_auto_version_rejected, record_auto_rejection, rejected_version_path,
         resolve_requested_target, validate_force_usage,
     };
 
@@ -387,32 +403,62 @@ mod tests {
         );
     }
 
-    #[test]
-    fn removes_a_kept_candidate_when_its_self_check_fails() {
+    #[rstest]
+    #[case::kept_candidate(false, true)]
+    #[case::new_download(true, false)]
+    fn handles_rejected_candidates_by_origin(
+        #[case] candidate_downloaded: bool,
+        #[case] candidate_should_remain: bool,
+    ) {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().join("versions");
         let current = directory.path().join("bin").join("a");
         let candidate = root.join("1.2.2").join("a");
+        let rejected_version = root.join(REJECTED_VERSION_FILE);
         fs::create_dir_all(current.parent().unwrap()).unwrap();
         fs::create_dir_all(candidate.parent().unwrap()).unwrap();
         fs::write(&current, b"current").unwrap();
-        fs::write(&candidate, b"kept candidate").unwrap();
+        fs::write(&candidate, b"candidate").unwrap();
+        fs::write(&rejected_version, "1.2.4").unwrap();
 
-        let result = activate_candidate_with(&candidate, &current, &root, "1.2.3", "1.2.2", |_| {
-            Err(anyhow::anyhow!("session database: failed"))
-        });
+        let result = activate_candidate_with(
+            &candidate,
+            &current,
+            &root,
+            "1.2.3",
+            "1.2.2",
+            candidate_downloaded,
+            |_| Err(anyhow::anyhow!("session database: failed")),
+        );
 
         assert_eq!(
             (
                 result.map_err(|error| error.to_string()),
                 fs::read(&current).unwrap(),
                 candidate.exists(),
+                fs::read_to_string(rejected_version).unwrap(),
             ),
             (
                 Err("session database: failed".to_string()),
                 b"current".to_vec(),
-                false,
+                candidate_should_remain,
+                "1.2.4".to_string(),
             ),
+        );
+    }
+
+    #[test]
+    fn records_auto_rejection_after_a_self_check_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let error = anyhow::Error::new(SelfCheckRejected {
+            message: "self-check failed".to_string(),
+        });
+
+        record_auto_rejection(directory.path(), "1.2.4", &error);
+
+        assert_eq!(
+            fs::read_to_string(rejected_version_path(directory.path())).unwrap(),
+            "1.2.4",
         );
     }
 }
