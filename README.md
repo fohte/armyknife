@@ -196,9 +196,17 @@ When a review command runs inside tmux, the editor opens in a floating pane over
 
 ### `a update`
 
-Update to the latest version.
+Update to the latest version after running `doctor --self-check` with the downloaded binary. The new binary is kept under the user's state directory by version, and the installed executable is switched only after the check succeeds. If the check fails, its failing check is printed and the installed executable remains unchanged. The previous version is kept for rollback.
 
-The CLI automatically checks for updates and prompts you to update when a new version is available.
+Use `--to <version>` to switch to a kept version or download that published release. The target is checked before it is installed.
+
+```sh
+a update --to 0.0.0
+```
+
+Releases that predate `doctor --self-check` are refused. Pass `--force` to install such a release without the check. `--force` does not bypass a failed self-check.
+
+The CLI automatically installs available updates after the same check succeeds.
 
 When a release asset for a published target is still uploading, `a update` retries every 10 seconds with an authenticated GitHub token or every 60 seconds anonymously, for up to 30 minutes.
 

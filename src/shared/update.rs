@@ -1,10 +1,13 @@
+use anyhow::Context;
 use self_update::cargo_crate_version;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Output;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::shared::cache;
 use crate::shared::command;
+use crate::shared::dirs;
 
 const REPO_OWNER: &str = "fohte";
 const REPO_NAME: &str = "armyknife";
@@ -151,10 +154,6 @@ fn base_update_builder_with_authentication() -> (self_update::backends::github::
     (builder, is_authenticated)
 }
 
-fn base_update_builder() -> self_update::backends::github::UpdateBuilder {
-    base_update_builder_with_authentication().0
-}
-
 fn release_asset_retry_interval(is_authenticated: bool) -> Duration {
     if is_authenticated {
         AUTHENTICATED_RELEASE_ASSET_RETRY_INTERVAL
@@ -163,18 +162,231 @@ fn release_asset_retry_interval(is_authenticated: bool) -> Duration {
     }
 }
 
-fn do_update_silent() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let mut builder = base_update_builder();
-    let status = builder
-        .show_download_progress(false)
-        .no_confirm(true)
-        .build()?
-        .update()?;
+fn versions_dir() -> anyhow::Result<PathBuf> {
+    dirs::state_dir()
+        .map(|path| {
+            path.join("armyknife")
+                .join("versions")
+                .join(self_update::get_target())
+        })
+        .context("could not determine the armyknife state directory")
+}
 
+fn validate_version(version: &str) -> anyhow::Result<&str> {
+    let version = version.strip_prefix('v').unwrap_or(version);
+    anyhow::ensure!(
+        !version.is_empty()
+            && version
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+')),
+        "invalid version `{version}`"
+    );
+    self_update::version::bump_is_greater(version, version)
+        .with_context(|| format!("invalid semantic version `{version}`"))?;
+    Ok(version)
+}
+
+fn versioned_binary_path(root: &Path, version: &str) -> anyhow::Result<PathBuf> {
+    Ok(root
+        .join(validate_version(version)?)
+        .join(format!("{BIN_NAME}{}", std::env::consts::EXE_SUFFIX)))
+}
+
+fn latest_release_version(current_version: &str) -> anyhow::Result<String> {
+    let mut builder = self_update::backends::github::ReleaseList::configure();
+    builder.repo_owner(REPO_OWNER).repo_name(REPO_NAME);
+    if let Some(token) = resolve_github_token() {
+        builder.auth_token(&token);
+    }
+    let releases = builder.build()?.fetch()?;
+    releases
+        .iter()
+        .find(|release| {
+            self_update::version::bump_is_compatible(current_version, &release.version)
+                .unwrap_or(false)
+        })
+        .or_else(|| releases.first())
+        .map(|release| release.version.clone())
+        .context("no published armyknife releases were found")
+}
+
+fn self_check_output(binary: &Path) -> anyhow::Result<Output> {
+    command::new(binary)
+        .args(["doctor", "--self-check"])
+        .output()
+        .with_context(|| format!("failed to run self-check with {}", binary.display()))
+}
+
+fn is_self_check_unsupported(output: &Output) -> bool {
+    is_self_check_unsupported_result(
+        output.status.code(),
+        &String::from_utf8_lossy(&output.stderr),
+    )
+}
+
+fn is_self_check_unsupported_result(exit_code: Option<i32>, stderr: &str) -> bool {
+    exit_code == Some(2) && stderr.contains("unexpected argument '--self-check'")
+}
+
+fn check_candidate(binary: &Path, allow_legacy: bool) -> anyhow::Result<()> {
+    let output = self_check_output(binary)?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if output.status.success() {
+        return Ok(());
+    }
+
+    if allow_legacy && is_self_check_unsupported(&output) {
+        eprintln!(
+            "Warning: {} does not support `doctor --self-check`; installing it because `--force` was specified.",
+            binary.display()
+        );
+        return Ok(());
+    }
+
+    let diagnostics = [stdout.trim(), stderr.trim()]
+        .into_iter()
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    anyhow::bail!(
+        "update rejected because `doctor --self-check` failed for {}:\n{}",
+        binary.display(),
+        if diagnostics.is_empty() {
+            "the candidate exited unsuccessfully"
+        } else {
+            &diagnostics
+        }
+    );
+}
+
+fn copy_executable_atomically(source: &Path, destination: &Path) -> anyhow::Result<()> {
+    if source == destination {
+        return Ok(());
+    }
+    let parent = destination
+        .parent()
+        .context("executable destination has no parent directory")?;
+    fs::create_dir_all(parent)?;
+    let temp_path = parent.join(format!(
+        ".a-update-{}-{}.tmp",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+    ));
+    let result = (|| {
+        fs::copy(source, &temp_path)?;
+        let permissions = fs::metadata(source)?.permissions();
+        fs::set_permissions(&temp_path, permissions)?;
+        fs::rename(&temp_path, destination)
+            .with_context(|| format!("failed to replace executable at {}", destination.display()))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
+}
+
+fn activate_candidate_with<C>(
+    candidate: &Path,
+    current_exe: &Path,
+    versions_root: &Path,
+    current_version: &str,
+    check: C,
+) -> anyhow::Result<()>
+where
+    C: FnOnce(&Path) -> anyhow::Result<()>,
+{
+    check(candidate)?;
+
+    let previous = versioned_binary_path(versions_root, current_version)?;
+    if previous != current_exe {
+        copy_executable_atomically(current_exe, &previous)?;
+    }
+    copy_executable_atomically(candidate, current_exe)?;
+    Ok(())
+}
+
+fn activate_candidate(
+    candidate: &Path,
+    current_exe: &Path,
+    allow_legacy: bool,
+) -> anyhow::Result<()> {
+    let root = versions_dir()?;
+    activate_candidate_with(
+        candidate,
+        current_exe,
+        &root,
+        cargo_crate_version!(),
+        |path| check_candidate(path, allow_legacy),
+    )
+}
+
+fn update_release(
+    version: &str,
+    show_download_progress: bool,
+    show_output: bool,
+    allow_legacy: bool,
+) -> anyhow::Result<self_update::Status> {
+    let root = versions_dir()?;
+    let candidate = versioned_binary_path(&root, version)?;
+    fs::create_dir_all(
+        candidate
+            .parent()
+            .context("candidate has no parent directory")?,
+    )?;
+
+    let (mut builder, is_authenticated) = base_update_builder_with_authentication();
+    let tag = format!("v{}", validate_version(version)?);
+    builder
+        .target_version_tag(&tag)
+        .bin_install_path(&candidate)
+        .show_download_progress(show_download_progress)
+        .no_confirm(true);
+    let initial_updater = builder.build()?;
+    builder.show_output(false);
+    let retry_updater = builder.build()?;
+    let started_at = Instant::now();
+    let retry_interval = release_asset_retry_interval(is_authenticated);
+    let status = update_with_retry(
+        || {
+            let updater = if show_output {
+                &initial_updater
+            } else {
+                &retry_updater
+            };
+            updater.update().map_err(anyhow::Error::new)
+        },
+        |duration| {
+            if show_output {
+                println!(
+                    "Release assets are not available yet. Waiting {} seconds...",
+                    duration.as_secs()
+                );
+            }
+            std::thread::sleep(duration);
+        },
+        || started_at.elapsed(),
+        |error| should_retry_release_asset_error(error, self_update::get_target(), RELEASE_TARGETS),
+        retry_interval,
+    )?;
+    if status.updated()
+        && let Err(error) = activate_candidate(&candidate, &std::env::current_exe()?, allow_legacy)
+    {
+        let _ = fs::remove_file(&candidate);
+        return Err(error);
+    }
+    Ok(status)
+}
+
+fn do_update_silent() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let latest = latest_release_version(cargo_crate_version!())?;
+    if !self_update::version::bump_is_greater(cargo_crate_version!(), &latest)? {
+        return Ok(());
+    }
+    let status = update_release(&latest, false, false, false)?;
     if status.updated() {
         eprintln!("Updated to version {}.", status.version());
     }
-
     Ok(())
 }
 
@@ -239,43 +451,40 @@ where
     }
 }
 
-pub fn do_update() -> anyhow::Result<()> {
-    let (mut builder, is_authenticated) = base_update_builder_with_authentication();
-    builder.show_download_progress(true).no_confirm(true);
-    let initial_updater = builder.build()?;
-    builder.show_output(false);
-    let retry_updater = builder.build()?;
-    let started_at = Instant::now();
-    let mut first_attempt = true;
-    let retry_interval = release_asset_retry_interval(is_authenticated);
-    let status = update_with_retry(
-        || {
-            let updater = if first_attempt {
-                first_attempt = false;
-                &initial_updater
-            } else {
-                &retry_updater
-            };
-            updater.update().map_err(anyhow::Error::new)
-        },
-        |duration| {
-            println!(
-                "Release assets are not available yet. Waiting {} seconds...",
-                duration.as_secs()
-            );
-            std::thread::sleep(duration);
-        },
-        || started_at.elapsed(),
-        |error| should_retry_release_asset_error(error, self_update::get_target(), RELEASE_TARGETS),
-        retry_interval,
-    )?;
+pub fn do_update(args: &crate::cli::UpdateArgs) -> anyhow::Result<()> {
+    let current_exe = std::env::current_exe()?;
+    let current_version = cargo_crate_version!();
+    let target_version = match &args.to {
+        Some(version) => validate_version(version)?.to_owned(),
+        None => {
+            let latest = latest_release_version(current_version)?;
+            if !self_update::version::bump_is_greater(current_version, &latest)? {
+                println!("Already up to date (version {current_version}).");
+                return Ok(());
+            }
+            latest
+        }
+    };
 
+    if target_version == current_version {
+        println!("Already running version {current_version}.");
+        return Ok(());
+    }
+
+    let root = versions_dir()?;
+    let candidate = versioned_binary_path(&root, &target_version)?;
+    if candidate.is_file() {
+        activate_candidate(&candidate, &current_exe, args.force)?;
+        println!("Switched to version {target_version}.");
+        return Ok(());
+    }
+
+    let status = update_release(&target_version, true, true, args.force)?;
     if status.updated() {
         println!("Updated to version {}!", status.version());
     } else {
         println!("Already up to date (version {}).", status.version());
     }
-
     Ok(())
 }
 
@@ -288,6 +497,74 @@ mod tests {
     use tempfile::TempDir;
 
     const NOW: u64 = 1000000;
+
+    #[rstest]
+    #[case::plain_version("1.2.3", Some("1.2.3"))]
+    #[case::prefixed_version("v1.2.3", Some("1.2.3"))]
+    #[case::path_traversal("../sample", None)]
+    fn validates_version_path_components(#[case] value: &str, #[case] expected: Option<&str>) {
+        assert_eq!(validate_version(value).ok(), expected);
+    }
+
+    #[rstest]
+    #[case::legacy_clap_error(Some(2), "error: unexpected argument '--self-check' found", true)]
+    #[case::failed_check(Some(1), "session database: failed", false)]
+    #[case::other_usage_error(Some(2), "error: unexpected argument '--version' found", false)]
+    fn recognizes_only_the_missing_self_check_flag(
+        #[case] exit_code: Option<i32>,
+        #[case] stderr: &str,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(
+            is_self_check_unsupported_result(exit_code, stderr),
+            expected
+        );
+    }
+
+    #[rstest]
+    #[case::rejected(false, false, Some(b"previous".to_vec()))]
+    #[case::accepted(true, true, Some(b"previous".to_vec()))]
+    fn candidate_switch_keeps_current_binary_until_check_passes(
+        #[case] accepted: bool,
+        #[case] expected_success: bool,
+        #[case] expected_previous: Option<Vec<u8>>,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let versions = directory.path().join("versions");
+        let current = directory.path().join("bin").join("a");
+        let candidate = directory.path().join("candidate").join("a");
+        fs::create_dir_all(current.parent().unwrap()).unwrap();
+        fs::create_dir_all(candidate.parent().unwrap()).unwrap();
+        fs::write(&current, b"previous").unwrap();
+        fs::write(&candidate, b"candidate").unwrap();
+
+        let result = activate_candidate_with(&candidate, &current, &versions, "1.0.0", |_| {
+            if accepted {
+                Ok(())
+            } else {
+                anyhow::bail!("self-check failed")
+            }
+        });
+        let previous = versioned_binary_path(&versions, "1.0.0").unwrap();
+        let actual = (
+            result.is_ok(),
+            fs::read(&current).unwrap(),
+            fs::read(previous).ok(),
+        );
+
+        assert_eq!(
+            actual,
+            (
+                expected_success,
+                if expected_success {
+                    b"candidate".to_vec()
+                } else {
+                    b"previous".to_vec()
+                },
+                expected_previous,
+            ),
+        );
+    }
 
     #[rstest]
     #[case(None, true)] // file does not exist

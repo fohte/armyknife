@@ -37,7 +37,7 @@ fn exit_mode(command: &Commands) -> ExitMode {
 fn should_auto_update(command: &Commands) -> bool {
     !matches!(
         command,
-        Commands::Update
+        Commands::Update(_)
             | Commands::Completions { .. }
             | Commands::Doctor(_)
             | Commands::Agent(AgentCommands::Current(_))
@@ -72,7 +72,7 @@ async fn run() -> Result<ExitMode> {
         Commands::Doctor(args) => armyknife::commands::doctor::run(&args)?,
         Commands::Gh(gh_cmd) => gh_cmd.run().await?,
         Commands::NameBranch(args) => args.run()?,
-        Commands::Update => update::do_update()?,
+        Commands::Update(args) => update::do_update(&args)?,
         Commands::Completions { shell } => {
             let mut cmd = Cli::command();
             generate(shell, &mut cmd, "a", &mut std::io::stdout());
@@ -94,7 +94,13 @@ mod tests {
         Commands::Agent(AgentCommands::Watch(WatchArgs {})),
         ExitMode::Immediate
     )]
-    #[case::other_command(Commands::Update, ExitMode::RuntimeShutdown)]
+    #[case::other_command(
+        Commands::Update(armyknife::cli::UpdateArgs {
+            to: None,
+            force: false,
+        }),
+        ExitMode::RuntimeShutdown
+    )]
     fn test_exit_mode(#[case] command: Commands, #[case] expected: ExitMode) {
         assert_eq!(exit_mode(&command), expected);
     }
@@ -109,5 +115,20 @@ mod tests {
             .command;
 
         assert_eq!(should_auto_update(&command), expected);
+    }
+
+    #[test]
+    fn update_parses_a_target_version_and_legacy_force_flag() {
+        let command = Cli::try_parse_from(["a", "update", "--to", "0.0.0", "--force"])
+            .expect("update options should parse")
+            .command;
+
+        assert_eq!(
+            command,
+            Commands::Update(armyknife::cli::UpdateArgs {
+                to: Some("0.0.0".to_string()),
+                force: true,
+            }),
+        );
     }
 }
