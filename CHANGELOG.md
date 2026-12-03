@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1099](https://github.com/fohte/armyknife/compare/v0.1.1098...v0.1.1099) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent/watch-web:** scope `tq` refresh sessions ([#2657](https://github.com/fohte/armyknife/issues/2657)) ([102ab1b](https://github.com/fohte/armyknife/commit/102ab1b938af7b38fdee063b1903f1726df097e5))
+
 ## [0.1.1098](https://github.com/fohte/armyknife/compare/v0.1.1097...v0.1.1098) (2026-12-03)
 
 
