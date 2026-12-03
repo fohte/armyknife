@@ -37,6 +37,7 @@ const emptyWaitPalette: AppWorkspaceProps['state']['waitPalette'] = {
   sessionTitle: '',
   sessionCategory: 'needs_action',
   sessionTask: null,
+  linkedSessionCount: 0,
   relatedCandidates: [],
   candidates: [],
   recentCandidates: [],

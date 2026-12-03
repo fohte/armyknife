@@ -107,6 +107,7 @@ const meta = {
     sessionTitle: 'Prepare an imaginary announcement',
     sessionCategory: 'in_progress',
     sessionTask: currentTask,
+    linkedSessionCount: 2,
     candidates,
     relatedCandidates: related,
     recentCandidates: recent,
@@ -133,6 +134,13 @@ export const DesktopShowsSelectedChips: Story = {
   name: 'The desktop palette shows selected items and the wait summary',
   args: {
     selectedCandidates: [relatedPullRequest, relatedTask],
+  },
+}
+
+export const DesktopExplainsTaskWideLater: Story = {
+  name: 'The desktop palette explains that both sessions on the task go to Later',
+  args: {
+    selectedCandidates: [relatedPullRequest],
   },
 }
 
@@ -163,9 +171,10 @@ export const DesktopCannotLoadCandidates: Story = {
 }
 
 export const DesktopExplainsWaitRequiresLinkedTask: Story = {
-  name: 'The desktop palette explains that this session has no tq task',
+  name: 'The desktop palette explains that every session of the task waits with it',
   args: {
     sessionTask: null,
+    linkedSessionCount: 0,
     candidates: [],
     relatedCandidates: [],
     recentCandidates: [],

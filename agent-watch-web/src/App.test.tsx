@@ -7934,10 +7934,24 @@ it('renders candidate metadata and saves selected wait references', async () => 
   })
 })
 
-it('omits matching sessions that share the current tq task', async () => {
+it('omits same-task sessions from search and counts task-wide Later sessions', async () => {
   const fetchMock = vi.fn<typeof fetch>((input) => {
     if (requestUrl(input).includes('/wait-candidates')) {
-      return Promise.resolve(jsonResponse({ related: [], search: [] }))
+      return Promise.resolve(
+        jsonResponse({
+          related: [
+            {
+              kind: 'task',
+              reference: 'fixture-target-task',
+              title: 'Complete a sample dependency',
+              state: 'todo',
+              isResolved: false,
+              number: 43,
+            },
+          ],
+          search: [],
+        }),
+      )
     }
     return mockSessionActionFetch(input)
   })
@@ -7953,7 +7967,13 @@ it('omits matching sessions that share the current tq task', async () => {
     },
   }
   const matchingSession = {
-    ...session('session-matching', 'Review the sample release'),
+    ...session('session-matching', 'Review the sample release', 'in_progress'),
+    task: currentSession.task,
+  }
+  const pausedSession = {
+    ...session('session-paused', 'Finish the sample release', 'done'),
+    isPaused: true,
+    activityStatus: 'stopped' as const,
     task: currentSession.task,
   }
   const unrelatedSession = {
@@ -7965,10 +7985,39 @@ it('omits matching sessions that share the current tq task', async () => {
       priority: null,
     },
   }
+  const endedSession = {
+    ...session('session-ended', 'Ended sample session', 'in_progress'),
+    isEnded: true,
+    task: currentSession.task,
+  }
+  const archivedSession = {
+    ...session('session-archived', 'Archived sample session', 'in_progress'),
+    isArchived: true,
+    task: currentSession.task,
+  }
+  const closedSession = {
+    ...session('session-closed', 'Closed sample session', 'in_progress'),
+    isClosed: true,
+    task: currentSession.task,
+  }
+  const sweepSignaledSession = {
+    ...session('session-sweep-signaled', 'Stopping sample session'),
+    isSweepSignaled: true,
+    task: currentSession.task,
+  }
   renderApp()
   publishSessions({
     revision: 1,
-    sessions: [currentSession, matchingSession, unrelatedSession],
+    sessions: [
+      currentSession,
+      matchingSession,
+      pausedSession,
+      unrelatedSession,
+      endedSession,
+      archivedSession,
+      closedSession,
+      sweepSignaledSession,
+    ],
   })
 
   await act(async () => {
@@ -8006,6 +8055,31 @@ it('omits matching sessions that share the current tq task', async () => {
   expect(snapshot()).toEqual({
     matchingTitles: ['Sample unrelated session'],
   })
+
+  const taskRow = Array.from(
+    container.querySelectorAll<HTMLElement>('.wait-palette-row[role="option"]'),
+  ).find(
+    (row) =>
+      row
+        .getAttribute('aria-label')
+        ?.endsWith('Complete a sample dependency') === true,
+  )
+  if (taskRow === undefined) {
+    throw new Error('The target tq task was not rendered')
+  }
+  await act(async () => {
+    taskRow.click()
+    await flushAsyncState()
+  })
+
+  const summary = Array.from(
+    container.querySelectorAll('.wait-palette-summary p'),
+    (line) => line.textContent,
+  )
+  expect(summary).toEqual([
+    'Waits until tq #43 is closed',
+    'Saved on tq #41, so all 3 of its sessions go to Later.',
+  ])
 })
 
 it('omits resolved work and done sessions from WaitPalette candidates', async () => {

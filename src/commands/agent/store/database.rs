@@ -103,13 +103,12 @@ pub(crate) use todos::{
 pub(crate) use unreported_stop_checks::check_unreported_stop;
 pub(crate) use until_done::{
     WatchWebUntilDoneOutcome, WatchWebUntilDoneResult, WatchWebUntilDoneTarget,
-    WatchWebUntilDoneWait, claim_watch_web_until_done_delivery_id,
-    clear_watch_web_until_done_needs_action, clear_watch_web_until_done_wait,
+    WatchWebUntilDoneWait, claim_watch_web_until_done_delivery_id, clear_watch_web_until_done_wait,
     finish_watch_web_until_done, lock_watch_web_until_done_delivery,
-    mark_watch_web_until_done_delivery_sent, set_watch_web_until_done_needs_action,
-    watch_web_latest_until_done_results, watch_web_until_done_delivery_sent_at,
-    watch_web_until_done_needs_action, watch_web_until_done_results,
-    watch_web_until_done_wait_matches,
+    lock_watch_web_until_done_task, mark_watch_web_until_done_delivery_sent,
+    set_watch_web_until_done_needs_action, watch_web_latest_until_done_results,
+    watch_web_until_done_delivery_sent_at, watch_web_until_done_needs_action,
+    watch_web_until_done_results, watch_web_until_done_wait_matches,
 };
 pub(crate) use watch_web_reader::{IncompleteAgentTodo, WatchWebReadStore};
 pub(crate) use web_state::WatchWebSessionState;
@@ -117,8 +116,8 @@ pub(crate) use web_state::set_watch_web_compacting;
 pub(super) use web_state::{
     clear_watch_web_later, clear_watch_web_later_after_back_now, restore_watch_web_later,
     set_watch_web_later, set_watch_web_later_after_until_done, set_watch_web_primary_task,
-    set_watch_web_today, watch_web_session_start_generation, watch_web_session_states,
-    watch_web_user_marker,
+    set_watch_web_today, watch_web_session_start_generation, watch_web_session_state,
+    watch_web_session_states, watch_web_user_marker,
 };
 pub(crate) use withdrawal_reason::WithdrawalReason;
 
