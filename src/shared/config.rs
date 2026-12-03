@@ -708,7 +708,9 @@ pub fn load_config_from_dir(dir: &Path) -> anyhow::Result<Config> {
 /// Load configuration from a copied directory and apply the current environment overlay.
 pub(crate) fn load_config_from_dir_with_env(dir: &Path) -> anyhow::Result<Config> {
     let merged = merged_yaml_from_dir(dir)?;
-    deserialize_config_with_overlay(merged, dir, env_overlay())
+    let (config, unknown_paths) = deserialize_config_with_overlay(merged, dir, env_overlay())?;
+    unknown_keys::log_unknown_config_keys(&unknown_paths);
+    Ok(config)
 }
 
 /// Read and deep-merge every `*.yaml` / `*.yml` file directly under `dir`, in
@@ -2164,6 +2166,51 @@ mod tests {
                     "message": "Ignoring unknown configuration keys",
                     "unknown_key_paths": "agent.launch_profiles.sample-kind.extra_launch, agent.statuses.finished.extra_status, agent.work_types.sample-skill.extra_work_type, agent.worktree.layout.extra_split, agent.worktree.layout.first.extra_nested_split, agent.worktree.layout.first.first.extra_pane, agent.worktree.layout.second.direction, agent.worktree.layout.second.extra_pane, notification.extra, repos.sample-org/sample-repo.extra, unknown_section",
                 }),],
+            )
+        );
+    }
+
+    #[test]
+    fn load_config_from_dir_with_env_warns_about_unknown_keys() {
+        let dir = TempDir::new().unwrap();
+        fs::write(
+            dir.path().join("config.yaml"),
+            indoc! {"
+                notification:
+                  enabled: false
+                  extra: true
+            "},
+        )
+        .unwrap();
+        let variable_names = std::env::vars()
+            .map(|(name, _)| name)
+            .filter(|name| name.starts_with("ARMYKNIFE_"))
+            .collect::<Vec<_>>();
+        let variables = variable_names
+            .iter()
+            .map(|name| (name.as_str(), None::<&str>))
+            .collect::<Vec<_>>();
+
+        let (config, warnings) = temp_env::with_vars(&variables, || {
+            crate::shared::testing::capture_json_events(tracing::Level::WARN, || {
+                load_config_from_dir_with_env(dir.path())
+            })
+        });
+
+        assert_eq!(
+            (config.unwrap(), warnings),
+            (
+                Config {
+                    notification: NotificationConfig {
+                        enabled: false,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                vec![serde_json::json!({
+                    "message": "Ignoring unknown configuration keys",
+                    "unknown_key_paths": "notification.extra",
+                })],
             )
         );
     }
