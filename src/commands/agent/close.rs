@@ -53,10 +53,6 @@ pub(crate) async fn close_from_watch_web(
     .await
 }
 
-pub(crate) fn has_living_direct_children(session: &Session, sessions: &[Session]) -> bool {
-    children::has_living_direct_children(session, sessions)
-}
-
 #[derive(Debug, thiserror::Error)]
 #[error(
     "Choose whether to close these sessions with `--children close` or leave them running with `--children keep`"

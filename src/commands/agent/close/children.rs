@@ -16,10 +16,6 @@ fn living_direct_children(session: &Session, sessions: &[Session]) -> Vec<Sessio
         .collect()
 }
 
-pub(super) fn has_living_direct_children(session: &Session, sessions: &[Session]) -> bool {
-    !living_direct_children(session, sessions).is_empty()
-}
-
 pub(super) fn plan_children_to_close(
     session: &Session,
     sessions: &[Session],
@@ -271,6 +267,7 @@ mod tests {
     use std::collections::VecDeque;
 
     use chrono::Utc;
+    use indoc::indoc;
     use rstest::{fixture, rstest};
 
     use super::*;
@@ -444,19 +441,28 @@ mod tests {
         Err(
             "Choose whether to close these sessions with `--children close` or leave them running with `--children keep`"
         ),
-        "Session `worktree-parent` has living direct children:\n  - external-child (stopped)\n"
+        indoc! {"
+            Session `worktree-parent` has living direct children:
+              - external-child (stopped)
+        "}
     )]
     #[case::keeps_external_children(
         Some(CloseChildrenChoice::Keep),
         true,
         Ok(vec![]),
-        "Session `worktree-parent` has living direct children:\n  - external-child (stopped)\n",
+        indoc! {"
+            Session `worktree-parent` has living direct children:
+              - external-child (stopped)
+        "},
     )]
     #[case::closes_external_descendants(
         Some(CloseChildrenChoice::Close),
         true,
         Ok(vec!["external-grandchild", "external-child"]),
-        "Session `worktree-parent` has living direct children:\n  - external-child (stopped)\n",
+        indoc! {"
+            Session `worktree-parent` has living direct children:
+              - external-child (stopped)
+        "},
     )]
     #[case::does_not_require_a_choice_without_external_children(
         None,
@@ -557,8 +563,11 @@ mod tests {
                     "worktree-descendant".to_string(),
                     "external-child".to_string(),
                 ]),
-                "Session `worktree-parent` has living direct children:\n  - external-child (stopped)\n"
-                    .to_string(),
+                indoc! {"
+                    Session `worktree-parent` has living direct children:
+                      - external-child (stopped)
+                "}
+                .to_string(),
             ),
         );
     }

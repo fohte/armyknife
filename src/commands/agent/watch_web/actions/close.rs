@@ -54,17 +54,6 @@ pub(super) async fn close(
             "keepWorktree cannot be combined with discard",
         ));
     }
-    if request.close_children.is_none() {
-        let child_sessions_dir = sessions_dir.clone();
-        let all_sessions = run_blocking(move || store::list_all_sessions_from(&child_sessions_dir))
-            .await
-            .map_err(ApiError::internal)?;
-        if crate::commands::agent::close::has_living_direct_children(&session, &all_sessions) {
-            return Err(ApiError::bad_request(
-                crate::commands::agent::close::CloseChildrenChoiceRequired.to_string(),
-            ));
-        }
-    }
     if let Err(error) = state
         .runtime
         .close_session(

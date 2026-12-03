@@ -28,6 +28,19 @@ pub(super) async fn close_session_value(
     include_closed_children_context(result, &closed_children)
 }
 
+pub(super) async fn close_session_value_without_child_plan(
+    session: &Session,
+    args: &CloseArgs,
+) -> Result<()> {
+    close_session_value_with_policy(
+        session,
+        args,
+        None,
+        crate::shared::worktree_delete::UnmergedWorktreePolicy::Confirm,
+    )
+    .await
+}
+
 async fn close_session_value_with_children(
     session: &Session,
     args: &CloseArgs,
