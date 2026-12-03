@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1096](https://github.com/fohte/armyknife/compare/v0.1.1095...v0.1.1096) (2026-12-03)
+
+
+### Bug Fixes
+
+* **update:** stop infinite latest release lookup ([#2647](https://github.com/fohte/armyknife/issues/2647)) ([526e34a](https://github.com/fohte/armyknife/commit/526e34aca0ae2641825bc108c42c28ebde796016))
+
 ## [0.1.1095](https://github.com/fohte/armyknife/compare/v0.1.1094...v0.1.1095) (2026-12-03)
 
 
