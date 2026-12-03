@@ -2067,7 +2067,7 @@ mod tests {
             .pull_requests(std::slice::from_ref(&session), &metadata)
             .await;
 
-        let empty = HashMap::new();
+        let empty = HashMap::from([("session-a".to_string(), Vec::new())]);
         assert_eq!(
             (
                 before_event,
@@ -2123,7 +2123,7 @@ mod tests {
             .pull_requests(std::slice::from_ref(&session), &metadata)
             .await;
 
-        let empty = HashMap::new();
+        let empty = HashMap::from([("session-a".to_string(), Vec::new())]);
         assert_eq!(
             (
                 before_event,

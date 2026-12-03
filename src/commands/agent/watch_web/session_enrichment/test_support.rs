@@ -301,13 +301,14 @@ fn build_event_refresh_harness(
                 previous.task_projects =
                     HashMap::from([("task-session-a".to_string(), "Old name".to_string())]);
             }
-            previous.refreshed_task_ids = if plan.is_full() || is_initial_request {
-                None
-            } else if plan.refresh_projects {
-                Some(HashSet::new())
-            } else {
-                Some(plan.task_ids.clone())
-            };
+            previous.refreshed_task_ids =
+                if plan.is_full() || (is_initial_request && plan.task_ids.is_empty()) {
+                    None
+                } else if plan.refresh_projects {
+                    Some(HashSet::new())
+                } else {
+                    Some(plan.task_ids.clone())
+                };
             if plan.refresh_projects {
                 previous.project_names =
                     HashMap::from([("project-a".to_string(), "New name".to_string())]);
