@@ -358,16 +358,15 @@ fn restore_commands_for_pane(
     if !matches!(
         session_status,
         RestoreSessionStatus::Known(SessionStatus::Paused | SessionStatus::Ended)
-    ) {
-        if let Some(command) = resume_command_for(pane_session, engine, pane_has_agent) {
-            commands.push(vec![
-                "send-keys".to_string(),
-                "-t".to_string(),
-                pane_id.to_string(),
-                command,
-                "Enter".to_string(),
-            ]);
-        }
+    ) && let Some(command) = resume_command_for(pane_session, engine, pane_has_agent)
+    {
+        commands.push(vec![
+            "send-keys".to_string(),
+            "-t".to_string(),
+            pane_id.to_string(),
+            command,
+            "Enter".to_string(),
+        ]);
     }
 
     commands
