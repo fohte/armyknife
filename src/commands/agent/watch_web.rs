@@ -417,8 +417,11 @@ async fn process_shutdown_signal() {
                 tracing::warn!(%error, "failed to listen for interrupt signal");
                 std::future::pending().await
             }
+            crate::shared::run_journal::finish_graceful_signal(libc::SIGINT);
         }
-        _ = terminate.recv() => {}
+        _ = terminate.recv() => {
+            crate::shared::run_journal::finish_graceful_signal(libc::SIGTERM);
+        }
     }
 }
 

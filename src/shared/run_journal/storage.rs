@@ -13,7 +13,7 @@ const MAX_LINE_SIZE: usize = 4096;
 #[derive(Clone, Serialize)]
 pub(super) struct JournalEntry<'a> {
     schema_version: u8,
-    /// A successful exec handoff is followed by the replacement image's start under the same PID.
+    /// Failed exec ends with finish; a successful exec starts again only if the replacement is `a`.
     event: JournalEvent,
     pid: u32,
     version: &'a str,
@@ -23,16 +23,18 @@ pub(super) struct JournalEntry<'a> {
     exit_code: Option<i32>,
     error_fingerprint: Option<String>,
     is_network_error: Option<bool>,
+    signal: Option<i32>,
 }
 
-pub(super) fn entry<'a>(
-    metadata: &'a RunMetadata,
+pub(super) fn entry(
+    metadata: &RunMetadata,
     event: JournalEvent,
     result: Option<JournalResult>,
     exit_code: Option<i32>,
     error_fingerprint: Option<String>,
     is_network_error: Option<bool>,
-) -> JournalEntry<'a> {
+    signal: Option<i32>,
+) -> JournalEntry<'_> {
     JournalEntry {
         schema_version: 1,
         event,
@@ -46,6 +48,7 @@ pub(super) fn entry<'a>(
         exit_code,
         error_fingerprint,
         is_network_error,
+        signal,
     }
 }
 
@@ -227,7 +230,7 @@ fn rotate_if_needed(path: &Path, new_line: &[u8], max_size: usize) -> std::io::R
 fn retain_recent_rows(existing: &[u8], new_line_len: usize, max_size: usize) -> Vec<u8> {
     let budget = (max_size / 2).saturating_sub(new_line_len);
     let mut retained_lines = Vec::new();
-    let mut retained_size = 0;
+    let mut retained_size: usize = 0;
     for line in existing.split_inclusive(|byte| *byte == b'\n').rev() {
         if retained_size.saturating_add(line.len()) > budget {
             break;
@@ -345,6 +348,7 @@ mod tests {
                         None,
                         None,
                         None,
+                        None,
                     ))
                     .expect("history row should serialize"),
                     vec![b'\n'],
@@ -353,7 +357,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let current = metadata(&tempdir, "sample row 5");
-        let current_entry = entry(&current, JournalEvent::Start, None, None, None, None);
+        let current_entry = entry(&current, JournalEvent::Start, None, None, None, None, None);
         let current_line = [
             serde_json::to_vec(&current_entry).expect("new row should serialize"),
             vec![b'\n'],
@@ -374,7 +378,7 @@ mod tests {
         drop(shared_lock);
 
         let next = metadata(&tempdir, "sample row 6");
-        let next_entry = entry(&next, JournalEvent::Start, None, None, None, None);
+        let next_entry = entry(&next, JournalEvent::Start, None, None, None, None, None);
         let next_line = [
             serde_json::to_vec(&next_entry).expect("next row should serialize"),
             vec![b'\n'],
@@ -406,6 +410,7 @@ mod tests {
                         None,
                         None,
                         None,
+                        None,
                     ))
                     .expect("history row should serialize"),
                     vec![b'\n'],
@@ -418,7 +423,7 @@ mod tests {
             .cloned()
             .expect("history should have a recent row");
         let current = metadata(&tempdir, "sample row 5");
-        let current_entry = entry(&current, JournalEvent::Start, None, None, None, None);
+        let current_entry = entry(&current, JournalEvent::Start, None, None, None, None, None);
         let current_line = [
             serde_json::to_vec(&current_entry).expect("new row should serialize"),
             vec![b'\n'],
@@ -453,6 +458,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             ))
             .expect("previous row should serialize"),
             vec![b'\n'],
@@ -465,6 +471,7 @@ mod tests {
             Some(1),
             Some("interrupted".to_owned()),
             Some(false),
+            None,
         );
         let current_line = [
             serde_json::to_vec(&current_entry).expect("new row should serialize"),

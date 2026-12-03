@@ -44,6 +44,7 @@ enum JournalResult {
     Panic,
     Usage,
     Exit,
+    Signal,
 }
 
 /// Starts recording a release build's command run. Journal failures never affect the command.
@@ -55,6 +56,44 @@ pub fn start(command: &str) {
         crate::shared::dirs::is_release_build(),
         crate::shared::dirs::armyknife_state_dir(),
     );
+}
+
+/// Records termination signals before restoring their default process behavior.
+pub fn install_signal_handlers(watch_web: bool) {
+    #[cfg(unix)]
+    install_unix_signal_handlers(watch_web);
+
+    #[cfg(not(unix))]
+    let _ = watch_web;
+}
+
+#[cfg(unix)]
+fn install_unix_signal_handlers(watch_web: bool) {
+    if !crate::shared::dirs::is_release_build() {
+        return;
+    }
+
+    let handled_signals = if watch_web {
+        vec![signal_hook::consts::SIGHUP]
+    } else {
+        vec![
+            signal_hook::consts::SIGINT,
+            signal_hook::consts::SIGTERM,
+            signal_hook::consts::SIGHUP,
+        ]
+    };
+    let Ok(mut signals) = signal_hook::iterator::Signals::new(handled_signals) else {
+        return;
+    };
+
+    let _signal_thread = std::thread::Builder::new()
+        .name("run-journal-signal".to_owned())
+        .spawn(move || {
+            for signal in signals.forever() {
+                finish_signal(signal);
+                let _ = signal_hook::low_level::emulate_default_handler(signal);
+            }
+        });
 }
 
 fn start_with_config(
@@ -86,7 +125,7 @@ fn start_with_config(
 
     if storage::append_entry(
         &metadata.journal_path,
-        &storage::entry(&metadata, JournalEvent::Start, None, None, None, None),
+        &storage::entry(&metadata, JournalEvent::Start, None, None, None, None, None),
     ) {
         *active_run = Some(metadata);
     }
@@ -139,6 +178,22 @@ pub fn finish_usage(exit_code: i32) {
     finish_usage_with_active(active_run, exit_code);
 }
 
+/// Records a signal that restores the default process termination action.
+pub fn finish_signal(signal: i32) {
+    let Some(active_run) = ACTIVE_RUN.get() else {
+        return;
+    };
+    finish_signal_with_state(active_run, signal, 128_i32.saturating_add(signal));
+}
+
+/// Records a signal handled by an existing graceful-shutdown path.
+pub fn finish_graceful_signal(signal: i32) {
+    let Some(active_run) = ACTIVE_RUN.get() else {
+        return;
+    };
+    finish_signal_with_state(active_run, signal, 0);
+}
+
 fn finish_with_error(error: &Error, exit_code: i32) {
     let Some(active_run) = ACTIVE_RUN.get() else {
         return;
@@ -155,7 +210,7 @@ fn finish_with_active(
     let Some(active_run) = ACTIVE_RUN.get() else {
         return;
     };
-    finish_with_state(active_run, result, error, is_network_error, exit_code);
+    finish_with_state(active_run, result, error, is_network_error, exit_code, None);
 }
 
 fn finish_panic_with_state(active_run: &Mutex<Option<RunMetadata>>, message: &str) {
@@ -165,6 +220,7 @@ fn finish_panic_with_state(active_run: &Mutex<Option<RunMetadata>>, message: &st
         Some(message.to_owned()),
         false,
         PANIC_EXIT_CODE,
+        None,
     );
 }
 
@@ -175,6 +231,7 @@ fn finish_error_with_state(active_run: &Mutex<Option<RunMetadata>>, error: &Erro
         Some(error.to_string()),
         is_network_error(error),
         exit_code,
+        None,
     );
 }
 
@@ -184,11 +241,18 @@ fn finish_exit_code_with_active(active_run: &Mutex<Option<RunMetadata>>, code: i
     } else {
         JournalResult::Exit
     };
-    finish_with_state(active_run, result, None, false, code);
+    finish_with_state(active_run, result, None, false, code, None);
 }
 
 fn finish_usage_with_active(active_run: &Mutex<Option<RunMetadata>>, exit_code: i32) {
-    finish_with_state(active_run, JournalResult::Usage, None, false, exit_code);
+    finish_with_state(
+        active_run,
+        JournalResult::Usage,
+        None,
+        false,
+        exit_code,
+        None,
+    );
 }
 
 fn record_exec_handoff_with_state(active_run: &Mutex<Option<RunMetadata>>) {
@@ -201,13 +265,25 @@ fn record_exec_handoff_with_state(active_run: &Mutex<Option<RunMetadata>>) {
     storage::append_entry(
         &metadata.journal_path,
         &storage::entry(
-            &metadata,
+            metadata,
             JournalEvent::Handoff,
             None,
             None,
             None,
             Some(false),
+            None,
         ),
+    );
+}
+
+fn finish_signal_with_state(active_run: &Mutex<Option<RunMetadata>>, signal: i32, exit_code: i32) {
+    finish_with_state(
+        active_run,
+        JournalResult::Signal,
+        None,
+        false,
+        exit_code,
+        Some(signal),
     );
 }
 
@@ -217,6 +293,7 @@ fn finish_with_state(
     error: Option<String>,
     is_network_error: bool,
     exit_code: i32,
+    signal: Option<i32>,
 ) {
     let Ok(mut active_run) = active_run.lock() else {
         return;
@@ -236,6 +313,7 @@ fn finish_with_state(
             Some(exit_code),
             fingerprint,
             Some(is_network_error),
+            signal,
         ),
     );
 }
@@ -296,15 +374,14 @@ mod tests {
     use std::fs;
     use std::sync::Mutex;
 
-    use anyhow::Context;
     use rstest::{fixture, rstest};
     use serde_json::{Value, json};
     use tempfile::TempDir;
 
     use super::{
         PANIC_EXIT_CODE, error_fingerprint, finish_error_with_state, finish_exit_code_with_active,
-        finish_panic_with_state, finish_usage_with_active, is_network_error,
-        record_exec_handoff_with_state, start_with_config,
+        finish_panic_with_state, finish_signal_with_state, finish_usage_with_active,
+        is_network_error, record_exec_handoff_with_state, start_with_config,
     };
 
     #[fixture]
@@ -399,6 +476,7 @@ mod tests {
                     "exit_code": null,
                     "error_fingerprint": null,
                     "is_network_error": null,
+                    "signal": null,
                 }),
                 json!({
                     "schema_version": 1,
@@ -411,6 +489,7 @@ mod tests {
                     "exit_code": 1,
                     "error_fingerprint": "request failed <number> at <path>",
                     "is_network_error": false,
+                    "signal": null,
                 }),
             ],
         );
@@ -439,6 +518,7 @@ mod tests {
                     "exit_code": null,
                     "error_fingerprint": null,
                     "is_network_error": null,
+                    "signal": null,
                 }),
                 json!({
                     "schema_version": 1,
@@ -451,6 +531,7 @@ mod tests {
                     "exit_code": 1,
                     "error_fingerprint": "failure ",
                     "is_network_error": false,
+                    "signal": null,
                 }),
             ],
         );
@@ -483,6 +564,7 @@ mod tests {
                     "exit_code": null,
                     "error_fingerprint": null,
                     "is_network_error": null,
+                    "signal": null,
                 }),
                 json!({
                     "schema_version": 1,
@@ -495,6 +577,7 @@ mod tests {
                     "exit_code": exit_code,
                     "error_fingerprint": null,
                     "is_network_error": false,
+                    "signal": null,
                 }),
             ],
         );
@@ -521,6 +604,7 @@ mod tests {
                     "exit_code": null,
                     "error_fingerprint": null,
                     "is_network_error": null,
+                    "signal": null,
                 }),
                 json!({
                     "schema_version": 1,
@@ -533,6 +617,7 @@ mod tests {
                     "exit_code": PANIC_EXIT_CODE,
                     "error_fingerprint": "sample panic",
                     "is_network_error": false,
+                    "signal": null,
                 }),
             ],
         );
@@ -561,6 +646,7 @@ mod tests {
                     "exit_code": null,
                     "error_fingerprint": null,
                     "is_network_error": null,
+                    "signal": null,
                 }),
                 json!({
                     "schema_version": 1,
@@ -573,6 +659,7 @@ mod tests {
                     "exit_code": null,
                     "error_fingerprint": null,
                     "is_network_error": false,
+                    "signal": null,
                 }),
                 json!({
                     "schema_version": 1,
@@ -585,6 +672,7 @@ mod tests {
                     "exit_code": 1,
                     "error_fingerprint": "exec failed for <path>",
                     "is_network_error": false,
+                    "signal": null,
                 }),
             ],
         );
@@ -613,6 +701,7 @@ mod tests {
                     "exit_code": null,
                     "error_fingerprint": null,
                     "is_network_error": null,
+                    "signal": null,
                 }),
                 json!({
                     "schema_version": 1,
@@ -625,6 +714,56 @@ mod tests {
                     "exit_code": 2,
                     "error_fingerprint": null,
                     "is_network_error": false,
+                    "signal": null,
+                }),
+            ],
+        );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[case::default_interrupt(libc::SIGINT, 128 + libc::SIGINT)]
+    #[case::default_hangup(libc::SIGHUP, 128 + libc::SIGHUP)]
+    #[case::default_termination(libc::SIGTERM, 128 + libc::SIGTERM)]
+    #[case::graceful_shutdown(libc::SIGINT, 0)]
+    fn records_signal_number_and_process_status(
+        tempdir: TempDir,
+        #[case] signal: i32,
+        #[case] exit_code: i32,
+    ) {
+        let state_dir = tempdir.path().to_path_buf();
+        let active_run = Mutex::new(None);
+        start_with_config(&active_run, "sample inspect", true, Some(state_dir.clone()));
+        finish_signal_with_state(&active_run, signal, exit_code);
+
+        assert_eq!(
+            journal_entries(&state_dir),
+            vec![
+                json!({
+                    "schema_version": 1,
+                    "event": "start",
+                    "pid": 0,
+                    "version": "<version>",
+                    "command": "sample inspect",
+                    "timestamp_ms": 0,
+                    "result": null,
+                    "exit_code": null,
+                    "error_fingerprint": null,
+                    "is_network_error": null,
+                    "signal": null,
+                }),
+                json!({
+                    "schema_version": 1,
+                    "event": "finish",
+                    "pid": 0,
+                    "version": "<version>",
+                    "command": "sample inspect",
+                    "timestamp_ms": 0,
+                    "result": "signal",
+                    "exit_code": exit_code,
+                    "error_fingerprint": null,
+                    "is_network_error": false,
+                    "signal": signal,
                 }),
             ],
         );
