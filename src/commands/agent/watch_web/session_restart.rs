@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use chrono::Utc;
 
 use super::store;
-use super::types::{Engine, Session, SessionStatus};
+use crate::commands::agent::types::{Engine, Session, SessionStatus};
 
 #[derive(Debug, thiserror::Error)]
 #[error("session cannot be restarted")]

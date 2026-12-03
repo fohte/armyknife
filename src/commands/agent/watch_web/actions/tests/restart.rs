@@ -5,7 +5,7 @@ use rstest::rstest;
 use serde_json::json;
 use tower::ServiceExt;
 
-use super::super::{ActionContext, action_context, post_empty, response_snapshot, session};
+use super::{ActionContext, action_context, post_empty, response_snapshot, session};
 use crate::commands::agent::types::{Engine, SessionStatus};
 
 #[rstest]
@@ -76,6 +76,7 @@ async fn restart_endpoint_refuses_ended_archived_or_tmuxless_sessions(
     );
 }
 
+#[rstest]
 #[tokio::test]
 async fn actions_report_restart_capability_for_live_claude_and_codex_sessions(
     action_context: ActionContext,
