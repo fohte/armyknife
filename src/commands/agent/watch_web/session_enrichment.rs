@@ -13,6 +13,7 @@ use crate::infra::tq::{TqChangeEvent, TqChangeResource, TqEvent, TqGithubLink};
 mod cache;
 mod cache_refresh;
 mod task_metadata_fetch;
+mod task_metadata_wait;
 mod task_projects;
 mod task_pull_requests;
 use super::blockers::SessionBlockerView;
