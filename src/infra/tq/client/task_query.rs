@@ -114,13 +114,23 @@ pub(super) fn run_task_list(task_ids: &[String]) -> Result<Vec<TqTaskSummary>> {
 /// Resolves the agent sessions linked to the specified tasks. The tq CLI
 /// currently accepts one task ID per invocation for this lookup.
 pub(super) fn run_task_sessions(task_ids: &[String]) -> Result<HashSet<String>> {
-    let mut session_ids = HashSet::new();
-    for task_id in task_ids {
+    resolve_task_sessions(task_ids, |task_id| {
         let args = build_task_sessions_args(task_id);
         let output = run_tq_command(&args)?;
-        session_ids.extend(parse_task_sessions(&output.stdout)?);
-    }
-    Ok(session_ids)
+        parse_task_sessions(&output.stdout)
+    })
+}
+
+fn resolve_task_sessions(
+    task_ids: &[String],
+    mut fetch_sessions: impl FnMut(&str) -> Result<HashSet<String>>,
+) -> Result<HashSet<String>> {
+    task_ids
+        .iter()
+        .try_fold(HashSet::new(), |mut session_ids, task_id| {
+            session_ids.extend(fetch_sessions(task_id)?);
+            Ok(session_ids)
+        })
 }
 
 fn parse_task_sessions(output: &[u8]) -> Result<HashSet<String>> {
@@ -437,6 +447,37 @@ mod tests {
             )
             .expect("task session output is valid JSON"),
             HashSet::from(["session-placeholder".to_string()]),
+        );
+    }
+
+    #[test]
+    fn queries_each_task_and_combines_its_session_ids() {
+        let mut queried_task_ids = Vec::new();
+
+        let actual = resolve_task_sessions(
+            &[
+                "task-placeholder-a".to_string(),
+                "task-placeholder-b".to_string(),
+            ],
+            |task_id| {
+                queried_task_ids.push(task_id.to_string());
+                Ok(HashSet::from([format!("session-for-{task_id}")]))
+            },
+        )
+        .expect("task sessions are available");
+
+        assert_eq!(
+            (queried_task_ids, actual),
+            (
+                vec![
+                    "task-placeholder-a".to_string(),
+                    "task-placeholder-b".to_string(),
+                ],
+                HashSet::from([
+                    "session-for-task-placeholder-a".to_string(),
+                    "session-for-task-placeholder-b".to_string(),
+                ]),
+            ),
         );
     }
 
