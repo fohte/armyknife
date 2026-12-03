@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1092](https://github.com/fohte/armyknife/compare/v0.1.1091...v0.1.1092) (2026-12-03)
+
+
+### Features
+
+* **agent:** notify parents of delegate failures ([#2639](https://github.com/fohte/armyknife/issues/2639)) ([ead8531](https://github.com/fohte/armyknife/commit/ead8531deb01036173f0316f4412d81767479711))
+
 ## [0.1.1091](https://github.com/fohte/armyknife/compare/v0.1.1090...v0.1.1091) (2026-12-03)
 
 
