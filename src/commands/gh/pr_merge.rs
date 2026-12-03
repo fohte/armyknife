@@ -59,7 +59,6 @@ pub async fn run(args: &PrMergeArgs) -> anyhow::Result<()> {
             owner: &owner,
             repo: &repo,
             pr_number: args.pr_number,
-            expected_head_sha: None,
         },
         |merged_pr| async move { close_merged_head_worktree(&merged_pr).await },
         linked_tasks::report_linked_task_for_url,

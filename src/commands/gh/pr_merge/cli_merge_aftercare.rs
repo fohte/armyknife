@@ -25,7 +25,6 @@ pub(super) struct CliMergeContext<'a> {
     pub(super) owner: &'a str,
     pub(super) repo: &'a str,
     pub(super) pr_number: u64,
-    pub(super) expected_head_sha: Option<&'a str>,
 }
 
 pub(super) async fn run_cli_merge_with_aftercare<C, CF, R, RF, H, W>(
@@ -51,7 +50,7 @@ where
         context.owner,
         context.repo,
         context.pr_number,
-        context.expected_head_sha,
+        None,
         close_worktree,
     )
     .await?;
@@ -251,7 +250,6 @@ mod tests {
                 owner: "sample-org",
                 repo: "sample-repo",
                 pr_number: 42,
-                expected_head_sha: None,
             },
             |merged_pr| {
                 let close_events = Rc::clone(&events);
@@ -359,7 +357,6 @@ mod tests {
                 owner: "sample-org",
                 repo: "sample-repo",
                 pr_number: 42,
-                expected_head_sha: None,
             },
             |_| async { Ok(()) },
             |pr_url| {
