@@ -136,6 +136,13 @@ export const DesktopShowsSelectedChips: Story = {
   },
 }
 
+export const DesktopExplainsTaskWideLater: Story = {
+  name: 'The desktop palette explains that every session on the task goes to Later',
+  args: {
+    selectedCandidates: [relatedPullRequest],
+  },
+}
+
 export const DesktopSearchGroupsCandidatesByType: Story = {
   name: 'The desktop palette groups search results by type',
   args: { query: 'imaginary' },
@@ -163,7 +170,7 @@ export const DesktopCannotLoadCandidates: Story = {
 }
 
 export const DesktopExplainsWaitRequiresLinkedTask: Story = {
-  name: 'The desktop palette explains that this session has no tq task',
+  name: 'The desktop palette explains that every session waits with its task',
   args: {
     sessionTask: null,
     candidates: [],

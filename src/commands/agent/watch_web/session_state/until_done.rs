@@ -81,6 +81,8 @@ pub(super) async fn set_later(
             "A tq task cannot block itself.",
         ));
     }
+    let sibling_session_ids =
+        active_sibling_session_ids(state, &sessions_dir, &task.id, id).await?;
 
     let previous_state = store::watch_web_session_states_from(&sessions_dir)
         .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
@@ -171,8 +173,9 @@ pub(super) async fn set_later(
         sent_question_request_ids: Vec::new(),
         recorded_without_delivery: false,
     };
+    let set_at = event_data.set_at;
     if let Err(error) =
-        (state.until_done_stopper)(fresh_session, sessions_dir.clone(), event_data).await
+        (state.until_done_stopper)(fresh_session, sessions_dir.clone(), event_data.clone()).await
     {
         tracing::warn!(%error, session_id = %id, "failed to complete the Later until-done stop action");
         if let super::UntilDoneStopError::Committed(_) = error {
@@ -189,8 +192,159 @@ pub(super) async fn set_later(
         enrichment.seed_blockers_for_task(&task.id, &targets).await;
     }
     super::clear_until_done_needs_action(state, id).map_err(LaterError::from)?;
+    stop_sibling_sessions(
+        state,
+        &sessions_dir,
+        &task.id,
+        &targets,
+        &event_targets,
+        set_at,
+        sibling_session_ids,
+    )
+    .await?;
     tracing::debug!(task_id = %task.id, "added until-done tq task blockers");
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn active_sibling_session_ids(
+    state: &SessionStateStore,
+    sessions_dir: &std::path::Path,
+    task_id: &str,
+    selected_session_id: &str,
+) -> Result<Vec<String>, LaterError> {
+    let sessions_dir = sessions_dir.to_owned();
+    let (sessions, states, closed_session_ids) = tokio::task::spawn_blocking(move || {
+        let read_store = store::WatchWebReadStore::open(&sessions_dir);
+        Ok::<_, anyhow::Error>((
+            read_store.list_all_sessions()?,
+            read_store.watch_web_session_states()?,
+            read_store.closed_session_ids()?,
+        ))
+    })
+    .await
+    .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
+    .map_err(|error| {
+        tracing::warn!(%error, "failed to load sessions linked to the until-done task");
+        LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
+    })?;
+    let active_sessions = sessions
+        .into_iter()
+        .filter(|session| {
+            session.status != SessionStatus::Ended
+                && !closed_session_ids.contains(&session.session_id)
+        })
+        .collect::<Vec<_>>();
+    let Some(enrichment) = &state.enrichment else {
+        return Ok(Vec::new());
+    };
+    let metadata = enrichment.task_metadata(&active_sessions).await;
+    let state_by_id = states
+        .iter()
+        .map(|saved| (saved.session_id.as_str(), saved))
+        .collect::<std::collections::HashMap<_, _>>();
+    Ok(active_sessions
+        .iter()
+        .filter(|session| session.session_id != selected_session_id)
+        .filter(|session| {
+            let saved_task_id = state_by_id
+                .get(session.session_id.as_str())
+                .and_then(|saved| saved.primary_task_id.as_deref());
+            let linked_task_ids = metadata
+                .links
+                .get(&session.session_id)
+                .into_iter()
+                .flatten()
+                .map(|task| task.task_id.as_str());
+            crate::commands::agent::watch_web::sessions::primary_task_id(
+                saved_task_id,
+                linked_task_ids,
+            ) == Some(task_id)
+        })
+        .map(|session| session.session_id.clone())
+        .collect())
+}
+
+async fn stop_sibling_sessions(
+    state: &SessionStateStore,
+    sessions_dir: &std::path::Path,
+    task_id: &str,
+    targets: &[String],
+    event_targets: &[store::WatchWebWaitTarget],
+    set_at: DateTime<chrono::Utc>,
+    sibling_session_ids: Vec<String>,
+) -> Result<(), LaterError> {
+    for sibling_id in sibling_session_ids {
+        let is_closed = store::is_session_closed_from(sessions_dir, &sibling_id)
+            .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?;
+        let session = match load_session(state, &sibling_id) {
+            Ok(session)
+                if session.status != SessionStatus::Ended
+                    && session.archived_at.is_none()
+                    && !session.sweep_signaled
+                    && !is_closed =>
+            {
+                session
+            }
+            Ok(_) => continue,
+            Err(status) => return Err(LaterError::from(status)),
+        };
+        let previous_state = store::watch_web_session_states_from(sessions_dir)
+            .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
+            .into_iter()
+            .find(|saved| saved.session_id == sibling_id);
+        save_later_after_until_done(state, &sibling_id, task_id, targets, session.updated_at)
+            .map_err(LaterError::from)?;
+        if session.engine == Engine::Claude {
+            let question_requests = later_until_done::question_request_status(&session, sessions_dir)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, session_id = %sibling_id, "failed to inspect sibling AskUserQuestion requests");
+                    restore_later_state(sessions_dir, &sibling_id, previous_state.as_ref());
+                    LaterError::new(StatusCode::BAD_GATEWAY)
+                })?;
+            match question_stop_disposition(&question_requests) {
+                Ok(QuestionStopDisposition::Proceed) => {}
+                Ok(QuestionStopDisposition::AlreadySent) => {
+                    later_until_done::resolve_pending_questions(&session, sessions_dir)
+                        .await
+                        .map_err(|error| {
+                            tracing::warn!(%error, session_id = %sibling_id, "failed to resolve an already-stopped sibling AskUserQuestion");
+                            restore_later_state(sessions_dir, &sibling_id, previous_state.as_ref());
+                            LaterError::new(StatusCode::BAD_GATEWAY)
+                        })?;
+                    super::clear_until_done_needs_action(state, &sibling_id)
+                        .map_err(LaterError::from)?;
+                    continue;
+                }
+                Err(error) => {
+                    restore_later_state(sessions_dir, &sibling_id, previous_state.as_ref());
+                    return Err(error);
+                }
+            }
+        }
+        let event_data = store::WatchWebActionEventData {
+            targets: event_targets.to_vec(),
+            set_at,
+            attempted_question_request_ids: Vec::new(),
+            sent_question_request_ids: Vec::new(),
+            recorded_without_delivery: false,
+        };
+        if let Err(error) =
+            (state.until_done_stopper)(session, sessions_dir.to_owned(), event_data).await
+        {
+            tracing::warn!(%error, session_id = %sibling_id, "failed to stop a sibling session for Later until-done");
+            if let super::UntilDoneStopError::Committed(_) = error {
+                if let Some(enrichment) = &state.enrichment {
+                    enrichment.seed_blockers_for_task(task_id, targets).await;
+                }
+            } else {
+                restore_later_state(sessions_dir, &sibling_id, previous_state.as_ref());
+            }
+            return Err(LaterError::new(StatusCode::BAD_GATEWAY));
+        }
+        super::clear_until_done_needs_action(state, &sibling_id).map_err(LaterError::from)?;
+    }
+    Ok(())
 }
 
 fn normalize_targets(targets: &[String]) -> Result<Vec<String>, LaterError> {

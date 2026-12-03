@@ -440,7 +440,7 @@ it('shows the selected conditions and the tq task receiving the blockers', () =>
   expect(snapshot()).toEqual({
     summary: [
       'Waits until PR #821 is merged and tq #713 is closed',
-      'Saved as blockers on tq #713.',
+      'Saved on tq #713, so every session of that task goes to Later.',
     ],
     label: 'Wait for 2⌘ ↵',
     disabled: false,
@@ -457,7 +457,7 @@ it('describes a selected session by its linked task', () => {
     )
   expect(snapshot()).toEqual([
     'Waits until tq #713 is closed',
-    'Saved as blockers on tq #713.',
+    'Saved on tq #713, so every session of that task goes to Later.',
   ])
 })
 
@@ -472,7 +472,10 @@ it('summarizes the same blocker reference only once', () => {
     waitLabel: container.querySelector('.wait-palette-wait')?.textContent,
   })
   expect(snapshot()).toEqual({
-    summary: ['Waits until tq #713 is closed', 'Saved as blockers on tq #713.'],
+    summary: [
+      'Waits until tq #713 is closed',
+      'Saved on tq #713, so every session of that task goes to Later.',
+    ],
     waitLabel: 'Wait for 2⌘ ↵',
   })
 })
@@ -835,7 +838,7 @@ it.each([false, true])(
       chips: ['› Later until done…', 'Prepare an imaginary announcement'],
       heading: 'This session has no tq task',
       description:
-        'What it waits for is saved as blockers on its tq task. Link a tq task to this session first.',
+        'What it waits for is saved as blockers on its tq task, so every session of that task waits with it. Create or link a task first.',
       cancelCount: isMobile ? 1 : 0,
     })
   },

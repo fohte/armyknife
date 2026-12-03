@@ -456,6 +456,7 @@ fn maximum_later_window(preset: TimedLaterPreset) -> chrono::Duration {
 mod tests {
     use super::*;
     use crate::commands::agent::store;
+    use crate::commands::agent::tq_session_tasks::SessionTask;
     use crate::commands::agent::types::{Engine, Session, SessionStatus};
     use crate::commands::agent::watch_web::EnrichmentUpdates;
     use crate::commands::agent::watch_web::session_state::blockers::BlockerAddition;
@@ -474,6 +475,7 @@ mod tests {
     type RemovedBlockers = Arc<Mutex<Vec<(String, Vec<String>)>>>;
     type RecordedStops = Arc<Mutex<Vec<(String, store::WatchWebActionEventData)>>>;
     const FIXTURE_TASK_42_ID: &str = "c9d48a62-5e36-4a3c-bd71-902ef013a4b8";
+    const FIXTURE_PRIMARY_TASK_ID: &str = "a625b3dc-0daa-4846-931a-3b531caa6c91";
 
     #[derive(Clone)]
     struct RecordingTqBlockers {
@@ -836,7 +838,10 @@ mod tests {
             sessions_dir: Some(dir.to_path_buf()),
             clock: SessionClock::Fixed(configured_at),
             tq_blockers: Arc::new(tq_blockers),
-            enrichment: Some(SessionEnrichmentCache::new(updates.clone())),
+            enrichment: Some(SessionEnrichmentCache::with_session_tasks(
+                updates.clone(),
+                Default::default(),
+            )),
             until_done_stopper: Arc::new(move |session, _sessions_dir, event_data| {
                 stops_for_sender
                     .lock()
@@ -908,6 +913,141 @@ mod tests {
                         sent_question_request_ids: Vec::new(),
                         recorded_without_delivery: false,
                     },
+                )],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn until_done_sets_later_for_active_sessions_on_the_same_task(
+        saved_session_dir: TempDir,
+        session: Session,
+    ) {
+        let dir = saved_session_dir.path();
+        let mut sibling = session.clone();
+        sibling.session_id = "sibling-session".to_owned();
+        sibling.created_at += chrono::Duration::seconds(1);
+        store::save_session_to(dir, &sibling).unwrap();
+        let mut other_task = session.clone();
+        other_task.session_id = "other-task-session".to_owned();
+        other_task.created_at += chrono::Duration::seconds(2);
+        store::save_session_to(dir, &other_task).unwrap();
+        let mut ended_sibling = session.clone();
+        ended_sibling.session_id = "ended-sibling".to_owned();
+        ended_sibling.status = SessionStatus::Ended;
+        ended_sibling.created_at += chrono::Duration::seconds(3);
+        store::save_session_to(dir, &ended_sibling).unwrap();
+        let mut archived_sibling = session.clone();
+        archived_sibling.session_id = "archived-sibling".to_owned();
+        archived_sibling.archived_at = Some(Utc.timestamp_opt(2_000, 0).unwrap());
+        archived_sibling.created_at += chrono::Duration::seconds(4);
+        store::save_session_to(dir, &archived_sibling).unwrap();
+
+        let task_link = |task_id: &str| SessionTask {
+            task_id: task_id.to_owned(),
+            task_number: 41,
+            task_title: "Fixture task".to_owned(),
+            parent_task_id: None,
+            is_closed: false,
+        };
+        let updates = EnrichmentUpdates::new();
+        let enrichment = SessionEnrichmentCache::with_session_tasks(
+            updates.clone(),
+            [
+                (
+                    session.session_id.clone(),
+                    vec![task_link(FIXTURE_PRIMARY_TASK_ID)],
+                ),
+                (
+                    sibling.session_id.clone(),
+                    vec![task_link(FIXTURE_PRIMARY_TASK_ID)],
+                ),
+                (
+                    other_task.session_id.clone(),
+                    vec![task_link("other-task-id")],
+                ),
+                (
+                    ended_sibling.session_id.clone(),
+                    vec![task_link(FIXTURE_PRIMARY_TASK_ID)],
+                ),
+                (
+                    archived_sibling.session_id.clone(),
+                    vec![task_link(FIXTURE_PRIMARY_TASK_ID)],
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        let added = Arc::new(Mutex::new(Vec::new()));
+        let stops: RecordedStops = Arc::default();
+        let stops_for_sender = Arc::clone(&stops);
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(dir.to_path_buf()),
+            tq_blockers: Arc::new(RecordingTqBlockers {
+                added: Arc::clone(&added),
+                removed: None,
+            }),
+            enrichment: Some(enrichment),
+            until_done_stopper: Arc::new(move |stopped_session, _sessions_dir, event_data| {
+                stops_for_sender
+                    .lock()
+                    .unwrap()
+                    .push((stopped_session.session_id, event_data));
+                Box::pin(async { Ok(()) })
+            }),
+            ..SessionStateStore::default()
+        });
+
+        let response = app
+            .oneshot(
+                Request::post("/sessions/test-session/later")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({"preset": "until_done", "targets": ["42"]}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let mut stopped = stops
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(session_id, event_data)| (session_id.clone(), event_data.targets.clone()))
+            .collect::<Vec<_>>();
+        stopped.sort_by(|left, right| left.0.cmp(&right.0));
+        let mut later_ids = store::watch_web_session_states_from(dir)
+            .unwrap()
+            .into_iter()
+            .filter(|saved| saved.until_done_task_id.is_some())
+            .map(|saved| saved.session_id)
+            .collect::<Vec<_>>();
+        later_ids.sort();
+
+        assert_eq!(
+            (
+                response.status(),
+                stopped,
+                later_ids,
+                added.lock().unwrap().clone(),
+            ),
+            (
+                StatusCode::NO_CONTENT,
+                vec![
+                    (
+                        "sibling-session".to_owned(),
+                        vec![test_wait_target("sample-task-prerequisite-id")],
+                    ),
+                    (
+                        "test-session".to_owned(),
+                        vec![test_wait_target("sample-task-prerequisite-id")],
+                    ),
+                ],
+                vec!["sibling-session", "test-session"],
+                vec![(
+                    FIXTURE_PRIMARY_TASK_ID.to_owned(),
+                    vec!["sample-task-prerequisite-id".to_owned()],
                 )],
             ),
         );

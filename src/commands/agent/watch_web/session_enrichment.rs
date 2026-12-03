@@ -86,6 +86,41 @@ pub(super) struct SessionEnrichmentCache {
 }
 
 impl SessionEnrichmentCache {
+    #[cfg(test)]
+    pub(super) fn with_session_tasks(
+        updates: EnrichmentUpdates,
+        session_tasks: HashMap<String, Vec<SessionTask>>,
+    ) -> Self {
+        let session_tasks = Arc::new(session_tasks);
+        let task_fetcher: TaskMetadataFetcher = Arc::new(
+            move |session_ids, _previous, _refresh_plan| -> FetchFuture<SessionTaskMetadata> {
+                let links = session_ids
+                    .into_iter()
+                    .filter_map(|session_id| {
+                        session_tasks
+                            .get(&session_id)
+                            .cloned()
+                            .map(|tasks| (session_id, tasks))
+                    })
+                    .collect();
+                Box::pin(async move {
+                    Ok(SessionTaskMetadata {
+                        links,
+                        ..SessionTaskMetadata::default()
+                    })
+                })
+            },
+        );
+        let pull_request_fetcher: PullRequestFetcher =
+            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
+        Self::with_fetchers(
+            updates,
+            Duration::from_secs(1),
+            task_fetcher,
+            pull_request_fetcher,
+        )
+    }
+
     pub(super) fn new(updates: EnrichmentUpdates) -> Self {
         let task_fetcher: TaskMetadataFetcher = Arc::new(
             |session_ids, previous, refresh_plan| -> FetchFuture<SessionTaskMetadata> {
