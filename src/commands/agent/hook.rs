@@ -515,12 +515,15 @@ fn process_hook_event_impl_with_env(
                 parent_notification::spawn(&session_id, recipient, message);
             };
             if event == HookEvent::StopFailure {
+                let error = failed_stop_notification::error_from_hook_input(input);
                 failed_stop_notification::notify_if_failed(
                     session,
-                    failed_stop_notification::error_from_hook_input(input),
+                    input.agent_id.as_deref(),
+                    &error,
+                    sessions_dir,
                     &agent_config,
                     &mut send,
-                );
+                )?;
                 Ok(())
             } else {
                 unreported_stop::notify_if_unreported(

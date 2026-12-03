@@ -103,7 +103,8 @@ mod tests {
     use crate::commands::agent::failed_stop_notification;
     use crate::commands::agent::store::{
         check_unreported_stop, insert_watch_web_peer_out_message_from,
-        mark_watch_web_peer_out_message_delivered_from,
+        mark_watch_web_peer_out_message_delivered_from, record_deferred_stop,
+        take_mature_deferred_stops,
     };
     use crate::commands::agent::types::{ChildLaunchPermission, Engine, SessionStatus};
 
@@ -232,43 +233,114 @@ mod tests {
     #[rstest]
     #[case::claude(Engine::Claude)]
     #[case::codex(Engine::Codex)]
-    fn sends_failed_stop_notification_to_the_direct_parent(#[case] engine: Engine) {
+    fn sends_failed_stop_notification_to_the_direct_parent(
+        #[case] engine: Engine,
+        sessions_dir: TempDir,
+    ) {
         let session = delegate_session(engine, "fixture-delegate", "fixture-parent");
         let mut calls = Vec::new();
-        failed_stop_notification::notify_if_failed(
+        let notified = failed_stop_notification::notify_if_failed(
             &session,
+            None,
             "Synthetic request failure.",
+            sessions_dir.path(),
             &failed_config(Some(FAILED_TEMPLATE)),
             |recipient, message| calls.push((recipient.to_string(), message.to_string())),
-        );
+        )
+        .unwrap();
 
         assert_eq!(
-            calls,
-            vec![(
-                "fixture-parent".to_string(),
-                indoc! {"
-                    <failed-stop>
-                    Session: fixture-delegate
-                    Error: Synthetic request failure.
-                    </failed-stop>"
-                }
-                .to_string(),
-            )],
+            (notified, calls),
+            (
+                true,
+                vec![(
+                    "fixture-parent".to_string(),
+                    indoc! {"
+                        <failed-stop>
+                        Session: fixture-delegate
+                        Error: Synthetic request failure.
+                        </failed-stop>"
+                    }
+                    .to_string(),
+                )],
+            ),
         );
     }
 
     #[test]
-    fn skips_failed_stop_notification_when_the_template_is_unset() {
+    fn skips_failed_stop_notification_when_the_template_is_unset(sessions_dir: TempDir) {
         let session = delegate_session(Engine::Claude, "fixture-delegate", "fixture-parent");
         let mut calls = Vec::new();
-        failed_stop_notification::notify_if_failed(
+        let notified = failed_stop_notification::notify_if_failed(
             &session,
+            None,
             "Synthetic request failure.",
+            sessions_dir.path(),
             &failed_config(None),
             |recipient, message| calls.push((recipient.to_string(), message.to_string())),
-        );
+        )
+        .unwrap();
 
-        assert_eq!(calls, Vec::<(String, String)>::new());
+        assert_eq!((notified, calls), (false, Vec::<(String, String)>::new()));
+    }
+
+    #[test]
+    fn does_not_notify_for_a_subagent_stop_failure(sessions_dir: TempDir) {
+        let session = delegate_session(Engine::Claude, "fixture-delegate", "fixture-parent");
+        let mut calls = Vec::new();
+        let notified = failed_stop_notification::notify_if_failed(
+            &session,
+            Some("fixture-agent"),
+            "Synthetic request failure.",
+            sessions_dir.path(),
+            &failed_config(Some(FAILED_TEMPLATE)),
+            |recipient, message| calls.push((recipient.to_string(), message.to_string())),
+        )
+        .unwrap();
+
+        assert_eq!((notified, calls), (false, Vec::<(String, String)>::new()));
+    }
+
+    #[test]
+    fn error_notification_clears_an_existing_deferred_stop(sessions_dir: TempDir) {
+        let session = delegate_session(Engine::Claude, "fixture-delegate", "fixture-parent");
+        store::save_session_to(sessions_dir.path(), &session).unwrap();
+        record_deferred_stop(sessions_dir.path(), &session, "fixture-parent", at(9, 0)).unwrap();
+
+        let mut calls = Vec::new();
+        let notified = failed_stop_notification::notify_if_failed(
+            &session,
+            None,
+            "Synthetic request failure.",
+            sessions_dir.path(),
+            &failed_config(Some(FAILED_TEMPLATE)),
+            |recipient, message| calls.push((recipient.to_string(), message.to_string())),
+        )
+        .unwrap();
+        let deferred = take_mature_deferred_stops(
+            sessions_dir.path(),
+            at(9, 31),
+            Duration::from_secs(30 * 60),
+        )
+        .unwrap();
+
+        assert_eq!(
+            (notified, calls, deferred),
+            (
+                true,
+                vec![(
+                    "fixture-parent".to_string(),
+                    indoc! {"
+                        <failed-stop>
+                        Session: fixture-delegate
+                        Error: Synthetic request failure.
+                        </failed-stop>"
+                    }
+                    .to_string(),
+                )],
+                Vec::new(),
+            ),
+        );
     }
 
     #[test]
@@ -296,14 +368,16 @@ mod tests {
             &super::super::side_effects::SideEffects::none(),
             None,
             crate::shared::env_var::EnvVars::default(),
-            |event, session, input, _| {
+            |event, session, input, sessions_dir| {
                 events.push(event);
                 failed_stop_notification::notify_if_failed(
                     session,
-                    failed_stop_notification::error_from_hook_input(input),
+                    input.agent_id.as_deref(),
+                    &failed_stop_notification::error_from_hook_input(input),
+                    sessions_dir,
                     &failed_config(Some(FAILED_TEMPLATE)),
                     |recipient, message| calls.push((recipient.to_string(), message.to_string())),
-                );
+                )?;
                 Ok(())
             },
         )
@@ -319,7 +393,7 @@ mod tests {
                     indoc! {"
                         <failed-stop>
                         Session: fixture-delegate
-                        Error: 429 Too Many Requests
+                        Error: rate_limit: 429 Too Many Requests
                         </failed-stop>"
                     }
                     .to_string(),
@@ -333,20 +407,21 @@ mod tests {
         Some("429 Too Many Requests"),
         Some("API Error: rate limited"),
         Some("rate_limit"),
-        "429 Too Many Requests"
+        "rate_limit: 429 Too Many Requests"
     )]
     #[case::empty_details_uses_rendered_message(
         Some(""),
         Some("API Error: rate limited"),
         Some("rate_limit"),
-        "API Error: rate limited"
+        "rate_limit: API Error: rate limited"
     )]
     #[case::rendered_message_without_details(
         None,
         Some("API Error: rate limited"),
         Some("rate_limit"),
-        "API Error: rate limited"
+        "rate_limit: API Error: rate limited"
     )]
+    #[case::details_without_error_type(Some("Request failed"), None, None, "Request failed")]
     #[case::error_type_without_message(None, None, Some("rate_limit"), "rate_limit")]
     #[case::unknown_when_all_fields_are_missing(None, None, None, "Unknown error")]
     fn selects_available_stop_failure_error_content(

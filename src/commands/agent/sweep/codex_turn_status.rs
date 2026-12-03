@@ -132,10 +132,17 @@ pub(super) fn mark_finished_codex_sessions<T: TmuxStatusSyncer>(
             },
         },
         |session| {
-            super::super::failed_stop_notification::notify_codex_failed_session(
+            if let Err(error) = super::super::failed_stop_notification::notify_codex_failed_session(
                 session,
+                sessions_dir,
                 agent_config,
-            );
+            ) {
+                tracing::warn!(
+                    event = "agent.sweep.codex_failed_stop_notification_failed",
+                    session = %session.session_id,
+                    error = %format!("{error:#}"),
+                );
+            }
         },
     )
 }
@@ -668,15 +675,18 @@ mod tests {
             |session| {
                 super::super::super::failed_stop_notification::notify_if_failed(
                     session,
+                    None,
                     session
                         .last_message
                         .as_deref()
                         .unwrap_or("Codex turn failed"),
+                    sessions_dir.path(),
                     &agent_config,
                     |recipient, message| {
                         notifications.push((recipient.to_string(), message.to_string()));
                     },
-                );
+                )
+                .expect("Codex failure notification should succeed");
             },
         )
         .expect("mark finished turn");

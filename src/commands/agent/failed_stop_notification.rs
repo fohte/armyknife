@@ -1,11 +1,19 @@
+use std::path::Path;
+
+use anyhow::Result;
+
 use crate::commands::agent::types::{ChildLaunchPermission, HookInput, Session};
 use crate::shared::config::AgentConfig;
 use crate::shared::sanitize::strip_angle_brackets;
 
-use super::parent_notification;
+use super::{parent_notification, store};
 
-pub(super) fn error_from_hook_input(input: &HookInput) -> &str {
-    input
+pub(super) fn error_from_hook_input(input: &HookInput) -> String {
+    let error_type = input
+        .error
+        .as_deref()
+        .filter(|error| !error.trim().is_empty());
+    let error_message = input
         .error_details
         .as_deref()
         .filter(|error| !error.trim().is_empty())
@@ -14,27 +22,32 @@ pub(super) fn error_from_hook_input(input: &HookInput) -> &str {
                 .last_assistant_message
                 .as_deref()
                 .filter(|error| !error.trim().is_empty())
-        })
-        .or_else(|| {
-            input
-                .error
-                .as_deref()
-                .filter(|error| !error.trim().is_empty())
-        })
-        .unwrap_or("Unknown error")
+        });
+
+    match (error_type, error_message) {
+        (Some(error_type), Some(error_message)) => format!("{error_type}: {error_message}"),
+        (Some(error_type), None) => error_type.to_string(),
+        (None, Some(error_message)) => error_message.to_string(),
+        (None, None) => "Unknown error".to_string(),
+    }
 }
 
 pub(super) fn notify_if_failed(
     session: &Session,
+    agent_id: Option<&str>,
     error: &str,
+    sessions_dir: &Path,
     agent_config: &AgentConfig,
     mut notify: impl FnMut(&str, &str),
-) {
+) -> Result<bool> {
+    if agent_id.is_some() {
+        return Ok(false);
+    }
     let Some(parent_session_id) = session.ancestor_session_ids.last() else {
-        return;
+        return Ok(false);
     };
     if session.child_launch != ChildLaunchPermission::Deny {
-        return;
+        return Ok(false);
     }
     let Some(template) = agent_config.failed_stop_notification.as_deref() else {
         tracing::info!(
@@ -43,22 +56,36 @@ pub(super) fn notify_if_failed(
             parent_session = %parent_session_id,
             reason = "template_unconfigured",
         );
-        return;
+        return Ok(false);
     };
 
     let message = template
         .replace("{session_id}", &strip_angle_brackets(&session.session_id))
         .replace("{error}", &strip_angle_brackets(error));
+    // Prevent the delayed unreported-stop worker from notifying about the same failure.
+    store::clear_deferred_stop(sessions_dir, &session.session_id)?;
     notify(parent_session_id, &message);
+    Ok(true)
 }
 
-pub(super) fn notify_codex_failed_session(session: &Session, agent_config: &AgentConfig) {
+pub(super) fn notify_codex_failed_session(
+    session: &Session,
+    sessions_dir: &Path,
+    agent_config: &AgentConfig,
+) -> Result<bool> {
     let error = session
         .last_message
         .as_deref()
         .filter(|error| !error.trim().is_empty())
         .unwrap_or("Codex turn failed");
-    notify_if_failed(session, error, agent_config, |recipient, message| {
-        parent_notification::spawn(&session.session_id, recipient, message);
-    });
+    notify_if_failed(
+        session,
+        None,
+        error,
+        sessions_dir,
+        agent_config,
+        |recipient, message| {
+            parent_notification::spawn(&session.session_id, recipient, message);
+        },
+    )
 }
