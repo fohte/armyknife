@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1095](https://github.com/fohte/armyknife/compare/v0.1.1094...v0.1.1095) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** stop polling PR lookups ([#2644](https://github.com/fohte/armyknife/issues/2644)) ([61bfe08](https://github.com/fohte/armyknife/commit/61bfe08c467a0c3d02c581dbb202de8da085e82d))
+
 ## [0.1.1094](https://github.com/fohte/armyknife/compare/v0.1.1093...v0.1.1094) (2026-12-03)
 
 
