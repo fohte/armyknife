@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1079](https://github.com/fohte/armyknife/compare/v0.1.1078...v0.1.1079) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent-peer:** reach archived parents ([#2605](https://github.com/fohte/armyknife/issues/2605)) ([fbb7069](https://github.com/fohte/armyknife/commit/fbb7069e68dd2100f436c911723c301c6142b18b))
+
 ## [0.1.1078](https://github.com/fohte/armyknife/compare/v0.1.1077...v0.1.1078) (2026-12-03)
 
 
