@@ -217,27 +217,6 @@ impl TqClient {
         }
     }
 
-    /// Lists the session IDs linked to the specified task IDs.
-    pub async fn list_task_sessions(&self, task_ids: &HashSet<String>) -> Result<HashSet<String>> {
-        if task_ids.is_empty() {
-            return Ok(HashSet::new());
-        }
-
-        let mut ids = task_ids.iter().cloned().collect::<Vec<_>>();
-        ids.sort_unstable();
-        let args = task_query::build_task_sessions_args(&ids[0]);
-        let join_result =
-            tokio::task::spawn_blocking(move || task_query::run_task_sessions(&ids)).await;
-        match join_result {
-            Ok(result) => result,
-            Err(error) => Err(TqError::command_failed(
-                &args,
-                format!("task panicked: {error}"),
-                None,
-            )),
-        }
-    }
-
     /// Lists details for the specified task IDs, including their priorities.
     pub async fn list_tasks(&self, task_ids: &HashSet<String>) -> Result<Vec<TqTaskSummary>> {
         if task_ids.is_empty() {

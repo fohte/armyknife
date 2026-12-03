@@ -15,7 +15,6 @@ mod cache_refresh;
 mod task_metadata_fetch;
 mod task_projects;
 mod task_pull_requests;
-mod task_session_resolver;
 mod tq_events;
 use super::blockers::SessionBlockerView;
 #[cfg(test)]
@@ -30,7 +29,6 @@ use cache_refresh::{
     RefreshingCache,
 };
 use task_metadata_fetch::{TqRefreshPlan, fetch_task_metadata};
-use task_session_resolver::{TaskSessionResolver, new_task_session_resolver};
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(35);
 pub(super) async fn detected_tq_client() -> Result<Option<crate::infra::tq::TqClient>, String> {
@@ -82,8 +80,6 @@ pub(super) struct SessionEnrichmentCache {
     pull_requests:
         Arc<RefreshingCache<HashMap<PullRequestKey, Option<PrProgressInfo>>, PullRequestKey>>,
     task_fetcher: TaskMetadataFetcher,
-    task_session_resolver: TaskSessionResolver,
-    task_session_resolution_lock: Arc<tokio::sync::Mutex<()>>,
     blocker_fetcher: BlockerFetcher,
     pull_request_fetcher: PullRequestFetcher,
     session_pr_snapshots: Arc<tokio::sync::Mutex<HashMap<String, SessionPrSnapshot>>>,
@@ -102,7 +98,6 @@ impl SessionEnrichmentCache {
                 })
             },
         );
-        let task_session_resolver = new_task_session_resolver();
         let blocker_fetcher: BlockerFetcher =
             Arc::new(|task_ids, previous| -> FetchFuture<BlockerFetchResult> {
                 Box::pin(fetch_task_blockers(task_ids, previous))
@@ -116,21 +111,19 @@ impl SessionEnrichmentCache {
                 })
             },
         );
-        Self::with_blocker_fetcher_and_task_session_resolver(
+        Self::with_fetchers_and_blocker(
             updates,
             FETCH_TIMEOUT,
             task_fetcher,
-            task_session_resolver,
             blocker_fetcher,
             pull_request_fetcher,
         )
     }
 
-    fn with_blocker_fetcher_and_task_session_resolver(
+    fn with_fetchers_and_blocker(
         updates: EnrichmentUpdates,
         fetch_timeout: Duration,
         task_fetcher: TaskMetadataFetcher,
-        task_session_resolver: TaskSessionResolver,
         blocker_fetcher: BlockerFetcher,
         pull_request_fetcher: PullRequestFetcher,
     ) -> Self {
@@ -154,8 +147,6 @@ impl SessionEnrichmentCache {
                 None,
             )),
             task_fetcher,
-            task_session_resolver,
-            task_session_resolution_lock: Arc::new(tokio::sync::Mutex::new(())),
             blocker_fetcher,
             pull_request_fetcher,
             session_pr_snapshots: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
@@ -185,7 +176,13 @@ impl SessionEnrichmentCache {
             })
             .collect::<HashSet<_>>();
         let current_session_ids = session_ids.clone();
-        let pending_session_ids = tq_events::resolve_pending_session_ids(self).await;
+        let pending_session_ids = self
+            .pending_tq_refresh
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|plan| plan.session_ids.clone())
+            .unwrap_or_default();
         let mut requested_session_ids = session_ids;
         requested_session_ids.extend(pending_session_ids);
         let fetcher = Arc::clone(&self.task_fetcher);
@@ -203,45 +200,19 @@ impl SessionEnrichmentCache {
                 requested_session_ids,
                 None,
                 move |previous, _, all_requested_session_ids| {
-                    let (event_plan, unresolved_event) = {
+                    let event_plan = {
                         let mut pending = pending_tq_refresh_for_fetch
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        if pending
-                            .as_ref()
-                            .is_some_and(|plan| plan.needs_task_session_resolution)
-                        {
-                            if pending.as_ref().is_some_and(|plan| plan.refresh_all) {
-                                let mut plan = std::mem::take(&mut *pending)
-                                    .unwrap_or_else(TqRefreshPlan::default);
-                                plan.needs_task_session_resolution = false;
-                                plan.unresolved_task_ids.clear();
-                                (Some(plan), false)
-                            } else if pending
-                                .as_ref()
-                                .is_some_and(|plan| !plan.session_ids.is_empty())
-                            {
-                                (
-                                    pending
-                                        .as_mut()
-                                        .map(|plan| plan.take_resolved_session_scope()),
-                                    true,
-                                )
-                            } else {
-                                (None, true)
-                            }
-                        } else {
-                            (std::mem::take(&mut *pending), false)
-                        }
+                        std::mem::take(&mut *pending)
                     };
                     *captured_event_plan_for_fetch
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner) = event_plan.clone();
                     let refresh_plan = event_plan.clone().unwrap_or_else(|| {
-                        if unresolved_event
-                            || current_session_ids
-                                .iter()
-                                .any(|session_id| !previous.links.contains_key(session_id))
+                        if current_session_ids
+                            .iter()
+                            .any(|session_id| !previous.links.contains_key(session_id))
                         {
                             TqRefreshPlan::default()
                         } else {
@@ -249,7 +220,7 @@ impl SessionEnrichmentCache {
                         }
                     });
                     let session_ids_to_refresh = if let Some(event_plan) = &event_plan {
-                        if event_plan.refresh_all {
+                        if event_plan.refresh_all || event_plan.refresh_requested_session_links {
                             all_requested_session_ids
                         } else {
                             event_plan.session_ids.clone()
@@ -291,14 +262,8 @@ impl SessionEnrichmentCache {
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .clone();
                         if let Some(plan) = pending_plan {
-                            if plan.refresh_all {
+                            if plan.refresh_all || plan.refresh_requested_session_links {
                                 all_requested.clone()
-                            } else if plan.needs_task_session_resolution
-                                && !plan.session_ids.is_empty()
-                            {
-                                plan.session_ids
-                            } else if plan.needs_task_session_resolution {
-                                requested.clone()
                             } else if plan.session_ids.is_empty() {
                                 requested.clone()
                             } else {

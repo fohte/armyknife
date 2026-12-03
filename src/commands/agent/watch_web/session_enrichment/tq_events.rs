@@ -2,7 +2,6 @@ use std::collections::HashSet;
 
 use crate::infra::tq::{TqChangeEvent, TqChangeResource, TqEvent};
 
-use super::cache::invalidate_key;
 use super::task_metadata_fetch::{TqRefreshPlan, task_ids_from_tq_event};
 use super::{SessionEnrichmentCache, SessionTaskMetadata};
 
@@ -38,19 +37,19 @@ impl SessionEnrichmentCache {
                 }
                 let mut plan = TqRefreshPlan::default();
                 plan.include_event(event);
-                let (linked_task_ids, session_ids) = if task_ids.is_empty() {
-                    (HashSet::new(), HashSet::new())
-                } else {
+                let (linked_task_ids, linked_session_ids, requested_session_ids) = {
                     let state = self.tq.state.lock().await;
-                    cached_task_scope(&state.value, &task_ids)
+                    let (linked_task_ids, linked_session_ids) =
+                        cached_task_scope(&state.value, &task_ids);
+                    let requested_session_ids = state.last_requested.keys().cloned().collect();
+                    (linked_task_ids, linked_session_ids, requested_session_ids)
                 };
-                plan.session_ids = session_ids.clone();
-                plan.unresolved_task_ids = if event.resource == TqChangeResource::Task {
-                    task_ids.clone()
+                plan.refresh_requested_session_links = !task_ids.is_subset(&linked_task_ids);
+                plan.session_ids = if plan.refresh_requested_session_links {
+                    requested_session_ids
                 } else {
-                    task_ids.difference(&linked_task_ids).cloned().collect()
+                    linked_session_ids
                 };
-                plan.needs_task_session_resolution = !plan.unresolved_task_ids.is_empty();
                 if plan.refresh_all {
                     self.tq
                         .invalidate_with(false, || {
@@ -63,7 +62,7 @@ impl SessionEnrichmentCache {
                         .await;
                 } else {
                     self.tq
-                        .invalidate_keys_with(&session_ids, || {
+                        .invalidate_keys_with(&plan.session_ids, || {
                             self.pending_tq_refresh
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -128,81 +127,6 @@ impl SessionEnrichmentCache {
     }
 }
 
-pub(super) async fn resolve_pending_session_ids(cache: &SessionEnrichmentCache) -> HashSet<String> {
-    let _resolution_guard = cache.task_session_resolution_lock.lock().await;
-    let unresolved_task_ids = cache
-        .pending_tq_refresh
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .as_ref()
-        .filter(|plan| plan.needs_task_session_resolution)
-        .map(|plan| plan.unresolved_task_ids.clone())
-        .unwrap_or_default();
-
-    let resolution = if unresolved_task_ids.is_empty() {
-        Ok(HashSet::new())
-    } else {
-        (cache.task_session_resolver)(unresolved_task_ids.clone()).await
-    };
-    if let Err(error) = &resolution {
-        tracing::warn!(%error, "Failed to resolve tq task sessions for event refresh");
-    }
-
-    if !unresolved_task_ids.is_empty() {
-        let mut state = cache.tq.state.lock().await;
-        let (cached_task_ids, cached_session_ids) =
-            cached_task_scope(&state.value, &unresolved_task_ids);
-        let mut pending = cache
-            .pending_tq_refresh
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(plan) = pending.as_mut() {
-            let session_ids = match resolution {
-                Ok(resolved_session_ids) => {
-                    plan.unresolved_task_ids
-                        .retain(|task_id| !unresolved_task_ids.contains(task_id));
-                    resolved_session_ids
-                }
-                Err(_) => {
-                    plan.unresolved_task_ids
-                        .retain(|task_id| !cached_task_ids.contains(task_id));
-                    HashSet::new()
-                }
-            };
-            let related_session_ids = session_ids
-                .into_iter()
-                .chain(cached_session_ids)
-                .filter(|session_id| state.last_requested.contains_key(session_id))
-                .collect::<HashSet<_>>();
-            let newly_related_session_ids = related_session_ids
-                .difference(&plan.session_ids)
-                .cloned()
-                .collect::<HashSet<_>>();
-            plan.session_ids.extend(related_session_ids);
-            plan.refresh_session_links |= !newly_related_session_ids.is_empty();
-            plan.needs_task_session_resolution = !plan.unresolved_task_ids.is_empty();
-            for session_id in &newly_related_session_ids {
-                invalidate_key(&mut state, session_id);
-            }
-            let remove_pending = plan.session_ids.is_empty()
-                && !plan.refresh_all
-                && !plan.refresh_projects
-                && !plan.needs_task_session_resolution;
-            if remove_pending {
-                *pending = None;
-            }
-        }
-    }
-
-    cache
-        .pending_tq_refresh
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .as_ref()
-        .map(|plan| plan.session_ids.clone())
-        .unwrap_or_default()
-}
-
 fn cached_task_scope(
     metadata: &SessionTaskMetadata,
     task_ids: &HashSet<String>,
@@ -247,7 +171,7 @@ fn sessions_linked_to_project(
 #[cfg(test)]
 mod tests {
     use super::super::test_support::{
-        EventRefreshHarness, blocker, cache_with_fetchers, event_refresh_harness,
+        CacheFactory, EventRefreshHarness, blocker, cache_factory, event_refresh_harness,
         event_refresh_harness_with_unlinked_task, linked_task, metadata,
         prime_event_refresh_harness, prime_event_refresh_harness_sessions, session,
         session_with_branch, wait_for_refresh,
@@ -323,7 +247,7 @@ mod tests {
     }
 
     #[fixture]
-    fn counting_task_cache() -> CountingTaskCache {
+    fn counting_task_cache(cache_factory: CacheFactory) -> CountingTaskCache {
         let updates = EnrichmentUpdates::new();
         let receiver = updates.subscribe();
         let calls = Arc::new(AtomicUsize::new(0));
@@ -337,7 +261,7 @@ mod tests {
         });
         let pull_request_fetcher: PullRequestFetcher =
             Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
-        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let cache = cache_factory(updates, task_fetcher, pull_request_fetcher);
         CountingTaskCache {
             cache,
             calls,
@@ -788,8 +712,11 @@ mod tests {
         );
     }
 
+    #[rstest]
     #[tokio::test(start_paused = true)]
-    async fn failed_refresh_retries_after_the_retry_interval_when_ttl_is_disabled() {
+    async fn failed_refresh_retries_after_the_retry_interval_when_ttl_is_disabled(
+        cache_factory: CacheFactory,
+    ) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let calls = Arc::new(AtomicUsize::new(0));
@@ -806,7 +733,7 @@ mod tests {
         });
         let pull_request_fetcher: PullRequestFetcher =
             Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
-        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let cache = cache_factory(updates, task_fetcher, pull_request_fetcher);
         let session = session("session-a", None);
 
         let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
@@ -889,8 +816,9 @@ mod tests {
         let session = prime_event_refresh_harness(&mut event_refresh_harness).await;
         let plan = TqRefreshPlan {
             refresh_session_links: true,
+            refresh_requested_session_links: true,
             session_ids: HashSet::from(["session-a".to_string()]),
-            task_ids: HashSet::from(["task-session-a".to_string()]),
+            task_ids: HashSet::from(["task-b".to_string(), "task-session-a".to_string()]),
             ..TqRefreshPlan::default()
         };
         let actual = apply_event_and_refresh(
@@ -1135,7 +1063,7 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn uncached_task_event_resolves_and_refreshes_only_linked_sessions(
+    async fn uncached_task_event_refreshes_requested_session_links(
         mut event_refresh_harness_with_unlinked_task: EventRefreshHarness,
     ) {
         let sessions = [
@@ -1219,29 +1147,35 @@ mod tests {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clone(),
-                event_refresh_harness_with_unlinked_task
-                    .task_session_lookups
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .clone(),
                 actual_metadata,
             ),
             (
                 vec![TqRefreshPlan {
                     refresh_session_links: true,
-                    session_ids: HashSet::from(["session-a".to_string()]),
+                    refresh_requested_session_links: true,
+                    session_ids: HashSet::from([
+                        "session-a".to_string(),
+                        "session-b".to_string(),
+                        "session-c".to_string(),
+                    ]),
                     task_ids: HashSet::from(["task-unlinked".to_string()]),
                     ..TqRefreshPlan::default()
                 }],
-                vec![HashSet::from(["session-a".to_string()])],
-                vec![HashSet::from(["task-unlinked".to_string()])],
+                vec![HashSet::from([
+                    "session-a".to_string(),
+                    "session-b".to_string(),
+                    "session-c".to_string(),
+                ])],
                 expected,
             ),
         );
     }
 
+    #[rstest]
     #[tokio::test]
-    async fn task_event_during_initial_fetch_refreshes_the_newly_linked_session() {
+    async fn task_event_during_initial_fetch_refreshes_the_newly_linked_session(
+        cache_factory: CacheFactory,
+    ) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1272,7 +1206,7 @@ mod tests {
         });
         let pull_request_fetcher: PullRequestFetcher =
             Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
-        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let cache = cache_factory(updates, task_fetcher, pull_request_fetcher);
         let session = session("session-a", None);
 
         let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
@@ -1294,6 +1228,7 @@ mod tests {
         let actual = cache.task_metadata(std::slice::from_ref(&session)).await;
         let event_plan = TqRefreshPlan {
             refresh_session_links: true,
+            refresh_requested_session_links: true,
             session_ids: HashSet::from(["session-a".to_string()]),
             task_ids: HashSet::from(["task-session-a".to_string()]),
             ..TqRefreshPlan::default()
@@ -1320,8 +1255,9 @@ mod tests {
         );
     }
 
+    #[rstest]
     #[tokio::test]
-    async fn event_during_refresh_keeps_unrelated_session_results() {
+    async fn event_during_refresh_keeps_unrelated_session_results(cache_factory: CacheFactory) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1358,7 +1294,7 @@ mod tests {
         });
         let pull_request_fetcher: PullRequestFetcher =
             Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
-        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let cache = cache_factory(updates, task_fetcher, pull_request_fetcher);
         let first_session = session("session-a", None);
         let second_session = session("session-b", None);
         let requested_sessions = [first_session.clone(), second_session.clone()];
@@ -1416,8 +1352,11 @@ mod tests {
         );
     }
 
+    #[rstest]
     #[tokio::test]
-    async fn stale_partial_fetch_requeues_its_plan_with_events_received_in_flight() {
+    async fn stale_partial_fetch_requeues_its_plan_with_events_received_in_flight(
+        cache_factory: CacheFactory,
+    ) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let plans = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1446,7 +1385,7 @@ mod tests {
         });
         let pull_request_fetcher: PullRequestFetcher =
             Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
-        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let cache = cache_factory(updates, task_fetcher, pull_request_fetcher);
         let session = session("session-a", None);
 
         let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
@@ -1538,6 +1477,7 @@ mod tests {
     async fn failed_event_fetch_retries_with_a_full_plan(
         #[case] first_resource: TqChangeResource,
         #[case] return_fetch_error: bool,
+        cache_factory: CacheFactory,
     ) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
@@ -1565,7 +1505,7 @@ mod tests {
         });
         let pull_request_fetcher: PullRequestFetcher =
             Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
-        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let cache = cache_factory(updates, task_fetcher, pull_request_fetcher);
         let session = session("session-a", None);
 
         let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
@@ -1627,8 +1567,9 @@ mod tests {
         );
     }
 
+    #[rstest]
     #[tokio::test]
-    async fn invalidation_during_fetch_causes_another_refresh() {
+    async fn invalidation_during_fetch_causes_another_refresh(cache_factory: CacheFactory) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let calls = Arc::new(AtomicUsize::new(0));
@@ -1650,7 +1591,7 @@ mod tests {
         });
         let pull_request_fetcher: PullRequestFetcher =
             Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
-        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let cache = cache_factory(updates, task_fetcher, pull_request_fetcher);
         let session = session("session-a", None);
 
         let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
@@ -1674,8 +1615,9 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
+    #[rstest]
     #[tokio::test]
-    async fn unresolved_task_event_preserves_agent_session_refresh() {
+    async fn uncached_task_event_preserves_agent_session_refresh(cache_factory: CacheFactory) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let calls = Arc::new(Mutex::new(Vec::new()));
@@ -1709,7 +1651,7 @@ mod tests {
         });
         let pull_request_fetcher: PullRequestFetcher =
             Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
-        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let cache = cache_factory(updates, task_fetcher, pull_request_fetcher);
         let cached_session = session("session-a", None);
 
         let _ = cache
@@ -1762,7 +1704,10 @@ mod tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone(),
         );
-        let mut expected_metadata = metadata(HashSet::from(["session-a".to_string()]));
+        let mut expected_metadata = metadata(HashSet::from([
+            "session-a".to_string(),
+            "session-b".to_string(),
+        ]));
         for task in expected_metadata.links.values_mut().flatten() {
             task.task_title = "Updated session link".to_string();
         }
@@ -1775,27 +1720,31 @@ mod tests {
                         TqRefreshPlan::default(),
                     ),
                     (
-                        HashSet::from(["session-a".to_string()]),
+                        HashSet::from(["session-a".to_string(), "session-b".to_string(),]),
                         TqRefreshPlan {
                             refresh_session_links: true,
-                            session_ids: HashSet::from(["session-a".to_string()]),
+                            refresh_requested_session_links: true,
+                            session_ids: HashSet::from([
+                                "session-a".to_string(),
+                                "session-b".to_string(),
+                            ]),
+                            task_ids: HashSet::from([
+                                "task-unlinked".to_string(),
+                                "task-session-a".to_string(),
+                            ]),
                             ..TqRefreshPlan::default()
                         },
                     ),
                 ],
                 expected_metadata,
-                Some(TqRefreshPlan {
-                    needs_task_session_resolution: true,
-                    task_ids: HashSet::from(["task-unlinked".to_string()]),
-                    unresolved_task_ids: HashSet::from(["task-unlinked".to_string()]),
-                    ..TqRefreshPlan::default()
-                }),
+                None,
             ),
         );
     }
 
+    #[rstest]
     #[tokio::test]
-    async fn unresolved_task_event_preserves_pending_full_refresh() {
+    async fn uncached_task_event_preserves_pending_full_refresh(cache_factory: CacheFactory) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let calls = Arc::new(Mutex::new(Vec::new()));
@@ -1812,7 +1761,7 @@ mod tests {
         });
         let pull_request_fetcher: PullRequestFetcher =
             Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
-        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let cache = cache_factory(updates, task_fetcher, pull_request_fetcher);
         let session_a = session("session-a", None);
         let session_ids = HashSet::from(["session-a".to_string(), "session-b".to_string()]);
         {
@@ -1859,6 +1808,8 @@ mod tests {
                     TqRefreshPlan {
                         refresh_all: true,
                         refresh_session_links: true,
+                        refresh_requested_session_links: true,
+                        session_ids: session_ids.clone(),
                         task_ids: HashSet::from(["task-unlinked".to_string()]),
                         ..TqRefreshPlan::default()
                     },
@@ -1869,8 +1820,9 @@ mod tests {
         );
     }
 
+    #[rstest]
     #[tokio::test]
-    async fn resolved_task_event_refreshes_newly_linked_session() {
+    async fn cached_task_event_refreshes_only_linked_session(cache_factory: CacheFactory) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let calls = Arc::new(Mutex::new(Vec::new()));
@@ -1896,38 +1848,47 @@ mod tests {
         });
         let pull_request_fetcher: PullRequestFetcher =
             Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
-        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let cache = cache_factory(updates, task_fetcher, pull_request_fetcher);
         let task_id = "task-unlinked".to_string();
         let session_id = "session-b".to_string();
+        let unrelated_session_id = "session-a".to_string();
+        let mut unrelated_task = linked_task("task-session-a");
+        unrelated_task.task_title = "Unchanged session link".to_string();
         let mut cached_task = linked_task(&task_id);
         cached_task.task_title = "Stale session link".to_string();
+        {
+            let mut state = cache.tq.state.lock().await;
+            state
+                .value
+                .links
+                .insert(unrelated_session_id.clone(), vec![unrelated_task.clone()]);
+            state
+                .value
+                .links
+                .insert(session_id.clone(), vec![cached_task]);
+            for requested_session_id in [&unrelated_session_id, &session_id] {
+                let now = tokio::time::Instant::now();
+                state
+                    .last_requested
+                    .insert(requested_session_id.clone(), now);
+                state.attempted_at.insert(requested_session_id.clone(), now);
+            }
+        }
         cache
-            .tq
-            .state
-            .lock()
-            .await
-            .value
-            .links
-            .insert(session_id.clone(), vec![cached_task]);
-        cache
-            .tq
-            .state
-            .lock()
-            .await
-            .last_requested
-            .insert(session_id.clone(), tokio::time::Instant::now());
-        *cache
-            .pending_tq_refresh
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(TqRefreshPlan {
-            needs_task_session_resolution: true,
-            task_ids: HashSet::from([task_id.clone()]),
-            unresolved_task_ids: HashSet::from([task_id.clone()]),
-            ..TqRefreshPlan::default()
-        });
+            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+                resource: TqChangeResource::Task,
+                id: Some(task_id.clone()),
+                origin: None,
+                task_ids: Some(vec![task_id.clone()]),
+            }))
+            .await;
+        let _ = receiver.changed().await;
 
-        let session_a = session("session-a", None);
-        let _ = cache.task_metadata(std::slice::from_ref(&session_a)).await;
+        let sessions = [
+            session(&unrelated_session_id, None),
+            session(&session_id, None),
+        ];
+        let _ = cache.task_metadata(&sessions).await;
         wait_for_refresh(&mut receiver).await;
         let actual_links = cache.tq.state.lock().await.value.links.clone();
         let pending_plan = cache
@@ -1957,7 +1918,10 @@ mod tests {
                         ..TqRefreshPlan::default()
                     },
                 )],
-                HashMap::from([(session_id.clone(), vec![expected_task],)]),
+                HashMap::from([
+                    (unrelated_session_id.clone(), vec![unrelated_task]),
+                    (session_id.clone(), vec![expected_task]),
+                ]),
                 None,
             ),
         );
@@ -1968,7 +1932,10 @@ mod tests {
     #[case::github(tq_change(TqChangeResource::Github))]
     #[case::unknown(tq_change(TqChangeResource::Unknown))]
     #[tokio::test]
-    async fn pull_request_cache_refreshes_after_tq_event(#[case] event: TqEvent) {
+    async fn pull_request_cache_refreshes_after_tq_event(
+        #[case] event: TqEvent,
+        cache_factory: CacheFactory,
+    ) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let calls = Arc::new(AtomicUsize::new(0));
@@ -1979,7 +1946,7 @@ mod tests {
         });
         let task_fetcher: TaskMetadataFetcher =
             Arc::new(|_, previous, _| Box::pin(async move { Ok(previous) }));
-        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let cache = cache_factory(updates, task_fetcher, pull_request_fetcher);
         let session = session_with_branch("session-a");
         let metadata = SessionTaskMetadata::default();
 
@@ -2013,8 +1980,9 @@ mod tests {
         );
     }
 
+    #[rstest]
     #[tokio::test]
-    async fn github_event_retries_failed_pull_request_lookup() {
+    async fn github_event_retries_failed_pull_request_lookup(cache_factory: CacheFactory) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let calls = Arc::new(AtomicUsize::new(0));
@@ -2031,7 +1999,7 @@ mod tests {
         });
         let task_fetcher: TaskMetadataFetcher =
             Arc::new(|_, previous, _| Box::pin(async move { Ok(previous) }));
-        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let cache = cache_factory(updates, task_fetcher, pull_request_fetcher);
         let session = session_with_branch("session-a");
         let metadata = SessionTaskMetadata::default();
 
