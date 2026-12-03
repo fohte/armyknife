@@ -137,12 +137,12 @@ mod tests {
             .expect("update options should parse")
             .command;
 
-        assert_eq!(
-            command,
-            Commands::Update(armyknife::cli::UpdateArgs {
-                to: Some("0.0.0".to_string()),
-                force: true,
-            }),
+        assert!(
+            command
+                == Commands::Update(armyknife::cli::UpdateArgs {
+                    to: Some("0.0.0".to_string()),
+                    force: true,
+                })
         );
     }
 }
