@@ -6,8 +6,9 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 mod entries;
 
 pub(super) use entries::{
-    AGENT_REVIEW_STATE_MIGRATION_INDEX, LEGACY_RELEASED_MIGRATION_COUNT,
-    LEGACY_RELEASED_MIGRATION_NAMES, MIGRATION_ENTRIES, MigrationEntry,
+    AGENT_REVIEW_STATE_MIGRATION_INDEX, LEGACY_AGENT_REVIEW_STATE_LAYOUTS,
+    LEGACY_RELEASED_MIGRATION_COUNT, LEGACY_RELEASED_MIGRATION_NAMES, LegacyAgentReviewStateLayout,
+    MIGRATION_ENTRIES, MigrationEntry,
 };
 
 const MIGRATION_TRACKING_TABLE: &str = "agent_schema_migration";
@@ -97,16 +98,25 @@ fn initialize_tracking_table(transaction: &Transaction<'_>) -> Result<bool> {
         return Ok(false);
     }
 
-    let has_legacy_agent_review_state = user_version == LEGACY_RELEASED_MIGRATION_COUNT as i64
-        && table_exists(transaction, "agent_review_state")?;
+    let legacy_agent_review_state_prefix_count = LEGACY_AGENT_REVIEW_STATE_LAYOUTS.iter().find_map(
+        |layout: &LegacyAgentReviewStateLayout| {
+            (layout.user_version as i64 == user_version).then_some(layout.preceding_migration_count)
+        },
+    );
+    let legacy_agent_review_state_prefix_count = match legacy_agent_review_state_prefix_count {
+        Some(prefix_count) if table_exists(transaction, "agent_review_state")? => {
+            Some(prefix_count)
+        }
+        _ => None,
+    };
     transaction.execute_batch(
         "CREATE TABLE agent_schema_migration (
             name TEXT PRIMARY KEY NOT NULL
         );",
     )?;
 
-    if has_legacy_agent_review_state {
-        for name in &LEGACY_RELEASED_MIGRATION_NAMES[..LEGACY_RELEASED_MIGRATION_COUNT - 1] {
+    if let Some(prefix_count) = legacy_agent_review_state_prefix_count {
+        for name in &LEGACY_RELEASED_MIGRATION_NAMES[..prefix_count] {
             transaction.execute(
                 "INSERT INTO agent_schema_migration (name) VALUES (?1)",
                 [name],

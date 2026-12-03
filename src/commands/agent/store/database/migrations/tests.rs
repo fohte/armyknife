@@ -1,16 +1,18 @@
 use std::collections::HashSet;
+use std::sync::{Arc, Barrier};
+use std::thread;
 use std::time::Duration;
 
+use anyhow::Context;
 use indoc::indoc;
 use rstest::{fixture, rstest};
 use rusqlite::Connection;
-use rusqlite_migration::{Error as MigrationError, MigrationDefinitionError, Migrations};
+use rusqlite_migration::{Error as MigrationError, M, MigrationDefinitionError, Migrations};
 
 use super::*;
 
 const RELEASED_MIGRATION_COUNT: usize = 47;
 const PREVIOUS_RELEASED_MIGRATION_COUNT: usize = RELEASED_MIGRATION_COUNT - 1;
-const LEGACY_RELEASED_PREFIX_COUNT: usize = LEGACY_RELEASED_MIGRATION_COUNT - 1;
 
 // SQLite records only a migration count, so the released SQL order is part of the schema contract.
 const RELEASED_MIGRATION_PREFIX: [M<'static>; RELEASED_MIGRATION_COUNT] = [
@@ -451,6 +453,13 @@ struct DatabaseFixture {
     connection: Connection,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct MigrationDatabaseState {
+    user_version: i64,
+    recorded_names: Vec<String>,
+    schema_objects: Vec<(String, String, String, Option<String>)>,
+}
+
 #[fixture]
 fn database_fixture() -> DatabaseFixture {
     let temp_dir = tempfile::tempdir().expect("temporary directory should be created");
@@ -460,6 +469,99 @@ fn database_fixture() -> DatabaseFixture {
         temp_dir,
         connection,
     }
+}
+
+fn released_migration_entries(user_version: usize) -> Vec<M<'static>> {
+    let reordered_layout = LEGACY_AGENT_REVIEW_STATE_LAYOUTS
+        .iter()
+        .find(|layout| layout.user_version == user_version);
+    if let Some(layout) = reordered_layout {
+        let mut entries = RELEASED_MIGRATION_PREFIX[..layout.preceding_migration_count].to_vec();
+        entries.push(RELEASED_MIGRATION_PREFIX[AGENT_REVIEW_STATE_MIGRATION_INDEX].clone());
+        entries
+    } else {
+        RELEASED_MIGRATION_PREFIX[..user_version].to_vec()
+    }
+}
+
+fn expected_released_migration_names(user_version: usize) -> Vec<String> {
+    let reordered_prefix_count = match user_version {
+        42 => Some(41),
+        43 => Some(42),
+        _ => None,
+    };
+    let mut names = if let Some(prefix_count) = reordered_prefix_count {
+        let mut names = LEGACY_RELEASED_MIGRATION_NAMES[..prefix_count]
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect::<Vec<_>>();
+        names.push("create_agent_review_state".to_owned());
+        names
+    } else {
+        LEGACY_RELEASED_MIGRATION_NAMES[..user_version]
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect::<Vec<_>>()
+    };
+    names.sort_unstable();
+    names
+}
+
+fn migration_database_state(connection: &Connection) -> anyhow::Result<MigrationDatabaseState> {
+    let user_version = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let recorded_names = {
+        let mut statement =
+            connection.prepare("SELECT name FROM agent_schema_migration ORDER BY name")?;
+        statement
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let schema_objects = {
+        let mut statement = connection.prepare(indoc! {"
+            SELECT type, name, tbl_name, sql
+            FROM sqlite_master
+            WHERE name NOT LIKE 'sqlite_%'
+            ORDER BY type, name
+        "})?;
+        statement
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+
+    Ok(MigrationDatabaseState {
+        user_version,
+        recorded_names,
+        schema_objects,
+    })
+}
+
+fn current_migration_database_state() -> MigrationDatabaseState {
+    let mut connection =
+        Connection::open_in_memory().expect("reference database should open in memory");
+    migrate_if_needed(&mut connection).expect("reference database should reach the latest schema");
+    migration_database_state(&connection).expect("reference database state should be queryable")
+}
+
+fn accept_migration_error(
+    connection: &Connection,
+    error: MigrationError,
+    released_current_version: usize,
+) -> anyhow::Result<()> {
+    let database_too_far_ahead = matches!(
+        &error,
+        MigrationError::MigrationDefinition(MigrationDefinitionError::DatabaseTooFarAhead)
+    );
+    if database_too_far_ahead {
+        let user_version: i64 =
+            connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if user_version > released_current_version as i64 {
+            return Ok(());
+        }
+    }
+
+    Err(error).context("migrating session database")
 }
 
 #[rstest]
@@ -520,21 +622,162 @@ fn tracks_new_database_migrations_by_name(database_fixture: DatabaseFixture) {
             },
         )
         .expect("named migration state should be queryable");
-    let previous_release_error =
-        Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..PREVIOUS_RELEASED_MIGRATION_COUNT])
-            .to_latest(&mut connection)
-            .expect_err("previous released binary should see the database as ahead");
-    let old_binary_sees_database_as_ahead = matches!(
-        previous_release_error,
-        MigrationError::MigrationDefinition(MigrationDefinitionError::DatabaseTooFarAhead)
+    assert_eq!(
+        actual,
+        (current_version(), current_version(), true, true, true),
     );
+}
+
+#[rstest]
+fn maps_reordered_version_forty_two_database_to_exact_migration_names(
+    database_fixture: DatabaseFixture,
+) {
+    let DatabaseFixture { mut connection, .. } = database_fixture;
+    let mut released_migrations = RELEASED_MIGRATION_PREFIX[..41].to_vec();
+    released_migrations.push(RELEASED_MIGRATION_PREFIX[AGENT_REVIEW_STATE_MIGRATION_INDEX].clone());
+    Migrations::from_slice(&released_migrations)
+        .to_latest(&mut connection)
+        .expect("version forty-two release layout should be created");
+
+    let transaction = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .expect("migration tracking should use an immediate transaction");
+    initialize_tracking_table(&transaction)
+        .expect("version forty-two migration names should be mapped");
+    transaction
+        .commit()
+        .expect("version forty-two name mapping should commit");
+    let mapped_names = migration_database_state(&connection)
+        .expect("mapped migration names should be queryable")
+        .recorded_names;
+
+    migrate_if_needed(&mut connection)
+        .expect("remaining migrations should apply after version forty-two mapping");
+    let final_state =
+        migration_database_state(&connection).expect("migrated database state should be queryable");
+    let mut expected_mapped_names = LEGACY_RELEASED_MIGRATION_NAMES[..41]
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect::<Vec<_>>();
+    expected_mapped_names.push("create_agent_review_state".to_owned());
+    expected_mapped_names.sort_unstable();
 
     assert_eq!(
-        (actual, old_binary_sees_database_as_ahead),
+        (mapped_names, final_state),
+        (expected_mapped_names, current_migration_database_state()),
+    );
+}
+
+#[rstest]
+fn opens_each_user_version_from_zero_through_forty_seven(
+    database_fixture: DatabaseFixture,
+    #[values(
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+        25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47
+    )]
+    user_version: usize,
+) {
+    let DatabaseFixture { mut connection, .. } = database_fixture;
+    let released_migrations = released_migration_entries(user_version);
+    if !released_migrations.is_empty() {
+        Migrations::from_slice(&released_migrations)
+            .to_latest(&mut connection)
+            .expect("released migration layout should create its database");
+    }
+    let transaction = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .expect("legacy migration names should be initialized transactionally");
+    initialize_tracking_table(&transaction).expect("released migration names should be mapped");
+    transaction
+        .commit()
+        .expect("released migration names should commit");
+    let mapped_names = migration_database_state(&connection)
+        .expect("mapped migration names should be queryable")
+        .recorded_names;
+
+    migrate_if_needed(&mut connection)
+        .expect("every released database should migrate to the current schema");
+    let actual =
+        migration_database_state(&connection).expect("migrated database state should be queryable");
+
+    assert_eq!(
+        (mapped_names, actual),
         (
-            (current_version(), current_version(), true, true, true),
-            true
+            expected_released_migration_names(user_version),
+            current_migration_database_state(),
         ),
+    );
+}
+
+#[rstest]
+fn serializes_simultaneous_migrations_from_two_connections(database_fixture: DatabaseFixture) {
+    let DatabaseFixture {
+        temp_dir,
+        connection,
+    } = database_fixture;
+    drop(connection);
+
+    let database_path = temp_dir.path().join("sessions.db");
+    let start_barrier = Arc::new(Barrier::new(2));
+    let migration_handles = (0..2)
+        .map(|_| {
+            let database_path = database_path.clone();
+            let start_barrier = Arc::clone(&start_barrier);
+            thread::spawn(move || {
+                let mut connection = Connection::open(database_path)?;
+                connection.busy_timeout(Duration::from_secs(5))?;
+                start_barrier.wait();
+                migrate_if_needed(&mut connection)
+            })
+        })
+        .collect::<Vec<_>>();
+    for migration_handle in migration_handles {
+        migration_handle
+            .join()
+            .expect("migration thread should finish")
+            .expect("concurrent migration should succeed");
+    }
+
+    let connection = Connection::open(database_path).expect("migrated database should open");
+    let actual = migration_database_state(&connection)
+        .expect("concurrently migrated database state should be queryable");
+
+    assert_eq!(actual, current_migration_database_state());
+}
+
+#[rstest]
+fn released_positional_migration_runner_accepts_a_new_database_without_changes(
+    database_fixture: DatabaseFixture,
+) {
+    let DatabaseFixture { mut connection, .. } = database_fixture;
+    migrate_if_needed(&mut connection).expect("new database should apply named migrations");
+    let before =
+        migration_database_state(&connection).expect("new database state should be queryable");
+    let migration_error =
+        Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..PREVIOUS_RELEASED_MIGRATION_COUNT])
+            .to_latest(&mut connection)
+            .expect_err("released positional runner should see a newer database");
+    let old_runner_reports_database_ahead = matches!(
+        &migration_error,
+        MigrationError::MigrationDefinition(MigrationDefinitionError::DatabaseTooFarAhead)
+    );
+    let old_runner_accepts_database = accept_migration_error(
+        &connection,
+        migration_error,
+        PREVIOUS_RELEASED_MIGRATION_COUNT,
+    )
+    .is_ok();
+    let after = migration_database_state(&connection)
+        .expect("database state after the released runner should be queryable");
+
+    assert_eq!(
+        (
+            old_runner_reports_database_ahead,
+            old_runner_accepts_database,
+            before.clone(),
+            after,
+        ),
+        (true, true, current_migration_database_state(), before,),
     );
 }
 
@@ -1720,8 +1963,8 @@ fn adds_until_done_delivery_tracking_to_version_forty_two_database(
 
 #[rstest]
 #[case::new_database(None, false)]
-#[case::legacy_version_forty_three(None, true)]
-#[case::released_version_forty_three(Some(LEGACY_RELEASED_MIGRATION_COUNT), false)]
+#[case::legacy_version_forty_two(Some(42), true)]
+#[case::legacy_version_forty_three(Some(LEGACY_RELEASED_MIGRATION_COUNT), true)]
 #[case::released_version_forty_six(Some(PREVIOUS_RELEASED_MIGRATION_COUNT), false)]
 fn migrates_session_database_after_migration_order_change(
     database_fixture: DatabaseFixture,
@@ -1732,16 +1975,13 @@ fn migrates_session_database_after_migration_order_change(
         temp_dir,
         mut connection,
     } = database_fixture;
-    if legacy_migration_order {
-        let mut legacy_migrations =
-            RELEASED_MIGRATION_PREFIX[..LEGACY_RELEASED_PREFIX_COUNT].to_vec();
-        legacy_migrations
-            .push(RELEASED_MIGRATION_PREFIX[AGENT_REVIEW_STATE_MIGRATION_INDEX].clone());
-        Migrations::from_slice(&legacy_migrations)
-            .to_latest(&mut connection)
-            .expect("legacy version forty-three schema should be created");
-    } else if let Some(starting_version) = starting_version {
-        Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..starting_version])
+    if let Some(starting_version) = starting_version {
+        let released_migrations = if legacy_migration_order {
+            released_migration_entries(starting_version)
+        } else {
+            RELEASED_MIGRATION_PREFIX[..starting_version].to_vec()
+        };
+        Migrations::from_slice(&released_migrations)
             .to_latest(&mut connection)
             .expect("released migration prefix should create the starting schema");
     }
