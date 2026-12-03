@@ -2658,7 +2658,7 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn until_done_retries_question_resolution_without_sending_again(
+    async fn until_done_retries_question_resolution_without_resending_after_stop(
         saved_session_dir: TempDir,
         mut session: Session,
     ) {
@@ -2710,10 +2710,8 @@ mod tests {
         stopped_session.status = SessionStatus::Stopped;
         store::save_session_to(dir, &stopped_session).unwrap();
         let second_response = app.oneshot(request()).await.unwrap();
-        let question = store::PermissionRequestWaiter::open(dir)
-            .unwrap()
-            .poll("test-session", "main", "question-request-first")
-            .unwrap();
+        let question =
+            store::permission_request_data(dir, "test-session", "question-request-first").unwrap();
         let mut stopped_events = recorded_stops.lock().unwrap().clone();
         for (_, event_data) in &mut stopped_events {
             event_data.set_at = configured_at;
@@ -2731,16 +2729,13 @@ mod tests {
             (
                 StatusCode::BAD_GATEWAY,
                 StatusCode::NO_CONTENT,
-                store::PermissionRequestWait::Decision {
-                    decision: store::PermissionRequestDecision::Deny {
-                        message: "The user asked the session to wait in Later.".to_owned(),
-                        interrupt: false,
-                    },
+                Some(store::PermissionRequestData {
+                    tool_name: Some("AskUserQuestion".to_owned()),
                     tool_input: serde_json::json!({
                         "questions": [{"question": "Choose a fixture option."}]
                     }),
-                    answers: None,
-                },
+                    pending: false,
+                }),
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
                     vec![FIXTURE_TASK_42_ID.to_owned()],
