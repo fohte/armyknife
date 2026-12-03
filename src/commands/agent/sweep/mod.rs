@@ -318,6 +318,11 @@ pub(crate) trait SessionProbe: DraftProbe {
     /// `session.engine`), using its tmux pane or matching resume command line.
     fn resolve_pid(&self, session: &Session) -> Result<Option<u32>>;
 
+    /// Resolves a process that explicitly names `session` in its resume args.
+    fn resolve_pid_for_paused(&self, session: &Session) -> Result<Option<u32>> {
+        self.resolve_pid(session)
+    }
+
     /// Returns when the resolved agent process started, when the OS exposes it.
     fn process_started_at(&self, _pid: u32) -> Option<DateTime<Utc>> {
         None
@@ -403,6 +408,11 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
         let snapshot = self
             .snapshot
             .context("Could not inspect running processes during agent sweep")?;
+        if let Some(pid) =
+            snapshot.find_resume_process(session.engine.process_name(), &session.session_id)
+        {
+            return Ok(Some(pid));
+        }
         if let Some(tmux_info) = session.tmux_info.as_ref() {
             if let Some(pane_pid) = crate::infra::tmux::get_pane_pid_for_socket(
                 tmux_info.socket_path.as_deref(),
@@ -423,6 +433,13 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
             }
         }
 
+        Ok(None)
+    }
+
+    fn resolve_pid_for_paused(&self, session: &Session) -> Result<Option<u32>> {
+        let snapshot = self
+            .snapshot
+            .context("Could not inspect running processes during agent sweep")?;
         Ok(snapshot.find_resume_process(session.engine.process_name(), &session.session_id))
     }
 
@@ -445,9 +462,8 @@ pub struct SweepReport {
     /// process exiting on its own) has actually taken effect, including a
     /// Codex process that exits within this run's graceful shutdown window.
     pub paused: usize,
-    /// Sessions whose timeout has elapsed and received a shutdown request
-    /// this run, but were not yet confirmed `Paused` because sweep can still
-    /// resolve a live agent pid for them.
+    /// Sessions that received a shutdown request this run but still have a
+    /// live agent pid. This includes sessions already recorded as `Paused`.
     pub signaled: usize,
     /// Stopped sessions whose timeout has not yet elapsed.
     pub waiting: usize,
@@ -541,7 +557,7 @@ where
         }
 
         if session.status == SessionStatus::Paused {
-            match probe.resolve_pid(&session) {
+            match probe.resolve_pid_for_paused(&session) {
                 Ok(Some(pid)) if probe.has_remote_control(&session, pid) => {
                     tracing::info!(
                         event = "agent.sweep.remote_control_active",
@@ -569,7 +585,13 @@ where
                         pid = pid,
                     );
                     match signal_session(sessions_dir, &mut session, pid, sender)? {
-                        ShutdownOutcome::Exited => report.paused += 1,
+                        ShutdownOutcome::Exited => {
+                            tracing::info!(
+                                event = "agent.sweep.paused_process_exited",
+                                session = %session.session_id,
+                            );
+                            report.paused += 1;
+                        }
                         ShutdownOutcome::StillRunning => report.signaled += 1,
                         ShutdownOutcome::SessionChanged => {}
                     }
@@ -698,11 +720,10 @@ where
     Ok(report)
 }
 
-/// Requests shutdown and marks the session as `sweep_signaled`. Does not
-/// touch `session.status` -- a request is not proof the process has exited
-/// (see module docs), so the session stays `Stopped` until a later sweep
-/// observes that no `claude` pid resolves for it anymore (see
-/// `confirm_paused`).
+/// Requests shutdown without changing the session status. Stopped sessions
+/// are marked `sweep_signaled`; Paused sessions keep their existing flag.
+/// A request is not proof the process has exited (see module docs), so a
+/// Stopped session stays that way until a later sweep observes no live pid.
 ///
 /// Codex first receives Ctrl+D through tmux so its normal exit path restores
 /// terminal modes. If it remains alive after a short grace period, or the tmux
@@ -1721,6 +1742,67 @@ mod tests {
                 vec![(4242, libc::SIGTERM)],
                 SessionStatus::Paused,
                 false,
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::remote_control_keeps_session_active(
+        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+        true,
+        false,
+    )]
+    #[case::dry_run_only_reports_the_signal(
+        SweepReport { scanned: 1, signaled: 1, ..SweepReport::default() },
+        false,
+        true,
+    )]
+    fn protects_paused_live_process_when_remote_or_dry_run(
+        test_dir: TestDir,
+        #[case] expected_report: SweepReport,
+        #[case] remote_control: bool,
+        #[case] dry_run: bool,
+    ) {
+        let updated_at = Utc::now() - TimeDelta::hours(1);
+        save_session_to(
+            &test_dir.path,
+            &make_session("sess-paused-protected", SessionStatus::Paused, updated_at),
+        )
+        .expect("save");
+
+        let sender = RecordingSender::default();
+        let syncer = RecordingTmuxStatusSyncer::default();
+        let probe = FakeProbe::with_pids(&[("sess-paused-protected", 4242)])
+            .with_remote_control(if remote_control { &[4242] } else { &[] });
+        let report = sweep_impl(
+            &test_dir.path,
+            Duration::from_secs(1),
+            &sender,
+            &probe,
+            &syncer,
+            dry_run,
+        )
+        .expect("sweep");
+        let reloaded = store::load_session_from(&test_dir.path, "sess-paused-protected")
+            .expect("load")
+            .expect("session exists");
+
+        assert_eq!(
+            (
+                report,
+                sender.calls.borrow().clone(),
+                syncer.calls.borrow().clone(),
+                (
+                    reloaded.status,
+                    reloaded.sweep_signaled,
+                    reloaded.updated_at,
+                ),
+            ),
+            (
+                expected_report,
+                Vec::new(),
+                Vec::new(),
+                (SessionStatus::Paused, false, updated_at),
             ),
         );
     }

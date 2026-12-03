@@ -26,6 +26,7 @@ pub struct ProcessSnapshot {
     parents: HashMap<u32, u32>,
     comms: HashMap<u32, String>,
     command_lines: HashMap<u32, String>,
+    resume_processes: HashMap<(String, String), u32>,
     pgids: HashMap<u32, libc::pid_t>,
 }
 
@@ -46,7 +47,7 @@ impl ProcessSnapshot {
         }
         let args_text = String::from_utf8_lossy(&args_output.stdout);
         let mut snapshot = Self::from_ps_output(&processes);
-        snapshot.command_lines = parse_ps_args_output(&args_text);
+        snapshot.set_command_lines(&args_text);
         Some(snapshot)
     }
 
@@ -58,7 +59,9 @@ impl ProcessSnapshot {
             return None;
         }
         let args_text = String::from_utf8_lossy(&args_output.stdout);
-        Some(Self::from_ps_outputs_with_groups(&processes, &args_text))
+        let mut snapshot = Self::from_process_table(&processes, true);
+        snapshot.set_command_lines(&args_text);
+        Some(snapshot)
     }
 
     fn from_ps_output(text: &str) -> Self {
@@ -67,7 +70,7 @@ impl ProcessSnapshot {
 
     fn from_ps_outputs_with_groups(processes: &str, args: &str) -> Self {
         let mut snapshot = Self::from_process_table(processes, true);
-        snapshot.command_lines = parse_ps_args_output(args);
+        snapshot.set_command_lines(args);
         snapshot
     }
 
@@ -113,8 +116,20 @@ impl ProcessSnapshot {
             parents,
             comms,
             command_lines,
+            resume_processes: HashMap::new(),
             pgids,
         }
+    }
+
+    fn set_command_lines(&mut self, text: &str) {
+        self.command_lines = parse_ps_args_output(text);
+        self.resume_processes = self
+            .command_lines
+            .iter()
+            .filter_map(|(&pid, command_line)| {
+                resume_process_key(command_line).map(|key| (key, pid))
+            })
+            .collect();
     }
 
     /// Returns `pid` and every ancestor up to (but not including) the point
@@ -265,18 +280,9 @@ impl ProcessSnapshot {
 
     /// Finds a resumed agent process whose command line names this session.
     pub(crate) fn find_resume_process(&self, process_name: &str, session_id: &str) -> Option<u32> {
-        self.command_lines.iter().find_map(|(&pid, command_line)| {
-            let args = command_line.split_whitespace().collect::<Vec<_>>();
-            let executable = *args.first()?;
-            (Path::new(executable).file_name()?.to_str()? == process_name
-                && matches!(process_name, "claude" | "codex")
-                && args[1..].windows(2).any(|pair| match process_name {
-                    "claude" => pair[0] == "--resume" && pair[1] == session_id,
-                    "codex" => pair[0] == "resume" && pair[1] == session_id,
-                    _ => false,
-                }))
-            .then_some(pid)
-        })
+        self.resume_processes
+            .get(&(process_name.to_string(), session_id.to_string()))
+            .copied()
     }
 
     /// BFS from `start_pid` (exclusive) looking for the first descendant whose
@@ -347,6 +353,19 @@ fn parse_ps_args_output(text: &str) -> HashMap<u32, String> {
             (!args.is_empty()).then_some((pid, args))
         })
         .collect()
+}
+
+fn resume_process_key(command_line: &str) -> Option<(String, String)> {
+    let args = command_line.split_whitespace().collect::<Vec<_>>();
+    let executable = *args.first()?;
+    let process_name = Path::new(executable).file_name()?.to_str()?;
+    let (resume_command, session_id) = match process_name {
+        "claude" => ("--resume", *args.get(2)?),
+        "codex" => ("resume", *args.get(2)?),
+        _ => return None,
+    };
+    (args.get(1).copied() == Some(resume_command))
+        .then(|| (process_name.to_string(), session_id.to_string()))
 }
 
 /// Captures the current working directory of every process visible to the
