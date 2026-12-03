@@ -14,6 +14,7 @@ pub enum AgentStatusState {
 
 /// Configuration for one user-defined agent status name.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct AgentStatusConfig {
     pub state: AgentStatusState,

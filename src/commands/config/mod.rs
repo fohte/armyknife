@@ -25,7 +25,8 @@ impl ConfigCommands {
 }
 
 async fn run_get(key: &str) -> anyhow::Result<()> {
-    let cfg = config::load_config()?;
+    let (cfg, unknown_paths) = config::load_config_with_unknown_keys()?;
+    write_unknown_config_warning(&unknown_paths, &mut std::io::stderr().lock())?;
 
     // For repo.* and org.* keys, resolve owner/repo from CWD git remote.
     // org.* uses the owner segment; repo.* uses the full "owner/repo".
@@ -67,6 +68,20 @@ async fn run_get(key: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn write_unknown_config_warning(
+    unknown_paths: &[String],
+    output: &mut impl std::io::Write,
+) -> std::io::Result<()> {
+    if !unknown_paths.is_empty() {
+        writeln!(
+            output,
+            "Warning: ignoring unknown configuration keys: {}",
+            unknown_paths.join(", ")
+        )?;
+    }
+    Ok(())
+}
+
 /// Format a resolved config value for stdout. Scalars render bare (preserving
 /// pre-existing `a config get` output); maps and arrays render as YAML so the
 /// shape of the config file round-trips into stdout. The returned string is
@@ -83,10 +98,29 @@ fn format_value(value: &serde_json::Value) -> anyhow::Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::format_value;
+    use super::{format_value, write_unknown_config_warning};
     use crate::shared::config::Config;
     use indoc::indoc;
     use rstest::{fixture, rstest};
+
+    #[test]
+    fn unknown_config_warning_lists_paths_on_stderr() {
+        let mut stderr = Vec::new();
+
+        write_unknown_config_warning(
+            &[
+                "agent.worktree.layout.extra".to_string(),
+                "notification.extra".to_string(),
+            ],
+            &mut stderr,
+        )
+        .unwrap();
+
+        assert_eq!(
+            stderr,
+            b"Warning: ignoring unknown configuration keys: agent.worktree.layout.extra, notification.extra\n"
+        );
+    }
 
     #[rstest]
     fn get_value_agent_profile_renders_selected_profile_as_yaml(agent_profiles_config: Config) {

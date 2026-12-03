@@ -89,6 +89,7 @@
       "default": {}
     }
   },
+  "additionalProperties": false,
   "$defs": {
     "AgentConfig": {
       "description": "`a agent` settings.",
@@ -244,7 +245,8 @@
             "repos_root": null
           }
         }
-      }
+      },
+      "additionalProperties": false
     },
     "AgentLaunchEngineConfig": {
       "description": "Per-engine defaults selected by an `agent.launch_profiles` entry.",
@@ -270,7 +272,8 @@
           ],
           "default": null
         }
-      }
+      },
+      "additionalProperties": false
     },
     "AgentLaunchProfileConfig": {
       "description": "Launch defaults for one `--kind` value.",
@@ -312,7 +315,8 @@
           ],
           "default": null
         }
-      }
+      },
+      "additionalProperties": false
     },
     "AgentProfileTypeConfig": {
       "description": "Execution settings for one type in an agent profile.",
@@ -342,6 +346,7 @@
           ]
         }
       },
+      "additionalProperties": false,
       "allOf": [
         {
           "if": {
@@ -384,6 +389,7 @@
           "$ref": "#/$defs/AgentStatusState"
         }
       },
+      "additionalProperties": false,
       "required": [
         "state"
       ]
@@ -442,6 +448,7 @@
           ]
         }
       },
+      "additionalProperties": false,
       "required": [
         "icon",
         "color"
@@ -460,6 +467,7 @@
           "type": "string"
         }
       },
+      "additionalProperties": false,
       "required": [
         "icon",
         "color"
@@ -499,7 +507,8 @@
             "reviewers": null
           }
         }
-      }
+      },
+      "additionalProperties": false
     },
     "AiReviewConfig": {
       "description": "Settings for `a ai review` commands.",
@@ -516,7 +525,8 @@
             "$ref": "#/$defs/Reviewer"
           }
         }
-      }
+      },
+      "additionalProperties": false
     },
     "AutoCompactConfig": {
       "description": "Configuration for automatically running `/compact` against sessions that\nhave been idle for `idle_timeout` while the prompt cache is still warm.\n\nThe Stop hook spawns a detached `a agent auto-compact schedule` process for\neach Stop event. After `idle_timeout` of inactivity (anchored on the Stop\nhook fire time), it SIGTERMs the live `claude` process and then re-runs\n`claude -r <id> -p \"/compact\"` so that the compaction itself benefits from\nthe still-warm prompt cache.",
@@ -539,7 +549,8 @@
           "default": 180000,
           "minimum": 0
         }
-      }
+      },
+      "additionalProperties": false
     },
     "AutoPauseConfig": {
       "description": "Configuration for automatically pausing sessions that stay in the Stopped\nstate for longer than `timeout`.\n\nA periodic `a agent sweep` run (typically driven by launchd) scans all sessions,\nrequests shutdown of any agent process whose session has been Stopped for\nlonger than `timeout`, and flips the session status to Paused so that\n`a agent resume` can restore it later.",
@@ -555,7 +566,8 @@
           "type": "string",
           "default": "30m"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "BgTaskReminderConfig": {
       "description": "Configuration for reminders sent when a background task exceeds its timeout.",
@@ -582,7 +594,8 @@
           ],
           "default": null
         }
-      }
+      },
+      "additionalProperties": false
     },
     "CodexConfig": {
       "description": "Per-invocation `codex` defaults. Passed on the command line rather than\nwritten to `~/.codex/config.toml`, so a hand-run `codex` is unaffected.",
@@ -608,7 +621,8 @@
           ],
           "default": null
         }
-      }
+      },
+      "additionalProperties": false
     },
     "EditorConfig": {
       "description": "Terminal/editor configuration for human-in-the-loop reviews.",
@@ -632,7 +646,8 @@
           "$ref": "#/$defs/Terminal",
           "default": "wezterm"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "Engine": {
       "description": "Which coding agent CLI hosts a session. Determines the process name to\nlook for in a tmux pane, and which binary/subcommand `a agent new` /\n`a agent resume` launch. Defaults to `Claude` (`#[serde(default)]` on\n`Session::engine`) so stored session records predating this field, and\nhook invocations that don't pass `--engine`, keep behaving exactly as\nbefore Codex support existed.",
@@ -669,7 +684,8 @@
           "type": "string",
           "default": "Glass"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "OrgConfig": {
       "description": "Per-organization (GitHub owner) configuration.",
@@ -689,7 +705,8 @@
           "type": "boolean",
           "default": false
         }
-      }
+      },
+      "additionalProperties": false
     },
     "PaneConfig": {
       "description": "Configuration for a single tmux pane.",
@@ -705,6 +722,7 @@
           "default": false
         }
       },
+      "additionalProperties": false,
       "required": [
         "command"
       ]
@@ -759,7 +777,8 @@
           ],
           "default": null
         }
-      }
+      },
+      "additionalProperties": false
     },
     "Reviewer": {
       "oneOf": [
@@ -792,6 +811,7 @@
           "$ref": "#/$defs/LayoutNode"
         }
       },
+      "additionalProperties": false,
       "required": [
         "direction",
         "first",
@@ -865,7 +885,8 @@
           ],
           "default": null
         }
-      }
+      },
+      "additionalProperties": false
     }
   }
 }
