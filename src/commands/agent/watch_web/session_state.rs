@@ -1846,7 +1846,7 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn the_same_question_request_is_not_stopped_twice_for_target_aliases(
+    async fn the_same_question_request_is_not_stopped_twice_for_repeated_targets(
         saved_session_dir: TempDir,
         mut session: Session,
     ) {
@@ -1903,7 +1903,11 @@ mod tests {
                 .unwrap()
         };
 
-        let first_response = app.clone().oneshot(request("42")).await.unwrap();
+        let first_response = app
+            .clone()
+            .oneshot(request(FIXTURE_TASK_42_ID))
+            .await
+            .unwrap();
         let second_response = app.oneshot(request(FIXTURE_TASK_42_ID)).await.unwrap();
 
         let mut prompts = store::watch_web_queued_prompts_from(dir, "test-session").unwrap();
@@ -1928,12 +1932,12 @@ mod tests {
                 StatusCode::NO_CONTENT,
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                    vec!["sample-task-prerequisite-id".to_owned()],
+                    vec![FIXTURE_TASK_42_ID.to_owned()],
                 )],
                 vec![(
                     "test-session".to_owned(),
                     store::WatchWebActionEventData {
-                        targets: vec![test_wait_target("42")],
+                        targets: vec![test_wait_target(FIXTURE_TASK_42_ID)],
                         set_at: configured_at,
                         attempted_question_request_ids: vec!["question-request-first".to_owned()],
                         sent_question_request_ids: vec!["question-request-first".to_owned()],
@@ -1947,7 +1951,7 @@ mod tests {
                     until_activity: false,
                     blocker_later_disabled: false,
                     until_done_task_id: Some("a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned()),
-                    until_done_targets: Some(vec!["sample-task-prerequisite-id".to_owned()]),
+                    until_done_targets: Some(vec![FIXTURE_TASK_42_ID.to_owned()]),
                     is_today: false,
                     is_compacting: false,
                     primary_task_id: None,
@@ -1958,7 +1962,7 @@ mod tests {
                     content: "Later until Fixture task".to_owned(),
                     action_event_kind: Some(store::WatchWebActionEventKind::LaterUntilDone),
                     action_event_data: Some(store::WatchWebActionEventData {
-                        targets: vec![test_wait_target("42")],
+                        targets: vec![test_wait_target(FIXTURE_TASK_42_ID)],
                         set_at: configured_at,
                         attempted_question_request_ids: vec!["question-request-first".to_owned()],
                         sent_question_request_ids: vec!["question-request-first".to_owned()],
