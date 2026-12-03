@@ -68,10 +68,14 @@ pub(super) struct UpdateLock {
 
 impl UpdateLock {
     pub(super) fn acquire(root: &Path) -> Result<Self> {
+        Self::acquire_with(root, || {
+            eprintln!("Another update is in progress; waiting for it to finish...");
+        })
+    }
+
+    fn acquire_with(root: &Path, on_wait: impl FnOnce()) -> Result<Self> {
         Ok(Self {
-            _lock: FileLock::acquire(&root.join(".lock"), || {
-                eprintln!("Another update is in progress; waiting for it to finish...");
-            })?,
+            _lock: FileLock::acquire(&root.join(".lock"), on_wait)?,
         })
     }
 
