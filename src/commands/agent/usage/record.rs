@@ -453,41 +453,111 @@ mod tests {
         let serde_error = serde_json::from_value::<String>(serde_json::json!(3))
             .expect_err("numeric effort levels should fail string deserialization")
             .to_string();
+        let expected_record = SessionUsage {
+            session_id: "sample-session-copper".to_owned(),
+            engine: Engine::Claude,
+            model: Some("sample-model-copper".to_owned()),
+            effort: None,
+            context: Some(ContextUsage {
+                used_tokens: 200,
+                window_tokens: 1000,
+                used_percentage: 25,
+            }),
+            rate_limits: RateLimits {
+                five_hour: Some(RateLimitWindow {
+                    used_percentage: 32.0,
+                    resets_at: Some(1794841200),
+                    window_seconds: 18_000,
+                }),
+                seven_day: Some(RateLimitWindow {
+                    used_percentage: 18.5,
+                    resets_at: Some(1795435200),
+                    window_seconds: 604_800,
+                }),
+            },
+            version: Some("0.99.0".to_owned()),
+            observed_at,
+        };
 
         assert_eq!(
             (recorded, warnings),
             (
-                SessionUsage {
-                    session_id: "sample-session-copper".to_owned(),
-                    engine: Engine::Claude,
-                    model: Some("sample-model-copper".to_owned()),
-                    effort: None,
-                    context: Some(ContextUsage {
-                        used_tokens: 200,
-                        window_tokens: 1000,
-                        used_percentage: 25,
-                    }),
-                    rate_limits: RateLimits {
-                        five_hour: Some(RateLimitWindow {
-                            used_percentage: 32.0,
-                            resets_at: Some(1794841200),
-                            window_seconds: 18_000,
-                        }),
-                        seven_day: Some(RateLimitWindow {
-                            used_percentage: 18.5,
-                            resets_at: Some(1795435200),
-                            window_seconds: 604_800,
-                        }),
-                    },
-                    version: Some("0.99.0".to_owned()),
-                    observed_at,
-                },
+                expected_record,
                 vec![serde_json::json!({
                     "session_id": "sample-session-copper",
                     "field": "effort.level",
                     "serde_error": serde_error,
                     "message": "ignoring invalid Claude status-line field",
                 })],
+            ),
+        );
+    }
+
+    #[test]
+    fn records_events_after_an_unscoped_thread_registers_a_callsite() {
+        use crate::shared::testing::capture_json_events;
+
+        fn emit_probe_event() {
+            tracing::warn!(event = "test.capture_probe", "capture probe event");
+        }
+
+        let raw = serde_json::json!({
+            "session_id": "fixture-session-amber",
+            "effort": {"level": 3},
+        })
+        .to_string();
+        let observed_at = Utc.with_ymd_and_hms(2026, 11, 16, 12, 0, 0).unwrap();
+        let worker_raw = raw.clone();
+        let worker_observed_at = observed_at;
+
+        let ((worker_usage, captured_usage), events) =
+            capture_json_events(tracing::Level::WARN, || {
+                let worker_usage = std::thread::spawn(move || {
+                    emit_probe_event();
+                    parse_claude_status_line(&worker_raw, worker_observed_at)
+                })
+                .join()
+                .expect("unscoped trace thread should finish")
+                .expect("valid session fields should be parsed")
+                .expect("session id should produce a usage record");
+
+                emit_probe_event();
+                let captured_usage = parse_claude_status_line(&raw, observed_at)
+                    .expect("valid session fields should be parsed")
+                    .expect("session id should produce a usage record");
+
+                (worker_usage, captured_usage)
+            });
+        let serde_error = serde_json::from_value::<String>(serde_json::json!(3))
+            .expect_err("numeric effort levels should fail string deserialization")
+            .to_string();
+        let expected_usage = SessionUsage {
+            session_id: "fixture-session-amber".to_owned(),
+            engine: Engine::Claude,
+            model: None,
+            effort: None,
+            context: None,
+            rate_limits: RateLimits::default(),
+            version: None,
+            observed_at,
+        };
+
+        assert_eq!(
+            ((worker_usage, captured_usage), events),
+            (
+                (expected_usage.clone(), expected_usage),
+                vec![
+                    serde_json::json!({
+                        "event": "test.capture_probe",
+                        "message": "capture probe event",
+                    }),
+                    serde_json::json!({
+                        "session_id": "fixture-session-amber",
+                        "field": "effort.level",
+                        "serde_error": serde_error,
+                        "message": "ignoring invalid Claude status-line field",
+                    }),
+                ],
             ),
         );
     }
