@@ -707,8 +707,15 @@ pub fn load_config_from_dir(dir: &Path) -> anyhow::Result<Config> {
 
 /// Load configuration from a copied directory and apply the current environment overlay.
 pub(crate) fn load_config_from_dir_with_env(dir: &Path) -> anyhow::Result<Config> {
+    load_config_from_dir_with_overlay(dir, env_overlay())
+}
+
+fn load_config_from_dir_with_overlay(
+    dir: &Path,
+    overlay: Option<serde_yaml::Value>,
+) -> anyhow::Result<Config> {
     let merged = merged_yaml_from_dir(dir)?;
-    let (config, unknown_paths) = deserialize_config_with_overlay(merged, dir, env_overlay())?;
+    let (config, unknown_paths) = deserialize_config_with_overlay(merged, dir, overlay)?;
     unknown_keys::log_unknown_config_keys(&unknown_paths);
     Ok(config)
 }
@@ -2182,20 +2189,10 @@ mod tests {
             "},
         )
         .unwrap();
-        let variable_names = std::env::vars()
-            .map(|(name, _)| name)
-            .filter(|name| name.starts_with("ARMYKNIFE_"))
-            .collect::<Vec<_>>();
-        let variables = variable_names
-            .iter()
-            .map(|name| (name.as_str(), None::<&str>))
-            .collect::<Vec<_>>();
-
-        let (config, warnings) = temp_env::with_vars(&variables, || {
+        let (config, warnings) =
             crate::shared::testing::capture_json_events(tracing::Level::WARN, || {
-                load_config_from_dir_with_env(dir.path())
-            })
-        });
+                load_config_from_dir_with_overlay(dir.path(), None)
+            });
 
         assert_eq!(
             (config.unwrap(), warnings),
