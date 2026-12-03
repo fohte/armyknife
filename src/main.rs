@@ -220,8 +220,10 @@ mod tests {
         .await;
 
         assert_eq!(
-            result.err().map(|payload| panic_payload_message(&*payload)),
-            Some("sample panic"),
+            result
+                .err()
+                .map(|payload| panic_payload_message(&*payload).to_owned()),
+            Some("sample panic".to_owned()),
         );
     }
 
