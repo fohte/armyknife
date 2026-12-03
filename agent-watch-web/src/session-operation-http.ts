@@ -180,6 +180,8 @@ export function createSessionOperation(
       return ok<SessionOperation, Error>({ type: 'focus', sessionId })
     case 'resume':
       return ok<SessionOperation, Error>({ type: 'resume', sessionId })
+    case 'restart':
+      return ok<SessionOperation, Error>({ type: 'restart', sessionId })
     case 'resume/retry':
       return ok<SessionOperation, Error>({ type: 'resume_retry', sessionId })
     case 'interrupt':

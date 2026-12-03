@@ -19,19 +19,30 @@ pub(super) struct LiveHost;
 
 impl Host for LiveHost {
     fn stop_agent(&self, session: &Session) -> Result<()> {
-        let host = super::rewind::LiveHost;
-        if session.engine == Engine::Codex {
-            host.stop_agent_with_codex_graceful_quit(session)
-        } else {
-            super::rewind::Host::stop_agent(&host, session)
-        }
+        verify_pane_binding(session)?;
+        crate::commands::agent::stop::stop_agent(session, session.engine == Engine::Codex)
     }
 
     fn respawn_session(&self, session: &Session) -> Result<()> {
-        crate::commands::agent::resume::respawn_stuck_session(session)
+        crate::commands::agent::resume::respawn_restarted_session(session)
             .map(|_| ())
             .map_err(anyhow::Error::from)
     }
+}
+
+fn verify_pane_binding(session: &Session) -> Result<()> {
+    let Some(tmux_info) = session.tmux_info.as_ref() else {
+        return Err(anyhow::Error::new(SessionNotRestartableError));
+    };
+    let socket_path = tmux_info.socket_path.as_deref();
+    let recorded_session_id = crate::commands::agent::types::resolve_session_option(|option| {
+        crate::infra::tmux::get_pane_option_for_socket(socket_path, &tmux_info.pane_id, option)
+    });
+    ensure!(
+        recorded_session_id.as_deref() == Some(session.session_id.as_str()),
+        "session pane is no longer bound to this session"
+    );
+    Ok(())
 }
 
 pub(in crate::commands::agent::watch_web) fn can_restart(session: &Session) -> bool {
@@ -181,19 +192,28 @@ mod tests {
             calls: Mutex::new(Vec::new()),
         };
 
-        restart_session(&directory.path().join("sessions"), &session, &host).unwrap();
-
-        assert_eq!(
-            host.calls.into_inner().unwrap(),
-            vec!["stop", format!("respawn:{expected_resume_command}")],
-        );
+        let result = restart_session(&directory.path().join("sessions"), &session, &host)
+            .map_err(|error| error.to_string());
         let restarted =
             store::load_session_from(&directory.path().join("sessions"), &session.session_id)
                 .unwrap()
                 .unwrap();
         assert_eq!(
-            (restarted.status, restarted.sweep_signaled),
-            (SessionStatus::Paused, false)
+            (
+                result,
+                host.calls.into_inner().unwrap(),
+                restarted.status,
+                restarted.sweep_signaled,
+            ),
+            (
+                Ok(()),
+                vec![
+                    "stop".to_string(),
+                    format!("respawn:{expected_resume_command}"),
+                ],
+                SessionStatus::Paused,
+                false,
+            ),
         );
     }
 
@@ -218,20 +238,28 @@ mod tests {
             calls: Mutex::new(Vec::new()),
         };
 
-        assert!(restart_session(&directory.path().join("sessions"), &session, &host).is_err());
-        assert!(host.calls.lock().unwrap().is_empty());
+        let result = restart_session(&directory.path().join("sessions"), &session, &host)
+            .map_err(|error| error.to_string());
+        assert_eq!(
+            (result, host.calls.into_inner().unwrap()),
+            (Err("session cannot be restarted".to_string()), Vec::new()),
+        );
     }
 
     #[test]
     fn failed_respawn_leaves_the_session_paused() {
-        struct FailingRespawnHost;
+        struct FailingRespawnHost {
+            calls: Mutex<Vec<&'static str>>,
+        }
 
         impl Host for FailingRespawnHost {
             fn stop_agent(&self, _session: &Session) -> Result<()> {
+                self.calls.lock().unwrap().push("stop");
                 Ok(())
             }
 
             fn respawn_session(&self, _session: &Session) -> Result<()> {
+                self.calls.lock().unwrap().push("respawn");
                 anyhow::bail!("pane respawn failed")
             }
         }
@@ -239,21 +267,76 @@ mod tests {
         let (directory, session) = restart_fixture();
         store::save_session_to(&directory.path().join("sessions"), &session).unwrap();
 
-        assert!(
-            restart_session(
-                &directory.path().join("sessions"),
-                &session,
-                &FailingRespawnHost
-            )
-            .is_err()
-        );
+        let host = FailingRespawnHost {
+            calls: Mutex::new(Vec::new()),
+        };
+        let result = restart_session(&directory.path().join("sessions"), &session, &host)
+            .map_err(|error| error.to_string());
         let paused =
             store::load_session_from(&directory.path().join("sessions"), &session.session_id)
                 .unwrap()
                 .unwrap();
         assert_eq!(
-            (paused.status, paused.sweep_signaled),
-            (SessionStatus::Paused, false)
+            (
+                result,
+                host.calls.into_inner().unwrap(),
+                paused.status,
+                paused.sweep_signaled,
+            ),
+            (
+                Err("pane respawn failed".to_string()),
+                vec!["stop", "respawn"],
+                SessionStatus::Paused,
+                false,
+            ),
+        );
+    }
+
+    #[test]
+    fn failed_stop_clears_the_restart_marker_without_respawning() {
+        struct FailingStopHost {
+            calls: Mutex<Vec<&'static str>>,
+        }
+
+        impl Host for FailingStopHost {
+            fn stop_agent(&self, _session: &Session) -> Result<()> {
+                self.calls.lock().unwrap().push("stop");
+                anyhow::bail!("agent stop failed")
+            }
+
+            fn respawn_session(&self, _session: &Session) -> Result<()> {
+                self.calls.lock().unwrap().push("respawn");
+                Ok(())
+            }
+        }
+
+        let (directory, session) = restart_fixture();
+        store::save_session_to(&directory.path().join("sessions"), &session).unwrap();
+        let host = FailingStopHost {
+            calls: Mutex::new(Vec::new()),
+        };
+
+        let result = restart_session(&directory.path().join("sessions"), &session, &host)
+            .map_err(|error| error.to_string());
+        let failed =
+            store::load_session_from(&directory.path().join("sessions"), &session.session_id)
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            (
+                result,
+                host.calls.into_inner().unwrap(),
+                failed.status,
+                failed.sweep_signaled,
+                can_restart(&failed),
+            ),
+            (
+                Err("agent stop failed".to_string()),
+                vec!["stop"],
+                SessionStatus::Running,
+                false,
+                true,
+            ),
         );
     }
 }

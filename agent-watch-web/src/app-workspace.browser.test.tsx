@@ -202,7 +202,7 @@ function WorkspaceProbe({
     openWaitPalette: noop,
     submitWaitForTargets: noop,
     dispatchSessionOperation: noop,
-    runSessionOperation: () => Promise.resolve(undefined),
+    restartSession: noop,
     selectSession: noop,
     orderedSessions: sessions,
     onBack: noop,

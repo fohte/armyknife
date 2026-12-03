@@ -378,6 +378,8 @@ pub(crate) enum RespawnError {
     NotPaused,
     #[error("Pane is running `{0}`, cannot resume")]
     PaneBusy(String),
+    #[error("Pane is no longer bound to this session")]
+    PaneSessionMismatch,
     #[error("Cannot read pane state")]
     PaneStateUnreadable,
     #[error("Failed to build resume command")]
@@ -440,6 +442,35 @@ pub(crate) fn respawn_stuck_session(session: &Session) -> Result<String, Respawn
         tmux::respawn_pane_for_socket(socket_path, pane_id, cwd, command)
             .map_err(|error| error.to_string())
     })
+}
+
+/// Restarts a stopped agent only when its recorded pane still belongs to the
+/// session and has returned to a shell prompt.
+pub(crate) fn respawn_restarted_session(session: &Session) -> Result<String, RespawnError> {
+    let tmux_info = session.tmux_info.as_ref().ok_or(RespawnError::NoTmuxPane)?;
+    let socket_path = tmux_info.socket_path.as_deref();
+    let recorded_session_id = resolve_session_option(|option| {
+        tmux::get_pane_option_for_socket(socket_path, &tmux_info.pane_id, option)
+    });
+    let current_command =
+        tmux::get_pane_current_command_for_socket(socket_path, &tmux_info.pane_id);
+    check_restart_pane(
+        &session.session_id,
+        recorded_session_id.as_deref(),
+        current_command.as_deref(),
+    )?;
+    respawn_stuck_session(session)
+}
+
+fn check_restart_pane(
+    session_id: &str,
+    recorded_session_id: Option<&str>,
+    current_command: Option<&str>,
+) -> Result<(), RespawnError> {
+    if recorded_session_id != Some(session_id) {
+        return Err(RespawnError::PaneSessionMismatch);
+    }
+    check_idle_at_shell_prompt(current_command)
 }
 
 fn respawn_stuck_session_with(
@@ -591,6 +622,26 @@ mod tests {
                     "/bin/sh -i -c 'a agent resume fixture-session --engine codex --ancestor-session-ids fixture-parent --launched-with-vibe; exec /bin/sh -i'".to_string(),
                 )],
             ),
+        );
+    }
+
+    #[rstest]
+    #[case::matching_shell(Some("fixture-session"), Some("zsh"), Ok(()))]
+    #[case::stale_pane(
+        Some("other-session"),
+        Some("zsh"),
+        Err(RespawnError::PaneSessionMismatch)
+    )]
+    #[case::missing_pane_binding(None, Some("zsh"), Err(RespawnError::PaneSessionMismatch))]
+    #[case::foreground_program(Some("fixture-session"), Some("nvim"), Err(RespawnError::PaneBusy("nvim".to_string())))]
+    fn restarted_pane_must_still_belong_to_the_session_and_be_idle(
+        #[case] recorded_session_id: Option<&str>,
+        #[case] current_command: Option<&str>,
+        #[case] expected: Result<(), RespawnError>,
+    ) {
+        assert_eq!(
+            check_restart_pane("fixture-session", recorded_session_id, current_command),
+            expected,
         );
     }
 
