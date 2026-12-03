@@ -1,0 +1,204 @@
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use crate::commands::agent::types::{Session, resolve_session_option};
+use crate::infra::process::{self, ProcessSnapshot, SHELL_COMMANDS, Wake};
+use crate::infra::tmux;
+
+use super::RespawnError;
+
+const SHELL_PROMPT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Restarts an agent in its recorded pane after the wrapper returns or the wait expires.
+pub(crate) fn respawn_restarted_session(session: &Session) -> Result<String, RespawnError> {
+    let tmux_info = session.tmux_info.as_ref().ok_or(RespawnError::NoTmuxPane)?;
+    let socket_path = tmux_info.socket_path.as_deref();
+    let pane_id = tmux_info.pane_id.as_str();
+    let mut read_session_binding = || {
+        resolve_session_option(|option| {
+            tmux::get_pane_option_for_socket(socket_path, pane_id, option)
+        })
+    };
+    let mut read_current_command =
+        || tmux::get_pane_current_command_for_socket(socket_path, pane_id);
+    let mut wait_for_shell_event = |command: &str, timeout| {
+        let pane_pid = tmux::get_pane_pid_for_socket(socket_path, pane_id)
+            .ok()
+            .flatten();
+        let pids = pane_pid
+            .and_then(|pane_pid| {
+                ProcessSnapshot::capture()
+                    .and_then(|snapshot| snapshot.find_descendant_by_command(pane_pid, command, 64))
+            })
+            .into_iter()
+            .collect::<Vec<_>>();
+        let cwd = Path::new(&session.cwd);
+        let known_entries = process::dir_entry_names(cwd).unwrap_or_default();
+
+        !matches!(
+            process::wait_for_exit_or_dir_change(&pids, cwd, &known_entries, Some(timeout)),
+            Wake::TimedOut
+        )
+    };
+
+    respawn_restarted_session_with(
+        &session.session_id,
+        &mut read_session_binding,
+        &mut read_current_command,
+        SHELL_PROMPT_TIMEOUT,
+        Instant::now,
+        &mut wait_for_shell_event,
+        || super::respawn_stuck_session(session),
+    )
+}
+
+fn respawn_restarted_session_with(
+    session_id: &str,
+    mut read_session_binding: impl FnMut() -> Option<String>,
+    mut read_current_command: impl FnMut() -> Option<String>,
+    timeout: Duration,
+    mut now: impl FnMut() -> Instant,
+    mut wait_for_event: impl FnMut(&str, Duration) -> bool,
+    respawn: impl FnOnce() -> Result<String, RespawnError>,
+) -> Result<String, RespawnError> {
+    check_restart_pane(session_id, read_session_binding().as_deref())?;
+    wait_for_shell_prompt(
+        &mut read_current_command,
+        timeout,
+        &mut now,
+        &mut wait_for_event,
+    );
+    check_restart_pane(session_id, read_session_binding().as_deref())?;
+    respawn()
+}
+
+fn check_restart_pane(
+    session_id: &str,
+    recorded_session_id: Option<&str>,
+) -> Result<(), RespawnError> {
+    if recorded_session_id == Some(session_id) {
+        Ok(())
+    } else {
+        Err(RespawnError::PaneSessionMismatch)
+    }
+}
+
+fn wait_for_shell_prompt(
+    read_current_command: &mut impl FnMut() -> Option<String>,
+    timeout: Duration,
+    now: &mut impl FnMut() -> Instant,
+    wait_for_event: &mut impl FnMut(&str, Duration) -> bool,
+) {
+    let deadline = now() + timeout;
+    loop {
+        let current_command = read_current_command();
+        if current_command
+            .as_deref()
+            .is_some_and(|command| SHELL_COMMANDS.contains(&command))
+        {
+            return;
+        }
+
+        let remaining = deadline.saturating_duration_since(now());
+        if remaining.is_zero() {
+            return;
+        }
+        if !wait_for_event(current_command.as_deref().unwrap_or_default(), remaining) {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::collections::VecDeque;
+
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case::matching_pane(Some("fixture-session"), Ok(()))]
+    #[case::stale_pane(Some("other-session"), Err(RespawnError::PaneSessionMismatch))]
+    #[case::missing_binding(None, Err(RespawnError::PaneSessionMismatch))]
+    fn restart_requires_the_recorded_pane_binding(
+        #[case] recorded_session_id: Option<&str>,
+        #[case] expected: Result<(), RespawnError>,
+    ) {
+        assert_eq!(
+            check_restart_pane("fixture-session", recorded_session_id),
+            expected
+        );
+    }
+
+    #[rstest]
+    #[case::shell_returns_after_wrapper_exits(
+        vec!["a", "zsh"],
+        Duration::from_millis(250),
+        2,
+        vec![Duration::from_millis(250)],
+        vec![(Duration::from_millis(100), true)],
+    )]
+    #[case::deadline_expires_while_wrapper_is_active(
+        vec!["a"],
+        Duration::from_millis(250),
+        1,
+        vec![Duration::from_millis(250)],
+        vec![(Duration::from_millis(250), false)],
+    )]
+    fn restart_respawns_after_shell_return_or_deadline(
+        #[case] commands: Vec<&str>,
+        #[case] timeout: Duration,
+        #[case] expected_command_reads: usize,
+        #[case] expected_waits: Vec<Duration>,
+        #[case] event_results: Vec<(Duration, bool)>,
+    ) {
+        let mut commands = VecDeque::from(commands);
+        let mut binding_reads = 0;
+        let mut command_reads = 0;
+        let mut waits = Vec::new();
+        let mut event_results = VecDeque::from(event_results);
+        let mut respawns = Vec::new();
+        let elapsed = Cell::new(Duration::ZERO);
+        let start = Instant::now();
+
+        let result = respawn_restarted_session_with(
+            "fixture-session",
+            || {
+                binding_reads += 1;
+                Some("fixture-session".to_owned())
+            },
+            || {
+                command_reads += 1;
+                commands
+                    .pop_front()
+                    .or_else(|| commands.back().copied())
+                    .map(str::to_owned)
+            },
+            timeout,
+            || start + elapsed.get(),
+            |_, duration| {
+                waits.push(duration);
+                let (advance, has_event) = event_results.pop_front().unwrap_or((duration, false));
+                elapsed.set(elapsed.get() + advance);
+                has_event
+            },
+            || {
+                respawns.push("%17".to_owned());
+                Ok("%17".to_owned())
+            },
+        );
+
+        assert_eq!(
+            (result, binding_reads, command_reads, waits, respawns),
+            (
+                Ok("%17".to_owned()),
+                2,
+                expected_command_reads,
+                expected_waits,
+                vec!["%17".to_owned()],
+            ),
+        );
+    }
+}

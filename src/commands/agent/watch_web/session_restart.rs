@@ -78,7 +78,14 @@ pub(in crate::commands::agent::watch_web) fn restart_session(
         return Err(error);
     }
 
-    pause_session_after_stop(sessions_dir, &session.session_id)?;
+    if let Err(error) = pause_session_after_stop(sessions_dir, &session.session_id) {
+        if let Err(marker_error) = clear_restart_marker(sessions_dir, &session.session_id) {
+            return Err(error).context(format!(
+                "could not clear the restart marker after pausing failed: {marker_error:#}"
+            ));
+        }
+        return Err(error);
+    }
     host.respawn_session(&session)
 }
 
@@ -127,13 +134,24 @@ mod tests {
     use super::*;
     use crate::commands::agent::types::TmuxInfo;
 
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum FailurePoint {
+        Stop,
+        PausePersistence,
+        Respawn,
+    }
+
     struct FakeHost {
         calls: Mutex<Vec<String>>,
+        failure_point: Option<FailurePoint>,
     }
 
     impl Host for FakeHost {
         fn stop_agent(&self, _session: &Session) -> Result<()> {
             self.calls.lock().unwrap().push("stop".to_string());
+            if self.failure_point == Some(FailurePoint::Stop) {
+                anyhow::bail!("agent stop failed");
+            }
             Ok(())
         }
 
@@ -142,6 +160,9 @@ mod tests {
                 "respawn:{}",
                 crate::commands::agent::resurrect::resume_command_for_session(session)
             ));
+            if self.failure_point == Some(FailurePoint::Respawn) {
+                anyhow::bail!("pane respawn failed");
+            }
             Ok(())
         }
     }
@@ -191,6 +212,7 @@ mod tests {
         store::save_session_to(&directory.path().join("sessions"), &session).unwrap();
         let host = FakeHost {
             calls: Mutex::new(Vec::new()),
+            failure_point: None,
         };
 
         let result = restart_session(&directory.path().join("sessions"), &session, &host)
@@ -237,6 +259,7 @@ mod tests {
         store::save_session_to(&directory.path().join("sessions"), &session).unwrap();
         let host = FakeHost {
             calls: Mutex::new(Vec::new()),
+            failure_point: None,
         };
 
         let result = restart_session(&directory.path().join("sessions"), &session, &host)
@@ -247,94 +270,62 @@ mod tests {
         );
     }
 
-    #[test]
-    fn failed_respawn_leaves_the_session_paused() {
-        struct FailingRespawnHost {
-            calls: Mutex<Vec<&'static str>>,
-        }
-
-        impl Host for FailingRespawnHost {
-            fn stop_agent(&self, _session: &Session) -> Result<()> {
-                self.calls.lock().unwrap().push("stop");
-                Ok(())
-            }
-
-            fn respawn_session(&self, _session: &Session) -> Result<()> {
-                self.calls.lock().unwrap().push("respawn");
-                anyhow::bail!("pane respawn failed")
-            }
-        }
-
-        let (directory, session) = restart_fixture();
-        store::save_session_to(&directory.path().join("sessions"), &session).unwrap();
-
-        let host = FailingRespawnHost {
-            calls: Mutex::new(Vec::new()),
-        };
-        let result = restart_session(&directory.path().join("sessions"), &session, &host)
-            .map_err(|error| error.to_string());
-        let paused =
-            store::load_session_from(&directory.path().join("sessions"), &session.session_id)
+    #[rstest]
+    #[case::stop(FailurePoint::Stop, vec!["stop"], SessionStatus::Running)]
+    #[case::pause_persistence(
+        FailurePoint::PausePersistence,
+        vec!["stop"],
+        SessionStatus::Running,
+    )]
+    #[case::respawn(
+        FailurePoint::Respawn,
+        vec!["stop", "respawn:a agent resume fixture-session --engine claude"],
+        SessionStatus::Paused,
+    )]
+    fn failed_restart_stages_leave_the_restart_marker_clear(
+        restart_fixture: (TempDir, Session),
+        #[case] failure_point: FailurePoint,
+        #[case] expected_calls: Vec<&str>,
+        #[case] expected_status: SessionStatus,
+    ) {
+        let (directory, session) = restart_fixture;
+        let sessions_dir = directory.path().join("sessions");
+        store::save_session_to(&sessions_dir, &session).unwrap();
+        if failure_point == FailurePoint::PausePersistence {
+            rusqlite::Connection::open(sessions_dir.join("sessions.db"))
                 .unwrap()
+                .execute_batch(
+                    "CREATE TRIGGER fail_restart_pause
+                     BEFORE UPDATE OF data ON sessions
+                     WHEN json_extract(NEW.data, '$.status') = 'paused'
+                     BEGIN SELECT RAISE(ABORT, 'fixture pause persistence failed'); END;",
+                )
                 .unwrap();
-        assert_eq!(
-            (
-                result,
-                host.calls.into_inner().unwrap(),
-                paused.status,
-                paused.sweep_signaled,
-            ),
-            (
-                Err("pane respawn failed".to_string()),
-                vec!["stop", "respawn"],
-                SessionStatus::Paused,
-                false,
-            ),
-        );
-    }
-
-    #[test]
-    fn failed_stop_clears_the_restart_marker_without_respawning() {
-        struct FailingStopHost {
-            calls: Mutex<Vec<&'static str>>,
         }
-
-        impl Host for FailingStopHost {
-            fn stop_agent(&self, _session: &Session) -> Result<()> {
-                self.calls.lock().unwrap().push("stop");
-                anyhow::bail!("agent stop failed")
-            }
-
-            fn respawn_session(&self, _session: &Session) -> Result<()> {
-                self.calls.lock().unwrap().push("respawn");
-                Ok(())
-            }
-        }
-
-        let (directory, session) = restart_fixture();
-        store::save_session_to(&directory.path().join("sessions"), &session).unwrap();
-        let host = FailingStopHost {
+        let host = FakeHost {
             calls: Mutex::new(Vec::new()),
+            failure_point: Some(failure_point),
         };
 
-        let result = restart_session(&directory.path().join("sessions"), &session, &host)
-            .map_err(|error| error.to_string());
-        let failed =
-            store::load_session_from(&directory.path().join("sessions"), &session.session_id)
-                .unwrap()
-                .unwrap();
+        let result = restart_session(&sessions_dir, &session, &host);
+        let failed = store::load_session_from(&sessions_dir, &session.session_id)
+            .unwrap()
+            .unwrap();
         assert_eq!(
             (
-                result,
+                result.is_err(),
                 host.calls.into_inner().unwrap(),
                 failed.status,
                 failed.sweep_signaled,
                 can_restart(&failed),
             ),
             (
-                Err("agent stop failed".to_string()),
-                vec!["stop"],
-                SessionStatus::Running,
+                true,
+                expected_calls
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>(),
+                expected_status,
                 false,
                 true,
             ),

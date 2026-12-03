@@ -803,7 +803,6 @@ async fn codex_resume_keeps_startup_status_while_marked_stopped(action_context: 
                     "interrupt": false,
                     "openInTerminal": true,
                     "rewind": true,
-                    "restart": true,
                 },
                 "calls": [{
                     "kind": "resume",

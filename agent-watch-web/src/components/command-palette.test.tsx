@@ -14,6 +14,34 @@ import type { Session } from '#types'
 let container: HTMLDivElement
 let root: Root | null = null
 
+function actionsResponse(restart: boolean) {
+  return new Response(
+    JSON.stringify({
+      message: true,
+      answerQuestion: false,
+      interrupt: false,
+      openInTerminal: true,
+      rewind: false,
+      restart,
+    }),
+    { headers: { 'content-type': 'application/json' } },
+  )
+}
+
+function restartInteractionResult<RestartCalls, CloseCalls, CapabilityRequests>(
+  confirmationHasFocus: boolean,
+  restartOperations: RestartCalls,
+  closeCalls: CloseCalls,
+  capabilityRequests: CapabilityRequests,
+) {
+  return {
+    confirmationHasFocus,
+    restartOperations,
+    closeCalls,
+    capabilityRequests,
+  }
+}
+
 const session: Session = {
   id: 'session-alerts',
   category: 'needs_action',
@@ -103,6 +131,10 @@ const openBesideModifier = getCommandPaletteModifierLabel(
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() => Promise.resolve(actionsResponse(false))),
+  )
   container = document.createElement('div')
   document.body.append(container)
 })
@@ -792,48 +824,63 @@ it('requests closing the highlighted session from its actions submenu', async ()
   expect(onCloseSession.mock.calls).toEqual([['session-alerts']])
 })
 
-it.each(['claude', 'codex'] as const)(
-  'confirms and requests restarting the highlighted %s session',
-  async (engine) => {
-    const onRestartSession =
-      vi.fn<
-        NonNullable<ComponentProps<typeof CommandPalette>['onRestartSession']>
-      >()
-    renderPalette({
-      sessions: [{ ...session, engine }],
-      initialActionItemId: session.id,
-      onRestartSession,
-    })
+it('uses the server restart capability and confirms the restart with Enter', async () => {
+  const fetchMock = vi.fn<typeof fetch>(() =>
+    Promise.resolve(actionsResponse(true)),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  const onClose = vi.fn()
+  const onRestartSession =
+    vi.fn<
+      NonNullable<ComponentProps<typeof CommandPalette>['onRestartSession']>
+    >()
+  renderPalette({
+    initialActionItemId: session.id,
+    onClose,
+    onRestartSession,
+  })
 
-    await vi.waitFor(() => {
-      if (container.querySelector('[role="menu"]') === null) {
-        throw new Error('Actions menu was not rendered')
-      }
-    })
-    await pressKeys(
-      '{ArrowDown}',
-      '{ArrowDown}',
-      '{ArrowDown}',
-      '{ArrowDown}',
-      '{ArrowDown}',
-      '{Enter}',
-    )
-    const confirmButton = document.body.querySelector<HTMLButtonElement>(
-      '.confirm-dialog-confirm',
-    )
-    if (confirmButton === null) {
-      throw new Error('Restart confirmation was not rendered')
+  await vi.waitFor(() => {
+    const restartAction = Array.from(
+      container.querySelectorAll('[role="menuitem"]'),
+    ).find((item) => item.textContent === 'Restart session')
+    if (restartAction === undefined) {
+      throw new Error('Restart action was not rendered from the capability')
     }
+  })
+  await pressKeys(
+    '{ArrowDown}',
+    '{ArrowDown}',
+    '{ArrowDown}',
+    '{ArrowDown}',
+    '{ArrowDown}',
+    '{ArrowDown}',
+    '{Enter}',
+  )
+  const confirmButton = document.body.querySelector<HTMLButtonElement>(
+    '.confirm-dialog-confirm',
+  )
+  if (confirmButton === null) {
+    throw new Error('Restart confirmation was not rendered')
+  }
+  const confirmationHasFocus = document.activeElement === confirmButton
 
-    await act(async () => {
-      await userEvent.click(confirmButton)
-    })
+  await pressKeys('{Enter}')
 
-    expect(onRestartSession.mock.calls).toEqual([
-      [{ type: 'restart', sessionId: session.id }],
-    ])
-  },
-)
+  expect(
+    restartInteractionResult(
+      confirmationHasFocus,
+      onRestartSession.mock.calls,
+      onClose.mock.calls,
+      fetchMock.mock.calls.map(([url]) => url),
+    ),
+  ).toEqual({
+    confirmationHasFocus: true,
+    restartOperations: [[{ type: 'restart', sessionId: session.id }]],
+    closeCalls: [[]],
+    capabilityRequests: [`/api/sessions/${session.id}/actions`],
+  })
+})
 
 it('opens the highlighted session beside from the actions submenu', async () => {
   const onOpenSessionBeside = vi.fn<(id: string) => void>()

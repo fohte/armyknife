@@ -4,14 +4,9 @@ export type PaletteAction = { id: string; label: string }
 
 export function getCommandPaletteActions(
   item: PaletteItem | null,
+  canRestart = false,
 ): PaletteAction[] {
   if (item?.type === 'session') {
-    const canRestart =
-      (item.session.engine === 'claude' || item.session.engine === 'codex') &&
-      item.session.canOpenInTerminal === true &&
-      item.session.isEnded !== true &&
-      item.session.isArchived !== true
-
     return [
       { id: 'open', label: 'Open session' },
       { id: 'open-beside', label: 'Open beside' },
@@ -20,8 +15,8 @@ export function getCommandPaletteActions(
       ...(item.session.canOpenInTerminal === true
         ? [{ id: 'terminal', label: 'Open in terminal' }]
         : []),
-      ...(canRestart ? [{ id: 'restart', label: 'Restart session' }] : []),
       { id: 'close', label: 'Close this session' },
+      ...(canRestart ? [{ id: 'restart', label: 'Restart session' }] : []),
     ]
   }
   if (item?.type === 'command') {

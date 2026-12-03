@@ -235,7 +235,6 @@ async fn send_message_tracks_startup_only_for_paused_sessions(
                         "interrupt": false,
                         "openInTerminal": true,
                         "rewind": true,
-                        "restart": true,
                     },
                     "calls": message_call.clone(),
                 }),

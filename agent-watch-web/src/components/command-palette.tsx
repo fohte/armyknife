@@ -23,6 +23,8 @@ import {
   itemSubtitle,
   itemTitle,
 } from '#components/command-palette-item'
+import { isSessionActions } from '#components/conversation-pane-response'
+import { requestJson } from '#components/conversation-requests'
 import { RestartSessionConfirmation } from '#components/restart-session-confirmation'
 import { SessionRow } from '#components/session-row'
 import { useCopySessionId } from '#components/use-copy-session-id'
@@ -94,6 +96,10 @@ export function CommandPalette({
   const [activeActionIndex, setActiveActionIndex] = useState(0)
   const [restartConfirmationSession, setRestartConfirmationSession] =
     useState<Session | null>(null)
+  const [restartCapability, setRestartCapability] = useState<{
+    sessionId: string
+    available: boolean
+  } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const groups = useMemo(
     () =>
@@ -109,7 +115,12 @@ export function CommandPalette({
   const items = groups.flatMap((group) => group.items)
   const openBesideShortcut = getCommandPaletteShortcut(navigator.platform)
   const openBesideModifier = getCommandPaletteModifierLabel(openBesideShortcut)
-  const actions = getCommandPaletteActions(actionsFor)
+  const actions = getCommandPaletteActions(
+    actionsFor,
+    actionsFor?.type === 'session' &&
+      restartCapability?.sessionId === actionsFor.session.id &&
+      restartCapability.available,
+  )
   const action = actions[activeActionIndex]
   const { status: copyStatus, copySessionId } = useCopySessionId(
     actionsFor?.type === 'session' ? actionsFor.session.id : '',
@@ -120,6 +131,37 @@ export function CommandPalette({
   }, [])
 
   useEffect(() => {
+    if (actionsFor?.type !== 'session') {
+      setRestartCapability(null)
+      return
+    }
+
+    const sessionId = actionsFor.session.id
+    let isCurrent = true
+    setRestartCapability(null)
+    void requestJson(
+      `/api/sessions/${encodeURIComponent(sessionId)}/actions`,
+      isSessionActions,
+    ).match(
+      (actions) => {
+        if (isCurrent) {
+          setRestartCapability({ sessionId, available: actions.restart })
+        }
+      },
+      () => {
+        if (isCurrent) {
+          setRestartCapability({ sessionId, available: false })
+        }
+      },
+    )
+
+    return () => {
+      isCurrent = false
+    }
+  }, [actionsFor])
+
+  useEffect(() => {
+    if (restartConfirmationSession !== null) return
     if (actionsFor === null) {
       inputRef.current?.focus()
       return
@@ -129,7 +171,7 @@ export function CommandPalette({
         '[data-palette-action-active="true"] button',
       )
       ?.focus()
-  }, [actionsFor, activeActionIndex])
+  }, [actionsFor, activeActionIndex, restartConfirmationSession])
 
   useEffect(() => {
     setActiveIndex((index) => Math.min(index, Math.max(0, items.length - 1)))

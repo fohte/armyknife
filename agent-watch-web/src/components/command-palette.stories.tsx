@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { http, HttpResponse } from 'msw'
 
 import { CommandPalette } from '#components/command-palette'
 import type { Session } from '#types'
@@ -131,6 +132,22 @@ const sessions: Session[] = [
 
 const meta = {
   component: CommandPalette,
+  parameters: {
+    msw: {
+      handlers: [
+        http.get('/api/sessions/:sessionId/actions', () =>
+          HttpResponse.json({
+            message: true,
+            answerQuestion: false,
+            interrupt: false,
+            openInTerminal: true,
+            rewind: false,
+            restart: true,
+          }),
+        ),
+      ],
+    },
+  },
   args: {
     sessions,
     recentSessionIds: ['session-tests', 'session-docs'],

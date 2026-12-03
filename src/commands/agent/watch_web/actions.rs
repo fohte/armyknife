@@ -307,7 +307,7 @@ async fn actions(
             (Some(status), Some(started_at))
         });
     let has_tmux = session.tmux_info.is_some();
-    let can_restart = super::session_restart::can_restart(&session);
+    let can_restart = restart::is_available(&state, &session, session_start_generation).await;
     let can_resume_by_status =
         matches!(session.status, SessionStatus::Ended | SessionStatus::Paused);
     let has_working_directory = if can_resume_by_status && has_tmux {

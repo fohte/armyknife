@@ -4,6 +4,23 @@ use axum::extract::{Path as RoutePath, State};
 
 use super::{ActionState, ApiError, Success, load_session, load_session_start_generation};
 use super::{resolve_current_session_id, resolve_sessions_dir};
+use crate::commands::agent::types::Session;
+
+pub(super) async fn is_available(
+    state: &ActionState,
+    session: &Session,
+    session_start_generation: i64,
+) -> bool {
+    super::super::session_restart::can_restart(session)
+        && !state
+            .resume_pending
+            .is_pending(
+                &session.session_id,
+                session.status,
+                session_start_generation,
+            )
+            .await
+}
 
 pub(super) async fn restart_session(
     State(state): State<ActionState>,
