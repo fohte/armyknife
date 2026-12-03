@@ -651,7 +651,7 @@ mod tests {
         state.rollback_started = true;
         state.rollback_started_at = Some(100);
 
-        assert_eq!(worker_may_be_running(&state, 101, |_| false), true);
+        assert_eq!((worker_may_be_running(&state, 101, |_| false),), (true,));
     }
 
     #[rstest]
