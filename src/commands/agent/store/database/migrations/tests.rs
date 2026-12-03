@@ -5,6 +5,10 @@ use rusqlite_migration::{Error as MigrationError, MigrationDefinitionError, Migr
 
 use super::*;
 
+const RELEASED_MIGRATION_COUNT: usize = 47;
+const PREVIOUS_RELEASED_MIGRATION_COUNT: usize = RELEASED_MIGRATION_COUNT - 1;
+const LEGACY_RELEASED_PREFIX_COUNT: usize = LEGACY_RELEASED_MIGRATION_COUNT - 1;
+
 // SQLite records only a migration count, so the released SQL order is part of the schema contract.
 const RELEASED_MIGRATION_PREFIX: [M<'static>; RELEASED_MIGRATION_COUNT] = [
     M::up(indoc! {r#"

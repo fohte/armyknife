@@ -51,10 +51,7 @@ CREATE TRIGGER IF NOT EXISTS watch_web_until_done_needs_action_delete_session
         DELETE FROM watch_web_until_done_needs_action WHERE session_id = OLD.session_id;
     END;";
 
-const RELEASED_MIGRATION_COUNT: usize = 47;
-const PREVIOUS_RELEASED_MIGRATION_COUNT: usize = RELEASED_MIGRATION_COUNT - 1;
 const LEGACY_RELEASED_MIGRATION_COUNT: usize = 43;
-const LEGACY_RELEASED_PREFIX_COUNT: usize = LEGACY_RELEASED_MIGRATION_COUNT - 1;
 const AGENT_REVIEW_STATE_MIGRATION_INDEX: usize = 45;
 
 // SQLite stores only the applied migration count, so released entries must stay in order.
