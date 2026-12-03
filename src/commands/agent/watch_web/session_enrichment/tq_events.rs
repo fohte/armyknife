@@ -71,8 +71,9 @@ impl SessionEnrichmentCache {
                         plan.task_ids = linked_task_ids;
                     }
                     plan.session_ids = session_ids;
+                    let session_ids_to_invalidate = plan.session_ids.clone();
                     self.tq
-                        .invalidate_keys_with(&plan.session_ids, || {
+                        .invalidate_keys_with(&session_ids_to_invalidate, || {
                             self.pending_tq_refresh
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -188,15 +189,15 @@ mod tests {
     use super::super::test_support::{
         CacheFactory, EventRefreshHarness, blocker, cache_factory, event_refresh_harness,
         event_refresh_harness_with_unlinked_task, linked_task, metadata,
-        prime_event_refresh_harness, prime_event_refresh_harness_sessions, session,
-        session_with_branch, wait_for_refresh,
+        prime_event_refresh_harness_sessions, session, session_with_branch, wait_for_refresh,
     };
     use super::super::{
-        BlockerFetcher, CACHE_TTL, CacheRefresh, EnrichmentUpdates, FAILED_RETRY_INTERVAL,
-        FETCH_TIMEOUT, PullRequestFetcher, SessionEnrichmentCache, SessionTaskMetadata,
-        TaskMetadataFetcher, TqRefreshPlan,
+        BlockerFetcher, CACHE_TTL, CacheRefresh, EnrichmentUpdates, FETCH_TIMEOUT,
+        PullRequestFetcher, SessionEnrichmentCache, SessionTaskMetadata, TaskMetadataFetcher,
+        TqRefreshPlan,
     };
     use crate::commands::agent::watch_web::blockers::{SessionBlockerState, blocker_from_target};
+    use crate::infra::shpool::Session;
     use crate::infra::tq::{TqChangeEvent, TqChangeResource, TqEvent};
     use rstest::{fixture, rstest};
     use std::collections::{HashMap, HashSet};

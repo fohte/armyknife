@@ -280,7 +280,7 @@ fn build_event_refresh_harness(
             if !session_ids_to_refresh.is_empty() {
                 previous
                     .links
-                    .extend(metadata(session_ids_to_refresh).links);
+                    .extend(metadata(session_ids_to_refresh.clone()).links);
             }
             for task_id in &plan.task_ids {
                 if let Some(session_ids) = event_task_sessions.get(task_id) {

@@ -400,10 +400,11 @@ fn retry_tq_refresh_plan(
     pending_tq_refresh: &std::sync::Mutex<Option<TqRefreshPlan>>,
     failed_plan: Option<TqRefreshPlan>,
 ) {
-    if let Some(failed_plan) = failed_plan.filter(|plan| !plan.refresh_all) {
-        merge_pending_tq_refresh_plan(pending_tq_refresh, failed_plan);
-    } else {
-        set_full_tq_refresh_plan(pending_tq_refresh, failed_plan);
+    match failed_plan {
+        Some(failed_plan) if !failed_plan.refresh_all => {
+            merge_pending_tq_refresh_plan(pending_tq_refresh, failed_plan);
+        }
+        failed_plan => set_full_tq_refresh_plan(pending_tq_refresh, failed_plan),
     }
 }
 
