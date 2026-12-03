@@ -8,6 +8,7 @@ use super::super::types::{Session, SessionStatus};
 use crate::infra::git::{GitRepo, github_owner_and_repo};
 use crate::infra::github::{BranchPrQuery, GitHubClient, PrInfo, PrState};
 use crate::infra::notification::{Notification, merge_icon};
+use crate::shared::config::{AgentConfig, AgentStatusState};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct MergedSession {
@@ -17,11 +18,18 @@ pub(super) struct MergedSession {
 }
 
 pub(super) async fn close_merged_sessions(dry_run: bool) -> Result<usize> {
-    close_merged_sessions_with_session_reader(dry_run, list_sessions_with_bg_run_status).await
+    let agent_config = crate::shared::config::load_config()?.agent;
+    close_merged_sessions_with_session_reader(
+        dry_run,
+        &agent_config,
+        list_sessions_with_bg_run_status,
+    )
+    .await
 }
 
 pub(super) async fn close_merged_sessions_with_session_reader(
     dry_run: bool,
+    agent_config: &AgentConfig,
     read_sessions: impl FnOnce() -> Result<Vec<Session>>,
 ) -> Result<usize> {
     let sessions = read_sessions()?;
@@ -31,7 +39,7 @@ pub(super) async fn close_merged_sessions_with_session_reader(
     let mut seen_queries = HashSet::new();
 
     for session in &sessions {
-        if !is_close_eligible(session) {
+        if !is_close_eligible(session, agent_config) {
             continue;
         }
 
@@ -66,6 +74,7 @@ pub(super) async fn close_merged_sessions_with_session_reader(
         &sessions,
         &queries_by_session,
         &prs,
+        agent_config,
         dry_run,
         |args| async move { super::super::close::run(&args).await },
     );
@@ -119,17 +128,21 @@ fn branch_query_from_repository(
     })
 }
 
-fn is_close_eligible(session: &Session) -> bool {
+fn is_close_eligible(session: &Session, agent_config: &AgentConfig) -> bool {
     matches!(
         session.status,
         SessionStatus::Stopped | SessionStatus::Paused
     ) && !session.has_pending_bg_tasks()
+        && !session.agent_status.as_ref().is_some_and(|status| {
+            agent_config.status_state(&status.kind) == AgentStatusState::Waiting
+        })
 }
 
 pub(super) async fn close_merged_sessions_with<F, Fut>(
     sessions: &[Session],
     queries_by_session: &HashMap<String, BranchPrQuery>,
     prs: &HashMap<(String, String, String), Option<PrInfo>>,
+    agent_config: &AgentConfig,
     dry_run: bool,
     close: F,
 ) -> Vec<MergedSession>
@@ -140,7 +153,7 @@ where
     let candidates: Vec<_> = sessions
         .iter()
         .filter_map(|session| {
-            if !is_close_eligible(session) {
+            if !is_close_eligible(session, agent_config) {
                 return None;
             }
             let query = queries_by_session.get(&session.session_id)?;
@@ -253,6 +266,7 @@ mod tests {
     use super::*;
     use crate::infra::github::PrState;
     use crate::infra::notification::Notification;
+    use crate::shared::config::{AgentStatusConfig, AgentStatusState};
 
     fn make_session(id: &str, status: SessionStatus) -> Session {
         let timestamp: DateTime<Utc> = Utc::now();
@@ -330,13 +344,41 @@ mod tests {
             make_session("open-pr", SessionStatus::Stopped),
             make_session("closed-pr", SessionStatus::Stopped),
             make_session("no-pr", SessionStatus::Stopped),
+            make_session("waiting-agent-status", SessionStatus::Stopped),
+            make_session("done-agent-status", SessionStatus::Stopped),
         ];
+        sessions[11].agent_status = Some(crate::commands::agent::types::AgentStatus {
+            kind: "waiting_for_remote".to_string(),
+            note: "waiting for a remote task".to_string(),
+        });
+        sessions[12].agent_status = Some(crate::commands::agent::types::AgentStatus {
+            kind: "finished_for_sweep".to_string(),
+            note: "work is finished".to_string(),
+        });
         sessions[5]
             .pending_bg_task_ids
             .insert("task-id".to_string());
         sessions[6]
             .pending_bg_task_ids
             .insert(super::super::super::types::BG_RUN_PENDING_TASK_MARKER.to_string());
+
+        let agent_config = AgentConfig {
+            statuses: HashMap::from([
+                (
+                    "waiting_for_remote".to_string(),
+                    AgentStatusConfig {
+                        state: AgentStatusState::Waiting,
+                    },
+                ),
+                (
+                    "finished_for_sweep".to_string(),
+                    AgentStatusConfig {
+                        state: AgentStatusState::Done,
+                    },
+                ),
+            ]),
+            ..AgentConfig::default()
+        };
 
         let queries_by_session: HashMap<_, _> = sessions
             .iter()
@@ -361,12 +403,18 @@ mod tests {
             (query.key(), pr)
         })
         .collect();
+        let waiting_query = &queries_by_session["waiting-agent-status"];
+        let mut prs = prs;
+        prs.insert(waiting_query.key(), Some(make_pr(16, PrState::Merged)));
+        let done_query = &queries_by_session["done-agent-status"];
+        prs.insert(done_query.key(), Some(make_pr(17, PrState::Merged)));
 
         assert_eq!(
             close_merged_sessions_with(
                 &sessions,
                 &queries_by_session,
                 &prs,
+                &agent_config,
                 false,
                 |_args| async move { Ok(()) },
             )
@@ -381,6 +429,11 @@ mod tests {
                     session_id: "paused-merged".to_string(),
                     branch: "paused-merged".to_string(),
                     pr: make_pr(2, PrState::Merged),
+                },
+                MergedSession {
+                    session_id: "done-agent-status".to_string(),
+                    branch: "done-agent-status".to_string(),
+                    pr: make_pr(17, PrState::Merged),
                 },
             ],
         );
@@ -407,8 +460,13 @@ mod tests {
         })
         .collect();
         let calls = RefCell::new(Vec::new());
-        let closed =
-            close_merged_sessions_with(&sessions, &queries_by_session, &prs, false, |args| {
+        let closed = close_merged_sessions_with(
+            &sessions,
+            &queries_by_session,
+            &prs,
+            &AgentConfig::default(),
+            false,
+            |args| {
                 let calls = &calls;
                 async move {
                     let session_id = args.target.clone().unwrap_or_default();
@@ -420,8 +478,9 @@ mod tests {
                     }
                     Ok(())
                 }
-            })
-            .await;
+            },
+        )
+        .await;
 
         assert_eq!(
             (calls.into_inner(), closed),
@@ -447,14 +506,20 @@ mod tests {
         let query = &queries_by_session["merged-session"];
         let prs = HashMap::from([(query.key(), Some(make_pr(14, PrState::Merged)))]);
         let calls = RefCell::new(Vec::new());
-        let closed =
-            close_merged_sessions_with(&sessions, &queries_by_session, &prs, true, |args| {
+        let closed = close_merged_sessions_with(
+            &sessions,
+            &queries_by_session,
+            &prs,
+            &AgentConfig::default(),
+            true,
+            |args| {
                 calls
                     .borrow_mut()
                     .push((args.target, args.force, args.skip_hooks));
                 async { Ok(()) }
-            })
-            .await;
+            },
+        )
+        .await;
 
         assert_eq!((calls.into_inner(), closed), (vec![], vec![]));
     }
