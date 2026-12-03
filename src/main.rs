@@ -24,7 +24,7 @@ async fn main() {
             ) {
                 shared::run_journal::finish_success();
             } else {
-                shared::run_journal::finish_usage(2);
+                shared::run_journal::finish_usage(error.exit_code());
             }
             error.exit();
         }

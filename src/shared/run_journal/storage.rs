@@ -1,0 +1,491 @@
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+
+use super::{JournalEvent, JournalResult, RunMetadata};
+
+const MAX_JOURNAL_SIZE: usize = 1024 * 1024;
+const MAX_LINE_SIZE: usize = 4096;
+
+#[derive(Clone, Serialize)]
+pub(super) struct JournalEntry<'a> {
+    schema_version: u8,
+    /// A successful exec handoff is followed by the replacement image's start under the same PID.
+    event: JournalEvent,
+    pid: u32,
+    version: &'a str,
+    command: &'a str,
+    timestamp_ms: u128,
+    result: Option<JournalResult>,
+    exit_code: Option<i32>,
+    error_fingerprint: Option<String>,
+    is_network_error: Option<bool>,
+}
+
+pub(super) fn entry<'a>(
+    metadata: &'a RunMetadata,
+    event: JournalEvent,
+    result: Option<JournalResult>,
+    exit_code: Option<i32>,
+    error_fingerprint: Option<String>,
+    is_network_error: Option<bool>,
+) -> JournalEntry<'a> {
+    JournalEntry {
+        schema_version: 1,
+        event,
+        pid: std::process::id(),
+        version: &metadata.version,
+        command: &metadata.command,
+        timestamp_ms: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_millis()),
+        result,
+        exit_code,
+        error_fingerprint,
+        is_network_error,
+    }
+}
+
+pub(super) fn append_entry(path: &Path, entry: &JournalEntry<'_>) -> bool {
+    append_entry_with_limit(path, entry, MAX_JOURNAL_SIZE)
+}
+
+fn append_entry_with_limit(path: &Path, entry: &JournalEntry<'_>, max_size: usize) -> bool {
+    let Some(line) = serialize_entry_with_limit(entry, max_size) else {
+        return false;
+    };
+
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if fs::create_dir_all(parent).is_err() {
+        return false;
+    }
+    // Rotation replaces the journal inode, so all processes lock a stable sidecar.
+    let lock_path = path.with_extension("jsonl.lock");
+    let Ok(lock_file) = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(lock_path)
+    else {
+        return false;
+    };
+    let Some(shared_lock) = JournalLock::acquire_shared(&lock_file) else {
+        return false;
+    };
+
+    let Ok((needs_repair, needs_rotation)) = journal_needs_maintenance(path, &line, max_size)
+    else {
+        return false;
+    };
+    let mut shared_lock = Some(shared_lock);
+    if needs_repair || needs_rotation {
+        drop(shared_lock.take());
+        if let Some(_exclusive_lock) = JournalLock::try_acquire_exclusive(&lock_file) {
+            if repair_incomplete_tail(path).is_err()
+                || rotate_if_needed(path, &line, max_size).is_err()
+            {
+                return false;
+            }
+        } else if needs_repair {
+            let Some(lock) = JournalLock::acquire_shared(&lock_file) else {
+                return false;
+            };
+            if journal_has_incomplete_tail(path).unwrap_or(true) {
+                return false;
+            }
+            shared_lock = Some(lock);
+        }
+    }
+
+    let Some(_shared_lock) = shared_lock.or_else(|| JournalLock::acquire_shared(&lock_file)) else {
+        return false;
+    };
+    let Ok(mut journal) = OpenOptions::new().create(true).append(true).open(path) else {
+        return false;
+    };
+    matches!(journal.write(&line), Ok(written) if written == line.len())
+}
+
+fn serialize_entry_with_limit(entry: &JournalEntry<'_>, max_size: usize) -> Option<Vec<u8>> {
+    let mut entry = entry.clone();
+    loop {
+        let mut line = serde_json::to_vec(&entry).ok()?;
+        line.push(b'\n');
+        if line.len() < MAX_LINE_SIZE && line.len() <= max_size {
+            return Some(line);
+        }
+
+        let fingerprint = entry.error_fingerprint.as_mut()?;
+        if fingerprint.is_empty() {
+            return None;
+        }
+        *fingerprint = truncate_utf8(fingerprint, fingerprint.len() / 2);
+    }
+}
+
+fn journal_needs_maintenance(
+    path: &Path,
+    new_line: &[u8],
+    max_size: usize,
+) -> std::io::Result<(bool, bool)> {
+    let needs_repair = journal_has_incomplete_tail(path)?;
+    let existing_size = match fs::metadata(path) {
+        Ok(metadata) => metadata.len(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(error) => return Err(error),
+    };
+    let needs_rotation = existing_size.saturating_add(new_line.len() as u64) > max_size as u64;
+    Ok((needs_repair, needs_rotation))
+}
+
+fn journal_has_incomplete_tail(path: &Path) -> std::io::Result<bool> {
+    use std::io::{Seek, SeekFrom};
+
+    let mut journal = match File::open(path) {
+        Ok(journal) => journal,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let size = journal.metadata()?.len();
+    if size == 0 {
+        return Ok(false);
+    }
+
+    let mut last_byte = [0];
+    journal.seek(SeekFrom::Start(size - 1))?;
+    journal.read_exact(&mut last_byte)?;
+    Ok(last_byte[0] != b'\n')
+}
+
+fn repair_incomplete_tail(path: &Path) -> std::io::Result<()> {
+    use std::io::{Seek, SeekFrom};
+
+    let mut journal = match OpenOptions::new().read(true).write(true).open(path) {
+        Ok(journal) => journal,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let size = journal.metadata()?.len();
+    if size == 0 {
+        return Ok(());
+    }
+
+    let mut last_byte = [0];
+    journal.seek(SeekFrom::Start(size - 1))?;
+    journal.read_exact(&mut last_byte)?;
+    if last_byte[0] == b'\n' {
+        return Ok(());
+    }
+
+    let mut buffer = [0; 4096];
+    let mut end = size;
+    while end > 0 {
+        let start = end.saturating_sub(buffer.len() as u64);
+        let length = (end - start) as usize;
+        journal.seek(SeekFrom::Start(start))?;
+        journal.read_exact(&mut buffer[..length])?;
+        if let Some(last_newline) = buffer[..length].iter().rposition(|byte| *byte == b'\n') {
+            journal.set_len(start + last_newline as u64 + 1)?;
+            return Ok(());
+        }
+        end = start;
+    }
+    journal.set_len(0)
+}
+
+fn rotate_if_needed(path: &Path, new_line: &[u8], max_size: usize) -> std::io::Result<()> {
+    let existing_size = match fs::metadata(path) {
+        Ok(metadata) => metadata.len(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if existing_size.saturating_add(new_line.len() as u64) <= max_size as u64 {
+        return Ok(());
+    }
+
+    let mut existing = Vec::new();
+    File::open(path)?.read_to_end(&mut existing)?;
+    let retained = retain_recent_rows(&existing, new_line.len(), max_size);
+
+    let temporary_path = path.with_extension("jsonl.tmp");
+    let mut temporary = OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .open(&temporary_path)?;
+    temporary.write_all(&retained)?;
+    drop(temporary);
+    fs::rename(temporary_path, path)
+}
+
+fn retain_recent_rows(existing: &[u8], new_line_len: usize, max_size: usize) -> Vec<u8> {
+    let budget = (max_size / 2).saturating_sub(new_line_len);
+    let mut retained_lines = Vec::new();
+    let mut retained_size = 0;
+    for line in existing.split_inclusive(|byte| *byte == b'\n').rev() {
+        if retained_size.saturating_add(line.len()) > budget {
+            break;
+        }
+        retained_lines.push(line);
+        retained_size += line.len();
+    }
+    let mut retained = Vec::with_capacity(retained_size);
+    for line in retained_lines.into_iter().rev() {
+        retained.extend_from_slice(line);
+    }
+    retained
+}
+
+fn truncate_utf8(value: &str, max_bytes: usize) -> String {
+    if value.len() <= max_bytes {
+        return value.to_owned();
+    }
+    let mut boundary = max_bytes;
+    while !value.is_char_boundary(boundary) {
+        boundary -= 1;
+    }
+    value[..boundary].to_owned()
+}
+
+struct JournalLock<'a>(&'a File);
+
+impl<'a> JournalLock<'a> {
+    fn acquire_shared(file: &'a File) -> Option<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            // SAFETY: `file` remains open for the lifetime of the lock.
+            loop {
+                if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH) } == 0 {
+                    return Some(Self(file));
+                }
+                let error = std::io::Error::last_os_error();
+                if error.kind() != std::io::ErrorKind::Interrupted {
+                    return None;
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        Some(Self(file))
+    }
+
+    fn try_acquire_exclusive(file: &'a File) -> Option<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            // SAFETY: `file` remains open for the lifetime of the lock.
+            loop {
+                if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                    return Some(Self(file));
+                }
+                if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                    return None;
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        Some(Self(file))
+    }
+}
+
+impl Drop for JournalLock<'_> {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            // SAFETY: the descriptor belongs to `self.0` and is still open.
+            unsafe {
+                libc::flock(self.0.as_raw_fd(), libc::LOCK_UN);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::{self, OpenOptions};
+
+    use rstest::{fixture, rstest};
+    use tempfile::TempDir;
+
+    use super::super::{JournalEvent, JournalResult, RunMetadata};
+    use super::{JournalLock, append_entry_with_limit, entry};
+
+    #[fixture]
+    fn tempdir() -> TempDir {
+        TempDir::new().expect("temporary directory should be created")
+    }
+
+    fn metadata(state_dir: &TempDir, command: &str) -> RunMetadata {
+        RunMetadata {
+            command: command.to_owned(),
+            version: "0.0.0".to_owned(),
+            journal_path: state_dir.path().join("run-journal.jsonl"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    fn defers_rotation_but_appends_when_another_writer_holds_a_shared_lock(tempdir: TempDir) {
+        let old = metadata(&tempdir, "sample old");
+        let history_rows = (0..5)
+            .map(|index| {
+                let history = metadata(&tempdir, &format!("sample row {index}"));
+                [
+                    serde_json::to_vec(&entry(
+                        &history,
+                        JournalEvent::Start,
+                        None,
+                        None,
+                        None,
+                        None,
+                    ))
+                    .expect("history row should serialize"),
+                    vec![b'\n'],
+                ]
+                .concat()
+            })
+            .collect::<Vec<_>>();
+        let current = metadata(&tempdir, "sample row 5");
+        let current_entry = entry(&current, JournalEvent::Start, None, None, None, None);
+        let current_line = [
+            serde_json::to_vec(&current_entry).expect("new row should serialize"),
+            vec![b'\n'],
+        ]
+        .concat();
+        fs::write(&old.journal_path, history_rows.concat()).expect("old rows should be written");
+        let max_size = current_line.len() * 4;
+        let lock_path = old.journal_path.with_extension("jsonl.lock");
+        let lock_file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(lock_path)
+            .expect("lock file should open");
+        let shared_lock =
+            JournalLock::acquire_shared(&lock_file).expect("shared lock should be acquired");
+        let append_result = append_entry_with_limit(&old.journal_path, &current_entry, max_size);
+        drop(shared_lock);
+
+        let next = metadata(&tempdir, "sample row 6");
+        let next_entry = entry(&next, JournalEvent::Start, None, None, None, None);
+        let next_line = [
+            serde_json::to_vec(&next_entry).expect("next row should serialize"),
+            vec![b'\n'],
+        ]
+        .concat();
+        let next_append_result = append_entry_with_limit(&old.journal_path, &next_entry, max_size);
+
+        assert_eq!(
+            (
+                append_result,
+                next_append_result,
+                fs::read(&old.journal_path).expect("journal should be readable"),
+            ),
+            (true, true, [current_line, next_line].concat(),),
+        );
+    }
+
+    #[rstest]
+    fn rotates_old_rows_and_keeps_the_recent_valid_row(tempdir: TempDir) {
+        let old = metadata(&tempdir, "sample old");
+        let history_rows = (0..5)
+            .map(|index| {
+                let history = metadata(&tempdir, &format!("sample row {index}"));
+                [
+                    serde_json::to_vec(&entry(
+                        &history,
+                        JournalEvent::Start,
+                        None,
+                        None,
+                        None,
+                        None,
+                    ))
+                    .expect("history row should serialize"),
+                    vec![b'\n'],
+                ]
+                .concat()
+            })
+            .collect::<Vec<_>>();
+        let recent_line = history_rows
+            .last()
+            .cloned()
+            .expect("history should have a recent row");
+        let current = metadata(&tempdir, "sample row 5");
+        let current_entry = entry(&current, JournalEvent::Start, None, None, None, None);
+        let current_line = [
+            serde_json::to_vec(&current_entry).expect("new row should serialize"),
+            vec![b'\n'],
+        ]
+        .concat();
+        fs::write(&old.journal_path, history_rows.concat()).expect("old rows should be written");
+        let max_size = recent_line.len() * 4;
+
+        assert_eq!(
+            (
+                append_entry_with_limit(&old.journal_path, &current_entry, max_size),
+                append_entry_with_limit(&old.journal_path, &current_entry, max_size),
+                fs::read(&old.journal_path).expect("journal should be readable"),
+            ),
+            (
+                true,
+                true,
+                [recent_line, current_line.clone(), current_line].concat(),
+            ),
+        );
+    }
+
+    #[rstest]
+    fn removes_an_incomplete_tail_before_appending(tempdir: TempDir) {
+        let previous = metadata(&tempdir, "sample previous");
+        let current = metadata(&tempdir, "sample current");
+        let previous_line = [
+            serde_json::to_vec(&entry(
+                &previous,
+                JournalEvent::Start,
+                None,
+                None,
+                None,
+                None,
+            ))
+            .expect("previous row should serialize"),
+            vec![b'\n'],
+        ]
+        .concat();
+        let current_entry = entry(
+            &current,
+            JournalEvent::Finish,
+            Some(JournalResult::Error),
+            Some(1),
+            Some("interrupted".to_owned()),
+            Some(false),
+        );
+        let current_line = [
+            serde_json::to_vec(&current_entry).expect("new row should serialize"),
+            vec![b'\n'],
+        ]
+        .concat();
+        fs::write(
+            &previous.journal_path,
+            [previous_line.clone(), b"{\"partial\"".to_vec()].concat(),
+        )
+        .expect("incomplete journal tail should be written");
+
+        assert_eq!(
+            (
+                append_entry_with_limit(
+                    &previous.journal_path,
+                    &current_entry,
+                    previous_line.len() + current_line.len(),
+                ),
+                fs::read(&previous.journal_path).expect("journal should be readable"),
+            ),
+            (true, [previous_line, current_line].concat()),
+        );
+    }
+}
