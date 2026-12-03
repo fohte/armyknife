@@ -8,7 +8,7 @@ strip = "symbols"
 
 [package]
 name = "armyknife"
-version = "0.1.1083"
+version = "0.1.1086"
 edition = "2024"
 build = "build.rs"
 authors = ["Hayato Kawai <fohte.hk@gmail.com>"]
@@ -46,9 +46,9 @@ indoc = "=2.0.8"
 lazy-regex = "=3.6.2"
 libc = "=0.2.191"
 memchr = "=2.8.3"
-regex = "=1.13.1"
+regex = "=1.13.2"
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
-zstd = "=0.14.4"
+zstd = "=0.14.5"
 rusqlite_migration = "=2.9.0"
 self_update = { version = "=0.44.0", features = ["reqwest", "rustls", "compression-flate2"], default-features = false }
 schemars = { version = "=1.2.3", optional = true }
@@ -60,7 +60,7 @@ shlex = "=2.0.1"
 similar = "=3.2.1"
 tempfile = "=3.27.0"
 termimad = "=0.35.5"
-toml_edit = "=0.25.19"
+toml_edit = "=0.25.21"
 thiserror = "=2.0.21"
 unicode-width = "=0.2.3"
 indicatif = "=0.18.6"

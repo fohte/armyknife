@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.1.1086](https://github.com/fohte/armyknife/compare/v0.1.1085...v0.1.1086) (2026-12-03)
+
+
+### Dependencies
+
+* update rust crate toml_edit to v0.25.21 ([#2622](https://github.com/fohte/armyknife/issues/2622)) ([43cc496](https://github.com/fohte/armyknife/commit/43cc4962210d61f5970bb2ea9abb3306f5c0b202))
+* update rust crate zstd to v0.14.5 ([#2626](https://github.com/fohte/armyknife/issues/2626)) ([b0ce682](https://github.com/fohte/armyknife/commit/b0ce682f9c350178263db6529bb8cde46c561e0e))
+
+## [0.1.1085](https://github.com/fohte/armyknife/compare/v0.1.1084...v0.1.1085) (2026-12-03)
+
+
+### Bug Fixes
+
+* **release:** skip uploads for untested commits ([#2623](https://github.com/fohte/armyknife/issues/2623)) ([c27ceba](https://github.com/fohte/armyknife/commit/c27ceba2e79ff035f60b6d73b6e75ce50af70656))
+
+## [0.1.1084](https://github.com/fohte/armyknife/compare/v0.1.1083...v0.1.1084) (2026-12-03)
+
+
+### Dependencies
+
+* update rust crate regex to v1.13.2 ([#2618](https://github.com/fohte/armyknife/issues/2618)) ([974ee02](https://github.com/fohte/armyknife/commit/974ee02b2dfdaddbed11deeb91218a696df0b76a))
+
 ## [0.1.1083](https://github.com/fohte/armyknife/compare/v0.1.1082...v0.1.1083) (2026-12-03)
 
 
