@@ -550,7 +550,7 @@ mod tests {
             _session: &'a Session,
             _keep_worktree: bool,
             _stop_and_close: bool,
-            _close_children: bool,
+            _close_children: Option<bool>,
             _discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
         ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + 'a>> {
             Box::pin(async { Ok(()) })

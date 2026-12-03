@@ -200,6 +200,8 @@ struct SessionView {
     is_paused: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     is_ended: Option<bool>,
+    #[serde(skip_serializing_if = "is_false")]
+    is_archived: bool,
     activity_status: SessionActivityStatus,
     waiting_reason: Option<String>,
     waiting_for_background_tasks: bool,
@@ -287,6 +289,10 @@ pub(super) struct SessionSnapshot {
 
 fn is_zero(value: &usize) -> bool {
     *value == 0
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 pub(super) async fn session_vibe_modes(
@@ -784,6 +790,7 @@ async fn list_sessions<S: SessionSource>(
                 ),
                 is_paused: session.status == SessionStatus::Paused,
                 is_ended: (session.status == SessionStatus::Ended).then_some(true),
+                is_archived: session.archived_at.is_some(),
                 activity_status: if matches!(
                     display_status,
                     DisplayStatus::Running | DisplayStatus::Background
@@ -4064,6 +4071,7 @@ mod tests {
     async fn ended_folded_todos_remain_in_the_session_feed(mut source: TestSessionSource) {
         source.sessions.clear();
         source.all_sessions[0].status = SessionStatus::Ended;
+        source.all_sessions[0].archived_at = Some(Utc.timestamp_opt(1_100, 0).unwrap());
         source.folded_todo_summaries.insert(
             "child-session".to_string(),
             FoldedTodoSummary {
@@ -4096,6 +4104,7 @@ mod tests {
         expected["sessions"][0]["todoLaterTitle"] = serde_json::json!("Check the alert sound");
         expected["sessions"][0]["preview"] = serde_json::json!("Check the alert sound");
         expected["sessions"][0]["isEnded"] = serde_json::json!(true);
+        expected["sessions"][0]["isArchived"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }

@@ -235,7 +235,7 @@ pub(super) trait ActionRuntime: Send + Sync {
         session: &'a Session,
         keep_worktree: bool,
         stop_and_close: bool,
-        close_children: bool,
+        close_children: Option<bool>,
         discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
     fn merge_pull_request<'a>(
@@ -863,7 +863,7 @@ mod tests {
             session: &'a Session,
             keep_worktree: bool,
             stop_and_close: bool,
-            close_children: bool,
+            close_children: Option<bool>,
             discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
         ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
             let close_error = self.close_error.lock().unwrap().clone();
@@ -875,8 +875,8 @@ mod tests {
                 "keepWorktree": keep_worktree,
                 "stopAndClose": stop_and_close,
             });
-            if close_children {
-                call["closeChildren"] = json!(true);
+            if let Some(close_children) = close_children {
+                call["closeChildren"] = json!(close_children);
             }
             if let Some(discard) = discard {
                 call["discard"] = serde_json::to_value(discard).unwrap();
@@ -2661,6 +2661,67 @@ mod tests {
                 }] }),
                 normalize_session(session),
             ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn close_rejects_an_unselected_choice_when_living_children_exist(
+        action_context: ActionContext,
+    ) {
+        action_context.save_session(&session("sample-session"));
+        let mut child = session("sample-child");
+        child.ancestor_session_ids = vec!["sample-session".to_string()];
+        action_context.save_session(&child);
+
+        let response = action_context
+            .router()
+            .oneshot(post_empty("/sessions/sample-session/close"))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            response_snapshot(response, &action_context).await,
+            json!({
+                "status": StatusCode::BAD_REQUEST.as_u16(),
+                "body": {
+                    "error": "Choose whether to close these sessions with `--children close` or leave them running with `--children keep`",
+                },
+                "calls": [],
+            }),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn close_forwards_an_explicit_keep_children_choice(action_context: ActionContext) {
+        action_context.save_session(&session("sample-session"));
+        let mut child = session("sample-child");
+        child.ancestor_session_ids = vec!["sample-session".to_string()];
+        action_context.save_session(&child);
+
+        let response = action_context
+            .router()
+            .oneshot(post(
+                "/sessions/sample-session/close",
+                json!({ "closeChildren": false }),
+            ))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            response_snapshot(response, &action_context).await,
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true },
+                "calls": [{
+                    "kind": "close",
+                    "sessionId": "sample-session",
+                    "keepWorktree": false,
+                    "stopAndClose": false,
+                    "closeChildren": false,
+                }],
+            }),
         );
     }
 

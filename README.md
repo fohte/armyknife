@@ -850,7 +850,7 @@ The command sends Ctrl+D and waits up to five seconds for the agent to exit, the
 
 If a session has no tmux pane information, close marks it ended without sending input to or stopping a process. Unless the session is paused or `--force` is passed, close still checks for active work and recent activity first.
 
-When a session target has living direct children, `a agent close` lists them and requires `--children close` or `--children keep`. `close` recursively closes those children; `keep` closes only the target. Omitting the choice exits with an error. No choice is needed when there are no living direct children.
+When closing a session would leave living direct children behind, `a agent close` lists them and requires `--children close` or `--children keep`. For example, `a agent close <session-id> --children close` also closes their living descendants; `a agent close <session-id> --children keep` closes only the target. Worktree targets use the same choice for children outside the worktree. Omitting the choice exits with an error, and no choice is needed when the target has no living children to leave behind.
 
 An orphaned Codex session without tmux pane information can also be closed without `--force` after the auto-pause timeout has elapsed and the app-server confirms its thread is unloaded and has no rollout.
 

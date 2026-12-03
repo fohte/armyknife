@@ -78,7 +78,7 @@ pub(crate) async fn close_session_value_from_watch_web(
     session: &Session,
     keep_worktree: bool,
     stop_and_close: bool,
-    close_children: bool,
+    close_children: Option<bool>,
     discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
 ) -> Result<()> {
     let mut closed_children = Vec::new();
@@ -98,14 +98,23 @@ async fn close_session_value_from_watch_web_with_children(
     session: &Session,
     keep_worktree: bool,
     stop_and_close: bool,
-    close_children: bool,
+    close_children: Option<bool>,
     discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
     closed_children: &mut Vec<String>,
 ) -> Result<()> {
-    if close_children {
+    let descendants = match close_children {
+        None => {
+            let all_sessions = super::super::store::list_all_sessions()?;
+            plan_children_to_close(session, &all_sessions, None, &mut io::sink())?
+        }
+        Some(false) => Vec::new(),
+        Some(true) => {
+            let all_sessions = super::super::store::list_all_sessions()?;
+            living_descendants(session, &all_sessions, &HashSet::new())
+        }
+    };
+    if !descendants.is_empty() {
         super::validate_close_session(session, false, stop_and_close)?;
-        let all_sessions = super::super::store::list_all_sessions()?;
-        let descendants = living_descendants(session, &all_sessions, &HashSet::new());
         close_descendants(
             session,
             descendants,
@@ -114,8 +123,14 @@ async fn close_session_value_from_watch_web_with_children(
             |sessions| validate_close_sessions(sessions, false, stop_and_close),
             |child| {
                 Box::pin(async move {
-                    close_session_value_from_watch_web(&child, false, stop_and_close, false, None)
-                        .await
+                    close_session_value_from_watch_web(
+                        &child,
+                        false,
+                        stop_and_close,
+                        Some(false),
+                        None,
+                    )
+                    .await
                 })
             },
         )

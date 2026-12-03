@@ -40,7 +40,7 @@ pub(crate) async fn close_from_watch_web(
     session: &Session,
     keep_worktree: bool,
     stop_and_close: bool,
-    close_children: bool,
+    close_children: Option<bool>,
     discard: Option<worktree_delete::discard::ConfirmedDiscard>,
 ) -> Result<()> {
     session_close::close_session_value_from_watch_web(
@@ -52,6 +52,16 @@ pub(crate) async fn close_from_watch_web(
     )
     .await
 }
+
+pub(crate) fn has_living_direct_children(session: &Session, sessions: &[Session]) -> bool {
+    children::has_living_direct_children(session, sessions)
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "Choose whether to close these sessions with `--children close` or leave them running with `--children keep`"
+)]
+pub(crate) struct CloseChildrenChoiceRequired;
 
 #[derive(Args, Clone, Default, PartialEq, Eq)]
 pub struct CloseArgs {
@@ -367,7 +377,7 @@ fn prepare_close_session<'a, R: CloseRuntime>(
     runtime: &R,
 ) -> Result<Option<SessionClosePlan<'a>>> {
     let Some(tmux_info) = session.tmux_info.as_ref() else {
-        return orphan::prepare_session_without_tmux_info(session, force, stop_and_close, runtime);
+        return orphan::prepare_session_without_tmux_info(session, force, runtime);
     };
     if !runtime.pane_exists(tmux_info)? {
         return Ok(None);

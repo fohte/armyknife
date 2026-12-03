@@ -16,6 +16,10 @@ fn living_direct_children(session: &Session, sessions: &[Session]) -> Vec<Sessio
         .collect()
 }
 
+pub(super) fn has_living_direct_children(session: &Session, sessions: &[Session]) -> bool {
+    !living_direct_children(session, sessions).is_empty()
+}
+
 pub(super) fn plan_children_to_close(
     session: &Session,
     sessions: &[Session],
@@ -27,6 +31,63 @@ pub(super) fn plan_children_to_close(
         return Ok(Vec::new());
     }
     Ok(living_descendants(session, sessions, &HashSet::new()))
+}
+
+pub(super) fn plan_worktree_children_to_close(
+    target_sessions: &[Session],
+    sessions: &[Session],
+    choice: Option<CloseChildrenChoice>,
+    writer: &mut impl Write,
+) -> Result<Vec<Session>> {
+    let target_session_ids = target_sessions
+        .iter()
+        .map(|session| session.session_id.clone())
+        .collect::<HashSet<_>>();
+    let parents_with_external_children = target_sessions
+        .iter()
+        .filter_map(|parent| {
+            let children = living_direct_children(parent, sessions)
+                .into_iter()
+                .filter(|child| !target_session_ids.contains(&child.session_id))
+                .collect::<Vec<_>>();
+            (!children.is_empty()).then_some((parent, children))
+        })
+        .collect::<Vec<_>>();
+
+    for (parent, children) in &parents_with_external_children {
+        write_living_children(parent, children, writer)?;
+    }
+    if parents_with_external_children.is_empty() {
+        return Ok(Vec::new());
+    }
+    match choice {
+        None => Err(super::CloseChildrenChoiceRequired.into()),
+        Some(CloseChildrenChoice::Keep) => Ok(Vec::new()),
+        Some(CloseChildrenChoice::Close) => {
+            let mut descendants_by_id = std::collections::HashMap::new();
+            for (_, children) in parents_with_external_children {
+                for child in children {
+                    descendants_by_id
+                        .entry(child.session_id.clone())
+                        .or_insert_with(|| child.clone());
+                    for descendant in living_descendants(&child, sessions, &HashSet::new()) {
+                        descendants_by_id
+                            .entry(descendant.session_id.clone())
+                            .or_insert(descendant);
+                    }
+                }
+            }
+            let mut descendants = descendants_by_id.into_values().collect::<Vec<_>>();
+            descendants.sort_by(|left, right| {
+                right
+                    .ancestor_session_ids
+                    .len()
+                    .cmp(&left.ancestor_session_ids.len())
+                    .then_with(|| left.session_id.cmp(&right.session_id))
+            });
+            Ok(descendants)
+        }
+    }
 }
 
 pub(super) fn living_descendants(
@@ -172,9 +233,7 @@ fn select_children_to_close(
     }
     write_living_children(session, children, writer)?;
     match choice {
-        None => anyhow::bail!(
-            "Choose whether to close these sessions with `--children close` or leave them running with `--children keep`"
-        ),
+        None => Err(super::CloseChildrenChoiceRequired.into()),
         Some(CloseChildrenChoice::Close) => Ok(children.to_vec()),
         Some(CloseChildrenChoice::Keep) => Ok(Vec::new()),
     }
@@ -374,6 +433,132 @@ mod tests {
                 expected_closed.clone(),
                 expected_closed,
                 expected_output.to_string(),
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::requires_a_choice(
+        None,
+        true,
+        Err(
+            "Choose whether to close these sessions with `--children close` or leave them running with `--children keep`"
+        ),
+        "Session `worktree-parent` has living direct children:\n  - external-child (stopped)\n"
+    )]
+    #[case::keeps_external_children(
+        Some(CloseChildrenChoice::Keep),
+        true,
+        Ok(vec![]),
+        "Session `worktree-parent` has living direct children:\n  - external-child (stopped)\n",
+    )]
+    #[case::closes_external_descendants(
+        Some(CloseChildrenChoice::Close),
+        true,
+        Ok(vec!["external-grandchild", "external-child"]),
+        "Session `worktree-parent` has living direct children:\n  - external-child (stopped)\n",
+    )]
+    #[case::does_not_require_a_choice_without_external_children(
+        None,
+        false,
+        Ok(vec![]),
+        "",
+    )]
+    fn plans_children_of_worktree_sessions(
+        #[case] choice: Option<CloseChildrenChoice>,
+        #[case] has_external_children: bool,
+        #[case] expected: std::result::Result<Vec<&str>, &str>,
+        #[case] expected_output: &str,
+        mut session: Session,
+    ) {
+        session.session_id = "worktree-parent".to_string();
+        let worktree_child = descendant("worktree-child", &["worktree-parent"]);
+        let mut sessions = vec![session.clone(), worktree_child.clone()];
+        if has_external_children {
+            sessions.push(descendant("external-child", &["worktree-parent"]));
+            sessions.push(descendant(
+                "external-grandchild",
+                &["worktree-parent", "external-child"],
+            ));
+            let mut ended_child = descendant("ended-child", &["worktree-parent"]);
+            ended_child.status = SessionStatus::Ended;
+            sessions.push(ended_child);
+            let mut archived_child = descendant("archived-child", &["worktree-parent"]);
+            archived_child.archived_at = Some(Utc::now());
+            sessions.push(archived_child);
+        }
+        let target_sessions = vec![session, worktree_child];
+        let mut output = Vec::new();
+
+        let actual =
+            plan_worktree_children_to_close(&target_sessions, &sessions, choice, &mut output)
+                .map(|planned| {
+                    planned
+                        .into_iter()
+                        .map(|child| child.session_id)
+                        .collect::<Vec<_>>()
+                })
+                .map_err(|error| error.to_string());
+        let expected = expected
+            .map(|ids| ids.into_iter().map(str::to_string).collect::<Vec<_>>())
+            .map_err(str::to_string);
+
+        assert_eq!(
+            (
+                actual,
+                String::from_utf8(output).expect("the output is valid UTF-8"),
+            ),
+            (expected, expected_output.to_string()),
+        );
+    }
+
+    #[rstest]
+    fn includes_target_descendants_once_when_closing_an_external_child(mut session: Session) {
+        session.session_id = "worktree-parent".to_string();
+        let target_descendant = descendant(
+            "worktree-descendant",
+            &["worktree-parent", "external-child"],
+        );
+        let external_child = descendant("external-child", &["worktree-parent"]);
+        let external_grandchild = descendant(
+            "external-grandchild",
+            &["worktree-parent", "external-child", "worktree-descendant"],
+        );
+        let target_sessions = vec![session.clone(), target_descendant.clone()];
+        let sessions = vec![
+            session,
+            target_descendant,
+            external_child,
+            external_grandchild,
+        ];
+        let mut output = Vec::new();
+
+        let actual = plan_worktree_children_to_close(
+            &target_sessions,
+            &sessions,
+            Some(CloseChildrenChoice::Close),
+            &mut output,
+        )
+        .map(|planned| {
+            planned
+                .into_iter()
+                .map(|child| child.session_id)
+                .collect::<Vec<_>>()
+        });
+
+        assert_eq!(
+            (
+                actual,
+                String::from_utf8(output).expect("the output is valid UTF-8"),
+            ),
+            (
+                Ok(vec![
+                    "external-grandchild".to_string(),
+                    "worktree-descendant".to_string(),
+                    "external-child".to_string(),
+                ]),
+                "Session `worktree-parent` has living direct children:\n  - external-child (stopped)\n"
+                    .to_string(),
             ),
         );
     }

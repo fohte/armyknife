@@ -1,9 +1,11 @@
 use std::future::Future;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
 use super::child;
+use super::children::plan_worktree_children_to_close;
 use super::{CloseArgs, CloseRuntime, Engine, EnvVars, LiveCloseRuntime, Session, SessionStatus};
 use super::{prepare_close_session, worktree_delete};
 use crate::infra::git::GitRepo;
@@ -19,6 +21,17 @@ pub(super) async fn close_worktree(
     }
     let sessions = super::super::store::list_sessions()?;
     let matching_sessions = select_worktree_sessions(&sessions, worktree_root);
+    child::ensure_target_sessions(&matching_sessions, child_parent_session_id)?;
+    let target_sessions = matching_sessions
+        .iter()
+        .map(|session| (*session).clone())
+        .collect::<Vec<_>>();
+    plan_worktree_children_to_close(
+        &target_sessions,
+        &super::super::store::list_all_sessions()?,
+        args.children,
+        &mut io::stderr(),
+    )?;
     let caller_pane_id = if !matching_sessions.is_empty() {
         crate::shared::caller_pane::resolve_caller_pane_id()
     } else {
@@ -38,9 +51,45 @@ pub(super) async fn close_worktree(
         caller_pane_id: caller_pane_id.as_deref(),
     };
     let skip_hooks = args.skip_hooks;
-    close_worktree_with(
+    let child_args = args.clone();
+    let child_close_pane_id = caller_pane_id.clone();
+    close_worktree_with_children(
         context,
         refuse_current_session,
+        move |latest_target_sessions| {
+            let args = child_args.clone();
+            async move {
+                let all_sessions = super::super::store::list_all_sessions()?;
+                let planned_children = match plan_worktree_children_to_close(
+                    &latest_target_sessions,
+                    &all_sessions,
+                    args.children,
+                    &mut io::sink(),
+                ) {
+                    Ok(children) => children,
+                    Err(error)
+                        if error
+                            .downcast_ref::<super::CloseChildrenChoiceRequired>()
+                            .is_some() =>
+                    {
+                        plan_worktree_children_to_close(
+                            &latest_target_sessions,
+                            &all_sessions,
+                            args.children,
+                            &mut io::stderr(),
+                        )?
+                    }
+                    Err(error) => return Err(error),
+                };
+                close_planned_children(
+                    planned_children,
+                    &latest_target_sessions,
+                    child_close_pane_id.as_deref(),
+                    &args,
+                )
+                .await
+            }
+        },
         worktree_delete::prepare(
             worktree_root,
             args.force,
@@ -64,7 +113,10 @@ pub(super) async fn close_worktree(
 }
 
 pub(crate) async fn close_worktree_path(worktree_path: &Path) -> Result<()> {
-    let args = CloseArgs::default();
+    let args = CloseArgs {
+        children: Some(super::CloseChildrenChoice::Keep),
+        ..CloseArgs::default()
+    };
     close_worktree(worktree_path, &args, true, None).await
 }
 
@@ -121,44 +173,126 @@ async fn close_worktree_with<P, F>(
 where
     F: Future<Output = Result<()>>,
 {
+    close_worktree_with_children(
+        context,
+        refuse_current_session,
+        |_| std::future::ready(Ok::<_, anyhow::Error>(std::collections::HashSet::new())),
+        prepare,
+        validate_session,
+        load_session,
+        close_session,
+        remove_worktree,
+    )
+    .await
+}
+
+async fn close_worktree_with_children<P, F, C, Cfut>(
+    context: WorktreeCloseContext<'_>,
+    refuse_current_session: bool,
+    close_children: C,
+    prepare: impl Future<Output = Result<P>>,
+    mut validate_session: impl FnMut(&Session, bool, Option<&str>) -> Result<()>,
+    mut load_session: impl FnMut(&str) -> Result<Option<Session>>,
+    mut close_session: impl FnMut(&Session, bool, Option<&str>) -> Result<()>,
+    remove_worktree: impl FnOnce(P) -> F,
+) -> Result<()>
+where
+    F: Future<Output = Result<()>>,
+    C: FnOnce(Vec<Session>) -> Cfut,
+    Cfut: Future<Output = Result<std::collections::HashSet<String>>>,
+{
     validate_worktree_sessions(
         context.sessions,
         &context,
         refuse_current_session,
         &mut validate_session,
     )?;
-    close_with_worktree_plan(
-        prepare,
-        || {
-            let mut refreshed_sessions = Vec::with_capacity(context.sessions.len());
-            for session in context.sessions {
-                let latest_session = load_session(&session.session_id)?.with_context(|| {
-                    format!(
-                        "Could not reload agent session `{}` after worktree confirmation",
-                        session.session_id
-                    )
-                })?;
-                if path_is_within_worktree(&latest_session.cwd, context.worktree_root) {
-                    refreshed_sessions.push(latest_session);
-                }
-            }
-            let refreshed_session_refs = refreshed_sessions.iter().collect::<Vec<&Session>>();
-            validate_worktree_sessions(
-                &refreshed_session_refs,
-                &context,
-                refuse_current_session,
-                &mut validate_session,
-            )?;
-            close_worktree_sessions(
-                &refreshed_sessions,
-                context.args.force,
-                context.caller_pane_id,
-                &mut close_session,
+    let plan = prepare.await?;
+    let mut refreshed_sessions = Vec::with_capacity(context.sessions.len());
+    for session in context.sessions {
+        let latest_session = load_session(&session.session_id)?.with_context(|| {
+            format!(
+                "Could not reload agent session `{}` after worktree confirmation",
+                session.session_id
             )
-        },
-        remove_worktree,
-    )
-    .await
+        })?;
+        if path_is_within_worktree(&latest_session.cwd, context.worktree_root) {
+            refreshed_sessions.push(latest_session);
+        }
+    }
+    let refreshed_session_refs = refreshed_sessions.iter().collect::<Vec<&Session>>();
+    validate_worktree_sessions(
+        &refreshed_session_refs,
+        &context,
+        refuse_current_session,
+        &mut validate_session,
+    )?;
+    let closed_target_sessions = close_children(refreshed_sessions.clone()).await?;
+    let remaining_sessions = refreshed_sessions
+        .iter()
+        .filter(|session| !closed_target_sessions.contains(&session.session_id))
+        .cloned()
+        .collect::<Vec<_>>();
+    close_worktree_sessions(
+        &remaining_sessions,
+        context.args.force,
+        context.caller_pane_id,
+        &mut close_session,
+    )?;
+    remove_worktree(plan).await
+}
+
+async fn close_planned_children(
+    children: Vec<Session>,
+    target_sessions: &[Session],
+    current_pane_id: Option<&str>,
+    args: &CloseArgs,
+) -> Result<std::collections::HashSet<String>> {
+    let mut closed_children = Vec::new();
+    let mut closed_target_sessions = std::collections::HashSet::new();
+    let target_session_ids = target_sessions
+        .iter()
+        .map(|session| session.session_id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    for child_session in children {
+        let session_id = child_session.session_id.clone();
+        if target_session_ids.contains(session_id.as_str()) {
+            let will_close = child_session.tmux_info.is_none()
+                || should_gracefully_close_worktree_session(&child_session, current_pane_id);
+            if will_close {
+                if let Err(error) = close_validated_worktree_session_with_runtime(
+                    &child_session,
+                    args.force,
+                    current_pane_id,
+                    &LiveCloseRuntime,
+                ) {
+                    return super::children::include_closed_children_context(
+                        Err(error.context(format!("Failed to close child session `{session_id}`"))),
+                        &closed_children,
+                    );
+                }
+                closed_target_sessions.insert(session_id.clone());
+                closed_children.push(session_id);
+            }
+            continue;
+        }
+        let mut child_args = args.clone();
+        child_args.target = Some(session_id.clone());
+        child_args.child = false;
+        child_args.children = None;
+        child_args.keep_worktree = false;
+
+        if let Err(error) =
+            super::session_close::close_session_value(&child_session, &child_args, None).await
+        {
+            return super::children::include_closed_children_context(
+                Err(error.context(format!("Failed to close child session `{session_id}`"))),
+                &closed_children,
+            );
+        }
+        closed_children.push(session_id);
+    }
+    Ok(closed_target_sessions)
 }
 
 fn validate_worktree_sessions(
@@ -924,6 +1058,88 @@ mod tests {
                         .to_string()
                 ),
                 vec![],
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn does_not_close_a_target_session_twice_after_child_selection() {
+        let first_session = session();
+        let mut second_session = session();
+        second_session.session_id = "session-2".to_string();
+        let sessions = [first_session, second_session];
+        let session_refs = sessions.iter().collect::<Vec<_>>();
+        let args = CloseArgs::default();
+        let calls = RefCell::new(Vec::new());
+        let context = WorktreeCloseContext {
+            args: &args,
+            sessions: &session_refs,
+            worktree_root: Path::new("/tmp/test-repo"),
+            child_parent_session_id: None,
+            caller_session_id: None,
+            caller_pane_id: None,
+        };
+
+        let result = close_worktree_with_children(
+            context,
+            false,
+            |latest_sessions| {
+                let calls = &calls;
+                async move {
+                    calls.borrow_mut().push(format!(
+                        "close selected descendants: {}",
+                        latest_sessions
+                            .iter()
+                            .map(|session| session.session_id.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    ));
+                    Ok(std::collections::HashSet::from(["session-2".to_string()]))
+                }
+            },
+            async {
+                calls.borrow_mut().push("prepare".to_string());
+                Ok::<(), anyhow::Error>(())
+            },
+            |session, _, _| {
+                calls
+                    .borrow_mut()
+                    .push(format!("validate {}", session.session_id));
+                Ok(())
+            },
+            |session_id| load_candidate_session(&session_refs, session_id),
+            |session, _, _| {
+                calls
+                    .borrow_mut()
+                    .push(format!("close {}", session.session_id));
+                Ok(())
+            },
+            |_| async {
+                calls.borrow_mut().push("remove worktree".to_string());
+                Ok(())
+            },
+        )
+        .await;
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                calls.into_inner(),
+            ),
+            (
+                Ok(()),
+                vec![
+                    "validate session-1".to_string(),
+                    "validate session-2".to_string(),
+                    "prepare".to_string(),
+                    "load session-1".to_string(),
+                    "load session-2".to_string(),
+                    "validate session-1".to_string(),
+                    "validate session-2".to_string(),
+                    "close selected descendants: session-1, session-2".to_string(),
+                    "close session-1".to_string(),
+                    "remove worktree".to_string(),
+                ],
             ),
         );
     }
