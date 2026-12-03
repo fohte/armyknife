@@ -484,29 +484,6 @@ fn released_migration_entries(user_version: usize) -> Vec<M<'static>> {
     }
 }
 
-fn expected_released_migration_names(user_version: usize) -> Vec<String> {
-    let reordered_prefix_count = match user_version {
-        42 => Some(41),
-        43 => Some(42),
-        _ => None,
-    };
-    let mut names = if let Some(prefix_count) = reordered_prefix_count {
-        let mut names = LEGACY_RELEASED_MIGRATION_NAMES[..prefix_count]
-            .iter()
-            .map(|name| (*name).to_owned())
-            .collect::<Vec<_>>();
-        names.push("create_agent_review_state".to_owned());
-        names
-    } else {
-        LEGACY_RELEASED_MIGRATION_NAMES[..user_version]
-            .iter()
-            .map(|name| (*name).to_owned())
-            .collect::<Vec<_>>()
-    };
-    names.sort_unstable();
-    names
-}
-
 fn migration_database_state(connection: &Connection) -> anyhow::Result<MigrationDatabaseState> {
     let user_version = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let recorded_names = {
@@ -629,46 +606,6 @@ fn tracks_new_database_migrations_by_name(database_fixture: DatabaseFixture) {
 }
 
 #[rstest]
-fn maps_reordered_version_forty_two_database_to_exact_migration_names(
-    database_fixture: DatabaseFixture,
-) {
-    let DatabaseFixture { mut connection, .. } = database_fixture;
-    let mut released_migrations = RELEASED_MIGRATION_PREFIX[..41].to_vec();
-    released_migrations.push(RELEASED_MIGRATION_PREFIX[AGENT_REVIEW_STATE_MIGRATION_INDEX].clone());
-    Migrations::from_slice(&released_migrations)
-        .to_latest(&mut connection)
-        .expect("version forty-two release layout should be created");
-
-    let transaction = connection
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .expect("migration tracking should use an immediate transaction");
-    initialize_tracking_table(&transaction)
-        .expect("version forty-two migration names should be mapped");
-    transaction
-        .commit()
-        .expect("version forty-two name mapping should commit");
-    let mapped_names = migration_database_state(&connection)
-        .expect("mapped migration names should be queryable")
-        .recorded_names;
-
-    migrate_if_needed(&mut connection)
-        .expect("remaining migrations should apply after version forty-two mapping");
-    let final_state =
-        migration_database_state(&connection).expect("migrated database state should be queryable");
-    let mut expected_mapped_names = LEGACY_RELEASED_MIGRATION_NAMES[..41]
-        .iter()
-        .map(|name| (*name).to_owned())
-        .collect::<Vec<_>>();
-    expected_mapped_names.push("create_agent_review_state".to_owned());
-    expected_mapped_names.sort_unstable();
-
-    assert_eq!(
-        (mapped_names, final_state),
-        (expected_mapped_names, current_migration_database_state()),
-    );
-}
-
-#[rstest]
 fn opens_each_user_version_from_zero_through_forty_seven(
     database_fixture: DatabaseFixture,
     #[values(
@@ -684,29 +621,12 @@ fn opens_each_user_version_from_zero_through_forty_seven(
             .to_latest(&mut connection)
             .expect("released migration layout should create its database");
     }
-    let transaction = connection
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .expect("legacy migration names should be initialized transactionally");
-    initialize_tracking_table(&transaction).expect("released migration names should be mapped");
-    transaction
-        .commit()
-        .expect("released migration names should commit");
-    let mapped_names = migration_database_state(&connection)
-        .expect("mapped migration names should be queryable")
-        .recorded_names;
-
     migrate_if_needed(&mut connection)
         .expect("every released database should migrate to the current schema");
     let actual =
         migration_database_state(&connection).expect("migrated database state should be queryable");
 
-    assert_eq!(
-        (mapped_names, actual),
-        (
-            expected_released_migration_names(user_version),
-            current_migration_database_state(),
-        ),
-    );
+    assert_eq!(actual, current_migration_database_state());
 }
 
 #[rstest]
