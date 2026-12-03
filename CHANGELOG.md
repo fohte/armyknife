@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1094](https://github.com/fohte/armyknife/compare/v0.1.1093...v0.1.1094) (2026-12-03)
+
+
+### Features
+
+* **update:** roll back after repeated failures ([#2642](https://github.com/fohte/armyknife/issues/2642)) ([736f6c1](https://github.com/fohte/armyknife/commit/736f6c1ff5d4480a1188aff64cd008b4ab241f0a))
+
 ## [0.1.1093](https://github.com/fohte/armyknife/compare/v0.1.1092...v0.1.1093) (2026-12-03)
 
 
