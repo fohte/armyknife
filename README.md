@@ -212,6 +212,14 @@ Use `--to <version>` to switch to a kept version or download that published rele
 a update --to <version>
 ```
 
+If the installed version cannot start, run the kept binary from the versions directory to restore it. Pass that binary's version to `--to`:
+
+```sh
+<state-dir>/versions/<target>/<version>/a update --to <version>
+```
+
+The install path is recorded during each version switch, so the kept binary replaces the installed executable instead of its own copy.
+
 Releases that predate `doctor --self-check` are refused. `--force` is accepted only with an explicit `--to <version>` and skips the self-check entirely, including when the check would fail. Use it only when an emergency rollback must proceed despite the check.
 
 Release builds automatically install available updates after the same check succeeds. After a release or automatic update, armyknife tracks the new version for 24 hours. Three consecutive `a` process failures or panics trigger a background rollback to the previous kept version after its self-check passes. Intentional exit codes are not counted as failures. After rollback, armyknife records the failed version as rejected, which causes automatic updates to skip that version until a newer release is published. If recording the rejection marker fails, the alert says manual action is required. The failing command, including hooks, does not wait for the rollback. When tq is available, armyknife attempts to create a task labeled `alert/armyknife` with the failed version, restored version, and last error. If tq is unavailable or task creation fails, armyknife reports the problem to stderr and the log. This behavior is disabled in non-release builds.

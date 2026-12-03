@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 use std::fs::{self, File, OpenOptions};
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -11,6 +11,18 @@ use crate::shared::dirs;
 
 const BIN_NAME: &str = "a";
 const PREVIOUS_VERSIONS_TO_KEEP: usize = 3;
+const INSTALL_LOCATION_FILE: &str = ".install-location.json";
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct StoredInstallLocation {
+    executable: PathBuf,
+    version: String,
+}
+
+pub(super) struct InstallLocation {
+    pub(super) executable: PathBuf,
+    pub(super) version: Option<String>,
+}
 
 pub(super) fn versions_dir() -> Result<PathBuf> {
     dirs::armyknife_state_dir()
@@ -60,6 +72,70 @@ pub(super) fn installed_version(executable: &Path) -> Result<String> {
         .last()
         .context("installed binary returned an invalid version string")?;
     Ok(validate_version(version)?.to_owned())
+}
+
+pub(super) fn install_location(root: &Path, running_executable: &Path) -> Result<InstallLocation> {
+    if !running_executable.starts_with(root) {
+        return Ok(InstallLocation {
+            executable: running_executable.to_owned(),
+            version: None,
+        });
+    }
+
+    let path = root.join(INSTALL_LOCATION_FILE);
+    let contents = fs::read(&path).with_context(|| {
+        format!(
+            "failed to read the installed executable location from {}; run `a update` from the installed binary first",
+            path.display()
+        )
+    })?;
+    let stored: StoredInstallLocation =
+        serde_json::from_slice(&contents).context("installed executable location is invalid")?;
+    let version = validate_version(&stored.version)?.to_owned();
+    anyhow::ensure!(
+        stored.executable.is_absolute() && !stored.executable.starts_with(root),
+        "installed executable location is invalid"
+    );
+    Ok(InstallLocation {
+        executable: stored.executable,
+        version: Some(version),
+    })
+}
+
+pub(super) fn record_install_location(root: &Path, executable: &Path, version: &str) -> Result<()> {
+    let path = root.join(INSTALL_LOCATION_FILE);
+    fs::create_dir_all(root)?;
+    let contents = serde_json::to_vec(&StoredInstallLocation {
+        executable: executable.to_owned(),
+        version: validate_version(version)?.to_owned(),
+    })
+    .context("failed to serialize the installed executable location")?;
+    let temp_path = root.join(format!(
+        ".install-location-{}-{}.tmp",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)?;
+        file.write_all(&contents)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temp_path, &path).with_context(|| {
+            format!(
+                "failed to replace installed executable location at {}",
+                path.display()
+            )
+        })
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result.context("failed to record the installed executable location")
 }
 
 pub(super) struct UpdateLock {
