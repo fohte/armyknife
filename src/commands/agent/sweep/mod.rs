@@ -826,20 +826,25 @@ where
             }
             match probe.resolve_pid_for_paused(&session) {
                 Ok(Some(pid)) => {
+                    let process_started_at = probe.process_started_at(pid);
                     match classify_paused_process_start(
-                        probe.process_started_at(pid),
+                        process_started_at.clone(),
                         session.updated_at,
                         probe.process_start_time_resolution(),
                     ) {
                         PausedProcessStart::BeforePause => {}
                         PausedProcessStart::AfterPause => {
-                            tracing::info!(
-                                event = "agent.sweep.paused_process_started_after_pause",
-                                session = %session.session_id,
-                                pid = pid,
-                            );
-                            report.active += 1;
-                            continue;
+                            if !process_started_at.is_some_and(|started_at| {
+                                auto_pause::has_timeout_elapsed(started_at, now, timeout)
+                            }) {
+                                tracing::info!(
+                                    event = "agent.sweep.paused_process_started_after_pause_within_idle_timeout",
+                                    session = %session.session_id,
+                                    pid = pid,
+                                );
+                                report.active += 1;
+                                continue;
+                            }
                         }
                         PausedProcessStart::Ambiguous => {
                             tracing::info!(
@@ -2243,7 +2248,7 @@ mod tests {
         false,
         false,
     )]
-    #[case::newer_process_is_left_running(
+    #[case::ambiguous_start_time_keeps_session_active(
         SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
         false,
         false,
@@ -2267,18 +2272,18 @@ mod tests {
         false,
         true,
     )]
-    fn protects_paused_live_process_when_remote_or_dry_run(
+    fn preserves_paused_process_protections(
         test_dir: TestDir,
         #[case] expected_report: SweepReport,
         #[case] remote_control: bool,
         #[case] dry_run: bool,
-        #[case] process_started_after_pause: bool,
+        #[case] process_start_ambiguous: bool,
         #[case] process_start_unavailable: bool,
         #[case] draft_observed: bool,
     ) {
         let updated_at = Utc::now() - TimeDelta::hours(1);
-        let process_started_at = if process_started_after_pause {
-            updated_at + TimeDelta::seconds(1)
+        let process_started_at = if process_start_ambiguous {
+            updated_at
         } else {
             updated_at - TimeDelta::minutes(1)
         };
@@ -2333,6 +2338,56 @@ mod tests {
                 Vec::new(),
                 (SessionStatus::Paused, false, updated_at),
             ),
+        );
+    }
+
+    #[rstest]
+    #[case::process_idle_for_timeout(
+        TimeDelta::hours(1),
+        TimeDelta::seconds(1),
+        60,
+        SweepReport { scanned: 1, signaled: 1, ..SweepReport::default() },
+        vec![(4242, libc::SIGTERM)],
+    )]
+    #[case::process_within_timeout(
+        TimeDelta::minutes(1),
+        TimeDelta::seconds(59),
+        10,
+        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+        Vec::new(),
+    )]
+    fn handles_paused_process_started_after_pause(
+        test_dir: TestDir,
+        #[case] session_idle_age: TimeDelta,
+        #[case] process_started_after_pause: TimeDelta,
+        #[case] timeout_seconds: u64,
+        #[case] expected_report: SweepReport,
+        #[case] expected_signals: Vec<(u32, i32)>,
+    ) {
+        let now = Utc::now();
+        let updated_at = now - session_idle_age;
+        let process_started_at = updated_at + process_started_after_pause;
+        save_session_to(
+            &test_dir.path,
+            &make_session("sess-paused-restored", SessionStatus::Paused, updated_at),
+        )
+        .expect("save");
+
+        let sender = RecordingSender::default();
+        let report = sweep_impl(
+            &test_dir.path,
+            Duration::from_secs(timeout_seconds),
+            &sender,
+            &FakeProbe::with_pids(&[("sess-paused-restored", 4242)])
+                .with_process_start_times(&[(4242, process_started_at)]),
+            &RecordingTmuxStatusSyncer::default(),
+            false,
+        )
+        .expect("sweep");
+
+        assert_eq!(
+            (report, sender.calls.borrow().clone()),
+            (expected_report, expected_signals),
         );
     }
 
