@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1085](https://github.com/fohte/armyknife/compare/v0.1.1084...v0.1.1085) (2026-12-03)
+
+
+### Bug Fixes
+
+* **release:** skip uploads for untested commits ([#2623](https://github.com/fohte/armyknife/issues/2623)) ([c27ceba](https://github.com/fohte/armyknife/commit/c27ceba2e79ff035f60b6d73b6e75ce50af70656))
+
 ## [0.1.1084](https://github.com/fohte/armyknife/compare/v0.1.1083...v0.1.1084) (2026-12-03)
 
 
