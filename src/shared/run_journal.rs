@@ -116,7 +116,7 @@ async fn wait_for_signal(signal: &mut Option<tokio::signal::unix::Signal>) {
         return std::future::pending::<()>().await;
     };
     if signal.recv().await.is_none() {
-        std::future::pending().await;
+        std::future::pending::<()>().await;
     }
 }
 
