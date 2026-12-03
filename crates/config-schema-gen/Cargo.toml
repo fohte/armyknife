@@ -1,6 +1,6 @@
 [package]
 name = "config-schema-gen"
-version = "0.1.1079"
+version = "0.1.1083"
 edition = "2024"
 publish = false
 description = "Dev-only generator for armyknife's Config JSON Schema"
@@ -10,6 +10,6 @@ name = "config-schema-gen"
 path = "src/main.rs"
 
 [dependencies]
-anyhow = "=1.0.104"
+anyhow = "=1.0.105"
 armyknife = { path = "../..", features = ["schema-gen"] }
 serde_json = "=1.0.154"
