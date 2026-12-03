@@ -13,7 +13,8 @@ const MAX_LINE_SIZE: usize = 4096;
 #[derive(Clone, Serialize)]
 pub(super) struct JournalEntry<'a> {
     schema_version: u8,
-    /// Failed exec ends with finish; a successful exec starts again only if the replacement is `a`.
+    /// A `handoff` is followed by `finish` when exec fails or a same-PID `start` when `a`
+    /// successfully replaces itself.
     event: JournalEvent,
     pid: u32,
     version: &'a str,
@@ -54,6 +55,65 @@ pub(super) fn entry(
 
 pub(super) fn append_entry(path: &Path, entry: &JournalEntry<'_>) -> bool {
     append_entry_with_limit(path, entry, MAX_JOURNAL_SIZE)
+}
+
+pub(super) fn append_signal_entry(path: &Path, entry: &JournalEntry<'_>) -> bool {
+    let Some(line) = serialize_entry_with_limit(entry, MAX_JOURNAL_SIZE) else {
+        return false;
+    };
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if fs::create_dir_all(parent).is_err() {
+        return false;
+    }
+    let lock_path = path.with_extension("jsonl.lock");
+    let Ok(lock_file) = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(lock_path)
+    else {
+        return false;
+    };
+    let Some(shared_lock) = JournalLock::try_acquire_shared(&lock_file) else {
+        return false;
+    };
+    let mut shared_lock = Some(shared_lock);
+    let Ok((needs_repair, needs_rotation)) =
+        journal_needs_maintenance(path, &line, MAX_JOURNAL_SIZE)
+    else {
+        return false;
+    };
+    if needs_repair || needs_rotation {
+        drop(shared_lock.take());
+        let Some(exclusive_lock) = JournalLock::try_acquire_exclusive(&lock_file) else {
+            return false;
+        };
+        if repair_incomplete_tail(path).is_err()
+            || rotate_if_needed(path, &line, MAX_JOURNAL_SIZE).is_err()
+        {
+            return false;
+        }
+        drop(exclusive_lock);
+        shared_lock = JournalLock::try_acquire_shared(&lock_file);
+    }
+
+    let Some(_shared_lock) = shared_lock else {
+        return false;
+    };
+    let Ok((needs_repair, needs_rotation)) =
+        journal_needs_maintenance(path, &line, MAX_JOURNAL_SIZE)
+    else {
+        return false;
+    };
+    if needs_repair || needs_rotation {
+        return false;
+    }
+    let Ok(mut journal) = OpenOptions::new().create(true).append(true).open(path) else {
+        return false;
+    };
+    matches!(journal.write(&line), Ok(written) if written == line.len())
 }
 
 fn append_entry_with_limit(path: &Path, entry: &JournalEntry<'_>, max_size: usize) -> bool {
@@ -295,6 +355,24 @@ impl<'a> JournalLock<'a> {
         #[cfg(not(unix))]
         Some(Self(file))
     }
+
+    fn try_acquire_shared(file: &'a File) -> Option<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            // SAFETY: `file` remains open for the lifetime of the lock.
+            loop {
+                if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0 {
+                    return Some(Self(file));
+                }
+                if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                    return None;
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        Some(Self(file))
+    }
 }
 
 impl Drop for JournalLock<'_> {
@@ -318,7 +396,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::super::{JournalEvent, JournalResult, RunMetadata};
-    use super::{JournalLock, append_entry_with_limit, entry};
+    use super::{JournalLock, append_entry_with_limit, append_signal_entry, entry};
 
     #[fixture]
     fn tempdir() -> TempDir {
@@ -494,6 +572,38 @@ mod tests {
                 fs::read(&previous.journal_path).expect("journal should be readable"),
             ),
             (true, [previous_line, current_line].concat()),
+        );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    fn skips_signal_record_when_exclusive_lock_is_held(tempdir: TempDir) {
+        let current = metadata(&tempdir, "sample signal");
+        let signal_entry = entry(
+            &current,
+            JournalEvent::Finish,
+            Some(JournalResult::Signal),
+            Some(143),
+            None,
+            Some(false),
+            Some(libc::SIGTERM),
+        );
+        let lock_path = current.journal_path.with_extension("jsonl.lock");
+        let lock_file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(lock_path)
+            .expect("lock file should open");
+        let _exclusive_lock = JournalLock::try_acquire_exclusive(&lock_file)
+            .expect("exclusive lock should be acquired");
+
+        assert_eq!(
+            (
+                append_signal_entry(&current.journal_path, &signal_entry),
+                current.journal_path.exists(),
+            ),
+            (false, false),
         );
     }
 }

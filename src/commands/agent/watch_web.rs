@@ -387,6 +387,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
         {
             restart::ServerOutcome::Exited => return Ok(()),
             restart::ServerOutcome::Restart => {
+                crate::shared::run_journal::clear_watch_web_signal_handlers_ready();
                 match restart::exec_replacement(&executable, executable_identity, &restart_args) {
                     Ok(_) => {}
                     Err(error) => {
@@ -411,18 +412,49 @@ async fn process_shutdown_signal() {
                 return std::future::pending().await;
             }
         };
-    tokio::select! {
-        result = tokio::signal::ctrl_c() => {
-            if let Err(error) = result {
+    crate::shared::run_journal::mark_watch_web_signal_handler_ready(libc::SIGTERM);
+    let mut interrupt =
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()) {
+            Ok(signal) => {
+                crate::shared::run_journal::mark_watch_web_signal_handler_ready(libc::SIGINT);
+                Some(signal)
+            }
+            Err(error) => {
                 tracing::warn!(%error, "failed to listen for interrupt signal");
+                None
+            }
+        };
+    let interrupt_signal = async {
+        if let Some(interrupt) = &mut interrupt {
+            if interrupt.recv().await.is_none() {
                 std::future::pending().await
             }
-            crate::shared::run_journal::finish_graceful_signal(libc::SIGINT);
+        } else {
+            std::future::pending().await
         }
-        _ = terminate.recv() => {
-            crate::shared::run_journal::finish_graceful_signal(libc::SIGTERM);
-        }
-    }
+    };
+    process_shutdown_signal_with(
+        interrupt_signal,
+        async {
+            if terminate.recv().await.is_none() {
+                std::future::pending().await
+            }
+        },
+        crate::shared::run_journal::finish_graceful_signal,
+    )
+    .await;
+}
+
+async fn process_shutdown_signal_with(
+    interrupt: impl Future<Output = ()>,
+    terminate: impl Future<Output = ()>,
+    finish: impl FnOnce(i32),
+) {
+    let signal = tokio::select! {
+        _ = interrupt => libc::SIGINT,
+        _ = terminate => libc::SIGTERM,
+    };
+    finish(signal);
 }
 
 fn app(
@@ -665,6 +697,7 @@ mod tests {
     use include_dir::{Dir, include_dir};
     use indoc::indoc;
     use rstest::{fixture, rstest};
+    use std::cell::Cell;
     use std::ffi::OsString;
     use std::io::Read;
     use std::net::{IpAddr, Ipv4Addr};
@@ -679,10 +712,37 @@ mod tests {
         app_with_assets, app_with_assets_and_loader,
         app_with_assets_and_queued_prompt_loaders_and_restart_signal, bind_listener,
         compression_layer, ensure_port_allowed, forward_tq_events_with_handler,
-        open_browser_on_startup, restart_args_with_port, start_web_ui_relay_manager_if_allowed,
-        watch_web_url,
+        open_browser_on_startup, process_shutdown_signal_with, restart_args_with_port,
+        start_web_ui_relay_manager_if_allowed, watch_web_url,
     };
     use crate::cli::{Cli, Commands};
+
+    #[cfg(unix)]
+    #[rstest]
+    #[case::interrupt(true, libc::SIGINT)]
+    #[case::termination(false, libc::SIGTERM)]
+    #[tokio::test]
+    async fn process_shutdown_signal_forwards_the_received_signal(
+        #[case] interrupt_first: bool,
+        #[case] expected: i32,
+    ) {
+        let recorded = Cell::new(None);
+        let interrupt = async {
+            if !interrupt_first {
+                std::future::pending::<()>().await;
+            }
+        };
+        let terminate = async {
+            if interrupt_first {
+                std::future::pending::<()>().await;
+            }
+        };
+
+        process_shutdown_signal_with(interrupt, terminate, |signal| recorded.set(Some(signal)))
+            .await;
+
+        assert_eq!(recorded.get(), Some(expected));
+    }
     use crate::commands::agent::AgentCommands;
     use crate::commands::agent::store::WatchWebReadStore;
     use crate::commands::agent::types::{Engine, Session};

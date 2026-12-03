@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(unix)]
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use anyhow::Error;
 use lazy_regex::{Lazy, Regex, lazy_regex};
 use serde::Serialize;
@@ -11,6 +14,8 @@ const PANIC_EXIT_CODE: i32 = 101;
 mod storage;
 
 static ACTIVE_RUN: OnceLock<Mutex<Option<RunMetadata>>> = OnceLock::new();
+#[cfg(unix)]
+static WATCH_WEB_SIGNAL_READINESS: AtomicU8 = AtomicU8::new(0);
 static DOUBLE_QUOTED_RE: Lazy<Regex> = lazy_regex!(r#""(?:\\.|[^"\\])*""#);
 static SINGLE_QUOTED_RE: Lazy<Regex> = lazy_regex!(r#"'[^']*'"#);
 static ANSI_COLOR_RE: Lazy<Regex> = lazy_regex!(r"\x1b\[[0-9;]*m");
@@ -73,27 +78,81 @@ fn install_unix_signal_handlers(watch_web: bool) {
         return;
     }
 
-    let handled_signals = if watch_web {
-        vec![signal_hook::consts::SIGHUP]
-    } else {
-        vec![
-            signal_hook::consts::SIGINT,
-            signal_hook::consts::SIGTERM,
-            signal_hook::consts::SIGHUP,
-        ]
-    };
-    let Ok(mut signals) = signal_hook::iterator::Signals::new(handled_signals) else {
-        return;
-    };
+    if watch_web {
+        WATCH_WEB_SIGNAL_READINESS.store(0, Ordering::Release);
+    }
 
-    let _signal_thread = std::thread::Builder::new()
-        .name("run-journal-signal".to_owned())
-        .spawn(move || {
-            for signal in signals.forever() {
+    let mut interrupt =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()).ok();
+    let mut terminate =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+    let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()).ok();
+    if interrupt.is_none() && terminate.is_none() && hangup.is_none() {
+        return;
+    }
+
+    let _signal_task = tokio::spawn(async move {
+        loop {
+            let signal = tokio::select! {
+                _ = wait_for_signal(&mut interrupt) => signal_hook::consts::SIGINT,
+                _ = wait_for_signal(&mut terminate) => signal_hook::consts::SIGTERM,
+                _ = wait_for_signal(&mut hangup) => signal_hook::consts::SIGHUP,
+            };
+            let readiness = WATCH_WEB_SIGNAL_READINESS.load(Ordering::Acquire);
+            if should_reraise_signal(watch_web, readiness, signal) {
                 finish_signal(signal);
-                let _ = signal_hook::low_level::emulate_default_handler(signal);
+                if signal_hook::low_level::emulate_default_handler(signal).is_err() {
+                    std::process::exit(128_i32.saturating_add(signal));
+                }
+                return;
             }
-        });
+        }
+    });
+}
+
+#[cfg(unix)]
+async fn wait_for_signal(signal: &mut Option<tokio::signal::unix::Signal>) {
+    let Some(signal) = signal else {
+        return std::future::pending().await;
+    };
+    if signal.recv().await.is_none() {
+        std::future::pending().await;
+    }
+}
+
+#[cfg(unix)]
+fn should_reraise_signal(watch_web: bool, readiness: u8, signal: i32) -> bool {
+    if !watch_web {
+        return true;
+    }
+
+    match signal {
+        signal_hook::consts::SIGINT => readiness & 1 == 0,
+        signal_hook::consts::SIGTERM => readiness & 2 == 0,
+        _ => true,
+    }
+}
+
+/// Lets the global recorder defer a signal to Watch Web's graceful-shutdown stream.
+pub fn mark_watch_web_signal_handler_ready(signal: i32) {
+    #[cfg(unix)]
+    {
+        let readiness_bit = match signal {
+            signal_hook::consts::SIGINT => 1,
+            signal_hook::consts::SIGTERM => 2,
+            _ => 0,
+        };
+        WATCH_WEB_SIGNAL_READINESS.fetch_or(readiness_bit, Ordering::AcqRel);
+    }
+
+    #[cfg(not(unix))]
+    let _ = signal;
+}
+
+/// Lets the global recorder handle signals while Watch Web rebuilds its server task.
+pub fn clear_watch_web_signal_handlers_ready() {
+    #[cfg(unix)]
+    WATCH_WEB_SIGNAL_READINESS.store(0, Ordering::Release);
 }
 
 fn start_with_config(
@@ -183,7 +242,7 @@ pub fn finish_signal(signal: i32) {
     let Some(active_run) = ACTIVE_RUN.get() else {
         return;
     };
-    finish_signal_with_state(active_run, signal, 128_i32.saturating_add(signal));
+    finish_signal_with_state(active_run, signal, false);
 }
 
 /// Records a signal handled by an existing graceful-shutdown path.
@@ -191,7 +250,7 @@ pub fn finish_graceful_signal(signal: i32) {
     let Some(active_run) = ACTIVE_RUN.get() else {
         return;
     };
-    finish_signal_with_state(active_run, signal, 0);
+    finish_signal_with_state(active_run, signal, true);
 }
 
 fn finish_with_error(error: &Error, exit_code: i32) {
@@ -276,7 +335,12 @@ fn record_exec_handoff_with_state(active_run: &Mutex<Option<RunMetadata>>) {
     );
 }
 
-fn finish_signal_with_state(active_run: &Mutex<Option<RunMetadata>>, signal: i32, exit_code: i32) {
+fn finish_signal_with_state(active_run: &Mutex<Option<RunMetadata>>, signal: i32, graceful: bool) {
+    let exit_code = if graceful {
+        0
+    } else {
+        128_i32.saturating_add(signal)
+    };
     finish_with_state(
         active_run,
         JournalResult::Signal,
@@ -304,18 +368,20 @@ fn finish_with_state(
     };
 
     let fingerprint = error.map(|message| error_fingerprint(&message));
-    storage::append_entry(
-        &metadata.journal_path,
-        &storage::entry(
-            &metadata,
-            JournalEvent::Finish,
-            Some(result),
-            Some(exit_code),
-            fingerprint,
-            Some(is_network_error),
-            signal,
-        ),
+    let entry = storage::entry(
+        &metadata,
+        JournalEvent::Finish,
+        Some(result),
+        Some(exit_code),
+        fingerprint,
+        Some(is_network_error),
+        signal,
     );
+    if matches!(result, JournalResult::Signal) {
+        storage::append_signal_entry(&metadata.journal_path, &entry);
+    } else {
+        storage::append_entry(&metadata.journal_path, &entry);
+    }
 }
 
 fn error_fingerprint(message: &str) -> String {
@@ -372,6 +438,7 @@ fn is_network_io_error(error: &std::io::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::PathBuf;
     use std::sync::Mutex;
 
     use rstest::{fixture, rstest};
@@ -379,14 +446,33 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        PANIC_EXIT_CODE, error_fingerprint, finish_error_with_state, finish_exit_code_with_active,
-        finish_panic_with_state, finish_signal_with_state, finish_usage_with_active,
-        is_network_error, record_exec_handoff_with_state, start_with_config,
+        PANIC_EXIT_CODE, RunMetadata, error_fingerprint, finish_error_with_state,
+        finish_exit_code_with_active, finish_panic_with_state, finish_signal_with_state,
+        finish_usage_with_active, is_network_error, record_exec_handoff_with_state,
+        start_with_config,
     };
 
     #[fixture]
     fn tempdir() -> TempDir {
         TempDir::new().expect("temporary directory should be created")
+    }
+
+    struct StartedRun {
+        _tempdir: TempDir,
+        state_dir: PathBuf,
+        active_run: Mutex<Option<RunMetadata>>,
+    }
+
+    #[fixture]
+    fn started_run(tempdir: TempDir) -> StartedRun {
+        let state_dir = tempdir.path().to_path_buf();
+        let active_run = Mutex::new(None);
+        start_with_config(&active_run, "sample inspect", true, Some(state_dir.clone()));
+        StartedRun {
+            _tempdir: tempdir,
+            state_dir,
+            active_run,
+        }
     }
 
     fn journal_entries(state_dir: &std::path::Path) -> Vec<Value> {
@@ -453,14 +539,11 @@ mod tests {
     }
 
     #[rstest]
-    fn appends_start_and_finish_as_jsonl_entries(tempdir: TempDir) {
-        let state_dir = tempdir.path().to_path_buf();
-        let active_run = Mutex::new(None);
-        start_with_config(&active_run, "sample inspect", true, Some(state_dir.clone()));
+    fn appends_start_and_finish_as_jsonl_entries(started_run: StartedRun) {
         let error = anyhow::anyhow!("request failed 404 at /example/cache");
-        finish_error_with_state(&active_run, &error, 1);
+        finish_error_with_state(&started_run.active_run, &error, 1);
 
-        let actual = journal_entries(&state_dir);
+        let actual = journal_entries(&started_run.state_dir);
 
         assert_eq!(
             actual,
@@ -496,16 +579,13 @@ mod tests {
     }
 
     #[rstest]
-    fn records_ansi_heavy_errors_with_a_bounded_fingerprint(tempdir: TempDir) {
-        let state_dir = tempdir.path().to_path_buf();
-        let active_run = Mutex::new(None);
-        start_with_config(&active_run, "sample inspect", true, Some(state_dir.clone()));
+    fn records_ansi_heavy_errors_with_a_bounded_fingerprint(started_run: StartedRun) {
         let message = format!("failure {}", "\u{1b}[m".repeat(800));
         let error = anyhow::anyhow!(message);
-        finish_error_with_state(&active_run, &error, 1);
+        finish_error_with_state(&started_run.active_run, &error, 1);
 
         assert_eq!(
-            journal_entries(&state_dir),
+            journal_entries(&started_run.state_dir),
             vec![
                 json!({
                     "schema_version": 1,
@@ -584,14 +664,11 @@ mod tests {
     }
 
     #[rstest]
-    fn records_panics_with_their_process_exit_code(tempdir: TempDir) {
-        let state_dir = tempdir.path().to_path_buf();
-        let active_run = Mutex::new(None);
-        start_with_config(&active_run, "sample inspect", true, Some(state_dir.clone()));
-        finish_panic_with_state(&active_run, "sample panic");
+    fn records_panics_with_their_process_exit_code(started_run: StartedRun) {
+        finish_panic_with_state(&started_run.active_run, "sample panic");
 
         assert_eq!(
-            journal_entries(&state_dir),
+            journal_entries(&started_run.state_dir),
             vec![
                 json!({
                     "schema_version": 1,
@@ -722,22 +799,20 @@ mod tests {
 
     #[cfg(unix)]
     #[rstest]
-    #[case::default_interrupt(libc::SIGINT, 128 + libc::SIGINT)]
-    #[case::default_hangup(libc::SIGHUP, 128 + libc::SIGHUP)]
-    #[case::default_termination(libc::SIGTERM, 128 + libc::SIGTERM)]
-    #[case::graceful_shutdown(libc::SIGINT, 0)]
+    #[case::default_interrupt(libc::SIGINT, false, 128 + libc::SIGINT)]
+    #[case::default_hangup(libc::SIGHUP, false, 128 + libc::SIGHUP)]
+    #[case::default_termination(libc::SIGTERM, false, 128 + libc::SIGTERM)]
+    #[case::graceful_shutdown(libc::SIGINT, true, 0)]
     fn records_signal_number_and_process_status(
-        tempdir: TempDir,
+        started_run: StartedRun,
         #[case] signal: i32,
+        #[case] graceful: bool,
         #[case] exit_code: i32,
     ) {
-        let state_dir = tempdir.path().to_path_buf();
-        let active_run = Mutex::new(None);
-        start_with_config(&active_run, "sample inspect", true, Some(state_dir.clone()));
-        finish_signal_with_state(&active_run, signal, exit_code);
+        finish_signal_with_state(&started_run.active_run, signal, graceful);
 
         assert_eq!(
-            journal_entries(&state_dir),
+            journal_entries(&started_run.state_dir),
             vec![
                 json!({
                     "schema_version": 1,
@@ -766,6 +841,25 @@ mod tests {
                     "signal": signal,
                 }),
             ],
+        );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[case::watch_web_startup_uses_default(true, libc::SIGTERM, 0, true)]
+    #[case::watch_web_interrupt_is_graceful(true, libc::SIGINT, 1, false)]
+    #[case::watch_web_termination_is_graceful(true, libc::SIGTERM, 2, false)]
+    #[case::watch_web_hangup_uses_default(true, libc::SIGHUP, 3, true)]
+    #[case::other_commands_use_default(false, libc::SIGINT, 3, true)]
+    fn preserves_default_signals_until_watch_web_handlers_are_ready(
+        #[case] watch_web: bool,
+        #[case] signal: i32,
+        #[case] readiness: u8,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(
+            should_reraise_signal(watch_web, readiness, signal),
+            expected
         );
     }
 }
