@@ -32,21 +32,21 @@ impl TqRefreshPlan {
 
     pub(super) fn include_event(&mut self, event: &TqChangeEvent) {
         match event.resource {
-            TqChangeResource::AgentSession => {
+            TqChangeResource::AgentSession | TqChangeResource::Task | TqChangeResource::Github => {
                 let task_ids = task_ids_from_tq_event(event);
-                if !task_ids.is_empty() {
+                if task_ids.is_empty() {
+                    if matches!(
+                        event.resource,
+                        TqChangeResource::Task | TqChangeResource::Github
+                    ) {
+                        self.refresh_all = true;
+                    }
+                } else {
                     self.refresh_session_links = true;
                     self.task_ids.extend(task_ids);
                 }
             }
             TqChangeResource::Project => self.refresh_projects = true,
-            TqChangeResource::Task | TqChangeResource::Github => {
-                let task_ids = task_ids_from_tq_event(event);
-                if !task_ids.is_empty() {
-                    self.refresh_session_links = true;
-                    self.task_ids.extend(task_ids);
-                }
-            }
             TqChangeResource::Unknown => self.refresh_all = true,
             _ => {}
         }
@@ -555,12 +555,12 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case::task(TqChangeResource::Task)]
-    #[case::github(TqChangeResource::Github)]
-    #[case::agent_session(TqChangeResource::AgentSession)]
-    #[tokio::test]
-    async fn event_without_task_ids_does_not_create_a_refresh_plan(
+    #[case::task(TqChangeResource::Task, TqRefreshPlan::full())]
+    #[case::github(TqChangeResource::Github, TqRefreshPlan::full())]
+    #[case::agent_session(TqChangeResource::AgentSession, TqRefreshPlan::default())]
+    fn event_without_task_ids_uses_fallback_plan(
         #[case] resource: TqChangeResource,
+        #[case] expected: TqRefreshPlan,
     ) {
         let mut plan = TqRefreshPlan::default();
         plan.include_event(&TqChangeEvent {
@@ -570,7 +570,7 @@ mod tests {
             task_ids: None,
         });
 
-        assert_eq!(plan, TqRefreshPlan::default());
+        assert_eq!(plan, expected);
     }
 
     #[tokio::test]

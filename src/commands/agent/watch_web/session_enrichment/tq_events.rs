@@ -42,24 +42,27 @@ impl SessionEnrichmentCache {
                         .cloned()
                         .collect::<HashSet<_>>()
                 };
-                let (linked_task_ids, linked_session_ids, requested_session_ids) =
-                    if event_task_ids.is_empty() {
-                        (HashSet::new(), HashSet::new(), HashSet::new())
-                    } else {
-                        let state = self.tq.state.lock().await;
-                        let (linked_task_ids, linked_session_ids) =
-                            cached_task_scope(&state.value, &event_task_ids);
-                        let requested_session_ids = state.last_requested.keys().cloned().collect();
-                        (linked_task_ids, linked_session_ids, requested_session_ids)
-                    };
+                let (linked_task_ids, linked_session_ids, requested_session_ids) = {
+                    let state = self.tq.state.lock().await;
+                    let (linked_task_ids, linked_session_ids) =
+                        cached_task_scope(&state.value, &event_task_ids);
+                    let requested_session_ids = state.last_requested.keys().cloned().collect();
+                    (linked_task_ids, linked_session_ids, requested_session_ids)
+                };
                 let mut should_notify = false;
                 let refresh_requested_session_links =
                     !event_task_ids.is_empty() && !event_task_ids.is_subset(&linked_task_ids);
-                let session_ids = if refresh_requested_session_links {
-                    requested_session_ids
-                } else {
-                    linked_session_ids
-                };
+                let refresh_all_requested_sessions = event_task_ids.is_empty()
+                    && matches!(
+                        event.resource,
+                        TqChangeResource::Task | TqChangeResource::Github
+                    );
+                let session_ids =
+                    if refresh_requested_session_links || refresh_all_requested_sessions {
+                        requested_session_ids
+                    } else {
+                        linked_session_ids
+                    };
                 if !session_ids.is_empty() {
                     let mut plan = TqRefreshPlan::default();
                     plan.include_event(event);
@@ -643,7 +646,7 @@ mod tests {
         id: None,
         origin: None,
         task_ids: None,
-    }), false)]
+    }), true)]
     #[case::project(tq_change(TqChangeResource::Project), false)]
     #[case::agent_session_route_id_is_not_a_session_id(TqEvent::Change(TqChangeEvent {
         resource: TqChangeResource::AgentSession,
@@ -663,7 +666,7 @@ mod tests {
         id: None,
         origin: None,
         task_ids: None,
-    }), false)]
+    }), true)]
     #[case::unknown(tq_change(TqChangeResource::Unknown), true)]
     #[case::checklist_item(tq_change(TqChangeResource::ChecklistItem), false)]
     #[tokio::test]
@@ -691,6 +694,35 @@ mod tests {
         assert_eq!(
             calls.load(Ordering::SeqCst),
             if should_invalidate { 2 } else { 1 },
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn task_event_without_ids_does_not_notify_when_no_sessions_are_requested(
+        counting_task_cache: CountingTaskCache,
+    ) {
+        let CountingTaskCache {
+            cache,
+            calls,
+            receiver,
+        } = counting_task_cache;
+
+        cache
+            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+                resource: TqChangeResource::Task,
+                id: None,
+                origin: None,
+                task_ids: None,
+            }))
+            .await;
+
+        assert_eq!(
+            (
+                calls.load(Ordering::SeqCst),
+                receiver.has_changed().is_ok_and(|changed| changed),
+            ),
+            (0, false),
         );
     }
 
