@@ -20,6 +20,7 @@ pub(super) struct TqRefreshPlan {
     pub(super) needs_task_session_resolution: bool,
     pub(super) session_ids: HashSet<String>,
     pub(super) task_ids: HashSet<String>,
+    pub(super) unresolved_task_ids: HashSet<String>,
 }
 
 impl TqRefreshPlan {
@@ -70,6 +71,24 @@ impl TqRefreshPlan {
         self.needs_task_session_resolution |= other.needs_task_session_resolution;
         self.session_ids.extend(other.session_ids);
         self.task_ids.extend(other.task_ids);
+        self.unresolved_task_ids.extend(other.unresolved_task_ids);
+    }
+
+    pub(super) fn take_resolved_session_scope(&mut self) -> Self {
+        // An unresolved task link must not block an independent session refresh.
+        let mut fetch_plan = self.clone();
+        fetch_plan.needs_task_session_resolution = false;
+        fetch_plan.unresolved_task_ids.clear();
+        fetch_plan
+            .task_ids
+            .retain(|task_id| !self.unresolved_task_ids.contains(task_id));
+
+        self.refresh_session_links = false;
+        self.refresh_projects = false;
+        self.session_ids.clear();
+        self.task_ids.clone_from(&self.unresolved_task_ids);
+
+        fetch_plan
     }
 
     pub(super) fn is_full(&self) -> bool {
@@ -463,6 +482,7 @@ mod tests {
             needs_task_session_resolution: false,
             session_ids: ids(&["session-existing"]),
             task_ids: ids(&["task-existing"]),
+            unresolved_task_ids: HashSet::new(),
         },
         TqRefreshPlan {
             refresh_all: true,
@@ -471,6 +491,7 @@ mod tests {
             needs_task_session_resolution: true,
             session_ids: ids(&["session-pending"]),
             task_ids: ids(&["task-pending"]),
+            unresolved_task_ids: ids(&["task-pending"]),
         },
     )]
     fn include_plan_unions_task_ids_and_refresh_flags(
@@ -488,6 +509,7 @@ mod tests {
                 needs_task_session_resolution: true,
                 session_ids: ids(&["session-existing", "session-pending"]),
                 task_ids: ids(&["task-existing", "task-pending"]),
+                unresolved_task_ids: ids(&["task-pending"]),
             },
         );
     }
