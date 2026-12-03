@@ -76,7 +76,7 @@ pub fn armyknife_state_dir_or(fallback_base_dir: PathBuf) -> PathBuf {
         .unwrap_or_else(|| armyknife_data_dir(fallback_base_dir, is_release_build()))
 }
 
-pub const fn is_release_build() -> bool {
+pub fn is_release_build() -> bool {
     matches!(option_env!("ARMYKNIFE_RELEASE_BUILD"), Some("1"))
 }
 
