@@ -2666,9 +2666,7 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn close_rejects_an_unselected_choice_when_living_children_exist(
-        action_context: ActionContext,
-    ) {
+    async fn close_forwards_an_unselected_choice_to_the_runtime(action_context: ActionContext) {
         action_context.save_session(&session("sample-session"));
         let mut child = session("sample-child");
         child.ancestor_session_ids = vec!["sample-session".to_string()];
@@ -2683,11 +2681,14 @@ mod tests {
         assert_eq!(
             response_snapshot(response, &action_context).await,
             json!({
-                "status": StatusCode::BAD_REQUEST.as_u16(),
-                "body": {
-                    "error": "Choose whether to close these sessions with `--children close` or leave them running with `--children keep`",
-                },
-                "calls": [],
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true },
+                "calls": [{
+                    "kind": "close",
+                    "sessionId": "sample-session",
+                    "keepWorktree": false,
+                    "stopAndClose": false,
+                }],
             }),
         );
     }
