@@ -259,8 +259,8 @@ importers:
         specifier: 0.5.3
         version: 0.5.3(beae150c9fade52ba177f51b7df5ee7f)
       '@fohte/storybook-addon':
-        specifier: 0.2.1
-        version: 0.2.1(@storybook/addon-vitest@10.6.9(@vitest/browser-playwright@5.1.2)(@vitest/browser@5.1.2(msw@2.15.0(@types/node@26.6.11)(typescript@6.0.3))(vite@8.3.8(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.2))(react@19.3.1)(storybook@10.6.9(@types/react@19.3.3)(prettier@3.10.1)(react@19.3.1))(vitest@5.1.2))(@vitest/browser-playwright@5.1.2)(storybook@10.6.9(@types/react@19.3.3)(prettier@3.10.1)(react@19.3.1))(vitest@5.1.2)
+        specifier: 0.2.2
+        version: 0.2.2(@storybook/addon-vitest@10.6.9(@vitest/browser-playwright@5.1.2)(@vitest/browser@5.1.2(msw@2.15.0(@types/node@26.6.11)(typescript@6.0.3))(vite@8.3.8(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.2))(react@19.3.1)(storybook@10.6.9(@types/react@19.3.3)(prettier@3.10.1)(react@19.3.1))(vitest@5.1.2))(@vitest/browser-playwright@5.1.2)(storybook@10.6.9(@types/react@19.3.3)(prettier@3.10.1)(react@19.3.1))(vitest@5.1.2)
       '@ninoseki/eslint-plugin-neverthrow':
         specifier: 0.4.0
         version: 0.4.0(@typescript-eslint/parser@8.72.1(eslint@10.15.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(eslint@10.15.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
@@ -975,14 +975,14 @@ packages:
       typescript:
         optional: true
 
-  '@fohte/storybook-addon@0.2.1':
-    resolution: {integrity: sha512-rTLQmYi6R5HLM4zV1N1/M+lnuNy9dIpvmUehpOmW7UUQeqKlfdP59QoJCcZlmfH0FdrylgW42ACaPiqMA5S7kw==}
+  '@fohte/storybook-addon@0.2.2':
+    resolution: {integrity: sha512-aM4vPayDt9HkOdFwvImiXxRqyvkb6SFjFrWn56wdNY1VC/6TR5P3ko0OaJ/mWduMPaio7Ibl6nESKkcGkxC9Ag==}
     peerDependencies:
       '@storybook/addon-vitest': ^10.0.0
       '@storycap-testrun/browser': ^3.0.0
-      '@vitest/browser-playwright': ^4.0.0
+      '@vitest/browser-playwright': ^4.0.0 || ^5.0.0
       storybook: ^10.0.0
-      vitest: ^4.0.0
+      vitest: ^4.0.0 || ^5.0.0
     peerDependenciesMeta:
       '@storybook/addon-vitest':
         optional: true
@@ -5431,7 +5431,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@fohte/storybook-addon@0.2.1(@storybook/addon-vitest@10.6.9(@vitest/browser-playwright@5.1.2)(@vitest/browser@5.1.2(msw@2.15.0(@types/node@26.6.11)(typescript@6.0.3))(vite@8.3.8(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.2))(react@19.3.1)(storybook@10.6.9(@types/react@19.3.3)(prettier@3.10.1)(react@19.3.1))(vitest@5.1.2))(@vitest/browser-playwright@5.1.2)(storybook@10.6.9(@types/react@19.3.3)(prettier@3.10.1)(react@19.3.1))(vitest@5.1.2)':
+  '@fohte/storybook-addon@0.2.2(@storybook/addon-vitest@10.6.9(@vitest/browser-playwright@5.1.2)(@vitest/browser@5.1.2(msw@2.15.0(@types/node@26.6.11)(typescript@6.0.3))(vite@8.3.8(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.2))(react@19.3.1)(storybook@10.6.9(@types/react@19.3.3)(prettier@3.10.1)(react@19.3.1))(vitest@5.1.2))(@vitest/browser-playwright@5.1.2)(storybook@10.6.9(@types/react@19.3.3)(prettier@3.10.1)(react@19.3.1))(vitest@5.1.2)':
     dependencies:
       storybook: 10.6.9(@types/react@19.3.3)(prettier@3.10.1)(react@19.3.1)
       vitest: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(msw@2.15.0(@types/node@26.6.11)(typescript@6.0.3))(vite@8.3.8(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))

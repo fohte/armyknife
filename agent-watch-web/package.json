@@ -54,7 +54,7 @@
   "devDependencies": {
     "@commitlint/cli": "21.2.4",
     "@fohte/eslint-config": "0.5.3",
-    "@fohte/storybook-addon": "0.2.1",
+    "@fohte/storybook-addon": "0.2.2",
     "@ninoseki/eslint-plugin-neverthrow": "0.4.0",
     "@storybook/addon-docs": "10.6.9",
     "@storybook/addon-themes": "10.6.9",
