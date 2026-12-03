@@ -11,9 +11,20 @@ pub(super) enum WorktreeLockError {
 }
 
 pub(super) fn default_lock_dir() -> Result<PathBuf> {
-    crate::shared::dirs::armyknife_shared_cache_dir()
-        .map(|path| path.join("worktree-locks"))
-        .ok_or_else(|| anyhow::anyhow!("Could not determine cache directory for worktree locks"))
+    #[cfg(test)]
+    {
+        Ok(std::env::temp_dir()
+            .join(format!("armyknife-test-{}", std::process::id()))
+            .join("worktree-locks"))
+    }
+    #[cfg(not(test))]
+    {
+        crate::shared::dirs::armyknife_shared_cache_dir()
+            .map(|path| path.join("worktree-locks"))
+            .ok_or_else(|| {
+                anyhow::anyhow!("Could not determine cache directory for worktree locks")
+            })
+    }
 }
 
 pub(super) fn try_lock_shared(
@@ -106,5 +117,20 @@ fn canonicalize_with_missing_suffix(path: &Path) -> Result<PathBuf> {
         existing = existing
             .parent()
             .ok_or_else(|| anyhow::anyhow!("could not resolve worktree path {}", path.display()))?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::default_lock_dir;
+
+    #[test]
+    fn default_lock_dir_uses_a_process_scoped_temporary_path() {
+        assert_eq!(
+            default_lock_dir().unwrap(),
+            std::env::temp_dir()
+                .join(format!("armyknife-test-{}", std::process::id()))
+                .join("worktree-locks"),
+        );
     }
 }
