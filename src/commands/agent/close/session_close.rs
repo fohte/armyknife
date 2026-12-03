@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::future::Future;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -6,7 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 
 use super::children::{
-    close_descendants, include_closed_children_context, living_descendants, plan_children_to_close,
+    close_descendants, include_closed_children_context, plan_children_to_close,
     validate_close_sessions,
 };
 use super::{CloseArgs, Session, TmuxInfo};
@@ -115,9 +114,11 @@ async fn close_session_value_from_watch_web_with_children(
     discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
     closed_children: &mut Vec<String>,
 ) -> Result<()> {
-    let descendants = plan_watch_web_children_to_close(session, close_children, || {
-        super::super::store::list_all_sessions()
-    })?;
+    let descendants = super::watch_web_children::plan_watch_web_children_to_close(
+        session,
+        close_children,
+        super::super::store::list_all_sessions,
+    )?;
     if !descendants.is_empty() {
         super::validate_close_session(session, false, stop_and_close)?;
         close_descendants(
@@ -216,24 +217,6 @@ async fn close_session_value_from_watch_web_with_children(
         closed_children.push(session.session_id.clone());
     }
     result
-}
-
-fn plan_watch_web_children_to_close(
-    session: &Session,
-    close_children: Option<bool>,
-    load_sessions: impl FnOnce() -> Result<Vec<Session>>,
-) -> Result<Vec<Session>> {
-    match close_children {
-        None => {
-            let all_sessions = load_sessions()?;
-            plan_children_to_close(session, &all_sessions, None, &mut io::sink())
-        }
-        Some(false) => Ok(Vec::new()),
-        Some(true) => {
-            let all_sessions = load_sessions()?;
-            Ok(living_descendants(session, &all_sessions, &HashSet::new()))
-        }
-    }
 }
 
 async fn close_session_value_from_watch_web_with_dependencies<R, Fut>(
@@ -519,7 +502,7 @@ fn close_session_value_without_worktree(
 
 #[cfg(test)]
 mod tests {
-    use std::cell::{Cell, RefCell};
+    use std::cell::RefCell;
     use std::path::{Path, PathBuf};
 
     use chrono::Utc;
@@ -556,39 +539,6 @@ mod tests {
             parent_session_id,
             worktree_root: Path::new("/tmp/worktrees/feature"),
         }
-    }
-
-    #[test]
-    fn watch_web_close_requires_a_choice_when_living_children_exist() {
-        let mut parent = session();
-        parent.session_id = "parent-session".to_string();
-        let mut child = session();
-        child.session_id = "child-session".to_string();
-        child.ancestor_session_ids = vec![parent.session_id.clone()];
-        let load_calls = Cell::new(0);
-
-        let result = plan_watch_web_children_to_close(&parent, None, || {
-            load_calls.set(load_calls.get() + 1);
-            Ok(vec![parent.clone(), child])
-        })
-        .map(|descendants| {
-            descendants
-                .into_iter()
-                .map(|descendant| descendant.session_id)
-                .collect::<Vec<_>>()
-        })
-        .map_err(|error| error.to_string());
-
-        assert_eq!(
-            (
-                result,
-                load_calls.get(),
-            ),
-            (
-                Err("Choose whether to close these sessions with `--children close` or leave them running with `--children keep`".to_string()),
-                1,
-            ),
-        );
     }
 
     #[fixture]

@@ -14,6 +14,7 @@ mod process_helpers;
 mod safety;
 mod session_close;
 mod target;
+mod watch_web_children;
 mod worktree;
 pub(crate) use process_helpers::resolve_agent_pid_for_session;
 use target::{close_default_target, close_target, resolve_default_target};
