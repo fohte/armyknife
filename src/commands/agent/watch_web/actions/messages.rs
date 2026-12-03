@@ -8,7 +8,7 @@ use axum::Json;
 use axum::extract::{Path as RoutePath, State};
 use chrono::Utc;
 use serde::Deserialize;
-use tokio::sync::OwnedMutexGuard;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use super::super::super::{
     peer::notify,
@@ -31,10 +31,15 @@ pub(in crate::commands::agent::watch_web) async fn lock_session_action(
     sessions_dir: &Path,
     session_id: &str,
 ) -> OwnedMutexGuard<()> {
-    SESSION_ACTION_LOCKS
-        .get_or_create((sessions_dir.to_path_buf(), session_id.to_owned()))
+    session_action_mutex(sessions_dir, session_id)
         .await
         .lock_owned()
+        .await
+}
+
+async fn session_action_mutex(sessions_dir: &Path, session_id: &str) -> Arc<Mutex<()>> {
+    SESSION_ACTION_LOCKS
+        .get_or_create((sessions_dir.to_path_buf(), session_id.to_owned()))
         .await
 }
 
@@ -484,10 +489,13 @@ fn send_via_peer_notify(
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::Arc;
 
     use rstest::rstest;
 
-    use super::{is_valid_message_id, lock_session_action, send_via_peer_notify};
+    use super::{
+        is_valid_message_id, lock_session_action, send_via_peer_notify, session_action_mutex,
+    };
     use crate::commands::agent::peer::notify;
 
     #[rstest]
@@ -527,19 +535,20 @@ mod tests {
     async fn session_action_locks_are_scoped_to_the_sessions_directory() {
         let first_dir = PathBuf::from("/sessions/first");
         let second_dir = PathBuf::from("/sessions/second");
-        let first = lock_session_action(&first_dir, "lock-scope-test-session").await;
-        let other_directory = lock_session_action(&second_dir, "lock-scope-test-session").await;
-        let same_dir = first_dir.clone();
-        let same_session =
-            tokio::spawn(
-                async move { lock_session_action(&same_dir, "lock-scope-test-session").await },
-            );
-        tokio::task::yield_now().await;
-        let was_blocked = !same_session.is_finished();
-        drop(other_directory);
-        drop(first);
-        let acquired_after_release = same_session.await.is_ok();
+        let first = session_action_mutex(&first_dir, "lock-scope-test-session").await;
+        let same_session = session_action_mutex(&first_dir, "lock-scope-test-session").await;
+        let other_directory = session_action_mutex(&second_dir, "lock-scope-test-session").await;
+        let first_guard = first.try_lock().ok();
 
-        assert_eq!((was_blocked, acquired_after_release), (true, true),);
+        assert_eq!(
+            (
+                Arc::ptr_eq(&first, &same_session),
+                Arc::ptr_eq(&first, &other_directory),
+                first_guard.is_some(),
+                same_session.try_lock().is_err(),
+                other_directory.try_lock().is_ok(),
+            ),
+            (true, false, true, true, true),
+        );
     }
 }
