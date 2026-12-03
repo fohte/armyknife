@@ -17,7 +17,7 @@ enum RestartMode {
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RestartRequest {
+pub(super) struct RestartRequest {
     #[serde(default)]
     mode: RestartMode,
 }

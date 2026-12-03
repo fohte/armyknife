@@ -303,7 +303,7 @@ async fn pending_restart_is_cleared_for_ended_or_archived_sessions(
 
     process_pending_restart(&action_context).await.unwrap();
 
-    assert_eq!(pending_restart(&action_context), false);
+    assert!(!pending_restart(&action_context));
 }
 
 #[rstest]

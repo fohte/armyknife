@@ -196,6 +196,16 @@ mod tests {
     use std::collections::BTreeSet;
     use tempfile::TempDir;
 
+    #[derive(Debug, Clone, Copy)]
+    struct IdleConditions {
+        status: SessionStatus,
+        has_background_task: bool,
+        has_subagent: bool,
+        has_permission_request: bool,
+        engine: Engine,
+        codex_idle: bool,
+    }
+
     #[fixture]
     fn stopped_session() -> (TempDir, Session) {
         let directory = tempfile::tempdir().unwrap();
@@ -229,82 +239,98 @@ mod tests {
 
     #[rstest]
     #[case::all_conditions_hold(
-        SessionStatus::Stopped,
-        false,
-        false,
-        false,
-        Engine::Claude,
-        true,
+        IdleConditions {
+            status: SessionStatus::Stopped,
+            has_background_task: false,
+            has_subagent: false,
+            has_permission_request: false,
+            engine: Engine::Claude,
+            codex_idle: true,
+        },
         true
     )]
     #[case::turn_has_not_ended(
-        SessionStatus::Running,
-        false,
-        false,
-        false,
-        Engine::Claude,
-        true,
+        IdleConditions {
+            status: SessionStatus::Running,
+            has_background_task: false,
+            has_subagent: false,
+            has_permission_request: false,
+            engine: Engine::Claude,
+            codex_idle: true,
+        },
         false
     )]
     #[case::background_task_is_pending(
-        SessionStatus::Stopped,
-        true,
-        false,
-        false,
-        Engine::Claude,
-        true,
+        IdleConditions {
+            status: SessionStatus::Stopped,
+            has_background_task: true,
+            has_subagent: false,
+            has_permission_request: false,
+            engine: Engine::Claude,
+            codex_idle: true,
+        },
         false
     )]
     #[case::permission_request_is_pending(
-        SessionStatus::Stopped,
-        false,
-        false,
-        true,
-        Engine::Claude,
-        true,
+        IdleConditions {
+            status: SessionStatus::Stopped,
+            has_background_task: false,
+            has_subagent: false,
+            has_permission_request: true,
+            engine: Engine::Claude,
+            codex_idle: true,
+        },
         false
     )]
     #[case::subagent_is_pending(
-        SessionStatus::Stopped,
-        false,
-        true,
-        false,
-        Engine::Claude,
-        true,
+        IdleConditions {
+            status: SessionStatus::Stopped,
+            has_background_task: false,
+            has_subagent: true,
+            has_permission_request: false,
+            engine: Engine::Claude,
+            codex_idle: true,
+        },
         false
     )]
     #[case::codex_thread_is_active(
-        SessionStatus::Stopped,
-        false,
-        false,
-        false,
-        Engine::Codex,
-        false,
+        IdleConditions {
+            status: SessionStatus::Stopped,
+            has_background_task: false,
+            has_subagent: false,
+            has_permission_request: false,
+            engine: Engine::Codex,
+            codex_idle: false,
+        },
         false
     )]
     fn restart_waits_until_every_idle_condition_holds(
         stopped_session: (TempDir, Session),
-        #[case] status: SessionStatus,
-        #[case] has_background_task: bool,
-        #[case] has_subagent: bool,
-        #[case] has_permission_request: bool,
-        #[case] engine: Engine,
-        #[case] codex_idle: bool,
+        #[case] conditions: IdleConditions,
         #[case] expected: bool,
     ) {
         let (_directory, mut session) = stopped_session;
-        session.status = status;
-        session.engine = engine;
-        session.pending_bg_task_ids = has_background_task
-            .then(|| BTreeSet::from(["fixture-task".to_string()]))
-            .unwrap_or_default();
-        session.pending_agent_task_ids = has_subagent
-            .then(|| BTreeSet::from(["fixture-agent-task".to_string()]))
-            .unwrap_or_default();
-        session.pending_permission_agent_ids = has_permission_request
-            .then(|| BTreeSet::from(["fixture-agent".to_string()]))
-            .unwrap_or_default();
+        session.status = conditions.status;
+        session.engine = conditions.engine;
+        session.pending_bg_task_ids = if conditions.has_background_task {
+            BTreeSet::from(["fixture-task".to_string()])
+        } else {
+            BTreeSet::new()
+        };
+        session.pending_agent_task_ids = if conditions.has_subagent {
+            BTreeSet::from(["fixture-agent-task".to_string()])
+        } else {
+            BTreeSet::new()
+        };
+        session.pending_permission_agent_ids = if conditions.has_permission_request {
+            BTreeSet::from(["fixture-agent".to_string()])
+        } else {
+            BTreeSet::new()
+        };
 
-        assert_eq!(should_restart_when_idle(&session, codex_idle), expected);
+        assert_eq!(
+            should_restart_when_idle(&session, conditions.codex_idle),
+            expected
+        );
     }
 }
