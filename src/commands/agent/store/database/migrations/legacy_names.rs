@@ -1,11 +1,13 @@
-pub(super) const AGENT_REVIEW_STATE_MIGRATION_INDEX: usize = 45;
-pub(super) struct LegacyAgentReviewStateLayout {
-    pub(super) user_version: usize,
-    pub(super) preceding_migration_count: usize,
+pub(in crate::commands::agent::store::database::migrations) const
+    AGENT_REVIEW_STATE_MIGRATION_INDEX: usize = 45;
+pub(in crate::commands::agent::store::database::migrations) struct LegacyAgentReviewStateLayout {
+    pub(in crate::commands::agent::store::database::migrations) user_version: usize,
+    pub(in crate::commands::agent::store::database::migrations) preceding_migration_count: usize,
 }
 
 // Released databases at these counts place this migration after different canonical prefixes.
-pub(super) const LEGACY_AGENT_REVIEW_STATE_LAYOUTS: [LegacyAgentReviewStateLayout; 2] = [
+pub(in crate::commands::agent::store::database::migrations) const
+    LEGACY_AGENT_REVIEW_STATE_LAYOUTS: [LegacyAgentReviewStateLayout; 2] = [
     LegacyAgentReviewStateLayout {
         user_version: 42,
         preceding_migration_count: 41,
@@ -17,7 +19,8 @@ pub(super) const LEGACY_AGENT_REVIEW_STATE_LAYOUTS: [LegacyAgentReviewStateLayou
 ];
 
 // Keep this sequence frozen because released databases use it to recover names from user_version.
-pub(super) const LEGACY_RELEASED_MIGRATION_NAMES: [&str; 47] = [
+pub(in crate::commands::agent::store::database::migrations) const
+    LEGACY_RELEASED_MIGRATION_NAMES: [&str; 47] = [
     "create_session_tables",
     "create_watch_web_session_state",
     "add_watch_web_user_marker",

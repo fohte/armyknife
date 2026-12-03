@@ -5,7 +5,7 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 mod entries;
 
-pub(super) use entries::{
+use entries::{
     AGENT_REVIEW_STATE_MIGRATION_INDEX, LEGACY_AGENT_REVIEW_STATE_LAYOUTS,
     LEGACY_RELEASED_MIGRATION_NAMES, LegacyAgentReviewStateLayout, MIGRATION_ENTRIES,
     MigrationEntry,

@@ -454,7 +454,7 @@ struct DatabaseFixture {
     connection: Connection,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct MigrationDatabaseState {
     user_version: i64,
     recorded_names: Vec<String>,
@@ -2002,19 +2002,23 @@ fn migrates_session_database_after_migration_order_change(
             [],
             |row| {
                 Ok((
-                    row.get::<_, bool>(0)?,
-                    row.get::<_, bool>(1)?,
-                    row.get::<_, bool>(2)?,
-                    row.get::<_, bool>(3)?,
-                    row.get::<_, bool>(4)?,
-                    row.get::<_, bool>(5)?,
-                    row.get::<_, bool>(6)?,
-                    row.get::<_, bool>(7)?,
-                    row.get::<_, bool>(8)?,
-                    row.get::<_, bool>(9)?,
-                    row.get::<_, i64>(10)?,
-                    row.get::<_, i64>(11)?,
-                    row.get::<_, i64>(12)?,
+                    [
+                        row.get::<_, bool>(0)?,
+                        row.get::<_, bool>(1)?,
+                        row.get::<_, bool>(2)?,
+                        row.get::<_, bool>(3)?,
+                        row.get::<_, bool>(4)?,
+                        row.get::<_, bool>(5)?,
+                        row.get::<_, bool>(6)?,
+                        row.get::<_, bool>(7)?,
+                        row.get::<_, bool>(8)?,
+                        row.get::<_, bool>(9)?,
+                    ],
+                    [
+                        row.get::<_, i64>(10)?,
+                        row.get::<_, i64>(11)?,
+                        row.get::<_, i64>(12)?,
+                    ],
                     row.get::<_, bool>(13)?,
                 ))
             },
@@ -2031,20 +2035,9 @@ fn migrates_session_database_after_migration_order_change(
         actual,
         (
             (
+                [true, true, true, true, true, true, true, true, true, true],
+                [0, 0, current_version()],
                 true,
-                true,
-                true,
-                true,
-                true,
-                true,
-                true,
-                true,
-                true,
-                true,
-                0,
-                0,
-                current_version(),
-                true
             ),
             current_version(),
         ),
