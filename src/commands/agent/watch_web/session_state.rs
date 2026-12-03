@@ -3191,6 +3191,99 @@ mod tests {
     }
 
     #[rstest]
+    #[tokio::test]
+    async fn until_done_waits_for_the_session_action_lock(temp_dir: TempDir, mut session: Session) {
+        let dir = temp_dir.path();
+        let session_id = uuid::Uuid::new_v4().to_string();
+        session.session_id = session_id.clone();
+        store::save_session_to(dir, &session).unwrap();
+
+        let locks = super::super::actions::SessionActionLocks::default();
+        let action_lock = locks.get_or_create(session_id.clone()).await;
+        let action_guard = super::super::actions::lock_session_action(&locks, &session_id).await;
+        let added: AddedBlockers = Arc::default();
+        let added_for_tq = Arc::clone(&added);
+        let stopped_session_ids = Arc::new(Mutex::new(Vec::new()));
+        let stopped_session_ids_for_sender = Arc::clone(&stopped_session_ids);
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(dir.to_path_buf()),
+            session_action_locks: locks,
+            tq_blockers: Arc::new(RecordingTqBlockers {
+                added: added_for_tq,
+                removed: None,
+            }),
+            until_done_stopper: Arc::new(move |stopped_session, _sessions_dir, _event_data| {
+                stopped_session_ids_for_sender
+                    .lock()
+                    .unwrap()
+                    .push(stopped_session.session_id);
+                Box::pin(async { Ok(()) })
+            }),
+            ..SessionStateStore::default()
+        });
+        let later_request = tokio::spawn(async move {
+            app.oneshot(
+                Request::post(format!("/sessions/{session_id}/later"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"preset":"until_done","targets":["42"]}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        });
+
+        let dir = dir.to_path_buf();
+        let result = tokio::time::timeout(std::time::Duration::from_secs(60), async move {
+            while Arc::strong_count(&action_lock) < 3 {
+                tokio::task::yield_now().await;
+            }
+            let before_unlock = (
+                added.lock().unwrap().clone(),
+                stopped_session_ids.lock().unwrap().clone(),
+                store::watch_web_session_states_from(&dir).unwrap(),
+            );
+            drop(action_guard);
+
+            let later_response = later_request.await.unwrap();
+            let after_unlock = (
+                added.lock().unwrap().clone(),
+                stopped_session_ids.lock().unwrap().clone(),
+                store::watch_web_session_states_from(&dir).unwrap(),
+            );
+            (before_unlock, later_response.status(), after_unlock)
+        })
+        .await
+        .expect("the until-done route should complete after the action lock is released");
+
+        assert_eq!(
+            result,
+            (
+                (Vec::new(), Vec::new(), Vec::new()),
+                StatusCode::NO_CONTENT,
+                (
+                    vec![(
+                        FIXTURE_PRIMARY_TASK_ID.to_owned(),
+                        vec!["sample-task-prerequisite-id".to_owned()],
+                    )],
+                    vec![session.session_id.clone()],
+                    vec![store::WatchWebSessionState {
+                        session_id: session.session_id,
+                        later_until: None,
+                        activity_snapshot: Some(session.updated_at),
+                        until_activity: false,
+                        blocker_later_disabled: false,
+                        until_done_task_id: Some(FIXTURE_PRIMARY_TASK_ID.to_owned()),
+                        until_done_targets: Some(vec!["sample-task-prerequisite-id".to_owned()]),
+                        is_today: false,
+                        is_compacting: false,
+                        primary_task_id: None,
+                    }],
+                ),
+            ),
+        );
+    }
+
+    #[rstest]
     #[case::back_now(r#"{"preset":"back_now"}"#)]
     #[case::until_done(r#"{"preset":"until_done","targets":[]}"#)]
     #[tokio::test]
