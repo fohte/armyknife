@@ -212,7 +212,7 @@ Use `--to <version>` to switch to a kept version or download that published rele
 a update --to <version>
 ```
 
-If the installed version cannot start, run the kept binary from the versions directory to restore it. On startup, armyknife records the install path if no record exists and refreshes the recorded version when a different binary starts from that same path. Version switches also record the path before replacing the installed executable. A binary that cannot run its startup code cannot record that path. Pass the kept binary's version to `--to`:
+If the installed version cannot start, run the kept binary from the versions directory to restore it. The installed executable records its path when it starts and refreshes the recorded version when a different version starts from that same path. Version switches also record the path before replacing the installed executable. If no record exists, first run any command with the installed executable; a kept binary cannot create a missing install-path record. A binary that cannot run its startup code cannot record that path. Pass the kept binary's version to `--to`:
 
 ```sh
 <armyknife-state-dir>/versions/<target>/<version>/a update --to <version>

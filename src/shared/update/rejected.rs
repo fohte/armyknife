@@ -80,13 +80,18 @@ fn rejected_version_path(root: &Path) -> PathBuf {
 mod tests {
     use std::fs;
 
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
 
     use super::super::self_check::SelfCheckRejected;
     use super::{
         is_auto_version_rejected, record_auto_rejection, record_manual_update_result,
         rejected_version_path,
     };
+
+    #[fixture]
+    fn temp_directory() -> tempfile::TempDir {
+        tempfile::tempdir().unwrap()
+    }
 
     #[rstest]
     #[case::same_rejected_release(Some("1.2.4"), "1.2.4", true)]
@@ -114,9 +119,9 @@ mod tests {
         #[case] invoked_from_kept: bool,
         #[case] expected_rejected: Option<&str>,
         #[case] expected_tracked: Option<(&str, &str)>,
+        temp_directory: tempfile::TempDir,
     ) {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().join("versions");
+        let root = temp_directory.path().join("versions");
         let mut tracked = None;
 
         let result = record_manual_update_result(
@@ -141,10 +146,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn keeps_manual_restoration_successful_when_rejection_cannot_be_recorded() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().join("versions");
+    #[rstest]
+    fn keeps_manual_restoration_successful_when_rejection_cannot_be_recorded(
+        temp_directory: tempfile::TempDir,
+    ) {
+        let root = temp_directory.path().join("versions");
         fs::write(&root, "not a directory").unwrap();
         let mut tracked = false;
 
@@ -157,27 +163,27 @@ mod tests {
         );
     }
 
-    #[test]
-    fn records_auto_rejection_after_a_self_check_failure() {
-        let directory = tempfile::tempdir().unwrap();
+    #[rstest]
+    fn records_auto_rejection_after_a_self_check_failure(temp_directory: tempfile::TempDir) {
         let error = anyhow::Error::new(SelfCheckRejected::new("self-check failed"));
 
-        record_auto_rejection(directory.path(), "1.2.4", &error);
+        record_auto_rejection(temp_directory.path(), "1.2.4", &error);
 
         assert_eq!(
-            fs::read_to_string(rejected_version_path(directory.path())).unwrap(),
+            fs::read_to_string(rejected_version_path(temp_directory.path())).unwrap(),
             "1.2.4",
         );
     }
 
-    #[test]
-    fn leaves_the_rejection_marker_unchanged_for_transient_auto_errors() {
-        let directory = tempfile::tempdir().unwrap();
-        let marker = rejected_version_path(directory.path());
+    #[rstest]
+    fn leaves_the_rejection_marker_unchanged_for_transient_auto_errors(
+        temp_directory: tempfile::TempDir,
+    ) {
+        let marker = rejected_version_path(temp_directory.path());
         fs::write(&marker, "1.2.5").unwrap();
         let error = anyhow::anyhow!("release download failed");
 
-        record_auto_rejection(directory.path(), "1.2.4", &error);
+        record_auto_rejection(temp_directory.path(), "1.2.4", &error);
 
         assert_eq!(fs::read_to_string(marker).unwrap(), "1.2.5");
     }

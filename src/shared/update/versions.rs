@@ -125,6 +125,40 @@ pub(super) fn install_location_recorded(root: &Path) -> Result<bool> {
     }
 }
 
+pub(super) fn record_active_install_location(
+    root: &Path,
+    executable: &Path,
+    version: &str,
+) -> Result<()> {
+    if install_location_recorded(root)? {
+        if !install_location_needs_version_refresh(root, executable, version)?
+            || is_kept_executable(root, executable)?
+        {
+            return Ok(());
+        }
+        let Some(_lock) = UpdateLock::try_acquire(root)? else {
+            return Ok(());
+        };
+        refresh_install_location_version(root, executable, version)?;
+        return Ok(());
+    }
+    if is_kept_executable(root, executable)? {
+        return Ok(());
+    }
+    let Some(_lock) = UpdateLock::try_acquire(root)? else {
+        return Ok(());
+    };
+    if install_location_recorded(root)? {
+        if install_location_needs_version_refresh(root, executable, version)?
+            && !is_kept_executable(root, executable)?
+        {
+            refresh_install_location_version(root, executable, version)?;
+        }
+        return Ok(());
+    }
+    record_install_location(root, executable, version)
+}
+
 pub(super) fn install_location_needs_version_refresh(
     root: &Path,
     executable: &Path,
@@ -198,7 +232,13 @@ pub(super) fn install_location(root: &Path, running_executable: &Path) -> Result
         Some(pending_version) => {
             let pending_version = validate_version(&pending_version)?.to_owned();
             let candidate = versioned_binary_path(root, &pending_version)?;
-            if fs::read(&stored.executable)? == fs::read(candidate)? {
+            let candidate_contents = fs::read(candidate)?;
+            let installed_contents = match fs::read(&stored.executable) {
+                Ok(contents) => Some(contents),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error.into()),
+            };
+            if installed_contents.as_deref() == Some(candidate_contents.as_slice()) {
                 pending_version
             } else {
                 validate_version(&stored.version)?.to_owned()
@@ -443,18 +483,48 @@ pub(super) fn prune_versions(
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
 
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
 
     use super::{
         UpdateLock, copy_executable_atomically, install_location, is_kept_executable,
-        prune_versions, record_install_location, record_pending_install_location,
-        retained_versions, validate_version, versioned_binary_path,
+        prune_versions, record_active_install_location, record_install_location,
+        record_pending_install_location, retained_versions, validate_version,
+        versioned_binary_path,
     };
+
+    struct InstallLocationFixture {
+        _directory: tempfile::TempDir,
+        root: PathBuf,
+        installed: PathBuf,
+        kept: PathBuf,
+    }
+
+    #[fixture]
+    fn install_location_fixture() -> InstallLocationFixture {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory
+            .path()
+            .join("state")
+            .join("versions")
+            .join("target");
+        let installed = directory.path().join("bin").join("a");
+        let kept = root.join("1.2.2").join("a");
+        fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        fs::write(&installed, b"installed").unwrap();
+        fs::write(&kept, b"kept").unwrap();
+        InstallLocationFixture {
+            _directory: directory,
+            root,
+            installed,
+            kept,
+        }
+    }
 
     #[rstest]
     #[case::plain_version("1.2.3", Some("1.2.3"))]
@@ -465,9 +535,11 @@ mod tests {
     }
 
     #[rstest]
-    #[case::replacement_not_started(false, "1.2.3")]
-    #[case::replacement_finished(true, "1.2.2")]
+    #[case::replacement_not_started(true, false, "1.2.3")]
+    #[case::replacement_finished(true, true, "1.2.2")]
+    #[case::installed_executable_missing(false, false, "1.2.3")]
     fn resolves_an_interrupted_activation_from_the_installed_binary(
+        #[case] installed_executable_exists: bool,
         #[case] replacement_finished: bool,
         #[case] expected_version: &str,
     ) {
@@ -477,8 +549,10 @@ mod tests {
         let candidate = versioned_binary_path(&root, "1.2.2").unwrap();
         fs::create_dir_all(installed.parent().unwrap()).unwrap();
         fs::create_dir_all(candidate.parent().unwrap()).unwrap();
-        fs::write(&installed, b"old binary").unwrap();
         fs::write(&candidate, b"new binary").unwrap();
+        if installed_executable_exists {
+            fs::write(&installed, b"old binary").unwrap();
+        }
         if replacement_finished {
             fs::write(&installed, b"new binary").unwrap();
         }
@@ -556,6 +630,208 @@ mod tests {
             .unwrap_or_default();
 
         assert_eq!(error, "installed executable location is invalid");
+    }
+
+    #[rstest]
+    fn records_the_installed_executable_on_first_launch(
+        install_location_fixture: InstallLocationFixture,
+    ) {
+        let result = record_active_install_location(
+            &install_location_fixture.root,
+            &install_location_fixture.installed,
+            "1.2.3",
+        );
+        let location = install_location(
+            &install_location_fixture.root,
+            &install_location_fixture.kept,
+        )
+        .unwrap();
+
+        assert_eq!(
+            (result.is_ok(), location.executable, location.version),
+            (
+                true,
+                install_location_fixture.installed,
+                Some("1.2.3".to_string())
+            ),
+        );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    fn refreshes_version_when_recorded_path_resolves_to_running_executable(
+        install_location_fixture: InstallLocationFixture,
+    ) {
+        use std::os::unix::fs::symlink;
+
+        let recorded_alias = install_location_fixture
+            ._directory
+            .path()
+            .join("installed-alias");
+        symlink(&install_location_fixture.installed, &recorded_alias).unwrap();
+        record_install_location(&install_location_fixture.root, &recorded_alias, "1.2.2").unwrap();
+
+        let result = record_active_install_location(
+            &install_location_fixture.root,
+            &install_location_fixture.installed,
+            "1.2.3",
+        );
+        let location = install_location(
+            &install_location_fixture.root,
+            &install_location_fixture.kept,
+        )
+        .unwrap();
+
+        assert_eq!(
+            (result.is_ok(), location.executable, location.version),
+            (true, recorded_alias, Some("1.2.3".to_string())),
+        );
+    }
+
+    #[rstest]
+    fn does_not_refresh_recorded_version_while_an_update_lock_is_held(
+        install_location_fixture: InstallLocationFixture,
+    ) {
+        record_install_location(
+            &install_location_fixture.root,
+            &install_location_fixture.installed,
+            "1.2.2",
+        )
+        .unwrap();
+        let _lock = UpdateLock::acquire(&install_location_fixture.root).unwrap();
+
+        let result = record_active_install_location(
+            &install_location_fixture.root,
+            &install_location_fixture.installed,
+            "1.2.3",
+        );
+        let location = install_location(
+            &install_location_fixture.root,
+            &install_location_fixture.kept,
+        )
+        .unwrap();
+
+        assert_eq!(
+            (result.is_ok(), location.executable, location.version),
+            (
+                true,
+                install_location_fixture.installed,
+                Some("1.2.2".to_string())
+            ),
+        );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    fn does_not_record_a_kept_executable_when_state_path_uses_a_symlink(
+        install_location_fixture: InstallLocationFixture,
+    ) {
+        use std::os::unix::fs::symlink;
+
+        let state_alias = install_location_fixture
+            ._directory
+            .path()
+            .join("state-alias");
+        symlink(
+            install_location_fixture.root.ancestors().nth(2).unwrap(),
+            &state_alias,
+        )
+        .unwrap();
+        let alias_root = state_alias.join("versions").join("target");
+        let alias_kept = alias_root.join("1.2.2").join("a");
+
+        let result = record_active_install_location(&alias_root, &alias_kept, "1.2.2");
+        let metadata_exists = alias_root.join(".install-location.json").exists();
+
+        assert_eq!((result.is_ok(), metadata_exists), (true, false));
+    }
+
+    #[rstest]
+    fn does_not_redirect_recorded_install_location_to_a_secondary_executable(
+        install_location_fixture: InstallLocationFixture,
+    ) {
+        record_install_location(
+            &install_location_fixture.root,
+            &install_location_fixture.installed,
+            "1.2.3",
+        )
+        .unwrap();
+        let secondary = install_location_fixture
+            ._directory
+            .path()
+            .join("secondary")
+            .join("a");
+        fs::create_dir_all(secondary.parent().unwrap()).unwrap();
+        fs::write(&secondary, b"secondary").unwrap();
+
+        let result =
+            record_active_install_location(&install_location_fixture.root, &secondary, "1.2.2");
+        let location = install_location(
+            &install_location_fixture.root,
+            &install_location_fixture.kept,
+        )
+        .unwrap();
+
+        assert_eq!(
+            (result.is_ok(), location.executable, location.version),
+            (
+                true,
+                install_location_fixture.installed,
+                Some("1.2.3".to_string())
+            ),
+        );
+    }
+
+    #[rstest]
+    fn preserves_pending_location_during_startup(install_location_fixture: InstallLocationFixture) {
+        record_pending_install_location(
+            &install_location_fixture.root,
+            &install_location_fixture.installed,
+            "1.2.3",
+            "1.2.2",
+        )
+        .unwrap();
+
+        let result = record_active_install_location(
+            &install_location_fixture.root,
+            &install_location_fixture.installed,
+            "1.2.4",
+        );
+        let location = serde_json::from_slice::<serde_json::Value>(
+            &fs::read(install_location_fixture.root.join(INSTALL_LOCATION_FILE)).unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            (result.is_ok(), location),
+            (
+                true,
+                serde_json::json!({
+                    "executable": install_location_fixture.installed.to_string_lossy(),
+                    "version": "1.2.3",
+                    "pending_version": "1.2.2",
+                }),
+            ),
+        );
+    }
+
+    #[rstest]
+    fn does_not_create_first_install_location_while_an_update_lock_is_held(
+        install_location_fixture: InstallLocationFixture,
+    ) {
+        let _lock = UpdateLock::acquire(&install_location_fixture.root).unwrap();
+
+        let result = record_active_install_location(
+            &install_location_fixture.root,
+            &install_location_fixture.installed,
+            "1.2.3",
+        );
+        let metadata_exists = install_location_fixture
+            .root
+            .join(INSTALL_LOCATION_FILE)
+            .exists();
+
+        assert_eq!((result.is_ok(), metadata_exists), (true, false));
     }
 
     fn write_version(root: &Path, version: &str) {
