@@ -19,8 +19,28 @@
   ],
   packageRules: [
     {
+      matchManagers: ['github-actions'],
+      matchDatasources: ['docker'],
+      matchDepTypes: ['container'],
+      matchPackageNames: ['mcr.microsoft.com/playwright'],
+      enabled: false,
+    },
+    {
+      matchManagers: ['npm', 'custom.regex'],
       matchPackageNames: ['playwright'],
+      matchUpdateTypes: ['patch'],
       groupName: 'Playwright',
+      groupSlug: 'playwright',
+      automerge: true,
+    },
+    {
+      matchManagers: ['npm', 'custom.regex'],
+      matchPackageNames: ['playwright'],
+      matchUpdateTypes: ['minor'],
+      matchCurrentVersion: '!/^0\\./',
+      groupName: 'Playwright',
+      groupSlug: 'playwright',
+      automerge: true,
     },
   ],
 }
