@@ -67,6 +67,23 @@ pub(super) fn live_until_done_runtime() -> Arc<dyn ActionRuntime> {
     Arc::new(LiveActionRuntime)
 }
 
+pub(super) fn spawn_restart_when_idle(
+    sessions_dir: PathBuf,
+    events: tokio::sync::broadcast::Receiver<()>,
+    shutdown: tokio::sync::watch::Receiver<bool>,
+    resume_pending: PendingSessionResumes,
+    session_action_locks: SessionActionLocks,
+) {
+    tokio::spawn(restart_when_idle::run(
+        sessions_dir,
+        events,
+        shutdown,
+        live_until_done_runtime(),
+        resume_pending,
+        session_action_locks,
+    ));
+}
+
 pub(super) fn router(
     message_loaders: RouteLoaders,
     resume_pending: PendingSessionResumes,

@@ -593,14 +593,13 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     let resume_pending = actions::PendingSessionResumes::new(enrichment_updates.clone());
     let session_enrichment = SessionEnrichmentCache::new(enrichment_updates.clone());
     if let Some(sessions_dir) = sessions_dir {
-        tokio::spawn(actions::restart_when_idle::run(
+        actions::spawn_restart_when_idle(
             sessions_dir,
             session_store_events.resubscribe(),
             output_shutdown_signal.clone(),
-            actions::live_until_done_runtime(),
             resume_pending.clone(),
             session_action_locks.clone(),
-        ));
+        );
     }
     if let Some(tq_events) = tq_events {
         tokio::spawn(forward_tq_events(

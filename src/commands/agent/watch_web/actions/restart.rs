@@ -69,8 +69,7 @@ pub(super) async fn restart_session(
                 )?;
                 Ok(())
             })
-            .await
-            .map_err(ApiError::internal)?;
+            .await?;
         }
         let sessions_dir =
             resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
@@ -119,8 +118,7 @@ pub(super) async fn restart_session(
         }
         Ok(())
     })
-    .await
-    .map_err(ApiError::internal)?;
+    .await?;
     let runtime = state.runtime;
     tokio::task::spawn_blocking(move || runtime.restart_session(&sessions_dir, &session))
         .await
@@ -160,7 +158,6 @@ pub(super) async fn cancel_restart_when_idle(
         )?;
         Ok(())
     })
-    .await
-    .map_err(ApiError::internal)?;
+    .await?;
     Ok(Json(Success::new()))
 }

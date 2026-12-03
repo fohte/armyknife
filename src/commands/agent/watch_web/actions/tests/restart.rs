@@ -222,9 +222,7 @@ async fn restart_when_idle_worker_processes_a_store_event(action_context: Action
         events_receiver,
         shutdown_receiver,
         action_context.runtime.clone(),
-        super::super::super::resume::PendingSessionResumes::new(
-            action_context.resume_updates.clone(),
-        ),
+        super::super::resume::PendingSessionResumes::new(action_context.resume_updates.clone()),
         action_context.session_action_locks.clone(),
     ));
     tokio::time::timeout(Duration::from_secs(2), pending_status_checked)
