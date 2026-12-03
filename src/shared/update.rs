@@ -1,6 +1,7 @@
 mod auto;
 mod install;
 mod lock;
+mod rejected;
 mod release;
 mod rollback;
 mod self_check;

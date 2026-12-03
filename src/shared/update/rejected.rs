@@ -1,0 +1,184 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+
+use super::self_check::SelfCheckRejected;
+use super::versions::validate_version;
+
+const REJECTED_VERSION_FILE: &str = ".rejected-version";
+
+pub(super) fn record_manual_update_result(
+    root: &Path,
+    current_version: &str,
+    target_version: &str,
+    invoked_from_kept: bool,
+    track_update: impl FnOnce(&str, &str),
+) -> Result<()> {
+    if invoked_from_kept && self_update::version::bump_is_greater(target_version, current_version)?
+    {
+        if let Err(error) = write_rejected_version(root, current_version) {
+            eprintln!(
+                "Failed to record rejected update version; manual action is required: {error}"
+            );
+        }
+    } else {
+        track_update(current_version, target_version);
+    }
+    Ok(())
+}
+
+pub(super) fn record_auto_rejection(root: &Path, version: &str, error: &anyhow::Error) {
+    if error.downcast_ref::<SelfCheckRejected>().is_some()
+        && let Err(marker_error) = write_rejected_version(root, version)
+    {
+        eprintln!("Failed to record rejected update version: {marker_error}");
+    }
+}
+
+pub(super) fn rejected_version(root: &Path) -> Option<String> {
+    fs::read_to_string(rejected_version_path(root))
+        .ok()
+        .map(|version| version.trim().to_owned())
+        .filter(|version| !version.is_empty())
+}
+
+pub(super) fn is_auto_version_rejected(
+    rejected_version: Option<&str>,
+    target_version: &str,
+) -> Result<bool> {
+    let Some(rejected_version) = rejected_version else {
+        return Ok(false);
+    };
+    let Ok(rejected_version) = validate_version(rejected_version) else {
+        return Ok(false);
+    };
+    Ok(!self_update::version::bump_is_greater(
+        rejected_version,
+        target_version,
+    )?)
+}
+
+pub(super) fn write_rejected_version(root: &Path, version: &str) -> Result<()> {
+    fs::write(rejected_version_path(root), version)
+        .context("failed to record the rejected update version")
+}
+
+pub(super) fn clear_rejected_version(root: &Path) {
+    if let Err(error) = fs::remove_file(rejected_version_path(root))
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!("Failed to clear rejected update version: {error}");
+    }
+}
+
+fn rejected_version_path(root: &Path) -> PathBuf {
+    root.join(REJECTED_VERSION_FILE)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use rstest::rstest;
+
+    use super::super::self_check::SelfCheckRejected;
+    use super::{
+        is_auto_version_rejected, record_auto_rejection, record_manual_update_result,
+        rejected_version_path,
+    };
+
+    #[rstest]
+    #[case::same_rejected_release(Some("1.2.4"), "1.2.4", true)]
+    #[case::older_release(Some("1.2.4"), "1.2.3", true)]
+    #[case::new_release(Some("1.2.4"), "1.2.5", false)]
+    #[case::no_rejection(None, "1.2.4", false)]
+    fn skips_rejected_release_until_a_newer_release_is_available(
+        #[case] rejected: Option<&str>,
+        #[case] latest: &str,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(
+            is_auto_version_rejected(rejected, latest).unwrap(),
+            expected
+        );
+    }
+
+    #[rstest]
+    #[case::restoring_from_kept("1.2.3", "1.2.2", true, Some("1.2.3"), None)]
+    #[case::ordinary_upgrade("1.2.3", "1.2.4", false, None, Some(("1.2.3", "1.2.4")))]
+    #[case::kept_executable_upgrade("1.2.3", "1.2.4", true, None, Some(("1.2.3", "1.2.4")))]
+    fn records_manual_update_result(
+        #[case] current_version: &str,
+        #[case] target_version: &str,
+        #[case] invoked_from_kept: bool,
+        #[case] expected_rejected: Option<&str>,
+        #[case] expected_tracked: Option<(&str, &str)>,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("versions");
+        let mut tracked = None;
+
+        let result = record_manual_update_result(
+            &root,
+            current_version,
+            target_version,
+            invoked_from_kept,
+            |current, target| tracked = Some((current.to_string(), target.to_string())),
+        );
+
+        assert_eq!(
+            (
+                result.is_ok(),
+                fs::read_to_string(rejected_version_path(&root)).ok(),
+                tracked,
+            ),
+            (
+                true,
+                expected_rejected.map(str::to_owned),
+                expected_tracked.map(|(current, target)| (current.to_string(), target.to_string())),
+            ),
+        );
+    }
+
+    #[test]
+    fn keeps_manual_restoration_successful_when_rejection_cannot_be_recorded() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("versions");
+        fs::write(&root, "not a directory").unwrap();
+        let mut tracked = false;
+
+        let result =
+            record_manual_update_result(&root, "1.2.3", "1.2.2", true, |_, _| tracked = true);
+
+        assert_eq!(
+            (result.is_ok(), tracked, root.is_file()),
+            (true, false, true)
+        );
+    }
+
+    #[test]
+    fn records_auto_rejection_after_a_self_check_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let error = anyhow::Error::new(SelfCheckRejected::new("self-check failed"));
+
+        record_auto_rejection(directory.path(), "1.2.4", &error);
+
+        assert_eq!(
+            fs::read_to_string(rejected_version_path(directory.path())).unwrap(),
+            "1.2.4",
+        );
+    }
+
+    #[test]
+    fn leaves_the_rejection_marker_unchanged_for_transient_auto_errors() {
+        let directory = tempfile::tempdir().unwrap();
+        let marker = rejected_version_path(directory.path());
+        fs::write(&marker, "1.2.5").unwrap();
+        let error = anyhow::anyhow!("release download failed");
+
+        record_auto_rejection(directory.path(), "1.2.4", &error);
+
+        assert_eq!(fs::read_to_string(marker).unwrap(), "1.2.5");
+    }
+}

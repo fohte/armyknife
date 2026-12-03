@@ -212,13 +212,13 @@ Use `--to <version>` to switch to a kept version or download that published rele
 a update --to <version>
 ```
 
-If the installed version cannot start, run the kept binary from the versions directory to restore it. A build with this behavior records its install path when it starts, including its first launch after an update. A binary that cannot run any of its startup code cannot record that path. Pass the kept binary's version to `--to`:
+If the installed version cannot start, run the kept binary from the versions directory to restore it. On startup, armyknife records the install path if no record exists and refreshes the recorded version when a different binary starts from that same path. Version switches also record the path before replacing the installed executable. A binary that cannot run its startup code cannot record that path. Pass the kept binary's version to `--to`:
 
 ```sh
 <armyknife-state-dir>/versions/<target>/<version>/a update --to <version>
 ```
 
-`<armyknife-state-dir>` is `~/Library/Application Support/armyknife` on macOS or `${XDG_STATE_HOME:-~/.local/state}/armyknife` on other platforms. Development builds use `armyknife-dev`. `<target>` is the platform's Rust target triple. The install path is recorded during each version switch, so the kept binary replaces the installed executable instead of its own copy.
+`<armyknife-state-dir>` is `~/Library/Application Support/armyknife` on macOS or `${XDG_STATE_HOME:-~/.local/state}/armyknife` on other platforms. Development builds use `armyknife-dev`. `<target>` is the platform's Rust target triple. The recorded path lets a kept binary replace the installed executable instead of its own copy.
 
 Releases that predate `doctor --self-check` are refused. `--force` is accepted only with an explicit `--to <version>` and skips the self-check entirely, including when the check would fail. Use it only when an emergency rollback must proceed despite the check.
 

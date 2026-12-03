@@ -125,6 +125,54 @@ pub(super) fn install_location_recorded(root: &Path) -> Result<bool> {
     }
 }
 
+pub(super) fn install_location_needs_version_refresh(
+    root: &Path,
+    executable: &Path,
+    version: &str,
+) -> Result<bool> {
+    let stored = read_install_location(root)?;
+    install_location_needs_version_refresh_from(&stored, executable, version)
+}
+
+pub(super) fn refresh_install_location_version(
+    root: &Path,
+    executable: &Path,
+    version: &str,
+) -> Result<()> {
+    let mut stored = read_install_location(root)?;
+    if !install_location_needs_version_refresh_from(&stored, executable, version)? {
+        return Ok(());
+    }
+    stored.version = validate_version(version)?.to_owned();
+    write_install_location(root, &stored)?;
+    Ok(())
+}
+
+fn read_install_location(root: &Path) -> Result<StoredInstallLocation> {
+    let path = root.join(INSTALL_LOCATION_FILE);
+    let contents = fs::read(&path).with_context(|| {
+        format!(
+            "failed to read the installed executable location from {}",
+            path.display()
+        )
+    })?;
+    serde_json::from_slice(&contents).context("installed executable location is invalid")
+}
+
+fn install_location_needs_version_refresh_from(
+    stored: &StoredInstallLocation,
+    executable: &Path,
+    version: &str,
+) -> Result<bool> {
+    if stored.pending_version.is_some()
+        || !stored.executable.is_absolute()
+        || validate_version(&stored.version)? == validate_version(version)?
+    {
+        return Ok(false);
+    }
+    Ok(canonicalize_allow_missing(&stored.executable)? == canonicalize_allow_missing(executable)?)
+}
+
 pub(super) fn install_location(root: &Path, running_executable: &Path) -> Result<InstallLocation> {
     if !is_kept_executable(root, running_executable)? {
         return Ok(InstallLocation {
@@ -484,7 +532,7 @@ mod tests {
         let alias_root = state_alias.join("versions").join("target");
         let alias_kept = versioned_binary_path(&alias_root, "1.2.2").unwrap();
 
-        assert_eq!(is_kept_executable(&alias_root, &alias_kept).unwrap(), true);
+        assert!(is_kept_executable(&alias_root, &alias_kept).unwrap());
     }
 
     #[cfg(unix)]
