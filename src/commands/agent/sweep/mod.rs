@@ -27,6 +27,8 @@
 //! Another retries recent background completion notifications that could not be
 //! delivered, waking the session when it is Paused.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -40,7 +42,9 @@ use super::graceful_quit::GracefulQuitRequester;
 use super::signal::{LibcSignalSender, SignalSender};
 use super::store;
 use super::tmux_sync::{LiveTmuxStatusSyncer, TmuxStatusSyncer};
-use super::types::{Engine, Session, SessionStatus};
+use super::types::{
+    Engine, Session, SessionStatus, TMUX_SESSION_OPTION, TMUX_SESSION_OPTION_LEGACY, TmuxInfo,
+};
 use crate::infra::process::ProcessSnapshot;
 use crate::shared::active_session::{
     DraftObservation, DraftProbe, TmuxDraftProbe, effective_updated_at_from_observation,
@@ -143,6 +147,7 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         let probe = TmuxSessionProbe {
             snapshot: snapshot.as_ref(),
             drafts: TmuxDraftProbe::default(),
+            pane_snapshots: RefCell::default(),
             tasks_dir,
         };
         let syncer = LiveTmuxStatusSyncer;
@@ -366,8 +371,12 @@ pub(crate) trait SessionProbe: DraftProbe {
 struct TmuxSessionProbe<'a, A: DraftProbe> {
     snapshot: Option<&'a ProcessSnapshot>,
     drafts: A,
+    pane_snapshots: RefCell<HashMap<Option<String>, PaneProcessSnapshot>>,
     tasks_dir: PathBuf,
 }
+
+type PaneProcessSnapshot =
+    std::result::Result<HashMap<String, crate::infra::tmux::PaneProcessInfo>, String>;
 
 /// Descendant walks are bounded to this many processes. A shell hosting
 /// claude has at most a handful of children, so this is a safety cap rather
@@ -386,6 +395,39 @@ impl<A: DraftProbe> DraftProbe for TmuxSessionProbe<'_, A> {
 }
 
 impl<A: DraftProbe> TmuxSessionProbe<'_, A> {
+    fn pane_process_info(
+        &self,
+        tmux_info: &TmuxInfo,
+    ) -> Result<Option<crate::infra::tmux::PaneProcessInfo>> {
+        let socket_key = tmux_info.socket_path.clone();
+        if !self.pane_snapshots.borrow().contains_key(&socket_key) {
+            let snapshot = crate::infra::tmux::list_all_pane_process_info_for_socket(
+                tmux_info.socket_path.as_deref(),
+                TMUX_SESSION_OPTION,
+                TMUX_SESSION_OPTION_LEGACY,
+            )
+            .map(|panes| {
+                panes
+                    .into_iter()
+                    .map(|pane| (pane.pane_id.clone(), pane))
+                    .collect()
+            })
+            .map_err(|error| format!("{error:#}"));
+            self.pane_snapshots
+                .borrow_mut()
+                .insert(socket_key.clone(), snapshot);
+        }
+
+        let cache = self.pane_snapshots.borrow();
+        match cache.get(&socket_key) {
+            Some(Ok(panes)) => Ok(panes.get(&tmux_info.pane_id).cloned()),
+            Some(Err(error)) => Err(anyhow::anyhow!(error.clone())),
+            None => Err(anyhow::anyhow!(
+                "Pane process snapshot cache was not populated"
+            )),
+        }
+    }
+
     fn resume_pid_lookup(
         &self,
         session: &Session,
@@ -396,7 +438,7 @@ impl<A: DraftProbe> TmuxSessionProbe<'_, A> {
         else {
             return snapshot
                 .find_forked_resume_process(session.engine.process_name(), &session.session_id)
-                .map(|_| ResumePidLookup::Forked);
+                .map(ResumePidLookup::Forked);
         };
         let current_session_id = (session.engine == Engine::Claude)
             .then(|| super::claude_registry::session_id_for_pid(pid))
@@ -421,14 +463,14 @@ impl<A: DraftProbe> TmuxSessionProbe<'_, A> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ResumePidLookup {
     Matched(u32),
-    Forked,
+    Forked(u32),
     SessionMismatch,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ResumePidAction {
     UseResumePid(u32),
-    LookupPane,
+    LookupPane(Option<u32>),
     Reject,
 }
 
@@ -436,8 +478,18 @@ fn resume_pid_action(lookup: Option<ResumePidLookup>) -> ResumePidAction {
     match lookup {
         Some(ResumePidLookup::Matched(pid)) => ResumePidAction::UseResumePid(pid),
         Some(ResumePidLookup::SessionMismatch) => ResumePidAction::Reject,
-        Some(ResumePidLookup::Forked) | None => ResumePidAction::LookupPane,
+        Some(ResumePidLookup::Forked(pid)) => ResumePidAction::LookupPane(Some(pid)),
+        None => ResumePidAction::LookupPane(None),
     }
+}
+
+fn forked_pane_process_matches_session(
+    expected_session_id: &str,
+    pane_session_id: Option<&str>,
+    current_process_session_id: Option<&str>,
+) -> bool {
+    pane_session_id == Some(expected_session_id)
+        && current_process_session_id == Some(expected_session_id)
 }
 
 fn resume_pid_matches_session(engine: Engine, expected: &str, current: Option<&str>) -> bool {
@@ -478,28 +530,40 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
         let snapshot = self
             .snapshot
             .context("Could not inspect running processes during agent sweep")?;
-        match resume_pid_action(self.resume_pid_lookup(session, snapshot)) {
+        let excluded_forked_pid = match resume_pid_action(self.resume_pid_lookup(session, snapshot))
+        {
             ResumePidAction::UseResumePid(pid) => return Ok(Some(pid)),
             ResumePidAction::Reject => return Ok(None),
-            ResumePidAction::LookupPane => {}
-        }
+            ResumePidAction::LookupPane(excluded_forked_pid) => excluded_forked_pid,
+        };
         if let Some(tmux_info) = session.tmux_info.as_ref() {
-            if let Some(pane_pid) = crate::infra::tmux::get_pane_pid_for_socket(
-                tmux_info.socket_path.as_deref(),
-                &tmux_info.pane_id,
-            )? {
-                // When the agent is launched directly as the pane command (no shell
-                // wrapper), pane_pid itself is the agent process -- BFS from
-                // pane_pid (exclusive) would miss it. Use the inclusive variant so
-                // both "pane_pid is the agent" and "pane_pid is zsh, child is the
-                // agent" resolve correctly.
-                if let Some(pid) = snapshot.find_self_or_descendant_by_command(
-                    pane_pid,
-                    session.engine.process_name(),
-                    MAX_DESCENDANT_NODES,
-                ) {
-                    return Ok(Some(pid));
+            let Some(pane_process) = self.pane_process_info(tmux_info)? else {
+                return Ok(None);
+            };
+            if let Some(pid) = snapshot.find_self_or_descendant_by_command_excluding(
+                pane_process.pane_pid,
+                session.engine.process_name(),
+                MAX_DESCENDANT_NODES,
+                excluded_forked_pid,
+            ) {
+                if excluded_forked_pid.is_some() {
+                    let current_session_id = super::claude_registry::session_id_for_pid(pid);
+                    if !forked_pane_process_matches_session(
+                        &session.session_id,
+                        pane_process.session_id.as_deref(),
+                        current_session_id.as_deref(),
+                    ) {
+                        tracing::info!(
+                            event = "agent.sweep.forked_resume_pane_identity_unconfirmed",
+                            session = %session.session_id,
+                            pane_session = ?pane_process.session_id,
+                            current_session = ?current_session_id,
+                            pid = pid,
+                        );
+                        return Ok(None);
+                    }
                 }
+                return Ok(Some(pid));
             }
         }
 
@@ -513,7 +577,7 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
         Ok(
             match resume_pid_action(self.resume_pid_lookup(session, snapshot)) {
                 ResumePidAction::UseResumePid(pid) => Some(pid),
-                ResumePidAction::LookupPane | ResumePidAction::Reject => None,
+                ResumePidAction::LookupPane(_) | ResumePidAction::Reject => None,
             },
         )
     }
@@ -525,11 +589,8 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
         let Some(snapshot) = self.snapshot else {
             return false;
         };
-        let pane_pid = match crate::infra::tmux::get_pane_pid_for_socket(
-            tmux_info.socket_path.as_deref(),
-            &tmux_info.pane_id,
-        ) {
-            Ok(Some(pane_pid)) => pane_pid,
+        let pane_process = match self.pane_process_info(tmux_info) {
+            Ok(Some(pane_process)) => pane_process,
             Ok(None) => return false,
             Err(error) => {
                 tracing::warn!(
@@ -541,7 +602,7 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
             }
         };
 
-        snapshot.ancestors(pid).contains(&pane_pid)
+        snapshot.ancestors(pid).contains(&pane_process.pane_pid)
     }
 
     fn process_started_at(&self, pid: u32) -> Option<DateTime<Utc>> {
@@ -1294,19 +1355,40 @@ mod tests {
         ResumePidAction::UseResumePid(4242)
     )]
     #[case::forked_resume_uses_pane_lookup(
-        Some(ResumePidLookup::Forked),
-        ResumePidAction::LookupPane
+        Some(ResumePidLookup::Forked(4242)),
+        ResumePidAction::LookupPane(Some(4242))
     )]
     #[case::session_mismatch_rejects_pane_lookup(
         Some(ResumePidLookup::SessionMismatch),
         ResumePidAction::Reject
     )]
-    #[case::no_resume_uses_pane_lookup(None, ResumePidAction::LookupPane)]
+    #[case::no_resume_uses_pane_lookup(None, ResumePidAction::LookupPane(None))]
     fn routes_resume_lookup_outcomes(
         #[case] lookup: Option<ResumePidLookup>,
         #[case] expected: ResumePidAction,
     ) {
         assert_eq!(resume_pid_action(lookup), expected);
+    }
+
+    #[rstest]
+    #[case::same_pane_and_process_session(Some("session-cedar"), Some("session-cedar"), true)]
+    #[case::different_pane_session(Some("session-maple"), Some("session-cedar"), false)]
+    #[case::different_process_session(Some("session-cedar"), Some("session-maple"), false)]
+    #[case::unavailable_process_session(Some("session-cedar"), None, false)]
+    #[case::unavailable_pane_session(None, Some("session-cedar"), false)]
+    fn validates_forked_pane_process_identity(
+        #[case] pane_session_id: Option<&str>,
+        #[case] current_process_session_id: Option<&str>,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(
+            forked_pane_process_matches_session(
+                "session-cedar",
+                pane_session_id,
+                current_process_session_id,
+            ),
+            expected,
+        );
     }
 
     #[rstest]

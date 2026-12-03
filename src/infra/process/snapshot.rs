@@ -280,10 +280,23 @@ impl ProcessSnapshot {
         target: &str,
         max_nodes: usize,
     ) -> Option<u32> {
+        self.find_self_or_descendant_by_command_excluding(start_pid, target, max_nodes, None)
+    }
+
+    pub(crate) fn find_self_or_descendant_by_command_excluding(
+        &self,
+        start_pid: u32,
+        target: &str,
+        max_nodes: usize,
+        excluded_pid: Option<u32>,
+    ) -> Option<u32> {
+        if Some(start_pid) == excluded_pid {
+            return None;
+        }
         if self.comm_basename(start_pid) == Some(target) {
             return Some(start_pid);
         }
-        self.find_descendant_by_command(start_pid, target, max_nodes)
+        self.find_descendant_by_command_excluding(start_pid, target, max_nodes, excluded_pid)
     }
 
     /// Finds a resumed agent process whose command line names this session.
@@ -312,6 +325,16 @@ impl ProcessSnapshot {
         target: &str,
         max_nodes: usize,
     ) -> Option<u32> {
+        self.find_descendant_by_command_excluding(start_pid, target, max_nodes, None)
+    }
+
+    fn find_descendant_by_command_excluding(
+        &self,
+        start_pid: u32,
+        target: &str,
+        max_nodes: usize,
+        excluded_pid: Option<u32>,
+    ) -> Option<u32> {
         let mut queue: VecDeque<u32> = VecDeque::new();
         queue.push_back(start_pid);
         let mut visited = 0usize;
@@ -323,6 +346,9 @@ impl ProcessSnapshot {
             }
             if let Some(kids) = self.children.get(&current) {
                 for (child_pid, comm) in kids {
+                    if Some(*child_pid) == excluded_pid {
+                        continue;
+                    }
                     let basename = comm.rsplit('/').next().unwrap_or(comm);
                     if basename == target {
                         return Some(*child_pid);
@@ -597,6 +623,44 @@ mod tests {
         let snapshot = ProcessSnapshot::from_ps_output(ps_output);
         let got = snapshot.find_self_or_descendant_by_command(start_pid, "claude", 64);
         assert_eq!(got, expected);
+    }
+
+    #[rstest]
+    #[case::skips_forked_process_and_finds_original(
+        indoc! {"
+            100 1 /bin/zsh
+            200 100 claude
+            300 100 claude
+        "},
+        100,
+        Some(200),
+        Some(300),
+    )]
+    #[case::excluded_pane_process_has_no_candidate(
+        indoc! {"
+            100 1 claude
+        "},
+        100,
+        Some(100),
+        None,
+    )]
+    fn finds_pane_process_excluding_forked_candidate(
+        #[case] ps_output: &str,
+        #[case] pane_pid: u32,
+        #[case] excluded_pid: Option<u32>,
+        #[case] expected: Option<u32>,
+    ) {
+        let snapshot = ProcessSnapshot::from_ps_output(ps_output);
+
+        assert_eq!(
+            snapshot.find_self_or_descendant_by_command_excluding(
+                pane_pid,
+                "claude",
+                64,
+                excluded_pid,
+            ),
+            expected,
+        );
     }
 
     #[rstest]
