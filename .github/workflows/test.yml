@@ -169,6 +169,7 @@ jobs:
       # Ubuntu 26.04's apparmor package loads this profile by default. Its
       # unpriv_bwrap child denies CAP_SYS_ADMIN needed by apply-seccomp in a
       # nested user namespace; the sysctl below cannot override that denial.
+      # The AppArmor profile is path-bound to the runner's /usr/bin/bwrap.
       - name: Unload Bubblewrap AppArmor profile
         run: sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
 
@@ -278,6 +279,8 @@ jobs:
     permissions:
       contents: read
     container:
+      # Geometry-dependent tests rely on the bundled fonts and system libraries;
+      # Renovate groups this image tag with the npm Playwright package.
       image: mcr.microsoft.com/playwright:v1.65.1-noble
       options: --user 1001
     steps:
@@ -286,7 +289,17 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: 2026.11.14
+          # The web subdirectory inherits the root pin; install only Node here.
+          install_args: node
           working_directory: agent-watch-web
+
+      - name: Install pnpm from packageManager
+        working-directory: agent-watch-web
+        run: |
+          # Read the version from package.json so local development and CI share one source.
+          package_manager=$(jq -r '.packageManager' package.json)
+          npm install --global "$package_manager"
+          mise reshim
 
       - name: Get pnpm store directory
         id: pnpm-store
