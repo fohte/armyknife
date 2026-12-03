@@ -148,7 +148,7 @@ impl RetryScheduler {
     }
 }
 
-pub(super) fn spawn_restart_when_idle(
+pub(in crate::commands::agent::watch_web) fn spawn_restart_when_idle(
     sessions_dir: PathBuf,
     events: broadcast::Receiver<()>,
     shutdown: watch::Receiver<bool>,
@@ -165,7 +165,7 @@ pub(super) fn spawn_restart_when_idle(
     ));
 }
 
-pub(super) async fn run(
+pub(in crate::commands::agent::watch_web) async fn run(
     sessions_dir: PathBuf,
     mut events: broadcast::Receiver<()>,
     mut shutdown: watch::Receiver<bool>,
@@ -252,7 +252,7 @@ async fn process_all(
     }
 }
 
-pub(super) async fn process_pending(
+pub(in crate::commands::agent::watch_web) async fn process_pending(
     sessions_dir: PathBuf,
     runtime: Arc<dyn ActionRuntime>,
     resume_pending: PendingSessionResumes,

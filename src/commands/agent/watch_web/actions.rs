@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::super::store;
-use super::super::types::{Engine, Session, SessionStatus, TmuxInfo};
+use super::super::types::{Engine, Session, SessionStatus};
 use super::messages::RouteLoaders;
 #[cfg(test)]
 use crate::infra::process::SHELL_COMMANDS;

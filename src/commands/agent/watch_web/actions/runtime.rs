@@ -9,7 +9,9 @@ use super::CommandResult;
 use super::resume::{RetryResumeError, RetryResumeOutcome};
 use crate::shared::config::Config;
 
-pub(super) trait ActionRuntime: Send + Sync {
+pub(in crate::commands::agent::watch_web) trait ActionRuntime:
+    Send + Sync
+{
     fn include_pending_status(&self, session: &mut Session);
     fn codex_thread_is_idle(&self, session_id: &str) -> bool;
     fn resume_session(&self, session: &Session) -> Result<Option<String>>;
@@ -55,7 +57,7 @@ pub(super) trait ActionRuntime: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<crate::commands::gh::WatchWebPrMergeResult>> + Send + 'a>>;
 }
 
-pub(super) struct LiveActionRuntime;
+pub(in crate::commands::agent::watch_web) struct LiveActionRuntime;
 
 impl ActionRuntime for LiveActionRuntime {
     fn include_pending_status(&self, session: &mut Session) {
