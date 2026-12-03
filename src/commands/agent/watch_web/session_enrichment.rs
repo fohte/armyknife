@@ -176,15 +176,7 @@ impl SessionEnrichmentCache {
             })
             .collect::<HashSet<_>>();
         let current_session_ids = session_ids.clone();
-        let pending_session_ids = self
-            .pending_tq_refresh
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .map(|plan| plan.session_ids.clone())
-            .unwrap_or_default();
-        let mut requested_session_ids = session_ids;
-        requested_session_ids.extend(pending_session_ids);
+        let requested_session_ids = session_ids;
         let fetcher = Arc::clone(&self.task_fetcher);
         let pending_tq_refresh = Arc::clone(&self.pending_tq_refresh);
         let pending_tq_refresh_for_fetch = Arc::clone(&pending_tq_refresh);
@@ -292,6 +284,7 @@ impl SessionEnrichmentCache {
                             stale_plan
                                 .session_ids
                                 .retain(|session_id| stale_keys.contains(session_id));
+                            stale_plan.refresh_requested_session_links = false;
                             if stale_plan.session_ids.is_empty() {
                                 return;
                             }

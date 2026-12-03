@@ -73,20 +73,31 @@ pub(super) fn cache_with_fetchers(
     )
 }
 
-pub(super) type CacheFactory =
-    fn(EnrichmentUpdates, TaskMetadataFetcher, PullRequestFetcher) -> SessionEnrichmentCache;
+pub(super) struct CacheHarness {
+    pub(super) cache: SessionEnrichmentCache,
+    pub(super) receiver: watch::Receiver<()>,
+}
+
+pub(super) type CacheFactory = fn(TaskMetadataFetcher, Option<PullRequestFetcher>) -> CacheHarness;
 
 #[fixture]
 pub(super) fn cache_factory() -> CacheFactory {
     fn build_cache(
-        updates: EnrichmentUpdates,
         task_fetcher: TaskMetadataFetcher,
-        pull_request_fetcher: PullRequestFetcher,
-    ) -> SessionEnrichmentCache {
-        cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher)
+        pull_request_fetcher: Option<PullRequestFetcher>,
+    ) -> CacheHarness {
+        let updates = EnrichmentUpdates::new();
+        let receiver = updates.subscribe();
+        let pull_request_fetcher = pull_request_fetcher.unwrap_or_else(empty_pull_request_fetcher);
+        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        CacheHarness { cache, receiver }
     }
 
     build_cache
+}
+
+fn empty_pull_request_fetcher() -> PullRequestFetcher {
+    Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }))
 }
 
 pub(super) fn metadata(session_ids: HashSet<String>) -> SessionTaskMetadata {
@@ -215,23 +226,27 @@ pub(super) struct EventRefreshHarness {
 }
 
 #[fixture]
-pub(super) fn event_refresh_harness() -> EventRefreshHarness {
-    build_event_refresh_harness(HashMap::new())
+pub(super) fn event_refresh_harness(cache_factory: CacheFactory) -> EventRefreshHarness {
+    build_event_refresh_harness(cache_factory, HashMap::new())
 }
 
 #[fixture]
-pub(super) fn event_refresh_harness_with_unlinked_task() -> EventRefreshHarness {
-    build_event_refresh_harness(HashMap::from([(
-        "task-unlinked".to_string(),
-        HashSet::from(["session-a".to_string()]),
-    )]))
+pub(super) fn event_refresh_harness_with_unlinked_task(
+    cache_factory: CacheFactory,
+) -> EventRefreshHarness {
+    build_event_refresh_harness(
+        cache_factory,
+        HashMap::from([(
+            "task-unlinked".to_string(),
+            HashSet::from(["session-a".to_string()]),
+        )]),
+    )
 }
 
 fn build_event_refresh_harness(
+    cache_factory: CacheFactory,
     task_sessions_by_task: HashMap<String, HashSet<String>>,
 ) -> EventRefreshHarness {
-    let updates = EnrichmentUpdates::new();
-    let receiver = updates.subscribe();
     let plans = Arc::new(std::sync::Mutex::new(Vec::new()));
     let session_sets = Arc::new(std::sync::Mutex::new(Vec::new()));
     let task_sessions_by_task = Arc::new(task_sessions_by_task);
@@ -272,7 +287,9 @@ fn build_event_refresh_harness(
                     for session_id in session_ids.intersection(&session_ids_to_refresh) {
                         previous
                             .links
-                            .insert(session_id.clone(), vec![linked_task(task_id)]);
+                            .entry(session_id.clone())
+                            .or_default()
+                            .push(linked_task(task_id));
                     }
                 }
             }
@@ -298,9 +315,7 @@ fn build_event_refresh_harness(
             Ok(previous)
         })
     });
-    let pull_request_fetcher: PullRequestFetcher =
-        Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
-    let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+    let CacheHarness { cache, receiver } = cache_factory(task_fetcher, None);
     EventRefreshHarness {
         cache,
         receiver,
