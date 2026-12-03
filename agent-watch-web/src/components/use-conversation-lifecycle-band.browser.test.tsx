@@ -55,6 +55,21 @@ beforeEach(() => {
   root = createRoot(container)
 })
 
+it('explains which work delays a pending restart', () => {
+  act(() => {
+    root?.render(<LifecycleHarness restartWhenIdle />)
+  })
+
+  const title =
+    container.querySelector('.conversation-ended-title')?.textContent ?? ''
+  const hint =
+    container.querySelector('.conversation-ended-hint')?.textContent ?? ''
+  const copy = `${title}\n${hint}`
+  expect(copy).toBe(
+    'Restarts when idle\nAfter this turn, background tasks, and subagents finish',
+  )
+})
+
 it('cancels a pending restart from the lifecycle band', async () => {
   const onAction = vi.fn<(action: string) => Promise<boolean>>(() =>
     Promise.resolve(true),
@@ -64,8 +79,9 @@ it('cancels a pending restart from the lifecycle band', async () => {
   })
   const cancelButton = Array.from(
     container.querySelectorAll<HTMLButtonElement>('button'),
-  ).find((button) => button.textContent === 'Cancel')
-  if (cancelButton === undefined) throw new Error('Expected Cancel button')
+  ).find((button) => button.textContent === 'Cancel restart')
+  if (cancelButton === undefined)
+    throw new Error('Expected Cancel restart button')
   await userEvent.click(cancelButton)
   expect(onAction.mock.calls).toEqual([['restart/cancel']])
 })

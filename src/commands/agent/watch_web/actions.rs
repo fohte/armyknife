@@ -55,8 +55,9 @@ pub(super) type SessionActionLocks = KeyedMutexRegistry<String>;
 pub(super) use messages::lock_session_action;
 use permission_denied_locks::PermissionDeniedLocks;
 use proposal_answer_locks::ProposalAnswerLocks;
+pub(super) use restart_when_idle::spawn_restart_when_idle;
 pub(super) use resume::PendingSessionResumes;
-use runtime::LiveActionRuntime;
+pub(super) use runtime::{ActionRuntime, LiveActionRuntime};
 use support::{
     Success, load_session, load_session_start_generation, require_tmux, resolve_current_session_id,
     resolve_sessions_dir, run_blocking, send_claude_escape,
@@ -65,23 +66,6 @@ pub(super) use until_done::{UntilDoneContinuation, continue_until_done};
 
 pub(super) fn live_until_done_runtime() -> Arc<dyn ActionRuntime> {
     Arc::new(LiveActionRuntime)
-}
-
-pub(super) fn spawn_restart_when_idle(
-    sessions_dir: PathBuf,
-    events: tokio::sync::broadcast::Receiver<()>,
-    shutdown: tokio::sync::watch::Receiver<bool>,
-    resume_pending: PendingSessionResumes,
-    session_action_locks: SessionActionLocks,
-) {
-    tokio::spawn(restart_when_idle::run(
-        sessions_dir,
-        events,
-        shutdown,
-        live_until_done_runtime(),
-        resume_pending,
-        session_action_locks,
-    ));
 }
 
 pub(super) fn router(
@@ -230,64 +214,6 @@ pub(super) struct CommandResult {
     pub(super) stdout: String,
     pub(super) stderr: String,
     pub(super) timed_out: bool,
-}
-
-pub(super) trait ActionRuntime: Send + Sync {
-    fn include_pending_status(&self, session: &mut Session);
-    fn codex_thread_is_idle(&self, _session_id: &str) -> bool {
-        false
-    }
-    fn resume_session(&self, session: &Session) -> Result<Option<String>>;
-    fn retry_resume(
-        &self,
-        session: &Session,
-        check_generation: &mut dyn FnMut() -> std::result::Result<bool, resume::RetryResumeError>,
-    ) -> std::result::Result<resume::RetryResumeOutcome, resume::RetryResumeError>;
-    fn send_message(&self, session: &Session, content: &str) -> Result<Option<u32>>;
-    fn execute_command(&self, cwd: &std::path::Path, command: &str) -> Result<CommandResult>;
-    fn rewind_session(
-        &self,
-        sessions_dir: &Path,
-        session: &Session,
-        message_id: &str,
-        mode: super::rewind::RewindMode,
-    ) -> Result<String>;
-    fn restart_session(&self, sessions_dir: &Path, session: &Session) -> Result<()>;
-    fn restart_session_when_idle(&self, sessions_dir: &Path, session: &Session) -> Result<bool> {
-        let mut session = session.clone();
-        self.include_pending_status(&mut session);
-        let codex_idle =
-            session.engine != Engine::Codex || self.codex_thread_is_idle(&session.session_id);
-        if !restart_when_idle::should_restart_when_idle(&session, codex_idle) {
-            return Ok(false);
-        }
-        self.restart_session(sessions_dir, &session)?;
-        Ok(true)
-    }
-    fn pane_current_command(&self, tmux_info: &TmuxInfo) -> Option<String>;
-    fn capture_pane(&self, tmux_info: &TmuxInfo) -> Result<String>;
-    fn send_claude_escape_if_agent_is_running(
-        &self,
-        tmux_info: &TmuxInfo,
-        current_command: &str,
-    ) -> Result<bool>;
-    fn interrupt_codex(&self, thread_id: &str) -> Result<()>;
-    fn focus(&self, tmux_info: &TmuxInfo) -> Result<()>;
-    fn close_session<'a>(
-        &'a self,
-        session: &'a Session,
-        keep_worktree: bool,
-        stop_and_close: bool,
-        close_children: Option<bool>,
-        discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
-    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
-    fn merge_pull_request<'a>(
-        &'a self,
-        owner: &'a str,
-        repo: &'a str,
-        pr_number: u64,
-        expected_head_sha: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<crate::commands::gh::WatchWebPrMergeResult>> + Send + 'a>>;
 }
 
 #[derive(Serialize)]
@@ -870,6 +796,24 @@ mod tests {
             }
             Ok(())
         }
+
+        fn restart_session_when_idle(
+            &self,
+            sessions_dir: &Path,
+            session: &Session,
+        ) -> Result<bool> {
+            let mut effective_session = session.clone();
+            self.include_pending_status(&mut effective_session);
+            let codex_idle = effective_session.status == SessionStatus::Paused
+                || effective_session.engine != Engine::Codex
+                || self.codex_thread_is_idle(&effective_session.session_id);
+            if !super::restart_when_idle::should_restart_when_idle(&effective_session, codex_idle) {
+                return Ok(false);
+            }
+            self.restart_session(sessions_dir, &effective_session)?;
+            Ok(true)
+        }
+
         fn pane_current_command(&self, tmux_info: &TmuxInfo) -> Option<String> {
             self.calls.lock().unwrap().push(json!({
                 "kind": "pane-command",

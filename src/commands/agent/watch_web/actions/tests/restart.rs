@@ -143,6 +143,40 @@ async fn restart_when_idle_restarts_an_already_idle_session_immediately(
 ) {
     let mut session = session("fixture-session");
     session.status = SessionStatus::Stopped;
+    session.updated_at = chrono::Utc::now() - chrono::Duration::seconds(11);
+    action_context.save_session(&session);
+
+    let response = action_context
+        .router()
+        .oneshot(restart_when_idle_request())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (
+            response_snapshot(response, &action_context).await,
+            pending_restart(&action_context),
+        ),
+        (
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true },
+                "calls": [{
+                    "kind": "restart",
+                    "sessionId": "fixture-session",
+                    "engine": Engine::Claude,
+                }],
+            }),
+            false,
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn restart_when_idle_restarts_a_paused_session_immediately(action_context: ActionContext) {
+    let mut session = session("fixture-session");
+    session.status = SessionStatus::Paused;
     action_context.save_session(&session);
 
     let response = action_context
@@ -209,6 +243,7 @@ async fn restart_when_idle_waits_for_the_codex_thread_to_be_idle(
 async fn restart_when_idle_worker_processes_a_store_event(action_context: ActionContext) {
     let mut session = session("fixture-session");
     session.status = SessionStatus::Stopped;
+    session.updated_at = chrono::Utc::now() - chrono::Duration::seconds(11);
     session.pending_permission_agent_ids = BTreeSet::from(["fixture-permission".to_string()]);
     action_context.save_session(&session);
     set_pending_restart(&action_context, true);
@@ -313,6 +348,7 @@ async fn failed_pending_restart_is_cleared_after_the_session_is_paused(
 ) {
     let mut session = session("fixture-session");
     session.status = SessionStatus::Stopped;
+    session.updated_at = chrono::Utc::now() - chrono::Duration::seconds(11);
     action_context.save_session(&session);
     set_pending_restart(&action_context, true);
     *action_context.runtime.restart_error.lock().unwrap() =

@@ -51,17 +51,24 @@ export function ConversationLifecycleBand({
 }: ConversationLifecycleBandProps) {
   if (restartWhenIdle) {
     return (
-      <div className="conversation-ended" role="status">
+      <div
+        className="conversation-ended conversation-restart-pending"
+        role="status"
+      >
         <span className="conversation-ended-dot" aria-hidden="true" />
         <span className="conversation-ended-copy">
           <span className="conversation-ended-title">Restarts when idle</span>
+          <span className="conversation-ended-hint">
+            After this turn, background tasks, and subagents finish
+          </span>
         </span>
         <Button
-          className="conversation-ended-resume"
+          className="conversation-restart-cancel"
           type="button"
+          variant="outline"
           onClick={onCancelRestart}
         >
-          Cancel
+          Cancel restart
         </Button>
       </div>
     )

@@ -477,6 +477,10 @@ mod tests {
     impl ActionRuntime for TestRuntime {
         fn include_pending_status(&self, _session: &mut Session) {}
 
+        fn codex_thread_is_idle(&self, _session_id: &str) -> bool {
+            true
+        }
+
         fn resume_session(&self, session: &Session) -> anyhow::Result<Option<String>> {
             self.calls.lock().unwrap().push("resume");
             if self.resume_fails {
@@ -533,6 +537,14 @@ mod tests {
 
         fn restart_session(&self, _sessions_dir: &Path, _session: &Session) -> anyhow::Result<()> {
             Ok(())
+        }
+
+        fn restart_session_when_idle(
+            &self,
+            _sessions_dir: &Path,
+            _session: &Session,
+        ) -> anyhow::Result<bool> {
+            Ok(false)
         }
 
         fn pane_current_command(&self, _tmux_info: &TmuxInfo) -> Option<String> {

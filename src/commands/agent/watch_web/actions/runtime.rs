@@ -1,12 +1,59 @@
 use std::future::Future;
+use std::path::Path;
 use std::pin::Pin;
 
 use anyhow::Result;
 
 use super::super::super::types::{Engine, Session, TmuxInfo, resolve_session_option_with};
+use super::CommandResult;
 use super::resume::{RetryResumeError, RetryResumeOutcome};
-use super::{ActionRuntime, CommandResult};
 use crate::shared::config::Config;
+
+pub(super) trait ActionRuntime: Send + Sync {
+    fn include_pending_status(&self, session: &mut Session);
+    fn codex_thread_is_idle(&self, session_id: &str) -> bool;
+    fn resume_session(&self, session: &Session) -> Result<Option<String>>;
+    fn retry_resume(
+        &self,
+        session: &Session,
+        check_generation: &mut dyn FnMut() -> std::result::Result<bool, RetryResumeError>,
+    ) -> std::result::Result<RetryResumeOutcome, RetryResumeError>;
+    fn send_message(&self, session: &Session, content: &str) -> Result<Option<u32>>;
+    fn execute_command(&self, cwd: &Path, command: &str) -> Result<CommandResult>;
+    fn rewind_session(
+        &self,
+        sessions_dir: &Path,
+        session: &Session,
+        message_id: &str,
+        mode: super::super::rewind::RewindMode,
+    ) -> Result<String>;
+    fn restart_session(&self, sessions_dir: &Path, session: &Session) -> Result<()>;
+    fn restart_session_when_idle(&self, sessions_dir: &Path, session: &Session) -> Result<bool>;
+    fn pane_current_command(&self, tmux_info: &TmuxInfo) -> Option<String>;
+    fn capture_pane(&self, tmux_info: &TmuxInfo) -> Result<String>;
+    fn send_claude_escape_if_agent_is_running(
+        &self,
+        tmux_info: &TmuxInfo,
+        current_command: &str,
+    ) -> Result<bool>;
+    fn interrupt_codex(&self, thread_id: &str) -> Result<()>;
+    fn focus(&self, tmux_info: &TmuxInfo) -> Result<()>;
+    fn close_session<'a>(
+        &'a self,
+        session: &'a Session,
+        keep_worktree: bool,
+        stop_and_close: bool,
+        close_children: Option<bool>,
+        discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+    fn merge_pull_request<'a>(
+        &'a self,
+        owner: &'a str,
+        repo: &'a str,
+        pr_number: u64,
+        expected_head_sha: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<crate::commands::gh::WatchWebPrMergeResult>> + Send + 'a>>;
+}
 
 pub(super) struct LiveActionRuntime;
 
@@ -140,14 +187,22 @@ impl ActionRuntime for LiveActionRuntime {
         sessions_dir: &std::path::Path,
         session: &Session,
     ) -> Result<bool> {
+        let expected_updated_at = session.updated_at.clone();
         super::super::session_restart::restart_session_when_idle(
             sessions_dir,
             session,
             &super::super::session_restart::LiveHost,
             |current_session| {
+                if current_session.status == super::super::super::types::SessionStatus::Stopped
+                    && current_session.updated_at != expected_updated_at
+                {
+                    return false;
+                }
                 let mut effective_session = current_session.clone();
                 self.include_pending_status(&mut effective_session);
-                let codex_idle = effective_session.engine != Engine::Codex
+                let codex_idle = effective_session.status
+                    == super::super::super::types::SessionStatus::Paused
+                    || effective_session.engine != Engine::Codex
                     || self.codex_thread_is_idle(&effective_session.session_id);
                 super::restart_when_idle::should_restart_when_idle(&effective_session, codex_idle)
             },

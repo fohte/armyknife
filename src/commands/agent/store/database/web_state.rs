@@ -6,6 +6,12 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use super::{increment_revision, open_connection};
 
+mod restart_when_idle;
+pub(crate) use restart_when_idle::{
+    pending_watch_web_restart_when_idle_session_ids, set_watch_web_restart_when_idle,
+    watch_web_restart_when_idle,
+};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WatchWebSessionState {
     pub(crate) session_id: String,
@@ -88,53 +94,6 @@ pub(super) fn watch_web_session_states_from_connection(
         })
     })
     .collect()
-}
-
-pub(crate) fn pending_watch_web_restart_when_idle_session_ids(
-    sessions_dir: &Path,
-) -> Result<Vec<String>> {
-    if !sessions_dir.exists() {
-        return Ok(Vec::new());
-    }
-    let connection = open_connection(sessions_dir)?;
-    let mut statement = connection
-        .prepare("SELECT session_id FROM watch_web_session_state WHERE restart_when_idle = 1")?;
-    let rows = statement.query_map([], |row| row.get(0))?;
-    rows.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(Into::into)
-}
-
-pub(crate) fn watch_web_restart_when_idle(sessions_dir: &Path, session_id: &str) -> Result<bool> {
-    super::validate_session_id(session_id)?;
-    if !sessions_dir.exists() {
-        return Ok(false);
-    }
-    let connection = open_connection(sessions_dir)?;
-    connection
-        .query_row(
-            "SELECT restart_when_idle FROM watch_web_session_state WHERE session_id = ?1",
-            [session_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map(|pending| pending.unwrap_or(false))
-        .map_err(Into::into)
-}
-
-pub(crate) fn set_watch_web_restart_when_idle(
-    sessions_dir: &Path,
-    session_id: &str,
-    pending: bool,
-) -> Result<bool> {
-    update_session_state(sessions_dir, session_id, |transaction| {
-        transaction.execute(
-            "INSERT INTO watch_web_session_state (session_id, restart_when_idle)
-             VALUES (?1, ?2)
-             ON CONFLICT(session_id) DO UPDATE SET restart_when_idle = excluded.restart_when_idle",
-            params![session_id, pending],
-        )?;
-        Ok(())
-    })
 }
 
 pub(crate) fn set_watch_web_compacting(
@@ -926,50 +885,6 @@ mod tests {
                     .map(|state| state.is_compacting),
             ),
             (true, false, true, before_revision + 2, Some(false)),
-        );
-    }
-
-    #[rstest]
-    fn restart_when_idle_state_is_persisted_and_cleared(
-        saved_session_dir: TempDir,
-        session: crate::commands::agent::types::Session,
-    ) {
-        let first =
-            set_watch_web_restart_when_idle(saved_session_dir.path(), &session.session_id, true)
-                .expect("restart request should persist");
-        let pending_sessions =
-            pending_watch_web_restart_when_idle_session_ids(saved_session_dir.path())
-                .expect("pending restart sessions should load");
-        let pending_after_restart =
-            watch_web_restart_when_idle(saved_session_dir.path(), &session.session_id)
-                .expect("restart request should load");
-        let cleared =
-            set_watch_web_restart_when_idle(saved_session_dir.path(), &session.session_id, false)
-                .expect("restart request should clear");
-        let pending_sessions_after_clear =
-            pending_watch_web_restart_when_idle_session_ids(saved_session_dir.path())
-                .expect("cleared pending restart sessions should load");
-        let pending_after_clear =
-            watch_web_restart_when_idle(saved_session_dir.path(), &session.session_id)
-                .expect("cleared restart request should load");
-
-        assert_eq!(
-            (
-                first,
-                pending_sessions,
-                pending_after_restart,
-                cleared,
-                pending_sessions_after_clear,
-                pending_after_clear,
-            ),
-            (
-                true,
-                vec![session.session_id.clone()],
-                true,
-                true,
-                Vec::new(),
-                false,
-            ),
         );
     }
 

@@ -2,8 +2,12 @@ import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 
 import { ConversationLifecycleBand } from '#components/conversation-lifecycle-band'
 
-const decorator: Decorator = (Story) => (
-  <div className="conversation-pane" style={{ width: 800 }}>
+const decorator: Decorator = (Story, context) => (
+  <div
+    className="conversation-pane"
+    data-mobile={context.args.isMobile === true}
+    style={{ width: context.args.isMobile === true ? 390 : 800 }}
+  >
     <Story />
   </div>
 )
@@ -40,7 +44,7 @@ export const SessionIsResuming: Story = {
 }
 
 export const RestartWaitsForIdle: Story = {
-  name: 'The lifecycle band shows a pending restart with a cancel action',
+  name: 'The lifecycle band explains when the session will restart',
   args: {
     startup: undefined,
     startupAt: undefined,
@@ -48,4 +52,9 @@ export const RestartWaitsForIdle: Story = {
     isResuming: false,
     restartWhenIdle: true,
   },
+}
+
+export const PhoneShowsPendingRestart: Story = {
+  name: 'The phone layout shows a pending restart and its cancel action',
+  args: { ...RestartWaitsForIdle.args, isMobile: true },
 }
