@@ -1,4 +1,4 @@
-use std::{path::PathBuf, process::Output};
+use std::{future::Future, path::PathBuf, process::Output};
 
 use anyhow::{Context, bail};
 use clap::Args;
@@ -56,12 +56,50 @@ pub async fn run(args: &PrMergeArgs) -> anyhow::Result<()> {
         &owner,
         &repo,
         args.pr_number,
-        None,
         |merged_pr| async move { close_merged_head_worktree(&merged_pr).await },
     )
     .await?;
-    linked_tasks::report_linked_task(&outcome).await;
+    run_post_merge_steps(
+        &outcome,
+        &owner,
+        &repo,
+        args.pr_number,
+        linked_tasks::report_linked_task(&outcome),
+        &mut |env| hooks::run_hook("post-pr-merge", env),
+        |error| eprintln!("Warning: post-pr-merge hook failed: {error:#}"),
+    )
+    .await;
     Ok(())
+}
+
+async fn run_post_merge_steps<R, H, W>(
+    outcome: &MergeOutcome,
+    owner: &str,
+    repo: &str,
+    pr_number: u64,
+    report_linked_task: R,
+    post_merge_hook: &mut H,
+    mut warn_hook_failure: W,
+) where
+    R: Future<Output = ()>,
+    H: FnMut(&[(&str, &str)]) -> anyhow::Result<()>,
+    W: FnMut(anyhow::Error),
+{
+    report_linked_task.await;
+
+    if let MergeOutcome::Merged(merged_pr) = outcome {
+        let pr_number = pr_number.to_string();
+        let hook_env = [
+            (EnvVars::pr_number_name(), pr_number.as_str()),
+            (EnvVars::pr_owner_name(), owner),
+            (EnvVars::pr_repo_name(), repo),
+            (EnvVars::pr_url_name(), merged_pr.url.as_str()),
+            (EnvVars::pr_head_sha_name(), merged_pr.head_sha.as_str()),
+        ];
+        if let Err(error) = post_merge_hook(&hook_env) {
+            warn_hook_failure(error);
+        }
+    }
 }
 
 fn ensure_vibe_access(in_agent_session: bool, vibe_enabled: bool) -> anyhow::Result<()> {
@@ -1252,6 +1290,106 @@ mod tests {
                 ],
             ),
         );
+    }
+
+    #[rstest]
+    #[case::successful_hook(false, vec!["post-hook"])]
+    #[case::failed_hook(true, vec!["post-hook", "warning: fake post hook failed"])]
+    #[tokio::test]
+    async fn post_hook_runs_after_worktree_close_and_linked_task_report(
+        #[case] hook_fails: bool,
+        #[case] expected_aftercare: Vec<&str>,
+    ) {
+        let outcome = MergeOutcome::Merged(snapshot(PrState::Merged, "head-a", "CLEAN"));
+        let events = Rc::new(RefCell::new(vec!["worktree-close".to_string()]));
+        let hook_events = Rc::clone(&events);
+        let post_hook_env = Rc::new(RefCell::new(Vec::new()));
+        let env_capture = Rc::clone(&post_hook_env);
+        let mut post_merge_hook = |env: &[(&str, &str)]| {
+            *env_capture.borrow_mut() = env
+                .iter()
+                .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+                .collect();
+            hook_events.borrow_mut().push("post-hook".to_string());
+            if hook_fails {
+                anyhow::bail!("fake post hook failed");
+            }
+            Ok(())
+        };
+        let task_events = Rc::clone(&events);
+        let warning_events = Rc::clone(&events);
+        run_post_merge_steps(
+            &outcome,
+            "sample-org",
+            "sample-repo",
+            42,
+            async move {
+                task_events.borrow_mut().push("tq-report".to_string());
+            },
+            &mut post_merge_hook,
+            |error| {
+                warning_events
+                    .borrow_mut()
+                    .push(format!("warning: {error}"));
+            },
+        )
+        .await;
+        let mut expected_events = vec!["worktree-close".to_string(), "tq-report".to_string()];
+        expected_events.extend(expected_aftercare.iter().map(|event| event.to_string()));
+
+        assert_eq!(
+            (
+                outcome,
+                events.borrow().clone(),
+                post_hook_env.borrow().clone(),
+            ),
+            (
+                MergeOutcome::Merged(snapshot(PrState::Merged, "head-a", "CLEAN")),
+                expected_events,
+                vec![
+                    ("ARMYKNIFE_PR_NUMBER".to_string(), "42".to_string()),
+                    ("ARMYKNIFE_PR_OWNER".to_string(), "sample-org".to_string()),
+                    ("ARMYKNIFE_PR_REPO".to_string(), "sample-repo".to_string()),
+                    (
+                        "ARMYKNIFE_PR_URL".to_string(),
+                        "https://github.com/sample-org/sample-repo/pull/42".to_string(),
+                    ),
+                    ("ARMYKNIFE_PR_HEAD_SHA".to_string(), "head-a".to_string()),
+                ],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::already_merged(MergeOutcome::AlreadyMerged(snapshot(
+        PrState::Merged,
+        "head-a",
+        "CLEAN",
+    )))]
+    #[case::enqueued(MergeOutcome::Enqueued("waiting for queue".to_string()))]
+    #[tokio::test]
+    async fn post_hook_skips_outcomes_that_did_not_merge(#[case] outcome: MergeOutcome) {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let hook_events = Rc::clone(&events);
+        let mut post_merge_hook = |_: &[(&str, &str)]| {
+            hook_events.borrow_mut().push("post-hook".to_string());
+            Ok(())
+        };
+        let task_events = Rc::clone(&events);
+        run_post_merge_steps(
+            &outcome,
+            "sample-org",
+            "sample-repo",
+            42,
+            async move {
+                task_events.borrow_mut().push("tq-report".to_string());
+            },
+            &mut post_merge_hook,
+            |_| {},
+        )
+        .await;
+
+        assert_eq!(*events.borrow(), vec!["tq-report".to_string()]);
     }
 
     #[rstest]
