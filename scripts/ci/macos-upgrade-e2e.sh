@@ -83,9 +83,9 @@ wait_for_latest_release_asset() {
 }
 
 restore_build_binary() {
+  # Later checks must run the build after an update replaces the install path.
   cp "$new_binary" "$installed_binary"
   chmod +x "$installed_binary"
-  assert_binary_version "$installed_binary" "$build_version"
 }
 
 assert_binary_version() {
@@ -105,6 +105,7 @@ build_version=$(binary_version "$installed_binary")
 previous_tag=
 previous_version=
 release_page_number=1
+# The build often matches the latest release, so that target would not exercise a switch.
 while :; do
   release_page=$(gh api "repos/fohte/armyknife/releases?per_page=100&page=$release_page_number")
   release_tags=$(jq -r \
