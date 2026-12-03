@@ -194,6 +194,17 @@ where
             invalidate_key(&mut state, key);
         }
     }
+
+    pub(super) async fn invalidate_keys_with_owned<F>(&self, keys: HashSet<K>, update_context: F)
+    where
+        F: FnOnce(HashSet<K>),
+    {
+        let mut state = self.state.lock().await;
+        for key in &keys {
+            invalidate_key(&mut state, key);
+        }
+        update_context(keys);
+    }
 }
 
 pub(super) fn invalidate_key<T, K>(state: &mut CacheState<T, K>, key: &K)
