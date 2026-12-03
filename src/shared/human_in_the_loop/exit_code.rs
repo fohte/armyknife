@@ -29,6 +29,7 @@ where
         Err(error) => match review_error_exit_code(&error) {
             Some(code) => {
                 eprintln!("{error}");
+                crate::shared::run_journal::finish_exit_code(code);
                 std::process::exit(code);
             }
             None => Err(error.into()),

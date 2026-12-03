@@ -3,7 +3,7 @@ use armyknife::cli::{Cli, Commands};
 use armyknife::commands::agent::{AgentCommands, BgCommands};
 use armyknife::shared;
 use armyknife::shared::update;
-use clap::{CommandFactory, Parser};
+use clap::{ArgMatches, Command, CommandFactory, FromArgMatches};
 use clap_complete::aot::generate;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -11,17 +11,40 @@ static PROCESS_FAILURE_RECORDED: AtomicBool = AtomicBool::new(false);
 
 #[tokio::main]
 async fn main() {
-    shared::log::init();
     install_panic_hook();
-    match run().await {
+    let (command, command_kind) = match parse_command() {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            shared::run_journal::start("cli-parse");
+            shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), None);
+            if matches!(
+                error.kind(),
+                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+            ) {
+                shared::run_journal::finish_success();
+            } else {
+                shared::run_journal::finish_error(&anyhow::anyhow!(error.to_string()));
+            }
+            error.exit();
+        }
+    };
+    shared::run_journal::start(&command_kind);
+    shared::log::init();
+    match run(command).await {
         Ok((mode, track_exit)) => {
             if track_exit {
                 record_successful_exit();
             }
             match mode {
-                ExitMode::Immediate => std::process::exit(0),
-                ExitMode::ImmediateWithCode(code) => std::process::exit(code),
-                ExitMode::RuntimeShutdown => {}
+                ExitMode::Immediate => {
+                    shared::run_journal::finish_exit_code(0);
+                    std::process::exit(0)
+                }
+                ExitMode::ImmediateWithCode(code) => {
+                    shared::run_journal::finish_exit_code(code);
+                    std::process::exit(code)
+                }
+                ExitMode::RuntimeShutdown => shared::run_journal::finish_success(),
             }
         }
         Err(e) => {
@@ -30,6 +53,7 @@ async fn main() {
             if should_record_process_failure(&PROCESS_FAILURE_RECORDED) {
                 shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), Some(&error));
             }
+            shared::run_journal::finish_error(&e);
             std::process::exit(1);
         }
     }
@@ -53,6 +77,7 @@ fn install_panic_hook() {
         if should_record_process_failure(&PROCESS_FAILURE_RECORDED) {
             shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), Some(&error));
         }
+        shared::run_journal::finish_panic(message);
         previous_hook(panic_info);
     }));
 }
@@ -99,14 +124,25 @@ fn should_auto_update_for_build(command: &Commands, release_build: bool) -> bool
         )
 }
 
-async fn run() -> Result<(ExitMode, bool)> {
-    let Cli { command } = match Cli::try_parse() {
-        Ok(cli) => cli,
-        Err(error) => {
-            shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), None);
-            error.exit();
-        }
-    };
+fn parse_command() -> std::result::Result<(Commands, String), clap::Error> {
+    let mut command = Cli::command();
+    let matches = command.clone().try_get_matches()?;
+    let mut command_names = Vec::new();
+    collect_command_names(&command, &matches, &mut command_names);
+    let cli = Cli::from_arg_matches(&matches)?;
+    Ok((cli.command, command_names.join(" ")))
+}
+
+fn collect_command_names(command: &Command, matches: &ArgMatches, names: &mut Vec<String>) {
+    if let Some((name, subcommand_matches)) = matches.subcommand()
+        && let Some(subcommand) = command.find_subcommand(name)
+    {
+        names.push(subcommand.get_name().to_owned());
+        collect_command_names(subcommand, subcommand_matches, names);
+    }
+}
+
+async fn run(command: Commands) -> Result<(ExitMode, bool)> {
     let exit_mode = exit_mode(&command);
     let track_exit = !matches!(&command, Commands::RollbackWorker);
 
