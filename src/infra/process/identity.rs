@@ -10,6 +10,12 @@ pub(super) struct ProcessIdentity {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProcessStartInfo {
+    pub(crate) token: String,
+    pub(crate) started_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ProcessStartTime {
     #[cfg(any(target_os = "linux", test))]
     Linux(u64),
@@ -67,16 +73,28 @@ pub(crate) fn process_start_time_matches(pid: u32, expected: &str) -> bool {
     process_start_time(pid).as_deref() == Some(expected)
 }
 
+/// Returns a process start token and timestamp from the same OS observation.
+pub(crate) fn process_start_info(pid: u32) -> Option<ProcessStartInfo> {
+    let identity = process_identity(pid)?;
+    Some(ProcessStartInfo {
+        token: identity.start_time.token(),
+        started_at: process_started_at_from(identity.start_time)?,
+    })
+}
+
 /// Returns the process start time as a UTC timestamp when the OS exposes it.
 pub(crate) fn process_started_at(pid: u32) -> Option<DateTime<Utc>> {
     let identity = process_identity(pid)?;
+    process_started_at_from(identity.start_time)
+}
 
+fn process_started_at_from(start_time: ProcessStartTime) -> Option<DateTime<Utc>> {
     #[cfg(target_os = "linux")]
     {
         #[cfg(not(test))]
-        let ProcessStartTime::Linux(start_ticks) = identity.start_time;
+        let ProcessStartTime::Linux(start_ticks) = start_time;
         #[cfg(test)]
-        let start_ticks = match identity.start_time {
+        let start_ticks = match start_time {
             ProcessStartTime::Linux(start_ticks) => start_ticks,
             ProcessStartTime::MacOs { .. } => return None,
         };
@@ -98,7 +116,7 @@ pub(crate) fn process_started_at(pid: u32) -> Option<DateTime<Utc>> {
         let ProcessStartTime::MacOs {
             seconds,
             microseconds,
-        } = identity.start_time
+        } = start_time
         else {
             return None;
         };
@@ -107,7 +125,7 @@ pub(crate) fn process_started_at(pid: u32) -> Option<DateTime<Utc>> {
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        let _ = identity;
+        let _ = start_time;
         None
     }
 }

@@ -8,7 +8,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use super::super::types::{
     Engine, Session, TMUX_SESSION_OPTION, TMUX_SESSION_OPTION_LEGACY, TmuxInfo,
 };
-use crate::infra::process::ProcessSnapshot;
+use crate::infra::process::{ProcessSnapshot, ProcessStartInfo};
 use crate::shared::active_session::{DraftObservation, DraftProbe};
 
 /// Adds sweep-only process signaling and background-run checks to the shared
@@ -31,6 +31,17 @@ pub(crate) trait SessionProbe: DraftProbe {
     /// Returns when the resolved agent process started, when the OS exposes it.
     fn process_started_at(&self, _pid: u32) -> Option<DateTime<Utc>> {
         None
+    }
+
+    /// Returns a process start timestamp and PID-reuse token from one OS read.
+    fn process_start_info(&self, _pid: u32) -> Option<ProcessStartInfo> {
+        None
+    }
+
+    /// Revalidates the process identity immediately before signaling.
+    fn process_start_info_matches(&self, pid: u32, expected_token: &str) -> bool {
+        self.process_start_info(pid)
+            .is_some_and(|info| info.token == expected_token)
     }
 
     /// Returns the precision of the OS-provided process start timestamp.
@@ -67,6 +78,7 @@ pub(super) struct TmuxSessionProbe<'a, A: DraftProbe> {
     pub(super) snapshot: Option<&'a ProcessSnapshot>,
     pub(super) drafts: A,
     pub(super) pane_snapshots: RefCell<HashMap<Option<String>, PaneProcessSnapshot>>,
+    pub(super) remote_control_observations: RefCell<HashMap<u32, Result<bool, String>>>,
     pub(super) tasks_dir: PathBuf,
 }
 
@@ -246,14 +258,26 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
     }
 
     fn has_remote_control(&self, session: &Session, pid: u32) -> bool {
-        match super::super::claude_registry::has_remote_control(pid) {
+        if session.engine != Engine::Claude {
+            return false;
+        }
+
+        let observation = self
+            .remote_control_observations
+            .borrow_mut()
+            .remove(&pid)
+            .unwrap_or_else(|| {
+                super::super::claude_registry::has_remote_control(pid)
+                    .map_err(|error| format!("{error:#}"))
+            });
+        match observation {
             Ok(connected) => connected,
             Err(error) => {
                 tracing::warn!(
                     event = "agent.sweep.remote_control_check_failed",
                     session = %session.session_id,
                     pid = pid,
-                    error = %format!("{error:#}"),
+                    error = %error,
                 );
                 true
             }
@@ -297,41 +321,19 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
             return unresolved_pane_lookup(forked_resume, "no agent process was found in the pane");
         }
 
-        let mut unknown_identity = None;
-        for pid in pids {
+        let candidates = pids.into_iter().map(|pid| {
             let current_session_id = (session.engine == Engine::Claude)
                 .then(|| super::super::claude_registry::session_id_for_live_pid(pid))
                 .flatten();
-            match pane_process_identity(
-                session.engine,
-                &session.session_id,
-                pane_process.session_id.as_deref(),
-                current_session_id.as_deref(),
-            ) {
-                PaneProcessIdentity::Confirmed => return Ok(Some(pid)),
-                PaneProcessIdentity::DifferentSession => {}
-                PaneProcessIdentity::Unknown => {
-                    unknown_identity.get_or_insert((pid, current_session_id));
-                }
-            }
-        }
-
-        if let Some((pid, current_session_id)) = unknown_identity {
-            if forked_resume {
-                tracing::info!(
-                    event = "agent.sweep.forked_resume_pane_identity_unconfirmed",
-                    session = %session.session_id,
-                    pane_session = ?pane_process.session_id,
-                    current_session = ?current_session_id,
-                    pid = pid,
-                );
-            }
-            return Err(anyhow::anyhow!(
-                "Could not confirm that an agent process in the recorded pane belongs to the session"
-            ));
-        }
-
-        Ok(None)
+            (pid, current_session_id)
+        });
+        resolve_pane_process_pid(
+            session.engine,
+            &session.session_id,
+            &pane_process,
+            candidates,
+            forked_resume,
+        )
     }
 
     fn resolve_pids_for_paused(&self, session: &Session) -> Result<Option<Vec<u32>>> {
@@ -340,12 +342,19 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
             .context("Could not inspect running processes during agent sweep")?;
         let candidates =
             snapshot.find_resume_processes(session.engine.process_name(), &session.session_id);
+        self.remote_control_observations.borrow_mut().clear();
         let mut pids = Vec::with_capacity(candidates.len());
         let mut rejected = false;
         for pid in candidates {
-            let current_session_id = (session.engine == Engine::Claude)
-                .then(|| super::super::claude_registry::session_id_for_pid(pid))
-                .flatten();
+            let current_session_id = if session.engine == Engine::Claude {
+                let observation = super::super::claude_registry::process_session_info_for_pid(pid);
+                self.remote_control_observations
+                    .borrow_mut()
+                    .insert(pid, observation.remote_control);
+                observation.session_id
+            } else {
+                None
+            };
             if resume_pid_matches_session(
                 session.engine,
                 &session.session_id,
@@ -399,9 +408,54 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
         crate::infra::process::process_started_at(pid)
     }
 
+    fn process_start_info(&self, pid: u32) -> Option<ProcessStartInfo> {
+        crate::infra::process::process_start_info(pid)
+    }
+
     fn process_start_time_resolution(&self) -> TimeDelta {
         crate::infra::process::process_start_time_resolution()
     }
+}
+
+pub(super) fn resolve_pane_process_pid(
+    engine: Engine,
+    expected_session_id: &str,
+    pane_process: &crate::infra::tmux::PaneProcessInfo,
+    candidates: impl IntoIterator<Item = (u32, Option<String>)>,
+    forked_resume: bool,
+) -> Result<Option<u32>> {
+    let mut unknown_identity = None;
+    for (pid, current_session_id) in candidates {
+        match pane_process_identity(
+            engine,
+            expected_session_id,
+            pane_process.session_id.as_deref(),
+            current_session_id.as_deref(),
+        ) {
+            PaneProcessIdentity::Confirmed => return Ok(Some(pid)),
+            PaneProcessIdentity::DifferentSession => {}
+            PaneProcessIdentity::Unknown => {
+                unknown_identity.get_or_insert((pid, current_session_id));
+            }
+        }
+    }
+
+    if let Some((pid, current_session_id)) = unknown_identity {
+        if forked_resume {
+            tracing::info!(
+                event = "agent.sweep.forked_resume_pane_identity_unconfirmed",
+                session = %expected_session_id,
+                pane_session = ?pane_process.session_id,
+                current_session = ?current_session_id,
+                pid,
+            );
+        }
+        return Err(anyhow::anyhow!(
+            "Could not confirm that an agent process in the recorded pane belongs to the session"
+        ));
+    }
+
+    Ok(None)
 }
 
 pub(super) fn unresolved_pane_lookup<T>(forked_resume: bool, reason: &str) -> Result<Option<T>> {
@@ -424,5 +478,71 @@ pub(super) fn no_tmux_pid_resolution<T>(
         Err(anyhow::anyhow!(
             "Could not resolve an agent process without a tmux pane or matching resume command"
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Engine, resolve_pane_process_pid};
+    use crate::infra::tmux::PaneProcessInfo;
+    use rstest::rstest;
+
+    #[rstest]
+    #[case::confirmed_claude_descendant(
+        Engine::Claude,
+        Some("session-a"),
+        vec![(4242, Some("session-a".to_string()))],
+        Ok(Some(4242)),
+    )]
+    #[case::different_claude_session(
+        Engine::Claude,
+        Some("session-b"),
+        vec![(4242, Some("session-b".to_string()))],
+        Ok(None),
+    )]
+    #[case::confirmed_codex_pane(
+        Engine::Codex,
+        Some("session-a"),
+        vec![(4242, None)],
+        Ok(Some(4242)),
+    )]
+    fn resolves_pane_candidates(
+        #[case] engine: Engine,
+        #[case] pane_session_id: Option<&str>,
+        #[case] candidates: Vec<(u32, Option<String>)>,
+        #[case] expected: Result<Option<u32>, String>,
+    ) {
+        let pane = PaneProcessInfo {
+            pane_id: "%1".to_string(),
+            pane_pid: 100,
+            session_id: pane_session_id.map(str::to_string),
+        };
+
+        assert_eq!(
+            resolve_pane_process_pid(engine, "session-a", &pane, candidates, false)
+                .map_err(|error| error.to_string()),
+            expected,
+        );
+    }
+
+    #[rstest]
+    fn rejects_pane_candidates_with_unknown_claude_identity() {
+        let pane = PaneProcessInfo {
+            pane_id: "%1".to_string(),
+            pane_pid: 100,
+            session_id: Some("session-a".to_string()),
+        };
+
+        assert_eq!(
+            resolve_pane_process_pid(
+                Engine::Claude,
+                "session-a",
+                &pane,
+                [(4242, None)],
+                false,
+            )
+            .map_err(|error| error.to_string()),
+            Err("Could not confirm that an agent process in the recorded pane belongs to the session".to_string()),
+        );
     }
 }

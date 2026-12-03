@@ -16,6 +16,13 @@ enum PausedReapPreparation {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PausedProcessSignalOutcome {
+    Signaled,
+    ProcessChanged,
+    SessionChanged,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PausedProcessStart {
     BeforePause,
     AfterPause,
@@ -75,22 +82,40 @@ fn clear_paused_reap_marker(sessions_dir: &Path, session: &Session) -> Result<()
     })
 }
 
+fn count_active_once(report: &mut SweepReport, active_reported: &mut bool) {
+    if !*active_reported {
+        report.active += 1;
+        *active_reported = true;
+    }
+}
+
 /// Checks the record under its lock before signaling a previously observed paused process.
-fn signal_paused_process<S: SignalSender>(
+fn signal_paused_process<S: SignalSender, P: SessionProbe>(
     sessions_dir: &Path,
     session: &Session,
     pid: u32,
+    expected_start_token: &str,
+    probe: &P,
     sender: &S,
-) -> Result<bool> {
+) -> Result<PausedProcessSignalOutcome> {
     let lock = super::super::store::lock_session_for_update(sessions_dir, &session.session_id)?;
     let Some(current) = lock.load()? else {
-        return Ok(false);
+        return Ok(PausedProcessSignalOutcome::SessionChanged);
     };
     if current.status != SessionStatus::Paused
         || current.updated_at != session.updated_at
         || !current.sweep_signaled
     {
-        return Ok(false);
+        return Ok(PausedProcessSignalOutcome::SessionChanged);
+    }
+
+    if !probe.process_start_info_matches(pid, expected_start_token) {
+        tracing::warn!(
+            event = "agent.sweep.paused_process_identity_changed_before_signal",
+            session = %session.session_id,
+            pid,
+        );
+        return Ok(PausedProcessSignalOutcome::ProcessChanged);
     }
 
     if let Err(error) = sender.send(pid, libc::SIGTERM)
@@ -103,7 +128,7 @@ fn signal_paused_process<S: SignalSender>(
             error = %error,
         );
     }
-    Ok(true)
+    Ok(PausedProcessSignalOutcome::Signaled)
 }
 
 pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
@@ -139,16 +164,26 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
             }
         }
         Ok(Some(pids)) => {
+            let mut active_reported = false;
             if probe.observe_draft(session, now).observed_at.is_some() {
-                report.active += 1;
+                count_active_once(report, &mut active_reported);
                 return Ok(());
             }
 
             let mut eligible_pids = Vec::new();
             let mut protected_process = false;
             for pid in pids {
+                let Some(start_info) = probe.process_start_info(pid) else {
+                    tracing::info!(
+                        event = "agent.sweep.paused_process_start_identity_unavailable",
+                        session = %session.session_id,
+                        pid,
+                    );
+                    protected_process = true;
+                    continue;
+                };
                 match classify_paused_process_start(
-                    probe.process_started_at(pid),
+                    Some(start_info.started_at),
                     session.updated_at,
                     probe.process_start_time_resolution(),
                 ) {
@@ -161,7 +196,7 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                             );
                             protected_process = true;
                         } else {
-                            eligible_pids.push(pid);
+                            eligible_pids.push((pid, start_info.token));
                         }
                     }
                     PausedProcessStart::AfterPause => {
@@ -191,7 +226,7 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                 }
             }
             if protected_process {
-                report.active += 1;
+                count_active_once(report, &mut active_reported);
             }
             if eligible_pids.is_empty() {
                 return Ok(());
@@ -203,9 +238,9 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                         event = "agent.sweep.dry_run_paused_process_wait_for_hook",
                         session = %session.session_id,
                     );
-                    report.active += 1;
+                    count_active_once(report, &mut active_reported);
                 } else {
-                    for pid in &eligible_pids {
+                    for (pid, _) in &eligible_pids {
                         tracing::info!(
                             event = "agent.sweep.dry_run_paused_process_signal",
                             session = %session.session_id,
@@ -225,20 +260,31 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                             event = "agent.sweep.paused_process_waiting_for_hook",
                             session = %session.session_id,
                         );
-                        report.active += 1;
+                        count_active_once(report, &mut active_reported);
                     }
                     PausedReapPreparation::Ready => {
                         let mut signaled = false;
-                        for pid in eligible_pids {
-                            if signal_paused_process(sessions_dir, session, pid, sender)? {
-                                tracing::info!(
-                                    event = "agent.sweep.paused_process_signaled",
-                                    session = %session.session_id,
-                                    pid,
-                                );
-                                signaled = true;
-                            } else {
-                                break;
+                        for (pid, start_token) in eligible_pids {
+                            match signal_paused_process(
+                                sessions_dir,
+                                session,
+                                pid,
+                                &start_token,
+                                probe,
+                                sender,
+                            )? {
+                                PausedProcessSignalOutcome::Signaled => {
+                                    tracing::info!(
+                                        event = "agent.sweep.paused_process_signaled",
+                                        session = %session.session_id,
+                                        pid,
+                                    );
+                                    signaled = true;
+                                }
+                                PausedProcessSignalOutcome::ProcessChanged => {
+                                    count_active_once(report, &mut active_reported);
+                                }
+                                PausedProcessSignalOutcome::SessionChanged => break,
                             }
                         }
                         if signaled {

@@ -11,7 +11,6 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use anyhow::Context;
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Deserialize;
 
@@ -35,6 +34,12 @@ struct RegistryEntry {
     messaging_socket_path: Option<String>,
     #[serde(default)]
     tmux: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ProcessSessionInfo {
+    pub(crate) session_id: Option<String>,
+    pub(crate) remote_control: Result<bool, String>,
 }
 
 /// Parses the JSON value at the start of a registry file and ignores what
@@ -163,6 +168,17 @@ pub(crate) fn session_id_for_pid(pid: u32) -> Option<String> {
     session_id_for_pid_in(&home, pid)
 }
 
+/// Reads the process session ID and Remote Control state from one registry parse.
+pub(crate) fn process_session_info_for_pid(pid: u32) -> ProcessSessionInfo {
+    match crate::shared::dirs::home_dir() {
+        Some(home) => process_session_info_for_pid_in(&home, pid),
+        None => ProcessSessionInfo {
+            session_id: None,
+            remote_control: Ok(false),
+        },
+    }
+}
+
 /// Returns the session ID for a live Claude process only when the registry
 /// timestamp is consistent with the operating system's PID start time.
 pub(crate) fn session_id_for_live_pid(pid: u32) -> Option<String> {
@@ -181,6 +197,55 @@ pub(crate) fn session_id_for_live_pid(pid: u32) -> Option<String> {
 
 fn session_id_for_pid_in(home: &Path, pid: u32) -> Option<String> {
     registry_entry_for_pid_in(home, pid).map(|entry| entry.session_id)
+}
+
+fn process_session_info_for_pid_in(home: &Path, pid: u32) -> ProcessSessionInfo {
+    let path = home
+        .join(".claude")
+        .join("sessions")
+        .join(format!("{pid}.json"));
+    let content = match std::fs::read_to_string(&path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return ProcessSessionInfo {
+                session_id: None,
+                remote_control: Ok(false),
+            };
+        }
+        Err(error) => {
+            return ProcessSessionInfo {
+                session_id: None,
+                remote_control: Err(format!("failed to read {}: {error}", path.display())),
+            };
+        }
+    };
+    let entry = match parse_registry_file::<serde_json::Value>(&content) {
+        Ok(entry) => entry,
+        Err(error) => {
+            return ProcessSessionInfo {
+                session_id: None,
+                remote_control: Err(format!("failed to parse {}: {error}", path.display())),
+            };
+        }
+    };
+
+    let session_id = entry
+        .get("pid")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|current_pid| u32::try_from(current_pid).ok())
+        .filter(|&current_pid| current_pid == pid)
+        .and_then(|_| entry.get("sessionId"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+    let remote_control = entry
+        .get("bridgeSessionId")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|id| !id.is_empty());
+
+    ProcessSessionInfo {
+        session_id,
+        remote_control: Ok(remote_control),
+    }
 }
 
 fn registry_entry_for_pid_in(home: &Path, pid: u32) -> Option<RegistryEntry> {
@@ -244,25 +309,9 @@ fn retain_session_id_for_pid_start(
 }
 
 fn has_remote_control_in(home: &Path, pid: u32) -> anyhow::Result<bool> {
-    let path = home
-        .join(".claude")
-        .join("sessions")
-        .join(format!("{pid}.json"));
-    let content = match std::fs::read_to_string(&path) {
-        Ok(content) => content,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => {
-            return Err(error).with_context(|| format!("failed to read {}", path.display()));
-        }
-    };
-    let entry: serde_json::Value = parse_registry_file(&content)
-        .with_context(|| format!("failed to parse {}", path.display()))?;
-    // Claude Code sets `bridgeSessionId` when Remote Control connects and
-    // resets it to `null` when the connection closes.
-    Ok(entry
-        .get("bridgeSessionId")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|id| !id.is_empty()))
+    process_session_info_for_pid_in(home, pid)
+        .remote_control
+        .map_err(anyhow::Error::msg)
 }
 
 fn load_peer_connection_in(home: &Path, session_id: &str) -> Option<PeerConnection> {
@@ -625,6 +674,42 @@ mod tests {
         write_files(home.path(), files);
 
         assert_eq!(has_remote_control_in(home.path(), 111).unwrap(), expected);
+    }
+
+    #[rstest]
+    #[case::matching_pid_and_remote_control(
+        &[("111.json", r#"{"pid":111,"sessionId":"aaa","bridgeSessionId":"session_example"}"#)],
+        Some("aaa"),
+        true,
+    )]
+    #[case::different_pid_keeps_remote_control_state(
+        &[("111.json", r#"{"pid":222,"sessionId":"bbb","bridgeSessionId":"session_example"}"#)],
+        None,
+        true,
+    )]
+    #[case::missing_registry(&[], None, false)]
+    #[case::unrecognized_registry_shape(
+        &[("111.json", r#"{"bridgeSessionId":"session_example"}"#)],
+        None,
+        true,
+    )]
+    fn process_session_info_reads_identity_and_remote_state_together(
+        #[case] files: &[(&str, &str)],
+        #[case] expected_session_id: Option<&str>,
+        #[case] expected_remote_control: bool,
+    ) {
+        let home = TempDir::new().unwrap();
+        write_files(home.path(), files);
+
+        let info = process_session_info_for_pid_in(home.path(), 111);
+
+        assert_eq!(
+            (info.session_id, info.remote_control),
+            (
+                expected_session_id.map(str::to_string),
+                Ok(expected_remote_control)
+            ),
+        );
     }
 
     #[test]
