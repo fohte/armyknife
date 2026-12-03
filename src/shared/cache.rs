@@ -12,11 +12,19 @@ pub fn base_dir() -> Option<PathBuf> {
 #[cfg(test)]
 pub fn base_dir() -> Option<PathBuf> {
     let temp_dir = std::env::temp_dir();
-    let cache_home = super::dirs::cache_dir()
-        .filter(|path| is_in_temp_dir(path, &temp_dir))
-        .unwrap_or_else(|| temp_dir.join(format!("armyknife-test-cache-{}", std::process::id())));
+    Some(base_dir_with(
+        super::dirs::cache_dir(),
+        &temp_dir,
+        std::process::id(),
+    ))
+}
 
-    Some(cache_home.join("armyknife"))
+#[cfg(test)]
+fn base_dir_with(cache_home: Option<PathBuf>, temp_dir: &Path, process_id: u32) -> PathBuf {
+    cache_home
+        .filter(|path| is_in_temp_dir(path, temp_dir))
+        .unwrap_or_else(|| temp_dir.join(format!("armyknife-test-cache-{process_id}")))
+        .join("armyknife")
 }
 
 #[cfg(test)]
@@ -90,46 +98,53 @@ mod tests {
 
     use rstest::rstest;
 
-    use super::base_dir;
+    use super::base_dir_with;
 
     #[rstest]
-    #[case::xdg_cache_home(Some("/example/cache"), Some("/example/home"))]
-    #[case::home_cache(None, Some("/example/home"))]
+    #[case::xdg_cache_home(Some("/example/cache"))]
+    #[case::home_cache(Some("/example/home/.cache"))]
+    #[case::without_cache_home(None)]
     fn base_dir_uses_a_process_specific_temporary_directory_by_default(
-        #[case] xdg_cache_home: Option<&str>,
-        #[case] home: Option<&str>,
+        #[case] cache_home: Option<&str>,
     ) {
-        let expected = Some(
-            std::env::temp_dir()
-                .join(format!("armyknife-test-cache-{}", std::process::id()))
-                .join("armyknife"),
-        );
+        let expected = PathBuf::from("/example/tmp")
+            .join("armyknife-test-cache-42")
+            .join("armyknife");
 
-        temp_env::with_vars([("XDG_CACHE_HOME", xdg_cache_home), ("HOME", home)], || {
-            assert_eq!(base_dir(), expected)
-        });
+        assert_eq!(
+            base_dir_with(
+                cache_home.map(PathBuf::from),
+                PathBuf::from("/example/tmp").as_path(),
+                42,
+            ),
+            expected,
+        );
     }
 
     #[test]
     fn base_dir_uses_an_explicit_temporary_cache_home() {
         let cache_home = tempfile::tempdir().expect("temporary cache home should be created");
-        let expected = Some(PathBuf::from(cache_home.path()).join("armyknife"));
-        let cache_home_path = cache_home.path().to_str().expect("path should be UTF-8");
+        let expected = PathBuf::from(cache_home.path()).join("armyknife");
 
-        temp_env::with_vars([("XDG_CACHE_HOME", Some(cache_home_path))], || {
-            assert_eq!(base_dir(), expected);
-        });
+        assert_eq!(
+            base_dir_with(
+                Some(cache_home.path().to_path_buf()),
+                std::env::temp_dir().as_path(),
+                42,
+            ),
+            expected,
+        );
     }
 
     #[test]
     fn base_dir_uses_a_nonexistent_cache_home_under_the_temporary_directory() {
         let temp_dir = tempfile::tempdir().expect("temporary directory should be created");
         let cache_home = temp_dir.path().join("nested").join("cache");
-        let expected = Some(cache_home.join("armyknife"));
-        let cache_home_path = cache_home.to_str().expect("path should be UTF-8");
+        let expected = cache_home.join("armyknife");
 
-        temp_env::with_vars([("XDG_CACHE_HOME", Some(cache_home_path))], || {
-            assert_eq!(base_dir(), expected);
-        });
+        assert_eq!(
+            base_dir_with(Some(cache_home), std::env::temp_dir().as_path(), 42,),
+            expected,
+        );
     }
 }
