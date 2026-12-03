@@ -604,7 +604,6 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             session_action_locks.clone(),
         ))
         .merge(session_state::router(
-            None,
             session_enrichment.clone(),
             session_action_locks.clone(),
         ))

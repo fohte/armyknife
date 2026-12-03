@@ -48,7 +48,7 @@ mod vibe;
 
 pub(super) use api_error::ApiError;
 use interrupt_locks::InterruptLocks;
-pub(super) use keyed_mutex_registry::KeyedMutexRegistry;
+use keyed_mutex_registry::KeyedMutexRegistry;
 pub(super) type SessionActionLocks = KeyedMutexRegistry<String>;
 pub(super) use messages::lock_session_action;
 use permission_denied_locks::PermissionDeniedLocks;
@@ -60,13 +60,6 @@ use support::{
     resolve_sessions_dir, run_blocking, send_claude_escape,
 };
 pub(super) use until_done::{UntilDoneContinuation, continue_until_done};
-
-pub(in crate::commands::agent::watch_web) async fn session_action_lock(
-    locks: &SessionActionLocks,
-    session_id: &str,
-) -> Arc<tokio::sync::Mutex<()>> {
-    locks.get_or_create(session_id.to_owned()).await
-}
 
 pub(super) fn live_until_done_runtime() -> Arc<dyn ActionRuntime> {
     Arc::new(LiveActionRuntime)

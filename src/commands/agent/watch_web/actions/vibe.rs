@@ -24,8 +24,6 @@ pub(super) async fn set_vibe(
     Json(request): Json<VibeRequest>,
 ) -> Result<Json<Value>, ApiError> {
     let _session_action_guard = lock_session_action(&state.session_action_locks, &id).await;
-    let sessions_dir =
-        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     let session = load_session(state.clone(), id).await?;
     if session.status == SessionStatus::Ended {
         return Err(ApiError::conflict("session has ended"));
@@ -48,6 +46,7 @@ pub(super) async fn set_vibe(
             .map_err(|error| ApiError::conflict(error.to_string()))?;
     }
 
+    let sessions_dir = resolve_sessions_dir(state.sessions_dir).map_err(ApiError::internal)?;
     let resulting_vibe_mode = if request.enabled {
         vibe::VibeState::Enabled
     } else {

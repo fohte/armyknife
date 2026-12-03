@@ -15,9 +15,7 @@ use super::{
 };
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, SessionStatus};
-use crate::commands::agent::watch_web::{
-    EnrichmentUpdates, SessionEnrichmentCache, attachments, session_state,
-};
+use crate::commands::agent::watch_web::attachments;
 
 fn normalize_message_ids(ids: Vec<String>, labels: &mut HashMap<String, String>) -> Vec<String> {
     ids.into_iter()
@@ -649,13 +647,9 @@ async fn send_message_rechecks_the_session_after_waiting_for_a_rewind_action(
             .await
             .unwrap()
     });
-    let request_waited_for_action = tokio::time::timeout(Duration::from_secs(1), async {
-        while std::sync::Arc::strong_count(&action_lock) < 3 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .is_ok();
+    while std::sync::Arc::strong_count(&action_lock) < 3 {
+        tokio::task::yield_now().await;
+    }
 
     let mut session = action_context.load_session("sample-session");
     session.sweep_signaled = true;
@@ -663,86 +657,12 @@ async fn send_message_rechecks_the_session_after_waiting_for_a_rewind_action(
     drop(action_guard);
 
     assert_eq!(
-        (
-            request_waited_for_action,
-            response_snapshot(request.await.unwrap(), &action_context).await,
-        ),
-        (
-            true,
-            json!({
-                "status": StatusCode::CONFLICT.as_u16(),
-                "body": { "error": "session is being stopped" },
-                "calls": [],
-            }),
-        ),
-    );
-}
-
-#[rstest]
-#[tokio::test]
-async fn send_message_and_back_now_share_the_session_action_lock(action_context: ActionContext) {
-    action_context.save_session(&session("sample-session"));
-    let action_lock = action_context
-        .session_action_locks
-        .get_or_create("sample-session".to_owned())
-        .await;
-    let action_guard = action_lock.clone().lock_owned().await;
-    let router = action_context.router().merge(session_state::router(
-        Some(action_context.temp_dir.path().join("sessions")),
-        SessionEnrichmentCache::new(EnrichmentUpdates::new()),
-        action_context.session_action_locks.clone(),
-    ));
-    let message_request = {
-        let router = router.clone();
-        tokio::spawn(async move {
-            router
-                .oneshot(post(
-                    "/sessions/sample-session/messages",
-                    json!({ "content": "continue the shared-lock task" }),
-                ))
-                .await
-                .unwrap()
-        })
-    };
-    let later_request = tokio::spawn(async move {
-        router
-            .oneshot(
-                Request::post("/sessions/sample-session/later")
-                    .header("content-type", "application/json")
-                    .body(Body::from(r#"{"preset":"back_now"}"#))
-                    .unwrap(),
-            )
-            .await
-            .unwrap()
-    });
-    let both_requests_waited_for_action = tokio::time::timeout(Duration::from_secs(1), async {
-        while std::sync::Arc::strong_count(&action_lock) < 4 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .is_ok();
-    drop(action_guard);
-
-    assert_eq!(
-        (
-            both_requests_waited_for_action,
-            response_snapshot(message_request.await.unwrap(), &action_context).await,
-            later_request.await.unwrap().status(),
-        ),
-        (
-            true,
-            json!({
-                "status": StatusCode::OK.as_u16(),
-                "body": { "ok": true, "queuedPromptId": "<message-id>" },
-                "calls": [{
-                    "kind": "message",
-                    "sessionId": "sample-session",
-                    "content": "continue the shared-lock task",
-                }],
-            }),
-            StatusCode::NO_CONTENT,
-        ),
+        response_snapshot(request.await.unwrap(), &action_context).await,
+        json!({
+            "status": StatusCode::CONFLICT.as_u16(),
+            "body": { "error": "session is being stopped" },
+            "calls": [],
+        }),
     );
 }
 

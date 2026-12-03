@@ -10,7 +10,10 @@ pub(in crate::commands::agent::watch_web) struct KeyedMutexRegistry<K> {
 }
 
 impl<K: Eq + Hash> KeyedMutexRegistry<K> {
-    pub(super) async fn get_or_create(&self, key: K) -> Arc<Mutex<()>> {
+    pub(in crate::commands::agent::watch_web) async fn get_or_create(
+        &self,
+        key: K,
+    ) -> Arc<Mutex<()>> {
         let mut locks = self.locks.lock().await;
         locks.retain(|_, lock| lock.strong_count() > 0);
         if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
@@ -31,13 +34,16 @@ mod tests {
 
     #[tokio::test]
     async fn reuses_locks_for_identical_keys_and_separates_independent_registries() {
-        let locks = KeyedMutexRegistry::<String>::default();
-        let other_registry = KeyedMutexRegistry::<String>::default();
-        let first = locks.get_or_create("server-session".to_string()).await;
-        let same_key = locks.get_or_create("server-session".to_string()).await;
-        let other_session = locks.get_or_create("another-session".to_string()).await;
+        let locks = KeyedMutexRegistry::<(String, i64)>::default();
+        let other_registry = KeyedMutexRegistry::<(String, i64)>::default();
+        let first = locks.get_or_create(("sample-session".to_string(), 1)).await;
+        let same_key = locks.get_or_create(("sample-session".to_string(), 1)).await;
+        let other_session = locks
+            .get_or_create(("another-session".to_string(), 1))
+            .await;
+        let other_item = locks.get_or_create(("sample-session".to_string(), 2)).await;
         let independent_registry = other_registry
-            .get_or_create("server-session".to_string())
+            .get_or_create(("sample-session".to_string(), 1))
             .await;
         let _first_guard = first.lock().await;
 
@@ -45,12 +51,14 @@ mod tests {
             (
                 Arc::ptr_eq(&first, &same_key),
                 Arc::ptr_eq(&first, &other_session),
+                Arc::ptr_eq(&first, &other_item),
                 Arc::ptr_eq(&first, &independent_registry),
                 same_key.try_lock().is_err(),
                 other_session.try_lock().is_ok(),
+                other_item.try_lock().is_ok(),
                 independent_registry.try_lock().is_ok(),
             ),
-            (true, false, false, true, true, true),
+            (true, false, false, false, true, true, true, true),
         );
     }
 }

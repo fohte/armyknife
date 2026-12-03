@@ -16,11 +16,8 @@ pub(super) async fn discard(
     RoutePath((id, message_id)): RoutePath<(String, String)>,
 ) -> Result<Json<Success>, ApiError> {
     let _guard = lock_session_action(&state.session_action_locks, &id).await;
-    let sessions_dir =
-        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     let session = load_session(state.clone(), id).await?;
-    let (sessions_dir, prompt) =
-        load_undelivered_prompt(&state, sessions_dir, &session, &message_id).await?;
+    let (sessions_dir, prompt) = load_undelivered_prompt(&state, &session, &message_id).await?;
     let session_id = session.session_id.clone();
     let resend_message_id = run_blocking({
         let sessions_dir = sessions_dir.clone();
@@ -56,8 +53,6 @@ pub(super) async fn resend(
     RoutePath((id, message_id)): RoutePath<(String, String)>,
 ) -> Result<Json<ResendSuccess>, ApiError> {
     let _guard = lock_session_action(&state.session_action_locks, &id).await;
-    let sessions_dir =
-        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     let session = load_session(state.clone(), id).await?;
     if session.status == SessionStatus::Ended {
         return Err(ApiError::conflict("session has ended"));
@@ -65,8 +60,7 @@ pub(super) async fn resend(
     if session.sweep_signaled {
         return Err(ApiError::conflict("session is being stopped"));
     }
-    let (sessions_dir, prompt) =
-        load_undelivered_prompt(&state, sessions_dir, &session, &message_id).await?;
+    let (sessions_dir, prompt) = load_undelivered_prompt(&state, &session, &message_id).await?;
     let session_id = session.session_id.clone();
     let prompt_id = prompt.id;
     let existing_resend_message_id = run_blocking({
@@ -191,13 +185,14 @@ async fn load_prompt_by_message_id(
 
 async fn load_undelivered_prompt(
     state: &ActionState,
-    sessions_dir: PathBuf,
     session: &Session,
     message_id: &str,
 ) -> Result<(PathBuf, WatchWebQueuedPrompt), ApiError> {
     if session.engine != Engine::Claude {
         return Err(ApiError::conflict("queued prompt is not undelivered"));
     }
+    let sessions_dir =
+        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     let session_id = session.session_id.clone();
     let prompts = run_blocking({
         let sessions_dir = sessions_dir.clone();

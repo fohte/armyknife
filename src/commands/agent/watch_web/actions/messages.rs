@@ -24,7 +24,8 @@ pub(in crate::commands::agent::watch_web) async fn lock_session_action(
     locks: &super::SessionActionLocks,
     session_id: &str,
 ) -> OwnedMutexGuard<()> {
-    super::session_action_lock(locks, session_id)
+    locks
+        .get_or_create(session_id.to_owned())
         .await
         .lock_owned()
         .await
