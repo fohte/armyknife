@@ -508,7 +508,7 @@ fn process_hook_event_impl_with_env(
             let agent_config = AgentConfig::default();
             #[cfg(not(test))]
             let agent_config = config::load_config_or_default().agent;
-            let mut send = |recipient, message| {
+            let mut send = |recipient: &str, message: &str| {
                 #[cfg(test)]
                 let _ = (recipient, message);
                 #[cfg(not(test))]

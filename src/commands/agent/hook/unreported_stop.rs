@@ -266,7 +266,7 @@ mod tests {
         );
     }
 
-    #[test]
+    #[rstest]
     fn skips_failed_stop_notification_when_the_template_is_unset(sessions_dir: TempDir) {
         let session = delegate_session(Engine::Claude, "fixture-delegate", "fixture-parent");
         let mut calls = Vec::new();
@@ -282,7 +282,7 @@ mod tests {
         assert_eq!((notified, calls), (false, Vec::<(String, String)>::new()));
     }
 
-    #[test]
+    #[rstest]
     fn does_not_notify_for_a_subagent_stop_failure(sessions_dir: TempDir) {
         let session = delegate_session(Engine::Claude, "fixture-delegate", "fixture-parent");
         let mut calls = Vec::new();
@@ -298,7 +298,7 @@ mod tests {
         assert_eq!((notified, calls), (false, Vec::<(String, String)>::new()));
     }
 
-    #[test]
+    #[rstest]
     fn error_notification_clears_an_existing_deferred_stop(sessions_dir: TempDir) {
         let session = delegate_session(Engine::Claude, "fixture-delegate", "fixture-parent");
         store::save_session_to(sessions_dir.path(), &session).unwrap();
@@ -339,7 +339,7 @@ mod tests {
         );
     }
 
-    #[test]
+    #[rstest]
     fn still_notifies_when_deferred_stop_cleanup_fails(sessions_dir: TempDir) {
         let mut session = delegate_session(Engine::Claude, "fixture-delegate", "fixture-parent");
         session.session_id = "fictional/invalid".to_string();

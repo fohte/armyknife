@@ -146,7 +146,7 @@ fn mark_finished_codex_sessions_with_reader<T, F>(
     sessions_dir: &Path,
     syncer: &T,
     dry_run: bool,
-    mut read_latest_turn_status_and_error_message: F,
+    read_latest_turn_status_and_error_message: F,
 ) -> Result<CodexTurnUpdates>
 where
     T: TmuxStatusSyncer,
