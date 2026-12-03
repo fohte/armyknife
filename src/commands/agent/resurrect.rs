@@ -29,6 +29,13 @@ use state_file::{
 
 pub(in crate::commands::agent) use state_file::RestoredPaneSession as PaneResumeSession;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RestoreSessionStatus {
+    Missing,
+    Known(SessionStatus),
+    Unavailable,
+}
+
 #[derive(Subcommand, Clone, PartialEq, Eq)]
 pub enum ResurrectCommands {
     /// Save all pane session IDs (called from tmux-resurrect post-save hook)
@@ -254,25 +261,26 @@ fn run_restore(_args: &RestoreArgs) -> Result<()> {
         // Must run before `commands` is sent below: only then can no
         // sibling session's SessionStart hook observe a still-stale pane_id
         // (see `store::update_session_tmux_pane_id_in`).
-        if let Err(error) =
-            store::update_session_tmux_pane_id_in(&sessions_dir, &pane_session.session_id, pane_id)
-        {
-            tracing::warn!(
-                event = "agent.resurrect.restore.pane_id_update_failed",
-                session_id = %pane_session.session_id,
-                %error,
-            );
-        }
+        let session_status = match store::update_session_tmux_pane_id_in(
+            &sessions_dir,
+            &pane_session.session_id,
+            pane_id,
+        ) {
+            Ok(Some(status)) => RestoreSessionStatus::Known(status),
+            Ok(None) => RestoreSessionStatus::Missing,
+            Err(error) => {
+                tracing::warn!(
+                    event = "agent.resurrect.restore.pane_id_update_failed",
+                    session_id = %pane_session.session_id,
+                    %error,
+                );
+                RestoreSessionStatus::Unavailable
+            }
+        };
 
         let engine = pane_session
             .engine
             .unwrap_or_else(|| load_engine(&sessions_dir, &pane_session.session_id));
-        let session_status = load_session_field(
-            &sessions_dir,
-            &pane_session.session_id,
-            "agent.resurrect.restore.session_status_load_failed",
-            |session| Some(session.status),
-        );
         let pane_has_agent =
             pane::process::pane_has_live_agent_process(*pane_pid, engine, snapshot.as_ref());
         commands.extend(restore_commands_for_pane(
@@ -336,7 +344,7 @@ fn restore_commands_for_pane(
     pane_session: &RestoredPaneSession,
     engine: Engine,
     pane_has_agent: bool,
-    session_status: Option<SessionStatus>,
+    session_status: RestoreSessionStatus,
 ) -> Vec<Vec<String>> {
     let mut commands = vec![vec![
         "set-option".to_string(),
@@ -349,7 +357,8 @@ fn restore_commands_for_pane(
 
     if !matches!(
         session_status,
-        Some(SessionStatus::Paused | SessionStatus::Ended)
+        RestoreSessionStatus::Unavailable
+            | RestoreSessionStatus::Known(SessionStatus::Paused | SessionStatus::Ended)
     ) {
         if let Some(command) = resume_command_for(pane_session, engine, pane_has_agent) {
             commands.push(vec![
@@ -742,7 +751,7 @@ mod tests {
             restored_pane_session("abc-123", &[], false),
             Engine::Claude,
             true,
-            Some(SessionStatus::Running),
+            RestoreSessionStatus::Known(SessionStatus::Running),
             vec![vec![
                 "set-option".to_string(),
                 "-p".to_string(),
@@ -757,7 +766,7 @@ mod tests {
             restored_pane_session("abc-123", &[], false),
             Engine::Claude,
             false,
-            Some(SessionStatus::Stopped),
+            RestoreSessionStatus::Known(SessionStatus::Stopped),
             vec![
                 vec![
                     "set-option".to_string(),
@@ -781,7 +790,7 @@ mod tests {
             restored_pane_session("abc-123", &["root-1", "parent-1"], false),
             Engine::Codex,
             false,
-            Some(SessionStatus::Running),
+            RestoreSessionStatus::Known(SessionStatus::Running),
             vec![
                 vec![
                     "set-option".to_string(),
@@ -805,7 +814,7 @@ mod tests {
             restored_pane_session("abc-123", &[], true),
             Engine::Claude,
             false,
-            Some(SessionStatus::Running),
+            RestoreSessionStatus::Known(SessionStatus::Running),
             vec![
                 vec![
                     "set-option".to_string(),
@@ -829,7 +838,7 @@ mod tests {
             restored_pane_session("abc-123", &[], false),
             Engine::Claude,
             false,
-            Some(SessionStatus::Paused),
+            RestoreSessionStatus::Known(SessionStatus::Paused),
             vec![vec![
                 "set-option".to_string(),
                 "-p".to_string(),
@@ -844,7 +853,7 @@ mod tests {
             restored_pane_session("abc-123", &[], false),
             Engine::Claude,
             false,
-            Some(SessionStatus::Ended),
+            RestoreSessionStatus::Known(SessionStatus::Ended),
             vec![vec![
                 "set-option".to_string(),
                 "-p".to_string(),
@@ -854,12 +863,51 @@ mod tests {
                 "abc-123".to_string(),
             ]]
         )]
+        #[case::status_load_failure_keeps_option_without_resume(
+            "%5",
+            restored_pane_session("abc-123", &[], false),
+            Engine::Claude,
+            false,
+            RestoreSessionStatus::Unavailable,
+            vec![vec![
+                "set-option".to_string(),
+                "-p".to_string(),
+                "-t".to_string(),
+                "%5".to_string(),
+                TMUX_SESSION_OPTION.to_string(),
+                "abc-123".to_string(),
+            ]]
+        )]
+        #[case::missing_record_keeps_previous_resume_behavior(
+            "%5",
+            restored_pane_session("abc-123", &[], false),
+            Engine::Claude,
+            false,
+            RestoreSessionStatus::Missing,
+            vec![
+                vec![
+                    "set-option".to_string(),
+                    "-p".to_string(),
+                    "-t".to_string(),
+                    "%5".to_string(),
+                    TMUX_SESSION_OPTION.to_string(),
+                    "abc-123".to_string(),
+                ],
+                vec![
+                    "send-keys".to_string(),
+                    "-t".to_string(),
+                    "%5".to_string(),
+                    "a agent resume abc-123 --engine claude".to_string(),
+                    "Enter".to_string(),
+                ],
+            ]
+        )]
         fn restore_commands_for_pane_cases(
             #[case] pane_id: &str,
             #[case] pane_session: RestoredPaneSession,
             #[case] engine: Engine,
             #[case] pane_has_agent: bool,
-            #[case] session_status: Option<SessionStatus>,
+            #[case] session_status: RestoreSessionStatus,
             #[case] expected: Vec<Vec<String>>,
         ) {
             assert_eq!(
