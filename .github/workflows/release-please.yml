@@ -107,6 +107,7 @@ jobs:
           token: ${{ steps.octo-sts.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+          # Release-please tags the merged release PR commit, so skipping PR creation keeps untested HEAD changes out.
           skip-github-pull-request: ${{ steps.release-commit.outputs.is_release_commit == 'true' }}
 
       - name: Close stale release PR
