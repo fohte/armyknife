@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::EnrichmentUpdates;
 use crate::commands::agent::tq_session_tasks::SessionTask;
-use crate::commands::agent::types::Session;
+use crate::commands::agent::types::{Session, SessionStatus};
 use crate::infra::github::{PrNumberQuery, PrProgressInfo, PrState};
 use crate::infra::tq::{TqChangeEvent, TqChangeResource, TqEvent, TqGithubLink};
 
@@ -39,8 +39,8 @@ type NumberPrKey = (String, String, u64);
 
 #[derive(Clone, PartialEq, Eq)]
 struct SessionPrSnapshot {
-    // The session timestamp signals record updates for branch PRs without TQ task links.
-    updated_at: chrono::DateTime<chrono::Utc>,
+    // Hook events update `updated_at` individually, so status and branch changes delimit refreshes.
+    status: SessionStatus,
     branch_key: Option<BranchPrKey>,
 }
 
@@ -393,7 +393,7 @@ impl SessionEnrichmentCache {
                 )
             });
             let snapshot = SessionPrSnapshot {
-                updated_at: session.updated_at,
+                status: session.status,
                 branch_key: branch_key.clone(),
             };
             if snapshots
@@ -419,7 +419,7 @@ impl SessionEnrichmentCache {
             snapshots.insert(
                 session.session_id.clone(),
                 SessionPrSnapshot {
-                    updated_at: session.updated_at,
+                    status: session.status,
                     branch_key,
                 },
             );

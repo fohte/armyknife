@@ -410,7 +410,7 @@ pub(super) fn prune_session_task_metadata(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::agent::types::Session;
+    use crate::commands::agent::types::{Session, SessionStatus};
     use crate::commands::agent::watch_web::blockers::{SessionBlockerKind, SessionBlockerState};
     use crate::infra::github::{PrCiState, PrInfo, PrProgressInfo, PrState};
     use crate::infra::tq::TqGithubLink;
@@ -1025,7 +1025,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pull_requests_refresh_when_session_branch_or_state_changes() {
+    async fn pull_requests_refresh_when_session_branch_or_status_changes() {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let calls = Arc::new(AtomicUsize::new(0));
@@ -1090,11 +1090,19 @@ mod tests {
             .await;
 
         session_a.updated_at += chrono::Duration::seconds(1);
-        let cached_after_session_change = cache
+        let cached_after_timestamp_change = cache
+            .pull_requests(&[session_a.clone(), session_b.clone()], &task_metadata)
+            .await;
+        let unchanged_after_timestamp_change = cache
+            .pull_requests(&[session_a.clone(), session_b.clone()], &task_metadata)
+            .await;
+
+        session_a.status = SessionStatus::Running;
+        let cached_after_status_change = cache
             .pull_requests(&[session_a.clone(), session_b.clone()], &task_metadata)
             .await;
         wait_for_refresh(&mut receiver).await;
-        let refreshed_after_session_change = cache
+        let refreshed_after_status_change = cache
             .pull_requests(&[session_a.clone(), session_b.clone()], &task_metadata)
             .await;
 
@@ -1146,7 +1154,7 @@ mod tests {
                 )],
             ),
         ]);
-        let expected_session_refreshed = HashMap::from([
+        let expected_after_status_change = HashMap::from([
             (
                 "session-a".to_string(),
                 vec![session_pull_request(
@@ -1168,8 +1176,10 @@ mod tests {
                 initial,
                 cached_after_branch_change,
                 refreshed_after_branch_change,
-                cached_after_session_change,
-                refreshed_after_session_change,
+                cached_after_timestamp_change,
+                unchanged_after_timestamp_change,
+                cached_after_status_change,
+                refreshed_after_status_change,
                 calls.load(Ordering::SeqCst),
                 scopes.lock().unwrap().clone(),
             ),
@@ -1178,7 +1188,9 @@ mod tests {
                 expected_cached_after_branch_change,
                 expected_branch_refreshed.clone(),
                 expected_branch_refreshed,
-                expected_session_refreshed,
+                expected_branch_refreshed.clone(),
+                expected_branch_refreshed,
+                expected_after_status_change,
                 3,
                 vec![
                     HashSet::from(["branch-a".to_string(), "branch-b".to_string()]),
