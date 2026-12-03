@@ -3,8 +3,8 @@ use std::path::Path;
 use axum::http::StatusCode;
 
 use super::{
-    QuestionStopDisposition, is_active, question_stop_disposition, restore_later_state,
-    save_later_after_until_done,
+    QuestionStopDisposition, is_active, question_request_ids, question_stop_disposition,
+    restore_later_state, save_later_after_until_done,
 };
 use crate::commands::agent::store;
 use crate::commands::agent::types::Engine;
@@ -153,11 +153,7 @@ async fn stop_sibling_session(
                 tracing::warn!(%error, session_id = %id, "failed to inspect sibling AskUserQuestion requests");
                 LaterError::new(StatusCode::BAD_GATEWAY)
             })?;
-        current_question_request_ids = requests
-            .requests
-            .iter()
-            .map(|(request_id, _)| request_id.clone())
-            .collect();
+        current_question_request_ids = question_request_ids(&requests);
         stop_already_sent = matches!(
             question_stop_disposition(&requests)?,
             QuestionStopDisposition::AlreadySent
@@ -239,6 +235,7 @@ pub(super) async fn has_matching_stop_message(
     let sessions_dir = sessions_dir.to_owned();
     let session_id = session_id.to_owned();
     let event_targets = event_targets.to_vec();
+    let current_question_request_ids = current_question_request_ids.to_vec();
     tokio::task::spawn_blocking(move || {
         let mut has_matching_event = false;
         let mut sent_request_ids = std::collections::HashSet::new();

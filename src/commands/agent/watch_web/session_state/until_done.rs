@@ -206,11 +206,7 @@ pub(super) async fn set_later(
                 return Err(LaterError::new(StatusCode::BAD_GATEWAY));
             }
         };
-        primary_question_request_ids = question_requests
-            .requests
-            .iter()
-            .map(|(request_id, _)| request_id.clone())
-            .collect();
+        primary_question_request_ids = question_request_ids(&question_requests);
         let disposition = match question_stop_disposition(&question_requests) {
             Ok(disposition) => disposition,
             Err(error) => {
@@ -346,6 +342,16 @@ pub(super) fn question_stop_disposition(
         return Ok(QuestionStopDisposition::AlreadySent);
     }
     Ok(QuestionStopDisposition::Proceed)
+}
+
+pub(super) fn question_request_ids(
+    requests: &later_until_done::QuestionRequestStatus,
+) -> Vec<String> {
+    requests
+        .requests
+        .iter()
+        .map(|(request_id, _)| request_id.clone())
+        .collect()
 }
 
 fn sessions_dir(state: &SessionStateStore) -> Result<std::path::PathBuf, LaterError> {

@@ -576,6 +576,14 @@ mod tests {
         }
     }
 
+    #[fixture]
+    fn recording_tq_blockers() -> Arc<RecordingTqBlockers> {
+        Arc::new(RecordingTqBlockers {
+            added: Arc::default(),
+            removed: None,
+        })
+    }
+
     struct FailingTqBlockers;
 
     impl TqBlockerOperations for FailingTqBlockers {
@@ -1090,6 +1098,7 @@ mod tests {
         saved_session_dir: TempDir,
         session: Session,
         task_linked_enrichment: SessionEnrichmentCache,
+        recording_tq_blockers: Arc<RecordingTqBlockers>,
     ) {
         let dir = saved_session_dir.path();
         let mut sibling = session.clone();
@@ -1103,10 +1112,7 @@ mod tests {
         let dir_for_sender = dir.to_path_buf();
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(dir.to_path_buf()),
-            tq_blockers: Arc::new(RecordingTqBlockers {
-                added: Arc::default(),
-                removed: None,
-            }),
+            tq_blockers: recording_tq_blockers,
             enrichment: Some(task_linked_enrichment),
             until_done_stopper: Arc::new(move |stopped_session, _sessions_dir, event_data| {
                 let session_id = stopped_session.session_id.clone();
@@ -1615,6 +1621,7 @@ mod tests {
         saved_session_dir: TempDir,
         session: Session,
         task_linked_enrichment: SessionEnrichmentCache,
+        recording_tq_blockers: Arc<RecordingTqBlockers>,
     ) {
         let dir = saved_session_dir.path();
         let mut sibling = session.clone();
@@ -1625,10 +1632,7 @@ mod tests {
         let dir_for_sender = dir.to_path_buf();
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(dir.to_path_buf()),
-            tq_blockers: Arc::new(RecordingTqBlockers {
-                added: Arc::default(),
-                removed: None,
-            }),
+            tq_blockers: recording_tq_blockers,
             enrichment: Some(task_linked_enrichment),
             until_done_stopper: Arc::new(move |stopped_session, _sessions_dir, event_data| {
                 let session_id = stopped_session.session_id.clone();
