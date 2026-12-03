@@ -398,7 +398,7 @@ pub(crate) fn notify_with_receiver_pid(
         if initial_session.sweep_signaled {
             anyhow::bail!("Session '{current_session_id}' is being stopped; refusing to notify");
         }
-        let woke_session = initial_session.status == SessionStatus::Paused;
+        let woke_session = session_needs_wake(&initial_session);
         if woke_session {
             wake::wake(&current_session_id)?;
         }
@@ -451,6 +451,11 @@ fn resolve_notification_target(sessions_dir: &Path, session_id: &str) -> Result<
     let session = store::load_session_from(sessions_dir, &current_session_id)?
         .ok_or_else(|| session_not_found_error(&current_session_id))?;
     Ok((current_session_id, session))
+}
+
+fn session_needs_wake(session: &Session) -> bool {
+    session.status == SessionStatus::Paused
+        || (session.archived_at.is_some() && session.status != SessionStatus::Ended)
 }
 
 fn ensure_fresh_session(
@@ -1273,6 +1278,22 @@ mod tests {
     #[case::ended(SessionStatus::Ended, NotifyReadiness::Refused)]
     fn notify_readiness_cases(#[case] status: SessionStatus, #[case] expected: NotifyReadiness) {
         assert_eq!(notify_readiness(status), expected);
+    }
+
+    #[rstest]
+    #[case::paused(SessionStatus::Paused, false, true)]
+    #[case::archived_stopped(SessionStatus::Stopped, true, true)]
+    #[case::archived_ended(SessionStatus::Ended, true, false)]
+    #[case::running(SessionStatus::Running, false, false)]
+    fn archived_non_ended_sessions_require_waking(
+        #[case] status: SessionStatus,
+        #[case] archived: bool,
+        #[case] expected: bool,
+    ) {
+        let mut session = suggestion_session("fixture-session", status, Engine::Claude);
+        session.archived_at = archived.then(Utc::now);
+
+        assert_eq!(session_needs_wake(&session), expected);
     }
 
     #[rstest]
