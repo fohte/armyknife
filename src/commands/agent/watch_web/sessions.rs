@@ -207,6 +207,10 @@ struct SessionView {
     is_ended: Option<bool>,
     #[serde(skip_serializing_if = "is_false")]
     is_archived: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    is_closed: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    is_sweep_signaled: bool,
     activity_status: SessionActivityStatus,
     waiting_reason: Option<String>,
     waiting_for_background_tasks: bool,
@@ -815,6 +819,8 @@ async fn list_sessions<S: SessionSource>(
                 is_paused: session.status == SessionStatus::Paused,
                 is_ended: (session.status == SessionStatus::Ended).then_some(true),
                 is_archived: session.archived_at.is_some(),
+                is_closed: snapshot.closed_session_ids.contains(&session.session_id),
+                is_sweep_signaled: session.sweep_signaled,
                 activity_status: if matches!(
                     display_status,
                     DisplayStatus::Running | DisplayStatus::Background
@@ -2914,6 +2920,8 @@ mod tests {
         waiting_reason: Option<&'a str>,
         kind: Option<&'a str>,
         is_paused: bool,
+        is_closed: bool,
+        is_sweep_signaled: bool,
     }
 
     struct ExpectedSessionResponse<'a> {
@@ -4650,6 +4658,8 @@ mod tests {
         waiting_reason: Some("waiting for an external build"),
         kind: None,
         is_paused: true,
+        is_closed: false,
+        is_sweep_signaled: false,
     })]
     #[case::user(AgentStatusInboxCase {
         session_status: SessionStatus::Paused,
@@ -4660,6 +4670,8 @@ mod tests {
         waiting_reason: None,
         kind: Some("Stopped"),
         is_paused: true,
+        is_closed: false,
+        is_sweep_signaled: false,
     })]
     #[case::done(AgentStatusInboxCase {
         session_status: SessionStatus::Paused,
@@ -4670,6 +4682,8 @@ mod tests {
         waiting_reason: None,
         kind: None,
         is_paused: true,
+        is_closed: false,
+        is_sweep_signaled: false,
     })]
     #[case::without_status(AgentStatusInboxCase {
         session_status: SessionStatus::Paused,
@@ -4680,6 +4694,8 @@ mod tests {
         waiting_reason: None,
         kind: None,
         is_paused: true,
+        is_closed: false,
+        is_sweep_signaled: false,
     })]
     #[case::ended_user_status(AgentStatusInboxCase {
         session_status: SessionStatus::Ended,
@@ -4690,14 +4706,34 @@ mod tests {
         waiting_reason: None,
         kind: None,
         is_paused: false,
+        is_closed: false,
+        is_sweep_signaled: false,
+    })]
+    #[case::closed_and_sweep_signaled(AgentStatusInboxCase {
+        session_status: SessionStatus::Paused,
+        state: None,
+        status_kind: None,
+        category: "done",
+        activity_status: "stopped",
+        waiting_reason: None,
+        kind: None,
+        is_paused: true,
+        is_closed: true,
+        is_sweep_signaled: true,
     })]
     #[tokio::test]
-    async fn paused_and_ended_sessions_use_agent_status_for_inbox_category_and_waiting_reason(
+    async fn sessions_feed_exposes_wait_eligibility_for_paused_sessions(
         mut source: TestSessionSource,
         #[case] case: AgentStatusInboxCase<'static>,
     ) {
         source.sessions[0].status = case.session_status;
+        source.sessions[0].sweep_signaled = case.is_sweep_signaled;
         source.web_states[0].later_until = None;
+        if case.is_closed {
+            source
+                .closed_session_ids
+                .insert("child-session".to_string());
+        }
         if let Some(status_kind) = case.status_kind {
             source.sessions[0].agent_status = Some(AgentStatus {
                 kind: status_kind.to_string(),
@@ -4737,6 +4773,12 @@ mod tests {
         }
         if case.session_status == SessionStatus::Ended {
             expected["sessions"][0]["isEnded"] = serde_json::json!(true);
+        }
+        if case.is_closed {
+            expected["sessions"][0]["isClosed"] = serde_json::json!(true);
+        }
+        if case.is_sweep_signaled {
+            expected["sessions"][0]["isSweepSignaled"] = serde_json::json!(true);
         }
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));

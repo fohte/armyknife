@@ -72,6 +72,8 @@ export type Session = {
   category: SessionCategory
   isEnded?: boolean
   isArchived?: boolean
+  isClosed?: boolean
+  isSweepSignaled?: boolean
   isPaused: boolean
   activityStatus?: 'working' | 'waiting' | 'stopped'
   waitingReason?: string | null

@@ -70,6 +70,15 @@ function isWaitableSession(session: Session) {
   return session.category !== 'done' && session.task?.isClosed !== true
 }
 
+function isLaterEligibleSession(session: Session) {
+  return (
+    session.isEnded !== true &&
+    session.isArchived !== true &&
+    session.isClosed !== true &&
+    session.isSweepSignaled !== true
+  )
+}
+
 function sessionWaitCandidate(session: Session): WaitCandidate {
   const task = session.task
   return {
@@ -146,14 +155,15 @@ export function useWaitPalette({
 
   const session = sessions.find(({ id }) => id === sessionId)
   const currentTask = session?.task ?? null
-  const linkedSessionCount =
-    currentTask === null
-      ? 0
-      : sessions.filter(
-          (candidate) =>
-            isWaitableSession(candidate) &&
-            candidate.task?.id === currentTask.id,
-        ).length
+  const currentTaskId = currentTask?.id ?? null
+  const linkedSessionCount = useMemo(() => {
+    if (currentTaskId === null) return 0
+    return sessions.filter(
+      (candidate) =>
+        isLaterEligibleSession(candidate) &&
+        candidate.task?.id === currentTaskId,
+    ).length
+  }, [currentTaskId, sessions])
   const relatedCandidates = useMemo(() => {
     const relatedTaskReferences = new Set(
       relatedRecords
