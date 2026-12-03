@@ -28,7 +28,7 @@ pub struct UpdateArgs {
     #[arg(long)]
     pub to: Option<String>,
 
-    /// Allow a release that predates `doctor --self-check`.
+    /// Skip the self-check for an explicit `--to` target.
     #[arg(long)]
     pub force: bool,
 }

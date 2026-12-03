@@ -1,0 +1,359 @@
+use std::cmp::Ordering;
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+use anyhow::{Context, Result};
+
+use crate::shared::dirs;
+
+const BIN_NAME: &str = "a";
+const PREVIOUS_VERSIONS_TO_KEEP: usize = 3;
+
+pub(super) fn versions_dir() -> Result<PathBuf> {
+    dirs::armyknife_state_dir()
+        .map(|path| path.join("versions").join(self_update::get_target()))
+        .context("could not determine the armyknife state directory")
+}
+
+pub(super) fn validate_version(version: &str) -> Result<&str> {
+    let version = version.strip_prefix('v').unwrap_or(version);
+    anyhow::ensure!(
+        !version.is_empty()
+            && version
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+')),
+        "invalid version `{version}`"
+    );
+    self_update::version::bump_is_greater(version, version)
+        .with_context(|| format!("invalid semantic version `{version}`"))?;
+    Ok(version)
+}
+
+pub(super) fn versioned_binary_path(root: &Path, version: &str) -> Result<PathBuf> {
+    Ok(root
+        .join(validate_version(version)?)
+        .join(format!("{BIN_NAME}{}", std::env::consts::EXE_SUFFIX)))
+}
+
+pub(super) fn installed_version(executable: &Path) -> Result<String> {
+    let output = crate::shared::command::new(executable)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+        .with_context(|| {
+            format!(
+                "failed to read installed version from {}",
+                executable.display()
+            )
+        })?;
+    anyhow::ensure!(
+        output.status.success(),
+        "failed to read installed version from {}",
+        executable.display()
+    );
+    let output = String::from_utf8_lossy(&output.stdout);
+    let version = output
+        .split_whitespace()
+        .last()
+        .context("installed binary returned an invalid version string")?;
+    Ok(validate_version(version)?.to_owned())
+}
+
+pub(super) struct UpdateLock {
+    _file: File,
+}
+
+impl UpdateLock {
+    pub(super) fn acquire(root: &Path) -> Result<Self> {
+        fs::create_dir_all(root)
+            .with_context(|| format!("failed to create versions directory {}", root.display()))?;
+        let path = root.join(".lock");
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .with_context(|| format!("failed to open update lock {}", path.display()))?;
+        lock_file(&file)
+            .with_context(|| format!("failed to lock update directory {}", root.display()))?;
+        Ok(Self { _file: file })
+    }
+}
+
+#[cfg(unix)]
+fn lock_file(file: &File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+
+    loop {
+        // SAFETY: `file` remains open for the lifetime of the update lock.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn lock_file(_file: &File) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "update locking is supported only on Unix",
+    ))
+}
+
+pub(super) fn copy_executable_atomically(source: &Path, destination: &Path) -> Result<()> {
+    if source == destination {
+        return Ok(());
+    }
+    let parent = destination
+        .parent()
+        .context("executable destination has no parent directory")?;
+    fs::create_dir_all(parent)?;
+    let temp_path = parent.join(format!(
+        ".a-update-{}-{}.tmp",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    let result = (|| {
+        let mut source_file = File::open(source)?;
+        let metadata = source_file.metadata()?;
+        let mut temp_file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)?;
+        io::copy(&mut source_file, &mut temp_file)?;
+        temp_file.set_permissions(metadata.permissions())?;
+        temp_file.sync_all()?;
+        drop(temp_file);
+        fs::rename(&temp_path, destination)
+            .with_context(|| format!("failed to replace executable at {}", destination.display()))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
+}
+
+fn compare_versions(left: &str, right: &str) -> Result<Ordering> {
+    if self_update::version::bump_is_greater(left, right)? {
+        return Ok(Ordering::Greater);
+    }
+    if self_update::version::bump_is_greater(right, left)? {
+        return Ok(Ordering::Less);
+    }
+    Ok(Ordering::Equal)
+}
+
+fn sort_versions_descending(versions: &mut Vec<String>) -> Result<()> {
+    let mut sorted = Vec::with_capacity(versions.len());
+    for version in versions.drain(..) {
+        let mut insertion_index = sorted.len();
+        for (index, existing) in sorted.iter().enumerate() {
+            if compare_versions(&version, existing)? == Ordering::Greater {
+                insertion_index = index;
+                break;
+            }
+        }
+        sorted.insert(insertion_index, version);
+    }
+    *versions = sorted;
+    Ok(())
+}
+
+fn stored_versions(root: &Path) -> Result<Vec<String>> {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", root.display()));
+        }
+    };
+    let mut versions = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let Some(version) = entry.file_name().to_str().map(ToOwned::to_owned) else {
+            continue;
+        };
+        if validate_version(&version).is_ok() && versioned_binary_path(root, &version)?.is_file() {
+            versions.push(version);
+        }
+    }
+    sort_versions_descending(&mut versions)?;
+    Ok(versions)
+}
+
+fn retained_versions(
+    root: &Path,
+    active_version: &str,
+    previous_count: usize,
+) -> Result<Vec<String>> {
+    let active_version = validate_version(active_version)?.to_owned();
+    let versions = stored_versions(root)?;
+    let mut retained = vec![active_version.clone()];
+    retained.extend(
+        versions
+            .into_iter()
+            .filter(|version| version != &active_version)
+            .take(previous_count),
+    );
+    Ok(retained)
+}
+
+pub(super) fn prune_versions(root: &Path, active_version: &str) -> Result<()> {
+    let retained = retained_versions(root, active_version, PREVIOUS_VERSIONS_TO_KEEP)?;
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", root.display()));
+        }
+    };
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_dir()
+            && !entry
+                .file_name()
+                .to_str()
+                .is_some_and(|version| retained.iter().any(|kept| kept == version))
+        {
+            fs::remove_dir_all(entry.path()).with_context(|| {
+                format!("failed to remove old version {}", entry.path().display())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Switches to a kept release after validating it against the current state.
+pub fn switch_to_kept(version: &str) -> Result<()> {
+    crate::shared::update::install::switch_to_kept(version)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use rstest::rstest;
+
+    use super::{
+        copy_executable_atomically, prune_versions, retained_versions, validate_version,
+        versioned_binary_path,
+    };
+
+    #[rstest]
+    #[case::plain_version("1.2.3", Some("1.2.3"))]
+    #[case::prefixed_version("v1.2.3", Some("1.2.3"))]
+    #[case::path_traversal("../sample", None)]
+    fn validates_version_path_components(#[case] value: &str, #[case] expected: Option<&str>) {
+        assert_eq!(validate_version(value).ok(), expected);
+    }
+
+    fn write_version(root: &Path, version: &str) {
+        let binary = versioned_binary_path(root, version).unwrap();
+        fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        fs::write(binary, version).unwrap();
+    }
+
+    #[test]
+    fn retains_active_version_and_three_newest_previous_versions() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        for version in ["0.1.10", "0.1.11", "0.1.12", "0.1.13", "0.1.14"] {
+            write_version(root, version);
+        }
+
+        assert_eq!(
+            retained_versions(root, "0.1.10", 3).unwrap(),
+            vec![
+                "0.1.10".to_string(),
+                "0.1.14".to_string(),
+                "0.1.13".to_string(),
+                "0.1.12".to_string(),
+            ],
+        );
+    }
+
+    #[test]
+    fn prunes_versions_outside_the_active_and_previous_set() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        for version in ["0.1.10", "0.1.11", "0.1.12", "0.1.13", "0.1.14"] {
+            write_version(root, version);
+        }
+        fs::write(root.join(".lock"), "").unwrap();
+
+        prune_versions(root, "0.1.10").unwrap();
+        let mut actual = fs::read_dir(root)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect::<Vec<_>>();
+        actual.sort();
+
+        assert_eq!(
+            actual,
+            vec![
+                ".lock".to_string(),
+                "0.1.10".to_string(),
+                "0.1.12".to_string(),
+                "0.1.13".to_string(),
+                "0.1.14".to_string(),
+            ],
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomically_replaces_executable_and_preserves_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("candidate");
+        let destination = directory.path().join("a");
+        fs::write(&source, b"new binary").unwrap();
+        fs::write(&destination, b"old binary").unwrap();
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o755)).unwrap();
+
+        copy_executable_atomically(&source, &destination).unwrap();
+
+        let actual = (
+            fs::read(&destination).unwrap(),
+            fs::metadata(&destination).unwrap().permissions().mode() & 0o777,
+        );
+        assert_eq!(actual, (b"new binary".to_vec(), 0o755));
+    }
+
+    #[test]
+    fn removes_temporary_copy_when_atomic_replacement_fails() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("candidate");
+        let destination = directory.path().join("a");
+        fs::write(&source, b"candidate").unwrap();
+        fs::create_dir(&destination).unwrap();
+
+        let failed = copy_executable_atomically(&source, &destination).is_err();
+        let mut entries = fs::read_dir(directory.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect::<Vec<_>>();
+        entries.sort();
+
+        assert_eq!(
+            (failed, entries),
+            (true, vec!["a".to_string(), "candidate".to_string()]),
+        );
+    }
+}

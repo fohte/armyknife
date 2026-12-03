@@ -196,7 +196,7 @@ When a review command runs inside tmux, the editor opens in a floating pane over
 
 ### `a update`
 
-Update to the latest version after running `doctor --self-check` with the downloaded binary. The new binary is kept under the user's state directory by version, and the installed executable is switched only after the check succeeds. If the check fails, its failing check is printed and the installed executable remains unchanged. The previous version is kept for rollback.
+Update to the latest version after running `doctor --self-check` with the downloaded binary. The new binary is kept under the user's state directory by version, and the installed executable is switched only after the check succeeds. The check has a 120-second limit; on timeout, the candidate process is terminated and the update is refused. If the check fails, its failing check is printed and the installed executable remains unchanged. The current version and the three most recent previous versions are kept for rollback. Automatic updates use the same check and skip a rejected version until a newer release is published.
 
 Use `--to <version>` to switch to a kept version or download that published release. The target is checked before it is installed. Replace `<version>` with the version to switch to.
 
@@ -204,7 +204,7 @@ Use `--to <version>` to switch to a kept version or download that published rele
 a update --to <version>
 ```
 
-Releases that predate `doctor --self-check` are refused. Use `a update --to <version> --force` to switch to an older release without the check. The same option also bypasses a failed self-check for an explicit version.
+Releases that predate `doctor --self-check` are refused. `--force` is accepted only with an explicit `--to <version>` and skips the self-check entirely, including when the check would fail. Use it only when an emergency rollback must proceed despite the check.
 
 Release builds automatically install available updates after the same check succeeds.
 

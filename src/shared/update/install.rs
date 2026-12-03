@@ -1,0 +1,404 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+
+use crate::cli::UpdateArgs;
+
+use super::release;
+use super::self_check::{self, SelfCheckRejected};
+use super::versions::{
+    UpdateLock, copy_executable_atomically, installed_version, prune_versions, validate_version,
+    versioned_binary_path, versions_dir,
+};
+
+const REJECTED_VERSION_FILE: &str = ".rejected-version";
+
+#[derive(Debug, PartialEq, Eq)]
+enum RequestedTarget {
+    Latest,
+    Current,
+    Version(String),
+}
+
+fn resolve_requested_target(current: &str, requested: Option<&str>) -> Result<RequestedTarget> {
+    let Some(version) = requested else {
+        return Ok(RequestedTarget::Latest);
+    };
+    let version = validate_version(version)?.to_owned();
+    if version == current {
+        return Ok(RequestedTarget::Current);
+    }
+    Ok(RequestedTarget::Version(version))
+}
+
+pub(super) fn do_update(args: &UpdateArgs) -> Result<()> {
+    validate_force_usage(args.to.as_deref(), args.force)?;
+    let root = versions_dir()?;
+    let _lock = UpdateLock::acquire(&root)?;
+    let current_exe = std::env::current_exe()?;
+    let current_version = installed_version(&current_exe)?;
+    let requested_target = resolve_requested_target(&current_version, args.to.as_deref())?;
+    let target_version = match requested_target {
+        RequestedTarget::Latest => {
+            let latest = release::latest_release_version(&current_version)?;
+            if !self_update::version::bump_is_greater(&current_version, &latest)? {
+                println!("Already up to date (version {current_version}).");
+                return Ok(());
+            }
+            latest
+        }
+        RequestedTarget::Current => {
+            println!("Already running version {current_version}.");
+            return Ok(());
+        }
+        RequestedTarget::Version(version) => version,
+    };
+
+    let switched = install_version_locked(
+        &root,
+        &current_exe,
+        &current_version,
+        &target_version,
+        args.to.is_some(),
+        args.force,
+        true,
+        true,
+    )?;
+    if switched {
+        println!("Updated to version {target_version}!");
+    } else {
+        println!("Already running version {current_version}.");
+    }
+    Ok(())
+}
+
+fn validate_force_usage(target: Option<&str>, force: bool) -> Result<()> {
+    anyhow::ensure!(
+        !force || target.is_some(),
+        "`--force` requires an explicit `--to <version>` target"
+    );
+    Ok(())
+}
+
+pub(super) fn install_latest_silently() -> Result<Option<String>> {
+    let root = versions_dir()?;
+    let _lock = UpdateLock::acquire(&root)?;
+    let current_exe = std::env::current_exe()?;
+    let current_version = installed_version(&current_exe)?;
+    let target_version = release::latest_release_version(&current_version)?;
+    if !self_update::version::bump_is_greater(&current_version, &target_version)? {
+        clear_rejected_version(&root);
+        return Ok(None);
+    }
+    if is_auto_version_rejected(rejected_version(&root).as_deref(), &target_version) {
+        return Ok(None);
+    }
+
+    match install_version_locked(
+        &root,
+        &current_exe,
+        &current_version,
+        &target_version,
+        false,
+        false,
+        false,
+        false,
+    ) {
+        Ok(true) => {
+            clear_rejected_version(&root);
+            Ok(Some(target_version))
+        }
+        Ok(false) => Ok(None),
+        Err(error) if release::should_ignore_auto_update_error(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) fn switch_to_kept(version: &str) -> Result<()> {
+    let version = validate_version(version)?.to_owned();
+    let root = versions_dir()?;
+    let _lock = UpdateLock::acquire(&root)?;
+    let current_exe = std::env::current_exe()?;
+    let current_version = installed_version(&current_exe)?;
+    if version == current_version {
+        return Ok(());
+    }
+    let candidate = versioned_binary_path(&root, &version)?;
+    anyhow::ensure!(
+        candidate.is_file(),
+        "version {version} is not kept; use `a update --to {version}` to download it"
+    );
+    activate_candidate(
+        &candidate,
+        &current_exe,
+        &root,
+        &current_version,
+        &version,
+        true,
+        false,
+    )?;
+    println!("Switched to version {version}.");
+    Ok(())
+}
+
+fn install_version_locked(
+    root: &Path,
+    current_exe: &Path,
+    current_version: &str,
+    target_version: &str,
+    explicit_target: bool,
+    force: bool,
+    show_download_progress: bool,
+    show_output: bool,
+) -> Result<bool> {
+    let candidate = versioned_binary_path(root, target_version)?;
+    if candidate.is_file() {
+        activate_candidate(
+            &candidate,
+            current_exe,
+            root,
+            current_version,
+            target_version,
+            explicit_target,
+            force,
+        )?;
+        return Ok(true);
+    }
+    fs::create_dir_all(
+        candidate
+            .parent()
+            .context("candidate has no parent directory")?,
+    )?;
+
+    let status = match release::download_release(
+        current_version,
+        target_version,
+        &candidate,
+        show_download_progress,
+        show_output,
+    ) {
+        Ok(status) => status,
+        Err(error) => {
+            if let Err(cleanup_error) = discard_candidate(&candidate) {
+                return Err(error.context(format!(
+                    "failed to discard incomplete release candidate: {cleanup_error}"
+                )));
+            }
+            return Err(error);
+        }
+    };
+    if !status.updated() {
+        return Ok(false);
+    }
+
+    activate_candidate(
+        &candidate,
+        current_exe,
+        root,
+        current_version,
+        target_version,
+        explicit_target,
+        force,
+    )?;
+    Ok(true)
+}
+
+fn activate_candidate(
+    candidate: &Path,
+    current_exe: &Path,
+    root: &Path,
+    current_version: &str,
+    target_version: &str,
+    explicit_target: bool,
+    force: bool,
+) -> Result<()> {
+    let result = activate_candidate_with(
+        candidate,
+        current_exe,
+        root,
+        current_version,
+        target_version,
+        |path| self_check::check_candidate(path, explicit_target, force),
+    );
+    if let Err(error) = &result
+        && error.downcast_ref::<SelfCheckRejected>().is_some()
+        && let Err(marker_error) = write_rejected_version(root, target_version)
+    {
+        eprintln!("Failed to record rejected update version: {marker_error}");
+    }
+    result
+}
+
+fn activate_candidate_with<C>(
+    candidate: &Path,
+    current_exe: &Path,
+    root: &Path,
+    current_version: &str,
+    target_version: &str,
+    check: C,
+) -> Result<()>
+where
+    C: FnOnce(&Path) -> Result<()>,
+{
+    if let Err(error) = check(candidate) {
+        return match discard_candidate(candidate) {
+            Ok(()) => Err(error),
+            Err(cleanup_error) => Err(error.context(format!(
+                "failed to discard rejected candidate: {cleanup_error}"
+            ))),
+        };
+    }
+    let previous = versioned_binary_path(root, current_version)?;
+    if previous != current_exe {
+        copy_executable_atomically(current_exe, &previous)?;
+    }
+    copy_executable_atomically(candidate, current_exe)?;
+    if let Err(error) = prune_versions(root, target_version) {
+        eprintln!("Failed to prune old versions: {error}");
+    }
+    Ok(())
+}
+
+fn discard_candidate(candidate: &Path) -> Result<()> {
+    match fs::remove_file(candidate) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("failed to remove candidate {}", candidate.display()));
+        }
+    }
+    if let Some(parent) = candidate.parent() {
+        match fs::remove_dir(parent) {
+            Ok(()) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
+                ) => {}
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!(
+                        "failed to remove empty candidate directory {}",
+                        parent.display()
+                    )
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn rejected_version_path(root: &Path) -> PathBuf {
+    root.join(REJECTED_VERSION_FILE)
+}
+
+fn rejected_version(root: &Path) -> Option<String> {
+    fs::read_to_string(rejected_version_path(root))
+        .ok()
+        .map(|version| version.trim().to_owned())
+        .filter(|version| !version.is_empty())
+}
+
+fn is_auto_version_rejected(rejected_version: Option<&str>, target_version: &str) -> bool {
+    rejected_version == Some(target_version)
+}
+
+fn write_rejected_version(root: &Path, version: &str) -> Result<()> {
+    fs::write(rejected_version_path(root), version)
+        .context("failed to record the rejected update version")
+}
+
+fn clear_rejected_version(root: &Path) {
+    if let Err(error) = fs::remove_file(rejected_version_path(root))
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!("Failed to clear rejected update version: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use rstest::rstest;
+
+    use super::{
+        RequestedTarget, activate_candidate_with, is_auto_version_rejected,
+        resolve_requested_target, validate_force_usage,
+    };
+
+    #[rstest]
+    #[case::same_version(Some("1.2.3"), RequestedTarget::Current)]
+    #[case::prefixed_same_version(Some("v1.2.3"), RequestedTarget::Current)]
+    #[case::explicit_version(Some("1.2.4"), RequestedTarget::Version("1.2.4".to_string()))]
+    #[case::latest(None, RequestedTarget::Latest)]
+    fn resolves_update_target(#[case] requested: Option<&str>, #[case] expected: RequestedTarget) {
+        assert_eq!(
+            resolve_requested_target("1.2.3", requested).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn rejects_an_invalid_explicit_target() {
+        assert_eq!(
+            resolve_requested_target("1.2.3", Some("../sample")).map_err(|error| error.to_string()),
+            Err("invalid version `../sample`".to_string()),
+        );
+    }
+
+    #[rstest]
+    #[case::force_requires_target(None, true, false)]
+    #[case::explicit_force(Some("1.2.4"), true, true)]
+    #[case::ordinary_latest(None, false, true)]
+    fn validates_force_target(
+        #[case] target: Option<&str>,
+        #[case] force: bool,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(validate_force_usage(target, force).is_ok(), expected);
+    }
+
+    #[rstest]
+    #[case::same_rejected_release(Some("1.2.4"), "1.2.4", true)]
+    #[case::new_release(Some("1.2.4"), "1.2.5", false)]
+    #[case::no_rejection(None, "1.2.4", false)]
+    fn skips_only_the_rejected_automatic_release(
+        #[case] rejected: Option<&str>,
+        #[case] latest: &str,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(is_auto_version_rejected(rejected, latest), expected);
+    }
+
+    #[test]
+    fn removes_a_kept_candidate_when_its_self_check_fails() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("versions");
+        let current = directory.path().join("bin").join("a");
+        let candidate = root.join("1.2.2").join("a");
+        fs::create_dir_all(current.parent().unwrap()).unwrap();
+        fs::create_dir_all(candidate.parent().unwrap()).unwrap();
+        fs::write(&current, b"current").unwrap();
+        fs::write(&candidate, b"kept candidate").unwrap();
+
+        let result = activate_candidate_with(&candidate, &current, &root, "1.2.3", "1.2.2", |_| {
+            Err(anyhow::anyhow!("session database: failed"))
+        });
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                fs::read(&current).unwrap(),
+                candidate.exists(),
+            ),
+            (
+                Err("session database: failed".to_string()),
+                b"current".to_vec(),
+                false,
+            ),
+        );
+    }
+}
