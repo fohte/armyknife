@@ -37,6 +37,8 @@ export function requestFor(operation: SessionOperation) {
       return { path: 'focus', body: undefined }
     case 'resume':
       return { path: 'resume', body: undefined }
+    case 'restart':
+      return { path: 'restart', body: undefined }
     case 'resume_retry':
       return { path: 'resume/retry', body: undefined }
     case 'interrupt':
