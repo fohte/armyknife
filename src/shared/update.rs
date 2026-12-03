@@ -217,31 +217,23 @@ fn self_check_output(binary: &Path) -> anyhow::Result<Output> {
         .with_context(|| format!("failed to run self-check with {}", binary.display()))
 }
 
-fn is_self_check_unsupported(output: &Output) -> bool {
-    is_self_check_unsupported_result(
-        output.status.code(),
-        &String::from_utf8_lossy(&output.stderr),
-    )
-}
-
 fn is_self_check_unsupported_result(exit_code: Option<i32>, stderr: &str) -> bool {
     exit_code == Some(2) && stderr.contains("unexpected argument '--self-check'")
 }
 
-fn check_candidate(binary: &Path, allow_legacy: bool) -> anyhow::Result<()> {
-    let output = self_check_output(binary)?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if output.status.success() {
-        return Ok(());
+fn validate_self_check_result(
+    success: bool,
+    exit_code: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+    allow_legacy: bool,
+) -> anyhow::Result<bool> {
+    if success {
+        return Ok(false);
     }
 
-    if allow_legacy && is_self_check_unsupported(&output) {
-        eprintln!(
-            "Warning: {} does not support `doctor --self-check`; installing it because `--force` was specified.",
-            binary.display()
-        );
-        return Ok(());
+    if allow_legacy && is_self_check_unsupported_result(exit_code, stderr) {
+        return Ok(true);
     }
 
     let diagnostics = [stdout.trim(), stderr.trim()]
@@ -250,14 +242,34 @@ fn check_candidate(binary: &Path, allow_legacy: bool) -> anyhow::Result<()> {
         .collect::<Vec<_>>()
         .join("\n");
     anyhow::bail!(
-        "update rejected because `doctor --self-check` failed for {}:\n{}",
-        binary.display(),
+        "`doctor --self-check` failed:\n{}",
         if diagnostics.is_empty() {
             "the candidate exited unsuccessfully"
         } else {
             &diagnostics
         }
     );
+}
+
+fn check_candidate(binary: &Path, allow_legacy: bool) -> anyhow::Result<()> {
+    let output = self_check_output(binary)?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let legacy = validate_self_check_result(
+        output.status.success(),
+        output.status.code(),
+        &stdout,
+        &stderr,
+        allow_legacy,
+    )
+    .with_context(|| format!("update rejected for {}", binary.display()))?;
+    if legacy {
+        eprintln!(
+            "Warning: {} does not support `doctor --self-check`; installing it because `--force` was specified.",
+            binary.display()
+        );
+    }
+    Ok(())
 }
 
 fn copy_executable_atomically(source: &Path, destination: &Path) -> anyhow::Result<()> {
@@ -366,7 +378,14 @@ fn update_release(
             std::thread::sleep(duration);
         },
         || started_at.elapsed(),
-        |error| should_retry_release_asset_error(error, self_update::get_target(), RELEASE_TARGETS),
+        |error| {
+            show_output
+                && should_retry_release_asset_error(
+                    error,
+                    self_update::get_target(),
+                    RELEASE_TARGETS,
+                )
+        },
         retry_interval,
     )?;
     if status.updated()
@@ -383,7 +402,19 @@ fn do_update_silent() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if !self_update::version::bump_is_greater(cargo_crate_version!(), &latest)? {
         return Ok(());
     }
-    let status = update_release(&latest, false, false, false)?;
+    let status = match update_release(&latest, false, false, false) {
+        Ok(status) => status,
+        Err(error)
+            if should_retry_release_asset_error(
+                &error,
+                self_update::get_target(),
+                RELEASE_TARGETS,
+            ) =>
+        {
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
     if status.updated() {
         eprintln!("Updated to version {}.", status.version());
     }
@@ -522,9 +553,9 @@ mod tests {
     }
 
     #[rstest]
-    #[case::rejected(false, false, Some(b"previous".to_vec()))]
+    #[case::failed_check_with_force(false, false, None)]
     #[case::accepted(true, true, Some(b"previous".to_vec()))]
-    fn candidate_switch_keeps_current_binary_until_check_passes(
+    fn candidate_switch_requires_a_passing_check_even_when_forced(
         #[case] accepted: bool,
         #[case] expected_success: bool,
         #[case] expected_previous: Option<Vec<u8>>,
@@ -540,9 +571,10 @@ mod tests {
 
         let result = activate_candidate_with(&candidate, &current, &versions, "1.0.0", |_| {
             if accepted {
-                Ok(())
+                validate_self_check_result(true, Some(0), "hook event: ok", "", false).map(|_| ())
             } else {
-                anyhow::bail!("self-check failed")
+                validate_self_check_result(false, Some(1), "session database: failed", "", true)
+                    .map(|_| ())
             }
         });
         let previous = versioned_binary_path(&versions, "1.0.0").unwrap();
