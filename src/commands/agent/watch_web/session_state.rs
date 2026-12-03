@@ -1182,7 +1182,6 @@ mod tests {
     #[tokio::test]
     async fn until_done_resends_stop_after_wait_state_is_cleared(
         saved_session_dir: TempDir,
-        session: Session,
         task_linked_enrichment: SessionEnrichmentCache,
         recording_tq_blockers: Arc<RecordingTqBlockers>,
     ) {

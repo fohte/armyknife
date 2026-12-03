@@ -10,9 +10,9 @@ use super::{increment_revision, open_connection};
 
 mod completion;
 pub(crate) use completion::{
-    clear_watch_web_until_done_needs_action, finish_watch_web_until_done,
-    set_watch_web_until_done_needs_action, watch_web_latest_until_done_results,
-    watch_web_until_done_needs_action, watch_web_until_done_results,
+    finish_watch_web_until_done, set_watch_web_until_done_needs_action,
+    watch_web_latest_until_done_results, watch_web_until_done_needs_action,
+    watch_web_until_done_results,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
