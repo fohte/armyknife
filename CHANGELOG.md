@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1093](https://github.com/fohte/armyknife/compare/v0.1.1092...v0.1.1093) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent:** skip resuming paused or ended sessions ([#2641](https://github.com/fohte/armyknife/issues/2641)) ([6e4ee70](https://github.com/fohte/armyknife/commit/6e4ee70667c35ee25b1ca8688bb20360c603bae4))
+
 ## [0.1.1092](https://github.com/fohte/armyknife/compare/v0.1.1091...v0.1.1092) (2026-12-03)
 
 
