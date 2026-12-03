@@ -24,16 +24,31 @@ jobs:
       queue: max
     if: >-
       github.event_name == 'workflow_run' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      !contains(github.event.workflow_run.head_commit.added, '.github/workflows/bootstrap.yml')
+      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
+      actions: read
       id-token: write
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
+      - name: Verify Test job succeeded
+        id: test
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          JOBS=$(gh api "repos/${{ github.repository }}/actions/runs/$RUN_ID/jobs?per_page=100")
+          if [[ $(echo "$JOBS" | jq '[.jobs[] | select(.name == "test" and .conclusion == "success")] | length') -eq 0 ]]; then
+            echo "test_job_succeeded=false" >> "$GITHUB_OUTPUT"
+            echo "The Test workflow completed without a successful test job; skipping release-please"
+            exit 0
+          fi
+
+          echo "test_job_succeeded=true" >> "$GITHUB_OUTPUT"
+
       - uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
         id: octo-sts
         with:
@@ -41,7 +56,7 @@ jobs:
           identity: ${{ github.event.repository.name }}-release-please
           domain: octo-sts.fohte.net
 
-      - name: Record default branch HEAD
+      - name: Verify tested commit is current default branch HEAD
         id: base
         env:
           GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
@@ -56,11 +71,12 @@ jobs:
           fi
 
           echo "tested_head_is_current=true" >> "$GITHUB_OUTPUT"
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
 
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: release
-        if: steps.base.outputs.tested_head_is_current == 'true'
+        if: >-
+          steps.test.outputs.test_job_succeeded == 'true' &&
+          steps.base.outputs.tested_head_is_current == 'true'
         with:
           token: ${{ steps.octo-sts.outputs.token }}
           config-file: release-please-config.json
@@ -150,6 +166,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
+      actions: read
       contents: write
     env:
       SCCACHE_GHA_ENABLED: 'true'
@@ -157,6 +174,45 @@ jobs:
       RUSTC_WRAPPER: 'sccache'
       SCCACHE_LOG: 'debug'
     steps:
+      - name: Verify tagged commit passed Test
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          TAG_OBJECT=$(gh api "repos/${{ github.repository }}/git/ref/tags/$TAG_NAME")
+          TAG_OBJECT_TYPE=$(echo "$TAG_OBJECT" | jq -r '.object.type')
+          TAG_SHA=$(echo "$TAG_OBJECT" | jq -r '.object.sha')
+
+          while [[ "$TAG_OBJECT_TYPE" == "tag" ]]; do
+            TAG_OBJECT=$(gh api "repos/${{ github.repository }}/git/tags/$TAG_SHA")
+            TAG_OBJECT_TYPE=$(echo "$TAG_OBJECT" | jq -r '.object.type')
+            TAG_SHA=$(echo "$TAG_OBJECT" | jq -r '.object.sha')
+          done
+
+          if [[ "$TAG_OBJECT_TYPE" != "commit" ]]; then
+            echo "::error::Release tag $TAG_NAME does not resolve to a commit"
+            exit 1
+          fi
+
+          TEST_RUNS=$(gh api --paginate --slurp \
+            "repos/${{ github.repository }}/actions/workflows/test.yml/runs?branch=$DEFAULT_BRANCH&head_sha=$TAG_SHA&per_page=100")
+          SUCCESSFUL_RUN_IDS=$(echo "$TEST_RUNS" | jq -r --arg sha "$TAG_SHA" \
+            '[.[].workflow_runs[] | select(.head_sha == $sha and .conclusion == "success") | .id] | .[]')
+
+          while IFS= read -r RUN_ID; do
+            [[ -z "$RUN_ID" ]] && continue
+            JOBS=$(gh api "repos/${{ github.repository }}/actions/runs/$RUN_ID/jobs?per_page=100")
+            if [[ $(echo "$JOBS" | jq '[.jobs[] | select(.name == "test" and .conclusion == "success")] | length') -gt 0 ]]; then
+              echo "Release tag $TAG_NAME points to a commit with a successful Test run"
+              exit 0
+            fi
+          done <<< "$SUCCESSFUL_RUN_IDS"
+
+          echo "::error::No successful Test job was found for release tag $TAG_NAME ($TAG_SHA)"
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag_name || needs.release-please.outputs.tag_name }}
