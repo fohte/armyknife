@@ -198,7 +198,7 @@ When a review command runs inside tmux, the editor opens in a floating pane over
 
 Update to the latest version.
 
-The CLI automatically checks for updates and prompts you to update when a new version is available.
+Release builds automatically check for updates and prompt you to update when a new version is available.
 
 When a release asset for a published target is still uploading, `a update` retries every 10 seconds with an authenticated GitHub token or every 60 seconds anonymously, for up to 30 minutes.
 
@@ -1419,7 +1419,7 @@ armyknife supports git-style hooks for command lifecycle events (session startup
 
 ### Logging
 
-armyknife writes JSONL diagnostic logs to `~/.cache/armyknife/logs/armyknife.log.YYYY-MM-DD` (daily rotation, 7 files retained). Set `ARMYKNIFE_LOG=off|error|info|debug` to control verbosity. See [docs/logging.md](docs/logging.md) for the event reference and debugging recipes.
+armyknife writes JSONL diagnostic logs to `~/.cache/armyknife/logs/armyknife.log.YYYY-MM-DD` in release builds and `~/.cache/armyknife-dev/logs/armyknife.log.YYYY-MM-DD` in development builds (daily rotation, 7 files retained). Set `ARMYKNIFE_LOG=off|error|info|debug` to control verbosity. See [docs/logging.md](docs/logging.md) for the event reference and debugging recipes.
 
 ### `a doctor`
 

@@ -35,17 +35,22 @@ fn exit_mode(command: &Commands) -> ExitMode {
 }
 
 fn should_auto_update(command: &Commands) -> bool {
-    !matches!(
-        command,
-        Commands::Update
-            | Commands::Completions { .. }
-            | Commands::Doctor(_)
-            | Commands::Agent(AgentCommands::Current(_))
-            | Commands::Agent(AgentCommands::Attribution(_))
-            | Commands::Agent(AgentCommands::ArchiveDetached(_))
-            | Commands::Agent(AgentCommands::Bg(BgCommands::ReminderHook(_)))
-            | Commands::Agent(AgentCommands::Hook(_))
-    )
+    should_auto_update_for_build(command, shared::dirs::is_release_build())
+}
+
+fn should_auto_update_for_build(command: &Commands, release_build: bool) -> bool {
+    release_build
+        && !matches!(
+            command,
+            Commands::Update
+                | Commands::Completions { .. }
+                | Commands::Doctor(_)
+                | Commands::Agent(AgentCommands::Current(_))
+                | Commands::Agent(AgentCommands::Attribution(_))
+                | Commands::Agent(AgentCommands::ArchiveDetached(_))
+                | Commands::Agent(AgentCommands::Bg(BgCommands::ReminderHook(_)))
+                | Commands::Agent(AgentCommands::Hook(_))
+        )
 }
 
 async fn run() -> Result<ExitMode> {
@@ -84,7 +89,7 @@ async fn run() -> Result<ExitMode> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cli, Commands, ExitMode, exit_mode, should_auto_update};
+    use super::{Cli, Commands, ExitMode, exit_mode, should_auto_update_for_build};
     use armyknife::commands::agent::{AgentCommands, WatchArgs};
     use clap::Parser;
     use rstest::rstest;
@@ -100,14 +105,23 @@ mod tests {
     }
 
     #[rstest]
-    #[case::agent_hook(&["a", "agent", "hook", "stop"], false)]
-    #[case::config_command(&["a", "config", "get", "sample"], true)]
-    #[case::update_command(&["a", "update"], false)]
-    fn test_should_auto_update(#[case] argv: &[&str], #[case] expected: bool) {
+    #[case::release_config_command(&["a", "config", "get", "sample"], true, true)]
+    #[case::development_config_command(&["a", "config", "get", "sample"], false, false)]
+    #[case::release_agent_hook(&["a", "agent", "hook", "stop"], true, false)]
+    #[case::release_update_command(&["a", "update"], true, false)]
+    #[case::development_update_command(&["a", "update"], false, false)]
+    fn test_should_auto_update(
+        #[case] argv: &[&str],
+        #[case] release_build: bool,
+        #[case] expected: bool,
+    ) {
         let command = Cli::try_parse_from(argv)
             .expect("command line should parse")
             .command;
 
-        assert_eq!(should_auto_update(&command), expected);
+        assert_eq!(
+            should_auto_update_for_build(&command, release_build),
+            expected
+        );
     }
 }

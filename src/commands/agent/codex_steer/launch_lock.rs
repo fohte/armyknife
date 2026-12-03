@@ -50,9 +50,8 @@ fn open_launch_lock(cwd: &Path) -> anyhow::Result<(File, PathBuf)> {
     let canonical_cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     let mut hasher = DefaultHasher::new();
     canonical_cwd.hash(&mut hasher);
-    let lock_dir = crate::shared::dirs::cache_dir()
+    let lock_dir = crate::shared::dirs::armyknife_shared_cache_dir()
         .context("could not determine cache directory for Codex launch lock")?
-        .join("armyknife")
         .join("codex-launch-locks");
     std::fs::create_dir_all(&lock_dir).context("failed to create Codex launch lock directory")?;
     let lock_path = lock_dir.join(format!("{:016x}.lock", hasher.finish()));
