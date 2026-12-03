@@ -16,6 +16,7 @@ type CacheFetchedKeys<K> =
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DiscardReason {
     StaleResult,
+    Invalidated,
     FetchFailed,
 }
 
@@ -30,7 +31,7 @@ pub(super) struct CacheOperations<T, K> {
     pub(super) prune: fn(&mut T, &HashSet<K>),
     pub(super) can_refresh: fn(&T, &K) -> bool,
     pub(super) fetched_keys: Arc<CacheFetchedKeys<K>>,
-    pub(super) on_discarded_result: Arc<dyn Fn(DiscardReason) + Send + Sync>,
+    pub(super) on_discarded_result: Arc<dyn Fn(DiscardReason, &HashSet<K>) + Send + Sync>,
 }
 
 pub(super) struct CacheRefresh<T, K> {
@@ -217,11 +218,23 @@ where
                             .cloned()
                             .collect();
                         (operations.merge)(&mut state.value, refresh.value, &merge_keys);
+                        let stale_keys = fetched_keys
+                            .difference(&current_keys)
+                            .cloned()
+                            .collect::<HashSet<_>>();
+                        if !stale_keys.is_empty() {
+                            (operations.on_discarded_result)(
+                                DiscardReason::StaleResult,
+                                &stale_keys,
+                            );
+                        }
                     }
-                    Ok(_) => (operations.on_discarded_result)(DiscardReason::StaleResult),
+                    Ok(_) => {
+                        (operations.on_discarded_result)(DiscardReason::Invalidated, &fetched_keys)
+                    }
                     Err(error) => {
                         tracing::warn!(%error, resource, "Failed to refresh agent watch metadata; keeping cached values");
-                        (operations.on_discarded_result)(DiscardReason::FetchFailed);
+                        (operations.on_discarded_result)(DiscardReason::FetchFailed, &fetched_keys);
                     }
                 };
                 // Revisions are only needed while this single-flight refresh is running.

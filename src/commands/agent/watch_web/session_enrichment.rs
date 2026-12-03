@@ -183,6 +183,15 @@ impl SessionEnrichmentCache {
             })
             .collect::<HashSet<_>>();
         let current_session_ids = session_ids.clone();
+        let pending_session_ids = self
+            .pending_tq_refresh
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|plan| plan.session_ids.clone())
+            .unwrap_or_default();
+        let mut requested_session_ids = session_ids;
+        requested_session_ids.extend(pending_session_ids);
         let fetcher = Arc::clone(&self.task_fetcher);
         let pending_tq_refresh = Arc::clone(&self.pending_tq_refresh);
         let pending_tq_refresh_for_fetch = Arc::clone(&pending_tq_refresh);
@@ -195,7 +204,7 @@ impl SessionEnrichmentCache {
             .tq
             .get_or_refresh_with_partial_fresh_keys(
                 "tq",
-                session_ids,
+                requested_session_ids,
                 None,
                 move |previous, _, all_requested_session_ids| {
                     let event_plan = std::mem::take(
@@ -216,8 +225,12 @@ impl SessionEnrichmentCache {
                             TqRefreshPlan::full()
                         }
                     });
-                    let session_ids_to_refresh = if event_plan.is_some() {
-                        all_requested_session_ids
+                    let session_ids_to_refresh = if let Some(event_plan) = &event_plan {
+                        if event_plan.refresh_all {
+                            all_requested_session_ids
+                        } else {
+                            event_plan.session_ids.clone()
+                        }
                     } else {
                         current_session_ids
                     };
@@ -227,7 +240,7 @@ impl SessionEnrichmentCache {
                     async move {
                         let mut metadata = fetch.await?;
                         if metadata.task_details_refresh_failed {
-                            set_full_tq_refresh_plan(
+                            retry_tq_refresh_plan(
                                 &pending_tq_refresh_for_incomplete,
                                 event_plan_for_incomplete,
                             );
@@ -250,28 +263,43 @@ impl SessionEnrichmentCache {
                     prune: prune_session_task_metadata,
                     can_refresh: |_, _| true,
                     fetched_keys: Arc::new(move |requested, _, all_requested| {
-                        if pending_tq_refresh
+                        let pending_plan = pending_tq_refresh
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .is_some()
-                        {
-                            all_requested.clone()
+                            .clone();
+                        if let Some(plan) = pending_plan {
+                            if plan.refresh_all {
+                                all_requested.clone()
+                            } else {
+                                plan.session_ids
+                            }
                         } else {
                             requested.clone()
                         }
                     }),
-                    on_discarded_result: Arc::new(move |reason| {
+                    on_discarded_result: Arc::new(move |reason, stale_keys| {
                         let discarded_plan = captured_event_plan_for_stale
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .take();
                         if reason == DiscardReason::FetchFailed {
-                            set_full_tq_refresh_plan(&pending_tq_refresh_for_stale, discarded_plan);
+                            retry_tq_refresh_plan(&pending_tq_refresh_for_stale, discarded_plan);
                             return;
                         }
-                        let Some(stale_plan) = discarded_plan else {
+                        let Some(mut stale_plan) = discarded_plan else {
                             return;
                         };
+                        if reason == DiscardReason::StaleResult {
+                            if stale_plan.refresh_all {
+                                return;
+                            }
+                            stale_plan
+                                .session_ids
+                                .retain(|session_id| stale_keys.contains(session_id));
+                            if stale_plan.session_ids.is_empty() {
+                                return;
+                            }
+                        }
                         merge_pending_tq_refresh_plan(&pending_tq_refresh_for_stale, stale_plan);
                     }),
                 },
@@ -314,18 +342,42 @@ impl SessionEnrichmentCache {
                     ..
                 },
             ) => {
-                self.tq
-                    .invalidate_with(false, || {
-                        self.pending_tq_refresh
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .get_or_insert_with(TqRefreshPlan::default)
-                            .include_event(event);
-                    })
-                    .await;
-                self.blockers
-                    .invalidate_keys(&task_ids_from_tq_event(event))
-                    .await;
+                let task_ids = task_ids_from_tq_event(event);
+                let session_ids = if task_ids.is_empty() {
+                    HashSet::new()
+                } else {
+                    let state = self.tq.state.lock().await;
+                    sessions_linked_to_tasks(&state.value, &task_ids)
+                };
+                if task_ids.is_empty() {
+                    self.tq
+                        .invalidate_with(false, || {
+                            let mut plan = TqRefreshPlan::default();
+                            plan.include_event(event);
+                            self.pending_tq_refresh
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .get_or_insert_with(TqRefreshPlan::default)
+                                .include_plan(plan);
+                        })
+                        .await;
+                } else if !session_ids.is_empty() {
+                    self.tq
+                        .invalidate_keys_with(&session_ids, || {
+                            let mut plan = TqRefreshPlan::default();
+                            plan.include_event(event);
+                            plan.session_ids = session_ids.clone();
+                            self.pending_tq_refresh
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .get_or_insert_with(TqRefreshPlan::default)
+                                .include_plan(plan);
+                        })
+                        .await;
+                }
+                if !task_ids.is_empty() {
+                    self.blockers.invalidate_keys(&task_ids).await;
+                }
                 self.tq.updates.notify();
             }
             TqEvent::Change(TqChangeEvent {
@@ -346,17 +398,49 @@ impl SessionEnrichmentCache {
             }
             TqEvent::Change(
                 event @ TqChangeEvent {
-                    resource: TqChangeResource::Project | TqChangeResource::AgentSession,
+                    resource: TqChangeResource::Project,
                     ..
                 },
             ) => {
+                let state = self.tq.state.lock().await;
+                let session_ids = sessions_linked_to_project(&state.value, event.id.as_deref());
+                drop(state);
+                if session_ids.is_empty() {
+                    return;
+                }
+                let mut plan = TqRefreshPlan::default();
+                plan.include_event(event);
+                plan.session_ids = session_ids.clone();
                 self.tq
-                    .invalidate_with(false, || {
+                    .invalidate_keys_with(&session_ids, || {
                         self.pending_tq_refresh
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .get_or_insert_with(TqRefreshPlan::default)
-                            .include_event(event);
+                            .include_plan(plan);
+                    })
+                    .await;
+                self.tq.updates.notify();
+            }
+            TqEvent::Change(
+                event @ TqChangeEvent {
+                    resource: TqChangeResource::AgentSession,
+                    ..
+                },
+            ) => {
+                let mut plan = TqRefreshPlan::default();
+                plan.include_event(event);
+                let session_ids = plan.session_ids.clone();
+                if session_ids.is_empty() {
+                    return;
+                }
+                self.tq
+                    .invalidate_keys_with(&session_ids, || {
+                        self.pending_tq_refresh
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .get_or_insert_with(TqRefreshPlan::default)
+                            .include_plan(plan);
                     })
                     .await;
                 self.tq.updates.notify();
@@ -380,6 +464,38 @@ fn merge_pending_tq_refresh_plan(
     }
 }
 
+fn sessions_linked_to_tasks(
+    metadata: &SessionTaskMetadata,
+    task_ids: &HashSet<String>,
+) -> HashSet<String> {
+    metadata
+        .links
+        .iter()
+        .filter(|(_, tasks)| tasks.iter().any(|task| task_ids.contains(&task.task_id)))
+        .map(|(session_id, _)| session_id.clone())
+        .collect()
+}
+
+fn sessions_linked_to_project(
+    metadata: &SessionTaskMetadata,
+    project_id: Option<&str>,
+) -> HashSet<String> {
+    let task_ids = metadata
+        .task_project_ids
+        .iter()
+        .filter(|(_, cached_project_id)| {
+            project_id.is_none_or(|project_id| cached_project_id.as_str() == project_id)
+        })
+        .map(|(task_id, _)| task_id.clone())
+        .collect::<HashSet<_>>();
+    metadata
+        .links
+        .iter()
+        .filter(|(_, tasks)| tasks.iter().any(|task| task_ids.contains(&task.task_id)))
+        .map(|(session_id, _)| session_id.clone())
+        .collect()
+}
+
 fn set_full_tq_refresh_plan(
     pending_tq_refresh: &std::sync::Mutex<Option<TqRefreshPlan>>,
     failed_plan: Option<TqRefreshPlan>,
@@ -393,6 +509,17 @@ fn set_full_tq_refresh_plan(
         refresh_projects,
         ..TqRefreshPlan::full()
     });
+}
+
+fn retry_tq_refresh_plan(
+    pending_tq_refresh: &std::sync::Mutex<Option<TqRefreshPlan>>,
+    failed_plan: Option<TqRefreshPlan>,
+) {
+    if let Some(failed_plan) = failed_plan.filter(|plan| !plan.refresh_all) {
+        merge_pending_tq_refresh_plan(pending_tq_refresh, failed_plan);
+    } else {
+        set_full_tq_refresh_plan(pending_tq_refresh, failed_plan);
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1443,10 +1570,15 @@ mod tests {
 
     #[rstest]
     #[case::connected(TqEvent::Connected, true)]
-    #[case::task(tq_change(TqChangeResource::Task), true)]
-    #[case::project(tq_change(TqChangeResource::Project), true)]
-    #[case::agent_session(tq_change(TqChangeResource::AgentSession), true)]
-    #[case::github(tq_change(TqChangeResource::Github), true)]
+    #[case::task(tq_change(TqChangeResource::Task), false)]
+    #[case::project(tq_change(TqChangeResource::Project), false)]
+    #[case::agent_session(TqEvent::Change(TqChangeEvent {
+        resource: TqChangeResource::AgentSession,
+        id: Some("session-a".to_string()),
+        origin: None,
+        task_ids: None,
+    }), true)]
+    #[case::github(tq_change(TqChangeResource::Github), false)]
     #[case::unknown(tq_change(TqChangeResource::Unknown), true)]
     #[case::checklist_item(tq_change(TqChangeResource::ChecklistItem), false)]
     #[tokio::test]
@@ -1465,7 +1597,6 @@ mod tests {
         let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
         wait_for_refresh(&mut receiver).await;
         cache.apply_tq_event(&event).await;
-        let notified = receiver.has_changed().is_ok_and(|changed| changed);
         let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
         if should_invalidate {
             let _ = receiver.changed().await;
@@ -1473,8 +1604,8 @@ mod tests {
         }
 
         assert_eq!(
-            (notified, calls.load(Ordering::SeqCst)),
-            (should_invalidate, if should_invalidate { 2 } else { 1 }),
+            calls.load(Ordering::SeqCst),
+            if should_invalidate { 2 } else { 1 },
         );
     }
 
@@ -1555,6 +1686,7 @@ mod tests {
         let session = prime_event_refresh_harness(&mut event_refresh_harness).await;
         let plan = TqRefreshPlan {
             refresh_session_links: true,
+            session_ids: HashSet::from(["session-a".to_string()]),
             task_ids: HashSet::from(["task-changed".to_string()]),
             ..TqRefreshPlan::default()
         };
@@ -1612,7 +1744,8 @@ mod tests {
         let session = prime_event_refresh_harness(&mut event_refresh_harness).await;
         let plan = TqRefreshPlan {
             refresh_session_links: true,
-            task_ids: HashSet::from(["task-a".to_string(), "task-b".to_string()]),
+            session_ids: HashSet::from(["session-a".to_string()]),
+            task_ids: HashSet::from(["task-session-a".to_string(), "task-b".to_string()]),
             ..TqRefreshPlan::default()
         };
         let actual = apply_event_and_refresh(
@@ -1620,7 +1753,7 @@ mod tests {
             &session,
             TqEvent::Change(TqChangeEvent {
                 resource,
-                id: Some("task-a".to_string()),
+                id: Some("task-session-a".to_string()),
                 origin: None,
                 task_ids: Some(vec!["task-b".to_string()]),
             }),
@@ -1672,6 +1805,7 @@ mod tests {
         let session = prime_event_refresh_harness(&mut event_refresh_harness).await;
         let plan = TqRefreshPlan {
             refresh_projects: true,
+            session_ids: HashSet::from(["session-a".to_string()]),
             ..TqRefreshPlan::default()
         };
         let actual = apply_event_and_refresh(
@@ -1723,7 +1857,7 @@ mod tests {
     #[case::github(TqChangeResource::Github, true, false, true)]
     #[case::project(TqChangeResource::Project, false, true, false)]
     #[tokio::test]
-    async fn event_refresh_is_shared_across_different_session_sets(
+    async fn event_refresh_is_scoped_to_related_sessions_across_request_sets(
         #[case] resource: TqChangeResource,
         #[case] refresh_session_links: bool,
         #[case] refresh_projects: bool,
@@ -1745,12 +1879,24 @@ mod tests {
             let _ = event_refresh_harness.cache.task_metadata(request).await;
         }
 
-        let event_task_ids = refresh_task_details.then(|| vec!["task-changed".to_string()]);
+        let event_id = match resource {
+            TqChangeResource::AgentSession => "session-a",
+            TqChangeResource::Task | TqChangeResource::Github => "task-session-a",
+            TqChangeResource::Project => "project-a",
+            _ => "unused",
+        };
+        let event_task_id = match resource {
+            TqChangeResource::AgentSession => "task-changed",
+            TqChangeResource::Task | TqChangeResource::Github => "task-session-a",
+            TqChangeResource::Project => "unused",
+            _ => "unused",
+        };
+        let event_task_ids = refresh_task_details.then(|| vec![event_task_id.to_string()]);
         event_refresh_harness
             .cache
             .apply_tq_event(&TqEvent::Change(TqChangeEvent {
                 resource,
-                id: refresh_task_details.then(|| "task-changed".to_string()),
+                id: Some(event_id.to_string()),
                 origin: None,
                 task_ids: event_task_ids,
             }))
@@ -1800,16 +1946,12 @@ mod tests {
             ..SessionTaskMetadata::default()
         };
         let expected_task_ids = if refresh_task_details {
-            HashSet::from(["task-changed".to_string()])
+            HashSet::from([event_task_id.to_string()])
         } else {
             HashSet::new()
         };
-        let expected_session_set = if refresh_session_links {
-            HashSet::from([
-                "session-a".to_string(),
-                "session-b".to_string(),
-                "session-c".to_string(),
-            ])
+        let expected_event_session_ids = if refresh_session_links || refresh_projects {
+            HashSet::from(["session-a".to_string()])
         } else {
             HashSet::new()
         };
@@ -1832,10 +1974,15 @@ mod tests {
                 vec![TqRefreshPlan {
                     refresh_session_links,
                     refresh_projects,
+                    session_ids: expected_event_session_ids.clone(),
                     task_ids: expected_task_ids,
                     ..TqRefreshPlan::default()
                 }],
-                vec![expected_session_set],
+                vec![if refresh_session_links {
+                    expected_event_session_ids
+                } else {
+                    HashSet::new()
+                }],
                 expected,
             ),
         );
@@ -1979,7 +2126,12 @@ mod tests {
         let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
         started.notified().await;
         cache
-            .apply_tq_event(&tq_change(TqChangeResource::Task))
+            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+                resource: TqChangeResource::AgentSession,
+                id: Some("session-a".to_string()),
+                origin: None,
+                task_ids: None,
+            }))
             .await;
         let _ = receiver.changed().await;
         release.notify_one();
@@ -1993,7 +2145,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn partial_event_refresh_loads_links_for_all_requested_sessions() {
+    async fn event_during_refresh_keeps_unrelated_session_results() {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -2002,7 +2154,7 @@ mod tests {
         let release = Arc::new(Notify::new());
         let fetch_started = Arc::clone(&started);
         let fetch_release = Arc::clone(&release);
-        let task_fetcher: TaskMetadataFetcher = Arc::new(move |session_ids, _, plan| {
+        let task_fetcher: TaskMetadataFetcher = Arc::new(move |session_ids, _, _| {
             let recorded_calls = Arc::clone(&recorded_calls);
             let started = Arc::clone(&fetch_started);
             let release = Arc::clone(&fetch_release);
@@ -2012,75 +2164,78 @@ mod tests {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let call_index = calls.len();
-                    calls.push((session_ids.clone(), plan));
+                    calls.push(session_ids.clone());
                     call_index
                 };
-                if call_index == 0 {
+                if call_index == 1 {
                     started.notify_one();
                     release.notified().await;
                 }
-                Ok(metadata(session_ids))
+                let mut refreshed = metadata(session_ids);
+                for tasks in refreshed.links.values_mut() {
+                    for task in tasks {
+                        task.task_title = format!("fetch-{call_index}");
+                    }
+                }
+                Ok(refreshed)
             })
         });
         let pull_request_fetcher: PullRequestFetcher =
             Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
         let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
-        let first_session = session("session-first", None);
-        let second_session = session("session-second", None);
+        let first_session = session("session-a", None);
+        let second_session = session("session-b", None);
+        let requested_sessions = [first_session.clone(), second_session.clone()];
 
-        let _ = cache
-            .task_metadata(std::slice::from_ref(&first_session))
-            .await;
+        let _ = cache.task_metadata(&requested_sessions).await;
+        wait_for_refresh(&mut receiver).await;
+        cache.apply_tq_event(&TqEvent::Connected).await;
+        let _ = receiver.changed().await;
+        let _ = cache.task_metadata(&requested_sessions).await;
         started.notified().await;
-        let _ = cache
-            .task_metadata(std::slice::from_ref(&second_session))
-            .await;
         cache
-            .apply_tq_event(&tq_change(TqChangeResource::Task))
+            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+                resource: TqChangeResource::AgentSession,
+                id: Some("session-a".to_string()),
+                origin: None,
+                task_ids: None,
+            }))
             .await;
         let _ = receiver.changed().await;
         release.notify_one();
         wait_for_refresh(&mut receiver).await;
 
-        let _ = cache
-            .task_metadata(std::slice::from_ref(&second_session))
-            .await;
+        let _ = cache.task_metadata(&requested_sessions).await;
         wait_for_refresh(&mut receiver).await;
-        let actual = cache
-            .task_metadata(std::slice::from_ref(&second_session))
-            .await;
+        let actual = cache.task_metadata(&requested_sessions).await;
         let state = cache.tq.state.lock().await;
         let attempted_session_ids = state.attempted_at.keys().cloned().collect::<HashSet<_>>();
 
+        let expected_sessions = HashSet::from(["session-a".to_string(), "session-b".to_string()]);
+        let mut expected = metadata(expected_sessions);
+        if let Some(tasks) = expected.links.get_mut("session-a") {
+            tasks[0].task_title = "fetch-2".to_string();
+        }
+        if let Some(tasks) = expected.links.get_mut("session-b") {
+            tasks[0].task_title = "fetch-1".to_string();
+        }
         assert_eq!(
             (
                 calls
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clone(),
-                actual,
+                actual.links,
                 attempted_session_ids,
             ),
             (
                 vec![
-                    (
-                        HashSet::from(["session-first".to_string()]),
-                        TqRefreshPlan::default(),
-                    ),
-                    (
-                        HashSet::from(["session-first".to_string(), "session-second".to_string(),]),
-                        TqRefreshPlan {
-                            refresh_session_links: true,
-                            task_ids: HashSet::from(["task-sample".to_string()]),
-                            ..TqRefreshPlan::default()
-                        },
-                    ),
+                    HashSet::from(["session-a".to_string(), "session-b".to_string()]),
+                    HashSet::from(["session-a".to_string(), "session-b".to_string()]),
+                    HashSet::from(["session-a".to_string()]),
                 ],
-                metadata(HashSet::from([
-                    "session-first".to_string(),
-                    "session-second".to_string(),
-                ])),
-                HashSet::from(["session-first".to_string(), "session-second".to_string(),]),
+                expected.links,
+                HashSet::from(["session-a".to_string(), "session-b".to_string()]),
             ),
         );
     }
@@ -2099,8 +2254,8 @@ mod tests {
             let recorded_plans = Arc::clone(&recorded_plans);
             let started = Arc::clone(&fetch_started);
             let release = Arc::clone(&fetch_release);
-            let should_block =
-                plan.task_ids == HashSet::from(["task-a".to_string()]) && !plan.refresh_projects;
+            let should_block = plan.task_ids == HashSet::from(["task-session-a".to_string()])
+                && !plan.refresh_projects;
             Box::pin(async move {
                 recorded_plans
                     .lock()
@@ -2128,11 +2283,19 @@ mod tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
+        cache
+            .tq
+            .state
+            .lock()
+            .await
+            .value
+            .task_project_ids
+            .insert("task-session-a".to_string(), "project-a".to_string());
 
         cache
             .apply_tq_event(&TqEvent::Change(TqChangeEvent {
                 resource: TqChangeResource::Task,
-                id: Some("task-a".to_string()),
+                id: Some("task-session-a".to_string()),
                 origin: None,
                 task_ids: None,
             }))
@@ -2172,13 +2335,15 @@ mod tests {
                 vec![
                     TqRefreshPlan {
                         refresh_session_links: true,
-                        task_ids: HashSet::from(["task-a".to_string()]),
+                        session_ids: HashSet::from(["session-a".to_string()]),
+                        task_ids: HashSet::from(["task-session-a".to_string()]),
                         ..TqRefreshPlan::default()
                     },
                     TqRefreshPlan {
                         refresh_session_links: true,
                         refresh_projects: true,
-                        task_ids: HashSet::from(["task-a".to_string()]),
+                        session_ids: HashSet::from(["session-a".to_string()]),
+                        task_ids: HashSet::from(["task-session-a".to_string()]),
                         ..TqRefreshPlan::default()
                     }
                 ],
@@ -2212,11 +2377,11 @@ mod tests {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .push(plan);
-                if call == 0 && return_fetch_error {
+                if call == 1 && return_fetch_error {
                     return Err("task metadata fetch failed".to_string());
                 }
                 let mut refreshed = metadata(session_ids);
-                if call == 0 {
+                if call == 1 {
                     refreshed.task_details_refresh_failed = true;
                 }
                 Ok(refreshed)
@@ -2227,14 +2392,29 @@ mod tests {
         let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
         let session = session("session-a", None);
 
+        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
+        wait_for_refresh(&mut receiver).await;
+        plans
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+
         let first_event = TqChangeEvent {
             resource: first_resource,
-            id: Some("task-a".to_string()),
+            id: Some(
+                if first_resource == TqChangeResource::Project {
+                    "project-a"
+                } else {
+                    "task-session-a"
+                }
+                .to_string(),
+            ),
             origin: None,
             task_ids: None,
         };
         let mut first_plan = TqRefreshPlan::default();
         first_plan.include_event(&first_event);
+        first_plan.session_ids.insert("session-a".to_string());
         cache.apply_tq_event(&TqEvent::Change(first_event)).await;
         let _ = receiver.changed().await;
         let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
@@ -2243,7 +2423,7 @@ mod tests {
         cache
             .apply_tq_event(&TqEvent::Change(TqChangeEvent {
                 resource: TqChangeResource::Task,
-                id: Some("task-b".to_string()),
+                id: Some("task-session-a".to_string()),
                 origin: None,
                 task_ids: None,
             }))
@@ -2252,10 +2432,16 @@ mod tests {
         let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
         wait_for_refresh(&mut receiver).await;
 
-        let mut retry_plan = TqRefreshPlan::full();
-        retry_plan.refresh_session_links = true;
-        retry_plan.refresh_projects = first_plan.refresh_projects;
-        retry_plan.task_ids.insert("task-b".to_string());
+        let mut retry_plan = first_plan.clone();
+        let mut second_plan = TqRefreshPlan::default();
+        second_plan.include_event(&TqChangeEvent {
+            resource: TqChangeResource::Task,
+            id: Some("task-session-a".to_string()),
+            origin: None,
+            task_ids: None,
+        });
+        second_plan.session_ids.insert("session-a".to_string());
+        retry_plan.include_plan(second_plan);
         assert_eq!(
             plans
                 .lock()
