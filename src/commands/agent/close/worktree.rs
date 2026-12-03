@@ -1088,7 +1088,7 @@ mod tests {
                     calls.borrow_mut().push("prepare".to_string());
                     Ok::<(), anyhow::Error>(())
                 },
-                validate_session: |session: &Session, _, _| {
+                validate_session: |session: &Session, _: bool, _: Option<&str>| {
                     calls
                         .borrow_mut()
                         .push(format!("validate {}", session.session_id));
@@ -1098,7 +1098,7 @@ mod tests {
                     calls.borrow_mut().push(format!("load {session_id}"));
                     load_candidate_session(&session_refs, session_id)
                 },
-                close_session: |session: &Session, _, _| {
+                close_session: |session: &Session, _: bool, _: Option<&str>| {
                     calls
                         .borrow_mut()
                         .push(format!("close {}", session.session_id));
