@@ -13,6 +13,7 @@ mod codex;
 mod editor_focus;
 mod env_overlay;
 mod launch_profile;
+mod unknown_keys;
 #[cfg(test)]
 pub(crate) mod test_support {
     use std::collections::HashMap;
@@ -813,64 +814,11 @@ fn deserialize_config_without_warnings(value: Option<serde_yaml::Value>) -> anyh
 fn deserialize_config_value(
     value: serde_yaml::Value,
 ) -> Result<(Config, Vec<String>), serde_yaml::Error> {
-    let mut unknown_paths = collect_untagged_layout_unknown_paths(&value);
+    let mut unknown_paths = unknown_keys::collect_untagged_layout_unknown_paths(&value);
     let result = serde_ignored::deserialize(value, |path| unknown_paths.push(path.to_string()));
     unknown_paths.sort_unstable();
     unknown_paths.dedup();
     result.map(|config| (config, unknown_paths))
-}
-
-fn collect_untagged_layout_unknown_paths(value: &serde_yaml::Value) -> Vec<String> {
-    let Some(layout) = mapping_value(value, "agent")
-        .and_then(|agent| mapping_value(agent, "worktree"))
-        .and_then(|worktree| mapping_value(worktree, "layout"))
-    else {
-        return Vec::new();
-    };
-
-    let mut unknown_paths = Vec::new();
-    collect_layout_unknown_paths(layout, "agent.worktree.layout", &mut unknown_paths);
-    unknown_paths
-}
-
-fn mapping_value<'a>(value: &'a serde_yaml::Value, key: &str) -> Option<&'a serde_yaml::Value> {
-    value
-        .as_mapping()?
-        .get(&serde_yaml::Value::String(key.to_string()))
-}
-
-fn collect_layout_unknown_paths(
-    value: &serde_yaml::Value,
-    path: &str,
-    unknown_paths: &mut Vec<String>,
-) {
-    // Untagged deserialization buffers these objects before trying split and pane variants.
-    let Some(mapping) = value.as_mapping() else {
-        return;
-    };
-    let is_split = match serde_yaml::from_value::<LayoutNode>(value.clone()) {
-        Ok(LayoutNode::Split(_)) => true,
-        Ok(LayoutNode::Pane(_)) | Err(_) => false,
-    };
-    let known_keys: &[&str] = if is_split {
-        &["direction", "first", "second"]
-    } else {
-        &["command", "focus"]
-    };
-
-    for key in mapping.keys().filter_map(serde_yaml::Value::as_str) {
-        if !known_keys.contains(&key) {
-            unknown_paths.push(format!("{path}.{key}"));
-        }
-    }
-
-    if is_split {
-        for key in ["first", "second"] {
-            if let Some(child) = mapping.get(&serde_yaml::Value::String(key.to_string())) {
-                collect_layout_unknown_paths(child, &format!("{path}.{key}"), unknown_paths);
-            }
-        }
-    }
 }
 
 fn log_unknown_config_keys(unknown_paths: &[String]) {
