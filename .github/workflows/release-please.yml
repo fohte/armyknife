@@ -159,7 +159,7 @@ jobs:
     # and dependent jobs skip without evaluating their if condition by default.
     if: always() && (needs.release-please.outputs.release_created == 'true' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     permissions:
       actions: read
       contents: read
@@ -187,8 +187,28 @@ jobs:
 
           TEST_RUNS=$(gh api --paginate --slurp \
             "repos/${{ github.repository }}/actions/workflows/test.yml/runs?branch=$DEFAULT_BRANCH&head_sha=$TAG_SHA&per_page=100")
+          STARTED_AT=$SECONDS
+
+          while true; do
+            PENDING_RUN_COUNT=$(echo "$TEST_RUNS" | jq --arg sha "$TAG_SHA" \
+              '[.[].workflow_runs[] | select(.head_sha == $sha and .status != "completed")] | length')
+            if [[ "$PENDING_RUN_COUNT" -eq 0 ]]; then
+              break
+            fi
+
+            if (( SECONDS - STARTED_AT >= 900 )); then
+              echo "::error::Timed out waiting for Test runs to complete for release tag $TAG_NAME ($TAG_SHA)"
+              exit 1
+            fi
+
+            echo "Waiting for $PENDING_RUN_COUNT Test run(s) to complete for release tag $TAG_NAME"
+            sleep 15
+            TEST_RUNS=$(gh api --paginate --slurp \
+              "repos/${{ github.repository }}/actions/workflows/test.yml/runs?branch=$DEFAULT_BRANCH&head_sha=$TAG_SHA&per_page=100")
+          done
+
           SUCCESSFUL_RUN_IDS=$(echo "$TEST_RUNS" | jq -r --arg sha "$TAG_SHA" \
-            '[.[].workflow_runs[] | select(.head_sha == $sha and .conclusion == "success") | .id] | .[]')
+            '[.[].workflow_runs[] | select(.head_sha == $sha and .status == "completed" and .conclusion == "success") | .id] | .[]')
 
           while IFS= read -r RUN_ID; do
             [[ -z "$RUN_ID" ]] && continue
