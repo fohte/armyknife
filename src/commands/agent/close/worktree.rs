@@ -65,7 +65,7 @@ pub(super) async fn close_worktree(
         context,
         refuse_current_session,
         WorktreeCloseOperations {
-            close_children: move |latest_target_sessions| {
+            close_children: move |latest_target_sessions: Vec<Session>| {
                 close_worktree_child_sessions(
                     latest_target_sessions,
                     child_worktree_root.clone(),
@@ -73,7 +73,7 @@ pub(super) async fn close_worktree(
                     child_args.clone(),
                 )
             },
-            close_remaining_children: move |latest_target_sessions| async move {
+            close_remaining_children: move |latest_target_sessions: Vec<Session>| async move {
                 close_worktree_child_sessions(
                     latest_target_sessions,
                     child_worktree_root_after_close,
@@ -88,11 +88,11 @@ pub(super) async fn close_worktree(
                 args.force,
                 crate::shared::worktree_delete::UnmergedWorktreePolicy::Confirm,
             ),
-            validate_session: |session, force, current_pane_id| {
+            validate_session: |session: &Session, force: bool, current_pane_id: Option<&str>| {
                 validate_worktree_session(session, force, current_pane_id, &LiveCloseRuntime)
             },
             load_session: super::super::store::load_session,
-            close_session: |session, force, current_pane_id| {
+            close_session: |session: &Session, force: bool, current_pane_id: Option<&str>| {
                 close_validated_worktree_session_with_runtime(
                     session,
                     force,
@@ -1060,7 +1060,7 @@ mod tests {
         let result = close_worktree_with_children(
             context,
             false,
-            |latest_sessions| {
+            |latest_sessions: Vec<Session>| {
                 let calls = &calls;
                 async move {
                     calls.borrow_mut().push(format!(
