@@ -281,7 +281,10 @@ pub(super) async fn resume_session(
     RoutePath(id): RoutePath<String>,
 ) -> Result<Json<Success>, ApiError> {
     let current_id = resolve_current_session_id(&state, &id).await?;
-    let _session_action_guard = super::messages::lock_session_action(&current_id).await;
+    let sessions_dir =
+        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
+    let _session_action_guard =
+        super::messages::lock_session_action(&sessions_dir, &current_id).await;
     let LockedResumeSession {
         current_id,
         session_start_generation,
@@ -374,7 +377,10 @@ pub(super) async fn retry_resume(
     RoutePath(id): RoutePath<String>,
 ) -> Result<Json<Success>, ApiError> {
     let current_id = resolve_current_session_id(&state, &id).await?;
-    let _session_action_guard = super::messages::lock_session_action(&current_id).await;
+    let sessions_dir =
+        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
+    let _session_action_guard =
+        super::messages::lock_session_action(&sessions_dir, &current_id).await;
     let LockedResumeSession {
         current_id,
         session_start_generation,
@@ -391,8 +397,6 @@ pub(super) async fn retry_resume(
         return Err(ApiError::conflict("session startup is not stuck"));
     }
 
-    let sessions_dir =
-        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     let sessions_dir_for_validation = sessions_dir.clone();
     let retry_session_id = current_id.clone();
     let session_for_retry =

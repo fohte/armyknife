@@ -31,7 +31,8 @@ pub(super) async fn update_related_sessions(
             && (updates.failed || !waiting_session_ids.contains(session_id.as_str()))
     }) {
         if !updates.failed {
-            session_action_guards.push(actions::lock_session_action(session_id).await);
+            session_action_guards
+                .push(actions::lock_session_action(updates.sessions_dir, session_id).await);
         }
         let sessions_dir = updates.sessions_dir.to_owned();
         let id = session_id.clone();

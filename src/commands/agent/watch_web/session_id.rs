@@ -36,7 +36,8 @@ pub(super) async fn lock_current_action_and_delivery(
             )
         })
         .await??;
-        let session_action_guard = super::actions::lock_session_action(&current_session_id).await;
+        let session_action_guard =
+            super::actions::lock_session_action(sessions_dir, &current_session_id).await;
         if resolve_current(sessions_dir, &requested_session_id).await? == current_session_id {
             return Ok(CurrentSessionLocks {
                 session_id: current_session_id,

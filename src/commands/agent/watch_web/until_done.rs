@@ -218,7 +218,8 @@ async fn handle_waits_from(
         let mut session_action_guards = Vec::new();
         if resolution == WaitResolution::Failed {
             for session_id in &same_task_sessions {
-                session_action_guards.push(super::actions::lock_session_action(session_id).await);
+                session_action_guards
+                    .push(super::actions::lock_session_action(sessions_dir, session_id).await);
             }
         }
         let expected_targets = wait.targets.clone();
@@ -254,7 +255,8 @@ async fn handle_waits_from(
         let failed = result.outcome == store::WatchWebUntilDoneOutcome::Failed;
         if failed && session_action_guards.is_empty() {
             for session_id in &same_task_sessions {
-                session_action_guards.push(super::actions::lock_session_action(session_id).await);
+                session_action_guards
+                    .push(super::actions::lock_session_action(sessions_dir, session_id).await);
             }
         }
         let sessions_dir_for_finish = sessions_dir.to_owned();

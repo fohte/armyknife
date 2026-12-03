@@ -221,8 +221,10 @@ pub(in crate::commands::agent::watch_web) async fn continue_until_done(
                             )
                             .await
                             .context("failed waiting for the resumed session to start")?;
-                            *guard_for_resume.lock().await =
-                                Some(messages::lock_session_action(&session_id).await);
+                            *guard_for_resume.lock().await = Some(
+                                messages::lock_session_action(&resume_sessions_dir, &session_id)
+                                    .await,
+                            );
                             let _ = resume_pending
                                 .startup_status(&session_id, status, generation)
                                 .await;
