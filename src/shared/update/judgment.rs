@@ -1,0 +1,562 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::shared::run_journal::{JournalEvent, JournalResult, RunJournalEntry};
+
+pub const FAILURE_LIMIT: u32 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObservedFailureKind {
+    AbnormalExit,
+    Hung,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ObservedFailure {
+    pub pid: u32,
+    pub timestamp_ms: u128,
+    pub kind: ObservedFailureKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailureReason {
+    Panic,
+    NewError,
+    AbnormalExit,
+    Hung,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RollbackTrigger {
+    pub command: String,
+    pub consecutive_failures: u32,
+    pub reason: FailureReason,
+    pub error_fingerprint: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RollbackJudgment {
+    pub consecutive_failures: BTreeMap<String, u32>,
+    pub trigger: Option<RollbackTrigger>,
+}
+
+enum TimelineItem<'a> {
+    Record(&'a RunJournalEntry, usize),
+    Observation(&'a ObservedFailure, usize),
+}
+
+impl TimelineItem<'_> {
+    fn sort_key(&self) -> (u128, u8, usize) {
+        match self {
+            Self::Record(entry, index) => (
+                entry.timestamp_ms,
+                match entry.event {
+                    JournalEvent::Start => 0,
+                    JournalEvent::Finish | JournalEvent::Handoff => 1,
+                },
+                *index,
+            ),
+            Self::Observation(observation, index) => (observation.timestamp_ms, 2, *index),
+        }
+    }
+}
+
+struct ActiveRun {
+    pid: u32,
+    version: String,
+    command: String,
+    terminal: bool,
+}
+
+/// Evaluates release journal records without reading process, clock, or filesystem state.
+pub fn judge_rollback(
+    new_version: &str,
+    previous_version: &str,
+    entries: &[RunJournalEntry],
+    observed_failures: &[ObservedFailure],
+) -> RollbackJudgment {
+    let previous_errors = entries
+        .iter()
+        .filter(|entry| {
+            entry.version == previous_version
+                && entry.event == JournalEvent::Finish
+                && entry.result == Some(JournalResult::Error)
+        })
+        .filter_map(|entry| {
+            entry
+                .error_fingerprint
+                .as_ref()
+                .map(|fingerprint| (entry.command.as_str(), fingerprint.as_str()))
+        })
+        .collect::<BTreeSet<_>>();
+
+    let mut timeline = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.version == new_version)
+        .map(|(index, entry)| TimelineItem::Record(entry, index))
+        .chain(
+            observed_failures
+                .iter()
+                .enumerate()
+                .map(|(index, observation)| TimelineItem::Observation(observation, index)),
+        )
+        .collect::<Vec<_>>();
+    timeline.sort_by_key(|item| item.sort_key());
+
+    let mut judgment = RollbackJudgment::default();
+    let mut active_runs = Vec::<ActiveRun>::new();
+    for item in timeline {
+        match item {
+            TimelineItem::Record(entry, _) => match entry.event {
+                JournalEvent::Start => active_runs.push(ActiveRun {
+                    pid: entry.pid,
+                    version: entry.version.clone(),
+                    command: entry.command.clone(),
+                    terminal: false,
+                }),
+                JournalEvent::Handoff => {
+                    mark_terminal(&mut active_runs, entry);
+                }
+                JournalEvent::Finish => {
+                    mark_terminal(&mut active_runs, entry);
+                    let Some(result) = entry.result else {
+                        continue;
+                    };
+                    match result {
+                        JournalResult::Ok => {
+                            judgment.consecutive_failures.remove(&entry.command);
+                        }
+                        JournalResult::Panic => record_failure(
+                            &mut judgment,
+                            &entry.command,
+                            FailureReason::Panic,
+                            entry.error_fingerprint.clone(),
+                        ),
+                        JournalResult::Error
+                            if entry.is_network_error.unwrap_or(false)
+                                || entry.error_fingerprint.as_ref().is_some_and(
+                                    |fingerprint| {
+                                        previous_errors.contains(&(
+                                            entry.command.as_str(),
+                                            fingerprint.as_str(),
+                                        ))
+                                    },
+                                ) => {}
+                        JournalResult::Error => record_failure(
+                            &mut judgment,
+                            &entry.command,
+                            FailureReason::NewError,
+                            entry.error_fingerprint.clone(),
+                        ),
+                        JournalResult::Usage | JournalResult::Exit | JournalResult::Signal => {}
+                    }
+                }
+            },
+            TimelineItem::Observation(observation, _) => {
+                let Some(active) = active_runs.iter_mut().rev().find(|run| {
+                    run.pid == observation.pid && run.version == new_version && !run.terminal
+                }) else {
+                    continue;
+                };
+                active.terminal = true;
+                let reason = match observation.kind {
+                    ObservedFailureKind::AbnormalExit => FailureReason::AbnormalExit,
+                    ObservedFailureKind::Hung => FailureReason::Hung,
+                };
+                record_failure(&mut judgment, &active.command, reason, None);
+            }
+        }
+    }
+    judgment
+}
+
+fn mark_terminal(active_runs: &mut [ActiveRun], entry: &RunJournalEntry) {
+    if let Some(active) = active_runs.iter_mut().rev().find(|run| {
+        run.pid == entry.pid
+            && run.version == entry.version
+            && run.command == entry.command
+            && !run.terminal
+    }) {
+        active.terminal = true;
+    }
+}
+
+fn record_failure(
+    judgment: &mut RollbackJudgment,
+    command: &str,
+    reason: FailureReason,
+    error_fingerprint: Option<String>,
+) {
+    let count = judgment
+        .consecutive_failures
+        .entry(command.to_owned())
+        .or_default();
+    *count = count.saturating_add(1);
+    if *count >= FAILURE_LIMIT && judgment.trigger.is_none() {
+        judgment.trigger = Some(RollbackTrigger {
+            command: command.to_owned(),
+            consecutive_failures: *count,
+            reason,
+            error_fingerprint,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use rstest::{fixture, rstest};
+
+    use super::{
+        FailureReason, ObservedFailure, ObservedFailureKind, RollbackJudgment, RollbackTrigger,
+        judge_rollback,
+    };
+    use crate::shared::run_journal::{JournalEvent, JournalResult, RunJournalEntry};
+
+    #[fixture]
+    fn journal() -> Vec<RunJournalEntry> {
+        Vec::new()
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each test journal row states the persisted fields under test"
+    )]
+    fn entry(
+        event: JournalEvent,
+        version: &str,
+        command: &str,
+        timestamp_ms: u128,
+        result: Option<JournalResult>,
+        fingerprint: Option<&str>,
+        is_network_error: Option<bool>,
+        pid: u32,
+    ) -> RunJournalEntry {
+        RunJournalEntry {
+            schema_version: 1,
+            event,
+            pid,
+            version: version.to_owned(),
+            command: command.to_owned(),
+            timestamp_ms,
+            result,
+            exit_code: None,
+            error_fingerprint: fingerprint.map(str::to_owned),
+            is_network_error,
+            signal: None,
+        }
+    }
+
+    #[rstest]
+    fn only_same_command_success_resets_its_failure_streak(journal: Vec<RunJournalEntry>) {
+        let mut entries = journal;
+        entries.extend([
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                1,
+                Some(JournalResult::Error),
+                Some("synthetic failure"),
+                Some(false),
+                1,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture other",
+                2,
+                Some(JournalResult::Ok),
+                None,
+                None,
+                2,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                3,
+                Some(JournalResult::Error),
+                Some("synthetic failure"),
+                Some(false),
+                3,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                4,
+                Some(JournalResult::Ok),
+                None,
+                None,
+                4,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                5,
+                Some(JournalResult::Error),
+                Some("synthetic failure"),
+                Some(false),
+                5,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                6,
+                Some(JournalResult::Error),
+                Some("synthetic failure"),
+                Some(false),
+                6,
+            ),
+        ]);
+
+        assert_eq!(
+            judge_rollback("9.8.7", "9.8.6", &entries, &[]),
+            RollbackJudgment {
+                consecutive_failures: BTreeMap::from([("fixture inspect".to_owned(), 2)]),
+                trigger: None,
+            },
+        );
+    }
+
+    #[rstest]
+    fn triggers_after_three_new_errors_for_one_command(journal: Vec<RunJournalEntry>) {
+        let mut entries = journal;
+        entries.extend((1..=3).map(|timestamp| {
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                timestamp,
+                Some(JournalResult::Error),
+                Some("synthetic failure"),
+                Some(false),
+                1,
+            )
+        }));
+
+        assert_eq!(
+            judge_rollback("9.8.7", "9.8.6", &entries, &[]),
+            RollbackJudgment {
+                consecutive_failures: BTreeMap::from([("fixture inspect".to_owned(), 3)]),
+                trigger: Some(RollbackTrigger {
+                    command: "fixture inspect".to_owned(),
+                    consecutive_failures: 3,
+                    reason: FailureReason::NewError,
+                    error_fingerprint: Some("synthetic failure".to_owned()),
+                }),
+            },
+        );
+    }
+
+    #[rstest]
+    fn baseline_and_network_errors_do_not_count_or_reset(journal: Vec<RunJournalEntry>) {
+        let mut entries = journal;
+        entries.extend([
+            entry(
+                JournalEvent::Finish,
+                "9.8.6",
+                "fixture inspect",
+                1,
+                Some(JournalResult::Error),
+                Some("baseline failure"),
+                Some(false),
+                1,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                2,
+                Some(JournalResult::Error),
+                Some("synthetic failure"),
+                Some(false),
+                2,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                3,
+                Some(JournalResult::Error),
+                Some("baseline failure"),
+                Some(false),
+                3,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                4,
+                Some(JournalResult::Error),
+                Some("temporary failure"),
+                Some(true),
+                4,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                5,
+                Some(JournalResult::Error),
+                Some("synthetic failure"),
+                Some(false),
+                5,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture other",
+                6,
+                Some(JournalResult::Error),
+                Some("baseline failure"),
+                Some(false),
+                6,
+            ),
+        ]);
+
+        assert_eq!(
+            judge_rollback("9.8.7", "9.8.6", &entries, &[]),
+            RollbackJudgment {
+                consecutive_failures: BTreeMap::from([
+                    ("fixture inspect".to_owned(), 2),
+                    ("fixture other".to_owned(), 1),
+                ]),
+                trigger: None,
+            },
+        );
+    }
+
+    #[rstest]
+    #[case::abnormal_exit(ObservedFailureKind::AbnormalExit, FailureReason::AbnormalExit)]
+    #[case::hung(ObservedFailureKind::Hung, FailureReason::Hung)]
+    fn accepts_observed_process_failures(
+        journal: Vec<RunJournalEntry>,
+        #[case] kind: ObservedFailureKind,
+        #[case] reason: FailureReason,
+    ) {
+        let mut entries = journal;
+        entries.extend([
+            entry(
+                JournalEvent::Start,
+                "9.8.7",
+                "fixture inspect",
+                1,
+                None,
+                None,
+                None,
+                41,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                4,
+                Some(JournalResult::Panic),
+                None,
+                None,
+                42,
+            ),
+            entry(
+                JournalEvent::Start,
+                "9.8.7",
+                "fixture inspect",
+                5,
+                None,
+                None,
+                None,
+                43,
+            ),
+        ]);
+        let observations = [ObservedFailure {
+            pid: 41,
+            timestamp_ms: 2,
+            kind,
+        }];
+
+        assert_eq!(
+            judge_rollback("9.8.7", "9.8.6", &entries, &observations),
+            RollbackJudgment {
+                consecutive_failures: BTreeMap::from([("fixture inspect".to_owned(), 2)]),
+                trigger: None,
+            },
+        );
+
+        let observations = [
+            observations[0],
+            ObservedFailure {
+                pid: 43,
+                timestamp_ms: 6,
+                kind,
+            },
+        ];
+        assert_eq!(
+            judge_rollback("9.8.7", "9.8.6", &entries, &observations).trigger,
+            Some(RollbackTrigger {
+                command: "fixture inspect".to_owned(),
+                consecutive_failures: 3,
+                reason,
+                error_fingerprint: None,
+            }),
+        );
+    }
+
+    #[rstest]
+    fn intentional_results_do_not_count_or_reset(journal: Vec<RunJournalEntry>) {
+        let mut entries = journal;
+        entries.extend([
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                1,
+                Some(JournalResult::Error),
+                Some("synthetic failure"),
+                Some(false),
+                1,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                2,
+                Some(JournalResult::Usage),
+                None,
+                None,
+                2,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                3,
+                Some(JournalResult::Exit),
+                None,
+                None,
+                3,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                4,
+                Some(JournalResult::Signal),
+                None,
+                None,
+                4,
+            ),
+        ]);
+
+        assert_eq!(
+            judge_rollback("9.8.7", "9.8.6", &entries, &[]),
+            RollbackJudgment {
+                consecutive_failures: BTreeMap::from([("fixture inspect".to_owned(), 1)]),
+                trigger: None,
+            },
+        );
+    }
+}

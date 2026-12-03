@@ -16,11 +16,10 @@ static PROCESS_FAILURE_RECORDED: AtomicBool = AtomicBool::new(false);
 async fn main() {
     if let Err(payload) = catch_unwind(main_inner()).await {
         let message = panic_payload_message(&*payload);
-        let error = format!("panic: {message}");
-        if should_record_process_failure(&PROCESS_FAILURE_RECORDED) {
-            shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), Some(&error));
-        }
         shared::run_journal::finish_panic(message);
+        if should_record_process_failure(&PROCESS_FAILURE_RECORDED) {
+            shared::update::record_process_exit(env!("CARGO_PKG_VERSION"));
+        }
         shared::run_journal::restore_default_signal_handlers();
         std::panic::resume_unwind(payload);
     }
@@ -34,7 +33,6 @@ async fn main_inner() {
         Err(error) => {
             shared::run_journal::install_signal_handlers(false);
             shared::run_journal::start("cli-parse");
-            shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), None);
             if matches!(
                 error.kind(),
                 clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
@@ -43,6 +41,7 @@ async fn main_inner() {
             } else {
                 shared::run_journal::finish_usage(error.exit_code());
             }
+            shared::update::record_process_exit(env!("CARGO_PKG_VERSION"));
             error.exit();
         }
     };
@@ -50,32 +49,35 @@ async fn main_inner() {
     shared::run_journal::install_signal_handlers(watch_web);
     shared::run_journal::start(&command_kind);
     match run(command).await {
-        Ok((mode, track_exit)) => {
-            if track_exit {
-                record_successful_exit();
+        Ok((mode, track_exit)) => match mode {
+            ExitMode::Immediate => {
+                shared::run_journal::finish_exit_code(0);
+                if track_exit {
+                    record_successful_exit();
+                }
+                std::process::exit(0)
             }
-            match mode {
-                ExitMode::Immediate => {
-                    shared::run_journal::finish_exit_code(0);
-                    std::process::exit(0)
+            ExitMode::ImmediateWithCode(code) => {
+                shared::run_journal::finish_exit_code(code);
+                if track_exit {
+                    shared::update::record_process_exit(env!("CARGO_PKG_VERSION"));
                 }
-                ExitMode::ImmediateWithCode(code) => {
-                    shared::run_journal::finish_exit_code(code);
-                    std::process::exit(code)
-                }
-                ExitMode::RuntimeShutdown => {
-                    shared::run_journal::finish_success();
-                    shared::run_journal::restore_default_signal_handlers();
-                }
+                std::process::exit(code)
             }
-        }
+            ExitMode::RuntimeShutdown => {
+                shared::run_journal::finish_success();
+                if track_exit {
+                    record_successful_exit();
+                }
+                shared::run_journal::restore_default_signal_handlers();
+            }
+        },
         Err(e) => {
             eprintln!("Error: {e:?}");
-            let error = format!("{e:#}");
-            if should_record_process_failure(&PROCESS_FAILURE_RECORDED) {
-                shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), Some(&error));
-            }
             shared::run_journal::finish_error(&e);
+            if should_record_process_failure(&PROCESS_FAILURE_RECORDED) {
+                shared::update::record_process_exit(env!("CARGO_PKG_VERSION"));
+            }
             std::process::exit(1);
         }
     }
@@ -101,7 +103,7 @@ fn should_record_process_failure(recorded: &AtomicBool) -> bool {
 }
 
 fn record_successful_exit() {
-    shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), None);
+    shared::update::record_process_exit(env!("CARGO_PKG_VERSION"));
 }
 
 #[derive(Debug, PartialEq, Eq)]

@@ -3,12 +3,73 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
-use super::{JournalEvent, JournalResult, RunMetadata};
+use super::{JournalEvent, JournalResult, RunJournalEntry, RunMetadata};
 
 const MAX_JOURNAL_SIZE: usize = 1024 * 1024;
 const MAX_LINE_SIZE: usize = 4096;
+
+pub(super) fn read_entries(path: &Path) -> Result<Vec<RunJournalEntry>> {
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.len() > MAX_JOURNAL_SIZE as u64 => {
+            bail!("run journal exceeds its size limit")
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error).context("failed to inspect run journal"),
+    }
+
+    let lock_path = path.with_extension("jsonl.lock");
+    let lock_file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(lock_path)
+        .context("failed to open run journal lock")?;
+    let _shared_lock =
+        JournalLock::acquire_shared(&lock_file).context("failed to acquire run journal lock")?;
+
+    let mut contents = Vec::new();
+    match File::open(path) {
+        Ok(mut file) => {
+            file.read_to_end(&mut contents)
+                .context("failed to read run journal")?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error).context("failed to open run journal"),
+    }
+    if contents.len() > MAX_JOURNAL_SIZE {
+        bail!("run journal exceeds its size limit");
+    }
+
+    let mut entries = Vec::new();
+    let mut lines = contents.split(|byte| *byte == b'\n').peekable();
+    let mut line_number = 0;
+    while let Some(line) = lines.next() {
+        if line.is_empty() {
+            continue;
+        }
+        line_number += 1;
+        if lines.peek().is_none() && contents.last() != Some(&b'\n') {
+            break;
+        }
+        if line.len() >= MAX_LINE_SIZE {
+            bail!("run journal line {line_number} exceeds its size limit");
+        }
+        let entry: RunJournalEntry = serde_json::from_slice(line)
+            .with_context(|| format!("invalid run journal line {line_number}"))?;
+        if entry.schema_version != 1 {
+            bail!(
+                "unsupported run journal schema version {}",
+                entry.schema_version
+            );
+        }
+        entries.push(entry);
+    }
+    Ok(entries)
+}
 
 #[derive(Clone, Serialize)]
 pub(super) struct JournalEntry<'a> {
@@ -396,8 +457,8 @@ mod tests {
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
-    use super::super::{JournalEvent, JournalResult, RunMetadata};
-    use super::{JournalLock, append_entry_with_limit, append_signal_entry, entry};
+    use super::super::{JournalEvent, JournalResult, RunJournalEntry, RunMetadata};
+    use super::{JournalLock, append_entry_with_limit, append_signal_entry, entry, read_entries};
 
     #[fixture]
     fn tempdir() -> TempDir {
@@ -410,6 +471,36 @@ mod tests {
             version: "0.0.0".to_owned(),
             journal_path: state_dir.path().join("run-journal.jsonl"),
         }
+    }
+
+    #[rstest]
+    fn reads_complete_entries_and_ignores_an_incomplete_tail(tempdir: TempDir) {
+        let path = tempdir.path().join("run-journal.jsonl");
+        fs::write(
+            &path,
+            concat!(
+                "{\"schema_version\":1,\"event\":\"finish\",\"pid\":42,\"version\":\"9.8.7\",\"command\":\"fixture command\",\"timestamp_ms\":123,\"result\":\"error\",\"exit_code\":1,\"error_fingerprint\":\"synthetic failure\",\"is_network_error\":false,\"signal\":null}\n",
+                "{\"schema_version\":"
+            ),
+        )
+        .expect("journal rows should be written");
+
+        assert_eq!(
+            read_entries(&path).expect("complete rows should be read"),
+            [RunJournalEntry {
+                schema_version: 1,
+                event: JournalEvent::Finish,
+                pid: 42,
+                version: "9.8.7".to_owned(),
+                command: "fixture command".to_owned(),
+                timestamp_ms: 123,
+                result: Some(JournalResult::Error),
+                exit_code: Some(1),
+                error_fingerprint: Some("synthetic failure".to_owned()),
+                is_network_error: Some(false),
+                signal: None,
+            }],
+        );
     }
 
     #[cfg(unix)]

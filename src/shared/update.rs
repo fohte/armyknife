@@ -1,5 +1,6 @@
 mod auto;
 mod install;
+mod judgment;
 mod lock;
 mod rejected;
 mod release;
@@ -8,6 +9,10 @@ mod self_check;
 mod versions;
 
 pub use install::switch_to_kept;
+pub use judgment::{
+    FailureReason, ObservedFailure, ObservedFailureKind, RollbackJudgment, RollbackTrigger,
+    judge_rollback,
+};
 
 pub async fn auto_update() {
     auto::auto_update().await;
@@ -17,8 +22,8 @@ pub fn record_active_install_location() {
     install::record_active_install_location();
 }
 
-pub fn record_process_exit(version: &str, error: Option<&str>) {
-    rollback::record_process_exit(version, error);
+pub fn record_process_exit(version: &str) {
+    rollback::record_process_exit(version);
 }
 
 pub fn run_rollback_worker() {

@@ -8,13 +8,14 @@ use indoc::formatdoc;
 use serde::{Deserialize, Serialize};
 
 use super::lock::FileLock;
+use super::{FailureReason, judge_rollback};
 use crate::infra::process::spawn_detached_with_pid;
 use crate::infra::tq::TqClient;
 use crate::shared::dirs;
+use crate::shared::run_journal;
 
 const TRACKING_WINDOW_SECS: u64 = 24 * 60 * 60;
 const WORKER_START_GRACE_SECS: u64 = 30;
-const FAILURE_LIMIT: u32 = 3;
 const STATE_FILE: &str = "update-rollback.json";
 const LOCK_FILE: &str = "update-rollback.lock";
 
@@ -70,7 +71,7 @@ fn store_tracking(
     with_lock(root, || write_state(root, &state))
 }
 
-pub(super) fn record_process_exit(version: &str, error: Option<&str>) {
+pub(super) fn record_process_exit(version: &str) {
     if !dirs::is_release_build() {
         return;
     }
@@ -80,7 +81,7 @@ pub(super) fn record_process_exit(version: &str, error: Option<&str>) {
     if !state_path(&root).is_file() {
         return;
     }
-    let should_start = match record_process_exit_at(&root, version, error, current_time_secs()) {
+    let should_start = match record_process_exit_at(&root, version, current_time_secs()) {
         Ok(should_start) => should_start,
         Err(error) => {
             tracing::warn!(%error, "failed to record a process result for update rollback");
@@ -106,19 +107,13 @@ pub(super) fn record_process_exit(version: &str, error: Option<&str>) {
     }
 }
 
-fn record_process_exit_at(
-    root: &Path,
-    version: &str,
-    error: Option<&str>,
-    now: u64,
-) -> Result<bool> {
-    record_process_exit_at_with(root, version, error, now, is_process_running)
+fn record_process_exit_at(root: &Path, version: &str, now: u64) -> Result<bool> {
+    record_process_exit_at_with(root, version, now, is_process_running)
 }
 
 fn record_process_exit_at_with(
     root: &Path,
     version: &str,
-    error: Option<&str>,
     now: u64,
     process_running: impl Fn(u32) -> bool,
 ) -> Result<bool> {
@@ -136,29 +131,46 @@ fn record_process_exit_at_with(
         if state.rollback_started && worker_may_be_running(&state, now, process_running) {
             return Ok(false);
         }
-        if error.is_none()
-            && state.consecutive_failures == 0
-            && state.last_error.is_none()
-            && !state.rollback_started
-        {
-            return Ok(false);
-        }
+
+        let entries = run_journal::read(root.join("run-journal.jsonl"))?;
+        let judgment = judge_rollback(&state.bad_version, &state.previous_version, &entries, &[]);
+        let trigger = judgment.trigger;
+        let consecutive_failures = judgment
+            .consecutive_failures
+            .values()
+            .copied()
+            .max()
+            .unwrap_or_default();
         state.rollback_started = false;
         state.rollback_started_at = None;
         state.rollback_worker_pid = None;
-        if let Some(error) = error {
-            state.consecutive_failures = state.consecutive_failures.saturating_add(1);
-            state.last_error = Some(truncate_error(error));
-        } else {
-            state.consecutive_failures = 0;
-            state.last_error = None;
-        }
-        let should_start = state.consecutive_failures >= FAILURE_LIMIT;
+        state.consecutive_failures = trigger
+            .as_ref()
+            .map_or(consecutive_failures, |trigger| trigger.consecutive_failures);
+        state.last_error = trigger.as_ref().map(|trigger| {
+            trigger.error_fingerprint.clone().unwrap_or_else(|| {
+                format!(
+                    "{}: {}",
+                    trigger.command,
+                    failure_reason_label(trigger.reason)
+                )
+            })
+        });
+        let should_start = trigger.is_some();
         state.rollback_started = should_start;
         state.rollback_started_at = should_start.then_some(now);
         write_state(root, &state)?;
         Ok(should_start)
     })
+}
+
+fn failure_reason_label(reason: FailureReason) -> &'static str {
+    match reason {
+        FailureReason::Panic => "panic",
+        FailureReason::NewError => "new error",
+        FailureReason::AbnormalExit => "abnormal exit",
+        FailureReason::Hung => "hung",
+    }
 }
 
 fn worker_may_be_running(
@@ -475,10 +487,6 @@ fn with_lock<T>(root: &Path, operation: impl FnOnce() -> Result<T>) -> Result<T>
     operation()
 }
 
-fn truncate_error(error: &str) -> String {
-    error.chars().take(2_000).collect()
-}
-
 fn current_time_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -493,8 +501,12 @@ fn current_time_nanos() -> u128 {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::Path;
+
     use indoc::formatdoc;
     use rstest::{fixture, rstest};
+    use serde_json::json;
     use tempfile::TempDir;
 
     use super::{
@@ -510,8 +522,8 @@ mod tests {
 
     fn initial_state() -> RollbackState {
         RollbackState {
-            bad_version: "2.0.0".to_owned(),
-            previous_version: "1.9.0".to_owned(),
+            bad_version: "9.8.7".to_owned(),
+            previous_version: "9.8.6".to_owned(),
             activated_at: 100,
             consecutive_failures: 0,
             last_error: None,
@@ -521,32 +533,46 @@ mod tests {
         }
     }
 
-    #[rstest]
-    #[case::first_failure(None, Some("first error"), 1, false)]
-    #[case::success_resets(Some(2), None, 0, false)]
-    #[case::third_failure(Some(2), Some("third error"), 3, true)]
-    fn records_consecutive_failures(
-        directory: TempDir,
-        #[case] prior_failures: Option<u32>,
-        #[case] error: Option<&str>,
-        #[case] expected_failures: u32,
-        #[case] expected_start: bool,
-    ) {
-        let root = directory.path();
-        let mut state = initial_state();
-        state.consecutive_failures = prior_failures.unwrap_or_default();
-        with_lock(root, || super::write_state(root, &state)).unwrap();
+    fn write_failures(root: &Path, version: &str, command: &str, count: u32) {
+        let entries = (1..=count)
+            .map(|timestamp| {
+                json!({
+                    "schema_version": 1,
+                    "event": "finish",
+                    "pid": timestamp,
+                    "version": version,
+                    "command": command,
+                    "timestamp_ms": timestamp,
+                    "result": "error",
+                    "exit_code": 1,
+                    "error_fingerprint": "synthetic failure",
+                    "is_network_error": false,
+                    "signal": null,
+                })
+            })
+            .map(|entry| serde_json::to_string(&entry).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(root.join("run-journal.jsonl"), format!("{entries}\n")).unwrap();
+    }
 
-        let should_start = record_process_exit_at(root, "2.0.0", error, 101).unwrap();
+    #[rstest]
+    fn starts_rollback_from_three_journal_failures(directory: TempDir) {
+        let root = directory.path();
+        let state = initial_state();
+        with_lock(root, || super::write_state(root, &state)).unwrap();
+        write_failures(root, "9.8.7", "fixture inspect", 3);
+
+        let should_start = record_process_exit_at(root, "9.8.7", 101).unwrap();
 
         let mut expected = state;
-        expected.consecutive_failures = expected_failures;
-        expected.last_error = error.map(str::to_owned);
-        expected.rollback_started = expected_start;
-        expected.rollback_started_at = expected_start.then_some(101);
+        expected.consecutive_failures = 3;
+        expected.last_error = Some("synthetic failure".to_owned());
+        expected.rollback_started = true;
+        expected.rollback_started_at = Some(101);
         assert_eq!(
             (read_state(root).unwrap(), should_start),
-            (Some(expected), expected_start),
+            (Some(expected), true),
         );
     }
 
@@ -558,7 +584,7 @@ mod tests {
 
         assert_eq!(
             (
-                record_process_exit_at(root, "1.9.0", Some("error"), 101).unwrap(),
+                record_process_exit_at(root, "9.8.6", 101).unwrap(),
                 read_state(root).unwrap(),
             ),
             (false, Some(state)),
@@ -579,7 +605,7 @@ mod tests {
 
         assert_eq!(
             (
-                record_process_exit_at(root, "2.0.0", Some("error"), now).unwrap(),
+                record_process_exit_at(root, "9.8.7", now).unwrap(),
                 read_state(root).unwrap().is_some(),
             ),
             (false, expected_active),
@@ -590,11 +616,11 @@ mod tests {
     fn tracks_a_newly_activated_version(directory: TempDir) {
         let root = directory.path();
         with_lock(root, || super::write_state(root, &initial_state())).unwrap();
-        store_tracking(root, "2.0.0", "3.0.0", 200).unwrap();
+        store_tracking(root, "9.8.7", "9.8.8", 200).unwrap();
 
         assert_eq!(
             read_state(root).unwrap(),
-            Some(new_tracking_state("2.0.0", "3.0.0", 200)),
+            Some(new_tracking_state("9.8.7", "9.8.8", 200)),
         );
     }
 
@@ -610,8 +636,7 @@ mod tests {
 
         assert_eq!(
             (
-                record_process_exit_at_with(root, "2.0.0", Some("another error"), 101, |_| true,)
-                    .unwrap(),
+                record_process_exit_at_with(root, "9.8.7", 101, |_| true,).unwrap(),
                 read_state(root).unwrap(),
             ),
             (false, Some(state)),
@@ -627,13 +652,12 @@ mod tests {
         state.rollback_started_at = Some(100);
         state.rollback_worker_pid = Some(42);
         with_lock(root, || super::write_state(root, &state)).unwrap();
+        write_failures(root, "9.8.7", "fixture inspect", 3);
 
-        let should_start =
-            record_process_exit_at_with(root, "2.0.0", Some("another error"), 101, |_| false)
-                .unwrap();
+        let should_start = record_process_exit_at_with(root, "9.8.7", 101, |_| false).unwrap();
         let expected = RollbackState {
-            consecutive_failures: 4,
-            last_error: Some("another error".to_owned()),
+            consecutive_failures: 3,
+            last_error: Some("synthetic failure".to_owned()),
             rollback_started: true,
             rollback_started_at: Some(101),
             rollback_worker_pid: None,

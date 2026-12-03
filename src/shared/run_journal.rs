@@ -3,7 +3,7 @@ use std::sync::{Mutex, OnceLock};
 
 use anyhow::Error;
 use lazy_regex::{Lazy, Regex, lazy_regex};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 const MAX_FINGERPRINT_SIZE: usize = 1024;
 const PANIC_EXIT_CODE: i32 = 101;
@@ -36,23 +36,43 @@ struct RunMetadata {
     journal_path: PathBuf,
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum JournalEvent {
+pub enum JournalEvent {
     Start,
     Finish,
     Handoff,
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum JournalResult {
+pub enum JournalResult {
     Ok,
     Error,
     Panic,
     Usage,
     Exit,
     Signal,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct RunJournalEntry {
+    pub schema_version: u8,
+    pub event: JournalEvent,
+    pub pid: u32,
+    pub version: String,
+    pub command: String,
+    pub timestamp_ms: u128,
+    pub result: Option<JournalResult>,
+    pub exit_code: Option<i32>,
+    pub error_fingerprint: Option<String>,
+    pub is_network_error: Option<bool>,
+    pub signal: Option<i32>,
+}
+
+/// Reads a snapshot of journal records. An incomplete concurrent append at the tail is ignored.
+pub fn read(path: impl AsRef<std::path::Path>) -> anyhow::Result<Vec<RunJournalEntry>> {
+    storage::read_entries(path.as_ref())
 }
 
 /// Starts recording a release build's command run. Journal failures never affect the command.
