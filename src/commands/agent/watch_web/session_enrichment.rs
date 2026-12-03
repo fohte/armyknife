@@ -15,6 +15,7 @@ mod cache_refresh;
 mod task_metadata_fetch;
 mod task_projects;
 mod task_pull_requests;
+mod task_session_resolver;
 mod tq_events;
 use super::blockers::SessionBlockerView;
 #[cfg(test)]
@@ -29,6 +30,7 @@ use cache_refresh::{
     RefreshingCache,
 };
 use task_metadata_fetch::{TqRefreshPlan, fetch_task_metadata};
+use task_session_resolver::{TaskSessionResolver, new_task_session_resolver};
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(35);
 pub(super) async fn detected_tq_client() -> Result<Option<crate::infra::tq::TqClient>, String> {
@@ -50,14 +52,12 @@ enum PullRequestKey {
     Branch(BranchPrKey),
     Number(NumberPrKey),
 }
-type FetchFuture<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'static>>;
+pub(super) type FetchFuture<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'static>>;
 type TaskMetadataFetcher = Arc<
     dyn Fn(HashSet<String>, SessionTaskMetadata, TqRefreshPlan) -> FetchFuture<SessionTaskMetadata>
         + Send
         + Sync,
 >;
-type TaskSessionResolver =
-    Arc<dyn Fn(HashSet<String>) -> FetchFuture<HashSet<String>> + Send + Sync>;
 type PullRequestFetcher = Arc<
     dyn Fn(
             Vec<Session>,
@@ -102,17 +102,7 @@ impl SessionEnrichmentCache {
                 })
             },
         );
-        let task_session_resolver: TaskSessionResolver = Arc::new(|task_ids| {
-            Box::pin(async move {
-                let Some(client) = detected_tq_client().await? else {
-                    return Err("tq client is unavailable".to_string());
-                };
-                client
-                    .list_task_sessions(&task_ids)
-                    .await
-                    .map_err(|error| error.to_string())
-            })
-        });
+        let task_session_resolver = new_task_session_resolver();
         let blocker_fetcher: BlockerFetcher =
             Arc::new(|task_ids, previous| -> FetchFuture<BlockerFetchResult> {
                 Box::pin(fetch_task_blockers(task_ids, previous))
@@ -131,63 +121,6 @@ impl SessionEnrichmentCache {
             FETCH_TIMEOUT,
             task_fetcher,
             task_session_resolver,
-            blocker_fetcher,
-            pull_request_fetcher,
-        )
-    }
-
-    #[cfg(test)]
-    fn with_fetchers(
-        updates: EnrichmentUpdates,
-        fetch_timeout: Duration,
-        task_fetcher: TaskMetadataFetcher,
-        pull_request_fetcher: PullRequestFetcher,
-    ) -> Self {
-        let blocker_fetcher: BlockerFetcher =
-            Arc::new(|_, _| Box::pin(std::future::pending::<Result<BlockerFetchResult, String>>()));
-        Self::with_blocker_fetcher(
-            updates,
-            fetch_timeout,
-            task_fetcher,
-            blocker_fetcher,
-            pull_request_fetcher,
-        )
-    }
-
-    #[cfg(test)]
-    fn with_fetchers_and_task_session_resolver(
-        updates: EnrichmentUpdates,
-        fetch_timeout: Duration,
-        task_fetcher: TaskMetadataFetcher,
-        pull_request_fetcher: PullRequestFetcher,
-        task_session_resolver: TaskSessionResolver,
-    ) -> Self {
-        let blocker_fetcher: BlockerFetcher =
-            Arc::new(|_, _| Box::pin(std::future::pending::<Result<BlockerFetchResult, String>>()));
-        Self::with_blocker_fetcher_and_task_session_resolver(
-            updates,
-            fetch_timeout,
-            task_fetcher,
-            task_session_resolver,
-            blocker_fetcher,
-            pull_request_fetcher,
-        )
-    }
-
-    fn with_blocker_fetcher(
-        updates: EnrichmentUpdates,
-        fetch_timeout: Duration,
-        task_fetcher: TaskMetadataFetcher,
-        blocker_fetcher: BlockerFetcher,
-        pull_request_fetcher: PullRequestFetcher,
-    ) -> Self {
-        Self::with_blocker_fetcher_and_task_session_resolver(
-            updates,
-            fetch_timeout,
-            task_fetcher,
-            Arc::new(|_| {
-                Box::pin(async { Err("task session resolver is not configured".to_string()) })
-            }),
             blocker_fetcher,
             pull_request_fetcher,
         )

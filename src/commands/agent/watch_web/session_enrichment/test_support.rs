@@ -10,7 +10,7 @@ use crate::commands::agent::watch_web::blockers::{
     SessionBlockerKind, SessionBlockerState, SessionBlockerView,
 };
 
-use super::{BlockerFetcher, FETCH_TIMEOUT, TqRefreshPlan};
+use super::{FETCH_TIMEOUT, TqRefreshPlan};
 
 use chrono::{TimeZone, Utc};
 
@@ -18,10 +18,69 @@ use crate::commands::agent::tq_session_tasks::SessionTask;
 use crate::commands::agent::types::{Engine, Session, SessionPrContext, SessionStatus};
 
 use super::super::EnrichmentUpdates;
+use super::cache::{BlockerFetchResult, BlockerFetcher};
 use super::{
     PullRequestFetcher, PullRequestKey, SessionEnrichmentCache, SessionTaskMetadata,
     TaskMetadataFetcher, TaskSessionResolver,
 };
+
+impl SessionEnrichmentCache {
+    pub(super) fn with_fetchers(
+        updates: EnrichmentUpdates,
+        fetch_timeout: Duration,
+        task_fetcher: TaskMetadataFetcher,
+        pull_request_fetcher: PullRequestFetcher,
+    ) -> Self {
+        let blocker_fetcher: BlockerFetcher =
+            Arc::new(|_, _| Box::pin(std::future::pending::<Result<BlockerFetchResult, String>>()));
+        Self::with_blocker_fetcher(
+            updates,
+            fetch_timeout,
+            task_fetcher,
+            blocker_fetcher,
+            pull_request_fetcher,
+        )
+    }
+
+    pub(super) fn with_fetchers_and_task_session_resolver(
+        updates: EnrichmentUpdates,
+        fetch_timeout: Duration,
+        task_fetcher: TaskMetadataFetcher,
+        pull_request_fetcher: PullRequestFetcher,
+        task_session_resolver: TaskSessionResolver,
+    ) -> Self {
+        let blocker_fetcher: BlockerFetcher =
+            Arc::new(|_, _| Box::pin(std::future::pending::<Result<BlockerFetchResult, String>>()));
+        Self::with_blocker_fetcher_and_task_session_resolver(
+            updates,
+            fetch_timeout,
+            task_fetcher,
+            task_session_resolver,
+            blocker_fetcher,
+            pull_request_fetcher,
+        )
+    }
+
+    pub(super) fn with_blocker_fetcher(
+        updates: EnrichmentUpdates,
+        fetch_timeout: Duration,
+        task_fetcher: TaskMetadataFetcher,
+        blocker_fetcher: BlockerFetcher,
+        pull_request_fetcher: PullRequestFetcher,
+    ) -> Self {
+        let task_session_resolver: TaskSessionResolver = Arc::new(|_| {
+            Box::pin(async { Err("task session resolver is not configured".to_string()) })
+        });
+        Self::with_blocker_fetcher_and_task_session_resolver(
+            updates,
+            fetch_timeout,
+            task_fetcher,
+            task_session_resolver,
+            blocker_fetcher,
+            pull_request_fetcher,
+        )
+    }
+}
 
 pub(super) fn cache_with_fetchers(
     updates: EnrichmentUpdates,
