@@ -139,6 +139,7 @@ mod tests {
         session.agent_status = Some(AgentStatus {
             kind: "review_pending".to_string(),
             note: "inspect the result".to_string(),
+            set_at: None,
         });
 
         assert_eq!(
@@ -270,6 +271,7 @@ mod tests {
             session.agent_status = Some(AgentStatus {
                 kind: "handoff_required".to_string(),
                 note: "continue elsewhere".to_string(),
+                set_at: None,
             });
         }
 

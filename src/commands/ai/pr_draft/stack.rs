@@ -235,6 +235,7 @@ mod tests {
                 title: "Base change".to_string(),
                 state: PrState::Open,
                 url: "https://github.com/sample-owner/sample-repo/pull/17".to_string(),
+                merged_at: None,
             }))
         }
     }
