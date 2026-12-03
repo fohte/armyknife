@@ -375,31 +375,40 @@ const RELEASED_MIGRATION_PREFIX: [M<'static>; RELEASED_MIGRATION_COUNT] = [
                     BEGIN
                         DELETE FROM agent_review_state WHERE session_id = OLD.session_id;
                     END;"#}),
+    M::up(indoc! {r#"
+        CREATE TABLE IF NOT EXISTS watch_web_until_done_result (
+            id INTEGER PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            outcome TEXT NOT NULL,
+            targets TEXT NOT NULL,
+            occurred_at TEXT NOT NULL,
+            reason TEXT
+        );
+        CREATE INDEX IF NOT EXISTS watch_web_until_done_result_session_id_id
+            ON watch_web_until_done_result (session_id, id);
+        CREATE TRIGGER IF NOT EXISTS watch_web_until_done_result_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM watch_web_until_done_result WHERE session_id = OLD.session_id;
+            END;
+        CREATE TABLE IF NOT EXISTS watch_web_until_done_needs_action (
+            session_id TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS watch_web_until_done_needs_action_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM watch_web_until_done_needs_action WHERE session_id = OLD.session_id;
+            END;"#}),
 ];
 
 #[test]
-fn keeps_released_migration_sequences_unchanged() {
-    let actual_legacy_sequence = MIGRATION_ENTRIES[..LEGACY_RELEASED_PREFIX_COUNT]
-        .iter()
-        .chain(std::iter::once(
-            &MIGRATION_ENTRIES[AGENT_REVIEW_STATE_MIGRATION_INDEX],
-        ))
-        .cloned()
-        .collect::<Vec<_>>();
-    let expected_legacy_sequence = RELEASED_MIGRATION_PREFIX[..LEGACY_RELEASED_PREFIX_COUNT]
-        .iter()
-        .chain(std::iter::once(
-            &RELEASED_MIGRATION_PREFIX[AGENT_REVIEW_STATE_MIGRATION_INDEX],
-        ))
-        .cloned()
-        .collect::<Vec<_>>();
-    let actual = (
-        actual_legacy_sequence,
-        MIGRATION_ENTRIES[..RELEASED_MIGRATION_COUNT].to_vec(),
+fn matches_released_migration_prefix() {
+    assert_eq!(
+        &MIGRATION_ENTRIES[..RELEASED_MIGRATION_COUNT],
+        &RELEASED_MIGRATION_PREFIX[..],
     );
-    let expected = (expected_legacy_sequence, RELEASED_MIGRATION_PREFIX.to_vec());
-
-    assert_eq!(actual, expected);
 }
 
 struct DatabaseFixture {
@@ -1366,8 +1375,8 @@ fn adds_until_done_delivery_tracking_to_version_forty_two_database(
 
 #[rstest]
 #[case::new_database(None, false)]
-#[case::legacy_version_forty_three(Some(LEGACY_RELEASED_MIGRATION_COUNT), true)]
-#[case::released_version_forty_six(Some(RELEASED_MIGRATION_COUNT), false)]
+#[case::legacy_version_forty_three(None, true)]
+#[case::released_version_forty_six(Some(PREVIOUS_RELEASED_MIGRATION_COUNT), false)]
 fn migrates_session_database_after_migration_order_change(
     database_fixture: DatabaseFixture,
     #[case] starting_version: Option<usize>,
@@ -1378,29 +1387,14 @@ fn migrates_session_database_after_migration_order_change(
         mut connection,
     } = database_fixture;
     if legacy_migration_order {
-        Migrations::from_slice(&MIGRATION_ENTRIES[..LEGACY_RELEASED_PREFIX_COUNT])
+        let mut legacy_migrations =
+            RELEASED_MIGRATION_PREFIX[..LEGACY_RELEASED_PREFIX_COUNT].to_vec();
+        legacy_migrations
+            .push(RELEASED_MIGRATION_PREFIX[AGENT_REVIEW_STATE_MIGRATION_INDEX].clone());
+        Migrations::from_slice(&legacy_migrations)
             .to_latest(&mut connection)
-            .expect("pre-review migration schema should be created");
-        connection
-            .execute_batch(indoc! {"
-                CREATE TABLE agent_review_state (
-                    session_id TEXT PRIMARY KEY,
-                    pane_id TEXT NOT NULL,
-                    has_editors INTEGER NOT NULL CHECK (has_editors IN (0, 1)),
-                    shown TEXT
-                );
-                CREATE TRIGGER agent_review_state_delete_session
-                    AFTER DELETE ON sessions
-                    BEGIN
-                        DELETE FROM agent_review_state WHERE session_id = OLD.session_id;
-                    END;
-            "})
-            .expect("legacy review state schema should be created");
-        connection
-            .pragma_update(None, "user_version", LEGACY_RELEASED_MIGRATION_COUNT as i64)
-            .expect("legacy migration version should be stored");
-    }
-    if let Some(starting_version) = starting_version {
+            .expect("legacy version forty-three schema should be created");
+    } else if let Some(starting_version) = starting_version {
         Migrations::from_slice(&MIGRATION_ENTRIES[..starting_version])
             .to_latest(&mut connection)
             .expect("released migration prefix should create the starting schema");
@@ -1464,7 +1458,6 @@ fn migrates_session_database_after_migration_order_change(
         connection
             .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .expect("database migration version should be readable"),
-        current_version() > RELEASED_MIGRATION_COUNT as i64,
     );
 
     assert_eq!(
@@ -1474,7 +1467,6 @@ fn migrates_session_database_after_migration_order_change(
                 true, true, true, true, true, true, true, true, true, true, 0, 0
             ),
             current_version(),
-            true,
         ),
     );
 }
