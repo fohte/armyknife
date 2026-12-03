@@ -681,6 +681,19 @@ function jsonResponse(body: unknown, status = 200) {
   })
 }
 
+function mockJsonResponse(body: unknown, status = 200) {
+  const response = new Response(null, {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+  // Keep mocked body reads in the microtask queue instead of Chromium's networking task queue.
+  Object.defineProperties(response, {
+    json: { value: () => Promise.resolve(body) },
+    text: { value: () => Promise.resolve(JSON.stringify(body)) },
+  })
+  return response
+}
+
 const exampleLaunchDirectory = {
   path: '/Users/example/work/service',
   source: 'repo' as const,
@@ -1902,14 +1915,14 @@ it.each([
       if (
         url === `/api/sessions/fixture-session/messages?around=${message.id}`
       ) {
-        return Promise.resolve(jsonResponse(initialResponse))
+        return Promise.resolve(mockJsonResponse(initialResponse))
       }
       if (url === '/api/sessions/fixture-session/messages?limit=100') {
-        return Promise.resolve(jsonResponse(initialResponse))
+        return Promise.resolve(mockJsonResponse(initialResponse))
       }
       if (url === '/api/sessions/fixture-session/actions') {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             message: true,
             answerQuestion: true,
             permission: { approve: true, reject: true },
@@ -1990,8 +2003,8 @@ it.each([
     }
     const linkedLookupResponse = () =>
       lookupResult === '404 response'
-        ? jsonResponse({ error: 'message_not_found' }, 404)
-        : jsonResponse({ ...latestConversation, messages: [] })
+        ? mockJsonResponse({ error: 'message_not_found' }, 404)
+        : mockJsonResponse({ ...latestConversation, messages: [] })
     let aroundRequestCount = 0
     const reopenedLookup: {
       resolve: ((response: Response) => void) | null
@@ -2016,11 +2029,11 @@ it.each([
         url ===
           '/api/sessions/fixture-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=fixture-digest'
       ) {
-        return Promise.resolve(jsonResponse(latestConversation))
+        return Promise.resolve(mockJsonResponse(latestConversation))
       }
       if (url === '/api/sessions/fixture-session/actions') {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             message: true,
             answerQuestion: true,
             permission: { approve: true, reject: true },
@@ -2180,28 +2193,30 @@ it('clears the missing linked message notice when switching sessions', async () 
       url ===
       '/api/sessions/fixture-first-session/messages?around=fixture-missing-message'
     ) {
-      return Promise.resolve(jsonResponse({ error: 'message_not_found' }, 404))
+      return Promise.resolve(
+        mockJsonResponse({ error: 'message_not_found' }, 404),
+      )
     }
     if (
       url === '/api/sessions/fixture-first-session/messages?limit=100' ||
       url ===
         '/api/sessions/fixture-first-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=first-session-digest'
     ) {
-      return Promise.resolve(jsonResponse(firstConversation))
+      return Promise.resolve(mockJsonResponse(firstConversation))
     }
     if (
       url === '/api/sessions/fixture-second-session/messages?limit=100' ||
       url ===
         '/api/sessions/fixture-second-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=second-session-digest'
     ) {
-      return Promise.resolve(jsonResponse(secondConversation))
+      return Promise.resolve(mockJsonResponse(secondConversation))
     }
     if (
       url === '/api/sessions/fixture-first-session/actions' ||
       url === '/api/sessions/fixture-second-session/actions'
     ) {
       return Promise.resolve(
-        jsonResponse({
+        mockJsonResponse({
           message: true,
           answerQuestion: true,
           permission: { approve: true, reject: true },
@@ -2292,8 +2307,8 @@ it('retries a failed message lookup when the same link is opened again', async (
       aroundRequestCount += 1
       return Promise.resolve(
         aroundRequestCount === 1
-          ? jsonResponse({ error: 'Temporary lookup failure.' }, 503)
-          : jsonResponse({
+          ? mockJsonResponse({ error: 'Temporary lookup failure.' }, 503)
+          : mockJsonResponse({
               messages: [linkedMessage],
               backgroundTasks: [],
               start: 0,
@@ -2306,15 +2321,15 @@ it('retries a failed message lookup when the same link is opened again', async (
       )
     }
     if (url.endsWith('/messages?limit=100')) {
-      return Promise.resolve(jsonResponse(latestResponse))
+      return Promise.resolve(mockJsonResponse(latestResponse))
     }
     if (url.includes('stableDigest=fixture-retry-message-digest')) {
       latestPollCount += 1
-      return Promise.resolve(jsonResponse(latestResponse))
+      return Promise.resolve(mockJsonResponse(latestResponse))
     }
     if (url === '/api/sessions/fixture-session/actions') {
       return Promise.resolve(
-        jsonResponse({
+        mockJsonResponse({
           message: true,
           answerQuestion: true,
           permission: { approve: true, reject: true },
@@ -2333,6 +2348,7 @@ it('retries a failed message lookup when the same link is opened again', async (
     sessions: [session('fixture-session', 'Linked session')],
   })
   await flushAppUpdates()
+  const urlAfterInitialFailure = window.location.search
 
   publishSessions({
     revision: 2,
@@ -2351,6 +2367,7 @@ it('retries a failed message lookup when the same link is opened again', async (
   await flushAppUpdates()
 
   const snapshot = () => ({
+    urlAfterInitialFailure,
     aroundRequestCountAfterPoll,
     latestPollObserved,
     alertAfterPoll,
@@ -2366,6 +2383,7 @@ it('retries a failed message lookup when the same link is opened again', async (
     url: window.location.search,
   })
   expect(snapshot()).toEqual({
+    urlAfterInitialFailure: `?session=fixture-session&message=${linkedMessageId}`,
     aroundRequestCountAfterPoll: 1,
     latestPollObserved: true,
     alertAfterPoll:
@@ -2436,7 +2454,7 @@ it.each([{ mobile: false }, { mobile: true }])(
         '/api/sessions/fixture-session/messages?around=fixture-linked-message'
       ) {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             messages: linkedMessages,
             backgroundTasks: [],
             start: 0,
@@ -2451,7 +2469,7 @@ it.each([{ mobile: false }, { mobile: true }])(
       }
       if (url === '/api/sessions/fixture-session/messages?limit=100') {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             messages: tailMessages,
             backgroundTasks: [],
             start: 80,
@@ -2470,7 +2488,7 @@ it.each([{ mobile: false }, { mobile: true }])(
         '/api/sessions/fixture-session/messages?from=41&limit=100&epoch=fixture-epoch'
       ) {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             messages: gapMessages,
             backgroundTasks: [],
             start: 41,
@@ -2486,7 +2504,7 @@ it.each([{ mobile: false }, { mobile: true }])(
         '/api/sessions/fixture-session/messages?olderCursor=fixture-older-cursor&limit=100&epoch=fixture-epoch'
       ) {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             messages: olderMessages,
             backgroundTasks: [],
             start: 0,
@@ -2505,7 +2523,7 @@ it.each([{ mobile: false }, { mobile: true }])(
         url.includes('stableDigest=fixture-latest-digest')
       ) {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             messages: hasPolledNewMessage
               ? [...tailMessages, ...polledMessages]
               : tailMessages,
@@ -2525,7 +2543,7 @@ it.each([{ mobile: false }, { mobile: true }])(
       }
       if (url === '/api/sessions/fixture-session/actions') {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             message: true,
             answerQuestion: true,
             permission: { approve: true, reject: true },
@@ -2553,6 +2571,7 @@ it.each([{ mobile: false }, { mobile: true }])(
       gap: container.querySelector('.conversation-message-gap')?.textContent,
       backToLatest: container.querySelector('.conversation-back-to-latest')
         ?.textContent,
+      url: window.location.search,
       mobileScreen:
         container
           .querySelector('.agent-watch-shell')
@@ -2568,6 +2587,10 @@ it.each([{ mobile: false }, { mobile: true }])(
     await flushAppUpdates()
     const gapAfterLoadingOlderPage =
       container.querySelector('.conversation-message-gap')?.textContent ?? null
+    const olderMessageIdsAfterLoadingPage = Array.from(
+      container.querySelectorAll('[data-message-id^="fixture-older-"]'),
+      (element) => element.getAttribute('data-message-id'),
+    )
 
     const gap = container.querySelector<HTMLElement>(
       '.conversation-message-gap',
@@ -2673,6 +2696,7 @@ it.each([{ mobile: false }, { mobile: true }])(
     const finalState = () => ({
       landed,
       gapAfterLoadingOlderPage,
+      olderMessageIdsAfterLoadingPage,
       loadedGapMessages,
       afterPoll,
       afterBackToLatest,
@@ -2686,10 +2710,12 @@ it.each([{ mobile: false }, { mobile: true }])(
         highlighted: 'true',
         gap: '39 messages not loaded · they load when you scroll here',
         backToLatest: 'Back to latest ↓',
+        url: '?session=fixture-session&screen=conversation',
         mobileScreen: mobile ? 'conversation' : 'inbox',
       },
       gapAfterLoadingOlderPage:
         '39 messages not loaded · they load when you scroll here',
+      olderMessageIdsAfterLoadingPage: olderMessages.map(({ id }) => id),
       loadedGapMessages: gapMessages.map(({ id }) => id),
       afterPoll: {
         gap: null,
