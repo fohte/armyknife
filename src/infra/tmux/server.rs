@@ -212,6 +212,7 @@ fn parse_pane_process_info_line(
     }
     let pane_pid = fields
         .next()
+        .filter(|pid| !pid.is_empty())
         .ok_or(PaneProcessInfoParseError::MissingPid)?
         .parse()
         .map_err(|_| PaneProcessInfoParseError::InvalidPid)?;
