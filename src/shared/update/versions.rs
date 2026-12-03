@@ -2,12 +2,15 @@ use std::cmp::Ordering;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 
 use anyhow::{Context, Result};
 
 use super::lock::FileLock;
 use crate::shared::dirs;
+
+mod installed;
+
+pub(super) use installed::{files_equal, installed_version, verified_installed_version};
 
 const BIN_NAME: &str = "a";
 const PREVIOUS_VERSIONS_TO_KEEP: usize = 3;
@@ -50,65 +53,6 @@ pub(super) fn versioned_binary_path(root: &Path, version: &str) -> Result<PathBu
     Ok(root
         .join(validate_version(version)?)
         .join(format!("{BIN_NAME}{}", std::env::consts::EXE_SUFFIX)))
-}
-
-pub(super) fn installed_version(executable: &Path) -> Result<String> {
-    let output = crate::shared::command::new(executable)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .output()
-        .with_context(|| {
-            format!(
-                "failed to read installed version from {}",
-                executable.display()
-            )
-        })?;
-    anyhow::ensure!(
-        output.status.success(),
-        "failed to read installed version from {}",
-        executable.display()
-    );
-    let output = String::from_utf8_lossy(&output.stdout);
-    let version = output
-        .split_whitespace()
-        .last()
-        .context("installed binary returned an invalid version string")?;
-    Ok(validate_version(version)?.to_owned())
-}
-
-pub(super) fn verified_installed_version(root: &Path, executable: &Path) -> Result<String> {
-    if let Some(version) = matching_kept_version(root, executable)? {
-        return Ok(version);
-    }
-    installed_version(executable).with_context(|| {
-        format!(
-            "could not verify the installed executable version from {}",
-            executable.display()
-        )
-    })
-}
-
-fn matching_kept_version(root: &Path, executable: &Path) -> Result<Option<String>> {
-    let executable_contents = fs::read(executable).with_context(|| {
-        format!(
-            "failed to read installed executable {}",
-            executable.display()
-        )
-    })?;
-    let mut matched_version = None;
-    for version in stored_versions(root)? {
-        let candidate = versioned_binary_path(root, &version)?;
-        let Ok(candidate_contents) = fs::read(candidate) else {
-            continue;
-        };
-        if candidate_contents == executable_contents {
-            if matched_version.is_some() {
-                return Ok(None);
-            }
-            matched_version = Some(version);
-        }
-    }
-    Ok(matched_version)
 }
 
 pub(super) fn is_kept_executable(root: &Path, executable: &Path) -> Result<bool> {
@@ -216,16 +160,19 @@ pub(super) fn refresh_install_location_version(
         return Ok(());
     }
     let resolved_pending_version = if stored.pending_version.is_some() {
-        let Ok(resolved_version) = resolved_install_location_version(root, &stored) else {
-            return Ok(());
-        };
-        Some(resolved_version)
+        Some(resolved_install_location_version(root, &stored)?)
     } else {
         None
     };
-    let Ok(installed_version) = verified_installed_version(root, &stored.executable) else {
-        return Ok(());
-    };
+    let preferred_version = resolved_pending_version
+        .as_deref()
+        .or(Some(stored.version.as_str()));
+    let installed_version = verified_installed_version(
+        root,
+        &stored.executable,
+        preferred_version,
+        installed_version,
+    )?;
     stored.version = resolved_pending_version
         .filter(|version| version == &installed_version)
         .unwrap_or(installed_version);
@@ -296,13 +243,14 @@ fn resolved_install_location_version(
     };
     let pending_version = validate_version(pending_version)?.to_owned();
     let candidate = versioned_binary_path(root, &pending_version)?;
-    let candidate_contents = fs::read(candidate)?;
-    let installed_contents = match fs::read(&stored.executable) {
-        Ok(contents) => Some(contents),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+    match fs::metadata(&stored.executable) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(validate_version(&stored.version)?.to_owned());
+        }
         Err(error) => return Err(error.into()),
-    };
-    if installed_contents.as_deref() == Some(candidate_contents.as_slice()) {
+    }
+    if installed::files_equal(&stored.executable, &candidate)? {
         Ok(pending_version)
     } else {
         Ok(validate_version(&stored.version)?.to_owned())
@@ -462,7 +410,7 @@ fn sort_versions_descending(versions: &mut Vec<String>) -> Result<()> {
     Ok(())
 }
 
-fn stored_versions(root: &Path) -> Result<Vec<String>> {
+pub(super) fn stored_versions(root: &Path) -> Result<Vec<String>> {
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
