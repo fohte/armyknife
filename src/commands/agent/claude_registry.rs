@@ -22,8 +22,9 @@ struct RegistryEntry {
     pid: u32,
     #[serde(default)]
     name: Option<String>,
-    /// Unix-epoch milliseconds the process started. Used to break ties when
-    /// the same `session_id` shows up in more than one file -- e.g. a
+    /// Unix-epoch milliseconds when Claude wrote this process's registry
+    /// entry. This can be later than the OS process start. Used to break ties
+    /// when the same `session_id` shows up in more than one file -- e.g. a
     /// crashed process's file lingering alongside the file of a later
     /// `claude --resume` of the same session -- by keeping the entry from
     /// the most recently started process instead of whichever `read_dir`
@@ -166,13 +167,15 @@ pub(crate) fn session_id_for_pid(pid: u32) -> Option<String> {
 /// timestamp is consistent with the operating system's PID start time.
 pub(crate) fn session_id_for_live_pid(pid: u32) -> Option<String> {
     let home = crate::shared::dirs::home_dir()?;
+    let process_start_token = crate::infra::process::process_start_time(pid)?;
+    let process_started_at = crate::infra::process::process_started_at(pid)?;
     let resolution =
         TimeDelta::milliseconds(1).max(crate::infra::process::process_start_time_resolution());
-    session_id_for_live_pid_in(
-        &home,
-        pid,
-        crate::infra::process::process_started_at(pid),
-        resolution,
+    let session_id = session_id_for_live_pid_in(&home, pid, Some(process_started_at), resolution)?;
+    retain_session_id_for_pid_start(
+        Some(session_id),
+        &process_start_token,
+        crate::infra::process::process_start_time(pid).as_deref(),
     )
 }
 
@@ -228,6 +231,16 @@ fn registry_start_matches_process(
         return false;
     };
     (earliest..=latest).contains(&registry_started_at)
+}
+
+fn retain_session_id_for_pid_start(
+    session_id: Option<String>,
+    expected_start_token: &str,
+    current_start_token: Option<&str>,
+) -> Option<String> {
+    (current_start_token == Some(expected_start_token))
+        .then_some(session_id)
+        .flatten()
 }
 
 fn has_remote_control_in(home: &Path, pid: u32) -> anyhow::Result<bool> {
@@ -346,6 +359,26 @@ mod tests {
             )
             .as_deref(),
             expected,
+        );
+    }
+
+    #[rstest]
+    #[case::same_process_start("process-start-a", Some("process-start-a"), Some("session-alpha"))]
+    #[case::pid_reused("process-start-a", Some("process-start-b"), None)]
+    #[case::process_exited("process-start-a", None, None)]
+    fn keeps_registry_session_only_for_same_pid_start(
+        #[case] expected_start_token: &str,
+        #[case] current_start_token: Option<&str>,
+        #[case] expected_session_id: Option<&str>,
+    ) {
+        assert_eq!(
+            retain_session_id_for_pid_start(
+                Some("session-alpha".to_string()),
+                expected_start_token,
+                current_start_token,
+            )
+            .as_deref(),
+            expected_session_id,
         );
     }
 
