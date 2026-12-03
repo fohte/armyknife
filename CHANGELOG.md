@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1091](https://github.com/fohte/armyknife/compare/v0.1.1090...v0.1.1091) (2026-12-03)
+
+
+### Features
+
+* **update:** gate updates on a state self-check ([#2637](https://github.com/fohte/armyknife/issues/2637)) ([f89b0ba](https://github.com/fohte/armyknife/commit/f89b0baf3000fe7ea6a1c10130e27c7fcf58cb73))
+
 ## [0.1.1090](https://github.com/fohte/armyknife/compare/v0.1.1089...v0.1.1090) (2026-12-03)
 
 
