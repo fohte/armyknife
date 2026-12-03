@@ -120,8 +120,11 @@ jobs:
         if: steps.lefthook.outcome == 'failure'
         run: exit 1
 
-      - name: Regenerate config schema
-        run: cargo run -p config-schema-gen -- docs/config-schema.json
+      - name: Check config schema
+        run: |
+          generated_schema="$(mktemp)"
+          cargo run -p config-schema-gen -- "$generated_schema"
+          diff -u docs/config-schema.json "$generated_schema"
       - name: Run Rust Clippy
         if: ${{ !cancelled() && steps.lefthook.outcome != 'skipped' }}
         run: cargo clippy --all-targets -- -D warnings
