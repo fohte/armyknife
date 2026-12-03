@@ -153,9 +153,9 @@ async fn close_worktree_with<P, F>(
     context: WorktreeCloseContext<'_>,
     refuse_current_session: bool,
     prepare: impl Future<Output = Result<P>>,
-    mut validate_session: impl FnMut(&Session, bool, Option<&str>) -> Result<()>,
-    mut load_session: impl FnMut(&str) -> Result<Option<Session>>,
-    mut close_session: impl FnMut(&Session, bool, Option<&str>) -> Result<()>,
+    validate_session: impl FnMut(&Session, bool, Option<&str>) -> Result<()>,
+    load_session: impl FnMut(&str) -> Result<Option<Session>>,
+    close_session: impl FnMut(&Session, bool, Option<&str>) -> Result<()>,
     remove_worktree: impl FnOnce(P) -> F,
 ) -> Result<()>
 where

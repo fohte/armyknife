@@ -6487,7 +6487,7 @@ it.each([
     }
     expect(initialFailure).toEqual({
       error: null,
-      toast: `Close failedSession with retained worktree${summary}Close and keep worktreeRetryDetails`,
+      toast: `Close failedSession with retained worktree${summary}Close anywayKeep worktreeDiscard changes…RetryDetails`,
     })
     await act(async () => {
       container
@@ -6507,7 +6507,7 @@ it.each([
     expect(closeRetrySnapshot()).toEqual({
       initialFailure: {
         error: null,
-        toast: `Close failedSession with retained worktree${summary}Close and keep worktreeRetryDetails`,
+        toast: `Close failedSession with retained worktree${summary}Close anywayKeep worktreeDiscard changes…RetryDetails`,
       },
       closeBodies: [
         {
@@ -6977,10 +6977,11 @@ it('offers retry and terminal access when a process blocks discard', async () =>
       'Did not delete worktreeReview sample process guardRunning in the worktree: 23456 (sample-server). Stop it, then Retry.RetryOpen in terminal',
     actions: ['Retry', 'Open in terminal'],
     closeBodies: [
-      { keepWorktree: false, stopAndClose: true },
+      { keepWorktree: false, stopAndClose: true, closeChildren: false },
       {
         keepWorktree: false,
         stopAndClose: true,
+        closeChildren: false,
         discard: {
           path: '/worktrees/sample-process-guard',
           branch: 'feature/sample-process-guard',
@@ -7077,8 +7078,8 @@ it('offers a keep-worktree retry after a non-Done session close fails', async ()
         'Close failedAnswer a questionLeft in the worktree: branch not mergedClose anywayKeep worktreeDiscard changes…RetryDetails',
     },
     closeBodies: [
-      { keepWorktree: false, stopAndClose: true },
-      { keepWorktree: true, stopAndClose: true },
+      { keepWorktree: false, stopAndClose: true, closeChildren: false },
+      { keepWorktree: true, stopAndClose: true, closeChildren: false },
     ],
   })
 })
@@ -7492,7 +7493,7 @@ it('confirms closing a non-Done session from the Inbox shortcut', async () => {
           ? (JSON.parse(init.body) as unknown)
           : null,
       ),
-  ).toEqual([{ keepWorktree: false, stopAndClose: true }])
+  ).toEqual([{ keepWorktree: false, stopAndClose: true, closeChildren: false }])
 })
 
 it('cancels closing a non-Done session with Escape', () => {

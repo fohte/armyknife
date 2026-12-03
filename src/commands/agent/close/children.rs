@@ -205,10 +205,10 @@ where
     Ok(())
 }
 
-pub(super) fn include_closed_children_context(
-    result: Result<()>,
+pub(super) fn include_closed_children_context<T>(
+    result: Result<T>,
     closed_children: &[String],
-) -> Result<()> {
+) -> Result<T> {
     match result {
         Err(error) if !closed_children.is_empty() => Err(error.context(format!(
             "Child sessions no longer living before failure: {}",
@@ -550,7 +550,8 @@ mod tests {
                 .into_iter()
                 .map(|child| child.session_id)
                 .collect::<Vec<_>>()
-        });
+        })
+        .map_err(|error| error.to_string());
 
         assert_eq!(
             (
