@@ -42,6 +42,7 @@ pub(super) mod permission_notification;
 mod permission_request;
 mod permission_retry;
 mod prompt_skill;
+pub(crate) mod self_check;
 mod session_env;
 mod session_lifecycle;
 mod session_metadata;
