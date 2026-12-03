@@ -151,8 +151,8 @@ impl SessionEnrichmentCache {
             pull_requests: Arc::new(RefreshingCache::new(
                 updates.clone(),
                 fetch_timeout,
-                Some(CACHE_TTL),
-                Some(FAILED_RETRY_INTERVAL),
+                None,
+                None,
             )),
             task_fetcher,
             blocker_fetcher,
@@ -306,6 +306,7 @@ impl SessionEnrichmentCache {
                     })
                     .await;
                 self.blockers.invalidate(true).await;
+                self.pull_requests.invalidate(true).await;
                 self.tq.updates.notify();
             }
             TqEvent::Change(
@@ -326,6 +327,9 @@ impl SessionEnrichmentCache {
                 self.blockers
                     .invalidate_keys(&task_ids_from_tq_event(event))
                     .await;
+                if event.resource == TqChangeResource::Github {
+                    self.pull_requests.invalidate(false).await;
+                }
                 self.tq.updates.notify();
             }
             TqEvent::Change(TqChangeEvent {
@@ -1475,6 +1479,99 @@ mod tests {
         assert_eq!(
             (notified, calls.load(Ordering::SeqCst)),
             (should_invalidate, if should_invalidate { 2 } else { 1 }),
+        );
+    }
+
+    #[rstest]
+    #[case::connected(TqEvent::Connected)]
+    #[case::github(tq_change(TqChangeResource::Github))]
+    #[tokio::test]
+    async fn pull_request_cache_refreshes_after_connected_or_github_event(#[case] event: TqEvent) {
+        let updates = EnrichmentUpdates::new();
+        let mut receiver = updates.subscribe();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let fetch_calls = Arc::clone(&calls);
+        let pull_request_fetcher: PullRequestFetcher = Arc::new(move |_, _| {
+            let call = fetch_calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                let mut progress = head_info(17);
+                progress.pull_request.title = if call == 0 {
+                    "Before event".to_string()
+                } else {
+                    "After event".to_string()
+                };
+                Ok(HashMap::from([(
+                    branch_key("feature/example"),
+                    Some(progress),
+                )]))
+            })
+        });
+        let task_fetcher: TaskMetadataFetcher =
+            Arc::new(|_, previous, _| Box::pin(async move { Ok(previous) }));
+        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let session = session_with_branch("session-a");
+
+        let _ = cache
+            .pull_requests(
+                std::slice::from_ref(&session),
+                &SessionTaskMetadata::default(),
+            )
+            .await;
+        wait_for_refresh(&mut receiver).await;
+        let before_event = cache
+            .pull_requests(
+                std::slice::from_ref(&session),
+                &SessionTaskMetadata::default(),
+            )
+            .await;
+
+        cache.apply_tq_event(&event).await;
+        let _ = receiver.changed().await;
+        let stale_after_event = cache
+            .pull_requests(
+                std::slice::from_ref(&session),
+                &SessionTaskMetadata::default(),
+            )
+            .await;
+        wait_for_refresh(&mut receiver).await;
+        let refreshed_after_event = cache
+            .pull_requests(
+                std::slice::from_ref(&session),
+                &SessionTaskMetadata::default(),
+            )
+            .await;
+
+        let mut before_progress = head_info(17);
+        before_progress.pull_request.title = "Before event".to_string();
+        let mut after_progress = head_info(17);
+        after_progress.pull_request.title = "After event".to_string();
+        let expected_before = HashMap::from([(
+            "session-a".to_string(),
+            vec![SessionPullRequestInfo {
+                owner: "example-owner".to_string(),
+                repo: "example-repository".to_string(),
+                progress: before_progress,
+                from_cwd_branch: true,
+            }],
+        )]);
+        let expected_after = HashMap::from([(
+            "session-a".to_string(),
+            vec![SessionPullRequestInfo {
+                owner: "example-owner".to_string(),
+                repo: "example-repository".to_string(),
+                progress: after_progress,
+                from_cwd_branch: true,
+            }],
+        )]);
+
+        assert_eq!(
+            (
+                before_event,
+                stale_after_event,
+                refreshed_after_event,
+                calls.load(Ordering::SeqCst),
+            ),
+            (expected_before.clone(), expected_before, expected_after, 2),
         );
     }
 

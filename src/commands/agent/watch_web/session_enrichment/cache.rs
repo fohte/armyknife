@@ -924,7 +924,7 @@ mod tests {
     #[case::merged(PrState::Merged)]
     #[case::closed(PrState::Closed)]
     #[tokio::test(start_paused = true)]
-    async fn terminal_pull_requests_are_not_refreshed(
+    async fn pull_requests_are_not_refreshed_after_ttl_expiry(
         #[case] state: PrState,
         updates_and_receiver: (EnrichmentUpdates, watch::Receiver<()>),
     ) {
@@ -984,42 +984,46 @@ mod tests {
             .await;
         wait_for_refresh(&mut receiver).await;
         tokio::time::advance(super::super::CACHE_TTL + Duration::from_secs(1)).await;
-        let _ = cache
+        let after_ttl = cache
             .pull_requests(&[session_a.clone(), session_b.clone()], &task_metadata)
             .await;
-        wait_for_refresh(&mut receiver).await;
         let refreshed = cache
             .pull_requests(&[session_a.clone(), session_b.clone()], &task_metadata)
             .await;
+        let cache_state = cache.pull_requests.state.lock().await;
+        let refresh_intervals = (cache_state.cache_ttl, cache_state.failed_retry_after);
         let mut expected_a_progress =
             head_info(17, "Terminal change", "https://example.test/terminal");
         expected_a_progress.pull_request.state = state;
-        let mut expected_b_progress =
-            head_info(17, "Terminal change", "https://example.test/terminal");
-        expected_b_progress.pull_request.state = PrState::Merged;
+        let expected_b_progress = head_info(17, "Terminal change", "https://example.test/terminal");
+        let expected = HashMap::from([
+            (
+                "session-a".to_string(),
+                vec![session_pull_request(&session_a, expected_a_progress)],
+            ),
+            (
+                "session-b".to_string(),
+                vec![session_pull_request(&session_b, expected_b_progress)],
+            ),
+        ]);
 
         assert_eq!(
             (
+                after_ttl,
                 refreshed,
                 calls.load(Ordering::SeqCst),
                 scopes.lock().unwrap().clone(),
+                refresh_intervals,
             ),
             (
-                HashMap::from([
-                    (
-                        "session-a".to_string(),
-                        vec![session_pull_request(&session_a, expected_a_progress)],
-                    ),
-                    (
-                        "session-b".to_string(),
-                        vec![session_pull_request(&session_b, expected_b_progress)],
-                    ),
-                ]),
-                2,
-                vec![
-                    HashSet::from(["branch-a".to_string(), "branch-b".to_string()]),
-                    HashSet::from(["branch-b".to_string()]),
-                ],
+                expected.clone(),
+                expected,
+                1,
+                vec![HashSet::from([
+                    "branch-a".to_string(),
+                    "branch-b".to_string()
+                ])],
+                (None, None),
             )
         );
     }
