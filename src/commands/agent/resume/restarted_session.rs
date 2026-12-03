@@ -235,6 +235,7 @@ mod tests {
     #[rstest]
     #[case::stopped_agent_forces_respawn_after_deadline(
         true,
+        "nvim",
         2,
         vec![Duration::from_millis(250)],
         vec![(Duration::from_millis(250), false)],
@@ -243,14 +244,25 @@ mod tests {
     )]
     #[case::missing_agent_preserves_the_busy_pane_guard(
         false,
+        "nvim",
         1,
         Vec::new(),
         Vec::new(),
         Err(RespawnError::PaneBusy("nvim".to_owned())),
         Vec::new(),
     )]
+    #[case::missing_agent_respawns_from_shell_prompt(
+        false,
+        "zsh",
+        2,
+        Vec::new(),
+        Vec::new(),
+        Ok("%17".to_owned()),
+        vec!["%17".to_owned()],
+    )]
     fn restart_only_forces_respawn_after_stopping_the_agent(
         #[case] agent_was_stopped: bool,
+        #[case] pane_command: &str,
         #[case] expected_binding_reads: usize,
         #[case] expected_waits: Vec<Duration>,
         #[case] event_results: Vec<(Duration, bool)>,
@@ -274,7 +286,7 @@ mod tests {
             },
             || {
                 command_reads += 1;
-                Some("nvim".to_owned())
+                Some(pane_command.to_owned())
             },
             Duration::from_millis(250),
             || start + elapsed.get(),
