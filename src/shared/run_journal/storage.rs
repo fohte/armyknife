@@ -108,6 +108,7 @@ fn append_entry_with_limit(path: &Path, entry: &JournalEntry<'_>, max_size: usiz
     let Ok(mut journal) = OpenOptions::new().create(true).append(true).open(path) else {
         return false;
     };
+    // Truncating after a short write under LOCK_SH could erase another writer's row.
     matches!(journal.write(&line), Ok(written) if written == line.len())
 }
 

@@ -94,7 +94,7 @@ fn start_with_config(
 
 /// Records a successful command exit if a release run was started.
 pub fn finish_success() {
-    finish_with_active(JournalResult::Ok, None, false, 0, true);
+    finish_with_active(JournalResult::Ok, None, false, 0);
 }
 
 /// Records an error command exit if a release run was started.
@@ -109,13 +109,10 @@ pub fn finish_error_with_exit_code(error: &Error, code: i32) {
 
 /// Records a panic command exit if a release run was started.
 pub fn finish_panic(message: &str) {
-    finish_with_active(
-        JournalResult::Panic,
-        Some(message.to_owned()),
-        false,
-        PANIC_EXIT_CODE,
-        true,
-    );
+    let Some(active_run) = ACTIVE_RUN.get() else {
+        return;
+    };
+    finish_panic_with_state(active_run, message);
 }
 
 /// Records an intentional process exit before `std::process::exit` skips destructors.
@@ -154,18 +151,20 @@ fn finish_with_active(
     error: Option<String>,
     is_network_error: bool,
     exit_code: i32,
-    consume: bool,
 ) {
     let Some(active_run) = ACTIVE_RUN.get() else {
         return;
     };
+    finish_with_state(active_run, result, error, is_network_error, exit_code);
+}
+
+fn finish_panic_with_state(active_run: &Mutex<Option<RunMetadata>>, message: &str) {
     finish_with_state(
         active_run,
-        result,
-        error,
-        is_network_error,
-        exit_code,
-        consume,
+        JournalResult::Panic,
+        Some(message.to_owned()),
+        false,
+        PANIC_EXIT_CODE,
     );
 }
 
@@ -176,7 +175,6 @@ fn finish_error_with_state(active_run: &Mutex<Option<RunMetadata>>, error: &Erro
         Some(error.to_string()),
         is_network_error(error),
         exit_code,
-        true,
     );
 }
 
@@ -186,18 +184,11 @@ fn finish_exit_code_with_active(active_run: &Mutex<Option<RunMetadata>>, code: i
     } else {
         JournalResult::Exit
     };
-    finish_with_state(active_run, result, None, false, code, true);
+    finish_with_state(active_run, result, None, false, code);
 }
 
 fn finish_usage_with_active(active_run: &Mutex<Option<RunMetadata>>, exit_code: i32) {
-    finish_with_state(
-        active_run,
-        JournalResult::Usage,
-        None,
-        false,
-        exit_code,
-        true,
-    );
+    finish_with_state(active_run, JournalResult::Usage, None, false, exit_code);
 }
 
 fn record_exec_handoff_with_state(active_run: &Mutex<Option<RunMetadata>>) {
@@ -226,16 +217,11 @@ fn finish_with_state(
     error: Option<String>,
     is_network_error: bool,
     exit_code: i32,
-    consume: bool,
 ) {
     let Ok(mut active_run) = active_run.lock() else {
         return;
     };
-    let metadata = if consume {
-        active_run.take()
-    } else {
-        active_run.as_ref().cloned()
-    };
+    let metadata = active_run.take();
     let Some(metadata) = metadata else {
         return;
     };
@@ -316,9 +302,9 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        JournalResult, PANIC_EXIT_CODE, error_fingerprint, finish_error_with_state,
-        finish_exit_code_with_active, finish_usage_with_active, finish_with_state,
-        is_network_error, record_exec_handoff_with_state, start_with_config,
+        PANIC_EXIT_CODE, error_fingerprint, finish_error_with_state, finish_exit_code_with_active,
+        finish_panic_with_state, finish_usage_with_active, is_network_error,
+        record_exec_handoff_with_state, start_with_config,
     };
 
     #[fixture]
@@ -519,14 +505,7 @@ mod tests {
         let state_dir = tempdir.path().to_path_buf();
         let active_run = Mutex::new(None);
         start_with_config(&active_run, "sample inspect", true, Some(state_dir.clone()));
-        finish_with_state(
-            &active_run,
-            JournalResult::Panic,
-            Some("sample panic".to_owned()),
-            false,
-            PANIC_EXIT_CODE,
-            true,
-        );
+        finish_panic_with_state(&active_run, "sample panic");
 
         assert_eq!(
             journal_entries(&state_dir),
