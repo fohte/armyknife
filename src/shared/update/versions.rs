@@ -76,8 +76,21 @@ pub(super) fn installed_version(executable: &Path) -> Result<String> {
     Ok(validate_version(version)?.to_owned())
 }
 
+pub(super) fn is_kept_executable(root: &Path, executable: &Path) -> Result<bool> {
+    let canonical_root = match fs::canonicalize(root) {
+        Ok(path) => path,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to resolve {}", root.display()));
+        }
+    };
+    let canonical_executable = fs::canonicalize(executable)
+        .with_context(|| format!("failed to resolve {}", executable.display()))?;
+    Ok(canonical_executable.starts_with(canonical_root))
+}
+
 pub(super) fn install_location(root: &Path, running_executable: &Path) -> Result<InstallLocation> {
-    if !running_executable.starts_with(root) {
+    if !is_kept_executable(root, running_executable)? {
         return Ok(InstallLocation {
             executable: running_executable.to_owned(),
             version: None,
@@ -87,14 +100,14 @@ pub(super) fn install_location(root: &Path, running_executable: &Path) -> Result
     let path = root.join(INSTALL_LOCATION_FILE);
     let contents = fs::read(&path).with_context(|| {
         format!(
-            "failed to read the installed executable location from {}; run `a update` from the installed binary first",
+            "failed to read the installed executable location from {}; run any command once with the installed `a` executable to record its path",
             path.display()
         )
     })?;
     let stored: StoredInstallLocation =
         serde_json::from_slice(&contents).context("installed executable location is invalid")?;
     anyhow::ensure!(
-        stored.executable.is_absolute() && !stored.executable.starts_with(root),
+        stored.executable.is_absolute() && !is_kept_executable(root, &stored.executable)?,
         "installed executable location is invalid"
     );
     let version = match stored.pending_version {
@@ -354,8 +367,8 @@ mod tests {
     use rstest::rstest;
 
     use super::{
-        UpdateLock, copy_executable_atomically, install_location, prune_versions,
-        record_pending_install_location, retained_versions, validate_version,
+        UpdateLock, copy_executable_atomically, install_location, is_kept_executable,
+        prune_versions, record_pending_install_location, retained_versions, validate_version,
         versioned_binary_path,
     };
 
@@ -393,6 +406,49 @@ mod tests {
             (location.executable, location.version),
             (installed, Some(expected_version.to_string())),
         );
+    }
+
+    #[test]
+    fn explains_how_to_record_a_missing_install_location() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("versions");
+        let kept = versioned_binary_path(&root, "1.2.2").unwrap();
+        fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        fs::write(&kept, b"kept").unwrap();
+        let metadata_path = root.join(".install-location.json");
+
+        let error = install_location(&root, &kept)
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default()
+            .replace(
+                &metadata_path.to_string_lossy().to_string(),
+                "<metadata-path>",
+            );
+
+        assert_eq!(
+            error,
+            "failed to read the installed executable location from <metadata-path>; run any command once with the installed `a` executable to record its path",
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn detects_kept_executable_under_a_symlinked_state_directory() {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("state");
+        let root = state.join("versions").join("target");
+        let kept = versioned_binary_path(&root, "1.2.2").unwrap();
+        fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        fs::write(&kept, b"kept").unwrap();
+        let state_alias = directory.path().join("state-alias");
+        symlink(&state, &state_alias).unwrap();
+        let alias_root = state_alias.join("versions").join("target");
+        let alias_kept = versioned_binary_path(&alias_root, "1.2.2").unwrap();
+
+        assert_eq!(is_kept_executable(&alias_root, &alias_kept).unwrap(), true);
     }
 
     fn write_version(root: &Path, version: &str) {
