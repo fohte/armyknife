@@ -231,7 +231,7 @@ pub(super) fn exec_replacement(
         initial_identity,
         args,
         |path, args, extra_env| {
-            crate::shared::run_journal::finish_before_exec();
+            crate::shared::run_journal::record_exec_handoff();
             Err(process::exec_replace_with_env(path, args, extra_env))
         },
     )

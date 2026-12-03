@@ -11,6 +11,8 @@ use serde::Serialize;
 const MAX_JOURNAL_SIZE: usize = 1024 * 1024;
 const MAX_LINE_SIZE: usize = 4096;
 const MAX_FINGERPRINT_SIZE: usize = 2048;
+#[cfg(unix)]
+const JOURNAL_LOCK_ATTEMPTS: usize = 5;
 
 static ACTIVE_RUN: OnceLock<Mutex<Option<RunMetadata>>> = OnceLock::new();
 static DOUBLE_QUOTED_RE: Lazy<Regex> = lazy_regex!(r#""(?:\\.|[^"\\])*""#);
@@ -117,12 +119,12 @@ pub fn finish_exit_code(code: i32) {
     finish_exit_code_with_active(active_run, code);
 }
 
-/// Exec replaces the process image before main can record its completion.
-pub fn finish_before_exec() {
+/// Records a handoff result because exec replaces the process before main can record completion.
+pub fn record_exec_handoff() {
     let Some(active_run) = ACTIVE_RUN.get() else {
         return;
     };
-    finish_with_state(active_run, "ok", None, false, None, false);
+    record_exec_handoff_with_state(active_run);
 }
 
 /// Keeps invalid CLI input separate from command failures during rollback analysis.
@@ -152,6 +154,7 @@ fn finish_with_active(
     };
     finish_with_state(
         active_run,
+        "finish",
         result,
         error,
         is_network_error,
@@ -167,6 +170,7 @@ fn finish_error_with_state(
 ) {
     finish_with_state(
         active_run,
+        "finish",
         "error",
         Some(error.to_string()),
         is_network_error(error),
@@ -177,15 +181,28 @@ fn finish_error_with_state(
 
 fn finish_exit_code_with_active(active_run: &Mutex<Option<RunMetadata>>, code: i32) {
     let result = if code == 0 { "ok" } else { "error" };
-    finish_with_state(active_run, result, None, false, Some(code), true);
+    finish_with_state(active_run, "finish", result, None, false, Some(code), true);
 }
 
 fn finish_usage_with_active(active_run: &Mutex<Option<RunMetadata>>, exit_code: i32) {
-    finish_with_state(active_run, "usage", None, false, Some(exit_code), true);
+    finish_with_state(
+        active_run,
+        "finish",
+        "usage",
+        None,
+        false,
+        Some(exit_code),
+        true,
+    );
+}
+
+fn record_exec_handoff_with_state(active_run: &Mutex<Option<RunMetadata>>) {
+    finish_with_state(active_run, "finish", "handoff", None, false, None, false);
 }
 
 fn finish_with_state(
     active_run: &Mutex<Option<RunMetadata>>,
+    event: &'static str,
     result: &'static str,
     error: Option<String>,
     is_network_error: bool,
@@ -209,7 +226,7 @@ fn finish_with_state(
         &metadata.journal_path,
         &entry(
             &metadata,
-            "finish",
+            event,
             Some(result),
             exit_code,
             fingerprint,
@@ -426,8 +443,17 @@ impl JournalLock {
         {
             use std::os::fd::AsRawFd;
             // SAFETY: `file` remains open for the lifetime of the lock.
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-                return None;
+            for attempt in 0..JOURNAL_LOCK_ATTEMPTS {
+                if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                    return Some(Self(file));
+                }
+                let error = std::io::Error::last_os_error();
+                if error.kind() != std::io::ErrorKind::WouldBlock
+                    || attempt + 1 == JOURNAL_LOCK_ATTEMPTS
+                {
+                    return None;
+                }
+                std::thread::yield_now();
             }
         }
         Some(Self(file))
@@ -459,7 +485,8 @@ mod tests {
 
     use super::{
         JournalLock, RunMetadata, append_entry_with_limit, entry, error_fingerprint,
-        finish_error_with_state, finish_usage_with_active, is_network_error, start_with_config,
+        finish_error_with_state, finish_usage_with_active, is_network_error,
+        record_exec_handoff_with_state, start_with_config,
     };
 
     #[fixture]
@@ -473,6 +500,23 @@ mod tests {
             version: "0.0.0".to_owned(),
             journal_path: state_dir.path().join("run-journal.jsonl"),
         }
+    }
+
+    fn journal_entries(state_dir: &std::path::Path) -> Vec<Value> {
+        let mut entries = fs::read_to_string(state_dir.join("run-journal.jsonl"))
+            .expect("journal should be readable")
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).expect("each row should be JSON"))
+            .collect::<Vec<_>>();
+        for entry in &mut entries {
+            let entry = entry
+                .as_object_mut()
+                .expect("journal row should be an object");
+            entry.insert("pid".to_owned(), json!(0));
+            entry.insert("timestamp_ms".to_owned(), json!(0));
+            entry.insert("version".to_owned(), json!("<version>"));
+        }
+        entries
     }
 
     #[rstest]
@@ -528,19 +572,7 @@ mod tests {
         let error = anyhow::anyhow!("request failed 404 at /example/cache");
         finish_error_with_state(&active_run, &error, Some(2));
 
-        let mut actual = fs::read_to_string(state_dir.join("run-journal.jsonl"))
-            .expect("journal should be readable")
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).expect("each row should be JSON"))
-            .collect::<Vec<_>>();
-        for row in &mut actual {
-            let row = row
-                .as_object_mut()
-                .expect("journal row should be an object");
-            row.insert("pid".to_owned(), json!(0));
-            row.insert("timestamp_ms".to_owned(), json!(0));
-            row.insert("version".to_owned(), json!("<version>"));
-        }
+        let actual = journal_entries(&state_dir);
 
         assert_eq!(
             actual,
@@ -574,25 +606,65 @@ mod tests {
     }
 
     #[rstest]
+    fn records_exec_handoff_and_failed_exec_outcomes(tempdir: TempDir) {
+        let state_dir = tempdir.path().to_path_buf();
+        let active_run = Mutex::new(None);
+        start_with_config(&active_run, "sample exec", true, Some(state_dir.clone()));
+        record_exec_handoff_with_state(&active_run);
+        let error = anyhow::anyhow!("exec failed for /example/tool");
+        finish_error_with_state(&active_run, &error, Some(1));
+
+        assert_eq!(
+            journal_entries(&state_dir),
+            vec![
+                json!({
+                    "schema_version": 1,
+                    "event": "start",
+                    "pid": 0,
+                    "version": "<version>",
+                    "command": "sample exec",
+                    "timestamp_ms": 0,
+                    "result": null,
+                    "exit_code": null,
+                    "error_fingerprint": null,
+                    "is_network_error": null,
+                }),
+                json!({
+                    "schema_version": 1,
+                    "event": "finish",
+                    "pid": 0,
+                    "version": "<version>",
+                    "command": "sample exec",
+                    "timestamp_ms": 0,
+                    "result": "handoff",
+                    "exit_code": null,
+                    "error_fingerprint": null,
+                    "is_network_error": false,
+                }),
+                json!({
+                    "schema_version": 1,
+                    "event": "finish",
+                    "pid": 0,
+                    "version": "<version>",
+                    "command": "sample exec",
+                    "timestamp_ms": 0,
+                    "result": "error",
+                    "exit_code": 1,
+                    "error_fingerprint": "exec failed for <path>",
+                    "is_network_error": false,
+                }),
+            ],
+        );
+    }
+
+    #[rstest]
     fn records_cli_usage_separately_from_command_errors(tempdir: TempDir) {
         let state_dir = tempdir.path().to_path_buf();
         let active_run = Mutex::new(None);
         start_with_config(&active_run, "cli-parse", true, Some(state_dir.clone()));
         finish_usage_with_active(&active_run, 2);
 
-        let mut actual = fs::read_to_string(state_dir.join("run-journal.jsonl"))
-            .expect("journal should be readable")
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).expect("each row should be JSON"))
-            .collect::<Vec<_>>();
-        for row in &mut actual {
-            let row = row
-                .as_object_mut()
-                .expect("journal row should be an object");
-            row.insert("pid".to_owned(), json!(0));
-            row.insert("timestamp_ms".to_owned(), json!(0));
-            row.insert("version".to_owned(), json!("<version>"));
-        }
+        let actual = journal_entries(&state_dir);
 
         assert_eq!(
             actual,
@@ -653,28 +725,29 @@ mod tests {
     #[rstest]
     fn rotates_old_rows_and_keeps_the_recent_valid_row(tempdir: TempDir) {
         let old = metadata(&tempdir, "sample old");
-        let recent = metadata(&tempdir, "sample recent");
-        let current = metadata(&tempdir, "sample current");
-        let recent_line = [
-            serde_json::to_vec(&entry(
-                &recent,
-                "finish",
-                Some("ok"),
-                None,
-                None,
-                Some(false),
-            ))
-            .expect("recent row should serialize"),
-            vec![b'\n'],
-        ]
-        .concat();
+        let history_rows = (0..5)
+            .map(|index| {
+                let history = metadata(&tempdir, &format!("sample row {index}"));
+                [
+                    serde_json::to_vec(&entry(&history, "start", None, None, None, None))
+                        .expect("history row should serialize"),
+                    vec![b'\n'],
+                ]
+                .concat()
+            })
+            .collect::<Vec<_>>();
+        let recent_line = history_rows
+            .last()
+            .cloned()
+            .expect("history should have a recent row");
+        let current = metadata(&tempdir, "sample row 5");
         let current_entry = entry(&current, "start", None, None, None, None);
         let current_line = [
             serde_json::to_vec(&current_entry).expect("new row should serialize"),
             vec![b'\n'],
         ]
         .concat();
-        let existing = recent_line.repeat(5);
+        let existing = history_rows.concat();
         fs::write(&old.journal_path, existing).expect("old rows should be written");
         let max_size = recent_line.len() * 4;
 
