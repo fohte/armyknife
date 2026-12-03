@@ -83,6 +83,11 @@ pub struct AgentConfig {
     #[serde(default)]
     pub unreported_stop_notification: Option<String>,
 
+    /// Message template sent to the delegator when a delegate turn fails.
+    /// Supports `{session_id}` and `{error}`. When unset, no notification is sent.
+    #[serde(default)]
+    pub failed_stop_notification: Option<String>,
+
     /// Instruction returned by the Stop hook when it blocks a session.
     /// At least one status must be configured.
     #[serde(default)]

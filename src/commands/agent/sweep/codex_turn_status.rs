@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use super::super::codex_steer::{Client, LatestTurnStatusRead};
 use super::super::store;
 use super::super::tmux_sync::TmuxStatusSyncer;
-use super::super::types::{Engine, SessionStatus, TmuxInfo};
+use super::super::types::{Engine, Session, SessionStatus, TmuxInfo};
 
 #[derive(Default)]
 struct AppServerTurnStatusReader {
@@ -98,7 +98,7 @@ pub(super) fn mark_finished_codex_sessions<T: TmuxStatusSyncer>(
     let mut reader = AppServerTurnStatusReader::default();
     let pane_liveness = RefCell::new(SweepPaneLiveness::default());
     let tasks_dir = super::super::bg_tasks::tasks_dir()?;
-    mark_finished_codex_sessions_with_probe(
+    mark_finished_codex_sessions_with_probe_and_notify(
         sessions_dir,
         syncer,
         dry_run,
@@ -129,6 +129,7 @@ pub(super) fn mark_finished_codex_sessions<T: TmuxStatusSyncer>(
                 }
             },
         },
+        super::super::failed_stop_notification::notify_codex_failed_session,
     )
 }
 
@@ -143,7 +144,29 @@ where
     T: TmuxStatusSyncer,
     F: FnMut(&str) -> Result<Option<(String, Option<String>)>>,
 {
-    mark_finished_codex_sessions_with_probe(
+    mark_finished_codex_sessions_with_reader_and_notify(
+        sessions_dir,
+        syncer,
+        dry_run,
+        read_latest_turn_status_and_error_message,
+        |_| {},
+    )
+}
+
+#[cfg(test)]
+fn mark_finished_codex_sessions_with_reader_and_notify<T, F, N>(
+    sessions_dir: &Path,
+    syncer: &T,
+    dry_run: bool,
+    mut read_latest_turn_status_and_error_message: F,
+    notify_failed: N,
+) -> Result<CodexTurnUpdates>
+where
+    T: TmuxStatusSyncer,
+    F: FnMut(&str) -> Result<Option<(String, Option<String>)>>,
+    N: FnMut(&Session),
+{
+    mark_finished_codex_sessions_with_probe_and_notify(
         sessions_dir,
         syncer,
         dry_run,
@@ -156,16 +179,18 @@ where
             },
             pane_exists: |_: &TmuxInfo| Ok(false),
             pane_exists_after_probe: |_: &TmuxInfo| Ok(false),
-            has_pending_bg_run: |_: &super::super::types::Session| false,
+            has_pending_bg_run: |_: &Session| false,
         },
+        notify_failed,
     )
 }
 
+#[cfg(test)]
 fn mark_finished_codex_sessions_with_probe<T, F, P, Q, H>(
     sessions_dir: &Path,
     syncer: &T,
     dry_run: bool,
-    mut orphan_probe: CodexOrphanProbe<F, P, Q, H>,
+    orphan_probe: CodexOrphanProbe<F, P, Q, H>,
 ) -> Result<CodexTurnUpdates>
 where
     T: TmuxStatusSyncer,
@@ -173,6 +198,30 @@ where
     P: FnMut(&TmuxInfo) -> Result<bool>,
     Q: FnMut(&TmuxInfo) -> Result<bool>,
     H: FnMut(&super::super::types::Session) -> bool,
+{
+    mark_finished_codex_sessions_with_probe_and_notify(
+        sessions_dir,
+        syncer,
+        dry_run,
+        orphan_probe,
+        |_| {},
+    )
+}
+
+fn mark_finished_codex_sessions_with_probe_and_notify<T, F, P, Q, H, N>(
+    sessions_dir: &Path,
+    syncer: &T,
+    dry_run: bool,
+    mut orphan_probe: CodexOrphanProbe<F, P, Q, H>,
+    mut notify_failed: N,
+) -> Result<CodexTurnUpdates>
+where
+    T: TmuxStatusSyncer,
+    F: FnMut(&str, bool) -> Result<LatestTurnStatusRead>,
+    P: FnMut(&TmuxInfo) -> Result<bool>,
+    Q: FnMut(&TmuxInfo) -> Result<bool>,
+    H: FnMut(&Session) -> bool,
+    N: FnMut(&Session),
 {
     let mut updates = CodexTurnUpdates::default();
 
@@ -333,6 +382,9 @@ where
                 None,
                 sessions_dir,
             );
+            if is_failed {
+                notify_failed(&session);
+            }
             increment_update_count(&mut updates, is_failed);
         }
     }
@@ -439,6 +491,7 @@ mod tests {
     use crate::commands::agent::store::save_session_to;
     use crate::commands::agent::tmux_sync::test_support::{RecordingTmuxStatusSyncer, SyncCall};
     use crate::commands::agent::types::{Session, TmuxInfo};
+    use crate::shared::config::AgentConfig;
     use crate::shared::testing::capture_json_events;
 
     #[fixture]
@@ -569,6 +622,7 @@ mod tests {
             Engine::Codex,
             Utc::now(),
         );
+        session.ancestor_session_ids = vec!["fixture-parent".to_string()];
         if expected_status == SessionStatus::WaitingInput {
             session
                 .pending_permission_agent_ids
@@ -588,7 +642,12 @@ mod tests {
 
         let syncer = RecordingTmuxStatusSyncer::default();
         let mut requested_threads = Vec::new();
-        let updates = mark_finished_codex_sessions_with_reader(
+        let mut notifications = Vec::new();
+        let agent_config = AgentConfig {
+            failed_stop_notification: Some("Failed {session_id}: {error}".to_string()),
+            ..AgentConfig::default()
+        };
+        let updates = mark_finished_codex_sessions_with_reader_and_notify(
             sessions_dir.path(),
             &syncer,
             false,
@@ -598,6 +657,19 @@ mod tests {
                     latest_status.to_string(),
                     error_message.map(str::to_string),
                 )))
+            },
+            |session| {
+                super::super::super::failed_stop_notification::notify_if_failed(
+                    session,
+                    session
+                        .last_message
+                        .as_deref()
+                        .unwrap_or("Codex turn failed"),
+                    &agent_config,
+                    |recipient, message| {
+                        notifications.push((recipient.to_string(), message.to_string()));
+                    },
+                );
             },
         )
         .expect("mark finished turn");
@@ -633,6 +705,7 @@ mod tests {
             ),
             requested_threads,
             syncer.calls.borrow().clone(),
+            notifications,
         );
         let expected_sync: Vec<SyncCall> = vec![(
             Some("%73".to_string()),
@@ -653,6 +726,17 @@ mod tests {
                 ),
                 vec!["fixture-thread-id".to_string()],
                 expected_sync,
+                (expected_status == SessionStatus::Failed)
+                    .then(|| {
+                        vec![(
+                            "fixture-parent".to_string(),
+                            format!(
+                                "Failed fixture-thread-id: {}",
+                                error_message.unwrap_or("Codex turn failed")
+                            ),
+                        )]
+                    })
+                    .unwrap_or_default(),
             ),
         );
     }

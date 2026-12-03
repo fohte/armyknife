@@ -100,6 +100,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::commands::agent::failed_stop_notification;
     use crate::commands::agent::store::{
         check_unreported_stop, insert_watch_web_peer_out_message_from,
         mark_watch_web_peer_out_message_delivered_from,
@@ -111,6 +112,12 @@ mod tests {
         Session: {session_id}
         Last message: {last_message}
         </delegation-update>"
+    };
+    const FAILED_TEMPLATE: &str = indoc! {"
+        <failed-stop>
+        Session: {session_id}
+        Error: {error}
+        </failed-stop>"
     };
 
     #[rstest]
@@ -178,21 +185,22 @@ mod tests {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let calls_for_notify = Arc::clone(&calls);
         let agent_config = config(Some(TEMPLATE));
-        let notify_hook = move |session: &Session, input: &HookInput, sessions_dir: &Path| {
-            notify_if_unreported(
-                session,
-                input,
-                sessions_dir,
-                &agent_config,
-                |recipient, message| {
-                    calls_for_notify
-                        .lock()
-                        .unwrap()
-                        .push((recipient.to_string(), message.to_string()));
-                },
-            )
-        };
-        let result = super::super::process_hook_event_impl_with_env_and_unreported_stop(
+        let notify_hook =
+            move |_: HookEvent, session: &Session, input: &HookInput, sessions_dir: &Path| {
+                notify_if_unreported(
+                    session,
+                    input,
+                    sessions_dir,
+                    &agent_config,
+                    |recipient, message| {
+                        calls_for_notify
+                            .lock()
+                            .unwrap()
+                            .push((recipient.to_string(), message.to_string()));
+                    },
+                )
+            };
+        let result = super::super::process_hook_event_impl_with_env_and_parent_notification(
             HookEvent::Stop,
             stop_input(engine),
             sessions_dir.path(),
@@ -214,6 +222,105 @@ mod tests {
                         Session: fixture-delegate
                         Last message: I finished sample change.
                         </delegation-update>"
+                    }
+                    .to_string(),
+                )],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::claude(Engine::Claude)]
+    #[case::codex(Engine::Codex)]
+    fn sends_failed_stop_notification_to_the_direct_parent(#[case] engine: Engine) {
+        let session = delegate_session(engine, "fixture-delegate", "fixture-parent");
+        let mut calls = Vec::new();
+        failed_stop_notification::notify_if_failed(
+            &session,
+            "Synthetic request failure.",
+            &failed_config(Some(FAILED_TEMPLATE)),
+            |recipient, message| calls.push((recipient.to_string(), message.to_string())),
+        );
+
+        assert_eq!(
+            calls,
+            vec![(
+                "fixture-parent".to_string(),
+                indoc! {"
+                    <failed-stop>
+                    Session: fixture-delegate
+                    Error: Synthetic request failure.
+                    </failed-stop>"
+                }
+                .to_string(),
+            )],
+        );
+    }
+
+    #[test]
+    fn skips_failed_stop_notification_when_the_template_is_unset() {
+        let session = delegate_session(Engine::Claude, "fixture-delegate", "fixture-parent");
+        let mut calls = Vec::new();
+        failed_stop_notification::notify_if_failed(
+            &session,
+            "Synthetic request failure.",
+            &failed_config(None),
+            |recipient, message| calls.push((recipient.to_string(), message.to_string())),
+        );
+
+        assert_eq!(calls, Vec::<(String, String)>::new());
+    }
+
+    #[test]
+    fn stop_failure_hook_sends_error_notification() {
+        let sessions_dir = tempfile::tempdir().unwrap();
+        let mut session = delegate_session(Engine::Claude, "fixture-delegate", "fixture-parent");
+        session.status = SessionStatus::Running;
+        store::save_session_to(sessions_dir.path(), &session).unwrap();
+
+        let input: HookInput = serde_json::from_value(serde_json::json!({
+            "session_id": "fixture-delegate",
+            "cwd": "/fictional/repo",
+            "engine": "claude",
+            "error": "rate_limit",
+            "error_details": "429 Too Many Requests",
+            "last_assistant_message": "API Error: Rate limit reached",
+        }))
+        .unwrap();
+        let mut events = Vec::new();
+        let mut calls = Vec::new();
+        let result = super::super::process_hook_event_impl_with_env_and_parent_notification(
+            HookEvent::StopFailure,
+            input,
+            sessions_dir.path(),
+            &super::super::side_effects::SideEffects::none(),
+            None,
+            crate::shared::env_var::EnvVars::default(),
+            |event, session, input, _| {
+                events.push(event);
+                failed_stop_notification::notify_if_failed(
+                    session,
+                    failed_stop_notification::error_from_hook_input(input),
+                    &failed_config(Some(FAILED_TEMPLATE)),
+                    |recipient, message| calls.push((recipient.to_string(), message.to_string())),
+                );
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            (result, events, calls),
+            (
+                super::super::ProcessResult::SessionSaved,
+                vec![HookEvent::StopFailure],
+                vec![(
+                    "fixture-parent".to_string(),
+                    indoc! {"
+                        <failed-stop>
+                        Session: fixture-delegate
+                        Error: 429 Too Many Requests
+                        </failed-stop>"
                     }
                     .to_string(),
                 )],
@@ -757,6 +864,13 @@ mod tests {
     fn config(template: Option<&str>) -> AgentConfig {
         AgentConfig {
             unreported_stop_notification: template.map(str::to_string),
+            ..AgentConfig::default()
+        }
+    }
+
+    fn failed_config(template: Option<&str>) -> AgentConfig {
+        AgentConfig {
+            failed_stop_notification: template.map(str::to_string),
             ..AgentConfig::default()
         }
     }
