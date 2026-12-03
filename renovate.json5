@@ -5,4 +5,22 @@
     'github>fohte/renovate-config:node.json5',
     'github>fohte/renovate-config:rust.json5',
   ],
+  customManagers: [
+    {
+      customType: 'regex',
+      managerFilePatterns: ['/^\\.github\\/workflows\\/test\\.yml$/'],
+      matchStrings: [
+        'image:\\s*mcr\\.microsoft\\.com/playwright:v(?<currentValue>\\d+\\.\\d+\\.\\d+)-noble',
+      ],
+      depNameTemplate: 'playwright',
+      datasourceTemplate: 'npm',
+      versioningTemplate: 'npm',
+    },
+  ],
+  packageRules: [
+    {
+      matchPackageNames: ['playwright'],
+      groupName: 'Playwright',
+    },
+  ],
 }
