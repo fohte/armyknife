@@ -126,7 +126,6 @@ async fn resume_succeeds_when_the_new_pane_id_cannot_be_persisted(
                     "interrupt": false,
                     "openInTerminal": true,
                     "rewind": false,
-                    "restart": status == SessionStatus::Paused,
                 },
                 "calls": [{
                     "kind": "resume",
@@ -1003,7 +1002,6 @@ async fn stale_resume_timeout_does_not_mark_a_new_attempt_stuck(action_context: 
                 "interrupt": false,
                 "openInTerminal": true,
                 "rewind": false,
-                "restart": true,
             },
             "calls": [
                 {

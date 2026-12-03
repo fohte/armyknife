@@ -2400,6 +2400,7 @@ mod tests {
             .await
             .unwrap();
 
+        let can_restart = status != SessionStatus::Ended && has_pane && !sweep_signaled;
         let mut expected = json!({
             "status": StatusCode::OK.as_u16(),
             "body": {
@@ -2410,10 +2411,12 @@ mod tests {
                 "interrupt": status == SessionStatus::Running,
                 "openInTerminal": has_pane,
                 "rewind": rewind_available,
-                "restart": status != SessionStatus::Ended && has_pane && !sweep_signaled,
             },
             "calls": [],
         });
+        if can_restart {
+            expected["body"]["restart"] = json!(true);
+        }
         if status == SessionStatus::Paused && !has_pane {
             expected["body"]["resumeDisabledReason"] = json!("noTmux");
         }

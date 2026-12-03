@@ -42,14 +42,34 @@ async fn restart_endpoint_delegates_supported_sessions_to_runtime(
 }
 
 #[rstest]
-#[case::ended(SessionStatus::Ended, false, true)]
-#[case::archived(SessionStatus::Paused, true, true)]
-#[case::without_tmux(SessionStatus::Paused, false, false)]
+#[case::ended(
+    SessionStatus::Ended,
+    false,
+    true,
+    StatusCode::CONFLICT,
+    "session cannot be restarted"
+)]
+#[case::archived(
+    SessionStatus::Paused,
+    true,
+    true,
+    StatusCode::NOT_FOUND,
+    "session not found"
+)]
+#[case::without_tmux(
+    SessionStatus::Paused,
+    false,
+    false,
+    StatusCode::CONFLICT,
+    "session cannot be restarted"
+)]
 #[tokio::test]
 async fn restart_endpoint_refuses_ended_archived_or_tmuxless_sessions(
     #[case] status: SessionStatus,
     #[case] archived: bool,
     #[case] has_tmux: bool,
+    #[case] expected_status: StatusCode,
+    #[case] expected_error: &str,
     action_context: ActionContext,
 ) {
     let mut session = session("fixture-session");
@@ -69,8 +89,8 @@ async fn restart_endpoint_refuses_ended_archived_or_tmuxless_sessions(
     assert_eq!(
         response_snapshot(response, &action_context).await,
         json!({
-            "status": StatusCode::CONFLICT.as_u16(),
-            "body": { "error": "session cannot be restarted" },
+            "status": expected_status.as_u16(),
+            "body": { "error": expected_error },
             "calls": [],
         }),
     );
