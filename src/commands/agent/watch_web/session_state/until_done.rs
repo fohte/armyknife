@@ -135,6 +135,7 @@ pub(super) async fn set_later(
             })?;
         let stop_disposition = question_stop_disposition(&question_requests)?;
         if matches!(stop_disposition, QuestionStopDisposition::AlreadySent)
+            && !siblings::requires_fresh_stop_message(fresh_primary.status)
             && sibling_session_ids.is_empty()
             && previous_state.as_ref().is_some_and(|saved| {
                 saved.until_done_task_id.as_deref() == Some(task.id.as_str())
@@ -150,7 +151,9 @@ pub(super) async fn set_later(
             super::clear_until_done_needs_action(state, id).map_err(LaterError::from)?;
             return Ok(StatusCode::NO_CONTENT);
         }
-        if matches!(stop_disposition, QuestionStopDisposition::AlreadySent) {
+        if matches!(stop_disposition, QuestionStopDisposition::AlreadySent)
+            && !siblings::requires_fresh_stop_message(fresh_primary.status)
+        {
             primary_stop_already_sent = true;
         }
     }
@@ -235,6 +238,9 @@ pub(super) async fn set_later(
             primary_stop_already_sent = true;
         }
     }
+    if siblings::requires_fresh_stop_message(fresh_session.status) {
+        primary_stop_already_sent = false;
+    }
 
     if !primary_stop_already_sent {
         match siblings::has_matching_stop_message(
@@ -242,6 +248,7 @@ pub(super) async fn set_later(
             id,
             &task.id,
             &targets,
+            fresh_session.status,
             previous_state.as_ref(),
             &event_targets,
             &primary_question_request_ids,

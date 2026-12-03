@@ -7,7 +7,7 @@ use super::{
     restore_later_state, save_later_after_until_done,
 };
 use crate::commands::agent::store;
-use crate::commands::agent::types::Engine;
+use crate::commands::agent::types::{Engine, SessionStatus};
 use crate::commands::agent::watch_web::actions::later_until_done;
 use crate::commands::agent::watch_web::session_state::{
     LaterError, SessionStateStore, load_session,
@@ -157,13 +157,14 @@ async fn stop_sibling_session(
         stop_already_sent = matches!(
             question_stop_disposition(&requests)?,
             QuestionStopDisposition::AlreadySent
-        );
+        ) && !requires_fresh_stop_message(session.status);
     }
     let matching_stop_message = has_matching_stop_message(
         sessions_dir,
         id,
         task_id,
         targets,
+        session.status,
         previous_state.as_ref(),
         &event_data.targets,
         &current_question_request_ids,
@@ -221,10 +222,14 @@ pub(super) async fn has_matching_stop_message(
     session_id: &str,
     task_id: &str,
     targets: &[String],
+    session_status: SessionStatus,
     previous_state: Option<&store::WatchWebSessionState>,
     event_targets: &[store::WatchWebWaitTarget],
     current_question_request_ids: &[String],
 ) -> anyhow::Result<bool> {
+    if requires_fresh_stop_message(session_status) {
+        return Ok(false);
+    }
     let state_matches = previous_state.is_some_and(|saved| {
         saved.until_done_task_id.as_deref() == Some(task_id)
             && saved.until_done_targets.as_deref() == Some(targets)
@@ -251,6 +256,13 @@ pub(super) async fn has_matching_stop_message(
                 .all(|request_id| sent_request_ids.contains(request_id)))
     })
     .await?
+}
+
+pub(super) fn requires_fresh_stop_message(session_status: SessionStatus) -> bool {
+    matches!(
+        session_status,
+        SessionStatus::Running | SessionStatus::WaitingInput
+    )
 }
 
 async fn lock_session(
