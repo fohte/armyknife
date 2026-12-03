@@ -17,6 +17,7 @@ pub(super) struct TqRefreshPlan {
     pub(super) refresh_all: bool,
     pub(super) refresh_session_links: bool,
     pub(super) refresh_projects: bool,
+    pub(super) needs_task_session_resolution: bool,
     pub(super) session_ids: HashSet<String>,
     pub(super) task_ids: HashSet<String>,
 }
@@ -33,13 +34,11 @@ impl TqRefreshPlan {
         match event.resource {
             TqChangeResource::AgentSession => {
                 self.refresh_session_links = true;
-                self.session_ids.extend(
-                    event
-                        .id
-                        .iter()
-                        .filter(|session_id| !session_id.is_empty())
-                        .cloned(),
-                );
+                if let Some(session_id) = event.id.as_ref().filter(|id| !id.is_empty()) {
+                    self.session_ids.insert(session_id.clone());
+                } else {
+                    self.refresh_all = true;
+                }
                 self.task_ids.extend(
                     event
                         .task_ids
@@ -68,6 +67,7 @@ impl TqRefreshPlan {
         self.refresh_all |= other.refresh_all;
         self.refresh_session_links |= other.refresh_session_links;
         self.refresh_projects |= other.refresh_projects;
+        self.needs_task_session_resolution |= other.needs_task_session_resolution;
         self.session_ids.extend(other.session_ids);
         self.task_ids.extend(other.task_ids);
     }
@@ -460,6 +460,7 @@ mod tests {
             refresh_all: false,
             refresh_session_links: true,
             refresh_projects: false,
+            needs_task_session_resolution: false,
             session_ids: ids(&["session-existing"]),
             task_ids: ids(&["task-existing"]),
         },
@@ -467,6 +468,7 @@ mod tests {
             refresh_all: true,
             refresh_session_links: false,
             refresh_projects: true,
+            needs_task_session_resolution: true,
             session_ids: ids(&["session-pending"]),
             task_ids: ids(&["task-pending"]),
         },
@@ -483,6 +485,7 @@ mod tests {
                 refresh_all: true,
                 refresh_session_links: true,
                 refresh_projects: true,
+                needs_task_session_resolution: true,
                 session_ids: ids(&["session-existing", "session-pending"]),
                 task_ids: ids(&["task-existing", "task-pending"]),
             },

@@ -196,7 +196,7 @@ where
     }
 }
 
-fn invalidate_key<T, K>(state: &mut CacheState<T, K>, key: &K)
+pub(super) fn invalidate_key<T, K>(state: &mut CacheState<T, K>, key: &K)
 where
     K: Clone + Eq + Hash,
 {
