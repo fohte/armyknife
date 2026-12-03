@@ -118,13 +118,13 @@ pub(crate) fn process_start_time_resolution() -> TimeDelta {
     {
         // SAFETY: `_SC_CLK_TCK` does not require a pointer argument.
         let clock_ticks_per_second = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-        if clock_ticks_per_second > 0 {
-            if let Ok(clock_ticks_per_second) = u64::try_from(clock_ticks_per_second) {
-                let nanoseconds_per_tick =
-                    i64::try_from((1_000_000_000_u64 / clock_ticks_per_second).max(1)).unwrap_or(1);
-                // `/proc/stat` exposes boot time only in whole seconds.
-                return TimeDelta::seconds(1).max(TimeDelta::nanoseconds(nanoseconds_per_tick));
-            }
+        if clock_ticks_per_second > 0
+            && let Ok(clock_ticks_per_second) = u64::try_from(clock_ticks_per_second)
+        {
+            let nanoseconds_per_tick =
+                i64::try_from((1_000_000_000_u64 / clock_ticks_per_second).max(1)).unwrap_or(1);
+            // `/proc/stat` exposes boot time only in whole seconds.
+            return TimeDelta::seconds(1).max(TimeDelta::nanoseconds(nanoseconds_per_tick));
         }
         TimeDelta::seconds(1)
     }
