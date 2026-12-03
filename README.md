@@ -196,9 +196,17 @@ When a review command runs inside tmux, the editor opens in a floating pane over
 
 ### `a update`
 
-Update to the latest version.
+Update to the latest version after running `doctor --self-check` with the downloaded binary. The new binary is kept under the user's state directory by version, and the installed executable is switched only after the check succeeds. The check has a 120-second limit, followed by at most one second to confirm termination; on timeout, the candidate process is terminated and the update is refused. If the check fails, its failing check is printed and the installed executable remains unchanged. The current version, the previously installed version, and up to two other recent versions are kept for rollback. Automatic updates use the same check and skip a rejected version until a newer release is published. If another update is in progress, automatic update skips that run without delaying the command; manual updates display a wait message while they wait.
 
-Release builds automatically check for updates and prompt you to update when a new version is available.
+Use `--to <version>` to switch to a kept version or download that published release. The target is checked before it is installed. Replace `<version>` with the version to switch to.
+
+```sh
+a update --to <version>
+```
+
+Releases that predate `doctor --self-check` are refused. `--force` is accepted only with an explicit `--to <version>` and skips the self-check entirely, including when the check would fail. Use it only when an emergency rollback must proceed despite the check.
+
+Release builds automatically install available updates after the same check succeeds.
 
 When a release asset for a published target is still uploading, `a update` retries every 10 seconds with an authenticated GitHub token or every 60 seconds anonymously, for up to 30 minutes.
 

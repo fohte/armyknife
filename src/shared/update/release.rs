@@ -1,0 +1,320 @@
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+
+use crate::shared::command;
+
+const REPO_OWNER: &str = "fohte";
+const REPO_NAME: &str = "armyknife";
+const BIN_NAME: &str = "a";
+const RELEASE_TARGETS: &[&str] = &[
+    "aarch64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+];
+const AUTHENTICATED_RELEASE_ASSET_RETRY_INTERVAL: Duration = Duration::from_secs(10);
+const ANONYMOUS_RELEASE_ASSET_RETRY_INTERVAL: Duration = Duration::from_secs(60);
+const RELEASE_ASSET_MAX_WAIT: Duration = Duration::from_secs(30 * 60);
+const TOKEN_ENV_VARS: &[&str] = &["ARMYKNIFE_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"];
+
+fn env_var(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+fn gh_auth_token() -> Option<String> {
+    if !command::is_command_available("gh") {
+        return None;
+    }
+    let output = command::new("gh").args(["auth", "token"]).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8(output.stdout).ok()
+}
+
+fn non_empty_trimmed(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+fn resolve_github_token_with<E, G>(env_lookup: E, gh_fallback: G) -> Option<String>
+where
+    E: Fn(&str) -> Option<String>,
+    G: FnOnce() -> Option<String>,
+{
+    for name in TOKEN_ENV_VARS {
+        if let Some(value) = env_lookup(name).and_then(|value| non_empty_trimmed(&value)) {
+            return Some(value);
+        }
+    }
+    gh_fallback().and_then(|value| non_empty_trimmed(&value))
+}
+
+fn resolve_github_token() -> Option<String> {
+    resolve_github_token_with(env_var, gh_auth_token)
+}
+
+fn base_update_builder_with_authentication(
+    current_version: &str,
+) -> (self_update::backends::github::UpdateBuilder, bool) {
+    let mut builder = self_update::backends::github::Update::configure();
+    builder
+        .repo_owner(REPO_OWNER)
+        .repo_name(REPO_NAME)
+        .bin_name(BIN_NAME)
+        .current_version(current_version);
+    let token = resolve_github_token();
+    let is_authenticated = token.is_some();
+    if let Some(token) = token {
+        builder.auth_token(&token);
+    }
+    (builder, is_authenticated)
+}
+
+pub(super) fn latest_release_version(current_version: &str) -> Result<String> {
+    let mut builder = self_update::backends::github::ReleaseList::configure();
+    builder.repo_owner(REPO_OWNER).repo_name(REPO_NAME);
+    if let Some(token) = resolve_github_token() {
+        builder.auth_token(&token);
+    }
+    let releases = builder.build()?.fetch()?;
+    releases
+        .iter()
+        .find(|release| {
+            self_update::version::bump_is_compatible(current_version, &release.version)
+                .unwrap_or(false)
+        })
+        .or_else(|| releases.first())
+        .map(|release| release.version.clone())
+        .context("no published armyknife releases were found")
+}
+
+pub(super) fn download_release(
+    current_version: &str,
+    version: &str,
+    candidate: &std::path::Path,
+    show_download_progress: bool,
+    show_output: bool,
+) -> Result<self_update::Status> {
+    let (mut builder, is_authenticated) = base_update_builder_with_authentication(current_version);
+    let tag = format!("v{}", super::versions::validate_version(version)?);
+    builder
+        .target_version_tag(&tag)
+        .bin_install_path(candidate)
+        .show_download_progress(show_download_progress)
+        .no_confirm(true);
+    let initial_updater = builder.build()?;
+    builder.show_output(false);
+    let retry_updater = builder.build()?;
+    let started_at = Instant::now();
+    let retry_interval = release_asset_retry_interval(is_authenticated);
+    update_with_retry(
+        || {
+            let updater = if show_output {
+                &initial_updater
+            } else {
+                &retry_updater
+            };
+            updater.update().map_err(anyhow::Error::new)
+        },
+        |duration| {
+            if show_output {
+                println!(
+                    "Release assets are not available yet. Waiting {} seconds...",
+                    duration.as_secs()
+                );
+            }
+            std::thread::sleep(duration);
+        },
+        || started_at.elapsed(),
+        |error| show_output && should_retry_release_asset_error(error),
+        retry_interval,
+    )
+}
+
+fn release_asset_retry_interval(is_authenticated: bool) -> Duration {
+    if is_authenticated {
+        AUTHENTICATED_RELEASE_ASSET_RETRY_INTERVAL
+    } else {
+        ANONYMOUS_RELEASE_ASSET_RETRY_INTERVAL
+    }
+}
+
+fn is_release_assets_pending(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<self_update::errors::Error>()
+        .is_some_and(|error| match error {
+            self_update::errors::Error::Release(message) => {
+                is_release_assets_pending_message(message)
+            }
+            _ => false,
+        })
+}
+
+pub(super) fn should_ignore_auto_update_error(error: &anyhow::Error) -> bool {
+    should_retry_release_asset_error(error)
+}
+
+pub(super) fn suppress_auto_update_error<T>(result: Result<T>) -> Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if should_ignore_auto_update_error(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn should_retry_release_asset_error(error: &anyhow::Error) -> bool {
+    RELEASE_TARGETS.contains(&self_update::get_target()) && is_release_assets_pending(error)
+}
+
+fn update_with_retry<T, U, W, N, P>(
+    mut update: U,
+    mut wait: W,
+    mut now: N,
+    should_retry: P,
+    retry_interval: Duration,
+) -> Result<T>
+where
+    U: FnMut() -> Result<T>,
+    W: FnMut(Duration),
+    N: FnMut() -> Duration,
+    P: Fn(&anyhow::Error) -> bool,
+{
+    let started_at = now();
+    let mut pending_error = None;
+
+    loop {
+        if let Some(error) = pending_error
+            .take()
+            .filter(|_| now().saturating_sub(started_at) >= RELEASE_ASSET_MAX_WAIT)
+        {
+            return Err(error);
+        }
+
+        match update() {
+            Ok(result) => return Ok(result),
+            Err(error) if should_retry(&error) => {
+                let elapsed = now().saturating_sub(started_at);
+                if elapsed >= RELEASE_ASSET_MAX_WAIT {
+                    return Err(error);
+                }
+
+                let wait_duration =
+                    retry_interval.min(RELEASE_ASSET_MAX_WAIT.saturating_sub(elapsed));
+                wait(wait_duration);
+                pending_error = Some(error);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn is_release_assets_pending_message(message: &str) -> bool {
+    message.starts_with("No asset found for target: `")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::time::Duration;
+
+    use rstest::rstest;
+
+    use super::{
+        is_release_assets_pending_message, release_asset_retry_interval, resolve_github_token_with,
+        suppress_auto_update_error, update_with_retry,
+    };
+
+    #[rstest]
+    #[case::armyknife_wins_over_others(
+        &[("ARMYKNIFE_GITHUB_TOKEN", "ak"), ("GITHUB_TOKEN", "gt"), ("GH_TOKEN", "ght")],
+        Some("from-gh-cli"),
+        Some("ak"),
+    )]
+    #[case::github_token_when_armyknife_absent(
+        &[("GITHUB_TOKEN", "gt"), ("GH_TOKEN", "ght")],
+        Some("from-gh-cli"),
+        Some("gt"),
+    )]
+    #[case::gh_token_when_others_absent(&[("GH_TOKEN", "ght")], Some("from-gh-cli"), Some("ght"))]
+    #[case::empty_env_falls_back_to_gh(
+        &[("ARMYKNIFE_GITHUB_TOKEN", ""), ("GITHUB_TOKEN", "   ")],
+        Some("from-gh-cli"),
+        Some("from-gh-cli"),
+    )]
+    #[case::gh_output_trimmed(&[], Some("  trimmed\n"), Some("trimmed"))]
+    #[case::gh_empty_returns_none(&[], Some("  \n"), None)]
+    #[case::gh_unavailable_returns_none(&[], None, None)]
+    fn resolves_github_token(
+        #[case] env: &[(&str, &str)],
+        #[case] gh_output: Option<&str>,
+        #[case] expected: Option<&str>,
+    ) {
+        let env_map: std::collections::HashMap<String, String> = env
+            .iter()
+            .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+            .collect();
+        let result = resolve_github_token_with(
+            |name| env_map.get(name).cloned(),
+            || gh_output.map(String::from),
+        );
+        assert_eq!(result, expected.map(String::from));
+    }
+
+    #[rstest]
+    #[case::missing_target_asset("No asset found for target: `example-target`", true)]
+    #[case::other_release_error("No releases found", false)]
+    fn detects_pending_asset_error(#[case] message: &str, #[case] expected: bool) {
+        assert_eq!(is_release_assets_pending_message(message), expected);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[rstest]
+    #[case::pending_asset("No asset found for target: `example-target`", true)]
+    #[case::other_release_error("No releases found", false)]
+    fn suppresses_only_pending_assets_for_auto_updates(
+        #[case] message: &str,
+        #[case] expected: bool,
+    ) {
+        let error = anyhow::Error::new(self_update::errors::Error::Release(message.to_string()));
+        let actual =
+            suppress_auto_update_error::<()>(Err(error)).is_ok_and(|result| result.is_none());
+        assert_eq!(actual, expected);
+    }
+
+    #[rstest]
+    #[case::authenticated(true, Duration::from_secs(10))]
+    #[case::anonymous(false, Duration::from_secs(60))]
+    fn chooses_asset_retry_interval(#[case] authenticated: bool, #[case] expected: Duration) {
+        assert_eq!(release_asset_retry_interval(authenticated), expected);
+    }
+
+    #[test]
+    fn retries_asset_upload_until_the_release_is_available() {
+        let attempts = Cell::new(0);
+        let elapsed = Cell::new(Duration::ZERO);
+        let waits = RefCell::new(Vec::new());
+        let result = update_with_retry(
+            || {
+                let attempt = attempts.get();
+                attempts.set(attempt + 1);
+                if attempt < 2 {
+                    Err(anyhow::anyhow!("pending"))
+                } else {
+                    Ok("updated")
+                }
+            },
+            |duration| {
+                waits.borrow_mut().push(duration);
+                elapsed.set(elapsed.get() + duration);
+            },
+            || elapsed.get(),
+            |error| error.to_string() == "pending",
+            Duration::from_secs(10),
+        );
+        assert_eq!(
+            (result.unwrap(), attempts.get(), waits.into_inner()),
+            ("updated", 3, vec![Duration::from_secs(10); 2]),
+        );
+    }
+}
