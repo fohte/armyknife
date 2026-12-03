@@ -441,8 +441,8 @@ fn pull_request_can_refresh(
 mod tests {
     use super::test_support::{
         EventRefreshHarness, blocker, branch_key, cache_with_fetchers, event_refresh_harness,
-        metadata, prime_event_refresh_harness, prime_event_refresh_harness_sessions, session,
-        session_with_branch, session_with_branch_name, wait_for_refresh,
+        metadata, prime_event_refresh_harness_sessions, session, session_with_branch,
+        session_with_branch_name, wait_for_refresh,
     };
     use super::*;
     use crate::commands::agent::tq_session_tasks::task_priority_metadata;

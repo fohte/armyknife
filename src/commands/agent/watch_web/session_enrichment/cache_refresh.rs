@@ -12,6 +12,7 @@ pub(super) const FAILED_RETRY_INTERVAL: Duration = CACHE_TTL;
 const CACHE_KEY_RETENTION: Duration = Duration::from_secs(10 * 60);
 type CacheFetchedKeys<K> =
     dyn Fn(&HashSet<K>, &HashSet<K>, &HashSet<K>) -> HashSet<K> + Send + Sync;
+type CacheDiscardedResult<K> = Arc<dyn Fn(DiscardReason, &HashSet<K>) + Send + Sync>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DiscardReason {
@@ -31,7 +32,7 @@ pub(super) struct CacheOperations<T, K> {
     pub(super) prune: fn(&mut T, &HashSet<K>),
     pub(super) can_refresh: fn(&T, &K) -> bool,
     pub(super) fetched_keys: Arc<CacheFetchedKeys<K>>,
-    pub(super) on_discarded_result: Arc<dyn Fn(DiscardReason, &HashSet<K>) + Send + Sync>,
+    pub(super) on_discarded_result: CacheDiscardedResult<K>,
 }
 
 pub(super) struct CacheRefresh<T, K> {
