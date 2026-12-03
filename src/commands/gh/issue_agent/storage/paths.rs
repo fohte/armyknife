@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 /// Returns the cache directory for gh-issue-agent.
-/// Uses the unified armyknife cache directory (~/.cache/armyknife/gh-issue-agent).
+/// Uses the unified armyknife cache directory.
 fn get_cache_dir() -> PathBuf {
     crate::shared::cache::issue_agent_dir()
 }
@@ -34,7 +34,9 @@ mod tests {
                 let dir = get_issue_dir("fohte/armyknife", 42);
                 assert_eq!(
                     dir,
-                    PathBuf::from("/tmp/test-cache/armyknife/gh-issue-agent/fohte/armyknife/42")
+                    PathBuf::from(
+                        "/tmp/test-cache/armyknife-dev/gh-issue-agent/fohte/armyknife/42",
+                    )
                 );
             },
         );
@@ -51,7 +53,9 @@ mod tests {
                 let dir = get_new_issue_dir("fohte/armyknife");
                 assert_eq!(
                     dir,
-                    PathBuf::from("/tmp/test-cache/armyknife/gh-issue-agent/fohte/armyknife/new")
+                    PathBuf::from(
+                        "/tmp/test-cache/armyknife-dev/gh-issue-agent/fohte/armyknife/new",
+                    )
                 );
             },
         );
