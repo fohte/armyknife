@@ -24,7 +24,8 @@ CREATE TRIGGER agent_file_delete_session
         DELETE FROM agent_file WHERE session_id = OLD.session_id;
     END;";
 
-const WATCH_WEB_UNTIL_DONE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS watch_web_until_done_result (
+const WATCH_WEB_UNTIL_DONE_REPAIR_SCHEMA: &str =
+    "CREATE TABLE IF NOT EXISTS watch_web_until_done_result (
     id INTEGER PRIMARY KEY,
     session_id TEXT NOT NULL,
     task_id TEXT NOT NULL,
@@ -49,6 +50,11 @@ CREATE TRIGGER IF NOT EXISTS watch_web_until_done_needs_action_delete_session
     BEGIN
         DELETE FROM watch_web_until_done_needs_action WHERE session_id = OLD.session_id;
     END;";
+
+const RELEASED_MIGRATION_COUNT: usize = 46;
+const LEGACY_RELEASED_MIGRATION_COUNT: usize = 43;
+const LEGACY_RELEASED_PREFIX_COUNT: usize = LEGACY_RELEASED_MIGRATION_COUNT - 1;
+const AGENT_REVIEW_STATE_MIGRATION_INDEX: usize = RELEASED_MIGRATION_COUNT - 1;
 
 // SQLite stores only the applied migration count, so released entries must stay in order.
 static MIGRATION_ENTRIES: [M<'static>; 47] = [
@@ -387,7 +393,33 @@ static MIGRATION_ENTRIES: [M<'static>; 47] = [
          ADD COLUMN until_done_targets TEXT;",
     ),
     M::up("ALTER TABLE watch_web_queued_prompt ADD COLUMN action_event_data TEXT;"),
-    M::up(WATCH_WEB_UNTIL_DONE_SCHEMA),
+    M::up(
+        "CREATE TABLE watch_web_until_done_result (
+            id INTEGER PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            outcome TEXT NOT NULL,
+            targets TEXT NOT NULL,
+            occurred_at TEXT NOT NULL,
+            reason TEXT
+        );
+        CREATE INDEX watch_web_until_done_result_session_id_id
+            ON watch_web_until_done_result (session_id, id);
+        CREATE TRIGGER watch_web_until_done_result_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM watch_web_until_done_result WHERE session_id = OLD.session_id;
+            END;
+        CREATE TABLE watch_web_until_done_needs_action (
+            session_id TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL
+        );
+        CREATE TRIGGER watch_web_until_done_needs_action_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM watch_web_until_done_needs_action WHERE session_id = OLD.session_id;
+            END;",
+    ),
     M::up(
         "ALTER TABLE watch_web_session_state
          ADD COLUMN until_done_message_id TEXT;
@@ -400,20 +432,20 @@ static MIGRATION_ENTRIES: [M<'static>; 47] = [
          ADD COLUMN until_done_message_sent_at TEXT;",
     ),
     M::up(
-        "CREATE TABLE IF NOT EXISTS agent_review_state (
+        "CREATE TABLE agent_review_state (
             session_id TEXT PRIMARY KEY,
             pane_id TEXT NOT NULL,
             has_editors INTEGER NOT NULL CHECK (has_editors IN (0, 1)),
             shown TEXT
         );
-        CREATE TRIGGER IF NOT EXISTS agent_review_state_delete_session
+        CREATE TRIGGER agent_review_state_delete_session
             AFTER DELETE ON sessions
             BEGIN
                 DELETE FROM agent_review_state WHERE session_id = OLD.session_id;
             END;",
     ),
     // A prior migration sequence may advance user_version without creating these tables.
-    M::up(WATCH_WEB_UNTIL_DONE_SCHEMA),
+    M::up(WATCH_WEB_UNTIL_DONE_REPAIR_SCHEMA),
 ];
 
 static MIGRATIONS: LazyLock<Migrations<'static>> =
@@ -426,10 +458,26 @@ pub(super) fn current_version() -> i64 {
 pub(super) fn migrate_if_needed(connection: &mut Connection) -> Result<()> {
     let user_version: i64 =
         connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if user_version < current_version()
-        && let Err(error) = MIGRATIONS.to_latest(connection)
-    {
-        accept_migration_error(connection, error)?;
+    if user_version < current_version() {
+        let has_legacy_agent_review_state = user_version == LEGACY_RELEASED_MIGRATION_COUNT as i64
+            && connection.query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM sqlite_master
+                    WHERE type = 'table' AND name = 'agent_review_state'
+                )",
+                [],
+                |row| row.get::<_, bool>(0),
+            )?;
+        let migration_result = if has_legacy_agent_review_state {
+            let mut migration_entries = MIGRATION_ENTRIES.to_vec();
+            migration_entries[AGENT_REVIEW_STATE_MIGRATION_INDEX] = M::up("SELECT 1;");
+            Migrations::from_slice(&migration_entries).to_latest(connection)
+        } else {
+            MIGRATIONS.to_latest(connection)
+        };
+        if let Err(error) = migration_result {
+            accept_migration_error(connection, error)?;
+        }
     }
     Ok(())
 }
