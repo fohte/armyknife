@@ -9,6 +9,11 @@ use super::RespawnError;
 
 const SHELL_PROMPT_TIMEOUT: Duration = Duration::from_secs(5);
 
+struct RestartTiming<F> {
+    timeout: Duration,
+    now: F,
+}
+
 /// Restarts in the recorded pane, allowing a forced respawn only after stopping the agent.
 pub(crate) fn respawn_restarted_session(
     session: &Session,
@@ -67,8 +72,10 @@ pub(crate) fn respawn_restarted_session(
         agent_was_stopped,
         &mut read_session_binding,
         &mut read_current_command,
-        SHELL_PROMPT_TIMEOUT,
-        Instant::now,
+        RestartTiming {
+            timeout: SHELL_PROMPT_TIMEOUT,
+            now: Instant::now,
+        },
         &mut wait_for_shell_event,
         || super::respawn_stuck_session(session),
     )
@@ -79,8 +86,7 @@ fn respawn_restarted_session_with(
     agent_was_stopped: bool,
     mut read_session_binding: impl FnMut() -> Option<String>,
     mut read_current_command: impl FnMut() -> Option<String>,
-    timeout: Duration,
-    mut now: impl FnMut() -> Instant,
+    mut timing: RestartTiming<impl FnMut() -> Instant>,
     mut wait_for_event: impl FnMut(&str, Duration) -> bool,
     respawn: impl FnOnce() -> Result<String, RespawnError>,
 ) -> Result<String, RespawnError> {
@@ -88,8 +94,8 @@ fn respawn_restarted_session_with(
     if agent_was_stopped {
         wait_for_shell_prompt_or_deadline(
             &mut read_current_command,
-            timeout,
-            &mut now,
+            timing.timeout,
+            &mut timing.now,
             &mut wait_for_event,
         );
     } else {
@@ -206,8 +212,10 @@ mod tests {
                     .or_else(|| commands.back().copied())
                     .map(str::to_owned)
             },
-            timeout,
-            || start + elapsed.get(),
+            RestartTiming {
+                timeout,
+                now: || start + elapsed.get(),
+            },
             |_, duration| {
                 waits.push(duration);
                 let (advance, has_event) = event_results.pop_front().unwrap_or((duration, false));
@@ -288,8 +296,10 @@ mod tests {
                 command_reads += 1;
                 Some(pane_command.to_owned())
             },
-            Duration::from_millis(250),
-            || start + elapsed.get(),
+            RestartTiming {
+                timeout: Duration::from_millis(250),
+                now: || start + elapsed.get(),
+            },
             |_, duration| {
                 waits.push(duration);
                 let (advance, has_event) = event_results.pop_front().unwrap_or((duration, false));
@@ -335,8 +345,10 @@ mod tests {
                 command_reads += 1;
                 commands.pop_front().map(str::to_owned)
             },
-            Duration::from_millis(250),
-            || start,
+            RestartTiming {
+                timeout: Duration::from_millis(250),
+                now: || start,
+            },
             |_, remaining| {
                 waited.push(remaining);
                 true
