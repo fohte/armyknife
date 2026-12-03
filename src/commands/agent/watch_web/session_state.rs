@@ -1161,7 +1161,13 @@ mod tests {
             (
                 StatusCode::NO_CONTENT,
                 vec!["test-session".to_owned()],
-                None,
+                Some(store::PermissionRequestData {
+                    tool_name: Some("AskUserQuestion".to_owned()),
+                    tool_input: serde_json::json!({
+                        "questions": [{"question": "Choose a fixture option."}],
+                    }),
+                    pending: false,
+                }),
                 vec!["sibling-session".to_owned(), "test-session".to_owned()],
             ),
         );
