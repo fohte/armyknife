@@ -5,18 +5,30 @@ use anyhow::{Context, Result};
 
 use crate::cli::UpdateArgs;
 
+mod backup;
+mod candidate;
+mod current;
+
 use super::rejected::{
-    clear_rejected_version, is_auto_version_rejected, record_auto_rejection,
-    record_manual_update_result, rejected_version, write_rejected_version,
+    clear_rejected_version, is_auto_version_rejected, record_auto_rejection, rejected_version,
+    write_rejected_version,
 };
 use super::release;
 use super::self_check;
 use super::versions::{
-    UpdateLock, copy_executable_atomically, files_equal, install_location, installed_version,
+    UpdateLock, copy_executable_atomically, install_location, installed_version,
     is_kept_executable, prune_versions,
     record_active_install_location as record_active_install_location_at, record_install_location,
     record_pending_install_location, validate_version, verified_installed_version,
     versioned_binary_path, versions_dir,
+};
+use backup::preserve_previous_version;
+use candidate::discard_candidate;
+#[cfg(test)]
+use current::UpdateInstall;
+use current::{
+    CurrentVersionSource, current_install_for_update, record_update_result,
+    target_for_current_request,
 };
 
 pub(super) fn record_active_install_location() {
@@ -81,21 +93,41 @@ pub(super) fn do_update(args: &UpdateArgs) -> Result<()> {
     let _lock = UpdateLock::acquire(&root)?;
     let running_executable = std::env::current_exe()?;
     let invoked_from_kept = is_kept_executable(&root, &running_executable)?;
-    let (install_exe, current_version) =
-        current_install_for_update(&root, &running_executable, invoked_from_kept)?;
+    let update_install =
+        current_install_for_update(&root, &running_executable, |executable, preferred| {
+            verified_installed_version(&root, executable, preferred, installed_version)
+        })?;
+    let install_exe = &update_install.executable;
+    let current_version = &update_install.version;
     let installed_executable_existed = install_exe.is_file();
-    let requested_target = resolve_requested_target(&current_version, args.to.as_deref())?;
+    let requested_target = match update_install.source {
+        CurrentVersionSource::Unknown | CurrentVersionSource::Pending => {
+            let target = args
+                .to
+                .as_deref()
+                .context("the installed version is unknown; specify a kept version with `--to`")?;
+            let target = validate_version(target)?.to_owned();
+            anyhow::ensure!(
+                versioned_binary_path(&root, &target)?.is_file(),
+                "the installed version is unknown; version {target} is not kept and cannot be restored safely"
+            );
+            RequestedTarget::Version(target)
+        }
+        CurrentVersionSource::Verified | CurrentVersionSource::Recorded => {
+            resolve_requested_target(current_version, args.to.as_deref())?
+        }
+    };
     let target_version = match requested_target {
         RequestedTarget::Latest => {
-            let latest = release::latest_release_version(&current_version)?;
-            if !self_update::version::bump_is_greater(&current_version, &latest)? {
+            let latest = release::latest_release_version(current_version)?;
+            if !self_update::version::bump_is_greater(current_version, &latest)? {
                 println!("Already up to date (version {current_version}).");
                 return Ok(());
             }
             latest
         }
         RequestedTarget::Current => {
-            match target_for_current_request(&current_version, installed_executable_existed) {
+            match target_for_current_request(current_version, installed_executable_existed) {
                 Some(target) => target,
                 None => {
                     println!("Already running version {current_version}.");
@@ -108,9 +140,10 @@ pub(super) fn do_update(args: &UpdateArgs) -> Result<()> {
 
     let switched = install_version_locked(
         &root,
-        &install_exe,
-        &current_version,
+        install_exe,
+        current_version,
         &target_version,
+        update_install.source,
         InstallOptions {
             explicit_target: args.to.is_some(),
             force: args.force,
@@ -119,14 +152,17 @@ pub(super) fn do_update(args: &UpdateArgs) -> Result<()> {
         },
     )?;
     if switched {
-        if !invoked_from_kept || installed_executable_existed {
-            record_manual_update_result(
-                &root,
-                &current_version,
-                &target_version,
-                invoked_from_kept,
-                super::rollback::track_update,
-            )?;
+        if record_update_result(
+            &root,
+            &update_install,
+            &target_version,
+            invoked_from_kept,
+            installed_executable_existed,
+            super::rollback::track_update,
+        )? {
+            eprintln!(
+                "Warning: the replaced executable version could not be identified; automatic updates may install it again."
+            );
         }
         println!("Updated to version {target_version}!");
     } else {
@@ -164,6 +200,7 @@ pub(super) fn install_latest_silently() -> Result<Option<String>> {
         &install_exe,
         &current_version,
         &target_version,
+        CurrentVersionSource::Verified,
         InstallOptions {
             explicit_target: false,
             force: false,
@@ -244,6 +281,11 @@ where
     C: FnOnce(&Path) -> Result<()>,
 {
     let (install_exe, current_version) = current_install_from(root, running_executable)?;
+    let source = if is_kept_executable(root, running_executable)? {
+        CurrentVersionSource::Recorded
+    } else {
+        CurrentVersionSource::Verified
+    };
     if version == current_version {
         return Ok(());
     }
@@ -252,13 +294,14 @@ where
         candidate.is_file(),
         "version {version} is not kept; use `a update --to {version}` to download it"
     );
-    activate_candidate_with(
+    activate_candidate_with_source(
         &candidate,
         &install_exe,
         root,
         &current_version,
         version,
         false,
+        source,
         check,
     )?;
     Ok(())
@@ -278,39 +321,23 @@ fn current_install_from(root: &Path, running_executable: &Path) -> Result<(PathB
     Ok((location.executable, version))
 }
 
-fn current_install_for_update(
-    root: &Path,
-    running_executable: &Path,
-    invoked_from_kept: bool,
-) -> Result<(PathBuf, String)> {
-    let (install_exe, recorded_version) = current_install_from(root, running_executable)?;
-    if invoked_from_kept && install_exe.is_file() {
-        let installed_version = verified_installed_version(
-            root,
-            &install_exe,
-            Some(&recorded_version),
-            installed_version,
-        )?;
-        return Ok((install_exe, installed_version));
-    }
-    Ok((install_exe, recorded_version))
-}
-
-fn target_for_current_request(
-    current_version: &str,
-    installed_executable_exists: bool,
-) -> Option<String> {
-    (!installed_executable_exists).then(|| current_version.to_owned())
-}
-
 fn install_version_locked(
     root: &Path,
     install_exe: &Path,
     current_version: &str,
     target_version: &str,
+    current_version_source: CurrentVersionSource,
     options: InstallOptions,
 ) -> Result<bool> {
     let candidate = versioned_binary_path(root, target_version)?;
+    anyhow::ensure!(
+        candidate.is_file()
+            || !matches!(
+                current_version_source,
+                CurrentVersionSource::Unknown | CurrentVersionSource::Pending
+            ),
+        "the installed version is unknown; only a kept version can be restored safely"
+    );
     if candidate.is_file() {
         activate_candidate(
             &candidate,
@@ -318,6 +345,7 @@ fn install_version_locked(
             root,
             current_version,
             target_version,
+            current_version_source,
             ActivationOptions {
                 explicit_target: options.explicit_target,
                 force: options.force,
@@ -359,6 +387,7 @@ fn install_version_locked(
         root,
         current_version,
         target_version,
+        current_version_source,
         ActivationOptions {
             explicit_target: options.explicit_target,
             force: options.force,
@@ -374,15 +403,17 @@ fn activate_candidate(
     root: &Path,
     current_version: &str,
     target_version: &str,
+    current_version_source: CurrentVersionSource,
     options: ActivationOptions,
 ) -> Result<()> {
-    activate_candidate_with(
+    activate_candidate_with_source(
         candidate,
         install_exe,
         root,
         current_version,
         target_version,
         options.candidate_downloaded,
+        current_version_source,
         |path| self_check::check_candidate(path, options.explicit_target, options.force),
     )
 }
@@ -394,6 +425,31 @@ fn activate_candidate_with<C>(
     current_version: &str,
     target_version: &str,
     candidate_downloaded: bool,
+    check: C,
+) -> Result<()>
+where
+    C: FnOnce(&Path) -> Result<()>,
+{
+    activate_candidate_with_source(
+        candidate,
+        install_exe,
+        root,
+        current_version,
+        target_version,
+        candidate_downloaded,
+        CurrentVersionSource::Verified,
+        check,
+    )
+}
+
+fn activate_candidate_with_source<C>(
+    candidate: &Path,
+    install_exe: &Path,
+    root: &Path,
+    current_version: &str,
+    target_version: &str,
+    candidate_downloaded: bool,
+    current_version_source: CurrentVersionSource,
     check: C,
 ) -> Result<()>
 where
@@ -411,8 +467,11 @@ where
         return Err(error);
     }
     let previous = versioned_binary_path(root, current_version)?;
-    if previous != install_exe && previous != candidate && install_exe.is_file() {
-        preserve_previous_version(install_exe, &previous, current_version)?;
+    if install_exe.is_file()
+        && (current_version_source == CurrentVersionSource::Unknown
+            || (previous != install_exe && previous != candidate))
+    {
+        preserve_previous_version(install_exe, root, current_version, current_version_source)?;
     }
     record_pending_install_location(root, install_exe, current_version, target_version)?;
     if let Err(error) = copy_executable_atomically(candidate, install_exe) {
@@ -430,65 +489,6 @@ where
     Ok(())
 }
 
-fn preserve_previous_version(
-    install_exe: &Path,
-    previous: &Path,
-    current_version: &str,
-) -> Result<()> {
-    match fs::symlink_metadata(previous) {
-        Ok(metadata) => {
-            anyhow::ensure!(
-                metadata.file_type().is_file(),
-                "recorded version {current_version} may be stale; refusing to overwrite kept binary at {}",
-                previous.display()
-            );
-            anyhow::ensure!(
-                files_equal(install_exe, previous)?,
-                "recorded version {current_version} may be stale; refusing to overwrite kept binary at {} because its contents differ from the installed executable",
-                previous.display()
-            );
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            copy_executable_atomically(install_exe, previous)?;
-        }
-        Err(error) => {
-            return Err(error)
-                .with_context(|| format!("failed to inspect kept binary {}", previous.display()));
-        }
-    }
-    Ok(())
-}
-
-fn discard_candidate(candidate: &Path) -> Result<()> {
-    match fs::remove_file(candidate) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(error)
-                .with_context(|| format!("failed to remove candidate {}", candidate.display()));
-        }
-    }
-    if let Some(parent) = candidate.parent() {
-        match fs::remove_dir(parent) {
-            Ok(()) => {}
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
-                ) => {}
-            Err(error) => {
-                return Err(error).with_context(|| {
-                    format!(
-                        "failed to remove empty candidate directory {}",
-                        parent.display()
-                    )
-                });
-            }
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -496,8 +496,9 @@ mod tests {
     use rstest::rstest;
 
     use super::{
-        KeptRollbackAction, RequestedTarget, activate_candidate_with, current_install_for_update,
-        kept_rollback_action, resolve_requested_target, switch_to_kept_from,
+        CurrentVersionSource, KeptRollbackAction, RequestedTarget, UpdateInstall,
+        activate_candidate_with, activate_candidate_with_source, current_install_for_update,
+        kept_rollback_action, record_update_result, resolve_requested_target, switch_to_kept_from,
         target_for_current_request, validate_force_usage,
     };
 
@@ -699,11 +700,123 @@ mod tests {
                 root.join(".rejected-version").exists(),
             ),
             (
-                expected_error.map(str::to_string),
+                expected_error.map(str::to_string).unwrap_or_default(),
                 expected_installed_contents.to_vec(),
                 previous_contents.to_vec(),
                 expected_version.map(str::to_string),
                 false,
+            ),
+        );
+    }
+
+    #[test]
+    fn restores_when_the_installed_version_is_unknown_and_preserves_the_replaced_binary() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("versions");
+        let installed = directory.path().join("bin").join("a");
+        let previous = root.join("1.2.3").join("a");
+        let candidate = root.join("1.2.2").join("a");
+        let replaced = super::super::versions::replaced_binary_path(&root);
+        fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        fs::create_dir_all(previous.parent().unwrap()).unwrap();
+        fs::create_dir_all(candidate.parent().unwrap()).unwrap();
+        fs::write(&installed, b"unknown broken executable").unwrap();
+        fs::write(&previous, b"known previous executable").unwrap();
+        fs::write(&candidate, b"restored candidate").unwrap();
+        super::super::versions::record_install_location(&root, &installed, "1.2.3").unwrap();
+
+        let update_install =
+            current_install_for_update(&root, &candidate, |executable, preferred| {
+                super::super::versions::verified_installed_version(
+                    &root,
+                    executable,
+                    preferred,
+                    |_| Err(anyhow::anyhow!("version probe timed out")),
+                )
+            })
+            .unwrap();
+        let mut checked = false;
+        let result = activate_candidate_with_source(
+            &candidate,
+            &installed,
+            &root,
+            &update_install.version,
+            "1.2.2",
+            false,
+            update_install.source,
+            |_| {
+                checked = true;
+                Ok(())
+            },
+        );
+        let mut tracked = false;
+        let warn_about_unknown_version =
+            record_update_result(&root, &update_install, "1.2.2", true, true, |_, _| {
+                tracked = true
+            })
+            .unwrap();
+
+        assert_eq!(
+            (
+                update_install.source,
+                result.map_err(|error| error.to_string()),
+                checked,
+                fs::read(&installed).unwrap(),
+                fs::read(&replaced).unwrap(),
+                fs::read(&previous).unwrap(),
+                fs::read_to_string(root.join(".rejected-version")).ok(),
+                warn_about_unknown_version,
+                tracked,
+            ),
+            (
+                CurrentVersionSource::Unknown,
+                Ok(()),
+                true,
+                b"restored candidate".to_vec(),
+                b"unknown broken executable".to_vec(),
+                b"known previous executable".to_vec(),
+                None,
+                true,
+                false,
+            ),
+        );
+    }
+
+    #[test]
+    fn preserves_an_existing_kept_copy_when_a_verified_same_version_differs() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("versions");
+        let installed = directory.path().join("bin").join("a");
+        let previous = root.join("1.2.3").join("a");
+        let candidate = root.join("1.2.4").join("a");
+        fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        fs::create_dir_all(previous.parent().unwrap()).unwrap();
+        fs::create_dir_all(candidate.parent().unwrap()).unwrap();
+        fs::write(&installed, b"cargo-installed executable").unwrap();
+        fs::write(&previous, b"release executable").unwrap();
+        fs::write(&candidate, b"target executable").unwrap();
+
+        let result = activate_candidate_with_source(
+            &candidate,
+            &installed,
+            &root,
+            "1.2.3",
+            "1.2.4",
+            false,
+            CurrentVersionSource::Verified,
+            |_| Ok(()),
+        );
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                fs::read(&installed).unwrap(),
+                fs::read(&previous).unwrap(),
+            ),
+            (
+                Ok(()),
+                b"target executable".to_vec(),
+                b"release executable".to_vec(),
             ),
         );
     }
@@ -723,29 +836,36 @@ mod tests {
         fs::write(&installed, b"installed binary contents").unwrap();
         super::super::versions::record_install_location(&root, &installed, "1.2.2").unwrap();
 
-        let (install_exe, current_version) =
-            current_install_for_update(&root, &kept, true).unwrap();
+        let update_install = current_install_for_update(&root, &kept, |executable, preferred| {
+            super::super::versions::verified_installed_version(
+                &root,
+                executable,
+                preferred,
+                super::super::versions::installed_version,
+            )
+        })
+        .unwrap();
         let mut tracked = false;
-        let result = super::super::rejected::record_manual_update_result(
-            &root,
-            &current_version,
-            "1.2.1",
-            true,
-            |_, _| tracked = true,
-        );
+        let warn_about_unknown_version =
+            record_update_result(&root, &update_install, "1.2.1", true, true, |_, _| {
+                tracked = true
+            })
+            .unwrap();
 
         assert_eq!(
             (
-                install_exe,
-                current_version,
-                result.is_ok(),
+                update_install.executable,
+                update_install.version,
+                update_install.source,
+                warn_about_unknown_version,
                 fs::read_to_string(root.join(".rejected-version")).ok(),
                 tracked,
             ),
             (
                 installed,
                 "1.2.3".to_string(),
-                true,
+                CurrentVersionSource::Verified,
+                false,
                 Some("1.2.3".to_string()),
                 false,
             ),
@@ -753,10 +873,11 @@ mod tests {
     }
 
     #[rstest]
-    #[case::recorded_location(false)]
-    #[case::interrupted_activation(true)]
+    #[case::recorded_location(false, Some("1.2.3"))]
+    #[case::interrupted_activation(true, None)]
     fn restores_a_missing_installed_executable_from_a_kept_candidate(
         #[case] activation_was_interrupted: bool,
+        #[case] expected_rejected_version: Option<&str>,
     ) {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().join("versions");
@@ -773,23 +894,48 @@ mod tests {
             super::super::versions::record_install_location(&root, &installed, "1.2.3").unwrap();
         }
 
+        let mut probed = false;
+        let update_install = current_install_for_update(&root, &candidate, |_, _| {
+            probed = true;
+            Ok(None)
+        })
+        .unwrap();
         let result = switch_to_kept_from(&root, &candidate, "1.2.2", |_| Ok(()));
+        let mut tracked = false;
+        let warning = record_update_result(&root, &update_install, "1.2.2", true, false, |_, _| {
+            tracked = true
+        })
+        .unwrap();
         let location = super::super::versions::install_location(&root, &candidate).unwrap();
 
         assert_eq!(
             (
                 result.map_err(|error| error.to_string()),
+                update_install.source,
+                probed,
                 fs::read(&installed).unwrap(),
                 root.join("1.2.3").join("a").exists(),
                 location.executable,
                 location.version,
+                fs::read_to_string(root.join(".rejected-version")).ok(),
+                warning,
+                tracked,
             ),
             (
                 Ok(()),
+                if activation_was_interrupted {
+                    CurrentVersionSource::Pending
+                } else {
+                    CurrentVersionSource::Recorded
+                },
+                false,
                 b"kept candidate".to_vec(),
                 false,
                 installed,
                 Some("1.2.2".to_string()),
+                expected_rejected_version.map(str::to_string),
+                false,
+                false,
             ),
         );
     }

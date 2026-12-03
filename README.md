@@ -218,6 +218,8 @@ If the installed version cannot start, run the kept binary from the versions dir
 <armyknife-state-dir>/versions/<target>/<version>/a update --to <version>
 ```
 
+If the installed version cannot be identified, the kept binary can still restore a self-checked version. The replaced executable is saved under `versions/.replaced/a`, and automatic updates may install it again.
+
 `<armyknife-state-dir>` is `~/Library/Application Support/armyknife` on macOS or `${XDG_STATE_HOME:-~/.local/state}/armyknife` on other platforms. Development builds use `armyknife-dev`. `<target>` is the platform's Rust target triple. The recorded path lets a kept binary replace the installed executable instead of its own copy.
 
 Releases that predate `doctor --self-check` are refused. `--force` is accepted only with an explicit `--to <version>` and skips the self-check entirely, including when the check would fail. Use it only when an emergency rollback must proceed despite the check.

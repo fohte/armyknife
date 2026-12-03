@@ -17,15 +17,17 @@ pub(super) fn record_manual_update_result(
 ) -> Result<()> {
     if invoked_from_kept && self_update::version::bump_is_greater(target_version, current_version)?
     {
-        if let Err(error) = write_rejected_version(root, current_version) {
-            eprintln!(
-                "Failed to record rejected update version; manual action is required: {error}"
-            );
-        }
+        record_manual_rejection(root, current_version);
     } else {
         track_update(current_version, target_version);
     }
     Ok(())
+}
+
+pub(super) fn record_manual_rejection(root: &Path, version: &str) {
+    if let Err(error) = write_rejected_version(root, version) {
+        eprintln!("Failed to record rejected update version; manual action is required: {error}");
+    }
 }
 
 pub(super) fn record_auto_rejection(root: &Path, version: &str, error: &anyhow::Error) {

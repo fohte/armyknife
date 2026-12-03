@@ -15,6 +15,7 @@ pub(super) use installed::{files_equal, installed_version, verified_installed_ve
 const BIN_NAME: &str = "a";
 const PREVIOUS_VERSIONS_TO_KEEP: usize = 3;
 const INSTALL_LOCATION_FILE: &str = ".install-location.json";
+const REPLACED_DIR: &str = ".replaced";
 
 #[derive(serde::Deserialize, serde::Serialize)]
 struct StoredInstallLocation {
@@ -27,6 +28,7 @@ struct StoredInstallLocation {
 pub(super) struct InstallLocation {
     pub(super) executable: PathBuf,
     pub(super) version: Option<String>,
+    pub(super) pending_version: bool,
 }
 
 pub(super) fn versions_dir() -> Result<PathBuf> {
@@ -53,6 +55,11 @@ pub(super) fn versioned_binary_path(root: &Path, version: &str) -> Result<PathBu
     Ok(root
         .join(validate_version(version)?)
         .join(format!("{BIN_NAME}{}", std::env::consts::EXE_SUFFIX)))
+}
+
+pub(super) fn replaced_binary_path(root: &Path) -> PathBuf {
+    root.join(REPLACED_DIR)
+        .join(format!("{BIN_NAME}{}", std::env::consts::EXE_SUFFIX))
 }
 
 pub(super) fn is_kept_executable(root: &Path, executable: &Path) -> Result<bool> {
@@ -167,12 +174,18 @@ pub(super) fn refresh_install_location_version(
     let preferred_version = resolved_pending_version
         .as_deref()
         .or(Some(stored.version.as_str()));
-    let installed_version = verified_installed_version(
+    let Some(installed_version) = verified_installed_version(
         root,
         &stored.executable,
         preferred_version,
         installed_version,
-    )?;
+    )?
+    else {
+        anyhow::bail!(
+            "could not verify the installed executable version from {}",
+            stored.executable.display()
+        );
+    };
     stored.version = resolved_pending_version
         .filter(|version| version == &installed_version)
         .unwrap_or(installed_version);
@@ -211,6 +224,7 @@ pub(super) fn install_location(root: &Path, running_executable: &Path) -> Result
         return Ok(InstallLocation {
             executable: running_executable.to_owned(),
             version: None,
+            pending_version: false,
         });
     }
 
@@ -227,10 +241,12 @@ pub(super) fn install_location(root: &Path, running_executable: &Path) -> Result
         stored.executable.is_absolute() && !is_kept_executable(root, &stored.executable)?,
         "installed executable location is invalid"
     );
+    let has_pending_version = stored.pending_version.is_some();
     let version = resolved_install_location_version(root, &stored)?;
     Ok(InstallLocation {
         executable: stored.executable,
         version: Some(version),
+        pending_version: has_pending_version,
     })
 }
 
@@ -472,6 +488,7 @@ pub(super) fn prune_versions(
     for entry in entries {
         let entry = entry?;
         if entry.file_type()?.is_dir()
+            && entry.file_name().to_str() != Some(REPLACED_DIR)
             && !entry
                 .file_name()
                 .to_str()

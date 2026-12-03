@@ -1,28 +1,67 @@
 use std::fs::File;
-use std::io::{Read, Stdio};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
+use std::process::{Child, Stdio};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
+use crate::shared::update::self_check::{
+    ChildWaitOutcome, PROCESS_TERMINATION_WAIT, wait_for_child_with,
+};
+
 use super::{stored_versions, validate_version, versioned_binary_path};
 
+const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
 pub(super) fn installed_version(executable: &Path) -> Result<String> {
-    let output = crate::shared::command::new(executable)
+    let stdout_file = tempfile::tempfile().context("failed to create version probe output file")?;
+    let mut stdout_reader = stdout_file.try_clone()?;
+    let mut child = crate::shared::command::new(executable)
         .arg("--version")
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::from(stdout_file))
+        .stderr(Stdio::null())
+        .spawn()
         .with_context(|| {
             format!(
                 "failed to read installed version from {}",
                 executable.display()
             )
         })?;
+    let started_at = Instant::now();
+    let outcome = wait_for_version_probe_with(
+        &mut child,
+        || started_at.elapsed(),
+        |child: &mut Child| child.try_wait(),
+        |child: &mut Child| child.kill(),
+        std::thread::sleep,
+    )
+    .with_context(|| {
+        format!(
+            "failed to wait for installed version from {}",
+            executable.display()
+        )
+    })?;
+    let status = match outcome {
+        ChildWaitOutcome::Exited(status) => status,
+        ChildWaitOutcome::TimedOut { .. } => {
+            anyhow::bail!(
+                "version probe timed out after {} seconds for {}",
+                VERSION_PROBE_TIMEOUT.as_secs(),
+                executable.display()
+            );
+        }
+    };
     anyhow::ensure!(
-        output.status.success(),
+        status.success(),
         "failed to read installed version from {}",
         executable.display()
     );
-    let output = String::from_utf8_lossy(&output.stdout);
+    stdout_reader.seek(SeekFrom::Start(0))?;
+    let mut output = Vec::new();
+    stdout_reader.read_to_end(&mut output)?;
+    let output = String::from_utf8_lossy(&output);
     let version = output
         .split_whitespace()
         .last()
@@ -30,21 +69,42 @@ pub(super) fn installed_version(executable: &Path) -> Result<String> {
     Ok(validate_version(version)?.to_owned())
 }
 
+fn wait_for_version_probe_with<P, T, N, W, K, S>(
+    process: &mut P,
+    elapsed: N,
+    try_wait: W,
+    terminate: K,
+    sleep: S,
+) -> io::Result<ChildWaitOutcome<T>>
+where
+    N: FnMut() -> Duration,
+    W: FnMut(&mut P) -> io::Result<Option<T>>,
+    K: FnMut(&mut P) -> io::Result<()>,
+    S: FnMut(Duration),
+{
+    wait_for_child_with(
+        process,
+        VERSION_PROBE_TIMEOUT,
+        PROCESS_TERMINATION_WAIT,
+        elapsed,
+        try_wait,
+        terminate,
+        sleep,
+    )
+}
+
 pub(super) fn verified_installed_version(
     root: &Path,
     executable: &Path,
     preferred_version: Option<&str>,
     probe: impl FnOnce(&Path) -> Result<String>,
-) -> Result<String> {
+) -> Result<Option<String>> {
     if let Some(version) = matching_kept_version(root, executable, preferred_version)? {
-        return Ok(version);
+        return Ok(Some(version));
     }
-    probe(executable).with_context(|| {
-        format!(
-            "could not verify the installed executable version from {}",
-            executable.display()
-        )
-    })
+    Ok(probe(executable)
+        .ok()
+        .and_then(|version| validate_version(&version).ok().map(str::to_owned)))
 }
 
 fn matching_kept_version(
@@ -96,11 +156,13 @@ pub(super) fn files_equal(left: &Path, right: &Path) -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::fs;
+    use std::time::Duration;
 
     use rstest::rstest;
 
-    use super::verified_installed_version;
+    use super::{ChildWaitOutcome, verified_installed_version, wait_for_version_probe_with};
     use crate::shared::update::versions::versioned_binary_path;
 
     #[test]
@@ -117,32 +179,58 @@ mod tests {
             Ok("1.2.4".to_string())
         });
 
-        assert_eq!((result.ok(), probed), (Some("1.2.4".to_string()), true));
+        assert_eq!(
+            (result.ok(), probed),
+            (Some(Some("1.2.4".to_string())), true),
+        );
     }
 
     #[test]
-    fn refuses_to_guess_when_the_installed_version_probe_fails() {
+    fn leaves_the_installed_version_unknown_when_the_probe_fails() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().join("versions");
         let executable = directory.path().join("bin").join("a");
         fs::create_dir_all(executable.parent().unwrap()).unwrap();
         fs::write(&executable, b"unrecognized binary").unwrap();
 
-        let error = verified_installed_version(&root, &executable, None, |_| {
+        let mut probed = false;
+        let result = verified_installed_version(&root, &executable, None, |_| {
+            probed = true;
             Err(anyhow::anyhow!("version probe failed"))
-        })
-        .err()
-        .map(|error| {
-            error.to_string().replace(
-                &executable.to_string_lossy().to_string(),
-                "<installed-path>",
-            )
-        })
-        .unwrap_or_default();
+        });
+
+        assert_eq!((result.unwrap(), probed), (None, true));
+    }
+
+    #[test]
+    fn version_probe_timeout_terminates_and_bounds_the_child_wait() {
+        struct FakeChild {
+            killed: bool,
+        }
+
+        let mut child = FakeChild { killed: false };
+        let elapsed = Cell::new(Duration::ZERO);
+        let result = wait_for_version_probe_with(
+            &mut child,
+            || elapsed.get(),
+            |_: &mut FakeChild| Ok(None::<bool>),
+            |child: &mut FakeChild| {
+                child.killed = true;
+                Ok(())
+            },
+            |duration| elapsed.set(elapsed.get() + duration),
+        );
 
         assert_eq!(
-            error,
-            "could not verify the installed executable version from <installed-path>".to_string(),
+            (result.unwrap(), child.killed, elapsed.get(),),
+            (
+                ChildWaitOutcome::TimedOut {
+                    termination: Ok(()),
+                    exit_status: None,
+                },
+                true,
+                Duration::from_secs(11),
+            ),
         );
     }
 
@@ -181,8 +269,8 @@ mod tests {
             });
 
         assert_eq!(
-            (result.ok(), probed),
-            (expected_version.map(str::to_string), false),
+            (result.unwrap(), probed),
+            (expected_version.map(str::to_string), false)
         );
     }
 }
