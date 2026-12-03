@@ -6,7 +6,44 @@ use serde_json::json;
 use tower::ServiceExt;
 
 use super::{ActionContext, action_context, post_empty, response_snapshot, session};
+use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, SessionStatus};
+
+fn restart_when_idle_request() -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri("/sessions/fixture-session/restart")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({ "mode": "whenIdle" }).to_string()))
+        .unwrap()
+}
+
+fn pending_restart(context: &ActionContext) -> bool {
+    store::watch_web_session_states_from(&context.temp_dir.path().join("sessions"))
+        .unwrap()
+        .iter()
+        .any(|state| state.session_id == "fixture-session" && state.restart_when_idle)
+}
+
+fn set_pending_restart(context: &ActionContext, pending: bool) {
+    store::set_watch_web_restart_when_idle(
+        &context.temp_dir.path().join("sessions"),
+        "fixture-session",
+        pending,
+    )
+    .unwrap();
+}
+
+async fn process_pending_restart(context: &ActionContext) -> anyhow::Result<()> {
+    super::super::restart_when_idle::process_pending(
+        context.temp_dir.path().join("sessions"),
+        context.runtime.clone(),
+        super::super::resume::PendingSessionResumes::new(context.resume_updates.clone()),
+        context.session_action_locks.clone(),
+        "fixture-session".to_string(),
+    )
+    .await
+}
 
 #[rstest]
 #[case::claude(Engine::Claude)]
@@ -93,6 +130,135 @@ async fn restart_endpoint_refuses_ended_archived_or_tmuxless_sessions(
             "body": { "error": expected_error },
             "calls": [],
         }),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn restart_when_idle_restarts_an_already_idle_session_immediately(
+    action_context: ActionContext,
+) {
+    let mut session = session("fixture-session");
+    session.status = SessionStatus::Stopped;
+    action_context.save_session(&session);
+
+    let response = action_context
+        .router()
+        .oneshot(restart_when_idle_request())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (
+            response_snapshot(response, &action_context).await,
+            pending_restart(&action_context),
+        ),
+        (
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true },
+                "calls": [{
+                    "kind": "restart",
+                    "sessionId": "fixture-session",
+                    "engine": Engine::Claude,
+                }],
+            }),
+            false,
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn restart_when_idle_request_can_be_cancelled(action_context: ActionContext) {
+    let mut session = session("fixture-session");
+    session.status = SessionStatus::Running;
+    action_context.save_session(&session);
+
+    let app = action_context.router();
+    let request_response = app
+        .clone()
+        .oneshot(restart_when_idle_request())
+        .await
+        .unwrap();
+    let cancel_response = app
+        .oneshot(post_empty("/sessions/fixture-session/restart/cancel"))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (
+            response_snapshot(request_response, &action_context).await,
+            response_snapshot(cancel_response, &action_context).await,
+            pending_restart(&action_context),
+        ),
+        (
+            json!({ "status": StatusCode::OK.as_u16(), "body": { "ok": true }, "calls": [] }),
+            json!({ "status": StatusCode::OK.as_u16(), "body": { "ok": true }, "calls": [] }),
+            false,
+        ),
+    );
+}
+
+#[rstest]
+#[case::ended(SessionStatus::Ended, false)]
+#[case::archived(SessionStatus::Stopped, true)]
+#[tokio::test]
+async fn pending_restart_is_cleared_for_ended_or_archived_sessions(
+    #[case] status: SessionStatus,
+    #[case] archived: bool,
+    action_context: ActionContext,
+) {
+    let mut session = session("fixture-session");
+    session.status = status;
+    session.archived_at = archived.then(chrono::Utc::now);
+    action_context.save_session(&session);
+    set_pending_restart(&action_context, true);
+
+    process_pending_restart(&action_context).await.unwrap();
+
+    assert_eq!(pending_restart(&action_context), false);
+}
+
+#[rstest]
+#[tokio::test]
+async fn failed_pending_restart_is_cleared_after_the_session_is_paused(
+    action_context: ActionContext,
+) {
+    let mut session = session("fixture-session");
+    session.status = SessionStatus::Stopped;
+    action_context.save_session(&session);
+    set_pending_restart(&action_context, true);
+    *action_context.runtime.restart_error.lock().unwrap() =
+        Some("fixture restart failure".to_string());
+
+    let result = process_pending_restart(&action_context).await;
+    process_pending_restart(&action_context).await.unwrap();
+    let restart_calls = action_context.runtime.calls.lock().unwrap().clone();
+    let saved_session = store::load_session_from(
+        &action_context.temp_dir.path().join("sessions"),
+        "fixture-session",
+    )
+    .unwrap()
+    .unwrap();
+
+    assert_eq!(
+        (
+            result.map_err(|error| error.to_string()),
+            pending_restart(&action_context),
+            saved_session.status,
+            restart_calls,
+        ),
+        (
+            Err("fixture restart failure".to_string()),
+            false,
+            SessionStatus::Paused,
+            vec![json!({
+                "kind": "restart",
+                "sessionId": "fixture-session",
+                "engine": Engine::Claude,
+            })],
+        ),
     );
 }
 

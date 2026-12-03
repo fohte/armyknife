@@ -181,7 +181,7 @@ export const TaskScopeShowsMatchingTasks: Story = {
 }
 
 export const BranchSearchShowsSessionActions: Story = {
-  name: 'The supported session action menu offers Restart session',
+  name: 'The session action menu offers immediate and when-idle restarts',
   args: {
     initialQuery: 'feature/notification-rollout',
     initialActionItemId: 'session-review',

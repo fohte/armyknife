@@ -1,10 +1,26 @@
 use anyhow::Result;
 use axum::Json;
 use axum::extract::{Path as RoutePath, State};
+use serde::Deserialize;
 
 use super::{ActionState, ApiError, Success, load_session, load_session_start_generation};
 use super::{resolve_current_session_id, resolve_sessions_dir};
 use crate::commands::agent::types::Session;
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum RestartMode {
+    #[default]
+    Immediate,
+    WhenIdle,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RestartRequest {
+    #[serde(default)]
+    mode: RestartMode,
+}
 
 pub(super) async fn is_available(
     state: &ActionState,
@@ -25,8 +41,51 @@ pub(super) async fn is_available(
 pub(super) async fn restart_session(
     State(state): State<ActionState>,
     RoutePath(id): RoutePath<String>,
+    request: Option<Json<RestartRequest>>,
 ) -> Result<Json<Success>, ApiError> {
     let current_id = resolve_current_session_id(&state, &id).await?;
+    if matches!(
+        request
+            .map(|Json(request)| request.mode)
+            .unwrap_or_default(),
+        RestartMode::WhenIdle
+    ) {
+        {
+            let _session_action_guard =
+                super::messages::lock_session_action(&state.session_action_locks, &current_id)
+                    .await;
+            let session = load_session(state.clone(), current_id.clone()).await?;
+            if !super::super::session_restart::can_restart(&session) {
+                return Err(ApiError::conflict("session cannot be restarted"));
+            }
+            let sessions_dir =
+                resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
+            let session_id = current_id.clone();
+            super::support::run_blocking(move || {
+                crate::commands::agent::store::set_watch_web_restart_when_idle(
+                    &sessions_dir,
+                    &session_id,
+                    true,
+                )?;
+                Ok(())
+            })
+            .await
+            .map_err(ApiError::internal)?;
+        }
+        let sessions_dir =
+            resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
+        super::restart_when_idle::process_pending(
+            sessions_dir,
+            state.runtime.clone(),
+            state.resume_pending.clone(),
+            state.session_action_locks.clone(),
+            current_id,
+        )
+        .await
+        .map_err(ApiError::operation)?;
+        return Ok(Json(Success::new()));
+    }
+
     let _session_action_guard =
         super::messages::lock_session_action(&state.session_action_locks, &current_id).await;
     let session = load_session(state.clone(), current_id.clone()).await?;
@@ -44,6 +103,26 @@ pub(super) async fn restart_session(
 
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
+    let clear_sessions_dir = sessions_dir.clone();
+    let clear_session_id = current_id.clone();
+    super::support::run_blocking(move || {
+        let pending =
+            crate::commands::agent::store::watch_web_session_states_from(&clear_sessions_dir)?
+                .iter()
+                .any(|web_state| {
+                    web_state.session_id == clear_session_id && web_state.restart_when_idle
+                });
+        if pending {
+            crate::commands::agent::store::set_watch_web_restart_when_idle(
+                &clear_sessions_dir,
+                &clear_session_id,
+                false,
+            )?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(ApiError::internal)?;
     let runtime = state.runtime;
     tokio::task::spawn_blocking(move || runtime.restart_session(&sessions_dir, &session))
         .await
@@ -63,5 +142,27 @@ pub(super) async fn restart_session(
         .resume_pending
         .mark_pending(current_id, session_start_generation)
         .await;
+    Ok(Json(Success::new()))
+}
+
+pub(super) async fn cancel_restart_when_idle(
+    State(state): State<ActionState>,
+    RoutePath(id): RoutePath<String>,
+) -> Result<Json<Success>, ApiError> {
+    let current_id = resolve_current_session_id(&state, &id).await?;
+    let _session_action_guard =
+        super::messages::lock_session_action(&state.session_action_locks, &current_id).await;
+    let sessions_dir =
+        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
+    super::support::run_blocking(move || {
+        crate::commands::agent::store::set_watch_web_restart_when_idle(
+            &sessions_dir,
+            &current_id,
+            false,
+        )?;
+        Ok(())
+    })
+    .await
+    .map_err(ApiError::internal)?;
     Ok(Json(Success::new()))
 }

@@ -8,13 +8,20 @@ import { useConversationLifecycleBand } from '#components/use-conversation-lifec
 let container: HTMLDivElement
 let root: Root | null = null
 
-function LifecycleHarness() {
+function LifecycleHarness({
+  onAction = () => Promise.resolve(true),
+  restartWhenIdle = false,
+}: {
+  onAction?: (action: string) => Promise<boolean>
+  restartWhenIdle?: boolean
+}) {
   const { lifecycleBand, onLifecycleAction } = useConversationLifecycleBand({
     sessionId: 'sample-session',
     sessionRefreshKey: 0,
     startup: 'stuck',
     startupAt: undefined,
     isEnded: false,
+    restartWhenIdle,
     isResuming: false,
     endedAt: undefined,
     canResume: true,
@@ -22,7 +29,7 @@ function LifecycleHarness() {
     canOpenInTerminal: false,
     isMobile: false,
     retryPending: false,
-    onAction: () => Promise.resolve(true),
+    onAction,
     onRetryStuckResume: () => Promise.resolve(true),
   })
 
@@ -46,6 +53,21 @@ beforeEach(() => {
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
+})
+
+it('cancels a pending restart from the lifecycle band', async () => {
+  const onAction = vi.fn<(action: string) => Promise<boolean>>(() =>
+    Promise.resolve(true),
+  )
+  act(() => {
+    root?.render(<LifecycleHarness onAction={onAction} restartWhenIdle />)
+  })
+  const cancelButton = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('button'),
+  ).find((button) => button.textContent === 'Cancel')
+  if (cancelButton === undefined) throw new Error('Expected Cancel button')
+  await userEvent.click(cancelButton)
+  expect(onAction.mock.calls).toEqual([['restart/cancel']])
 })
 
 afterEach(() => {

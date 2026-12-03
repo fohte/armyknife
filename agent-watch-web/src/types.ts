@@ -73,6 +73,7 @@ export type Session = {
   isEnded?: boolean
   isArchived?: boolean
   isPaused: boolean
+  restartWhenIdle?: boolean
   activityStatus?: 'working' | 'waiting' | 'stopped'
   waitingReason?: string | null
   waitingForBackgroundTasks?: boolean

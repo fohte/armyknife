@@ -904,6 +904,7 @@ mod tests {
                     until_done_targets: Some(expected_targets.clone()),
                     is_today: false,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
                 true,
@@ -1030,6 +1031,7 @@ mod tests {
                     until_done_targets: Some(vec!["sample-task-prerequisite-id".to_owned()]),
                     is_today: false,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
                 vec![store::WatchWebQueuedPrompt {
@@ -1642,6 +1644,7 @@ mod tests {
                     until_done_targets: Some(vec!["sample-task-prerequisite-id".to_owned()]),
                     is_today: false,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
             ),
@@ -2230,6 +2233,7 @@ mod tests {
                     until_done_targets: None,
                     is_today: true,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
                 before_revision + 2,
@@ -2296,6 +2300,7 @@ mod tests {
                     until_done_targets: None,
                     is_today: true,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
                 before_revision + 1,
@@ -2356,6 +2361,7 @@ mod tests {
                     until_done_targets: None,
                     is_today: false,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
             ),
@@ -2602,6 +2608,7 @@ mod tests {
                     until_done_targets: None,
                     is_today: false,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
             ),
@@ -2670,6 +2677,7 @@ mod tests {
             until_done_targets: None,
             is_today: false,
             is_compacting: false,
+            restart_when_idle: false,
             primary_task_id: None,
         };
         assert_eq!(
@@ -2752,6 +2760,7 @@ mod tests {
                 until_done_targets: None,
                 is_today: true,
                 is_compacting: false,
+                restart_when_idle: false,
                 primary_task_id: None,
             }]
         );

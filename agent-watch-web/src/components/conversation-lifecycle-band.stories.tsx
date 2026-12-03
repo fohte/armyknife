@@ -23,6 +23,7 @@ const meta = {
     paneVisible: false,
     pane: null,
     onResume: () => undefined,
+    onCancelRestart: () => undefined,
     onTogglePane: () => undefined,
     onOpenInTerminal: () => undefined,
     onRetry: () => undefined,
@@ -36,4 +37,15 @@ type Story = StoryObj<typeof meta>
 
 export const SessionIsResuming: Story = {
   name: 'The lifecycle band keeps the existing resuming state',
+}
+
+export const RestartWaitsForIdle: Story = {
+  name: 'The lifecycle band shows a pending restart with a cancel action',
+  args: {
+    startup: undefined,
+    startupAt: undefined,
+    isEnded: false,
+    isResuming: false,
+    restartWhenIdle: true,
+  },
 }

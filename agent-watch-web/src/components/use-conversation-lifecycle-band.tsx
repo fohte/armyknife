@@ -19,6 +19,7 @@ type UseConversationLifecycleBandOptions = {
   startup: SessionActions['startup']
   startupAt: SessionActions['startupAt']
   isEnded: boolean
+  restartWhenIdle?: boolean
   isResuming: boolean
   endedAt: string | undefined
   canResume: boolean
@@ -38,6 +39,7 @@ export function useConversationLifecycleBand({
   startup,
   startupAt,
   isEnded,
+  restartWhenIdle = false,
   isResuming,
   endedAt,
   canResume,
@@ -106,13 +108,14 @@ export function useConversationLifecycleBand({
     />
   )
   const lifecycleBand =
-    isEnded || startup !== undefined ? (
+    restartWhenIdle || isEnded || startup !== undefined ? (
       <ConversationLifecycleBand
         endedAt={endedAt}
         startup={startup}
         startupAt={startupAt}
         startKind={startupCause}
         isEnded={isEnded}
+        restartWhenIdle={restartWhenIdle}
         isResuming={isResumePending}
         canResume={canResume}
         resumeDisabledReason={resumeDisabledReason}
@@ -121,6 +124,9 @@ export function useConversationLifecycleBand({
         paneVisible={paneVisible}
         pane={pane}
         onResume={resumeFromLifecycleBand}
+        onCancelRestart={() => {
+          void onLifecycleAction('restart/cancel')
+        }}
         onTogglePane={togglePane}
         onOpenInTerminal={openInTerminal}
         onRetry={() => {

@@ -38,6 +38,7 @@ mod proposals;
 mod queued_prompts;
 mod request_fields;
 mod restart;
+pub(super) mod restart_when_idle;
 pub(super) mod resume;
 pub(super) mod rewind;
 mod runtime;
@@ -105,6 +106,10 @@ fn router_with_state(state: ActionState) -> Router {
         .route("/sessions/{id}/resume", post(resume::resume_session))
         .route("/sessions/{id}/resume/retry", post(resume::retry_resume))
         .route("/sessions/{id}/restart", post(restart::restart_session))
+        .route(
+            "/sessions/{id}/restart/cancel",
+            post(restart::cancel_restart_when_idle),
+        )
         .route("/sessions/{id}/vibe", post(vibe::set_vibe))
         .route(
             "/sessions/{id}/messages",
@@ -638,6 +643,7 @@ mod tests {
     pub(super) struct FakeRuntime {
         pub(super) calls: Mutex<Vec<Value>>,
         message_error: Mutex<Option<String>>,
+        restart_error: Mutex<Option<String>>,
         rewind_not_available: Mutex<bool>,
         after_message: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         message_gate: Mutex<
@@ -677,6 +683,7 @@ mod tests {
             Self {
                 calls: Mutex::new(Vec::new()),
                 message_error: Mutex::new(None),
+                restart_error: Mutex::new(None),
                 rewind_not_available: Mutex::new(false),
                 after_message: Mutex::new(None),
                 message_gate: Mutex::new(None),
@@ -808,6 +815,15 @@ mod tests {
                 "sessionId": session.session_id,
                 "engine": session.engine,
             }));
+            if let Some(error) = self.restart_error.lock().unwrap().clone() {
+                if let Some(sessions_dir) = self.sessions_dir.lock().unwrap().clone() {
+                    store::update_session_in(&sessions_dir, &session.session_id, |stored| {
+                        stored.status = SessionStatus::Paused;
+                        true
+                    })?;
+                }
+                return Err(anyhow::anyhow!(error));
+            }
             Ok(())
         }
         fn pane_current_command(&self, tmux_info: &TmuxInfo) -> Option<String> {
@@ -2554,6 +2570,7 @@ mod tests {
                     until_done_targets: None,
                     is_today: false,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: Some("sample-task".to_string()),
                 }],
                 before_revision + 1,

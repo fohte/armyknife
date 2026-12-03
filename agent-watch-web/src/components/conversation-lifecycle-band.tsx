@@ -1,3 +1,4 @@
+import { Button } from '@fohte/ui/button'
 import type { ReactNode } from 'react'
 
 import { EndedSessionBanner } from '#components/ended-session-banner'
@@ -9,6 +10,7 @@ type ConversationLifecycleBandProps = {
   startupAt: string | undefined
   startKind: 'resumed' | 'sent'
   isEnded: boolean
+  restartWhenIdle?: boolean
   isResuming: boolean
   canResume: boolean
   resumeDisabledReason?: 'noTmux' | 'workingDirectoryMissing' | undefined
@@ -18,6 +20,7 @@ type ConversationLifecycleBandProps = {
   retryPending?: boolean
   pane: ReactNode
   onResume: () => void
+  onCancelRestart: () => void
   onTogglePane: () => void
   onOpenInTerminal: () => void
   onRetry: () => void
@@ -30,6 +33,7 @@ export function ConversationLifecycleBand({
   startupAt,
   startKind,
   isEnded,
+  restartWhenIdle = false,
   isResuming,
   canResume,
   resumeDisabledReason,
@@ -39,11 +43,30 @@ export function ConversationLifecycleBand({
   retryPending = false,
   pane,
   onResume,
+  onCancelRestart,
   onTogglePane,
   onOpenInTerminal,
   onRetry,
   onClose,
 }: ConversationLifecycleBandProps) {
+  if (restartWhenIdle) {
+    return (
+      <div className="conversation-ended" role="status">
+        <span className="conversation-ended-dot" aria-hidden="true" />
+        <span className="conversation-ended-copy">
+          <span className="conversation-ended-title">Restarts when idle</span>
+        </span>
+        <Button
+          className="conversation-ended-resume"
+          type="button"
+          onClick={onCancelRestart}
+        >
+          Cancel
+        </Button>
+      </div>
+    )
+  }
+
   if (startup === 'stuck') {
     return (
       <StuckSessionBand

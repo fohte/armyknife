@@ -156,6 +156,7 @@ pub(super) struct EnrichmentUpdates {
 struct SessionStoreWatch {
     events: tokio::sync::broadcast::Receiver<()>,
     available: bool,
+    sessions_dir: Option<std::path::PathBuf>,
 }
 
 trait TqEventReceiver: Send {
@@ -345,6 +346,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
                     SessionStoreWatch {
                         events: session_store_events,
                         available: session_store_watcher_available,
+                        sessions_dir: Some(sessions_dir.clone()),
                     },
                     output_shutdown_receiver,
                     crate::infra::tq::subscribe_events(),
@@ -557,6 +559,7 @@ fn app_with_assets_and_loader_and_restart_signal(
         SessionStoreWatch {
             events: tokio::sync::broadcast::channel(1).1,
             available: true,
+            sessions_dir: None,
         },
         watch::channel(false).1,
         None,
@@ -583,11 +586,22 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     let SessionStoreWatch {
         events: session_store_events,
         available: session_store_watcher_available,
+        sessions_dir,
     } = session_store_watch;
     let until_done_session_store_events = session_store_events.resubscribe();
     let enrichment_updates = EnrichmentUpdates::new();
     let resume_pending = actions::PendingSessionResumes::new(enrichment_updates.clone());
     let session_enrichment = SessionEnrichmentCache::new(enrichment_updates.clone());
+    if let Some(sessions_dir) = sessions_dir {
+        tokio::spawn(actions::restart_when_idle::run(
+            sessions_dir,
+            session_store_events.resubscribe(),
+            output_shutdown_signal.clone(),
+            actions::live_until_done_runtime(),
+            resume_pending.clone(),
+            session_action_locks.clone(),
+        ));
+    }
     if let Some(tq_events) = tq_events {
         tokio::spawn(forward_tq_events(
             tq_events,
@@ -1027,6 +1041,7 @@ mod tests {
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,
                 available: true,
+                sessions_dir: None,
             },
             watch::channel(false).1,
             None,
@@ -1136,6 +1151,7 @@ mod tests {
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,
                 available: false,
+                sessions_dir: None,
             },
             shutdown_signal,
             None,
@@ -1342,6 +1358,7 @@ mod tests {
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,
                 available: true,
+                sessions_dir: None,
             },
             watch::channel(false).1,
             None,

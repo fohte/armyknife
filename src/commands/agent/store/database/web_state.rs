@@ -17,6 +17,7 @@ pub(crate) struct WatchWebSessionState {
     pub(crate) until_done_targets: Option<Vec<String>>,
     pub(crate) is_today: bool,
     pub(crate) is_compacting: bool,
+    pub(crate) restart_when_idle: bool,
     pub(crate) primary_task_id: Option<String>,
 }
 
@@ -35,7 +36,8 @@ pub(super) fn watch_web_session_states_from_connection(
 ) -> Result<Vec<WatchWebSessionState>> {
     let mut statement = connection.prepare(
         "SELECT session_id, later_until, activity_snapshot, until_activity, is_today, is_compacting,
-                primary_task_id, blocker_later_disabled, until_done_task_id, until_done_targets
+                primary_task_id, blocker_later_disabled, until_done_task_id, until_done_targets,
+                restart_when_idle
          FROM watch_web_session_state",
     )?;
     let rows = statement.query_map([], |row| {
@@ -52,6 +54,7 @@ pub(super) fn watch_web_session_states_from_connection(
             row.get::<_, bool>(7)?,
             row.get::<_, Option<String>>(8)?,
             row.get::<_, Option<String>>(9)?,
+            row.get::<_, bool>(10)?,
         ))
     })?;
     rows.map(|row| {
@@ -66,6 +69,7 @@ pub(super) fn watch_web_session_states_from_connection(
             blocker_later_disabled,
             until_done_task_id,
             until_done_targets,
+            restart_when_idle,
         ) = row?;
         Ok(WatchWebSessionState {
             session_id,
@@ -79,10 +83,27 @@ pub(super) fn watch_web_session_states_from_connection(
                 .transpose()?,
             is_today,
             is_compacting,
+            restart_when_idle,
             primary_task_id,
         })
     })
     .collect()
+}
+
+pub(crate) fn set_watch_web_restart_when_idle(
+    sessions_dir: &Path,
+    session_id: &str,
+    pending: bool,
+) -> Result<bool> {
+    update_session_state(sessions_dir, session_id, |transaction| {
+        transaction.execute(
+            "INSERT INTO watch_web_session_state (session_id, restart_when_idle)
+             VALUES (?1, ?2)
+             ON CONFLICT(session_id) DO UPDATE SET restart_when_idle = excluded.restart_when_idle",
+            params![session_id, pending],
+        )?;
+        Ok(())
+    })
 }
 
 pub(crate) fn set_watch_web_compacting(
@@ -581,6 +602,7 @@ mod tests {
                     until_done_targets: None,
                     is_today: false,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
             ),
@@ -652,6 +674,7 @@ mod tests {
                     until_done_targets: None,
                     is_today: false,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
             ),
@@ -732,6 +755,7 @@ mod tests {
                 until_done_targets: None,
                 is_today: false,
                 is_compacting: false,
+                restart_when_idle: false,
                 primary_task_id: None,
             }],
         );
@@ -777,6 +801,7 @@ mod tests {
                 until_done_targets: Some(new_targets),
                 is_today: false,
                 is_compacting: false,
+                restart_when_idle: false,
                 primary_task_id: None,
             }],
         );
@@ -870,6 +895,32 @@ mod tests {
                     .map(|state| state.is_compacting),
             ),
             (true, false, true, before_revision + 2, Some(false)),
+        );
+    }
+
+    #[rstest]
+    fn restart_when_idle_state_is_persisted_and_cleared(
+        saved_session_dir: TempDir,
+        session: crate::commands::agent::types::Session,
+    ) {
+        let first =
+            set_watch_web_restart_when_idle(saved_session_dir.path(), &session.session_id, true)
+                .expect("restart request should persist");
+        let pending_after_restart = watch_web_session_states(saved_session_dir.path())
+            .expect("restart request should load")
+            .first()
+            .map(|state| state.restart_when_idle);
+        let cleared =
+            set_watch_web_restart_when_idle(saved_session_dir.path(), &session.session_id, false)
+                .expect("restart request should clear");
+        let pending_after_clear = watch_web_session_states(saved_session_dir.path())
+            .expect("cleared request should load")
+            .first()
+            .map(|state| state.restart_when_idle);
+
+        assert_eq!(
+            (first, pending_after_restart, cleared, pending_after_clear),
+            (true, Some(true), true, Some(false)),
         );
     }
 
