@@ -113,7 +113,7 @@ fn install_unix_signal_handlers(watch_web: bool) {
 #[cfg(unix)]
 async fn wait_for_signal(signal: &mut Option<tokio::signal::unix::Signal>) {
     let Some(signal) = signal else {
-        return std::future::pending().await;
+        return std::future::pending::<()>().await;
     };
     if signal.recv().await.is_none() {
         std::future::pending().await;
@@ -449,7 +449,7 @@ mod tests {
         PANIC_EXIT_CODE, RunMetadata, error_fingerprint, finish_error_with_state,
         finish_exit_code_with_active, finish_panic_with_state, finish_signal_with_state,
         finish_usage_with_active, is_network_error, record_exec_handoff_with_state,
-        start_with_config,
+        should_reraise_signal, start_with_config,
     };
 
     #[fixture]
