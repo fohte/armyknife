@@ -885,7 +885,7 @@ it.each([false, true])(
       chips: ['› Later until done…', 'Prepare an imaginary announcement'],
       heading: 'This session has no tq task',
       description:
-        'What it waits for is saved as blockers on its tq task, so every session of that task waits with it. Create or link a task first.',
+        'What it waits for is saved on its tq task, so every session of that task waits with it. Create or link a task first.',
       cancelCount: isMobile ? 1 : 0,
     })
   },

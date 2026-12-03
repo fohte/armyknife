@@ -398,8 +398,8 @@ export function WaitPalette({
             <aside className="wait-palette-no-task">
               <h2>This session has no tq task</h2>
               <p>
-                What it waits for is saved as blockers on its tq task, so every
-                session of that task waits with it. Create or link a task first.
+                What it waits for is saved on its tq task, so every session of
+                that task waits with it. Create or link a task first.
               </p>
             </aside>
           ) : (

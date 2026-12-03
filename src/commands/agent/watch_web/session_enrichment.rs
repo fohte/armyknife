@@ -122,6 +122,14 @@ impl SessionEnrichmentCache {
         )
     }
 
+    #[cfg(test)]
+    pub(super) async fn mark_task_metadata_failed_for_test(&self, session_id: &str) {
+        let mut state = self.tq.state.lock().await;
+        let failed_at = tokio::time::Instant::now();
+        state.attempted_at.insert(session_id.to_owned(), failed_at);
+        state.failed_at.insert(session_id.to_owned(), failed_at);
+    }
+
     pub(super) fn new(updates: EnrichmentUpdates) -> Self {
         let task_fetcher: TaskMetadataFetcher = Arc::new(
             |session_ids, previous, refresh_plan| -> FetchFuture<SessionTaskMetadata> {

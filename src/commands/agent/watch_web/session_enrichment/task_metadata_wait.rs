@@ -8,6 +8,7 @@ impl SessionEnrichmentCache {
     pub(in crate::commands::agent::watch_web) async fn task_metadata_for_wait(
         &self,
         sessions: &[Session],
+        task_id: &str,
     ) -> Result<SessionTaskMetadata, String> {
         if sessions.is_empty() {
             return Ok(SessionTaskMetadata::default());
@@ -28,19 +29,36 @@ impl SessionEnrichmentCache {
             let _ = self.task_metadata(sessions).await;
 
             let state = self.tq.state.lock().await;
-            let metadata_is_fresh = session_ids.iter().all(|session_id| {
-                state.attempted_at.contains_key(session_id)
-                    && !state.failed_at.contains_key(session_id)
+            let task_session_ids = sessions
+                .iter()
+                .filter(|session| {
+                    state
+                        .value
+                        .links
+                        .get(&session.session_id)
+                        .is_some_and(|tasks| tasks.iter().any(|task| task.task_id == task_id))
+                })
+                .flat_map(|session| {
+                    std::iter::once(session.session_id.clone())
+                        .chain(session.ancestor_session_ids.iter().cloned())
+                })
+                .collect::<HashSet<_>>();
+            if task_session_ids.iter().any(|session_id| {
+                state.failed_at.contains_key(session_id)
                     && !state.refreshing_keys.contains(session_id)
-            });
-            if metadata_is_fresh {
-                return Ok(state.value.clone());
+            }) {
+                return Err(
+                    "task metadata refresh failed for a session linked to the task".to_owned(),
+                );
             }
-            let requested_refresh_in_flight = session_ids
+            let candidate_refresh_in_flight = session_ids
                 .iter()
                 .any(|session_id| state.refreshing_keys.contains(session_id));
-            if !requested_refresh_in_flight {
-                return Err("task metadata refresh failed".to_owned());
+            let task_refresh_in_flight = task_session_ids
+                .iter()
+                .any(|session_id| state.refreshing_keys.contains(session_id));
+            if !candidate_refresh_in_flight && !task_refresh_in_flight {
+                return Ok(state.value.clone());
             }
             drop(state);
 

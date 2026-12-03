@@ -9,7 +9,10 @@ use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
 use crate::commands::agent::watch_web::actions::later_until_done;
 
-enum QuestionStopDisposition {
+mod siblings;
+
+#[derive(Clone, Copy)]
+pub(super) enum QuestionStopDisposition {
     Proceed,
     AlreadySent,
 }
@@ -21,10 +24,7 @@ pub(super) async fn set_later(
     request_targets: &[String],
 ) -> Result<StatusCode, LaterError> {
     let sessions_dir = sessions_dir(state)?;
-    if session.status == SessionStatus::Ended || session.sweep_signaled {
-        return Err(LaterError::new(StatusCode::CONFLICT));
-    }
-    if session.archived_at.is_some()
+    if !is_active(&session)
         || store::is_session_closed_from(&sessions_dir, id)
             .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
     {
@@ -58,29 +58,11 @@ pub(super) async fn set_later(
             "A tq task cannot block itself.",
         ));
     }
+
     let sibling_session_ids =
-        active_sibling_session_ids(state, &sessions_dir, &task.id, id).await?;
-    let _session_locks = lock_related_sessions(&sessions_dir, id, &sibling_session_ids).await?;
-    let mut locked_session_ids = _session_locks
-        .iter()
-        .map(|locks| locks.session_id.clone())
-        .collect::<Vec<_>>();
-    locked_session_ids.sort();
-    let mut expected_session_ids = sibling_session_ids.clone();
-    expected_session_ids.push(id.to_owned());
-    expected_session_ids.sort();
-    if locked_session_ids != expected_session_ids {
-        return Err(LaterError::new(StatusCode::CONFLICT));
-    }
-    let fresh_primary = load_session(state, id).map_err(LaterError::from)?;
-    if fresh_primary.status == SessionStatus::Ended
-        || fresh_primary.archived_at.is_some()
-        || fresh_primary.sweep_signaled
-        || store::is_session_closed_from(&sessions_dir, id)
-            .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
-    {
-        return Err(LaterError::new(StatusCode::CONFLICT));
-    }
+        siblings::active_sibling_session_ids(state, &sessions_dir, &task.id, id).await?;
+    siblings::preflight_sibling_sessions(state, &sessions_dir, &sibling_session_ids).await?;
+
     let refreshed_primary_task_id = load_primary_task_id(state, id).map_err(LaterError::from)?;
     let refreshed_task = state
         .tq_blockers
@@ -94,13 +76,42 @@ pub(super) async fn set_later(
         return Err(LaterError::new(StatusCode::CONFLICT));
     }
     let mut refreshed_sibling_ids =
-        active_sibling_session_ids(state, &sessions_dir, &task.id, id).await?;
+        siblings::active_sibling_session_ids(state, &sessions_dir, &task.id, id).await?;
     refreshed_sibling_ids.sort();
-    let mut sibling_session_ids = sibling_session_ids;
-    sibling_session_ids.sort();
-    if refreshed_sibling_ids != sibling_session_ids {
+    let mut expected_sibling_ids = sibling_session_ids;
+    expected_sibling_ids.sort();
+    if refreshed_sibling_ids != expected_sibling_ids {
         return Err(LaterError::new(StatusCode::CONFLICT));
     }
+
+    let primary_locks =
+        super::super::session_id::lock_current_action_and_delivery(&sessions_dir, id)
+            .await
+            .map_err(|error| {
+                if super::super::is_invalid_session_id_error(&error) {
+                    LaterError::new(StatusCode::NOT_FOUND)
+                } else {
+                    LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
+                }
+            })?;
+    if primary_locks.session_id != id {
+        return Err(LaterError::new(StatusCode::CONFLICT));
+    }
+    if load_primary_task_id(state, id).map_err(LaterError::from)? != refreshed_primary_task_id {
+        return Err(LaterError::new(StatusCode::CONFLICT));
+    }
+    let fresh_primary = load_session(state, id).map_err(LaterError::from)?;
+    if !is_active(&fresh_primary)
+        || store::is_session_closed_from(&sessions_dir, id)
+            .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
+    {
+        return Err(LaterError::new(StatusCode::CONFLICT));
+    }
+
+    let previous_state = store::watch_web_session_states_from(&sessions_dir)
+        .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
+        .into_iter()
+        .find(|saved| saved.session_id == id);
     let mut primary_stop_already_sent = false;
     if fresh_primary.engine == Engine::Claude {
         let question_requests = later_until_done::question_request_status(&fresh_primary, &sessions_dir)
@@ -126,13 +137,9 @@ pub(super) async fn set_later(
         }
     }
 
-    let previous_state = store::watch_web_session_states_from(&sessions_dir)
-        .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
-        .into_iter()
-        .find(|saved| saved.session_id == id);
     let blocker_addition = state
         .tq_blockers
-        .add_blockers(task.id.clone(), targets.clone())
+        .add_blockers(task.id.clone(), targets)
         .await
         .map_err(|error| {
             tracing::warn!(%error, session_id = %id, "failed to add until-done blockers");
@@ -160,12 +167,14 @@ pub(super) async fn set_later(
             return Err(LaterError::from(status));
         }
     };
-    if fresh_session.archived_at.is_some()
-        || fresh_session.status == SessionStatus::Ended
-        || fresh_session.sweep_signaled
-        || store::is_session_closed_from(&sessions_dir, id)
-            .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
-    {
+    let closed = match store::is_session_closed_from(&sessions_dir, id) {
+        Ok(closed) => closed,
+        Err(_) => {
+            rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
+            return Err(LaterError::new(StatusCode::INTERNAL_SERVER_ERROR));
+        }
+    };
+    if !is_active(&fresh_session) || closed {
         rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
         return Err(LaterError::new(StatusCode::CONFLICT));
     }
@@ -191,13 +200,35 @@ pub(super) async fn set_later(
             }
         };
         if matches!(disposition, QuestionStopDisposition::AlreadySent) {
-            later_until_done::resolve_pending_questions(&fresh_session, &sessions_dir)
-                .await
-                .map_err(|error| {
-                    tracing::warn!(%error, session_id = %id, "failed to resolve an already-stopped AskUserQuestion");
-                    LaterError::new(StatusCode::BAD_GATEWAY)
-                })?;
+            if let Err(error) =
+                later_until_done::resolve_pending_questions(&fresh_session, &sessions_dir).await
+            {
+                tracing::warn!(%error, session_id = %id, "failed to resolve an already-stopped AskUserQuestion");
+                rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
+                return Err(LaterError::new(StatusCode::BAD_GATEWAY));
+            }
             primary_stop_already_sent = true;
+        }
+    }
+
+    if !primary_stop_already_sent {
+        match siblings::has_matching_stop_message(
+            &sessions_dir,
+            id,
+            &task.id,
+            &targets,
+            previous_state.as_ref(),
+            &event_targets,
+        )
+        .await
+        {
+            Ok(true) => primary_stop_already_sent = true,
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!(%error, session_id = %id, "failed to check for a previous Later stop message");
+                rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
+                return Err(LaterError::new(StatusCode::INTERNAL_SERVER_ERROR));
+            }
         }
     }
     if let Err(status) =
@@ -227,6 +258,7 @@ pub(super) async fn set_later(
         } else {
             restore_later_state(&sessions_dir, id, previous_state.as_ref());
             rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
+            return Err(LaterError::new(StatusCode::BAD_GATEWAY));
         }
         return Err(LaterError::new(StatusCode::BAD_GATEWAY));
     }
@@ -234,201 +266,25 @@ pub(super) async fn set_later(
         enrichment.seed_blockers_for_task(&task.id, &targets).await;
     }
     super::clear_until_done_needs_action(state, id).map_err(LaterError::from)?;
-    stop_sibling_sessions(
+    drop(primary_locks);
+
+    siblings::stop_sibling_sessions(
         state,
         &sessions_dir,
         &task.id,
         &targets,
         &event_data,
-        sibling_session_ids,
+        refreshed_sibling_ids,
     )
-    .await?;
+    .await;
     tracing::debug!(task_id = %task.id, "added until-done tq task blockers");
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn lock_related_sessions(
-    sessions_dir: &std::path::Path,
-    selected_session_id: &str,
-    sibling_session_ids: &[String],
-) -> Result<Vec<super::super::session_id::CurrentSessionLocks>, LaterError> {
-    let mut session_ids = sibling_session_ids.to_vec();
-    session_ids.push(selected_session_id.to_owned());
-    session_ids.sort();
-    session_ids.dedup();
-    let mut locks = Vec::with_capacity(session_ids.len());
-    for session_id in session_ids {
-        let session_locks =
-            super::super::session_id::lock_current_action_and_delivery(sessions_dir, &session_id)
-                .await
-                .map_err(|error| {
-                    if super::super::is_invalid_session_id_error(&error) {
-                        LaterError::new(StatusCode::NOT_FOUND)
-                    } else {
-                        LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
-                    }
-                })?;
-        if locks
-            .iter()
-            .any(|existing: &super::super::session_id::CurrentSessionLocks| {
-                existing.session_id == session_locks.session_id
-            })
-        {
-            continue;
-        }
-        locks.push(session_locks);
-    }
-    Ok(locks)
-}
-
-async fn active_sibling_session_ids(
-    state: &SessionStateStore,
-    sessions_dir: &std::path::Path,
-    task_id: &str,
-    selected_session_id: &str,
-) -> Result<Vec<String>, LaterError> {
-    let sessions_dir = sessions_dir.to_owned();
-    let (sessions, states, closed_session_ids) = tokio::task::spawn_blocking(move || {
-        let read_store = store::WatchWebReadStore::open(&sessions_dir);
-        Ok::<_, anyhow::Error>((
-            read_store.list_all_sessions()?,
-            read_store.watch_web_session_states()?,
-            read_store.closed_session_ids()?,
-        ))
-    })
-    .await
-    .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
-    .map_err(|error| {
-        tracing::warn!(%error, "failed to load sessions linked to the until-done task");
-        LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
-    })?;
-    let active_sessions = sessions
-        .into_iter()
-        .filter(|session| {
-            session.status != SessionStatus::Ended
-                && !session.sweep_signaled
-                && !closed_session_ids.contains(&session.session_id)
-        })
-        .collect::<Vec<_>>();
-    let Some(enrichment) = &state.enrichment else {
-        return Ok(Vec::new());
-    };
-    let metadata = enrichment
-        .task_metadata_for_wait(&active_sessions)
-        .await
-        .map_err(|error| {
-            tracing::warn!(%error, task_id, "failed to refresh task links before stopping linked sessions");
-            LaterError::new(StatusCode::BAD_GATEWAY)
-        })?;
-    Ok(super::super::until_done::sessions_for_task(
-        task_id,
-        &active_sessions,
-        &states,
-        &metadata.links,
-    )
-    .into_iter()
-    .filter(|session_id| session_id != selected_session_id)
-    .collect())
-}
-
-async fn stop_sibling_sessions(
-    state: &SessionStateStore,
-    sessions_dir: &std::path::Path,
-    task_id: &str,
-    targets: &[String],
-    event_data: &store::WatchWebActionEventData,
-    sibling_session_ids: Vec<String>,
-) -> Result<(), LaterError> {
-    let previous_states = store::watch_web_session_states_from(sessions_dir)
-        .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
-        .into_iter()
-        .map(|saved| (saved.session_id.clone(), saved))
-        .collect::<std::collections::HashMap<_, _>>();
-    let mut first_error = None;
-    for sibling_id in sibling_session_ids {
-        let result = stop_sibling_session(
-            state,
-            sessions_dir,
-            task_id,
-            targets,
-            event_data,
-            &sibling_id,
-            previous_states.get(&sibling_id),
-        )
-        .await;
-        if first_error.is_none() {
-            first_error = result.err();
-        }
-    }
-    first_error.map_or(Ok(()), Err)
-}
-
-async fn stop_sibling_session(
-    state: &SessionStateStore,
-    sessions_dir: &std::path::Path,
-    task_id: &str,
-    targets: &[String],
-    event_data: &store::WatchWebActionEventData,
-    sibling_id: &str,
-    previous_state: Option<&store::WatchWebSessionState>,
-) -> Result<(), LaterError> {
-    let is_closed = store::is_session_closed_from(sessions_dir, sibling_id)
-        .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?;
-    let session = match load_session(state, sibling_id) {
-        Ok(session)
-            if session.status != SessionStatus::Ended
-                && session.archived_at.is_none()
-                && !session.sweep_signaled
-                && !is_closed =>
-        {
-            session
-        }
-        Ok(_) => return Ok(()),
-        Err(status) => return Err(LaterError::from(status)),
-    };
-    save_later_after_until_done(state, sibling_id, task_id, targets, session.updated_at)
-        .map_err(LaterError::from)?;
-    if session.engine == Engine::Claude {
-        let question_requests = later_until_done::question_request_status(&session, sessions_dir)
-            .await
-            .map_err(|error| {
-                tracing::warn!(%error, session_id = %sibling_id, "failed to inspect sibling AskUserQuestion requests");
-                restore_later_state(sessions_dir, sibling_id, previous_state);
-                LaterError::new(StatusCode::BAD_GATEWAY)
-            })?;
-        match question_stop_disposition(&question_requests) {
-            Ok(QuestionStopDisposition::Proceed) => {}
-            Ok(QuestionStopDisposition::AlreadySent) => {
-                later_until_done::resolve_pending_questions(&session, sessions_dir)
-                    .await
-                    .map_err(|error| {
-                        tracing::warn!(%error, session_id = %sibling_id, "failed to resolve an already-stopped sibling AskUserQuestion");
-                        restore_later_state(sessions_dir, sibling_id, previous_state);
-                        LaterError::new(StatusCode::BAD_GATEWAY)
-                    })?;
-                return super::clear_until_done_needs_action(state, sibling_id)
-                    .map_err(LaterError::from);
-            }
-            Err(error) => {
-                restore_later_state(sessions_dir, sibling_id, previous_state);
-                return Err(error);
-            }
-        }
-    }
-    if let Err(error) =
-        (state.until_done_stopper)(session, sessions_dir.to_owned(), event_data.clone()).await
-    {
-        tracing::warn!(%error, session_id = %sibling_id, "failed to stop a sibling session for Later until-done");
-        if let super::UntilDoneStopError::Committed(_) = error {
-            if let Some(enrichment) = &state.enrichment {
-                enrichment.seed_blockers_for_task(task_id, targets).await;
-            }
-        } else {
-            restore_later_state(sessions_dir, sibling_id, previous_state);
-        }
-        return Err(LaterError::new(StatusCode::BAD_GATEWAY));
-    }
-    super::clear_until_done_needs_action(state, sibling_id).map_err(LaterError::from)
+fn is_active(session: &Session) -> bool {
+    session.status != SessionStatus::Ended
+        && session.archived_at.is_none()
+        && !session.sweep_signaled
 }
 
 fn normalize_targets(targets: &[String]) -> Result<Vec<String>, LaterError> {
@@ -449,7 +305,7 @@ fn normalize_targets(targets: &[String]) -> Result<Vec<String>, LaterError> {
     Ok(normalized)
 }
 
-fn question_stop_disposition(
+pub(super) fn question_stop_disposition(
     requests: &later_until_done::QuestionRequestStatus,
 ) -> Result<QuestionStopDisposition, LaterError> {
     if requests.requests.is_empty() {
@@ -481,7 +337,7 @@ fn sessions_dir(state: &SessionStateStore) -> Result<std::path::PathBuf, LaterEr
     }
 }
 
-fn save_later_after_until_done(
+pub(super) fn save_later_after_until_done(
     state: &SessionStateStore,
     id: &str,
     task_id: &str,
@@ -498,7 +354,7 @@ fn save_later_after_until_done(
     updated.then_some(()).ok_or(StatusCode::NOT_FOUND)
 }
 
-fn restore_later_state(
+pub(super) fn restore_later_state(
     sessions_dir: &std::path::Path,
     id: &str,
     previous_state: Option<&store::WatchWebSessionState>,
