@@ -791,8 +791,11 @@ fn deserialize_config_value(value: serde_yaml::Value) -> Result<Config, serde_ya
     let mut unknown_paths = Vec::new();
     let result = serde_ignored::deserialize(value, |path| unknown_paths.push(path.to_string()));
     unknown_paths.sort_unstable();
-    for path in unknown_paths {
-        tracing::warn!(unknown_key_path = %path, "Ignoring unknown configuration key");
+    if !unknown_paths.is_empty() {
+        tracing::warn!(
+            unknown_key_paths = %unknown_paths.join(", "),
+            "Ignoring unknown configuration keys"
+        );
     }
     result
 }
@@ -1970,8 +1973,8 @@ mod tests {
             (
                 Config::default(),
                 vec![serde_json::json!({
-                    "message": "Ignoring unknown configuration key",
-                    "unknown_key_path": key,
+                    "message": "Ignoring unknown configuration keys",
+                    "unknown_key_paths": key,
                 })],
             )
         );
@@ -2023,8 +2026,8 @@ mod tests {
                     ..Default::default()
                 },
                 vec![serde_json::json!({
-                    "message": "Ignoring unknown configuration key",
-                    "unknown_key_path": "agent.worktree.typo",
+                    "message": "Ignoring unknown configuration keys",
+                    "unknown_key_paths": "agent.worktree.typo",
                 })],
             )
         );
@@ -2070,20 +2073,10 @@ mod tests {
                     )]),
                     ..Default::default()
                 },
-                vec![
-                    serde_json::json!({
-                        "message": "Ignoring unknown configuration key",
-                        "unknown_key_path": "notification.extra",
-                    }),
-                    serde_json::json!({
-                        "message": "Ignoring unknown configuration key",
-                        "unknown_key_path": "repos.sample-org/sample-repo.extra",
-                    }),
-                    serde_json::json!({
-                        "message": "Ignoring unknown configuration key",
-                        "unknown_key_path": "unknown_section",
-                    }),
-                ],
+                vec![serde_json::json!({
+                    "message": "Ignoring unknown configuration keys",
+                    "unknown_key_paths": "notification.extra, repos.sample-org/sample-repo.extra, unknown_section",
+                }),],
             )
         );
     }

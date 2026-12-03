@@ -466,12 +466,6 @@ mod tests {
     #[case::unknown_engine(indoc! {"
         engine: unknown
     "})]
-    #[case::unknown_field(indoc! {"
-        engine: codex
-        model: model-ember
-        reasoning_effort: high
-        extra: true
-    "})]
     fn rejects_invalid_profile_type_settings(#[case] yaml: &str) {
         let result = serde_yaml::from_str::<AgentProfileTypeConfig>(yaml)
             .map(|_| ())
