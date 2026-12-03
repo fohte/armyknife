@@ -368,6 +368,13 @@ trait SessionSource: Clone + Send + Sync + 'static {
         task_metadata: &SessionTaskMetadata,
     ) -> impl Future<Output = HashMap<String, Vec<SessionPullRequestInfo>>> + Send;
 
+    fn retain_session_pr_snapshots(
+        &self,
+        _sessions: &[Session],
+    ) -> impl Future<Output = ()> + Send {
+        async {}
+    }
+
     fn fetch_wait_task_details<'a>(
         &'a self,
         task_id: &'a str,
@@ -460,6 +467,10 @@ impl SessionSource for LiveSessionSource {
         task_metadata: &SessionTaskMetadata,
     ) -> HashMap<String, Vec<SessionPullRequestInfo>> {
         self.enrichment.pull_requests(sessions, task_metadata).await
+    }
+
+    fn retain_session_pr_snapshots(&self, sessions: &[Session]) -> impl Future<Output = ()> + Send {
+        self.enrichment.retain_session_pr_snapshots(sessions)
     }
 
     fn review_document_queue(&self, session: &Session) -> ReviewDocumentQueue {
@@ -562,6 +573,7 @@ async fn list_sessions<S: SessionSource>(
     let (task_metadata, _fresh_blocker_task_ids) = source
         .fetch_task_metadata_with_fresh_blocker_ids(&response_sessions)
         .await;
+    source.retain_session_pr_snapshots(&response_sessions).await;
     let (pull_requests, question_previews) = tokio::join!(
         source.fetch_pull_requests(&response_sessions, &task_metadata),
         source.question_previews(&response_sessions),
