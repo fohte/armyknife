@@ -133,6 +133,7 @@ dependencies = [
  "serde_yaml",
  "sha2 0.11.1",
  "shlex",
+ "signal-hook",
  "similar",
  "temp-env",
  "tempfile",

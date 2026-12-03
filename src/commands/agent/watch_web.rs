@@ -25,6 +25,7 @@ mod session_restart;
 mod session_state;
 mod session_store_watcher;
 mod sessions;
+mod shutdown_signal;
 mod stale_session_cleanup;
 mod until_done;
 mod usage;
@@ -354,7 +355,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
             .with_graceful_shutdown(async move {
                 tokio::select! {
                     _ = shutdown_receiver.changed() => {}
-                    _ = process_shutdown_signal() => {}
+                    _ = shutdown_signal::process_shutdown_signal() => {}
                 }
                 shutdown_signal_sender.send_replace(true);
             })
@@ -388,6 +389,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
         {
             restart::ServerOutcome::Exited => return Ok(()),
             restart::ServerOutcome::Restart => {
+                crate::shared::run_journal::clear_watch_web_signal_handlers_ready();
                 match restart::exec_replacement(&executable, executable_identity, &restart_args) {
                     Ok(_) => {}
                     Err(error) => {
@@ -400,26 +402,6 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
                 listener = bind_listener(address.port()).await?.0;
             }
         }
-    }
-}
-
-async fn process_shutdown_signal() {
-    let mut terminate =
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(signal) => signal,
-            Err(error) => {
-                tracing::warn!(%error, "failed to listen for termination signal");
-                return std::future::pending().await;
-            }
-        };
-    tokio::select! {
-        result = tokio::signal::ctrl_c() => {
-            if let Err(error) = result {
-                tracing::warn!(%error, "failed to listen for interrupt signal");
-                std::future::pending().await
-            }
-        }
-        _ = terminate.recv() => {}
     }
 }
 
@@ -681,6 +663,7 @@ mod tests {
         watch_web_url,
     };
     use crate::cli::{Cli, Commands};
+
     use crate::commands::agent::AgentCommands;
     use crate::commands::agent::store::WatchWebReadStore;
     use crate::commands::agent::types::{Engine, Session};
