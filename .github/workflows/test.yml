@@ -235,7 +235,7 @@ jobs:
       - name: Build release-mode binary
         env:
           ARMYKNIFE_RELEASE_BUILD: '1'
-          CARGO_PROFILE_RELEASE_OPT_LEVEL: '0'
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: '0' # The E2E needs release-only behavior, but not an optimized binary.
         run: cargo build --release --target aarch64-apple-darwin
 
       - name: Run macOS upgrade E2E
