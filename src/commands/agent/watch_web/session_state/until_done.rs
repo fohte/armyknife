@@ -240,8 +240,7 @@ pub(super) async fn set_later(
         &sessions_dir,
         &task.id,
         &targets,
-        &event_data.targets,
-        set_at,
+        &event_data,
         sibling_session_ids,
     )
     .await?;
@@ -332,8 +331,7 @@ async fn stop_sibling_sessions(
     sessions_dir: &std::path::Path,
     task_id: &str,
     targets: &[String],
-    event_targets: &[store::WatchWebWaitTarget],
-    set_at: DateTime<chrono::Utc>,
+    event_data: &store::WatchWebActionEventData,
     sibling_session_ids: Vec<String>,
 ) -> Result<(), LaterError> {
     let previous_states = store::watch_web_session_states_from(sessions_dir)
@@ -348,8 +346,7 @@ async fn stop_sibling_sessions(
             sessions_dir,
             task_id,
             targets,
-            event_targets,
-            set_at,
+            event_data,
             &sibling_id,
             previous_states.get(&sibling_id),
         )
@@ -366,8 +363,7 @@ async fn stop_sibling_session(
     sessions_dir: &std::path::Path,
     task_id: &str,
     targets: &[String],
-    event_targets: &[store::WatchWebWaitTarget],
-    set_at: DateTime<chrono::Utc>,
+    event_data: &store::WatchWebActionEventData,
     sibling_id: &str,
     previous_state: Option<&store::WatchWebSessionState>,
 ) -> Result<(), LaterError> {
@@ -414,15 +410,8 @@ async fn stop_sibling_session(
             }
         }
     }
-    let event_data = store::WatchWebActionEventData {
-        targets: event_targets.to_vec(),
-        set_at,
-        attempted_question_request_ids: Vec::new(),
-        sent_question_request_ids: Vec::new(),
-        recorded_without_delivery: false,
-    };
     if let Err(error) =
-        (state.until_done_stopper)(session, sessions_dir.to_owned(), event_data).await
+        (state.until_done_stopper)(session, sessions_dir.to_owned(), event_data.clone()).await
     {
         tracing::warn!(%error, session_id = %sibling_id, "failed to stop a sibling session for Later until-done");
         if let super::UntilDoneStopError::Committed(_) = error {
