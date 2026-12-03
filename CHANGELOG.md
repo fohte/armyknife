@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1084](https://github.com/fohte/armyknife/compare/v0.1.1083...v0.1.1084) (2026-12-03)
+
+
+### Dependencies
+
+* update rust crate regex to v1.13.2 ([#2618](https://github.com/fohte/armyknife/issues/2618)) ([974ee02](https://github.com/fohte/armyknife/commit/974ee02b2dfdaddbed11deeb91218a696df0b76a))
+
 ## [0.1.1083](https://github.com/fohte/armyknife/compare/v0.1.1082...v0.1.1083) (2026-12-03)
 
 
