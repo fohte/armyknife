@@ -1,0 +1,479 @@
+#[path = "legacy_names.rs"]
+mod legacy_names;
+#[path = "schema_constants.rs"]
+mod schema_constants;
+
+pub(super) use legacy_names::{
+    AGENT_REVIEW_STATE_MIGRATION_INDEX, LEGACY_RELEASED_MIGRATION_COUNT,
+    LEGACY_RELEASED_MIGRATION_NAMES,
+};
+use schema_constants::{AGENT_FILE_SCHEMA, WATCH_WEB_UNTIL_DONE_REPAIR_SCHEMA};
+
+#[derive(Clone, Copy)]
+pub(super) struct MigrationEntry {
+    pub(super) name: &'static str,
+    pub(super) sql: &'static str,
+}
+
+impl MigrationEntry {
+    pub(super) const fn new(name: &'static str, sql: &'static str) -> Self {
+        Self { name, sql }
+    }
+}
+
+pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 47] = [
+    MigrationEntry::new(
+        "create_session_tables",
+        "CREATE TABLE sessions (
+            session_id TEXT PRIMARY KEY,
+            data TEXT NOT NULL,
+            rev INTEGER NOT NULL
+        );
+        CREATE TABLE session_store_meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        INSERT INTO session_store_meta (key, value) VALUES ('revision', '0');",
+    ),
+    MigrationEntry::new(
+        "create_watch_web_session_state",
+        "CREATE TABLE watch_web_session_state (
+        session_id TEXT PRIMARY KEY,
+        later_until TEXT,
+        activity_snapshot TEXT,
+        until_activity INTEGER NOT NULL DEFAULT 0,
+        is_today INTEGER NOT NULL DEFAULT 0
+    );",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_user_marker",
+        "ALTER TABLE watch_web_session_state ADD COLUMN watch_web_user_marker TEXT;",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_is_compacting",
+        "ALTER TABLE watch_web_session_state
+         ADD COLUMN is_compacting INTEGER;",
+    ),
+    MigrationEntry::new(
+        "create_watch_web_queued_prompt",
+        "CREATE TABLE watch_web_queued_prompt (
+            id INTEGER PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            content TEXT NOT NULL,
+            sent_at TEXT NOT NULL
+        );
+        CREATE INDEX watch_web_queued_prompt_session_id_id
+            ON watch_web_queued_prompt (session_id, id);",
+    ),
+    MigrationEntry::new(
+        "create_agent_proposal",
+        "CREATE TABLE agent_proposal (
+            session_id TEXT NOT NULL,
+            seq INTEGER NOT NULL,
+            body TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            answer TEXT,
+            resolved_at TEXT,
+            PRIMARY KEY (session_id, seq)
+        );
+        CREATE INDEX agent_proposal_unresolved_session_id
+            ON agent_proposal (session_id) WHERE resolved_at IS NULL;
+        CREATE TRIGGER agent_proposal_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM agent_proposal WHERE session_id = OLD.session_id;
+            END;",
+    ),
+    MigrationEntry::new(
+        "create_agent_decision",
+        "CREATE TABLE IF NOT EXISTS agent_proposal (
+            session_id TEXT NOT NULL,
+            seq INTEGER NOT NULL,
+            body TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            answer TEXT,
+            resolved_at TEXT,
+            PRIMARY KEY (session_id, seq)
+        );
+        CREATE INDEX IF NOT EXISTS agent_proposal_unresolved_session_id
+            ON agent_proposal (session_id) WHERE resolved_at IS NULL;
+        CREATE TRIGGER IF NOT EXISTS agent_proposal_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM agent_proposal WHERE session_id = OLD.session_id;
+            END;
+        CREATE TABLE IF NOT EXISTS agent_decision (
+            session_id TEXT NOT NULL,
+            seq INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            why TEXT NOT NULL,
+            considered TEXT NOT NULL,
+            easy_to_change TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            review TEXT,
+            reviewed_at TEXT,
+            PRIMARY KEY (session_id, seq)
+        );",
+    ),
+    MigrationEntry::new(
+        "create_watch_web_peer_out_message",
+        "CREATE TABLE IF NOT EXISTS watch_web_peer_out_message (
+            id INTEGER PRIMARY KEY,
+            from_session_id TEXT NOT NULL,
+            to_session_id TEXT NOT NULL,
+            content TEXT NOT NULL,
+            sent_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS watch_web_peer_out_message_sender_target_time
+            ON watch_web_peer_out_message (from_session_id, to_session_id, sent_at, id);",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_primary_task_id",
+        "ALTER TABLE watch_web_session_state ADD COLUMN primary_task_id TEXT;",
+    ),
+    MigrationEntry::new(
+        "create_permission_request_decision",
+        "CREATE TABLE permission_request_decision (
+            request_id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            agent_key TEXT NOT NULL,
+            tool_name TEXT,
+            tool_input TEXT NOT NULL,
+            decision TEXT
+        );
+        CREATE INDEX permission_request_decision_session_agent
+            ON permission_request_decision (session_id, agent_key);
+        CREATE TRIGGER permission_request_decision_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM permission_request_decision WHERE session_id = OLD.session_id;
+            END;",
+    ),
+    MigrationEntry::new(
+        "add_permission_request_answers",
+        "ALTER TABLE permission_request_decision ADD COLUMN answers TEXT;",
+    ),
+    MigrationEntry::new(
+        "create_agent_todo",
+        "CREATE TABLE agent_todo (
+            session_id TEXT NOT NULL,
+            seq INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            detail TEXT,
+            created_at TEXT NOT NULL,
+            completed_at TEXT,
+            comment TEXT,
+            PRIMARY KEY (session_id, seq)
+        );
+        CREATE INDEX agent_todo_incomplete_session_id
+            ON agent_todo (session_id) WHERE completed_at IS NULL;
+        CREATE TRIGGER agent_todo_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM agent_todo WHERE session_id = OLD.session_id;
+            END;",
+    ),
+    MigrationEntry::new(
+        "create_agent_permission_denied",
+        "CREATE TABLE agent_permission_denied (
+            session_id TEXT NOT NULL,
+            seq INTEGER NOT NULL,
+            tool_use_id TEXT,
+            tool_name TEXT NOT NULL,
+            tool_input TEXT NOT NULL,
+            reason TEXT,
+            created_at TEXT NOT NULL,
+            resolved_at TEXT,
+            PRIMARY KEY (session_id, seq),
+            UNIQUE (session_id, tool_use_id)
+        );
+        CREATE INDEX agent_permission_denied_session_seq
+            ON agent_permission_denied (session_id, seq);
+        CREATE TRIGGER agent_permission_denied_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM agent_permission_denied WHERE session_id = OLD.session_id;
+            END;",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_peer_out_message_failed",
+        "ALTER TABLE watch_web_peer_out_message
+         ADD COLUMN failed INTEGER NOT NULL DEFAULT 0;",
+    ),
+    MigrationEntry::new(
+        "add_agent_todo_resolution",
+        "ALTER TABLE agent_todo ADD COLUMN resolution TEXT;",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_queued_prompt_attachments_and_message_id",
+        "ALTER TABLE watch_web_queued_prompt
+         ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]';
+         ALTER TABLE watch_web_queued_prompt
+         ADD COLUMN message_id TEXT;",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_queued_prompt_resolved",
+        "ALTER TABLE watch_web_queued_prompt
+         ADD COLUMN resolved INTEGER NOT NULL DEFAULT 1;
+         UPDATE watch_web_queued_prompt
+         SET resolved = CASE WHEN message_id IS NULL THEN 1 ELSE 0 END;",
+    ),
+    MigrationEntry::new("create_agent_file", AGENT_FILE_SCHEMA),
+    MigrationEntry::new(
+        "create_session_replacement",
+        "CREATE TABLE session_replacement (
+            session_id TEXT PRIMARY KEY,
+            replaced_by_session_id TEXT NOT NULL
+        );",
+    ),
+    MigrationEntry::new(
+        "add_agent_proposal_resolution_and_comment",
+        "ALTER TABLE agent_proposal ADD COLUMN resolution TEXT;
+         ALTER TABLE agent_proposal ADD COLUMN comment TEXT;",
+    ),
+    MigrationEntry::new(
+        "create_pending_initial_prompt",
+        "CREATE TABLE pending_initial_prompt (
+            session_id TEXT PRIMARY KEY,
+            created_at INTEGER NOT NULL
+        );",
+    ),
+    MigrationEntry::new(
+        "create_agent_session_usage_and_engine_quota",
+        "CREATE TABLE agent_session_usage (
+            session_id TEXT PRIMARY KEY,
+            engine TEXT NOT NULL,
+            data TEXT NOT NULL,
+            observed_at INTEGER NOT NULL
+        );
+        CREATE TABLE agent_engine_quota (
+            engine TEXT PRIMARY KEY,
+            data TEXT NOT NULL,
+            observed_at INTEGER NOT NULL
+        );",
+    ),
+    MigrationEntry::new(
+        "create_session_vibe_setting_revision",
+        "CREATE TABLE session_vibe_setting_revision (
+            session_id TEXT PRIMARY KEY,
+            revision TEXT NOT NULL
+        );
+        CREATE TRIGGER session_vibe_setting_revision_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM session_vibe_setting_revision WHERE session_id = OLD.session_id;
+            END;",
+    ),
+    MigrationEntry::new(
+        "create_agent_title_generation_attempt",
+        "CREATE TABLE agent_title_generation_attempt (
+            session_id TEXT PRIMARY KEY
+        );
+        CREATE TRIGGER agent_title_generation_attempt_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM agent_title_generation_attempt WHERE session_id = OLD.session_id;
+            END;",
+    ),
+    MigrationEntry::new(
+        "add_agent_permission_denied_resolution",
+        "ALTER TABLE agent_permission_denied ADD COLUMN resolution TEXT;",
+    ),
+    MigrationEntry::new(
+        "create_agent_permission_retry_approval",
+        "CREATE TABLE agent_permission_retry_approval (
+            id INTEGER PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            tool_name TEXT NOT NULL,
+            tool_input TEXT NOT NULL,
+            expires_at INTEGER NOT NULL
+        );
+        CREATE INDEX agent_permission_retry_approval_match
+            ON agent_permission_retry_approval (session_id, tool_name, expires_at);
+        CREATE TRIGGER agent_permission_retry_approval_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM agent_permission_retry_approval WHERE session_id = OLD.session_id;
+            END;",
+    ),
+    MigrationEntry::new(
+        "index_watch_web_queued_prompt_session_message_id",
+        "CREATE INDEX watch_web_queued_prompt_session_message_id
+            ON watch_web_queued_prompt (session_id, message_id)
+            WHERE message_id IS NOT NULL;",
+    ),
+    MigrationEntry::new(
+        "create_agent_unreported_stop_peer_cursor",
+        "CREATE TABLE agent_unreported_stop_peer_cursor (
+            session_id TEXT PRIMARY KEY,
+            last_message_id INTEGER NOT NULL
+        );
+        CREATE TRIGGER agent_unreported_stop_peer_cursor_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM agent_unreported_stop_peer_cursor WHERE session_id = OLD.session_id;
+            END;",
+    ),
+    MigrationEntry::new(
+        "add_agent_todo_folded_fields",
+        "ALTER TABLE agent_todo ADD COLUMN folded INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE agent_todo ADD COLUMN added_folded INTEGER NOT NULL DEFAULT 0;",
+    ),
+    MigrationEntry::new(
+        "create_agent_session_close",
+        "CREATE TABLE agent_session_close (
+            session_id TEXT PRIMARY KEY
+        );
+        CREATE TRIGGER agent_session_close_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM agent_session_close WHERE session_id = OLD.session_id;
+            END;",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_queued_prompt_action_event_kind",
+        "ALTER TABLE watch_web_queued_prompt ADD COLUMN action_event_kind TEXT;",
+    ),
+    MigrationEntry::new(
+        "create_agent_session_activity",
+        "CREATE TABLE agent_session_activity (
+            session_id TEXT PRIMARY KEY,
+            last_responded_at INTEGER NOT NULL
+        );
+        CREATE TRIGGER agent_session_activity_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM agent_session_activity WHERE session_id = OLD.session_id;
+            END;",
+    ),
+    MigrationEntry::new(
+        "create_agent_deferred_unreported_stop",
+        "CREATE TABLE agent_deferred_unreported_stop (
+            session_id TEXT PRIMARY KEY,
+            parent_session_id TEXT NOT NULL,
+            stopped_at TEXT NOT NULL
+        );
+        CREATE TRIGGER agent_deferred_unreported_stop_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM agent_deferred_unreported_stop WHERE session_id = OLD.session_id;
+            END;",
+    ),
+    MigrationEntry::new(
+        "create_watch_web_session_start",
+        "CREATE TABLE watch_web_session_start (
+            session_id TEXT PRIMARY KEY,
+            generation INTEGER NOT NULL
+        );
+        CREATE TRIGGER watch_web_session_start_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM watch_web_session_start WHERE session_id = OLD.session_id;
+            END;",
+    ),
+    MigrationEntry::new(
+        "create_agent_session_pane_binding_state",
+        "CREATE TABLE agent_session_pane_binding_state (
+            session_id TEXT PRIMARY KEY,
+            has_parent_agent INTEGER NOT NULL CHECK (has_parent_agent IN (0, 1)),
+            created_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TRIGGER agent_session_pane_binding_state_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM agent_session_pane_binding_state WHERE session_id = OLD.session_id;
+            END;",
+    ),
+    MigrationEntry::new(
+        "add_withdrawal_reason",
+        "ALTER TABLE agent_todo ADD COLUMN withdrawal_reason TEXT;
+         ALTER TABLE agent_proposal ADD COLUMN withdrawal_reason TEXT;",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_queued_prompt_receiver_pid",
+        "ALTER TABLE watch_web_queued_prompt ADD COLUMN receiver_pid INTEGER;",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_queued_prompt_resend_message_id",
+        "ALTER TABLE watch_web_queued_prompt ADD COLUMN resend_message_id TEXT;",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_session_blocker_later_disabled",
+        "ALTER TABLE watch_web_session_state
+         ADD COLUMN blocker_later_disabled INTEGER NOT NULL DEFAULT 0;",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_session_until_done_task_id",
+        "ALTER TABLE watch_web_session_state
+         ADD COLUMN until_done_task_id TEXT;",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_session_until_done_targets",
+        "ALTER TABLE watch_web_session_state
+         ADD COLUMN until_done_targets TEXT;",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_queued_prompt_action_event_data",
+        "ALTER TABLE watch_web_queued_prompt ADD COLUMN action_event_data TEXT;",
+    ),
+    MigrationEntry::new(
+        "create_watch_web_until_done_tables",
+        "CREATE TABLE watch_web_until_done_result (
+            id INTEGER PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            outcome TEXT NOT NULL,
+            targets TEXT NOT NULL,
+            occurred_at TEXT NOT NULL,
+            reason TEXT
+        );
+        CREATE INDEX watch_web_until_done_result_session_id_id
+            ON watch_web_until_done_result (session_id, id);
+        CREATE TRIGGER watch_web_until_done_result_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM watch_web_until_done_result WHERE session_id = OLD.session_id;
+            END;
+        CREATE TABLE watch_web_until_done_needs_action (
+            session_id TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL
+        );
+        CREATE TRIGGER watch_web_until_done_needs_action_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM watch_web_until_done_needs_action WHERE session_id = OLD.session_id;
+            END;",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_session_until_done_message_tracking",
+        "ALTER TABLE watch_web_session_state
+         ADD COLUMN until_done_message_id TEXT;
+         CREATE INDEX watch_web_session_state_until_done_task_id
+            ON watch_web_session_state (until_done_task_id)
+            WHERE until_done_task_id IS NOT NULL;",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_session_until_done_sent_at",
+        "ALTER TABLE watch_web_session_state
+         ADD COLUMN until_done_message_sent_at TEXT;",
+    ),
+    MigrationEntry::new(
+        "create_agent_review_state",
+        "CREATE TABLE agent_review_state (
+            session_id TEXT PRIMARY KEY,
+            pane_id TEXT NOT NULL,
+            has_editors INTEGER NOT NULL CHECK (has_editors IN (0, 1)),
+            shown TEXT
+        );
+        CREATE TRIGGER agent_review_state_delete_session
+            AFTER DELETE ON sessions
+            BEGIN
+                DELETE FROM agent_review_state WHERE session_id = OLD.session_id;
+            END;",
+    ),
+    // A prior migration sequence may advance user_version without creating these tables.
+    MigrationEntry::new(
+        "repair_watch_web_until_done_schema",
+        WATCH_WEB_UNTIL_DONE_REPAIR_SCHEMA,
+    ),
+];

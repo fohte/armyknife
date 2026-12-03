@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use indoc::indoc;
 use rstest::{fixture, rstest};
 use rusqlite::Connection;
@@ -408,10 +410,38 @@ const RELEASED_MIGRATION_PREFIX: [M<'static>; RELEASED_MIGRATION_COUNT] = [
 ];
 
 #[test]
-fn matches_released_migration_prefix() {
+fn maps_released_names_to_their_original_sql() {
+    let mut seen_names = HashSet::new();
+    let duplicate_names = MIGRATION_ENTRIES
+        .iter()
+        .filter_map(|migration| (!seen_names.insert(migration.name)).then_some(migration.name))
+        .collect::<Vec<_>>();
+    let missing_legacy_names = LEGACY_RELEASED_MIGRATION_NAMES
+        .iter()
+        .filter(|name| {
+            !MIGRATION_ENTRIES
+                .iter()
+                .any(|migration| migration.name == *name)
+        })
+        .copied()
+        .collect::<Vec<_>>();
+    let actual_sql = LEGACY_RELEASED_MIGRATION_NAMES
+        .iter()
+        .map(|name| {
+            MIGRATION_ENTRIES
+                .iter()
+                .find(|migration| migration.name == *name)
+                .map(|migration| M::up(migration.sql))
+        })
+        .collect::<Option<Vec<_>>>();
+
     assert_eq!(
-        &MIGRATION_ENTRIES[..RELEASED_MIGRATION_COUNT],
-        &RELEASED_MIGRATION_PREFIX[..],
+        (duplicate_names, missing_legacy_names, actual_sql),
+        (
+            Vec::<&str>::new(),
+            Vec::<&str>::new(),
+            Some(RELEASED_MIGRATION_PREFIX.to_vec())
+        ),
     );
 }
 
@@ -432,22 +462,304 @@ fn database_fixture() -> DatabaseFixture {
 }
 
 #[rstest]
-#[case::newer_database(1, true)]
-#[case::current_database(0, false)]
-#[case::older_database(-1, false)]
-fn accepts_database_too_far_ahead_only_for_a_newer_version(
-    #[case] version_offset: i64,
-    #[case] expected_accepted: bool,
-) {
-    let connection = Connection::open_in_memory().expect("in-memory database should open");
+fn leaves_unknown_future_database_unchanged(database_fixture: DatabaseFixture) {
+    let DatabaseFixture { mut connection, .. } = database_fixture;
+    let future_version = current_version() + 1;
     connection
-        .pragma_update(None, "user_version", current_version() + version_offset)
-        .expect("database migration version should be stored");
+        .pragma_update(None, "user_version", future_version)
+        .expect("future database version should be stored");
 
-    let error = MigrationError::MigrationDefinition(MigrationDefinitionError::DatabaseTooFarAhead);
-    let actual = accept_migration_error(&connection, error).is_ok();
+    migrate_if_needed(&mut connection).expect("unknown future database should be accepted");
+    let actual = connection
+        .query_row(
+            "SELECT
+                (SELECT user_version FROM pragma_user_version),
+                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_schema_migration'),
+                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions')",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, bool>(2)?,
+                ))
+            },
+        )
+        .expect("future database state should be queryable");
 
-    assert_eq!(actual, expected_accepted);
+    assert_eq!(actual, (future_version, false, false));
+}
+
+#[rstest]
+fn tracks_new_database_migrations_by_name(database_fixture: DatabaseFixture) {
+    let DatabaseFixture { mut connection, .. } = database_fixture;
+
+    migrate_if_needed(&mut connection).expect("new database should apply all named migrations");
+    let actual = connection
+        .query_row(
+            "SELECT
+                (SELECT user_version FROM pragma_user_version),
+                (SELECT COUNT(*) FROM agent_schema_migration),
+                EXISTS(SELECT 1 FROM agent_schema_migration WHERE name = 'create_agent_review_state'),
+                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions'),
+                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_review_state')",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, bool>(2)?,
+                    row.get::<_, bool>(3)?,
+                    row.get::<_, bool>(4)?,
+                ))
+            },
+        )
+        .expect("named migration state should be queryable");
+    let previous_release_error =
+        Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..PREVIOUS_RELEASED_MIGRATION_COUNT])
+            .to_latest(&mut connection)
+            .expect_err("previous released binary should see the database as ahead");
+    let old_binary_sees_database_as_ahead = matches!(
+        previous_release_error,
+        MigrationError::MigrationDefinition(MigrationDefinitionError::DatabaseTooFarAhead)
+    );
+
+    assert_eq!(
+        (actual, old_binary_sees_database_as_ahead),
+        (
+            (current_version(), current_version(), true, true, true),
+            true
+        ),
+    );
+}
+
+#[rstest]
+fn applies_only_new_names_after_migrations_are_reordered(database_fixture: DatabaseFixture) {
+    let DatabaseFixture { mut connection, .. } = database_fixture;
+    let migration_alpha = MigrationEntry::new(
+        "migration_alpha",
+        "CREATE TABLE migration_order_fixture (first_value INTEGER NOT NULL);
+         INSERT INTO migration_order_fixture VALUES (5);",
+    );
+    let migration_beta = MigrationEntry::new(
+        "migration_beta",
+        "ALTER TABLE migration_order_fixture ADD COLUMN second_value INTEGER NOT NULL DEFAULT 0;
+         UPDATE migration_order_fixture SET second_value = 7;",
+    );
+    let migration_gamma = MigrationEntry::new(
+        "migration_gamma",
+        "UPDATE migration_order_fixture SET second_value = second_value + 1;
+         ALTER TABLE migration_order_fixture ADD COLUMN third_value INTEGER NOT NULL DEFAULT 11;",
+    );
+    let first_order = [migration_alpha, migration_beta];
+    let changed_order = [migration_beta, migration_gamma, migration_alpha];
+
+    let transaction = connection
+        .transaction()
+        .expect("first migration transaction should start");
+    transaction
+        .execute_batch(
+            "CREATE TABLE agent_schema_migration (
+                name TEXT PRIMARY KEY NOT NULL
+            );",
+        )
+        .expect("tracking table should be created");
+    apply_migrations(&transaction, &first_order)
+        .expect("initial migration entries should be applied");
+    transaction
+        .commit()
+        .expect("initial migration transaction should commit");
+
+    let transaction = connection
+        .transaction()
+        .expect("reordered migration transaction should start");
+    apply_migrations(&transaction, &changed_order)
+        .expect("only newly named migration should be applied");
+    transaction
+        .commit()
+        .expect("reordered migration transaction should commit");
+    let actual = connection
+        .query_row(
+            "SELECT
+                first_value,
+                second_value,
+                third_value,
+                (SELECT COUNT(*) FROM agent_schema_migration),
+                EXISTS(SELECT 1 FROM agent_schema_migration WHERE name = 'migration_alpha'),
+                EXISTS(SELECT 1 FROM agent_schema_migration WHERE name = 'migration_beta'),
+                EXISTS(SELECT 1 FROM agent_schema_migration WHERE name = 'migration_gamma')
+            FROM migration_order_fixture",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, bool>(4)?,
+                    row.get::<_, bool>(5)?,
+                    row.get::<_, bool>(6)?,
+                ))
+            },
+        )
+        .expect("reordered migration state should be queryable");
+
+    assert_eq!(actual, (5, 8, 11, 3, true, true, true));
+}
+
+#[rstest]
+fn applies_unrecorded_migration_even_when_user_version_is_ahead(database_fixture: DatabaseFixture) {
+    let DatabaseFixture { mut connection, .. } = database_fixture;
+    migrate_if_needed(&mut connection).expect("new database should migrate");
+    connection
+        .execute(
+            "DELETE FROM agent_schema_migration WHERE name = ?1",
+            [LEGACY_RELEASED_MIGRATION_NAMES[LEGACY_RELEASED_MIGRATION_NAMES.len() - 1]],
+        )
+        .expect("repair migration record should be removed");
+    let future_version = current_version() + 1;
+    connection
+        .pragma_update(None, "user_version", future_version)
+        .expect("future user_version should be stored");
+
+    migrate_if_needed(&mut connection).expect("missing named migration should be applied");
+    let actual = connection
+        .query_row(
+            "SELECT
+                (SELECT user_version FROM pragma_user_version),
+                (SELECT COUNT(*) FROM agent_schema_migration),
+                EXISTS(SELECT 1 FROM agent_schema_migration WHERE name = 'repair_watch_web_until_done_schema'),
+                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'watch_web_until_done_result')",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, bool>(2)?,
+                    row.get::<_, bool>(3)?,
+                ))
+            },
+        )
+        .expect("updated named migration state should be queryable");
+
+    assert_eq!(actual, (future_version, current_version(), true, true),);
+}
+
+#[rstest]
+fn preserves_released_session_data_when_tracking_is_initialized(database_fixture: DatabaseFixture) {
+    let DatabaseFixture { mut connection, .. } = database_fixture;
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX)
+        .to_latest(&mut connection)
+        .expect("released schema should be created");
+    connection
+        .execute(
+            "INSERT INTO sessions (session_id, data, rev) VALUES ('fixture-session-migration', '{\"value\":1}', 3)",
+            [],
+        )
+        .expect("released session row should be inserted");
+
+    migrate_if_needed(&mut connection).expect("released database should initialize name tracking");
+    let actual = connection
+        .query_row(
+            "SELECT
+                (SELECT data FROM sessions WHERE session_id = 'fixture-session-migration'),
+                (SELECT rev FROM sessions WHERE session_id = 'fixture-session-migration'),
+                (SELECT COUNT(*) FROM agent_schema_migration),
+                (SELECT user_version FROM pragma_user_version)",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            },
+        )
+        .expect("released data and migration state should be queryable");
+
+    assert_eq!(
+        actual,
+        (
+            "{\"value\":1}".to_owned(),
+            3,
+            current_version(),
+            current_version(),
+        ),
+    );
+}
+
+#[rstest]
+fn rolls_back_tracking_and_migrations_when_a_later_migration_fails(
+    database_fixture: DatabaseFixture,
+) {
+    let DatabaseFixture { mut connection, .. } = database_fixture;
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..42])
+        .to_latest(&mut connection)
+        .expect("released schema should be created");
+    connection
+        .execute(
+            "CREATE INDEX watch_web_session_state_until_done_task_id
+             ON watch_web_session_state (until_done_targets)",
+            [],
+        )
+        .expect("conflicting index should be created");
+
+    let migration_failed = migrate_if_needed(&mut connection).is_err();
+    let after_failure = connection
+        .query_row(
+            "SELECT
+                (SELECT user_version FROM pragma_user_version),
+                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_schema_migration'),
+                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'watch_web_until_done_result'),
+                EXISTS(SELECT 1 FROM pragma_table_info('watch_web_session_state') WHERE name = 'until_done_message_id'),
+                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'watch_web_session_state_until_done_task_id')",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, bool>(2)?,
+                    row.get::<_, bool>(3)?,
+                    row.get::<_, bool>(4)?,
+                ))
+            },
+        )
+        .expect("failed migration should leave the released schema queryable");
+    connection
+        .execute("DROP INDEX watch_web_session_state_until_done_task_id", [])
+        .expect("conflicting index should be removed");
+
+    migrate_if_needed(&mut connection).expect("migrations should be retryable after rollback");
+    let after_retry = connection
+        .query_row(
+            "SELECT
+                (SELECT user_version FROM pragma_user_version),
+                (SELECT COUNT(*) FROM agent_schema_migration),
+                EXISTS(SELECT 1 FROM pragma_table_info('watch_web_session_state') WHERE name = 'until_done_message_id'),
+                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'watch_web_until_done_result'),
+                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'watch_web_session_state_until_done_task_id')",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, bool>(2)?,
+                    row.get::<_, bool>(3)?,
+                    row.get::<_, bool>(4)?,
+                ))
+            },
+        )
+        .expect("retried migration state should be queryable");
+
+    assert_eq!(
+        (migration_failed, after_failure, after_retry,),
+        (
+            true,
+            (42_i64, false, false, false, true),
+            (current_version(), current_version(), true, true, true),
+        ),
+    );
 }
 
 #[rstest]
@@ -458,7 +770,7 @@ fn adds_one_time_permission_approvals_to_version_twenty_five_database(
         temp_dir,
         mut connection,
     } = database_fixture;
-    Migrations::from_slice(&MIGRATION_ENTRIES[..25])
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..25])
         .to_latest(&mut connection)
         .expect("version twenty five schema should be created");
     drop(connection);
@@ -517,7 +829,7 @@ fn adds_queued_prompt_message_id_index_to_version_twenty_six_database(
         temp_dir,
         mut connection,
     } = database_fixture;
-    Migrations::from_slice(&MIGRATION_ENTRIES[..26])
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..26])
         .to_latest(&mut connection)
         .expect("version twenty six schema should be created");
     drop(connection);
@@ -550,7 +862,7 @@ fn adds_unreported_stop_peer_cursor_to_version_twenty_seven_database(
         temp_dir,
         mut connection,
     } = database_fixture;
-    Migrations::from_slice(&MIGRATION_ENTRIES[..27])
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..27])
         .to_latest(&mut connection)
         .expect("version twenty seven schema should be created");
     drop(connection);
@@ -588,7 +900,7 @@ fn adds_deferred_unreported_stop_records_to_version_thirty_two_database(
         temp_dir,
         mut connection,
     } = database_fixture;
-    Migrations::from_slice(&MIGRATION_ENTRIES[..32])
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..32])
         .to_latest(&mut connection)
         .expect("version thirty two schema should be created");
     drop(connection);
@@ -616,7 +928,7 @@ fn adds_folded_todo_columns_to_version_twenty_eight_database(database_fixture: D
         temp_dir,
         mut connection,
     } = database_fixture;
-    Migrations::from_slice(&MIGRATION_ENTRIES[..28])
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..28])
         .to_latest(&mut connection)
         .expect("version twenty eight schema should be created");
     connection
@@ -656,7 +968,7 @@ fn adds_action_event_kind_to_version_thirty_database(database_fixture: DatabaseF
         temp_dir,
         mut connection,
     } = database_fixture;
-    Migrations::from_slice(&MIGRATION_ENTRIES[..30])
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..30])
         .to_latest(&mut connection)
         .expect("version thirty schema should be created");
     connection
@@ -723,7 +1035,7 @@ fn adds_permission_request_mailbox_to_version_nine_database(database_fixture: Da
         temp_dir,
         mut connection,
     } = database_fixture;
-    Migrations::from_slice(&MIGRATION_ENTRIES[..9])
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..9])
         .to_latest(&mut connection)
         .expect("master migrations should create the version nine schema");
     let initial_user_version: i64 = connection
@@ -818,7 +1130,7 @@ fn adds_session_replacement_table_to_version_eighteen_database(database_fixture:
         temp_dir,
         mut connection,
     } = database_fixture;
-    Migrations::from_slice(&MIGRATION_ENTRIES[..18])
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..18])
         .to_latest(&mut connection)
         .expect("version eighteen schema should be created");
     drop(connection);
@@ -850,7 +1162,7 @@ fn adds_proposal_resolution_and_comment_to_version_nineteen_database(
         temp_dir,
         mut connection,
     } = database_fixture;
-    Migrations::from_slice(&MIGRATION_ENTRIES[..19])
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..19])
         .to_latest(&mut connection)
         .expect("version nineteen schema should be created");
     connection
@@ -899,7 +1211,7 @@ fn treats_resolved_denials_in_version_twenty_four_database_as_approved(
         temp_dir,
         mut connection,
     } = database_fixture;
-    Migrations::from_slice(&MIGRATION_ENTRIES[..24])
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..24])
         .to_latest(&mut connection)
         .expect("version twenty four schema should be created");
     connection
@@ -939,7 +1251,7 @@ fn resolves_legacy_queued_prompts_without_message_ids(database_fixture: Database
         temp_dir,
         mut connection,
     } = database_fixture;
-    Migrations::from_slice(&MIGRATION_ENTRIES[..16])
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..16])
         .to_latest(&mut connection)
         .expect("version sixteen migrations should create the message id schema");
     connection
@@ -1004,7 +1316,7 @@ fn adds_todo_resolution_to_master_version_fourteen_database(database_fixture: Da
         temp_dir,
         mut connection,
     } = database_fixture;
-    Migrations::from_slice(&MIGRATION_ENTRIES[..14])
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..14])
         .to_latest(&mut connection)
         .expect("master migration fourteen schema should be created");
     connection
@@ -1052,7 +1364,7 @@ fn adds_todo_resolution_to_master_version_fourteen_database(database_fixture: Da
 #[rstest]
 fn adds_agent_file_schema_to_version_seventeen_database(database_fixture: DatabaseFixture) {
     let DatabaseFixture { mut connection, .. } = database_fixture;
-    Migrations::from_slice(&MIGRATION_ENTRIES[..17])
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..17])
         .to_latest(&mut connection)
         .expect("version seventeen schema should be created");
     let initial_version: i64 = connection
@@ -1093,7 +1405,7 @@ fn adds_vibe_setting_revision_to_version_twenty_two_database(database_fixture: D
         temp_dir,
         mut connection,
     } = database_fixture;
-    Migrations::from_slice(&MIGRATION_ENTRIES[..22])
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..22])
         .to_latest(&mut connection)
         .expect("version twenty-two schema should be created");
     connection
@@ -1147,7 +1459,7 @@ fn adds_pane_binding_state_to_version_thirty_four_database(database_fixture: Dat
         temp_dir,
         mut connection,
     } = database_fixture;
-    Migrations::from_slice(&MIGRATION_ENTRIES[..34])
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..34])
         .to_latest(&mut connection)
         .expect("version thirty-four schema should be created");
     connection
@@ -1207,7 +1519,7 @@ fn adds_withdrawal_reasons_to_version_thirty_five_database(database_fixture: Dat
         temp_dir,
         mut connection,
     } = database_fixture;
-    Migrations::from_slice(&MIGRATION_ENTRIES[..35])
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..35])
         .to_latest(&mut connection)
         .expect("version thirty-five schema should be created");
     connection
@@ -1310,7 +1622,7 @@ fn adds_delivery_tracking_columns_to_version_thirty_six_database(
         temp_dir,
         mut connection,
     } = database_fixture;
-    Migrations::from_slice(&MIGRATION_ENTRIES[..36])
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..36])
         .to_latest(&mut connection)
         .expect("version thirty-six schema should be created");
     drop(connection);
@@ -1344,7 +1656,7 @@ fn adds_until_done_delivery_tracking_to_version_forty_two_database(
         temp_dir,
         mut connection,
     } = database_fixture;
-    Migrations::from_slice(&MIGRATION_ENTRIES[..42])
+    Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..42])
         .to_latest(&mut connection)
         .expect("version forty-two schema should be created");
     drop(connection);
@@ -1380,6 +1692,7 @@ fn adds_until_done_delivery_tracking_to_version_forty_two_database(
 #[rstest]
 #[case::new_database(None, false)]
 #[case::legacy_version_forty_three(None, true)]
+#[case::released_version_forty_three(Some(LEGACY_RELEASED_MIGRATION_COUNT), false)]
 #[case::released_version_forty_six(Some(PREVIOUS_RELEASED_MIGRATION_COUNT), false)]
 fn migrates_session_database_after_migration_order_change(
     database_fixture: DatabaseFixture,
@@ -1399,7 +1712,7 @@ fn migrates_session_database_after_migration_order_change(
             .to_latest(&mut connection)
             .expect("legacy version forty-three schema should be created");
     } else if let Some(starting_version) = starting_version {
-        Migrations::from_slice(&MIGRATION_ENTRIES[..starting_version])
+        Migrations::from_slice(&RELEASED_MIGRATION_PREFIX[..starting_version])
             .to_latest(&mut connection)
             .expect("released migration prefix should create the starting schema");
     }
@@ -1436,7 +1749,9 @@ fn migrates_session_database_after_migration_order_change(
                     EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_review_state'),
                     EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'agent_review_state_delete_session'),
                     (SELECT COUNT(*) FROM watch_web_until_done_result WHERE session_id = 'fixture-session-migration'),
-                    (SELECT COUNT(*) FROM watch_web_until_done_needs_action WHERE session_id = 'fixture-session-migration')
+                    (SELECT COUNT(*) FROM watch_web_until_done_needs_action WHERE session_id = 'fixture-session-migration'),
+                    (SELECT COUNT(*) FROM agent_schema_migration),
+                    EXISTS(SELECT 1 FROM agent_schema_migration WHERE name = 'create_agent_review_state')
             "},
             [],
             |row| {
@@ -1453,6 +1768,8 @@ fn migrates_session_database_after_migration_order_change(
                     row.get::<_, bool>(9)?,
                     row.get::<_, i64>(10)?,
                     row.get::<_, i64>(11)?,
+                    row.get::<_, i64>(12)?,
+                    row.get::<_, bool>(13)?,
                 ))
             },
         )
@@ -1468,7 +1785,20 @@ fn migrates_session_database_after_migration_order_change(
         actual,
         (
             (
-                true, true, true, true, true, true, true, true, true, true, 0, 0
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                0,
+                0,
+                current_version(),
+                true
             ),
             current_version(),
         ),
