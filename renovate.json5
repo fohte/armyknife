@@ -28,10 +28,13 @@
     {
       matchDatasources: ['npm'],
       matchPackageNames: ['playwright'],
-      matchUpdateTypes: ['patch'],
       groupName: 'Playwright',
       groupSlug: 'playwright',
-      group: { branchTopic: '{{{groupSlug}}}' },
+    },
+    {
+      matchDatasources: ['npm'],
+      matchPackageNames: ['playwright'],
+      matchUpdateTypes: ['patch'],
       automerge: true,
     },
     {
@@ -39,9 +42,6 @@
       matchPackageNames: ['playwright'],
       matchUpdateTypes: ['minor'],
       matchCurrentVersion: '!/^0\\./',
-      groupName: 'Playwright',
-      groupSlug: 'playwright',
-      group: { branchTopic: '{{{groupSlug}}}' },
       automerge: true,
     },
   ],
