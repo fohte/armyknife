@@ -28,6 +28,7 @@
           "reasoning_effort": null
         },
         "default_engine": "claude",
+        "failed_stop_notification": null,
         "launch_profiles": {},
         "merge_notification": null,
         "profiles": {},
@@ -141,6 +142,14 @@
           "description": "Fallback CLI when `--type` and `--engine` are omitted and the matching\nlaunch profile's engine is unset (default: \"claude\"). Overridable for a\nsingle invocation via `ARMYKNIFE_AGENT__DEFAULT_ENGINE`.",
           "$ref": "#/$defs/Engine",
           "default": "claude"
+        },
+        "failed_stop_notification": {
+          "description": "Message template sent to the delegator when a delegate turn fails.\nSupports `{session_id}` and `{error}`. When unset, no notification is sent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
         },
         "launch_profiles": {
           "description": "Launch defaults keyed by the `--kind` value passed to `a agent new`.",

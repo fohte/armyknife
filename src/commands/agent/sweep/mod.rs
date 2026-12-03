@@ -161,6 +161,7 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
             &LiveTmuxStatusSyncer,
             args.dry_run,
             orphan_timeout,
+            &config.agent,
         )
     };
     let (report, codex_updates, merged_closed, redelivery_started) = run_sweep_passes(
