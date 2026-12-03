@@ -2229,6 +2229,7 @@ mod tests {
     #[tokio::test]
     async fn sessions_feed_exposes_pending_restart_when_idle(mut source: TestSessionSource) {
         source.sessions[0].status = SessionStatus::Running;
+        source.web_states[0].later_until = None;
         source.web_states[0].restart_when_idle = true;
         let mut expected = expected_response(
             "in_progress",
