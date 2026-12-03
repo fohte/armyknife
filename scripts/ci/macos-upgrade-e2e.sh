@@ -30,11 +30,23 @@ YAML
 # the binary under test if the cache is empty or older than 24 hours.
 date +%s > "$XDG_CACHE_HOME/armyknife/last_update_check"
 
-previous_tag=$(gh api \
-  --paginate \
-  --slurp \
-  --jq "add | [.[] | select(any(.assets[]; .name == \"$asset_name\")) | .tag_name] | first // empty" \
-  repos/fohte/armyknife/releases)
+# The published binary matters here; rebuilding an older tag can hide packaging differences.
+previous_tag=
+release_page_number=1
+while :; do
+  release_page=$(gh api "repos/fohte/armyknife/releases?per_page=100&page=$release_page_number")
+  previous_tag=$(jq -r \
+    --arg asset_name "$asset_name" \
+    '[.[] | select(any(.assets[]; .name == $asset_name)) | .tag_name] | first // empty' \
+    <<< "$release_page")
+  if [[ -n "$previous_tag" ]]; then
+    break
+  fi
+  if (($(jq 'length' <<< "$release_page") < 100)); then
+    break
+  fi
+  release_page_number=$((release_page_number + 1))
+done
 if [[ -z "$previous_tag" || "$previous_tag" == "null" ]]; then
   echo "No release contains $asset_name" >&2
   exit 1
@@ -108,16 +120,32 @@ assert_session_database() {
   fi
 }
 
+assert_session_visible() {
+  local binary=$1
+  local peer_list
+
+  peer_list=$("$binary" agent peer list)
+  if ! jq -e --arg session_id "$session_id" \
+    'any(.[]; .session_id == $session_id)' <<< "$peer_list" > /dev/null; then
+    echo "Session $session_id was not visible to $binary" >&2
+    printf '%s\n' "$peer_list" >&2
+    exit 1
+  fi
+}
+
 echo "Creating state with $previous_tag"
 send_hook "$previous_binary" session-start "$(hook_payload session-start)"
 send_hook "$previous_binary" user-prompt-submit "$(hook_payload user-prompt-submit)"
 assert_session_database
 
+echo "Reading previous-release state with the current binary"
+assert_session_visible "$new_binary"
+
 echo "Upgrading state with the current binary"
 send_hook "$new_binary" user-prompt-submit "$(hook_payload user-prompt-submit)"
 send_hook "$new_binary" stop "$(hook_payload stop)"
 assert_session_database
-"$new_binary" agent peer list
+assert_session_visible "$new_binary"
 
 echo "Reading upgraded state with $previous_tag"
-"$previous_binary" agent peer list
+assert_session_visible "$previous_binary"
