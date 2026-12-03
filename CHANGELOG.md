@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1100](https://github.com/fohte/armyknife/compare/v0.1.1099...v0.1.1100) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent/watch-web:** narrow tq refresh scope ([#2662](https://github.com/fohte/armyknife/issues/2662)) ([0ae7d13](https://github.com/fohte/armyknife/commit/0ae7d1319c1c28270fb27e7ce154e27ae83c4696))
+
 ## [0.1.1099](https://github.com/fohte/armyknife/compare/v0.1.1098...v0.1.1099) (2026-12-03)
 
 
