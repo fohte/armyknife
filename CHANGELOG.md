@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1103](https://github.com/fohte/armyknife/compare/v0.1.1102...v0.1.1103) (2026-12-03)
+
+
+### Features
+
+* **update:** support restoring from a kept binary ([#2676](https://github.com/fohte/armyknife/issues/2676)) ([f0dfb87](https://github.com/fohte/armyknife/commit/f0dfb87b4bfac3711ca6f4f2cd8c92dee0d1631f))
+
 ## [0.1.1102](https://github.com/fohte/armyknife/compare/v0.1.1101...v0.1.1102) (2026-12-03)
 
 
