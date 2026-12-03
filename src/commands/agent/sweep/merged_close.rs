@@ -32,7 +32,7 @@ pub(super) async fn close_merged_sessions(
 pub(super) async fn close_merged_sessions_with_session_reader(
     dry_run: bool,
     agent_config: &AgentConfig,
-    read_sessions: impl FnOnce() -> Result<Vec<Session>>,
+    mut read_sessions: impl FnMut() -> Result<Vec<Session>>,
 ) -> Result<usize> {
     let sessions = read_sessions()?;
 
@@ -72,8 +72,9 @@ pub(super) async fn close_merged_sessions_with_session_reader(
             return Ok(0);
         }
     };
+    let latest_sessions = read_sessions()?;
     let closed = close_merged_sessions_with(
-        &sessions,
+        &latest_sessions,
         &queries_by_session,
         &prs,
         agent_config,
@@ -169,9 +170,17 @@ where
             }
             let query = queries_by_session.get(&session.session_id)?;
             let pr = prs.get(&query.key())?.as_ref()?;
-            if pr.state != PrState::Merged
-                || !is_close_eligible(session, agent_config, pr.merged_at.as_ref())
-            {
+            if pr.state != PrState::Merged {
+                return None;
+            }
+            if pr.merged_at.is_none() {
+                tracing::warn!(
+                    event = "agent.sweep.merged_pr_timestamp_missing",
+                    session = %session.session_id,
+                    pr = pr.number,
+                );
+            }
+            if !is_close_eligible(session, agent_config, pr.merged_at.as_ref()) {
                 return None;
             }
             Some(MergedSession {

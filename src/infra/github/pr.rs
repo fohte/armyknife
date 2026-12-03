@@ -551,13 +551,20 @@ pub(super) fn parse_pr_progress_node(node: &serde_json::Value) -> Option<PrProgr
 mod tests {
     use std::collections::HashMap;
 
+    use chrono::{DateTime, Utc};
     use rstest::rstest;
     use serde_json::json;
 
     use super::{
         BranchPrQuery, PrBodyClient, PrCiState, PrHeadInfo, PrInfo, PrProgressInfo, PrState,
-        UpdatePrBodyParams, parse_merge_time, parse_pr_node, parse_pr_progress_node,
+        UpdatePrBodyParams, parse_pr_node, parse_pr_progress_node,
     };
+
+    fn expected_timestamp(value: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(value)
+            .expect("test timestamp should be valid")
+            .with_timezone(&Utc)
+    }
 
     #[tokio::test]
     async fn batch_lookup_requests_and_returns_pull_request_title() {
@@ -591,7 +598,7 @@ mod tests {
                     title: "A merged change".to_string(),
                     state: PrState::Merged,
                     url: "https://github.com/owner/repo/pull/42".to_string(),
-                    merged_at: parse_merge_time(Some("2025-01-01T00:00:00Z")),
+                    merged_at: Some(expected_timestamp("2025-01-01T00:00:00Z")),
                 }),
             )]),
         );
@@ -761,7 +768,7 @@ mod tests {
             title: "A merged change".to_string(),
             state: PrState::Merged,
             url: "https://github.com/owner/repo/pull/42".to_string(),
-            merged_at: parse_merge_time(Some("2026-10-04T00:00:00Z")),
+            merged_at: Some(expected_timestamp("2026-10-04T00:00:00Z")),
         }),
     )]
     #[case::closed_unmerged(
