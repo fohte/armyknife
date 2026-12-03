@@ -1550,10 +1550,12 @@ mod tests {
         let plans = Arc::new(std::sync::Mutex::new(Vec::new()));
         let recorded_plans = Arc::clone(&plans);
         let calls = Arc::new(AtomicUsize::new(0));
+        let project_fetch = first_resource == TqChangeResource::Project;
         let task_fetcher: TaskMetadataFetcher = Arc::new(move |session_ids, _, plan| {
             let recorded_plans = Arc::clone(&recorded_plans);
             let call = calls.fetch_add(1, Ordering::SeqCst);
             let return_fetch_error = return_fetch_error;
+            let project_fetch = project_fetch;
             Box::pin(async move {
                 recorded_plans
                     .lock()
@@ -1563,6 +1565,11 @@ mod tests {
                     return Err("task metadata fetch failed".to_string());
                 }
                 let mut refreshed = metadata(session_ids);
+                if project_fetch {
+                    refreshed
+                        .task_project_ids
+                        .insert("task-session-a".to_string(), "project-a".to_string());
+                }
                 if call == 1 {
                     refreshed.task_details_refresh_failed = true;
                 }
