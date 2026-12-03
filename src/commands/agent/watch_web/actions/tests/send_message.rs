@@ -647,17 +647,23 @@ async fn send_message_rechecks_the_session_after_waiting_for_a_rewind_action(
             .await
             .unwrap()
     });
-    while std::sync::Arc::strong_count(&action_lock) < 3 {
-        tokio::task::yield_now().await;
-    }
+    let result = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        while std::sync::Arc::strong_count(&action_lock) < 3 {
+            tokio::task::yield_now().await;
+        }
 
-    let mut session = action_context.load_session("sample-session");
-    session.sweep_signaled = true;
-    action_context.save_session(&session);
-    drop(action_guard);
+        let mut session = action_context.load_session("sample-session");
+        session.sweep_signaled = true;
+        action_context.save_session(&session);
+        drop(action_guard);
+
+        response_snapshot(request.await.unwrap(), &action_context).await
+    })
+    .await
+    .expect("the session action lock waiter should complete within the test timeout");
 
     assert_eq!(
-        response_snapshot(request.await.unwrap(), &action_context).await,
+        result,
         json!({
             "status": StatusCode::CONFLICT.as_u16(),
             "body": { "error": "session is being stopped" },

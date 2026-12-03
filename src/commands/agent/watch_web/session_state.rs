@@ -2364,21 +2364,34 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn back_now_waits_for_the_session_action_lock(
+    async fn back_now_waits_for_the_session_action_lock_in_the_merged_router(
         saved_session_dir: TempDir,
-        session: Session,
+        mut session: Session,
     ) {
+        let session_id = uuid::Uuid::new_v4().to_string();
+        session.session_id = session_id.clone();
+        store::save_session_to(saved_session_dir.path(), &session).unwrap();
         let locks = super::super::actions::SessionActionLocks::default();
-        let action_lock = locks.get_or_create(session.session_id.clone()).await;
+        let action_lock = locks.get_or_create(session_id.clone()).await;
         let action_guard = action_lock.clone().lock_owned().await;
-        let app = router_with_store(SessionStateStore {
+        let action_router = super::super::actions::router(
+            super::super::messages::RouteLoaders::new(
+                |_| Ok(Vec::new()),
+                |_| Ok(Vec::new()),
+                |_, _| Ok(()),
+                |_| Ok(Vec::new()),
+            ),
+            super::super::actions::PendingSessionResumes::new(EnrichmentUpdates::new()),
+            locks.clone(),
+        );
+        let app = action_router.merge(router_with_store(SessionStateStore {
             sessions_dir: Some(saved_session_dir.path().to_path_buf()),
             session_action_locks: locks,
             ..SessionStateStore::default()
-        });
-        let request = tokio::spawn(async move {
+        }));
+        let later_request = tokio::spawn(async move {
             app.oneshot(
-                Request::post("/sessions/test-session/later")
+                Request::post(format!("/sessions/{session_id}/later"))
                     .header("content-type", "application/json")
                     .body(Body::from(r#"{"preset":"back_now"}"#))
                     .unwrap(),
@@ -2386,12 +2399,25 @@ mod tests {
             .await
             .unwrap()
         });
-        while Arc::strong_count(&action_lock) < 3 {
-            tokio::task::yield_now().await;
-        }
-        drop(action_guard);
+        let result = tokio::time::timeout(std::time::Duration::from_secs(60), async move {
+            while Arc::strong_count(&action_lock) < 3 {
+                tokio::task::yield_now().await;
+            }
+            drop(action_guard);
 
-        assert_eq!(request.await.unwrap().status(), StatusCode::NO_CONTENT);
+            let later_response = later_request.await.unwrap();
+            (
+                later_response.status(),
+                to_bytes(later_response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+                    .to_vec(),
+            )
+        })
+        .await
+        .expect("the later route should complete within the test timeout");
+
+        assert_eq!(result, (StatusCode::NO_CONTENT, Vec::new()),);
     }
 
     #[rstest]
