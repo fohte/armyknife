@@ -50,6 +50,7 @@ CREATE TRIGGER IF NOT EXISTS watch_web_until_done_needs_action_delete_session
         DELETE FROM watch_web_until_done_needs_action WHERE session_id = OLD.session_id;
     END;";
 
+// SQLite stores only the applied migration count, so released entries must stay in order.
 static MIGRATION_ENTRIES: [M<'static>; 47] = [
     M::up(
         "CREATE TABLE sessions (

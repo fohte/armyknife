@@ -5,6 +5,8 @@ use rusqlite_migration::{Error as MigrationError, MigrationDefinitionError, Migr
 
 use super::*;
 
+const RELEASED_MIGRATION_COUNT: usize = 46;
+
 struct DatabaseFixture {
     temp_dir: tempfile::TempDir,
     connection: Connection,
@@ -968,18 +970,20 @@ fn adds_until_done_delivery_tracking_to_version_forty_two_database(
 }
 
 #[rstest]
-#[case::new_database(None)]
-#[case::legacy_version_forty_three(Some(false))]
-#[case::failed_migration_version_forty_five(Some(true))]
+#[case::new_database(None, false)]
+#[case::legacy_version_forty_three(Some(43), true)]
+#[case::failed_migration_version_forty_five(Some(45), true)]
+#[case::released_version_forty_six(Some(RELEASED_MIGRATION_COUNT), false)]
 fn migrates_session_database_after_migration_order_change(
     database_fixture: DatabaseFixture,
-    #[case] legacy_database: Option<bool>,
+    #[case] starting_version: Option<usize>,
+    #[case] legacy_migration_order: bool,
 ) {
     let DatabaseFixture {
         temp_dir,
         mut connection,
     } = database_fixture;
-    if let Some(partially_migrated) = legacy_database {
+    if legacy_migration_order {
         Migrations::from_slice(&MIGRATION_ENTRIES[..42])
             .to_latest(&mut connection)
             .expect("version forty-two schema should be created");
@@ -999,11 +1003,11 @@ fn migrates_session_database_after_migration_order_change(
                 PRAGMA user_version = 43;
             "})
             .expect("legacy review state schema should be created");
-        if partially_migrated {
-            Migrations::from_slice(&MIGRATION_ENTRIES[..45])
-                .to_latest(&mut connection)
-                .expect("delivery migrations should advance the legacy schema");
-        }
+    }
+    if let Some(starting_version) = starting_version {
+        Migrations::from_slice(&MIGRATION_ENTRIES[..starting_version])
+            .to_latest(&mut connection)
+            .expect("released migration prefix should create the starting schema");
     }
     drop(connection);
 
@@ -1075,4 +1079,5 @@ fn migrates_session_database_after_migration_order_change(
             current_version(),
         ),
     );
+    assert_eq!(current_version(), (RELEASED_MIGRATION_COUNT + 1) as i64);
 }
