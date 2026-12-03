@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::Context;
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -161,14 +162,71 @@ pub(crate) fn session_id_for_pid(pid: u32) -> Option<String> {
     session_id_for_pid_in(&home, pid)
 }
 
+/// Returns the session ID for a live Claude process only when the registry
+/// entry's process start time agrees with the operating system's PID identity.
+pub(crate) fn session_id_for_live_pid(pid: u32) -> Option<String> {
+    let home = crate::shared::dirs::home_dir()?;
+    let resolution =
+        TimeDelta::milliseconds(1).max(crate::infra::process::process_start_time_resolution());
+    session_id_for_live_pid_in(
+        &home,
+        pid,
+        crate::infra::process::process_started_at(pid),
+        resolution,
+    )
+}
+
 fn session_id_for_pid_in(home: &Path, pid: u32) -> Option<String> {
+    registry_entry_for_pid_in(home, pid).map(|entry| entry.session_id)
+}
+
+fn registry_entry_for_pid_in(home: &Path, pid: u32) -> Option<RegistryEntry> {
     let path = home
         .join(".claude")
         .join("sessions")
         .join(format!("{pid}.json"));
     let content = std::fs::read_to_string(path).ok()?;
     let entry: RegistryEntry = parse_registry_file(&content).ok()?;
-    (entry.pid == pid).then_some(entry.session_id)
+    (entry.pid == pid).then_some(entry)
+}
+
+fn session_id_for_live_pid_in(
+    home: &Path,
+    pid: u32,
+    process_started_at: Option<DateTime<Utc>>,
+    resolution: TimeDelta,
+) -> Option<String> {
+    let entry = registry_entry_for_pid_in(home, pid)?;
+    registry_start_matches_process(entry.started_at, process_started_at, resolution)
+        .then_some(entry.session_id)
+}
+
+fn registry_start_matches_process(
+    registry_started_at_millis: Option<u64>,
+    process_started_at: Option<DateTime<Utc>>,
+    resolution: TimeDelta,
+) -> bool {
+    let Some(registry_started_at_millis) = registry_started_at_millis else {
+        return false;
+    };
+    let Some(process_started_at) = process_started_at else {
+        return false;
+    };
+    let Ok(registry_started_at_millis) = i64::try_from(registry_started_at_millis) else {
+        return false;
+    };
+    let Some(registry_started_at) =
+        DateTime::<Utc>::from_timestamp_millis(registry_started_at_millis)
+    else {
+        return false;
+    };
+    let Some(earliest) = registry_started_at.checked_sub_signed(resolution) else {
+        return false;
+    };
+    let Some(latest) = registry_started_at.checked_add_signed(resolution) else {
+        return false;
+    };
+    (earliest..=latest).contains(&process_started_at)
 }
 
 fn has_remote_control_in(home: &Path, pid: u32) -> anyhow::Result<bool> {
@@ -238,6 +296,49 @@ mod tests {
 
         assert_eq!(
             session_id_for_pid_in(temp_dir.path(), pid).as_deref(),
+            expected,
+        );
+    }
+
+    #[rstest]
+    #[case::matching_pid_and_start_time(
+        r#"{"pid":111,"sessionId":"session-alpha","startedAt":1700000000000}"#,
+        Some(1_700_000_000_000),
+        Some("session-alpha")
+    )]
+    #[case::stale_registry_pid_start(
+        r#"{"pid":111,"sessionId":"session-alpha","startedAt":1700000000000}"#,
+        Some(1_700_000_000_002),
+        None
+    )]
+    #[case::missing_registry_start_time(
+        r#"{"pid":111,"sessionId":"session-alpha"}"#,
+        Some(1_700_000_000_000),
+        None
+    )]
+    #[case::process_start_time_unavailable(
+        r#"{"pid":111,"sessionId":"session-alpha","startedAt":1700000000000}"#,
+        None,
+        None
+    )]
+    fn resolves_live_session_only_for_current_pid(
+        #[case] registry_content: &str,
+        #[case] process_started_at_millis: Option<i64>,
+        #[case] expected: Option<&str>,
+    ) {
+        let home = TempDir::new().expect("temporary directory");
+        write_files(home.path(), &[("111.json", registry_content)]);
+        let process_started_at =
+            process_started_at_millis.and_then(DateTime::<Utc>::from_timestamp_millis);
+
+        assert_eq!(
+            session_id_for_live_pid_in(
+                home.path(),
+                111,
+                process_started_at,
+                TimeDelta::milliseconds(1),
+            )
+            .as_deref(),
             expected,
         );
     }
