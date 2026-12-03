@@ -5,6 +5,9 @@ use armyknife::shared;
 use armyknife::shared::update;
 use clap::{CommandFactory, Parser};
 use clap_complete::aot::generate;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static PANIC_RECORDED: AtomicBool = AtomicBool::new(false);
 
 #[tokio::main]
 async fn main() {
@@ -45,9 +48,15 @@ fn install_panic_hook() {
             })
             .unwrap_or("non-string panic payload");
         let error = format!("panic: {message}");
-        shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), Some(&error));
+        if should_record_panic(&PANIC_RECORDED) {
+            shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), Some(&error));
+        }
         previous_hook(panic_info);
     }));
+}
+
+fn should_record_panic(recorded: &AtomicBool) -> bool {
+    !recorded.swap(true, Ordering::Relaxed)
 }
 
 fn record_exit_mode(mode: &ExitMode) {
@@ -57,10 +66,8 @@ fn record_exit_mode(mode: &ExitMode) {
 
 fn exit_error(mode: &ExitMode) -> Option<String> {
     match mode {
-        ExitMode::ImmediateWithCode(code) if *code != 0 => {
-            Some(format!("command exited with status {code}"))
-        }
-        _ => None,
+        ExitMode::ImmediateWithCode(_) => None,
+        ExitMode::RuntimeShutdown | ExitMode::Immediate => None,
     }
 }
 
@@ -102,8 +109,7 @@ async fn run() -> Result<(ExitMode, bool)> {
     let Cli { command } = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => {
-            let failure = error.use_stderr().then(|| error.to_string());
-            shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), failure.as_deref());
+            shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), None);
             error.exit();
         }
     };
@@ -143,10 +149,14 @@ async fn run() -> Result<(ExitMode, bool)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cli, Commands, ExitMode, exit_error, exit_mode, should_auto_update_for_build};
+    use super::{
+        Cli, Commands, ExitMode, exit_error, exit_mode, should_auto_update_for_build,
+        should_record_panic,
+    };
     use armyknife::commands::agent::{AgentCommands, WatchArgs};
     use clap::Parser;
     use rstest::rstest;
+    use std::sync::atomic::AtomicBool;
 
     #[rstest]
     #[case::agent_watch(
@@ -168,9 +178,26 @@ mod tests {
     #[case::normal_shutdown(ExitMode::RuntimeShutdown, None)]
     #[case::immediate_success(ExitMode::Immediate, None)]
     #[case::immediate_zero_code(ExitMode::ImmediateWithCode(0), None)]
-    #[case::immediate_failure(ExitMode::ImmediateWithCode(1), Some("command exited with status 1".to_owned()))]
-    fn classifies_exit_failures(#[case] mode: ExitMode, #[case] expected_error: Option<String>) {
+    #[case::immediate_failure_code(ExitMode::ImmediateWithCode(1), None)]
+    #[case::immediate_special_code(ExitMode::ImmediateWithCode(2), None)]
+    fn classifies_immediate_exit_codes_as_successes(
+        #[case] mode: ExitMode,
+        #[case] expected_error: Option<String>,
+    ) {
         assert_eq!(exit_error(&mode), expected_error);
+    }
+
+    #[test]
+    fn records_only_the_first_panic_in_a_process() {
+        let recorded = AtomicBool::new(false);
+
+        assert_eq!(
+            (
+                should_record_panic(&recorded),
+                should_record_panic(&recorded),
+            ),
+            (true, false),
+        );
     }
 
     #[rstest]
