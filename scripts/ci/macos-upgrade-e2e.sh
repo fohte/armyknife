@@ -13,12 +13,14 @@ unset TMUX TMUX_PANE CLAUDE_CODE_ENTRYPOINT
 asset_name=armyknife-aarch64-apple-darwin.tar.gz
 e2e_root="$runner_temp/armyknife-macos-upgrade-e2e"
 previous_dir="$e2e_root/previous"
+install_dir="$e2e_root/install/bin"
+installed_binary="$install_dir/a"
 
 export HOME="$e2e_root/home"
 export XDG_CONFIG_HOME="$e2e_root/config"
 export XDG_CACHE_HOME="$e2e_root/cache"
 
-mkdir -p "$HOME" "$XDG_CONFIG_HOME/armyknife" "$XDG_CACHE_HOME/armyknife" "$previous_dir"
+mkdir -p "$HOME" "$XDG_CONFIG_HOME/armyknife" "$XDG_CACHE_HOME/armyknife" "$previous_dir" "$install_dir"
 
 # Disable notifications that need a user session or notification service.
 cat > "$XDG_CONFIG_HOME/armyknife/e2e.yaml" << 'YAML'
@@ -26,33 +28,75 @@ notification:
   enabled: false
 YAML
 
-# The command dispatcher checks this marker before most commands and may replace
-# the binary under test if the cache is empty or older than 24 hours.
-date +%s > "$XDG_CACHE_HOME/armyknife/last_update_check"
+# Keeping one path lets each new process observe the atomic replacement.
+cp "$new_binary" "$installed_binary"
+chmod +x "$installed_binary"
+
+run_with_timeout() {
+  local timeout_seconds=$1
+  shift
+
+  python3 -c 'import subprocess, sys; subprocess.run(sys.argv[2:], timeout=int(sys.argv[1]), check=True)' \
+    "$timeout_seconds" "$@"
+}
+
+binary_version() {
+  "$1" --version | awk '{print $NF}'
+}
+
+assert_binary_version() {
+  local binary=$1
+  local expected_version=$2
+  local actual_version
+
+  actual_version=$(binary_version "$binary")
+  if [[ "$actual_version" != "$expected_version" ]]; then
+    echo "Expected $binary to run version $expected_version, got $actual_version" >&2
+    exit 1
+  fi
+}
+
+build_version=$(binary_version "$installed_binary")
+assert_binary_version "$installed_binary" "$build_version"
 
 # The published binary matters here; rebuilding an older tag can hide packaging differences.
 previous_tag=
+previous_version=
 release_page_number=1
 while :; do
   release_page=$(gh api "repos/fohte/armyknife/releases?per_page=100&page=$release_page_number")
-  previous_tag=$(jq -r \
+  release_tags=$(jq -r \
     --arg asset_name "$asset_name" \
-    '[.[] | select(any(.assets[]; .name == $asset_name)) | .tag_name] | first // empty' \
+    '.[] | select(any(.assets[]; .name == $asset_name)) | .tag_name' \
     <<< "$release_page")
-  if [[ -n "$previous_tag" ]]; then
+
+  while IFS= read -r release_tag; do
+    [[ -n "$release_tag" ]] || continue
+    if [[ "${release_tag#v}" == "$build_version" ]]; then
+      continue
+    fi
+    previous_tag=$release_tag
+    previous_version=${release_tag#v}
     break
-  fi
+  done <<< "$release_tags"
+  [[ -n "$previous_tag" ]] && break
+
   if (($(jq 'length' <<< "$release_page") < 100)); then
     break
   fi
   release_page_number=$((release_page_number + 1))
 done
-if [[ -z "$previous_tag" || "$previous_tag" == "null" ]]; then
-  echo "No release contains $asset_name" >&2
+if [[ -z "$previous_tag" ]]; then
+  echo "No release older than build version $build_version contains $asset_name" >&2
   exit 1
 fi
 
-echo "Using previous release $previous_tag"
+if [[ "$previous_version" == "$build_version" ]]; then
+  echo "The previous release matches build version $build_version" >&2
+  exit 1
+fi
+
+echo "Using previous release $previous_tag (version $previous_version)"
 gh release download "$previous_tag" \
   --repo fohte/armyknife \
   --pattern "$asset_name" \
@@ -63,6 +107,43 @@ if [[ ! -x "$previous_binary" ]]; then
   echo "Release archive did not contain an executable a binary" >&2
   exit 1
 fi
+
+echo "Checking latest-release update lookup"
+run_with_timeout 180 "$installed_binary" update
+assert_binary_version "$installed_binary" "$build_version"
+
+echo "Checking automatic update lookup"
+last_update_check="$XDG_CACHE_HOME/armyknife/last_update_check"
+printf '0\n' > "$last_update_check"
+if ! auto_update_output=$(run_with_timeout 300 "$installed_binary" agent peer list 2>&1); then
+  printf '%s\n' "$auto_update_output" >&2
+  exit 1
+fi
+printf '%s\n' "$auto_update_output"
+if [[ "$auto_update_output" == *"Auto-update failed:"* || "$auto_update_output" == *"Auto-update task failed:"* ]]; then
+  echo "Automatic update reported a failure" >&2
+  exit 1
+fi
+last_update_check_time=$(cat "$last_update_check")
+if [[ ! "$last_update_check_time" =~ ^[0-9]+$ ]] || ((last_update_check_time == 0)); then
+  echo "Automatic update did not refresh $last_update_check" >&2
+  exit 1
+fi
+assert_binary_version "$installed_binary" "$build_version"
+
+echo "Downgrading the installed binary to $previous_version"
+run_with_timeout 300 "$installed_binary" update --to "$previous_version"
+assert_binary_version "$installed_binary" "$previous_version"
+
+kept_build_binary="$HOME/Library/Application Support/armyknife/versions/aarch64-apple-darwin/$build_version/a"
+if [[ ! -x "$kept_build_binary" ]]; then
+  echo "Expected the build binary to be kept at $kept_build_binary" >&2
+  exit 1
+fi
+
+echo "Upgrading from $previous_version to the kept build version $build_version"
+run_with_timeout 300 "$installed_binary" update --to "$build_version"
+assert_binary_version "$installed_binary" "$build_version"
 
 session_id=00000000-0000-4000-8000-000000000001
 database_path="$XDG_CACHE_HOME/armyknife/cc/sessions/sessions.db"
