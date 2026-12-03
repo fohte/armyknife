@@ -631,6 +631,7 @@ mod tests {
             Utc::now(),
         );
         session.ancestor_session_ids = vec!["fixture-parent".to_string()];
+        session.child_launch = super::super::super::types::ChildLaunchPermission::Deny;
         if expected_status == SessionStatus::WaitingInput {
             session
                 .pending_permission_agent_ids
@@ -723,6 +724,17 @@ mod tests {
             Some("fixture-thread-id".to_string()),
             sessions_dir.path().to_path_buf(),
         )];
+        let expected_notifications = if expected_status == SessionStatus::Failed {
+            vec![(
+                "fixture-parent".to_string(),
+                format!(
+                    "Failed fixture-thread-id: {}",
+                    error_message.unwrap_or("Codex turn failed")
+                ),
+            )]
+        } else {
+            Vec::new()
+        };
         assert_eq!(
             actual,
             (
@@ -736,17 +748,7 @@ mod tests {
                 ),
                 vec!["fixture-thread-id".to_string()],
                 expected_sync,
-                (expected_status == SessionStatus::Failed)
-                    .then(|| {
-                        vec![(
-                            "fixture-parent".to_string(),
-                            format!(
-                                "Failed fixture-thread-id: {}",
-                                error_message.unwrap_or("Codex turn failed")
-                            ),
-                        )]
-                    })
-                    .unwrap_or_default(),
+                expected_notifications,
             ),
         );
     }
