@@ -54,7 +54,7 @@ pub(super) fn collect_untagged_layout_unknown_paths(value: &serde_yaml::Value) -
 fn mapping_value<'a>(value: &'a serde_yaml::Value, key: &str) -> Option<&'a serde_yaml::Value> {
     value
         .as_mapping()?
-        .get(&serde_yaml::Value::String(key.to_string()))
+        .get(serde_yaml::Value::String(key.to_string()))
 }
 
 fn collect_layout_unknown_paths(
