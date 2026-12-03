@@ -2,7 +2,7 @@ use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use super::super::{CloseArgs, CloseChildrenChoice, LiveCloseRuntime, Session};
 
