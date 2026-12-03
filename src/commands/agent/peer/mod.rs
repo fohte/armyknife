@@ -391,6 +391,7 @@ mod tests {
         session.agent_status = Some(AgentStatus {
             kind: "external_wait".to_string(),
             note: "waiting for CI".to_string(),
+            set_at: None,
         });
 
         assert_eq!(

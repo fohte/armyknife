@@ -571,6 +571,7 @@ mod tests {
         turn.agent_status = Some(AgentStatus {
             kind: "needs_attention".to_string(),
             note: "choose an option".to_string(),
+            set_at: None,
         });
         let mut earlier_turn = create_test_session("earlier-turn");
         earlier_turn.status = SessionStatus::WaitingInput;

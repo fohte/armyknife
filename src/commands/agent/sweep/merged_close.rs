@@ -41,7 +41,7 @@ pub(super) async fn close_merged_sessions_with_session_reader(
     let mut seen_queries = HashSet::new();
 
     for session in &sessions {
-        if !is_close_eligible(session, agent_config) {
+        if !is_close_eligible(session, agent_config, None) {
             continue;
         }
 
@@ -78,12 +78,7 @@ pub(super) async fn close_merged_sessions_with_session_reader(
         &prs,
         agent_config,
         dry_run,
-        |args| async move {
-            super::super::close::run_if_session_matches(&args, |session| {
-                is_close_eligible(session, agent_config)
-            })
-            .await
-        },
+        |args| async move { super::super::close::run(&args).await },
     );
     let closed = closed.await;
 
@@ -135,13 +130,22 @@ fn branch_query_from_repository(
     })
 }
 
-fn is_close_eligible(session: &Session, agent_config: &AgentConfig) -> bool {
+fn is_close_eligible(
+    session: &Session,
+    agent_config: &AgentConfig,
+    merged_at: Option<&chrono::DateTime<chrono::Utc>>,
+) -> bool {
     matches!(
         session.status,
         SessionStatus::Stopped | SessionStatus::Paused
     ) && !session.has_pending_bg_tasks()
         && !session.agent_status.as_ref().is_some_and(|status| {
             agent_config.status_state(&status.kind) == AgentStatusState::Waiting
+                && status
+                    .set_at
+                    .as_ref()
+                    .zip(merged_at)
+                    .is_some_and(|(set_at, merged_at)| set_at > merged_at)
         })
 }
 
@@ -155,17 +159,19 @@ pub(super) async fn close_merged_sessions_with<F, Fut>(
 ) -> Vec<MergedSession>
 where
     F: FnMut(super::super::close::CloseArgs) -> Fut,
-    Fut: Future<Output = Result<bool>>,
+    Fut: Future<Output = Result<()>>,
 {
     let candidates: Vec<_> = sessions
         .iter()
         .filter_map(|session| {
-            if !is_close_eligible(session, agent_config) {
+            if !is_close_eligible(session, agent_config, None) {
                 return None;
             }
             let query = queries_by_session.get(&session.session_id)?;
             let pr = prs.get(&query.key())?.as_ref()?;
-            if pr.state != PrState::Merged {
+            if pr.state != PrState::Merged
+                || !is_close_eligible(session, agent_config, pr.merged_at.as_ref())
+            {
                 return None;
             }
             Some(MergedSession {
@@ -199,13 +205,12 @@ async fn close_candidates<F, Fut>(
 ) -> Vec<MergedSession>
 where
     F: FnMut(super::super::close::CloseArgs) -> Fut,
-    Fut: Future<Output = Result<bool>>,
+    Fut: Future<Output = Result<()>>,
 {
     let mut closed = Vec::new();
     for candidate in candidates {
         match close(close_args(&candidate.session_id)).await {
-            Ok(true) => closed.push(candidate),
-            Ok(false) => {}
+            Ok(()) => closed.push(candidate),
             Err(error) => tracing::warn!(
                 event = "agent.sweep.merged_session_close_failed",
                 session = %candidate.session_id,
@@ -335,6 +340,33 @@ mod tests {
             title: format!("Change {number}"),
             state,
             url: format!("https://github.com/owner/repo/pull/{number}"),
+            merged_at: None,
+        }
+    }
+
+    fn make_merged_pr(number: u64, merged_at: &str) -> PrInfo {
+        PrInfo {
+            merged_at: Some(
+                DateTime::parse_from_rfc3339(merged_at)
+                    .expect("merge timestamp should be valid")
+                    .with_timezone(&Utc),
+            ),
+            ..make_pr(number, PrState::Merged)
+        }
+    }
+
+    fn make_agent_status(
+        kind: &str,
+        set_at: Option<&str>,
+    ) -> crate::commands::agent::types::AgentStatus {
+        crate::commands::agent::types::AgentStatus {
+            kind: kind.to_string(),
+            note: "waiting for a test task".to_string(),
+            set_at: set_at.map(|value| {
+                DateTime::parse_from_rfc3339(value)
+                    .expect("status timestamp should be valid")
+                    .with_timezone(&Utc)
+            }),
         }
     }
 
@@ -352,17 +384,21 @@ mod tests {
             make_session("open-pr", SessionStatus::Stopped),
             make_session("closed-pr", SessionStatus::Stopped),
             make_session("no-pr", SessionStatus::Stopped),
-            make_session("waiting-agent-status", SessionStatus::Stopped),
+            make_session("waiting-before-merge", SessionStatus::Stopped),
+            make_session("waiting-after-merge", SessionStatus::Stopped),
+            make_session("waiting-legacy-status", SessionStatus::Stopped),
             make_session("done-agent-status", SessionStatus::Stopped),
         ];
-        sessions[11].agent_status = Some(crate::commands::agent::types::AgentStatus {
-            kind: "waiting_for_remote".to_string(),
-            note: "waiting for a remote task".to_string(),
-        });
-        sessions[12].agent_status = Some(crate::commands::agent::types::AgentStatus {
-            kind: "finished_for_sweep".to_string(),
-            note: "work is finished".to_string(),
-        });
+        sessions[11].agent_status = Some(make_agent_status(
+            "waiting_for_remote",
+            Some("2025-12-31T23:59:00Z"),
+        ));
+        sessions[12].agent_status = Some(make_agent_status(
+            "waiting_for_remote",
+            Some("2026-01-01T00:01:00Z"),
+        ));
+        sessions[13].agent_status = Some(make_agent_status("waiting_for_remote", None));
+        sessions[14].agent_status = Some(make_agent_status("finished_for_sweep", None));
         sessions[5]
             .pending_bg_task_ids
             .insert("task-id".to_string());
@@ -411,11 +447,24 @@ mod tests {
             (query.key(), pr)
         })
         .collect();
-        let waiting_query = &queries_by_session["waiting-agent-status"];
+        let waiting_before_query = &queries_by_session["waiting-before-merge"];
         let mut prs = prs;
-        prs.insert(waiting_query.key(), Some(make_pr(16, PrState::Merged)));
+        prs.insert(
+            waiting_before_query.key(),
+            Some(make_merged_pr(16, "2026-01-01T00:00:00Z")),
+        );
+        let waiting_after_query = &queries_by_session["waiting-after-merge"];
+        prs.insert(
+            waiting_after_query.key(),
+            Some(make_merged_pr(17, "2026-01-01T00:00:00Z")),
+        );
+        let legacy_waiting_query = &queries_by_session["waiting-legacy-status"];
+        prs.insert(
+            legacy_waiting_query.key(),
+            Some(make_merged_pr(18, "2026-01-01T00:00:00Z")),
+        );
         let done_query = &queries_by_session["done-agent-status"];
-        prs.insert(done_query.key(), Some(make_pr(17, PrState::Merged)));
+        prs.insert(done_query.key(), Some(make_pr(19, PrState::Merged)));
 
         assert_eq!(
             close_merged_sessions_with(
@@ -424,7 +473,7 @@ mod tests {
                 &prs,
                 &agent_config,
                 false,
-                |_args| async move { Ok(true) },
+                |_args| async move { Ok(()) },
             )
             .await,
             vec![
@@ -439,9 +488,19 @@ mod tests {
                     pr: make_pr(2, PrState::Merged),
                 },
                 MergedSession {
+                    session_id: "waiting-before-merge".to_string(),
+                    branch: "waiting-before-merge".to_string(),
+                    pr: make_merged_pr(16, "2026-01-01T00:00:00Z"),
+                },
+                MergedSession {
+                    session_id: "waiting-legacy-status".to_string(),
+                    branch: "waiting-legacy-status".to_string(),
+                    pr: make_merged_pr(18, "2026-01-01T00:00:00Z"),
+                },
+                MergedSession {
                     session_id: "done-agent-status".to_string(),
                     branch: "done-agent-status".to_string(),
-                    pr: make_pr(17, PrState::Merged),
+                    pr: make_pr(19, PrState::Merged),
                 },
             ],
         );
@@ -484,7 +543,7 @@ mod tests {
                     if session_id == "failing-session" {
                         anyhow::bail!("close refused");
                     }
-                    Ok(true)
+                    Ok(())
                 }
             },
         )
@@ -507,30 +566,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn skips_sessions_rejected_by_the_close_boundary() {
-        let sessions = vec![make_session("changed-before-close", SessionStatus::Stopped)];
-        let queries_by_session = HashMap::from([(
-            "changed-before-close".to_string(),
-            make_query("changed-before-close"),
-        )]);
-        let query = &queries_by_session["changed-before-close"];
-        let prs = HashMap::from([(query.key(), Some(make_pr(18, PrState::Merged)))]);
-
-        assert_eq!(
-            close_merged_sessions_with(
-                &sessions,
-                &queries_by_session,
-                &prs,
-                &AgentConfig::default(),
-                false,
-                |_args| async move { Ok(false) },
-            )
-            .await,
-            Vec::<MergedSession>::new(),
-        );
-    }
-
-    #[tokio::test]
     async fn dry_run_does_not_call_close() {
         let sessions = vec![make_session("merged-session", SessionStatus::Paused)];
         let queries_by_session =
@@ -548,7 +583,7 @@ mod tests {
                 calls
                     .borrow_mut()
                     .push((args.target, args.force, args.skip_hooks));
-                async { Ok(true) }
+                async { Ok(()) }
             },
         )
         .await;
@@ -583,6 +618,7 @@ mod tests {
                 title: "A merged change".to_string(),
                 state: PrState::Merged,
                 url: "https://github.com/owner/repo/pull/15".to_string(),
+                merged_at: None,
             },
         };
         assert_eq!(

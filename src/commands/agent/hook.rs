@@ -5805,6 +5805,7 @@ mod tests {
             existing.agent_status = Some(super::super::types::AgentStatus {
                 kind: "work_finished".to_string(),
                 note: "task complete".to_string(),
+                set_at: None,
             });
         }
         store::save_session_to(sessions_dir, &existing).expect("save");
@@ -6022,6 +6023,7 @@ mod tests {
                 session.agent_status = Some(AgentStatus {
                     kind: "work_finished".to_string(),
                     note: "Example completion.".to_string(),
+                    set_at: None,
                 });
             }
             StopReason::PermissionPrompt => session.status = SessionStatus::WaitingInput,
@@ -6259,6 +6261,7 @@ mod tests {
             session.agent_status = Some(AgentStatus {
                 kind: "work_finished".to_string(),
                 note: "Example completion.".to_string(),
+                set_at: None,
             });
             true
         })
@@ -7688,6 +7691,7 @@ mod tests {
             existing.agent_status = Some(AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             });
             store::save_session_to(temp_dir.path(), &existing).expect("session should save");
             let mut input = create_test_input(None);
@@ -7753,6 +7757,7 @@ mod tests {
             let expected = AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected.clone());
@@ -7852,6 +7857,7 @@ mod tests {
             let expected_status = AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected_status.clone());
@@ -7900,6 +7906,7 @@ mod tests {
             let expected_status = AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected_status.clone());
@@ -7953,6 +7960,7 @@ mod tests {
             let expected_status = AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected_status.clone());
