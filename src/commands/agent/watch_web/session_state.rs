@@ -2373,7 +2373,7 @@ mod tests {
         store::save_session_to(saved_session_dir.path(), &session).unwrap();
         let locks = super::super::actions::SessionActionLocks::default();
         let action_lock = locks.get_or_create(session_id.clone()).await;
-        let action_guard = action_lock.clone().lock_owned().await;
+        let action_guard = super::super::actions::lock_session_action(&locks, &session_id).await;
         let action_router = super::super::actions::router(
             super::super::messages::RouteLoaders::new(
                 |_| Ok(Vec::new()),
