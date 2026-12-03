@@ -1,5 +1,9 @@
 on:
-  push:
+  workflow_run:
+    workflows:
+      - Test
+    types:
+      - completed
     branches:
       - master
       - main
@@ -18,7 +22,10 @@ jobs:
       group: release-please-${{ github.repository }}
       cancel-in-progress: false
       queue: max
-    if: github.event_name != 'workflow_dispatch'
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      !contains(github.event.workflow_run.head_commit.added, '.github/workflows/bootstrap.yml')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -39,12 +46,21 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
           TARGET_BRANCH: ${{ github.event.repository.default_branch }}
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           SHA=$(gh api "repos/${{ github.repository }}/commits/$TARGET_BRANCH" --jq .sha)
+          if [[ "$SHA" != "$TESTED_SHA" ]]; then
+            echo "tested_head_is_current=false" >> "$GITHUB_OUTPUT"
+            echo "The default branch advanced after Test succeeded; skipping release-please"
+            exit 0
+          fi
+
+          echo "tested_head_is_current=true" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
 
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: release
+        if: steps.base.outputs.tested_head_is_current == 'true'
         with:
           token: ${{ steps.octo-sts.outputs.token }}
           config-file: release-please-config.json
