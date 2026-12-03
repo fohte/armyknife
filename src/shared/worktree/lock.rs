@@ -11,7 +11,7 @@ pub(super) enum WorktreeLockError {
 }
 
 pub(super) fn default_lock_dir() -> Result<PathBuf> {
-    crate::shared::cache::base_dir()
+    crate::shared::dirs::armyknife_shared_cache_dir()
         .map(|path| path.join("worktree-locks"))
         .ok_or_else(|| anyhow::anyhow!("Could not determine cache directory for worktree locks"))
 }
