@@ -166,10 +166,8 @@ jobs:
           brew install socat
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
 
-      # Ubuntu 26.04's apparmor package loads this profile by default. Its
-      # unpriv_bwrap child denies CAP_SYS_ADMIN needed by apply-seccomp in a
-      # nested user namespace; the sysctl below cannot override that denial.
-      # The AppArmor profile is path-bound to the runner's /usr/bin/bwrap.
+      # Ubuntu's default AppArmor profile is path-bound to /usr/bin/bwrap and
+      # denies CAP_SYS_ADMIN in nested user namespaces, which sysctl cannot override.
       - name: Unload Bubblewrap AppArmor profile
         run: sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
 
@@ -297,7 +295,7 @@ jobs:
         working-directory: agent-watch-web
         run: |
           # Read the version from package.json so local development and CI share one source.
-          package_manager=$(jq -r '.packageManager' package.json)
+          package_manager=$(node -p "require('./package.json').packageManager")
           npm install --global "$package_manager"
           mise reshim
 
