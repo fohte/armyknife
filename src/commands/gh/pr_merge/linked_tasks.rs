@@ -8,8 +8,8 @@ enum LinkedTaskOutput {
     Warning(String),
 }
 
-pub(super) async fn report_linked_task(outcome: &MergeOutcome) {
-    let Some(pr_url) = pr_url_for_merged_outcome(outcome) else {
+pub(super) async fn report_linked_task_for_url(pr_url: Option<String>) {
+    let Some(pr_url) = pr_url.as_deref() else {
         return;
     };
     let Some(client) = TqClient::detect() else {
@@ -30,7 +30,7 @@ pub(super) async fn report_linked_task(outcome: &MergeOutcome) {
     }
 }
 
-fn pr_url_for_merged_outcome(outcome: &MergeOutcome) -> Option<&str> {
+pub(super) fn pr_url_for_merged_outcome(outcome: &MergeOutcome) -> Option<&str> {
     match outcome {
         MergeOutcome::Merged(pr) | MergeOutcome::AlreadyMerged(pr) => Some(&pr.url),
         MergeOutcome::Enqueued(_) => None,

@@ -705,6 +705,12 @@ pub fn load_config_from_dir(dir: &Path) -> anyhow::Result<Config> {
     Ok(config)
 }
 
+/// Load configuration from a copied directory and apply the current environment overlay.
+pub(crate) fn load_config_from_dir_with_env(dir: &Path) -> anyhow::Result<Config> {
+    let merged = merged_yaml_from_dir(dir)?;
+    deserialize_config_with_overlay(merged, dir, env_overlay())
+}
+
 /// Read and deep-merge every `*.yaml` / `*.yml` file directly under `dir`, in
 /// file name order. Returns `None` if `dir` does not exist or contains no
 /// matching (non-null) files.

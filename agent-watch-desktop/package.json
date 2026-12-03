@@ -5,7 +5,7 @@
   "description": "Agent Watch desktop app",
   "type": "module",
   "main": "dist/index.js",
-  "packageManager": "pnpm@12.21.0",
+  "packageManager": "pnpm@12.23.0",
   "scripts": {
     "build": "tsup",
     "start": "pnpm run build && electron .",
