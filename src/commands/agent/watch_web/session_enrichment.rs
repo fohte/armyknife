@@ -36,6 +36,13 @@ pub(super) async fn detected_tq_client() -> Result<Option<crate::infra::tq::TqCl
 
 type BranchPrKey = (String, String, String);
 type NumberPrKey = (String, String, u64);
+
+#[derive(Clone, PartialEq, Eq)]
+struct SessionPrSnapshot {
+    updated_at: chrono::DateTime<chrono::Utc>,
+    branch_key: Option<BranchPrKey>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum PullRequestKey {
     Branch(BranchPrKey),
@@ -73,6 +80,7 @@ pub(super) struct SessionEnrichmentCache {
     task_fetcher: TaskMetadataFetcher,
     blocker_fetcher: BlockerFetcher,
     pull_request_fetcher: PullRequestFetcher,
+    session_pr_snapshots: Arc<std::sync::Mutex<HashMap<String, SessionPrSnapshot>>>,
     pending_tq_refresh: Arc<std::sync::Mutex<Option<TqRefreshPlan>>>,
 }
 
@@ -158,6 +166,7 @@ impl SessionEnrichmentCache {
             task_fetcher,
             blocker_fetcher,
             pull_request_fetcher,
+            session_pr_snapshots: Arc::new(std::sync::Mutex::new(HashMap::new())),
             pending_tq_refresh: Arc::new(std::sync::Mutex::new(None)),
         }
     }
@@ -347,6 +356,7 @@ impl SessionEnrichmentCache {
                     })
                     .await;
                 self.blockers.invalidate(false).await;
+                self.pull_requests.invalidate(true).await;
                 self.tq.updates.notify();
             }
             TqEvent::Change(
@@ -368,6 +378,44 @@ impl SessionEnrichmentCache {
             }
             TqEvent::Change(_) => {}
         }
+    }
+
+    pub(super) async fn invalidate_changed_session_pr_branches(&self, sessions: &[Session]) {
+        let changed_branch_keys = {
+            let mut snapshots = self
+                .session_pr_snapshots
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut changed_branch_keys = HashSet::new();
+
+            for session in sessions {
+                let branch_key = session.pr_context.as_ref().map(|context| {
+                    (
+                        context.owner.clone(),
+                        context.repo.clone(),
+                        context.branch.clone(),
+                    )
+                });
+                let snapshot = SessionPrSnapshot {
+                    updated_at: session.updated_at,
+                    branch_key: branch_key.clone(),
+                };
+                if snapshots
+                    .get(&session.session_id)
+                    .is_some_and(|previous| previous != &snapshot)
+                    && let Some(branch_key) = branch_key
+                {
+                    changed_branch_keys.insert(PullRequestKey::Branch(branch_key));
+                }
+                snapshots.insert(session.session_id.clone(), snapshot);
+            }
+
+            changed_branch_keys
+        };
+
+        self.pull_requests
+            .invalidate_keys(&changed_branch_keys)
+            .await;
     }
 }
 
@@ -1556,8 +1604,9 @@ mod tests {
     #[rstest]
     #[case::connected(TqEvent::Connected)]
     #[case::github(tq_change(TqChangeResource::Github))]
+    #[case::unknown(tq_change(TqChangeResource::Unknown))]
     #[tokio::test]
-    async fn pull_request_cache_refreshes_after_connected_or_github_event(#[case] event: TqEvent) {
+    async fn pull_request_cache_refreshes_after_tq_event(#[case] event: TqEvent) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let calls = Arc::new(AtomicUsize::new(0));
