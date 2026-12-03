@@ -1,6 +1,7 @@
 mod auto;
 mod install;
 mod lock;
+mod rejected;
 mod release;
 mod rollback;
 mod self_check;
@@ -10,6 +11,10 @@ pub use install::switch_to_kept;
 
 pub async fn auto_update() {
     auto::auto_update().await;
+}
+
+pub fn record_active_install_location() {
+    install::record_active_install_location();
 }
 
 pub fn record_process_exit(version: &str, error: Option<&str>) {

@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use thiserror::Error;
 
-const SELF_CHECK_TIMEOUT: Duration = Duration::from_secs(120);
-const PROCESS_TERMINATION_WAIT: Duration = Duration::from_secs(1);
+pub(super) const SELF_CHECK_TIMEOUT: Duration = Duration::from_secs(120);
+pub(super) const PROCESS_TERMINATION_WAIT: Duration = Duration::from_secs(1);
 const PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Error)]
@@ -126,7 +126,7 @@ fn self_check_output(binary: &Path) -> Result<Output> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum ChildWaitOutcome<T> {
+pub(super) enum ChildWaitOutcome<T> {
     Exited(T),
     TimedOut {
         termination: std::result::Result<(), String>,
@@ -134,7 +134,7 @@ enum ChildWaitOutcome<T> {
     },
 }
 
-fn wait_for_child_with<P, T, N, W, K, S>(
+pub(super) fn wait_for_child_with<P, T, N, W, K, S>(
     process: &mut P,
     timeout: Duration,
     termination_wait: Duration,
