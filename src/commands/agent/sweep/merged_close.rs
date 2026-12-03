@@ -407,7 +407,10 @@ mod tests {
             Some("2026-01-01T00:01:00Z"),
         ));
         sessions[13].agent_status = Some(make_agent_status("waiting_for_remote", None));
-        sessions[14].agent_status = Some(make_agent_status("finished_for_sweep", None));
+        sessions[14].agent_status = Some(make_agent_status(
+            "finished_for_sweep",
+            Some("2026-01-01T00:01:00Z"),
+        ));
         sessions[5]
             .pending_bg_task_ids
             .insert("task-id".to_string());
@@ -473,7 +476,10 @@ mod tests {
             Some(make_merged_pr(18, "2026-01-01T00:00:00Z")),
         );
         let done_query = &queries_by_session["done-agent-status"];
-        prs.insert(done_query.key(), Some(make_pr(19, PrState::Merged)));
+        prs.insert(
+            done_query.key(),
+            Some(make_merged_pr(19, "2026-01-01T00:00:00Z")),
+        );
 
         assert_eq!(
             close_merged_sessions_with(
@@ -509,7 +515,7 @@ mod tests {
                 MergedSession {
                     session_id: "done-agent-status".to_string(),
                     branch: "done-agent-status".to_string(),
-                    pr: make_pr(19, PrState::Merged),
+                    pr: make_merged_pr(19, "2026-01-01T00:00:00Z"),
                 },
             ],
         );
