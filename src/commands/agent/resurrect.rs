@@ -180,8 +180,8 @@ fn load_session_field<T: Default>(
 /// Restores pane session IDs from the state file.
 ///
 /// Reads the state file and, for each pane that still exists, sets the user option
-/// and types `a agent resume <session-id>` into the pane unless the stored session
-/// is Paused or Ended, or the pane already has a live agent process.
+/// and types `a agent resume <session-id>` into the pane unless the stored status
+/// is known to be Paused or Ended, or the pane already has a live agent process.
 /// The session ID is passed as an argument (instead of relying on the pane option)
 /// so the resumed process is not racing against tmux to observe the just-set option.
 /// Each session's stored pane_id is also corrected here — see
@@ -357,8 +357,7 @@ fn restore_commands_for_pane(
 
     if !matches!(
         session_status,
-        RestoreSessionStatus::Unavailable
-            | RestoreSessionStatus::Known(SessionStatus::Paused | SessionStatus::Ended)
+        RestoreSessionStatus::Known(SessionStatus::Paused | SessionStatus::Ended)
     ) {
         if let Some(command) = resume_command_for(pane_session, engine, pane_has_agent) {
             commands.push(vec![
@@ -863,20 +862,29 @@ mod tests {
                 "abc-123".to_string(),
             ]]
         )]
-        #[case::status_load_failure_keeps_option_without_resume(
+        #[case::status_load_failure_keeps_previous_resume_behavior(
             "%5",
             restored_pane_session("abc-123", &[], false),
             Engine::Claude,
             false,
             RestoreSessionStatus::Unavailable,
-            vec![vec![
-                "set-option".to_string(),
-                "-p".to_string(),
-                "-t".to_string(),
-                "%5".to_string(),
-                TMUX_SESSION_OPTION.to_string(),
-                "abc-123".to_string(),
-            ]]
+            vec![
+                vec![
+                    "set-option".to_string(),
+                    "-p".to_string(),
+                    "-t".to_string(),
+                    "%5".to_string(),
+                    TMUX_SESSION_OPTION.to_string(),
+                    "abc-123".to_string(),
+                ],
+                vec![
+                    "send-keys".to_string(),
+                    "-t".to_string(),
+                    "%5".to_string(),
+                    "a agent resume abc-123 --engine claude".to_string(),
+                    "Enter".to_string(),
+                ],
+            ]
         )]
         #[case::missing_record_keeps_previous_resume_behavior(
             "%5",

@@ -1122,7 +1122,7 @@ $ a agent peer notify --parent -m "The delegated work is complete"
 
 #### tmux-resurrect integration
 
-Pane user options are not preserved by tmux-resurrect, so `a agent resurrect save` persists them to `~/.cache/armyknife/cc/resurrect/pane_sessions.txt`, and `a agent resurrect restore` re-applies them after a tmux server crash or restart. When a stored session record is `Paused` or `Ended`, restore keeps the pane option but does not type `a agent resume <session-id>`. For other stored statuses, it types the resume command unless the pane's process tree already has a live process for the selected engine.
+Pane user options are not preserved by tmux-resurrect, so `a agent resurrect save` persists them to `~/.cache/armyknife/cc/resurrect/pane_sessions.txt`, and `a agent resurrect restore` re-applies them after a tmux server crash or restart. Restore skips `a agent resume <session-id>` only when the stored status is known to be `Paused` or `Ended`; if the status cannot be read, it follows the usual resume path. It also skips typing the command when the pane's process tree already has a live process for the selected engine.
 
 `a agent resurrect save` also records each session's engine, `ancestor_session_ids` (used by `a agent peer parent`/`children`, see above), and vibe inheritance marker alongside its session ID, since a tmux server restart can wipe the session database before restore runs. `a agent resurrect restore` passes the snapshot to `a agent resume --engine ... --ancestor-session-ids ...`, restoring the marker when present so `a agent vibe status` keeps its result after the database is rebuilt.
 
