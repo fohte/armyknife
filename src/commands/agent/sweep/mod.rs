@@ -1788,11 +1788,13 @@ mod tests {
         false,
         false,
         false,
+        false,
     )]
     #[case::dry_run_waits_for_resume_hook_before_signaling(
         SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
         false,
         true,
+        false,
         false,
         false,
         false,
@@ -1804,6 +1806,7 @@ mod tests {
         true,
         false,
         false,
+        false,
     )]
     #[case::unknown_start_time_keeps_session_active(
         SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
@@ -1812,9 +1815,20 @@ mod tests {
         false,
         true,
         false,
+        false,
     )]
     #[case::draft_keeps_session_active(
         SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+    )]
+    #[case::remote_control_keeps_late_resumed_process_active(
+        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+        true,
         false,
         false,
         false,
@@ -1829,10 +1843,13 @@ mod tests {
         #[case] process_start_ambiguous: bool,
         #[case] process_start_unavailable: bool,
         #[case] draft_observed: bool,
+        #[case] process_started_after_pause: bool,
     ) {
         let updated_at = Utc::now() - TimeDelta::hours(1);
         let process_started_at = if process_start_ambiguous {
             updated_at
+        } else if process_started_after_pause {
+            updated_at + TimeDelta::minutes(1)
         } else {
             updated_at - TimeDelta::minutes(1)
         };

@@ -111,7 +111,7 @@ fn signal_paused_process<S: SignalSender, P: SessionProbe>(
 
     if !probe.process_start_info_matches(pid, expected_start_token) {
         tracing::warn!(
-            event = "agent.sweep.paused_process_identity_changed_before_signal",
+            event = "agent.sweep.paused_process_identity_recheck_failed",
             session = %session.session_id,
             pid,
         );
@@ -212,7 +212,16 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                                 )
                             });
                         if process_idle_timeout_elapsed {
-                            eligible_pids.push((pid, start_info.token));
+                            if probe.has_remote_control(session, pid) {
+                                tracing::info!(
+                                    event = "agent.sweep.remote_control_active",
+                                    session = %session.session_id,
+                                    pid,
+                                );
+                                protected_process = true;
+                            } else {
+                                eligible_pids.push((pid, start_info.token));
+                            }
                         } else {
                             tracing::info!(
                                 event = "agent.sweep.paused_process_started_after_pause",

@@ -327,7 +327,7 @@ fn load_peer_connection_in(home: &Path, session_id: &str) -> Option<PeerConnecti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
     use std::fs;
     use tempfile::TempDir;
 
@@ -339,6 +339,11 @@ mod tests {
         }
     }
 
+    #[fixture]
+    fn home() -> TempDir {
+        TempDir::new().expect("temporary directory")
+    }
+
     #[rstest]
     #[case::matching_pid(
         111,
@@ -348,19 +353,16 @@ mod tests {
     #[case::mismatched_pid(111, Some(r#"{"pid":222,"sessionId":"session-alpha"}"#), None)]
     #[case::missing_entry(111, None, None)]
     fn resolves_current_session_for_pid(
+        home: TempDir,
         #[case] pid: u32,
         #[case] registry_content: Option<&str>,
         #[case] expected: Option<&str>,
     ) {
-        let temp_dir = TempDir::new().expect("temporary directory");
         if let Some(content) = registry_content {
-            write_files(temp_dir.path(), &[("111.json", content)]);
+            write_files(home.path(), &[("111.json", content)]);
         }
 
-        assert_eq!(
-            session_id_for_pid_in(temp_dir.path(), pid).as_deref(),
-            expected,
-        );
+        assert_eq!(session_id_for_pid_in(home.path(), pid).as_deref(), expected,);
     }
 
     #[rstest]
@@ -390,11 +392,11 @@ mod tests {
         None
     )]
     fn resolves_live_session_only_for_current_pid(
+        home: TempDir,
         #[case] registry_content: &str,
         #[case] process_started_at_millis: Option<i64>,
         #[case] expected: Option<&str>,
     ) {
-        let home = TempDir::new().expect("temporary directory");
         write_files(home.path(), &[("111.json", registry_content)]);
         let process_started_at =
             process_started_at_millis.and_then(DateTime::<Utc>::from_timestamp_millis);
@@ -480,8 +482,11 @@ mod tests {
         &[("111.json", r#"{"pid":111,"sessionId":"aaa","name":"repo-1a""#)],
         &[]
     )]
-    fn load_name_map_in_cases(#[case] files: &[(&str, &str)], #[case] expected: &[(&str, &str)]) {
-        let home = TempDir::new().unwrap();
+    fn load_name_map_in_cases(
+        home: TempDir,
+        #[case] files: &[(&str, &str)],
+        #[case] expected: &[(&str, &str)],
+    ) {
         write_files(home.path(), files);
 
         let map = load_name_map_in(home.path());
@@ -489,10 +494,8 @@ mod tests {
         assert_eq!(map, expected_map(expected));
     }
 
-    #[test]
-    fn load_name_map_in_returns_empty_when_sessions_dir_is_missing() {
-        let home = TempDir::new().unwrap();
-
+    #[rstest]
+    fn load_name_map_in_returns_empty_when_sessions_dir_is_missing(home: TempDir) {
         let map = load_name_map_in(home.path());
 
         assert_eq!(map, HashMap::new());
@@ -559,11 +562,11 @@ mod tests {
         })
     )]
     fn load_peer_connection_in_cases(
+        home: TempDir,
         #[case] files: &[(&str, &str)],
         #[case] session_id: &str,
         #[case] expected: Option<PeerConnection>,
     ) {
-        let home = TempDir::new().unwrap();
         write_files(home.path(), files);
 
         let connection = load_peer_connection_in(home.path(), session_id);
@@ -571,10 +574,8 @@ mod tests {
         assert_eq!(connection, expected);
     }
 
-    #[test]
-    fn load_peer_connection_in_returns_none_when_sessions_dir_is_missing() {
-        let home = TempDir::new().unwrap();
-
+    #[rstest]
+    fn load_peer_connection_in_returns_none_when_sessions_dir_is_missing(home: TempDir) {
         let connection = load_peer_connection_in(home.path(), "aaa");
 
         assert_eq!(connection, None);
@@ -634,11 +635,11 @@ mod tests {
         })
     )]
     fn load_peer_connection_by_tmux_in_cases(
+        home: TempDir,
         #[case] files: &[(&str, &str)],
         #[case] tmux: &str,
         #[case] expected: Option<PeerConnection>,
     ) {
-        let home = TempDir::new().unwrap();
         write_files(home.path(), files);
 
         let connection = load_peer_connection_by_tmux_in(home.path(), tmux);
@@ -669,8 +670,11 @@ mod tests {
         &[("111.json", r#"{"pid":111,"sessionId":"aaa","bridgeSessionId":null}}"#)],
         false
     )]
-    fn has_remote_control_in_cases(#[case] files: &[(&str, &str)], #[case] expected: bool) {
-        let home = TempDir::new().unwrap();
+    fn has_remote_control_in_cases(
+        home: TempDir,
+        #[case] files: &[(&str, &str)],
+        #[case] expected: bool,
+    ) {
         write_files(home.path(), files);
 
         assert_eq!(has_remote_control_in(home.path(), 111).unwrap(), expected);
@@ -694,11 +698,11 @@ mod tests {
         true,
     )]
     fn process_session_info_reads_identity_and_remote_state_together(
+        home: TempDir,
         #[case] files: &[(&str, &str)],
         #[case] expected_session_id: Option<&str>,
         #[case] expected_remote_control: bool,
     ) {
-        let home = TempDir::new().unwrap();
         write_files(home.path(), files);
 
         let info = process_session_info_for_pid_in(home.path(), 111);
@@ -712,9 +716,23 @@ mod tests {
         );
     }
 
-    #[test]
-    fn has_remote_control_in_fails_on_unparseable_file() {
-        let home = TempDir::new().unwrap();
+    #[rstest]
+    fn process_session_info_reports_registry_read_failure(home: TempDir) {
+        fs::create_dir_all(home.path().join(".claude/sessions/111.json")).unwrap();
+
+        let info = process_session_info_for_pid_in(home.path(), 111);
+
+        assert_eq!(
+            (
+                info.session_id,
+                info.remote_control.map_err(|_| "registry read failed"),
+            ),
+            (None, Err("registry read failed")),
+        );
+    }
+
+    #[rstest]
+    fn has_remote_control_in_fails_on_unparseable_file(home: TempDir) {
         write_files(home.path(), &[("111.json", "not json")]);
 
         let error = has_remote_control_in(home.path(), 111).unwrap_err();
