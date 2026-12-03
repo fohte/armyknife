@@ -262,6 +262,41 @@ mod tests {
         );
     }
 
+    #[test]
+    fn self_check_names_configuration_failure_after_database_check() {
+        let root = tempfile::TempDir::new().expect("test directory should be created");
+        let source_sessions_dir = root.path().join("real-cache/armyknife/cc/sessions");
+        fs::create_dir_all(&source_sessions_dir).expect("source session directory should exist");
+        let config_dir = tempfile::TempDir::new().expect("config directory should be created");
+        fs::write(
+            config_dir.path().join("doctor.yaml"),
+            indoc! {"
+                notification:
+                  enabled: invalid
+            "},
+        )
+        .expect("invalid config should be written");
+
+        let mut output = Vec::new();
+        let result = with_config_environment_cleared(|| {
+            run_with(&source_sessions_dir, Some(config_dir.path()), &mut output)
+        });
+        let (exit_code, failure) = match result {
+            Ok(()) => (0, None),
+            Err(error) => (1, Some(error.to_string())),
+        };
+        let output = String::from_utf8(output).expect("self-check output should be UTF-8");
+
+        assert_eq!(
+            (exit_code, failure, output.as_str()),
+            (
+                1,
+                Some("configuration check failed: loading copied config".to_string()),
+                "session database: ok\n",
+            ),
+        );
+    }
+
     fn with_config_environment_cleared<T>(operation: impl FnOnce() -> T) -> T {
         let variable_names = std::env::vars()
             .map(|(name, _)| name)
@@ -314,7 +349,7 @@ mod tests {
         fs::write(source.path().join("ignored.json"), "{}")
             .expect("unrelated file should be written");
         fs::create_dir(source.path().join("nested")).expect("nested directory should be created");
-        fs::write(source.path().join("nested/config.yaml"), "invalid: true\n")
+        fs::write(source.path().join("nested/config.yaml"), "invalid: true")
             .expect("nested config should be written");
         fs::create_dir(source.path().join("ignored.yaml"))
             .expect("yaml-named directory should be created");
@@ -374,11 +409,10 @@ mod tests {
         )
         .expect("invalid config should be written");
 
-        let result =
-            temp_env::with_vars([("ARMYKNIFE_NOTIFICATION__ENABLED", None::<&str>)], || {
-                crate::shared::config::load_config_from_dir_with_env(config_dir.path())
-                    .map_err(|_| "invalid config")
-            });
+        let result = with_config_environment_cleared(|| {
+            crate::shared::config::load_config_from_dir_with_env(config_dir.path())
+                .map_err(|_| "invalid config")
+        });
 
         assert_eq!(result, Err("invalid config"));
     }
