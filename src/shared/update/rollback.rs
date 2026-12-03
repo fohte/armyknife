@@ -493,7 +493,7 @@ fn current_time_nanos() -> u128 {
 
 #[cfg(test)]
 mod tests {
-    use indoc::indoc;
+    use indoc::formatdoc;
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
@@ -691,31 +691,38 @@ mod tests {
         );
     }
 
-    #[test]
-    fn alert_description_matches_the_task_template_and_names_both_versions_and_last_error() {
+    #[rstest]
+    #[case::restored_version(Some("1.9.0"), "1.9.0")]
+    #[case::manual_action_required(None, "なし。手動対応が必要")]
+    fn alert_description_matches_the_task_template_and_names_both_versions_and_last_error(
+        #[case] restored_version: Option<&str>,
+        #[case] restored_description: &str,
+    ) {
         let state = RollbackState {
             last_error: Some("database error".to_owned()),
             ..initial_state()
         };
 
+        let expected = formatdoc! {"
+            ## なぜやるか
+
+            armyknife のバージョン 2.0.0 で 3 回連続のプロセス失敗が検出された
+
+            ## やること
+
+            自動ロールバックの結果: 前のバージョンを復元した
+            失敗したバージョン: 2.0.0
+            復元したバージョン: {restored_description}
+            最後のエラー: database error
+
+            ## 完了条件
+
+            - [ ] ロールバック結果を確認する
+            "};
+
         assert_eq!(
-            alert_description(&state, Some("1.9.0"), "前のバージョンを復元した",),
-            indoc! {"
-                ## なぜやるか
-
-                armyknife のバージョン 2.0.0 で 3 回連続のプロセス失敗が検出された
-
-                ## やること
-
-                自動ロールバックの結果: 前のバージョンを復元した
-                失敗したバージョン: 2.0.0
-                復元したバージョン: 1.9.0
-                最後のエラー: database error
-
-                ## 完了条件
-
-                - [ ] ロールバック結果を確認する
-            "},
+            alert_description(&state, restored_version, "前のバージョンを復元した"),
+            expected,
         );
     }
 
