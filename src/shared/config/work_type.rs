@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 /// Display settings for a configured work type.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct AgentWorkTypeConfig {
     /// Icon shown in the agent watch marker.
     pub icon: String,
@@ -19,7 +18,6 @@ pub struct AgentWorkTypeConfig {
 /// Display settings for an agent watch marker without a named work type.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct AgentWorkTypeMarkerConfig {
     /// Icon shown in the agent watch marker.
     pub icon: String,

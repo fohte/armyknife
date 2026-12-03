@@ -40,7 +40,6 @@ impl AgentProfileTypeEngine {
     }]))
 )]
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct AgentProfileTypeConfig {
     /// Coding agent CLI configured for this type.
     pub engine: AgentProfileTypeEngine,
@@ -94,7 +93,6 @@ impl AgentConfig {
 /// Per-engine defaults selected by an `agent.launch_profiles` entry.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct AgentLaunchEngineConfig {
     /// Model passed to the selected engine when `--model` is omitted.
     #[serde(default)]
@@ -108,7 +106,6 @@ pub struct AgentLaunchEngineConfig {
 /// Launch defaults for one `--kind` value.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct AgentLaunchProfileConfig {
     /// Engine selected when `a agent new --engine` is omitted.
     #[serde(default)]

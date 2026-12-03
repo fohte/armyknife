@@ -9,7 +9,6 @@ use super::{AgentConfig, EditorConfig, NotificationConfig, OrgConfig, RepoConfig
     rename = "Config",
     description = "Top-level configuration for armyknife."
 )]
-#[serde(deny_unknown_fields)]
 struct ConfigSchema {
     /// `a agent` settings.
     #[serde(default)]

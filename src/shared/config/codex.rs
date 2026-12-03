@@ -6,7 +6,6 @@ use crate::commands::agent::types::ReasoningEffort;
 /// written to `~/.codex/config.toml`, so a hand-run `codex` is unaffected.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct CodexConfig {
     /// Model passed to `codex --model` when `--model` is omitted.
     #[serde(default)]
