@@ -44,6 +44,11 @@ binary_version() {
   "$1" --version | awk '{print $NF}'
 }
 
+version_is_less() {
+  python3 -c 'import sys; left = tuple(map(int, sys.argv[1].split("."))); right = tuple(map(int, sys.argv[2].split("."))); sys.exit(0 if left < right else 1)' \
+    "$1" "$2"
+}
+
 assert_binary_version() {
   local binary=$1
   local expected_version=$2
@@ -60,6 +65,8 @@ build_version=$(binary_version "$installed_binary")
 assert_binary_version "$installed_binary" "$build_version"
 
 # The published binary matters here; rebuilding an older tag can hide packaging differences.
+latest_tag=$(gh api "repos/fohte/armyknife/releases/latest" --jq .tag_name)
+latest_version=${latest_tag#v}
 previous_tag=
 previous_version=
 release_page_number=1
@@ -67,16 +74,17 @@ while :; do
   release_page=$(gh api "repos/fohte/armyknife/releases?per_page=100&page=$release_page_number")
   release_tags=$(jq -r \
     --arg asset_name "$asset_name" \
-    '.[] | select(any(.assets[]; .name == $asset_name)) | .tag_name' \
+    '.[] | select(.draft == false and .prerelease == false and any(.assets[]; .name == $asset_name)) | .tag_name' \
     <<< "$release_page")
 
   while IFS= read -r release_tag; do
     [[ -n "$release_tag" ]] || continue
-    if [[ "${release_tag#v}" == "$build_version" ]]; then
+    release_version=${release_tag#v}
+    if ! version_is_less "$release_version" "$build_version"; then
       continue
     fi
     previous_tag=$release_tag
-    previous_version=${release_tag#v}
+    previous_version=$release_version
     break
   done <<< "$release_tags"
   [[ -n "$previous_tag" ]] && break
@@ -88,11 +96,6 @@ while :; do
 done
 if [[ -z "$previous_tag" ]]; then
   echo "No release older than build version $build_version contains $asset_name" >&2
-  exit 1
-fi
-
-if [[ "$previous_version" == "$build_version" ]]; then
-  echo "The previous release matches build version $build_version" >&2
   exit 1
 fi
 
@@ -110,7 +113,11 @@ fi
 
 echo "Checking latest-release update lookup"
 run_with_timeout 180 "$installed_binary" update
-assert_binary_version "$installed_binary" "$build_version"
+expected_after_latest=$build_version
+if version_is_less "$build_version" "$latest_version"; then
+  expected_after_latest=$latest_version
+fi
+assert_binary_version "$installed_binary" "$expected_after_latest"
 
 echo "Checking automatic update lookup"
 last_update_check="$XDG_CACHE_HOME/armyknife/last_update_check"
@@ -129,7 +136,7 @@ if [[ ! "$last_update_check_time" =~ ^[0-9]+$ ]] || ((last_update_check_time == 
   echo "Automatic update did not refresh $last_update_check" >&2
   exit 1
 fi
-assert_binary_version "$installed_binary" "$build_version"
+assert_binary_version "$installed_binary" "$expected_after_latest"
 
 echo "Downgrading the installed binary to $previous_version"
 run_with_timeout 300 "$installed_binary" update --to "$previous_version"
