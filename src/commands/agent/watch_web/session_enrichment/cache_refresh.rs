@@ -50,7 +50,6 @@ pub(super) struct CacheState<T, K> {
     pub(super) refreshing_keys: HashSet<K>,
     pub(super) cache_ttl: Option<Duration>,
     pub(super) failed_retry_after: Option<Duration>,
-    pub(super) last_requested_generation: u64,
     pub(super) generation: u64,
     pub(super) key_generations: HashMap<K, u64>,
 }
@@ -121,14 +120,8 @@ where
     {
         let mut state = self.state.lock().await;
         let now = Instant::now();
-        let mut requested_keys_changed = false;
         for key in &keys {
-            if state.last_requested.insert(key.clone(), now).is_none() {
-                requested_keys_changed = true;
-            }
-        }
-        if requested_keys_changed {
-            state.last_requested_generation = state.last_requested_generation.wrapping_add(1);
+            state.last_requested.insert(key.clone(), now);
         }
         let stale_keys = state
             .last_requested
@@ -140,9 +133,6 @@ where
             state.last_requested.remove(key);
             state.attempted_at.remove(key);
             state.failed_at.remove(key);
-        }
-        if !stale_keys.is_empty() {
-            state.last_requested_generation = state.last_requested_generation.wrapping_add(1);
         }
         (operations.prune)(&mut state.value, &stale_keys);
         let cached = state.value.clone();
@@ -306,7 +296,6 @@ mod tests {
             refreshing_keys: HashSet::new(),
             cache_ttl: Some(Duration::from_secs(30)),
             failed_retry_after: Some(FAILED_RETRY_INTERVAL),
-            last_requested_generation: 0,
             generation: 0,
             key_generations: HashMap::new(),
         };

@@ -75,6 +75,8 @@ pub struct TqChangeEvent {
 pub enum TqSessionProvider {
     ClaudeCode,
     Codex,
+    #[serde(other)]
+    Unknown,
 }
 
 /// A provider-qualified session ID from a tq change event.
@@ -298,6 +300,19 @@ mod tests {
             task_ids: Some(vec!["task-placeholder".to_string()]),
             provider_session_ids: Some(vec![TqProviderSessionId {
                 provider: TqSessionProvider::ClaudeCode,
+                session_id: "session-placeholder".to_string(),
+            }]),
+        }),
+    )]
+    #[case::unknown_provider(
+        r#"{"resource":"agent_session","id":null,"origin":null,"taskIds":null,"providerSessionIds":[{"provider":"future_provider","sessionId":"session-placeholder"}]}"#,
+        TqEvent::Change(TqChangeEvent {
+            resource: TqChangeResource::AgentSession,
+            id: None,
+            origin: None,
+            task_ids: None,
+            provider_session_ids: Some(vec![TqProviderSessionId {
+                provider: TqSessionProvider::Unknown,
                 session_id: "session-placeholder".to_string(),
             }]),
         }),
