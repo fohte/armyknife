@@ -2,6 +2,8 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 #[cfg(unix)]
+use futures_util::{StreamExt, stream};
+#[cfg(unix)]
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use anyhow::Error;
@@ -17,10 +19,10 @@ static ACTIVE_RUN: OnceLock<Mutex<Option<RunMetadata>>> = OnceLock::new();
 #[cfg(unix)]
 static WATCH_WEB_SIGNAL_READINESS: AtomicU8 = AtomicU8::new(0);
 #[cfg(unix)]
-const TERMINATION_SIGNALS: [i32; 3] = [
-    signal_hook::consts::SIGINT,
-    signal_hook::consts::SIGTERM,
-    signal_hook::consts::SIGHUP,
+const TERMINATION_SIGNALS: [TerminationSignal; 3] = [
+    TerminationSignal::Interrupt,
+    TerminationSignal::Terminate,
+    TerminationSignal::Hangup,
 ];
 static DOUBLE_QUOTED_RE: Lazy<Regex> = lazy_regex!(r#""(?:\\.|[^"\\])*""#);
 static SINGLE_QUOTED_RE: Lazy<Regex> = lazy_regex!(r#"'[^']*'"#);
@@ -58,6 +60,33 @@ enum JournalResult {
     Signal,
 }
 
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+enum TerminationSignal {
+    Interrupt,
+    Terminate,
+    Hangup,
+}
+
+#[cfg(unix)]
+impl TerminationSignal {
+    const fn number(self) -> i32 {
+        match self {
+            Self::Interrupt => signal_hook::consts::SIGINT,
+            Self::Terminate => signal_hook::consts::SIGTERM,
+            Self::Hangup => signal_hook::consts::SIGHUP,
+        }
+    }
+
+    fn kind(self) -> tokio::signal::unix::SignalKind {
+        match self {
+            Self::Interrupt => tokio::signal::unix::SignalKind::interrupt(),
+            Self::Terminate => tokio::signal::unix::SignalKind::terminate(),
+            Self::Hangup => tokio::signal::unix::SignalKind::hangup(),
+        }
+    }
+}
+
 /// Starts recording a release build's command run. Journal failures never affect the command.
 pub fn start(command: &str) {
     let active_run = ACTIVE_RUN.get_or_init(|| Mutex::new(None));
@@ -81,23 +110,25 @@ pub fn install_signal_handlers(watch_web: bool) {
 /// Restores OS defaults before Tokio waits for remaining blocking tasks during shutdown.
 pub fn restore_default_signal_handlers() {
     #[cfg(unix)]
-    for_each_termination_signal(|signal| {
+    restore_default_signal_handlers_with(|signal, handler| {
         // SAFETY: SIG_DFL is the OS default action for these supported signals.
-        let previous = unsafe { libc::signal(signal, libc::SIG_DFL) };
-        if previous == libc::SIG_ERR {
-            tracing::warn!(
-                signal,
-                error = %std::io::Error::last_os_error(),
-                "failed to restore default signal handler"
-            );
-        }
+        unsafe { libc::signal(signal, handler) }
     });
 }
 
 #[cfg(unix)]
-fn for_each_termination_signal(mut restore_default: impl FnMut(i32)) {
+fn restore_default_signal_handlers_with(
+    mut restore_default: impl FnMut(i32, libc::sighandler_t) -> libc::sighandler_t,
+) {
     for signal in TERMINATION_SIGNALS {
-        restore_default(signal);
+        let signal_number = signal.number();
+        if restore_default(signal_number, libc::SIG_DFL) == libc::SIG_ERR {
+            tracing::warn!(
+                signal = signal_number,
+                error = %std::io::Error::last_os_error(),
+                "failed to restore default signal handler"
+            );
+        }
     }
 }
 
@@ -111,22 +142,28 @@ fn install_unix_signal_handlers(watch_web: bool) {
         WATCH_WEB_SIGNAL_READINESS.store(0, Ordering::Release);
     }
 
-    let mut interrupt =
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()).ok();
-    let mut terminate =
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
-    let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()).ok();
-    if interrupt.is_none() && terminate.is_none() && hangup.is_none() {
+    let signal_streams = TERMINATION_SIGNALS
+        .into_iter()
+        .filter_map(|termination_signal| {
+            let signal_stream = tokio::signal::unix::signal(termination_signal.kind()).ok()?;
+            Some(
+                stream::unfold(signal_stream, move |mut signal_stream| async move {
+                    signal_stream
+                        .recv()
+                        .await
+                        .map(|()| (termination_signal.number(), signal_stream))
+                })
+                .boxed(),
+            )
+        })
+        .collect::<Vec<_>>();
+    if signal_streams.is_empty() {
         return;
     }
 
+    let mut signals = stream::select_all(signal_streams);
     let _signal_task = tokio::spawn(async move {
-        loop {
-            let signal = tokio::select! {
-                _ = wait_for_signal(&mut interrupt) => signal_hook::consts::SIGINT,
-                _ = wait_for_signal(&mut terminate) => signal_hook::consts::SIGTERM,
-                _ = wait_for_signal(&mut hangup) => signal_hook::consts::SIGHUP,
-            };
+        while let Some(signal) = signals.next().await {
             let readiness = WATCH_WEB_SIGNAL_READINESS.load(Ordering::Acquire);
             if should_reraise_signal(watch_web, readiness, signal) {
                 finish_signal(signal);
@@ -137,16 +174,6 @@ fn install_unix_signal_handlers(watch_web: bool) {
             }
         }
     });
-}
-
-#[cfg(unix)]
-async fn wait_for_signal(signal: &mut Option<tokio::signal::unix::Signal>) {
-    let Some(signal) = signal else {
-        return std::future::pending::<()>().await;
-    };
-    if signal.recv().await.is_none() {
-        std::future::pending::<()>().await;
-    }
 }
 
 #[cfg(unix)]
@@ -477,8 +504,8 @@ mod tests {
     use super::{
         PANIC_EXIT_CODE, RunMetadata, error_fingerprint, finish_error_with_state,
         finish_exit_code_with_active, finish_panic_with_state, finish_signal_with_state,
-        finish_usage_with_active, for_each_termination_signal, is_network_error,
-        record_exec_handoff_with_state, should_reraise_signal, start_with_config,
+        finish_usage_with_active, is_network_error, record_exec_handoff_with_state,
+        restore_default_signal_handlers_with, should_reraise_signal, start_with_config,
     };
 
     #[fixture]
@@ -896,8 +923,18 @@ mod tests {
     #[rstest]
     fn restores_all_registered_signal_defaults() {
         let mut actual = Vec::new();
-        for_each_termination_signal(|signal| actual.push(signal));
+        restore_default_signal_handlers_with(|signal, handler| {
+            actual.push((signal, handler));
+            libc::SIG_DFL
+        });
 
-        assert_eq!(actual, vec![libc::SIGINT, libc::SIGTERM, libc::SIGHUP,],);
+        assert_eq!(
+            actual,
+            vec![
+                (libc::SIGINT, libc::SIG_DFL),
+                (libc::SIGTERM, libc::SIG_DFL),
+                (libc::SIGHUP, libc::SIG_DFL),
+            ],
+        );
     }
 }

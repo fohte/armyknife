@@ -5,15 +5,30 @@ use armyknife::shared;
 use armyknife::shared::update;
 use clap::{ArgMatches, Command, CommandFactory, FromArgMatches};
 use clap_complete::aot::generate;
+use futures_util::FutureExt;
+use std::any::Any;
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static PROCESS_FAILURE_RECORDED: AtomicBool = AtomicBool::new(false);
 
 #[tokio::main]
 async fn main() {
+    if let Err(payload) = catch_unwind(main_inner()).await {
+        let message = panic_payload_message(&*payload);
+        let error = format!("panic: {message}");
+        if should_record_process_failure(&PROCESS_FAILURE_RECORDED) {
+            shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), Some(&error));
+        }
+        shared::run_journal::finish_panic(message);
+        shared::run_journal::restore_default_signal_handlers();
+        std::panic::resume_unwind(payload);
+    }
+}
+
+async fn main_inner() {
     shared::log::init();
     shared::update::record_active_install_location();
-    install_panic_hook();
     let (command, command_kind) = match parse_command() {
         Ok(parsed) => parsed,
         Err(error) => {
@@ -48,7 +63,10 @@ async fn main() {
                     shared::run_journal::finish_exit_code(code);
                     std::process::exit(code)
                 }
-                ExitMode::RuntimeShutdown => shared::run_journal::finish_success(),
+                ExitMode::RuntimeShutdown => {
+                    shared::run_journal::finish_success();
+                    shared::run_journal::restore_default_signal_handlers();
+                }
             }
         }
         Err(e) => {
@@ -61,31 +79,21 @@ async fn main() {
             std::process::exit(1);
         }
     }
-    shared::run_journal::restore_default_signal_handlers();
 }
 
-fn install_panic_hook() {
-    let previous_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |panic_info| {
-        let message = panic_info
-            .payload()
-            .downcast_ref::<&str>()
-            .copied()
-            .or_else(|| {
-                panic_info
-                    .payload()
-                    .downcast_ref::<String>()
-                    .map(String::as_str)
-            })
-            .unwrap_or("non-string panic payload");
-        let error = format!("panic: {message}");
-        if should_record_process_failure(&PROCESS_FAILURE_RECORDED) {
-            shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), Some(&error));
-        }
-        shared::run_journal::finish_panic(message);
-        shared::run_journal::restore_default_signal_handlers();
-        previous_hook(panic_info);
-    }));
+fn panic_payload_message(payload: &(dyn Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("non-string panic payload")
+}
+
+async fn catch_unwind<F>(future: F) -> std::thread::Result<F::Output>
+where
+    F: Future,
+{
+    std::panic::AssertUnwindSafe(future).catch_unwind().await
 }
 
 fn should_record_process_failure(recorded: &AtomicBool) -> bool {
@@ -196,13 +204,26 @@ async fn run(command: Commands) -> Result<(ExitMode, bool)> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Cli, Commands, ExitMode, exit_mode, parse_command_from, should_auto_update_for_build,
-        should_record_process_failure,
+        Cli, Commands, ExitMode, catch_unwind, exit_mode, panic_payload_message,
+        parse_command_from, should_auto_update_for_build, should_record_process_failure,
     };
     use armyknife::commands::agent::{AgentCommands, WatchArgs};
     use clap::{CommandFactory, Parser};
     use rstest::rstest;
     use std::sync::atomic::AtomicBool;
+
+    #[tokio::test]
+    async fn catches_main_future_panics_before_runtime_shutdown() {
+        let result = catch_unwind(async {
+            std::panic::panic_any(String::from("sample panic"));
+        })
+        .await;
+
+        assert_eq!(
+            result.err().map(|payload| panic_payload_message(&*payload)),
+            Some("sample panic"),
+        );
+    }
 
     #[rstest]
     #[case::agent_watch(
