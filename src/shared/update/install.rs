@@ -8,9 +8,9 @@ use crate::cli::UpdateArgs;
 use super::release;
 use super::self_check::{self, SelfCheckRejected};
 use super::versions::{
-    UpdateLock, copy_executable_atomically, install_location, installed_version,
-    is_kept_executable, prune_versions, record_install_location, record_pending_install_location,
-    validate_version, versioned_binary_path, versions_dir,
+    UpdateLock, copy_executable_atomically, install_location, install_location_recorded,
+    installed_version, is_kept_executable, prune_versions, record_install_location,
+    record_pending_install_location, validate_version, versioned_binary_path, versions_dir,
 };
 
 const REJECTED_VERSION_FILE: &str = ".rejected-version";
@@ -31,12 +31,18 @@ fn record_active_install_location_from(
     executable: &Path,
     version: &str,
 ) -> Result<()> {
+    if install_location_recorded(root)? {
+        return Ok(());
+    }
     if is_kept_executable(root, executable)? {
         return Ok(());
     }
     let Some(_lock) = UpdateLock::try_acquire(root)? else {
         return Ok(());
     };
+    if install_location_recorded(root)? {
+        return Ok(());
+    }
     record_install_location(root, executable, version)
 }
 
@@ -143,7 +149,8 @@ fn record_manual_update_result(
     invoked_from_kept: bool,
     track_update: impl FnOnce(&str, &str),
 ) -> Result<()> {
-    if invoked_from_kept {
+    if invoked_from_kept && self_update::version::bump_is_greater(target_version, current_version)?
+    {
         write_rejected_version(root, current_version)
     } else {
         track_update(current_version, target_version);
@@ -402,7 +409,7 @@ where
         return Err(error);
     }
     let previous = versioned_binary_path(root, current_version)?;
-    if previous != install_exe && previous != candidate {
+    if previous != install_exe && previous != candidate && install_exe.is_file() {
         copy_executable_atomically(install_exe, &previous)?;
     }
     record_pending_install_location(root, install_exe, current_version, target_version)?;
@@ -499,8 +506,9 @@ fn clear_rejected_version(root: &Path) {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::PathBuf;
 
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
 
     use super::{
         KeptRollbackAction, REJECTED_VERSION_FILE, RequestedTarget, SelfCheckRejected,
@@ -508,6 +516,35 @@ mod tests {
         record_active_install_location_from, record_auto_rejection, record_manual_update_result,
         rejected_version_path, resolve_requested_target, switch_to_kept_from, validate_force_usage,
     };
+
+    struct InstallFixture {
+        _directory: tempfile::TempDir,
+        root: PathBuf,
+        installed: PathBuf,
+        kept: PathBuf,
+    }
+
+    #[fixture]
+    fn install_fixture() -> InstallFixture {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory
+            .path()
+            .join("state")
+            .join("versions")
+            .join("target");
+        let installed = directory.path().join("bin").join("a");
+        let kept = root.join("1.2.2").join("a");
+        fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        fs::write(&installed, b"installed").unwrap();
+        fs::write(&kept, b"kept").unwrap();
+        InstallFixture {
+            _directory: directory,
+            root,
+            installed,
+            kept,
+        }
+    }
 
     #[rstest]
     #[case::still_on_rejected_version("2.0.0", "1.9.0", "2.0.0", KeptRollbackAction::Switch)]
@@ -656,6 +693,37 @@ mod tests {
     }
 
     #[test]
+    fn restores_a_missing_installed_executable_from_a_kept_candidate() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("versions");
+        let installed = directory.path().join("bin").join("a");
+        let candidate = root.join("1.2.2").join("a");
+        fs::create_dir_all(candidate.parent().unwrap()).unwrap();
+        fs::write(&candidate, b"kept candidate").unwrap();
+        super::super::versions::record_install_location(&root, &installed, "1.2.3").unwrap();
+
+        let result = switch_to_kept_from(&root, &candidate, "1.2.2", |_| Ok(()));
+        let location = super::super::versions::install_location(&root, &candidate).unwrap();
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                fs::read(&installed).unwrap(),
+                root.join("1.2.3").join("a").exists(),
+                location.executable,
+                location.version,
+            ),
+            (
+                Ok(()),
+                b"kept candidate".to_vec(),
+                false,
+                installed,
+                Some("1.2.2".to_string()),
+            ),
+        );
+    }
+
+    #[test]
     fn restores_previous_version_metadata_when_candidate_replacement_fails() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().join("versions");
@@ -684,14 +752,28 @@ mod tests {
         );
     }
 
-    #[test]
-    fn rejects_the_replaced_version_without_tracking_a_recovery_update() {
+    #[rstest]
+    #[case::restoring_from_kept("1.2.3", "1.2.2", true, Some("1.2.3"), None)]
+    #[case::ordinary_upgrade("1.2.3", "1.2.4", false, None, Some(("1.2.3", "1.2.4")))]
+    #[case::kept_executable_upgrade("1.2.3", "1.2.4", true, None, Some(("1.2.3", "1.2.4")))]
+    fn records_manual_update_result(
+        #[case] current_version: &str,
+        #[case] target_version: &str,
+        #[case] invoked_from_kept: bool,
+        #[case] expected_rejected: Option<&str>,
+        #[case] expected_tracked: Option<(&str, &str)>,
+    ) {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().join("versions");
-        let mut tracked = false;
+        let mut tracked = None;
 
-        let result =
-            record_manual_update_result(&root, "1.2.3", "1.2.2", true, |_, _| tracked = true);
+        let result = record_manual_update_result(
+            &root,
+            current_version,
+            target_version,
+            invoked_from_kept,
+            |current, target| tracked = Some((current.to_string(), target.to_string())),
+        );
 
         assert_eq!(
             (
@@ -699,103 +781,101 @@ mod tests {
                 fs::read_to_string(rejected_version_path(&root)).ok(),
                 tracked,
             ),
-            (true, Some("1.2.3".to_string()), false),
-        );
-    }
-
-    #[test]
-    fn tracks_an_ordinary_manual_update() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().join("versions");
-        let mut tracked = None;
-
-        let result =
-            record_manual_update_result(&root, "1.2.3", "1.2.4", false, |current, target| {
-                tracked = Some((current.to_string(), target.to_string()))
-            });
-
-        assert_eq!(
-            (
-                result.is_ok(),
-                rejected_version_path(&root).exists(),
-                tracked,
-            ),
             (
                 true,
-                false,
-                Some(("1.2.3".to_string(), "1.2.4".to_string()))
+                expected_rejected.map(str::to_owned),
+                expected_tracked.map(|(current, target)| (current.to_string(), target.to_string())),
             ),
         );
     }
 
-    #[test]
-    fn records_the_installed_executable_on_first_launch() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().join("versions");
-        let installed = directory.path().join("bin").join("a");
-        let kept = root.join("1.2.2").join("a");
-        fs::create_dir_all(installed.parent().unwrap()).unwrap();
-        fs::create_dir_all(kept.parent().unwrap()).unwrap();
-        fs::write(&installed, b"installed").unwrap();
-        fs::write(&kept, b"kept").unwrap();
-
-        let result = record_active_install_location_from(&root, &installed, "1.2.3");
-        let location = super::super::versions::install_location(&root, &kept).unwrap();
+    #[rstest]
+    fn records_the_installed_executable_on_first_launch(install_fixture: InstallFixture) {
+        let result = record_active_install_location_from(
+            &install_fixture.root,
+            &install_fixture.installed,
+            "1.2.3",
+        );
+        let location =
+            super::super::versions::install_location(&install_fixture.root, &install_fixture.kept)
+                .unwrap();
 
         assert_eq!(
             (result.is_ok(), location.executable, location.version,),
-            (true, installed, Some("1.2.3".to_string())),
+            (true, install_fixture.installed, Some("1.2.3".to_string())),
         );
     }
 
     #[cfg(unix)]
-    #[test]
-    fn keeps_the_recorded_install_location_when_state_path_uses_a_symlink() {
+    #[rstest]
+    fn does_not_record_a_kept_executable_when_state_path_uses_a_symlink(
+        install_fixture: InstallFixture,
+    ) {
         use std::os::unix::fs::symlink;
 
-        let directory = tempfile::tempdir().unwrap();
-        let state = directory.path().join("state");
-        let root = state.join("versions").join("target");
-        let installed = directory.path().join("bin").join("a");
-        let kept = root.join("1.2.2").join("a");
-        fs::create_dir_all(installed.parent().unwrap()).unwrap();
-        fs::create_dir_all(kept.parent().unwrap()).unwrap();
-        fs::write(&installed, b"installed").unwrap();
-        fs::write(&kept, b"kept").unwrap();
-        super::super::versions::record_install_location(&root, &installed, "1.2.3").unwrap();
-        let state_alias = directory.path().join("state-alias");
-        symlink(&state, &state_alias).unwrap();
+        let state_alias = install_fixture._directory.path().join("state-alias");
+        symlink(
+            install_fixture.root.ancestors().nth(2).unwrap(),
+            &state_alias,
+        )
+        .unwrap();
         let alias_root = state_alias.join("versions").join("target");
         let alias_kept = alias_root.join("1.2.2").join("a");
 
         let result = record_active_install_location_from(&alias_root, &alias_kept, "1.2.2");
-        let location = super::super::versions::install_location(&root, &alias_kept).unwrap();
+        let metadata_exists = alias_root.join(".install-location.json").exists();
+
+        assert_eq!((result.is_ok(), metadata_exists), (true, false));
+    }
+
+    #[rstest]
+    fn does_not_redirect_recorded_install_location_to_a_secondary_executable(
+        install_fixture: InstallFixture,
+    ) {
+        super::super::versions::record_install_location(
+            &install_fixture.root,
+            &install_fixture.installed,
+            "1.2.3",
+        )
+        .unwrap();
+        let secondary = install_fixture
+            ._directory
+            .path()
+            .join("secondary")
+            .join("a");
+        fs::create_dir_all(secondary.parent().unwrap()).unwrap();
+        fs::write(&secondary, b"secondary").unwrap();
+
+        let result =
+            record_active_install_location_from(&install_fixture.root, &secondary, "1.2.2");
+        let location =
+            super::super::versions::install_location(&install_fixture.root, &install_fixture.kept)
+                .unwrap();
 
         assert_eq!(
-            (result.is_ok(), location.executable, location.version,),
-            (true, installed, Some("1.2.3".to_string())),
+            (result.is_ok(), location.executable, location.version),
+            (true, install_fixture.installed, Some("1.2.3".to_string())),
         );
     }
 
-    #[test]
-    fn preserves_pending_location_while_an_update_lock_is_held() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().join("versions");
-        let installed = directory.path().join("bin").join("a");
-        let kept = root.join("1.2.2").join("a");
-        fs::create_dir_all(installed.parent().unwrap()).unwrap();
-        fs::create_dir_all(kept.parent().unwrap()).unwrap();
-        fs::write(&installed, b"installed").unwrap();
-        fs::write(&kept, b"kept").unwrap();
+    #[rstest]
+    fn preserves_pending_location_while_an_update_lock_is_held(install_fixture: InstallFixture) {
         super::super::versions::record_pending_install_location(
-            &root, &installed, "1.2.3", "1.2.2",
+            &install_fixture.root,
+            &install_fixture.installed,
+            "1.2.3",
+            "1.2.2",
         )
         .unwrap();
-        let _lock = super::super::versions::UpdateLock::acquire(&root).unwrap();
+        let _lock = super::super::versions::UpdateLock::acquire(&install_fixture.root).unwrap();
 
-        let result = record_active_install_location_from(&root, &installed, "1.2.3");
+        let result = record_active_install_location_from(
+            &install_fixture.root,
+            &install_fixture.installed,
+            "1.2.3",
+        );
         let location = serde_json::from_slice::<serde_json::Value>(
-            &fs::read(root.join(".install-location.json")).unwrap(),
+            &fs::read(install_fixture.root.join(".install-location.json")).unwrap(),
         )
         .unwrap();
 
@@ -804,7 +884,7 @@ mod tests {
             (
                 true,
                 serde_json::json!({
-                    "executable": installed.to_string_lossy(),
+                    "executable": install_fixture.installed.to_string_lossy(),
                     "version": "1.2.3",
                     "pending_version": "1.2.2",
                 }),

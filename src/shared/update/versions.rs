@@ -84,9 +84,45 @@ pub(super) fn is_kept_executable(root: &Path, executable: &Path) -> Result<bool>
             return Err(error).with_context(|| format!("failed to resolve {}", root.display()));
         }
     };
-    let canonical_executable = fs::canonicalize(executable)
-        .with_context(|| format!("failed to resolve {}", executable.display()))?;
+    let canonical_executable = canonicalize_allow_missing(executable)?;
     Ok(canonical_executable.starts_with(canonical_root))
+}
+
+fn canonicalize_allow_missing(path: &Path) -> Result<PathBuf> {
+    let mut existing = path.to_owned();
+    let mut missing = Vec::new();
+    loop {
+        match fs::canonicalize(&existing) {
+            Ok(mut canonical) => {
+                for component in missing.into_iter().rev() {
+                    canonical.push(component);
+                }
+                return Ok(canonical);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let Some(file_name) = existing.file_name() else {
+                    return Err(error)
+                        .with_context(|| format!("failed to resolve {}", path.display()));
+                };
+                missing.push(file_name.to_owned());
+                if !existing.pop() {
+                    return Err(error)
+                        .with_context(|| format!("failed to resolve {}", path.display()));
+                }
+            }
+            Err(error) => {
+                return Err(error).with_context(|| format!("failed to resolve {}", path.display()));
+            }
+        }
+    }
+}
+
+pub(super) fn install_location_recorded(root: &Path) -> Result<bool> {
+    match fs::symlink_metadata(root.join(INSTALL_LOCATION_FILE)) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error).context("failed to inspect the installed executable location"),
+    }
 }
 
 pub(super) fn install_location(root: &Path, running_executable: &Path) -> Result<InstallLocation> {
@@ -368,8 +404,8 @@ mod tests {
 
     use super::{
         UpdateLock, copy_executable_atomically, install_location, is_kept_executable,
-        prune_versions, record_pending_install_location, retained_versions, validate_version,
-        versioned_binary_path,
+        prune_versions, record_install_location, record_pending_install_location,
+        retained_versions, validate_version, versioned_binary_path,
     };
 
     #[rstest]
@@ -449,6 +485,29 @@ mod tests {
         let alias_kept = versioned_binary_path(&alias_root, "1.2.2").unwrap();
 
         assert_eq!(is_kept_executable(&alias_root, &alias_kept).unwrap(), true);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_recorded_install_location_symlinked_into_the_kept_versions_directory() {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("versions");
+        let kept = versioned_binary_path(&root, "1.2.2").unwrap();
+        let installed_alias = directory.path().join("bin").join("a");
+        fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        fs::create_dir_all(installed_alias.parent().unwrap()).unwrap();
+        fs::write(&kept, b"kept").unwrap();
+        symlink(&kept, &installed_alias).unwrap();
+        record_install_location(&root, &installed_alias, "1.2.3").unwrap();
+
+        let error = install_location(&root, &kept)
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default();
+
+        assert_eq!(error, "installed executable location is invalid");
     }
 
     fn write_version(root: &Path, version: &str) {
