@@ -13,8 +13,9 @@ const MAX_LINE_SIZE: usize = 4096;
 #[derive(Clone, Serialize)]
 pub(super) struct JournalEntry<'a> {
     schema_version: u8,
-    /// A `handoff` is followed by `finish` when exec fails or a same-PID `start` when `a`
-    /// successfully replaces itself.
+    /// A handoff is terminal when another binary replaces `a`.
+    /// A failed exec or signal before replacement adds `finish`.
+    /// Successful replacement by `a` adds a same-PID `start`.
     event: JournalEvent,
     pid: u32,
     version: &'a str,

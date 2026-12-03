@@ -16,6 +16,12 @@ mod storage;
 static ACTIVE_RUN: OnceLock<Mutex<Option<RunMetadata>>> = OnceLock::new();
 #[cfg(unix)]
 static WATCH_WEB_SIGNAL_READINESS: AtomicU8 = AtomicU8::new(0);
+#[cfg(unix)]
+const TERMINATION_SIGNALS: [i32; 3] = [
+    signal_hook::consts::SIGINT,
+    signal_hook::consts::SIGTERM,
+    signal_hook::consts::SIGHUP,
+];
 static DOUBLE_QUOTED_RE: Lazy<Regex> = lazy_regex!(r#""(?:\\.|[^"\\])*""#);
 static SINGLE_QUOTED_RE: Lazy<Regex> = lazy_regex!(r#"'[^']*'"#);
 static ANSI_COLOR_RE: Lazy<Regex> = lazy_regex!(r"\x1b\[[0-9;]*m");
@@ -70,6 +76,29 @@ pub fn install_signal_handlers(watch_web: bool) {
 
     #[cfg(not(unix))]
     let _ = watch_web;
+}
+
+/// Restores OS defaults before Tokio waits for remaining blocking tasks during shutdown.
+pub fn restore_default_signal_handlers() {
+    #[cfg(unix)]
+    for_each_termination_signal(|signal| {
+        // SAFETY: SIG_DFL is the OS default action for these supported signals.
+        let previous = unsafe { libc::signal(signal, libc::SIG_DFL) };
+        if previous == libc::SIG_ERR {
+            tracing::warn!(
+                signal,
+                error = %std::io::Error::last_os_error(),
+                "failed to restore default signal handler"
+            );
+        }
+    });
+}
+
+#[cfg(unix)]
+fn for_each_termination_signal(mut restore_default: impl FnMut(i32)) {
+    for signal in TERMINATION_SIGNALS {
+        restore_default(signal);
+    }
 }
 
 #[cfg(unix)]
@@ -448,8 +477,8 @@ mod tests {
     use super::{
         PANIC_EXIT_CODE, RunMetadata, error_fingerprint, finish_error_with_state,
         finish_exit_code_with_active, finish_panic_with_state, finish_signal_with_state,
-        finish_usage_with_active, is_network_error, record_exec_handoff_with_state,
-        should_reraise_signal, start_with_config,
+        finish_usage_with_active, for_each_termination_signal, is_network_error,
+        record_exec_handoff_with_state, should_reraise_signal, start_with_config,
     };
 
     #[fixture]
@@ -861,5 +890,14 @@ mod tests {
             should_reraise_signal(watch_web, readiness, signal),
             expected
         );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    fn restores_all_registered_signal_defaults() {
+        let mut actual = Vec::new();
+        for_each_termination_signal(|signal| actual.push(signal));
+
+        assert_eq!(actual, vec![libc::SIGINT, libc::SIGTERM, libc::SIGHUP,],);
     }
 }

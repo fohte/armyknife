@@ -61,6 +61,7 @@ async fn main() {
             std::process::exit(1);
         }
     }
+    shared::run_journal::restore_default_signal_handlers();
 }
 
 fn install_panic_hook() {
@@ -82,6 +83,7 @@ fn install_panic_hook() {
             shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), Some(&error));
         }
         shared::run_journal::finish_panic(message);
+        shared::run_journal::restore_default_signal_handlers();
         previous_hook(panic_info);
     }));
 }
