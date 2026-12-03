@@ -250,7 +250,7 @@ fn worker_outcome(
         }) => Some(WorkerOutcome {
             restored_version: Some(previous_version.to_owned()),
             manual_action: false,
-            result_detail: "the previous version passed its self-check and was restored".to_owned(),
+            result_detail: "前のバージョンの self-check に通過し、復元した".to_owned(),
         }),
         Ok(super::install::KeptRollback::Restored {
             rejection_result: Err(error),
@@ -258,13 +258,13 @@ fn worker_outcome(
             restored_version: Some(previous_version.to_owned()),
             manual_action: true,
             result_detail: format!(
-                "the previous version was restored, but the bad version could not be rejected: {error}"
+                "前のバージョンに戻したが、不良バージョンを自動更新の対象外にできなかった: {error}"
             ),
         }),
         Err(error) => Some(WorkerOutcome {
             restored_version: None,
             manual_action: true,
-            result_detail: format!("automatic rollback was refused: {error:#}"),
+            result_detail: format!("自動ロールバックを実行できなかった: {error:#}"),
         }),
     }
 }
@@ -331,21 +331,11 @@ fn create_alert_task(
     manual_action: bool,
     result_detail: &str,
 ) {
-    let restored = restored_version.unwrap_or("none; manual action is required");
     let title = format!(
         "armyknife auto-rollback: {} failed repeatedly",
         state.bad_version
     );
-    let description = formatdoc! {"
-        Automatic rollback result: {result_detail}
-
-        Bad version: {}
-        Restored version: {restored}
-        Last error: {}
-        ",
-        state.bad_version,
-        state.last_error.as_deref().unwrap_or("unknown"),
-    };
+    let description = alert_description(state, restored_version, result_detail);
     let Some(client) = TqClient::detect() else {
         report_failure(
             root,
@@ -368,7 +358,7 @@ fn create_alert_task(
                 "armyknife automatic rollback for version {} finished; {action}; tq alert created",
                 state.bad_version
             );
-            tracing::warn!(bad_version = %state.bad_version, restored, manual_action, "automatic rollback finished and tq alert was created");
+            tracing::warn!(bad_version = %state.bad_version, restored = restored_version.unwrap_or("none"), manual_action, "automatic rollback finished and tq alert was created");
         }
         Err(error) => report_failure(
             root,
@@ -378,6 +368,34 @@ fn create_alert_task(
                 state.last_error.as_deref().unwrap_or("unknown"),
             ),
         ),
+    }
+}
+
+fn alert_description(
+    state: &RollbackState,
+    restored_version: Option<&str>,
+    result_detail: &str,
+) -> String {
+    let restored = restored_version.unwrap_or("なし。手動対応が必要");
+    formatdoc! {"
+        ## なぜやるか
+
+        armyknife のバージョン {} で 3 回連続のプロセス失敗が検出された
+
+        ## やること
+
+        自動ロールバックの結果: {result_detail}
+        失敗したバージョン: {}
+        復元したバージョン: {restored}
+        最後のエラー: {}
+
+        ## 完了条件
+
+        - [ ] ロールバック結果を確認する
+        ",
+        state.bad_version,
+        state.bad_version,
+        state.last_error.as_deref().unwrap_or("unknown"),
     }
 }
 
@@ -475,12 +493,13 @@ fn current_time_nanos() -> u128 {
 
 #[cfg(test)]
 mod tests {
+    use indoc::indoc;
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
     use super::{
-        RollbackState, WorkerOutcome, clear_tracking_state, new_tracking_state, read_state,
-        record_process_exit_at, record_process_exit_at_with, store_tracking, with_lock,
+        RollbackState, WorkerOutcome, alert_description, clear_tracking_state, new_tracking_state,
+        read_state, record_process_exit_at, record_process_exit_at_with, store_tracking, with_lock,
         worker_may_be_running, worker_outcome,
     };
 
@@ -642,7 +661,7 @@ mod tests {
             Some(WorkerOutcome {
                 restored_version: None,
                 manual_action: true,
-                result_detail: "automatic rollback was refused: self-check failed".to_owned(),
+                result_detail: "自動ロールバックを実行できなかった: self-check failed".to_owned(),
             }),
         );
     }
@@ -659,8 +678,7 @@ mod tests {
             Some(WorkerOutcome {
                 restored_version: Some("1.9.0".to_owned()),
                 manual_action: false,
-                result_detail: "the previous version passed its self-check and was restored"
-                    .to_owned(),
+                result_detail: "前のバージョンの self-check に通過し、復元した".to_owned(),
             }),
         );
     }
@@ -670,6 +688,34 @@ mod tests {
         assert_eq!(
             worker_outcome("1.9.0", Ok(super::super::install::KeptRollback::Stale)),
             None,
+        );
+    }
+
+    #[test]
+    fn alert_description_matches_the_task_template_and_names_both_versions_and_last_error() {
+        let state = RollbackState {
+            last_error: Some("database error".to_owned()),
+            ..initial_state()
+        };
+
+        assert_eq!(
+            alert_description(&state, Some("1.9.0"), "前のバージョンを復元した",),
+            indoc! {"
+                ## なぜやるか
+
+                armyknife のバージョン 2.0.0 で 3 回連続のプロセス失敗が検出された
+
+                ## やること
+
+                自動ロールバックの結果: 前のバージョンを復元した
+                失敗したバージョン: 2.0.0
+                復元したバージョン: 1.9.0
+                最後のエラー: database error
+
+                ## 完了条件
+
+                - [ ] ロールバック結果を確認する
+            "},
         );
     }
 

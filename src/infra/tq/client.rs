@@ -26,6 +26,8 @@ pub use checklist::{TqChecklist, TqChecklistItem, TqGithubLink};
 const PROJECT_LIST_ARGS: &[&str] = &["project", "list", "--context", "all", "--status", "all"];
 const SESSION_ARCHIVE_ARGS: &[&str] = &["session", "archive"];
 const TASK_CREATE_ARGS: &[&str] = &["task", "create"];
+const ARMYKNIFE_TASK_AUTHOR: &str = "armyknife";
+const ALERT_TASK_TEMPLATE: &str = "メイン";
 
 /// Claude Code's provider identifier in tq's agent-session schema. Always
 /// this literal value for sessions armyknife manages.
@@ -322,12 +324,12 @@ fn build_session_archive_args(session_id: &str) -> Vec<String> {
 }
 
 fn build_alert_task_args(title: &str, description: &str) -> Vec<String> {
-    let mut args = TASK_CREATE_ARGS
-        .iter()
-        .map(|arg| arg.to_string())
-        .collect::<Vec<_>>();
+    let mut args = vec!["--author".to_owned(), ARMYKNIFE_TASK_AUTHOR.to_owned()];
+    args.extend(TASK_CREATE_ARGS.iter().map(|arg| arg.to_string()));
     args.extend([
         title.to_owned(),
+        "--template".to_owned(),
+        ALERT_TASK_TEMPLATE.to_owned(),
         "--context".to_owned(),
         "work".to_owned(),
         "--labels".to_owned(),
@@ -415,9 +417,13 @@ mod tests {
         assert_eq!(
             build_alert_task_args("Rollback alert", "A release failed"),
             vec![
+                "--author",
+                "armyknife",
                 "task",
                 "create",
                 "Rollback alert",
+                "--template",
+                "メイン",
                 "--context",
                 "work",
                 "--labels",
