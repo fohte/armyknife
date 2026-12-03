@@ -1030,7 +1030,7 @@ mod tests {
             },
             watch::channel(false).1,
             None,
-            actions::SessionActionLocks::default(),
+            super::actions::SessionActionLocks::default(),
         )
         .oneshot(request(method, uri, host, origin))
         .await
@@ -1139,7 +1139,7 @@ mod tests {
             },
             shutdown_signal,
             None,
-            actions::SessionActionLocks::default(),
+            super::actions::SessionActionLocks::default(),
         );
         let response = router
             .oneshot(request(
@@ -1345,7 +1345,7 @@ mod tests {
             },
             watch::channel(false).1,
             None,
-            actions::SessionActionLocks::default(),
+            super::actions::SessionActionLocks::default(),
         )
         .oneshot(
             Request::builder()

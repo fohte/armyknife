@@ -5,7 +5,7 @@ use std::sync::{Arc, Weak};
 use tokio::sync::Mutex;
 
 #[derive(Clone, Default)]
-pub(super) struct KeyedMutexRegistry<K> {
+pub(in crate::commands::agent::watch_web) struct KeyedMutexRegistry<K> {
     locks: Arc<Mutex<HashMap<K, Weak<Mutex<()>>>>>,
 }
 
