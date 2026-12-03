@@ -3,11 +3,11 @@ use std::path::Path;
 use axum::http::StatusCode;
 
 use super::{
-    QuestionStopDisposition, question_stop_disposition, restore_later_state,
+    QuestionStopDisposition, is_active, question_stop_disposition, restore_later_state,
     save_later_after_until_done,
 };
 use crate::commands::agent::store;
-use crate::commands::agent::types::{Engine, Session, SessionStatus};
+use crate::commands::agent::types::{Engine, Session};
 use crate::commands::agent::watch_web::actions::later_until_done;
 use crate::commands::agent::watch_web::session_state::{
     LaterError, SessionStateStore, load_session,
@@ -36,12 +36,7 @@ pub(super) async fn active_sibling_session_ids(
     })?;
     let active_sessions = sessions
         .into_iter()
-        .filter(|session| {
-            session.status != SessionStatus::Ended
-                && session.archived_at.is_none()
-                && !session.sweep_signaled
-                && !closed_session_ids.contains(&session.session_id)
-        })
+        .filter(|session| is_active(session) && !closed_session_ids.contains(&session.session_id))
         .collect::<Vec<_>>();
     let Some(enrichment) = &state.enrichment else {
         return Ok(Vec::new());
@@ -147,11 +142,9 @@ async fn stop_sibling_session(
         Ok(_) => return Ok(()),
         Err(status) => return Err(LaterError::from(status)),
     };
-    let previous_state = store::watch_web_session_states_from(sessions_dir)
-        .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
-        .into_iter()
-        .find(|saved| saved.session_id == *id);
-    if has_matching_stop_message(
+    let previous_state = store::watch_web_session_state_from(sessions_dir, id)
+        .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?;
+    let matching_stop_message = has_matching_stop_message(
         sessions_dir,
         id,
         task_id,
@@ -163,10 +156,7 @@ async fn stop_sibling_session(
     .map_err(|error| {
         tracing::warn!(%error, session_id = %id, "failed to check for a previous sibling Later stop message");
         LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
-    })? {
-        super::super::clear_until_done_needs_action(state, id).map_err(LaterError::from)?;
-        return Ok(());
-    }
+    })?;
 
     let mut stop_already_sent = false;
     if session.engine == Engine::Claude {
@@ -180,6 +170,18 @@ async fn stop_sibling_session(
             question_stop_disposition(&requests)?,
             QuestionStopDisposition::AlreadySent
         );
+    }
+    if matching_stop_message {
+        if stop_already_sent {
+            if let Err(error) =
+                later_until_done::resolve_pending_questions(&session, sessions_dir).await
+            {
+                tracing::warn!(%error, session_id = %id, "failed to resolve a sibling AskUserQuestion after its Later stop was delivered");
+                return Err(LaterError::new(StatusCode::BAD_GATEWAY));
+            }
+        }
+        super::super::clear_until_done_needs_action(state, id).map_err(LaterError::from)?;
+        return Ok(());
     }
     save_later_after_until_done(state, id, task_id, targets, session.updated_at)
         .map_err(LaterError::from)?;
@@ -232,14 +234,9 @@ pub(super) async fn has_matching_stop_message(
     let event_targets = event_targets.to_vec();
     tokio::task::spawn_blocking(move || {
         Ok(
-            store::watch_web_queued_prompts_from(&sessions_dir, &session_id)?
+            store::watch_web_later_until_done_events_from(&sessions_dir, &session_id)?
                 .into_iter()
-                .any(|prompt| {
-                    prompt.action_event_kind == Some(store::WatchWebActionEventKind::LaterUntilDone)
-                        && prompt
-                            .action_event_data
-                            .is_some_and(|data| data.targets == event_targets)
-                }),
+                .any(|data| data.targets == event_targets),
         )
     })
     .await?
@@ -258,10 +255,4 @@ async fn lock_session(
                 LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
             }
         })
-}
-
-fn is_active(session: &Session) -> bool {
-    session.status != SessionStatus::Ended
-        && session.archived_at.is_none()
-        && !session.sweep_signaled
 }

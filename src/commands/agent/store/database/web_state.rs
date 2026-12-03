@@ -30,6 +30,70 @@ pub(in crate::commands::agent::store) fn watch_web_session_states(
     watch_web_session_states_from_connection(&connection)
 }
 
+pub(in crate::commands::agent::store) fn watch_web_session_state(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<Option<WatchWebSessionState>> {
+    super::validate_session_id(session_id)?;
+    if !sessions_dir.exists() {
+        return Ok(None);
+    }
+    let connection = open_connection(sessions_dir)?;
+    let state = connection
+        .query_row(
+            "SELECT session_id, later_until, activity_snapshot, until_activity, is_today, is_compacting,
+                    primary_task_id, blocker_later_disabled, until_done_task_id, until_done_targets
+             FROM watch_web_session_state WHERE session_id = ?1",
+            [session_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, bool>(3)?,
+                    row.get::<_, bool>(4)?,
+                    row.get::<_, Option<bool>>(5)?.unwrap_or(false),
+                    row.get::<_, Option<String>>(6)?,
+                    row.get::<_, bool>(7)?,
+                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, Option<String>>(9)?,
+                ))
+            },
+        )
+        .optional()?;
+    state
+        .map(
+            |(
+                session_id,
+                later_until,
+                activity_snapshot,
+                until_activity,
+                is_today,
+                is_compacting,
+                primary_task_id,
+                blocker_later_disabled,
+                until_done_task_id,
+                until_done_targets,
+            )| {
+                Ok(WatchWebSessionState {
+                    session_id,
+                    later_until: parse_timestamp(later_until)?,
+                    activity_snapshot: parse_timestamp(activity_snapshot)?,
+                    until_activity,
+                    blocker_later_disabled,
+                    until_done_task_id,
+                    until_done_targets: until_done_targets
+                        .map(|targets| serde_json::from_str(&targets))
+                        .transpose()?,
+                    is_today,
+                    is_compacting,
+                    primary_task_id,
+                })
+            },
+        )
+        .transpose()
+}
+
 pub(super) fn watch_web_session_states_from_connection(
     connection: &Connection,
 ) -> Result<Vec<WatchWebSessionState>> {

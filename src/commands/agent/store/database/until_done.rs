@@ -63,6 +63,14 @@ pub(crate) fn lock_watch_web_until_done_delivery(
     )
 }
 
+pub(crate) fn lock_watch_web_until_done_task(sessions_dir: &Path, task_id: &str) -> Result<File> {
+    super::resolution_lock::lock_resolution_file(
+        sessions_dir,
+        "watch-web-until-done-task-locks",
+        task_id,
+    )
+}
+
 pub(crate) fn watch_web_until_done_wait_matches(
     sessions_dir: &Path,
     session_id: &str,

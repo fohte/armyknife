@@ -85,6 +85,13 @@ pub(crate) fn lock_watch_web_until_done_delivery_from(
     database::lock_watch_web_until_done_delivery(sessions_dir, session_id)
 }
 
+pub(crate) fn lock_watch_web_until_done_task_from(
+    sessions_dir: &Path,
+    task_id: &str,
+) -> Result<fs::File> {
+    database::lock_watch_web_until_done_task(sessions_dir, task_id)
+}
+
 pub(crate) fn mark_watch_web_until_done_delivery_sent_from(
     sessions_dir: &Path,
     session_id: &str,
@@ -899,6 +906,13 @@ pub(crate) fn watch_web_session_states_from(
     sessions_dir: &Path,
 ) -> Result<Vec<WatchWebSessionState>> {
     database::watch_web_session_states(sessions_dir)
+}
+
+pub(crate) fn watch_web_session_state_from(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<Option<WatchWebSessionState>> {
+    database::watch_web_session_state(sessions_dir, session_id)
 }
 
 pub(crate) fn watch_web_session_start_generation_from(

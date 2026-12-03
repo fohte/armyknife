@@ -59,6 +59,18 @@ pub(super) async fn set_later(
         ));
     }
 
+    let task_lock_dir = sessions_dir.clone();
+    let task_lock_id = task.id.clone();
+    let _task_lock = tokio::task::spawn_blocking(move || {
+        store::lock_watch_web_until_done_task_from(&task_lock_dir, &task_lock_id)
+    })
+    .await
+    .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
+    .map_err(|error| {
+        tracing::warn!(%error, task_id = %task.id, "failed to lock until-done task updates");
+        LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
+    })?;
+
     let sibling_session_ids =
         siblings::active_sibling_session_ids(state, &sessions_dir, &task.id, id).await?;
     siblings::preflight_sibling_sessions(state, &sessions_dir, &sibling_session_ids).await?;
@@ -108,10 +120,8 @@ pub(super) async fn set_later(
         return Err(LaterError::new(StatusCode::CONFLICT));
     }
 
-    let previous_state = store::watch_web_session_states_from(&sessions_dir)
-        .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?
-        .into_iter()
-        .find(|saved| saved.session_id == id);
+    let previous_state = store::watch_web_session_state_from(&sessions_dir, id)
+        .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?;
     let mut primary_stop_already_sent = false;
     if fresh_primary.engine == Engine::Claude {
         let question_requests = later_until_done::question_request_status(&fresh_primary, &sessions_dir)
@@ -281,7 +291,7 @@ pub(super) async fn set_later(
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn is_active(session: &Session) -> bool {
+pub(super) fn is_active(session: &Session) -> bool {
     session.status != SessionStatus::Ended
         && session.archived_at.is_none()
         && !session.sweep_signaled
