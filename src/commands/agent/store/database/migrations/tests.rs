@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::time::Duration;
 
 use indoc::indoc;
 use rstest::{fixture, rstest};
@@ -472,10 +473,12 @@ fn leaves_unknown_future_database_unchanged(database_fixture: DatabaseFixture) {
     migrate_if_needed(&mut connection).expect("unknown future database should be accepted");
     let actual = connection
         .query_row(
-            "SELECT
+            indoc! {"
+            SELECT
                 (SELECT user_version FROM pragma_user_version),
                 EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_schema_migration'),
-                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions')",
+                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions')
+            "},
             [],
             |row| {
                 Ok((
@@ -497,12 +500,14 @@ fn tracks_new_database_migrations_by_name(database_fixture: DatabaseFixture) {
     migrate_if_needed(&mut connection).expect("new database should apply all named migrations");
     let actual = connection
         .query_row(
-            "SELECT
+            indoc! {"
+            SELECT
                 (SELECT user_version FROM pragma_user_version),
                 (SELECT COUNT(*) FROM agent_schema_migration),
                 EXISTS(SELECT 1 FROM agent_schema_migration WHERE name = 'create_agent_review_state'),
                 EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions'),
-                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_review_state')",
+                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_review_state')
+            "},
             [],
             |row| {
                 Ok((
@@ -534,53 +539,68 @@ fn tracks_new_database_migrations_by_name(database_fixture: DatabaseFixture) {
 }
 
 #[rstest]
+fn skips_write_lock_when_current_migrations_are_recorded(database_fixture: DatabaseFixture) {
+    let DatabaseFixture {
+        temp_dir,
+        mut connection,
+    } = database_fixture;
+    migrate_if_needed(&mut connection).expect("database should have current named migrations");
+    connection
+        .busy_timeout(Duration::ZERO)
+        .expect("reader should fail immediately if it requests a busy write lock");
+
+    let mut writer = Connection::open(temp_dir.path().join("sessions.db"))
+        .expect("a concurrent database connection should open");
+    let _transaction = writer
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .expect("concurrent writer should hold an immediate transaction");
+
+    migrate_if_needed(&mut connection)
+        .expect("current migration state should be readable during a concurrent write");
+}
+
+#[rstest]
 fn applies_only_new_names_after_migrations_are_reordered(database_fixture: DatabaseFixture) {
     let DatabaseFixture { mut connection, .. } = database_fixture;
     let migration_alpha = MigrationEntry::new(
         "migration_alpha",
-        "CREATE TABLE migration_order_fixture (first_value INTEGER NOT NULL);
-         INSERT INTO migration_order_fixture VALUES (5);",
+        indoc! {"
+            CREATE TABLE migration_order_fixture (first_value INTEGER NOT NULL);
+            INSERT INTO migration_order_fixture VALUES (5);
+        "},
     );
     let migration_beta = MigrationEntry::new(
         "migration_beta",
-        "ALTER TABLE migration_order_fixture ADD COLUMN second_value INTEGER NOT NULL DEFAULT 0;
-         UPDATE migration_order_fixture SET second_value = 7;",
+        indoc! {"
+            ALTER TABLE migration_order_fixture ADD COLUMN second_value INTEGER NOT NULL DEFAULT 0;
+            UPDATE migration_order_fixture SET second_value = 7;
+        "},
     );
     let migration_gamma = MigrationEntry::new(
         "migration_gamma",
-        "UPDATE migration_order_fixture SET second_value = second_value + 1;
-         ALTER TABLE migration_order_fixture ADD COLUMN third_value INTEGER NOT NULL DEFAULT 11;",
+        indoc! {"
+            UPDATE migration_order_fixture SET second_value = second_value + 1;
+            ALTER TABLE migration_order_fixture ADD COLUMN third_value INTEGER NOT NULL DEFAULT 11;
+        "},
     );
     let first_order = [migration_alpha, migration_beta];
     let changed_order = [migration_beta, migration_gamma, migration_alpha];
 
-    let transaction = connection
-        .transaction()
-        .expect("first migration transaction should start");
-    transaction
-        .execute_batch(
-            "CREATE TABLE agent_schema_migration (
+    connection
+        .execute_batch(indoc! {"
+            CREATE TABLE agent_schema_migration (
                 name TEXT PRIMARY KEY NOT NULL
-            );",
-        )
+            );
+        "})
         .expect("tracking table should be created");
-    apply_migrations(&transaction, &first_order)
+    migrate_named_entries(&mut connection, &first_order)
         .expect("initial migration entries should be applied");
-    transaction
-        .commit()
-        .expect("initial migration transaction should commit");
-
-    let transaction = connection
-        .transaction()
-        .expect("reordered migration transaction should start");
-    apply_migrations(&transaction, &changed_order)
-        .expect("only newly named migration should be applied");
-    transaction
-        .commit()
-        .expect("reordered migration transaction should commit");
+    migrate_named_entries(&mut connection, &changed_order)
+        .expect("only newly named migration should be applied after reordering");
     let actual = connection
         .query_row(
-            "SELECT
+            indoc! {"
+            SELECT
                 first_value,
                 second_value,
                 third_value,
@@ -588,7 +608,8 @@ fn applies_only_new_names_after_migrations_are_reordered(database_fixture: Datab
                 EXISTS(SELECT 1 FROM agent_schema_migration WHERE name = 'migration_alpha'),
                 EXISTS(SELECT 1 FROM agent_schema_migration WHERE name = 'migration_beta'),
                 EXISTS(SELECT 1 FROM agent_schema_migration WHERE name = 'migration_gamma')
-            FROM migration_order_fixture",
+            FROM migration_order_fixture
+            "},
             [],
             |row| {
                 Ok((
@@ -625,11 +646,13 @@ fn applies_unrecorded_migration_even_when_user_version_is_ahead(database_fixture
     migrate_if_needed(&mut connection).expect("missing named migration should be applied");
     let actual = connection
         .query_row(
-            "SELECT
+            indoc! {"
+            SELECT
                 (SELECT user_version FROM pragma_user_version),
                 (SELECT COUNT(*) FROM agent_schema_migration),
                 EXISTS(SELECT 1 FROM agent_schema_migration WHERE name = 'repair_watch_web_until_done_schema'),
-                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'watch_web_until_done_result')",
+                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'watch_web_until_done_result')
+            "},
             [],
             |row| {
                 Ok((
@@ -661,11 +684,13 @@ fn preserves_released_session_data_when_tracking_is_initialized(database_fixture
     migrate_if_needed(&mut connection).expect("released database should initialize name tracking");
     let actual = connection
         .query_row(
-            "SELECT
+            indoc! {"
+            SELECT
                 (SELECT data FROM sessions WHERE session_id = 'fixture-session-migration'),
                 (SELECT rev FROM sessions WHERE session_id = 'fixture-session-migration'),
                 (SELECT COUNT(*) FROM agent_schema_migration),
-                (SELECT user_version FROM pragma_user_version)",
+                (SELECT user_version FROM pragma_user_version)
+            "},
             [],
             |row| {
                 Ok((
@@ -708,12 +733,14 @@ fn rolls_back_tracking_and_migrations_when_a_later_migration_fails(
     let migration_failed = migrate_if_needed(&mut connection).is_err();
     let after_failure = connection
         .query_row(
-            "SELECT
+            indoc! {"
+            SELECT
                 (SELECT user_version FROM pragma_user_version),
                 EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_schema_migration'),
                 EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'watch_web_until_done_result'),
                 EXISTS(SELECT 1 FROM pragma_table_info('watch_web_session_state') WHERE name = 'until_done_message_id'),
-                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'watch_web_session_state_until_done_task_id')",
+                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'watch_web_session_state_until_done_task_id')
+            "},
             [],
             |row| {
                 Ok((
@@ -733,12 +760,14 @@ fn rolls_back_tracking_and_migrations_when_a_later_migration_fails(
     migrate_if_needed(&mut connection).expect("migrations should be retryable after rollback");
     let after_retry = connection
         .query_row(
-            "SELECT
+            indoc! {"
+            SELECT
                 (SELECT user_version FROM pragma_user_version),
                 (SELECT COUNT(*) FROM agent_schema_migration),
                 EXISTS(SELECT 1 FROM pragma_table_info('watch_web_session_state') WHERE name = 'until_done_message_id'),
                 EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'watch_web_until_done_result'),
-                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'watch_web_session_state_until_done_task_id')",
+                EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'watch_web_session_state_until_done_task_id')
+            "},
             [],
             |row| {
                 Ok((

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use anyhow::{Context, Result};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
@@ -15,25 +17,38 @@ pub(super) fn current_version() -> i64 {
 }
 
 pub(super) fn migrate_if_needed(connection: &mut Connection) -> Result<()> {
+    if migration_state_is_current(connection, &MIGRATION_ENTRIES)? {
+        return Ok(());
+    }
+
+    migrate_named_entries(connection, &MIGRATION_ENTRIES)
+}
+
+fn migrate_named_entries(connection: &mut Connection, migrations: &[MigrationEntry]) -> Result<()> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if !initialize_tracking_table(&transaction)? {
         transaction.commit()?;
         return Ok(());
     }
 
-    apply_migrations(&transaction, &MIGRATION_ENTRIES)?;
+    apply_migrations(&transaction, migrations)?;
 
     let user_version: i64 =
         transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    transaction.pragma_update(None, "user_version", user_version.max(current_version()))?;
+    transaction.pragma_update(
+        None,
+        "user_version",
+        user_version.max(migrations.len() as i64),
+    )?;
     transaction.commit()?;
 
     Ok(())
 }
 
 fn apply_migrations(transaction: &Transaction<'_>, migrations: &[MigrationEntry]) -> Result<()> {
+    let mut recorded_names = recorded_migration_names(transaction)?;
     for migration in migrations {
-        if !migration_is_recorded(transaction, migration.name)? {
+        if !recorded_names.contains(migration.name) {
             transaction.execute_batch(migration.sql).with_context(|| {
                 format!("applying session database migration {}", migration.name)
             })?;
@@ -41,10 +56,33 @@ fn apply_migrations(transaction: &Transaction<'_>, migrations: &[MigrationEntry]
                 "INSERT INTO agent_schema_migration (name) VALUES (?1)",
                 [migration.name],
             )?;
+            recorded_names.insert(migration.name.to_owned());
         }
     }
 
     Ok(())
+}
+
+fn migration_state_is_current(
+    connection: &Connection,
+    migrations: &[MigrationEntry],
+) -> Result<bool> {
+    if !table_exists(connection, MIGRATION_TRACKING_TABLE)? {
+        let user_version: i64 =
+            connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        return Ok(user_version > migrations.len() as i64);
+    }
+
+    let user_version: i64 =
+        connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if user_version < migrations.len() as i64 {
+        return Ok(false);
+    }
+
+    let recorded_names = recorded_migration_names(connection)?;
+    Ok(migrations
+        .iter()
+        .all(|migration| recorded_names.contains(migration.name)))
 }
 
 fn initialize_tracking_table(transaction: &Transaction<'_>) -> Result<bool> {
@@ -105,16 +143,12 @@ fn table_exists(connection: &Connection, name: &str) -> Result<bool> {
         .context("checking session database table")
 }
 
-fn migration_is_recorded(connection: &Connection, name: &str) -> Result<bool> {
-    connection
-        .query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM agent_schema_migration WHERE name = ?1
-            )",
-            [name],
-            |row| row.get(0),
-        )
-        .context("checking recorded session database migration")
+fn recorded_migration_names(connection: &Connection) -> Result<HashSet<String>> {
+    let mut statement = connection.prepare("SELECT name FROM agent_schema_migration")?;
+    let names = statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<HashSet<_>>>()?;
+    Ok(names)
 }
 
 #[cfg(test)]
