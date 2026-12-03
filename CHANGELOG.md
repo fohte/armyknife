@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1082](https://github.com/fohte/armyknife/compare/v0.1.1081...v0.1.1082) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent-hook:** skip auto-updates for hooks ([#2614](https://github.com/fohte/armyknife/issues/2614)) ([ba32efa](https://github.com/fohte/armyknife/commit/ba32efa64a7343622089ab1268ba4fd881c959d9))
+
 ## [0.1.1081](https://github.com/fohte/armyknife/compare/v0.1.1080...v0.1.1081) (2026-12-03)
 
 
