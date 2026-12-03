@@ -18,6 +18,8 @@ pub(super) struct TqRefreshPlan {
     pub(super) refresh_session_links: bool,
     pub(super) refresh_projects: bool,
     pub(super) restrict_task_ids: bool,
+    pub(super) refresh_requested_session_links: bool,
+    pub(super) session_ids: HashSet<String>,
     pub(super) task_ids: HashSet<String>,
 }
 
@@ -31,27 +33,29 @@ impl TqRefreshPlan {
 
     pub(super) fn include_event(&mut self, event: &TqChangeEvent) {
         match event.resource {
-            TqChangeResource::AgentSession => {
-                self.refresh_session_links = true;
-                self.task_ids.extend(
-                    event
-                        .task_ids
-                        .iter()
-                        .flatten()
-                        .filter(|task_id| !task_id.is_empty())
-                        .cloned(),
-                );
-            }
-            TqChangeResource::Project => self.refresh_projects = true,
-            TqChangeResource::Task | TqChangeResource::Github => {
-                self.refresh_session_links = true;
+            TqChangeResource::AgentSession | TqChangeResource::Task | TqChangeResource::Github => {
                 let task_ids = task_ids_from_tq_event(event);
                 if task_ids.is_empty() {
-                    self.refresh_all = true;
+                    if matches!(
+                        event.resource,
+                        TqChangeResource::Task | TqChangeResource::Github
+                    ) && event.provider_session_ids.is_none()
+                    {
+                        self.refresh_all = true;
+                    }
                 } else {
+                    self.refresh_session_links = true;
                     self.task_ids.extend(task_ids);
                 }
+                if event
+                    .provider_session_ids
+                    .as_ref()
+                    .is_some_and(|session_ids| !session_ids.is_empty())
+                {
+                    self.refresh_session_links = true;
+                }
             }
+            TqChangeResource::Project => self.refresh_projects = true,
             TqChangeResource::Unknown => self.refresh_all = true,
             _ => {}
         }
@@ -61,6 +65,9 @@ impl TqRefreshPlan {
         self.refresh_all |= other.refresh_all;
         self.refresh_session_links |= other.refresh_session_links;
         self.refresh_projects |= other.refresh_projects;
+        self.restrict_task_ids &= other.restrict_task_ids;
+        self.refresh_requested_session_links |= other.refresh_requested_session_links;
+        self.session_ids.extend(other.session_ids);
         self.task_ids.extend(other.task_ids);
     }
 
@@ -70,10 +77,14 @@ impl TqRefreshPlan {
 }
 
 pub(super) fn task_ids_from_tq_event(event: &TqChangeEvent) -> HashSet<String> {
-    event
-        .id
-        .iter()
-        .chain(event.task_ids.iter().flatten())
+    let task_ids = event.task_ids.iter().flatten();
+    let task_ids = if event.resource == TqChangeResource::AgentSession {
+        task_ids.collect::<Vec<_>>()
+    } else {
+        event.id.iter().chain(task_ids).collect::<Vec<_>>()
+    };
+    task_ids
+        .into_iter()
         .filter(|task_id| !task_id.is_empty())
         .cloned()
         .collect()
@@ -455,6 +466,8 @@ mod tests {
             refresh_session_links: true,
             refresh_projects: false,
             restrict_task_ids: false,
+            refresh_requested_session_links: false,
+            session_ids: ids(&["session-existing"]),
             task_ids: ids(&["task-existing"]),
         },
         TqRefreshPlan {
@@ -462,6 +475,8 @@ mod tests {
             refresh_session_links: false,
             refresh_projects: true,
             restrict_task_ids: false,
+            refresh_requested_session_links: true,
+            session_ids: ids(&["session-pending"]),
             task_ids: ids(&["task-pending"]),
         },
     )]
@@ -478,6 +493,8 @@ mod tests {
                 refresh_session_links: true,
                 refresh_projects: true,
                 restrict_task_ids: false,
+                refresh_requested_session_links: true,
+                session_ids: ids(&["session-existing", "session-pending"]),
                 task_ids: ids(&["task-existing", "task-pending"]),
             },
         );
@@ -497,30 +514,14 @@ mod tests {
         );
     }
 
-    #[rstest::rstest]
-    #[case::explicit_full(None)]
-    #[case::task_event_without_ids(Some(TqChangeResource::Task))]
-    #[case::github_event_without_ids(Some(TqChangeResource::Github))]
     #[tokio::test]
-    async fn full_refresh_fetches_all_links_and_task_details(
-        #[case] resource: Option<TqChangeResource>,
-    ) {
+    async fn full_refresh_fetches_all_links_and_task_details() {
         let client = RecordingClient {
             session_tasks: vec![session_tasks("session-a", &["task-new"])],
             tasks: vec![task_summary("task-new", None)],
             ..RecordingClient::default()
         };
-        let mut plan = TqRefreshPlan::default();
-        if let Some(resource) = resource {
-            plan.include_event(&TqChangeEvent {
-                resource,
-                id: None,
-                origin: None,
-                task_ids: None,
-            });
-        } else {
-            plan = TqRefreshPlan::full();
-        }
+        let plan = TqRefreshPlan::full();
         let actual = fetch_task_metadata(
             &client,
             ids(&["session-a"]),
@@ -565,6 +566,49 @@ mod tests {
                 vec![ids(&["task-new"])],
                 0,
             ),
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::task(TqChangeResource::Task, TqRefreshPlan::full())]
+    #[case::github(TqChangeResource::Github, TqRefreshPlan::full())]
+    #[case::agent_session(TqChangeResource::AgentSession, TqRefreshPlan::default())]
+    fn event_without_task_ids_uses_fallback_plan(
+        #[case] resource: TqChangeResource,
+        #[case] expected: TqRefreshPlan,
+    ) {
+        let mut plan = TqRefreshPlan::default();
+        plan.include_event(&TqChangeEvent {
+            resource,
+            id: None,
+            origin: None,
+            task_ids: None,
+            provider_session_ids: None,
+        });
+
+        assert_eq!(plan, expected);
+    }
+
+    #[test]
+    fn provider_session_event_without_task_ids_uses_a_targeted_plan() {
+        let mut plan = TqRefreshPlan::default();
+        plan.include_event(&TqChangeEvent {
+            resource: TqChangeResource::Task,
+            id: None,
+            origin: None,
+            task_ids: None,
+            provider_session_ids: Some(vec![crate::infra::tq::TqProviderSessionId {
+                provider: crate::infra::tq::TqSessionProvider::ClaudeCode,
+                session_id: "session-placeholder".to_string(),
+            }]),
+        });
+
+        assert_eq!(
+            plan,
+            TqRefreshPlan {
+                refresh_session_links: true,
+                ..TqRefreshPlan::default()
+            },
         );
     }
 
@@ -717,6 +761,7 @@ mod tests {
             id: Some("task-event".to_string()),
             origin: None,
             task_ids: Some(vec!["task-secondary".to_string()]),
+            provider_session_ids: None,
         });
         let actual = fetch_task_metadata(&client, ids(&["session-a"]), previous, plan)
             .await
@@ -797,6 +842,7 @@ mod tests {
             id: Some("task-event".to_string()),
             origin: None,
             task_ids: None,
+            provider_session_ids: None,
         });
         let actual = fetch_task_metadata(&client, ids(&["session-a"]), previous, plan)
             .await
@@ -945,6 +991,7 @@ mod tests {
             id: Some("task-event".to_string()),
             origin: None,
             task_ids: None,
+            provider_session_ids: None,
         });
         let actual = fetch_task_metadata(&client, ids(&["session-a"]), previous, plan)
             .await

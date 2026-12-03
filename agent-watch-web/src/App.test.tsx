@@ -681,6 +681,19 @@ function jsonResponse(body: unknown, status = 200) {
   })
 }
 
+function mockJsonResponse(body: unknown, status = 200) {
+  const response = new Response(null, {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+  // Keep mocked body reads in the microtask queue instead of Chromium's networking task queue.
+  Object.defineProperties(response, {
+    json: { value: () => Promise.resolve(body) },
+    text: { value: () => Promise.resolve(JSON.stringify(body)) },
+  })
+  return response
+}
+
 const exampleLaunchDirectory = {
   path: '/Users/example/work/service',
   source: 'repo' as const,
@@ -809,6 +822,12 @@ async function waitForComposerActions() {
 
 function flushAsyncState() {
   return new Promise<void>((resolve) => window.setTimeout(resolve, 0))
+}
+
+async function flushAppUpdates() {
+  await act(async () => {
+    await flushAsyncState()
+  })
 }
 
 function changeHistory(direction: 'back' | 'forward') {
@@ -1896,14 +1915,14 @@ it.each([
       if (
         url === `/api/sessions/fixture-session/messages?around=${message.id}`
       ) {
-        return Promise.resolve(jsonResponse(initialResponse))
+        return Promise.resolve(mockJsonResponse(initialResponse))
       }
       if (url === '/api/sessions/fixture-session/messages?limit=100') {
-        return Promise.resolve(jsonResponse(initialResponse))
+        return Promise.resolve(mockJsonResponse(initialResponse))
       }
       if (url === '/api/sessions/fixture-session/actions') {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             message: true,
             answerQuestion: true,
             permission: { approve: true, reject: true },
@@ -1924,11 +1943,7 @@ it.each([
       revision: 1,
       sessions: [session('fixture-session', 'Linked session')],
     })
-    await vi.waitFor(() => {
-      if (window.location.search.includes('message=')) {
-        throw new Error('Linked message has not been consumed')
-      }
-    })
+    await flushAppUpdates()
 
     const target = container.querySelector<HTMLElement>(
       `[data-message-id="${message.id}"]`,
@@ -1988,8 +2003,8 @@ it.each([
     }
     const linkedLookupResponse = () =>
       lookupResult === '404 response'
-        ? jsonResponse({ error: 'message_not_found' }, 404)
-        : jsonResponse({ ...latestConversation, messages: [] })
+        ? mockJsonResponse({ error: 'message_not_found' }, 404)
+        : mockJsonResponse({ ...latestConversation, messages: [] })
     let aroundRequestCount = 0
     const reopenedLookup: {
       resolve: ((response: Response) => void) | null
@@ -2014,11 +2029,11 @@ it.each([
         url ===
           '/api/sessions/fixture-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=fixture-digest'
       ) {
-        return Promise.resolve(jsonResponse(latestConversation))
+        return Promise.resolve(mockJsonResponse(latestConversation))
       }
       if (url === '/api/sessions/fixture-session/actions') {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             message: true,
             answerQuestion: true,
             permission: { approve: true, reject: true },
@@ -2039,11 +2054,7 @@ it.each([
       revision: 1,
       sessions: [session('fixture-session', 'Linked session')],
     })
-    await vi.waitFor(() => {
-      if (window.location.search.includes('message=')) {
-        throw new Error('Unavailable linked message has not been consumed')
-      }
-    })
+    await flushAppUpdates()
 
     const latestTarget = container.querySelector<HTMLElement>(
       `[data-message-id="${latestMessage.id}"]`,
@@ -2097,9 +2108,7 @@ it.each([
     act(() => {
       window.dispatchEvent(new PopStateEvent('popstate'))
     })
-    await vi.waitFor(() => {
-      expect(aroundRequestCount).toBe(2)
-    })
+    await flushAppUpdates()
     const pendingLookupSnapshot = () => ({
       aroundRequestCount,
       notice:
@@ -2120,16 +2129,7 @@ it.each([
     act(() => {
       resolveLookup(linkedLookupResponse())
     })
-    await vi.waitFor(() => {
-      expect(window.location.search).toBe(
-        '?session=fixture-session&screen=conversation',
-      )
-    })
-    await vi.waitFor(() => {
-      expect(
-        container.querySelector('.conversation-link-missing-notice'),
-      ).not.toBeNull()
-    })
+    await flushAppUpdates()
 
     const reopenedSnapshot = () => ({
       aroundRequestCount,
@@ -2193,28 +2193,30 @@ it('clears the missing linked message notice when switching sessions', async () 
       url ===
       '/api/sessions/fixture-first-session/messages?around=fixture-missing-message'
     ) {
-      return Promise.resolve(jsonResponse({ error: 'message_not_found' }, 404))
+      return Promise.resolve(
+        mockJsonResponse({ error: 'message_not_found' }, 404),
+      )
     }
     if (
       url === '/api/sessions/fixture-first-session/messages?limit=100' ||
       url ===
         '/api/sessions/fixture-first-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=first-session-digest'
     ) {
-      return Promise.resolve(jsonResponse(firstConversation))
+      return Promise.resolve(mockJsonResponse(firstConversation))
     }
     if (
       url === '/api/sessions/fixture-second-session/messages?limit=100' ||
       url ===
         '/api/sessions/fixture-second-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=second-session-digest'
     ) {
-      return Promise.resolve(jsonResponse(secondConversation))
+      return Promise.resolve(mockJsonResponse(secondConversation))
     }
     if (
       url === '/api/sessions/fixture-first-session/actions' ||
       url === '/api/sessions/fixture-second-session/actions'
     ) {
       return Promise.resolve(
-        jsonResponse({
+        mockJsonResponse({
           message: true,
           answerQuestion: true,
           permission: { approve: true, reject: true },
@@ -2232,11 +2234,10 @@ it('clears the missing linked message notice when switching sessions', async () 
     revision: 1,
     sessions: [firstSession, secondSession],
   })
-  await vi.waitFor(() => {
-    if (container.querySelector('.conversation-link-missing-notice') === null) {
-      throw new Error('The missing linked message notice has not appeared')
-    }
-  })
+  await flushAppUpdates()
+  const missingNoticeBeforeSwitch =
+    container.querySelector('.conversation-link-missing-notice')?.textContent ??
+    null
 
   window.history.pushState(
     null,
@@ -2246,20 +2247,10 @@ it('clears the missing linked message notice when switching sessions', async () 
   act(() => {
     window.dispatchEvent(new PopStateEvent('popstate'))
   })
-  await vi.waitFor(() => {
-    if (
-      container.querySelector(
-        `[data-message-id="${secondMessage.id}"] .markdown-message`,
-      ) === null ||
-      container.querySelector('.conversation-link-missing-notice') !== null
-    ) {
-      throw new Error(
-        'The second session has not settled without a stale notice',
-      )
-    }
-  })
+  await flushAppUpdates()
 
   const snapshot = () => ({
+    missingNoticeBeforeSwitch,
     secondSessionMessage:
       container.querySelector(
         `[data-message-id="${secondMessage.id}"] .markdown-message`,
@@ -2270,6 +2261,8 @@ it('clears the missing linked message notice when switching sessions', async () 
     url: window.location.search,
   })
   expect(snapshot()).toEqual({
+    missingNoticeBeforeSwitch:
+      'The linked message is no longer in this sessionShowing the latest messages.',
     secondSessionMessage: 'Message in the second session.',
     missingMessageNotice: null,
     url: '?session=fixture-second-session&screen=conversation',
@@ -2314,8 +2307,8 @@ it('retries a failed message lookup when the same link is opened again', async (
       aroundRequestCount += 1
       return Promise.resolve(
         aroundRequestCount === 1
-          ? jsonResponse({ error: 'Temporary lookup failure.' }, 503)
-          : jsonResponse({
+          ? mockJsonResponse({ error: 'Temporary lookup failure.' }, 503)
+          : mockJsonResponse({
               messages: [linkedMessage],
               backgroundTasks: [],
               start: 0,
@@ -2328,15 +2321,15 @@ it('retries a failed message lookup when the same link is opened again', async (
       )
     }
     if (url.endsWith('/messages?limit=100')) {
-      return Promise.resolve(jsonResponse(latestResponse))
+      return Promise.resolve(mockJsonResponse(latestResponse))
     }
     if (url.includes('stableDigest=fixture-retry-message-digest')) {
       latestPollCount += 1
-      return Promise.resolve(jsonResponse(latestResponse))
+      return Promise.resolve(mockJsonResponse(latestResponse))
     }
     if (url === '/api/sessions/fixture-session/actions') {
       return Promise.resolve(
-        jsonResponse({
+        mockJsonResponse({
           message: true,
           answerQuestion: true,
           permission: { approve: true, reject: true },
@@ -2354,23 +2347,16 @@ it('retries a failed message lookup when the same link is opened again', async (
     revision: 1,
     sessions: [session('fixture-session', 'Linked session')],
   })
-  await vi.waitFor(() => {
-    if (
-      aroundRequestCount !== 1 ||
-      !window.location.search.includes(`message=${linkedMessageId}`)
-    ) {
-      throw new Error('The initial lookup failure has not settled')
-    }
-  })
+  await flushAppUpdates()
+  const urlAfterInitialFailure = window.location.search
 
   publishSessions({
     revision: 2,
     sessions: [session('fixture-session', 'Linked session')],
   })
-  await vi.waitFor(() => {
-    if (latestPollCount === 0) throw new Error('The latest poll has not run')
-  })
+  await flushAppUpdates()
   const aroundRequestCountAfterPoll = aroundRequestCount
+  const latestPollObserved = latestPollCount > 0
   const alertAfterPoll =
     container.querySelector('[role="alert"]')?.textContent ?? null
 
@@ -2378,18 +2364,12 @@ it('retries a failed message lookup when the same link is opened again', async (
   act(() => {
     window.dispatchEvent(new PopStateEvent('popstate'))
   })
-  await vi.waitFor(() => {
-    if (
-      aroundRequestCount !== 2 ||
-      window.location.search.includes('message=') ||
-      container.querySelector(`[data-message-id="${linkedMessageId}"]`) === null
-    ) {
-      throw new Error('Reopening the link has not completed its lookup')
-    }
-  })
+  await flushAppUpdates()
 
   const snapshot = () => ({
+    urlAfterInitialFailure,
     aroundRequestCountAfterPoll,
+    latestPollObserved,
     alertAfterPoll,
     aroundRequestCount,
     linkedMessageVisible:
@@ -2403,7 +2383,9 @@ it('retries a failed message lookup when the same link is opened again', async (
     url: window.location.search,
   })
   expect(snapshot()).toEqual({
+    urlAfterInitialFailure: `?session=fixture-session&message=${linkedMessageId}`,
     aroundRequestCountAfterPoll: 1,
+    latestPollObserved: true,
     alertAfterPoll:
       'Could not open the linked message. Reopen the link to retry.',
     aroundRequestCount: 2,
@@ -2472,7 +2454,7 @@ it.each([{ mobile: false }, { mobile: true }])(
         '/api/sessions/fixture-session/messages?around=fixture-linked-message'
       ) {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             messages: linkedMessages,
             backgroundTasks: [],
             start: 0,
@@ -2487,7 +2469,7 @@ it.each([{ mobile: false }, { mobile: true }])(
       }
       if (url === '/api/sessions/fixture-session/messages?limit=100') {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             messages: tailMessages,
             backgroundTasks: [],
             start: 80,
@@ -2506,7 +2488,7 @@ it.each([{ mobile: false }, { mobile: true }])(
         '/api/sessions/fixture-session/messages?from=41&limit=100&epoch=fixture-epoch'
       ) {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             messages: gapMessages,
             backgroundTasks: [],
             start: 41,
@@ -2522,7 +2504,7 @@ it.each([{ mobile: false }, { mobile: true }])(
         '/api/sessions/fixture-session/messages?olderCursor=fixture-older-cursor&limit=100&epoch=fixture-epoch'
       ) {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             messages: olderMessages,
             backgroundTasks: [],
             start: 0,
@@ -2541,7 +2523,7 @@ it.each([{ mobile: false }, { mobile: true }])(
         url.includes('stableDigest=fixture-latest-digest')
       ) {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             messages: hasPolledNewMessage
               ? [...tailMessages, ...polledMessages]
               : tailMessages,
@@ -2561,7 +2543,7 @@ it.each([{ mobile: false }, { mobile: true }])(
       }
       if (url === '/api/sessions/fixture-session/actions') {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             message: true,
             answerQuestion: true,
             permission: { approve: true, reject: true },
@@ -2579,11 +2561,7 @@ it.each([{ mobile: false }, { mobile: true }])(
       revision: 1,
       sessions: [session('fixture-session', 'Linked session')],
     })
-    await vi.waitFor(() => {
-      if (window.location.search.includes('message=')) {
-        throw new Error('Linked message has not been consumed')
-      }
-    })
+    await flushAppUpdates()
     const target = container.querySelector<HTMLElement>(
       '[data-message-id="fixture-linked-message"]',
     )
@@ -2593,6 +2571,7 @@ it.each([{ mobile: false }, { mobile: true }])(
       gap: container.querySelector('.conversation-message-gap')?.textContent,
       backToLatest: container.querySelector('.conversation-back-to-latest')
         ?.textContent,
+      url: window.location.search,
       mobileScreen:
         container
           .querySelector('.agent-watch-shell')
@@ -2605,15 +2584,13 @@ it.each([{ mobile: false }, { mobile: true }])(
         .querySelector<HTMLButtonElement>('.conversation-load-older')
         ?.click()
     })
-    await vi.waitFor(() => {
-      if (
-        container.querySelector('[data-message-id="fixture-older-0"]') === null
-      ) {
-        throw new Error('The older page has not been loaded')
-      }
-    })
+    await flushAppUpdates()
     const gapAfterLoadingOlderPage =
       container.querySelector('.conversation-message-gap')?.textContent ?? null
+    const olderMessageIdsAfterLoadingPage = Array.from(
+      container.querySelectorAll('[data-message-id^="fixture-older-"]'),
+      (element) => element.getAttribute('data-message-id'),
+    )
 
     const gap = container.querySelector<HTMLElement>(
       '.conversation-message-gap',
@@ -2631,11 +2608,7 @@ it.each([{ mobile: false }, { mobile: true }])(
     act(() => {
       scrollRoot.dispatchEvent(new Event('scroll'))
     })
-    await vi.waitFor(() => {
-      if (container.querySelector('.conversation-message-gap') !== null) {
-        throw new Error('The message gap has not been loaded')
-      }
-    })
+    await flushAppUpdates()
     const loadedGapMessages = Array.from(
       container.querySelectorAll('[data-message-id^="fixture-gap-"]'),
       (element) => element.getAttribute('data-message-id'),
@@ -2646,6 +2619,7 @@ it.each([{ mobile: false }, { mobile: true }])(
       revision: 2,
       sessions: [session('fixture-session', 'Linked session')],
     })
+    await flushAppUpdates()
     const polledState = () => {
       const polledMessageIds = [
         ...Array.from(
@@ -2682,54 +2656,27 @@ it.each([{ mobile: false }, { mobile: true }])(
         ).length,
       }
     }
-    await vi.waitFor(
-      () => {
-        const state = polledState()
-        if (state.newMessage !== latestMessage.text) {
-          const messageRequests = fetcher.mock.calls
-            .map(([input]) => requestUrl(input))
-            .filter((url) => url.includes('/messages?'))
-            .slice(-8)
-          const renderedMessageIds = Array.from(
-            container.querySelectorAll(
-              '.conversation-scroll [data-message-id]',
-            ),
-            (element) => element.getAttribute('data-message-id'),
-          )
-          const conversationError = container.querySelector(
-            '.conversation-pane [role="alert"]',
-          )?.textContent
-          throw new Error(
-            `The linked conversation did not poll the new message: ${JSON.stringify({ messageRequests, renderedMessageIds, conversationError })}`,
-          )
-        }
-        if (state.gap !== null) {
-          throw new Error('The linked conversation lost a loaded message range')
-        }
-        if (state.polledMessageIds.length !== polledMessages.length) {
-          throw new Error('The linked conversation did not load the full tail')
-        }
-      },
-      { timeout: 5_000 },
-    )
     const afterPoll = polledState()
+    const pollDiagnostics = {
+      messageRequests: fetcher.mock.calls
+        .map(([input]) => requestUrl(input))
+        .filter((url) => url.includes('/messages?'))
+        .slice(-8),
+      renderedMessageIds: Array.from(
+        container.querySelectorAll('.conversation-scroll [data-message-id]'),
+        (element) => element.getAttribute('data-message-id'),
+      ),
+      conversationError:
+        container.querySelector('.conversation-pane [role="alert"]')
+          ?.textContent ?? null,
+    }
 
     act(() => {
       container
         .querySelector<HTMLButtonElement>('.conversation-back-to-latest')
         ?.click()
     })
-    await vi.waitFor(() => {
-      if (
-        container.querySelector(
-          '[data-message-id="fixture-linked-message"]',
-        ) !== null ||
-        container.querySelector('[data-message-id="fixture-latest-new"]') ===
-          null
-      ) {
-        throw new Error('The latest conversation has not loaded')
-      }
-    })
+    await flushAppUpdates()
     const latestState = () => ({
       linkedMessageVisible:
         container.querySelector(
@@ -2749,19 +2696,26 @@ it.each([{ mobile: false }, { mobile: true }])(
     const finalState = () => ({
       landed,
       gapAfterLoadingOlderPage,
+      olderMessageIdsAfterLoadingPage,
       loadedGapMessages,
       afterPoll,
       afterBackToLatest,
     })
-    expect(finalState()).toEqual({
+    const actualFinalState = finalState()
+    expect(
+      actualFinalState,
+      `Linked conversation diagnostics: ${JSON.stringify({ state: actualFinalState, ...pollDiagnostics })}`,
+    ).toEqual({
       landed: {
         highlighted: 'true',
         gap: '39 messages not loaded · they load when you scroll here',
         backToLatest: 'Back to latest ↓',
+        url: '?session=fixture-session&screen=conversation',
         mobileScreen: mobile ? 'conversation' : 'inbox',
       },
       gapAfterLoadingOlderPage:
         '39 messages not loaded · they load when you scroll here',
+      olderMessageIdsAfterLoadingPage: olderMessages.map(({ id }) => id),
       loadedGapMessages: gapMessages.map(({ id }) => id),
       afterPoll: {
         gap: null,

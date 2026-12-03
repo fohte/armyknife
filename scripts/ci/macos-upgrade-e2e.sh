@@ -12,13 +12,16 @@ unset TMUX TMUX_PANE CLAUDE_CODE_ENTRYPOINT
 
 asset_name=armyknife-aarch64-apple-darwin.tar.gz
 e2e_root="$runner_temp/armyknife-macos-upgrade-e2e"
+latest_dir="$e2e_root/latest"
 previous_dir="$e2e_root/previous"
+install_dir="$e2e_root/install/bin"
+installed_binary="$install_dir/a"
 
 export HOME="$e2e_root/home"
 export XDG_CONFIG_HOME="$e2e_root/config"
 export XDG_CACHE_HOME="$e2e_root/cache"
 
-mkdir -p "$HOME" "$XDG_CONFIG_HOME/armyknife" "$XDG_CACHE_HOME/armyknife" "$previous_dir"
+mkdir -p "$HOME" "$XDG_CONFIG_HOME/armyknife" "$XDG_CACHE_HOME/armyknife" "$latest_dir" "$previous_dir" "$install_dir"
 
 # Disable notifications that need a user session or notification service.
 cat > "$XDG_CONFIG_HOME/armyknife/e2e.yaml" << 'YAML'
@@ -26,33 +29,126 @@ notification:
   enabled: false
 YAML
 
-# The command dispatcher checks this marker before most commands and may replace
-# the binary under test if the cache is empty or older than 24 hours.
-date +%s > "$XDG_CACHE_HOME/armyknife/last_update_check"
+# Keeping one path lets each new process observe the atomic replacement.
+cp "$new_binary" "$installed_binary"
+chmod +x "$installed_binary"
 
-# The published binary matters here; rebuilding an older tag can hide packaging differences.
+run_with_timeout() {
+  local timeout_seconds=$1
+  shift
+
+  python3 -c 'import subprocess, sys; subprocess.run(sys.argv[2:], timeout=int(sys.argv[1]), check=True)' \
+    "$timeout_seconds" "$@"
+}
+
+binary_version() {
+  "$1" --version | awk '{print $NF}'
+}
+
+version_is_less() {
+  python3 -c 'import sys; left = tuple(map(int, sys.argv[1].split("."))); right = tuple(map(int, sys.argv[2].split("."))); sys.exit(0 if left < right else 1)' \
+    "$1" "$2"
+}
+
+version_after_latest_update() {
+  if version_is_less "$1" "$2"; then
+    printf '%s' "$2"
+  else
+    printf '%s' "$1"
+  fi
+}
+
+wait_for_latest_release_asset() {
+  local deadline
+  local release_data
+
+  deadline=$(($(date +%s) + 30 * 60))
+  while :; do
+    release_data=$(run_with_timeout 15 gh api "repos/fohte/armyknife/releases/latest")
+    latest_tag=$(jq -r '.tag_name' <<< "$release_data")
+    latest_version=${latest_tag#v}
+
+    if jq -e --arg asset_name "$asset_name" \
+      'any(.assets[]; .name == $asset_name)' <<< "$release_data" > /dev/null; then
+      return
+    fi
+    if (($(date +%s) >= deadline)); then
+      echo "The latest release $latest_tag did not publish $asset_name within 30 minutes" >&2
+      return 1
+    fi
+
+    echo "Waiting for $asset_name on the latest release $latest_tag"
+    sleep 30
+  done
+}
+
+restore_build_binary() {
+  # Later checks must run the build after an update replaces the install path.
+  cp "$new_binary" "$installed_binary"
+  chmod +x "$installed_binary"
+}
+
+assert_binary_version() {
+  local binary=$1
+  local expected_version=$2
+  local actual_version
+
+  actual_version=$(binary_version "$binary")
+  if [[ "$actual_version" != "$expected_version" ]]; then
+    echo "Expected $binary to run version $expected_version, got $actual_version" >&2
+    exit 1
+  fi
+}
+
+build_version=$(binary_version "$installed_binary")
+
 previous_tag=
+previous_version=
 release_page_number=1
+# The build often matches the latest release, so that target would not exercise a switch.
 while :; do
   release_page=$(gh api "repos/fohte/armyknife/releases?per_page=100&page=$release_page_number")
-  previous_tag=$(jq -r \
+  release_tags=$(jq -r \
     --arg asset_name "$asset_name" \
-    '[.[] | select(any(.assets[]; .name == $asset_name)) | .tag_name] | first // empty' \
+    '.[] | select(.draft == false and .prerelease == false and any(.assets[]; .name == $asset_name)) | .tag_name' \
     <<< "$release_page")
-  if [[ -n "$previous_tag" ]]; then
+
+  while IFS= read -r release_tag; do
+    [[ -n "$release_tag" ]] || continue
+    release_version=${release_tag#v}
+    if ! version_is_less "$release_version" "$build_version"; then
+      continue
+    fi
+    previous_tag=$release_tag
+    previous_version=$release_version
     break
-  fi
+  done <<< "$release_tags"
+  [[ -n "$previous_tag" ]] && break
+
   if (($(jq 'length' <<< "$release_page") < 100)); then
     break
   fi
   release_page_number=$((release_page_number + 1))
 done
-if [[ -z "$previous_tag" || "$previous_tag" == "null" ]]; then
-  echo "No release contains $asset_name" >&2
+if [[ -z "$previous_tag" ]]; then
+  echo "No release older than build version $build_version contains $asset_name" >&2
   exit 1
 fi
 
-echo "Using previous release $previous_tag"
+# The updater waits for a newly published release's assets; wait for the same asset before testing it.
+wait_for_latest_release_asset
+echo "Using previous release $previous_tag (version $previous_version)"
+gh release download "$latest_tag" \
+  --repo fohte/armyknife \
+  --pattern "$asset_name" \
+  --dir "$latest_dir"
+tar -xzf "$latest_dir/$asset_name" -C "$latest_dir"
+latest_binary="$latest_dir/a"
+if [[ ! -x "$latest_binary" ]]; then
+  echo "Latest release archive did not contain an executable a binary" >&2
+  exit 1
+fi
+
 gh release download "$previous_tag" \
   --repo fohte/armyknife \
   --pattern "$asset_name" \
@@ -61,6 +157,56 @@ tar -xzf "$previous_dir/$asset_name" -C "$previous_dir"
 previous_binary="$previous_dir/a"
 if [[ ! -x "$previous_binary" ]]; then
   echo "Release archive did not contain an executable a binary" >&2
+  exit 1
+fi
+assert_binary_version "$latest_binary" "$latest_version"
+assert_binary_version "$previous_binary" "$previous_version"
+
+echo "Checking latest-release update lookup"
+run_with_timeout 180 "$installed_binary" update
+expected_update_version=$(version_after_latest_update "$build_version" "$latest_version")
+assert_binary_version "$installed_binary" "$expected_update_version"
+restore_build_binary
+
+echo "Checking automatic update lookup"
+last_update_check="$XDG_CACHE_HOME/armyknife/last_update_check"
+printf '0\n' > "$last_update_check"
+if ! auto_update_output=$(run_with_timeout 300 "$installed_binary" agent peer list 2>&1); then
+  printf '%s\n' "$auto_update_output" >&2
+  exit 1
+fi
+printf '%s\n' "$auto_update_output"
+if [[ "$auto_update_output" == *"Auto-update failed:"* || "$auto_update_output" == *"Auto-update task failed:"* ]]; then
+  echo "Automatic update reported a failure" >&2
+  exit 1
+fi
+last_update_check_time=$(cat "$last_update_check")
+if [[ ! "$last_update_check_time" =~ ^[0-9]+$ ]] || ((last_update_check_time == 0)); then
+  echo "Automatic update did not refresh $last_update_check" >&2
+  exit 1
+fi
+assert_binary_version "$installed_binary" "$expected_update_version"
+restore_build_binary
+
+echo "Downgrading the installed binary to $previous_version"
+run_with_timeout 300 "$installed_binary" update --to "$previous_version"
+assert_binary_version "$installed_binary" "$previous_version"
+
+kept_build_binary="$HOME/Library/Application Support/armyknife/versions/aarch64-apple-darwin/$build_version/a"
+if [[ ! -x "$kept_build_binary" ]]; then
+  echo "Expected the build binary to be kept at $kept_build_binary" >&2
+  exit 1
+fi
+if ! cmp -s "$kept_build_binary" "$new_binary"; then
+  echo "The kept build binary does not match $new_binary" >&2
+  exit 1
+fi
+
+echo "Upgrading from $previous_version to the kept build version $build_version"
+run_with_timeout 300 "$installed_binary" update --to "$build_version"
+assert_binary_version "$installed_binary" "$build_version"
+if ! cmp -s "$installed_binary" "$new_binary"; then
+  echo "The installed binary does not match the build artifact $new_binary" >&2
   exit 1
 fi
 
@@ -133,12 +279,12 @@ assert_session_visible() {
   fi
 }
 
-echo "Creating state with $previous_tag"
-send_hook "$previous_binary" session-start "$(hook_payload session-start)"
-send_hook "$previous_binary" user-prompt-submit "$(hook_payload user-prompt-submit)"
+echo "Creating state with latest release $latest_tag"
+send_hook "$latest_binary" session-start "$(hook_payload session-start)"
+send_hook "$latest_binary" user-prompt-submit "$(hook_payload user-prompt-submit)"
 assert_session_database
 
-echo "Reading previous-release state with the current binary"
+echo "Reading latest-release state with the build binary"
 assert_session_visible "$new_binary"
 
 echo "Upgrading state with the current binary"
@@ -147,5 +293,5 @@ send_hook "$new_binary" stop "$(hook_payload stop)"
 assert_session_database
 assert_session_visible "$new_binary"
 
-echo "Reading upgraded state with $previous_tag"
-assert_session_visible "$previous_binary"
+echo "Reading upgraded state with $latest_tag"
+assert_session_visible "$latest_binary"

@@ -1,7 +1,4 @@
-use std::{
-    path::PathBuf,
-    sync::{Arc, LazyLock},
-};
+use std::{path::PathBuf, sync::Arc};
 
 use anyhow::Result;
 use axum::Json;
@@ -16,7 +13,6 @@ use super::super::super::{
     types::{Engine, Session, SessionStatus},
 };
 use super::super::attachments;
-use super::keyed_mutex_registry::KeyedMutexRegistry;
 use super::{
     ActionState, ApiError, load_session, load_session_start_generation, resolve_sessions_dir,
     run_blocking,
@@ -24,13 +20,11 @@ use super::{
 
 pub(super) const MAX_MESSAGE_BODY_BYTES: usize = 72 * 1024 * 1024;
 
-static SESSION_ACTION_LOCKS: LazyLock<KeyedMutexRegistry<String>> =
-    LazyLock::new(KeyedMutexRegistry::default);
-
 pub(in crate::commands::agent::watch_web) async fn lock_session_action(
+    locks: &super::SessionActionLocks,
     session_id: &str,
 ) -> OwnedMutexGuard<()> {
-    SESSION_ACTION_LOCKS
+    locks
         .get_or_create(session_id.to_owned())
         .await
         .lock_owned()
@@ -63,7 +57,7 @@ pub(super) async fn send_message(
     RoutePath(id): RoutePath<String>,
     Json(request): Json<MessageRequest>,
 ) -> Result<Json<MessageSuccess>, ApiError> {
-    let _session_action_guard = lock_session_action(&id).await;
+    let _session_action_guard = lock_session_action(&state.session_action_locks, &id).await;
     let session_start_generation = load_session_start_generation(&state, &id).await?;
     let session = load_session(state.clone(), id).await?;
     if session.sweep_signaled {

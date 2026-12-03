@@ -22,6 +22,7 @@ use self::blockers::{LiveTqBlockerOperations, TqBlockerOperations};
 #[derive(Clone)]
 struct SessionStateStore {
     sessions_dir: Option<PathBuf>,
+    session_action_locks: super::actions::SessionActionLocks,
     clock: SessionClock,
     tq_blockers: std::sync::Arc<dyn TqBlockerOperations>,
     enrichment: Option<SessionEnrichmentCache>,
@@ -50,6 +51,7 @@ impl Default for SessionStateStore {
     fn default() -> Self {
         Self {
             sessions_dir: None,
+            session_action_locks: super::actions::SessionActionLocks::default(),
             clock: SessionClock::System,
             tq_blockers: std::sync::Arc::new(LiveTqBlockerOperations),
             enrichment: None,
@@ -81,9 +83,13 @@ impl SessionClock {
     }
 }
 
-pub(super) fn router(enrichment: SessionEnrichmentCache) -> Router {
+pub(super) fn router(
+    enrichment: SessionEnrichmentCache,
+    session_action_locks: super::actions::SessionActionLocks,
+) -> Router {
     router_with_store(SessionStateStore {
         enrichment: Some(enrichment),
+        session_action_locks,
         ..SessionStateStore::default()
     })
 }
@@ -154,15 +160,19 @@ async fn set_later(
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
                 .map_err(LaterError::from)?,
         };
-        let session_locks = super::session_id::lock_current_action_and_delivery(&sessions_dir, &id)
-            .await
-            .map_err(|error| {
-                if super::is_invalid_session_id_error(&error) {
-                    LaterError::new(StatusCode::NOT_FOUND)
-                } else {
-                    LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
-                }
-            })?;
+        let session_locks = super::session_id::lock_current_action_and_delivery(
+            &sessions_dir,
+            &id,
+            &state.session_action_locks,
+        )
+        .await
+        .map_err(|error| {
+            if super::is_invalid_session_id_error(&error) {
+                LaterError::new(StatusCode::NOT_FOUND)
+            } else {
+                LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
+            }
+        })?;
         let id = session_locks.session_id.clone();
         (
             id,
@@ -852,6 +862,7 @@ mod tests {
         let configured_at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(dir.to_path_buf()),
+            session_action_locks: super::super::actions::SessionActionLocks::default(),
             clock: SessionClock::Fixed(configured_at),
             tq_blockers: Arc::new(tq_blockers),
             enrichment: Some(SessionEnrichmentCache::with_session_tasks(
@@ -3119,6 +3130,64 @@ mod tests {
                 }],
             ),
         );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn back_now_waits_for_the_session_action_lock_in_the_merged_router(
+        saved_session_dir: TempDir,
+        mut session: Session,
+    ) {
+        let session_id = uuid::Uuid::new_v4().to_string();
+        session.session_id = session_id.clone();
+        store::save_session_to(saved_session_dir.path(), &session).unwrap();
+        let locks = super::super::actions::SessionActionLocks::default();
+        let action_lock = locks.get_or_create(session_id.clone()).await;
+        let action_guard = super::super::actions::lock_session_action(&locks, &session_id).await;
+        let action_router = super::super::actions::router(
+            super::super::messages::RouteLoaders::new(
+                |_| Ok(Vec::new()),
+                |_| Ok(Vec::new()),
+                |_, _| Ok(()),
+                |_| Ok(Vec::new()),
+            ),
+            super::super::actions::PendingSessionResumes::new(EnrichmentUpdates::new()),
+            locks.clone(),
+        );
+        let app = action_router.merge(router_with_store(SessionStateStore {
+            sessions_dir: Some(saved_session_dir.path().to_path_buf()),
+            session_action_locks: locks,
+            ..SessionStateStore::default()
+        }));
+        let later_request = tokio::spawn(async move {
+            app.oneshot(
+                Request::post(format!("/sessions/{session_id}/later"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"preset":"back_now"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        });
+        let result = tokio::time::timeout(std::time::Duration::from_secs(60), async move {
+            while Arc::strong_count(&action_lock) < 3 {
+                tokio::task::yield_now().await;
+            }
+            drop(action_guard);
+
+            let later_response = later_request.await.unwrap();
+            (
+                later_response.status(),
+                to_bytes(later_response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+                    .to_vec(),
+            )
+        })
+        .await
+        .expect("the later route should complete within the test timeout");
+
+        assert_eq!(result, (StatusCode::NO_CONTENT, Vec::new()),);
     }
 
     #[rstest]

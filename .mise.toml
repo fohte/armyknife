@@ -17,7 +17,8 @@ pinact = "5.0.2"
 shellcheck = "0.11.0"
 shfmt = "3.14.1"
 
-# sandbox runtime for tests
+# srt test runtime
+"github:BurntSushi/ripgrep" = "15.1.0"
 "npm:@anthropic-ai/sandbox-runtime" = "0.0.83"
 
 [tasks.test]

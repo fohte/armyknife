@@ -180,6 +180,7 @@ async fn forward_tq_events<E: TqEventReceiver + 'static>(
     cache: SessionEnrichmentCache,
     session_store_events: broadcast::Receiver<()>,
     resume_pending: actions::PendingSessionResumes,
+    session_action_locks: actions::SessionActionLocks,
 ) {
     let runtime = actions::live_until_done_runtime();
     forward_tq_events_with_handler(
@@ -188,11 +189,18 @@ async fn forward_tq_events<E: TqEventReceiver + 'static>(
         cache,
         session_store_events,
         resume_pending,
-        move |cache, session_store_events, resume_pending| {
+        session_action_locks,
+        move |cache, session_store_events, resume_pending, session_action_locks| {
             let runtime = Arc::clone(&runtime);
             async move {
-                until_done::handle_waits(&cache, session_store_events, resume_pending, runtime)
-                    .await;
+                until_done::handle_waits(
+                    &cache,
+                    session_store_events,
+                    resume_pending,
+                    runtime,
+                    session_action_locks,
+                )
+                .await;
             }
         },
     )
@@ -205,10 +213,16 @@ async fn forward_tq_events_with_handler<E, H, Fut>(
     cache: SessionEnrichmentCache,
     mut session_store_events: broadcast::Receiver<()>,
     resume_pending: actions::PendingSessionResumes,
+    session_action_locks: actions::SessionActionLocks,
     handle_waits: H,
 ) where
     E: TqEventReceiver + 'static,
-    H: Fn(SessionEnrichmentCache, broadcast::Receiver<()>, actions::PendingSessionResumes) -> Fut
+    H: Fn(
+            SessionEnrichmentCache,
+            broadcast::Receiver<()>,
+            actions::PendingSessionResumes,
+            actions::SessionActionLocks,
+        ) -> Fut
         + Clone
         + Send
         + Sync
@@ -222,12 +236,14 @@ async fn forward_tq_events_with_handler<E, H, Fut>(
     let until_done_cache = cache.clone();
     let until_done_session_events = session_store_events.resubscribe();
     let until_done_resume_pending = resume_pending;
+    let until_done_session_action_locks = session_action_locks;
     let _until_done_worker = tokio::spawn(async move {
         while until_done_wakeups.recv().await.is_some() {
             handle_waits.clone()(
                 until_done_cache.clone(),
                 until_done_session_events.resubscribe(),
                 until_done_resume_pending.clone(),
+                until_done_session_action_locks.clone(),
             )
             .await;
         }
@@ -299,6 +315,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
     );
 
     let mut listener = listener;
+    let session_action_locks = actions::SessionActionLocks::default();
     loop {
         let (restart_sender, restart_receiver) = watch::channel(false);
         let mut shutdown_receiver = restart_sender.subscribe();
@@ -307,6 +324,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
             SessionStoreWatcher::subscribe_or_closed(session_store_watcher.as_ref());
         let relay_session_store_events = session_store_events.resubscribe();
         let server_read_store = read_store.clone();
+        let server_session_action_locks = session_action_locks.clone();
         let watch_web_server = async move {
             let (relay_shutdown_sender, relay_shutdown_receiver) = watch::channel(false);
             // Relay registrations are shared, so a development process must not reconcile them.
@@ -329,6 +347,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
                     },
                     output_shutdown_receiver,
                     crate::infra::tq::subscribe_events(),
+                    server_session_action_locks,
                 ),
             )
             .with_graceful_shutdown(async move {
@@ -409,6 +428,7 @@ fn app(
     session_store_watch: SessionStoreWatch,
     output_shutdown_signal: watch::Receiver<bool>,
     tq_events: Option<TqEventSubscription>,
+    session_action_locks: actions::SessionActionLocks,
 ) -> Router {
     let session_store = read_store.clone();
     let user_marker_store = read_store.clone();
@@ -483,6 +503,7 @@ fn app(
         session_store_watch,
         output_shutdown_signal,
         tq_events,
+        session_action_locks,
     )
 }
 
@@ -538,12 +559,13 @@ fn app_with_assets_and_loader_and_restart_signal(
         },
         watch::channel(false).1,
         None,
+        actions::SessionActionLocks::default(),
     )
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "Keep the router dependencies explicit while adding the optional tq event subscription"
+    reason = "Keep router dependencies explicit for tq events and server-scoped action locks"
 )]
 fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     dist: &'static Dir<'static>,
@@ -555,6 +577,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     session_store_watch: SessionStoreWatch,
     output_shutdown_signal: watch::Receiver<bool>,
     tq_events: Option<TqEventSubscription>,
+    session_action_locks: actions::SessionActionLocks,
 ) -> Router {
     let SessionStoreWatch {
         events: session_store_events,
@@ -571,11 +594,19 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             session_enrichment.clone(),
             until_done_session_store_events,
             resume_pending.clone(),
+            session_action_locks.clone(),
         ));
     }
     let api = Router::new()
-        .merge(actions::router(loaders.clone(), resume_pending))
-        .merge(session_state::router(session_enrichment.clone()))
+        .merge(actions::router(
+            loaders.clone(),
+            resume_pending,
+            session_action_locks.clone(),
+        ))
+        .merge(session_state::router(
+            session_enrichment.clone(),
+            session_action_locks.clone(),
+        ))
         .merge(sessions::router(
             read_store.clone(),
             session_enrichment,
@@ -687,7 +718,8 @@ mod tests {
             cache,
             store_event_receiver,
             super::actions::PendingSessionResumes::new(EnrichmentUpdates::new()),
-            move |_, _, _| {
+            super::actions::SessionActionLocks::default(),
+            move |_, _, _, _| {
                 let waits_sender = waits_sender.clone();
                 async move {
                     let _ = waits_sender.send(()).await;
@@ -997,6 +1029,7 @@ mod tests {
             },
             watch::channel(false).1,
             None,
+            super::actions::SessionActionLocks::default(),
         )
         .oneshot(request(method, uri, host, origin))
         .await
@@ -1105,6 +1138,7 @@ mod tests {
             },
             shutdown_signal,
             None,
+            super::actions::SessionActionLocks::default(),
         );
         let response = router
             .oneshot(request(
@@ -1310,6 +1344,7 @@ mod tests {
             },
             watch::channel(false).1,
             None,
+            super::actions::SessionActionLocks::default(),
         )
         .oneshot(
             Request::builder()
