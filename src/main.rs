@@ -11,8 +11,8 @@ static PROCESS_FAILURE_RECORDED: AtomicBool = AtomicBool::new(false);
 
 #[tokio::main]
 async fn main() {
-    shared::update::record_active_install_location();
     shared::log::init();
+    shared::update::record_active_install_location();
     install_panic_hook();
     match run().await {
         Ok((mode, track_exit)) => {

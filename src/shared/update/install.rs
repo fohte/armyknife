@@ -35,8 +35,12 @@ pub(super) fn record_active_install_location() {
         let executable = std::env::current_exe()?;
         record_active_install_location_at(&root, &executable, env!("CARGO_PKG_VERSION"))
     })();
+    log_install_location_result(result);
+}
+
+fn log_install_location_result(result: Result<()>) {
     if let Err(error) = result {
-        eprintln!("Failed to record the installed executable location: {error}");
+        tracing::warn!(%error, "Failed to record the installed executable location");
     }
 }
 
@@ -487,9 +491,25 @@ mod tests {
     use super::{
         ActivationOptions, CurrentVersionSource, KeptRollbackAction, RequestedTarget,
         activate_candidate_with_source, current_install_for_update, kept_rollback_action,
-        record_update_result, resolve_requested_target, switch_to_kept_from,
-        target_for_current_request, validate_force_usage,
+        log_install_location_result, record_update_result, resolve_requested_target,
+        switch_to_kept_from, target_for_current_request, validate_force_usage,
     };
+
+    #[test]
+    fn logs_install_location_recording_failures_through_tracing() {
+        let error = anyhow::anyhow!("synthetic storage failure");
+        let (_, events) = crate::shared::testing::capture_json_events(tracing::Level::WARN, || {
+            log_install_location_result(Err(error));
+        });
+
+        assert_eq!(
+            events,
+            vec![serde_json::json!({
+                "message": "Failed to record the installed executable location",
+                "error": "synthetic storage failure",
+            })],
+        );
+    }
 
     #[rstest]
     #[case::still_on_rejected_version("2.0.0", "1.9.0", "2.0.0", KeptRollbackAction::Switch)]
