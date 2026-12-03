@@ -15,9 +15,11 @@ use crate::infra::tmux;
 use crate::shared::command::{self, find_command_path};
 use crate::shared::env_var::EnvVars;
 
+mod restarted_session;
 mod resume_command;
 mod session_metadata;
 
+pub(crate) use restarted_session::respawn_restarted_session;
 use resume_command::{build_resume_command, build_resume_command_for_session};
 
 #[derive(Args, Clone, PartialEq, Eq)]
@@ -378,6 +380,8 @@ pub(crate) enum RespawnError {
     NotPaused,
     #[error("Pane is running `{0}`, cannot resume")]
     PaneBusy(String),
+    #[error("Pane is no longer bound to this session")]
+    PaneSessionMismatch,
     #[error("Cannot read pane state")]
     PaneStateUnreadable,
     #[error("Failed to build resume command")]

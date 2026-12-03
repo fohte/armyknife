@@ -640,6 +640,7 @@ mod tests {
                 title: "Example change".to_string(),
                 state: PrState::Open,
                 url: format!("https://example.test/pull/{number}"),
+                merged_at: None,
             },
             ci_state: PrCiState::Successful,
             head_sha: Some("sample-head".to_string()),

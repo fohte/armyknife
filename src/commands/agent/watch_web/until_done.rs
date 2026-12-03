@@ -532,6 +532,10 @@ mod tests {
             Ok("sample-message".to_owned())
         }
 
+        fn restart_session(&self, _sessions_dir: &Path, _session: &Session) -> anyhow::Result<()> {
+            Ok(())
+        }
+
         fn pane_current_command(&self, _tmux_info: &TmuxInfo) -> Option<String> {
             None
         }

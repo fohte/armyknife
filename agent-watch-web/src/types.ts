@@ -389,6 +389,7 @@ export type SessionActions = {
   startup?: 'pending' | 'stuck'
   startupAt?: string
   resumeDisabledReason?: 'noTmux' | 'workingDirectoryMissing'
+  restart?: boolean
   permission?: { approve: boolean; reject: boolean }
   interrupt: boolean
   openInTerminal: boolean

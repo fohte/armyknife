@@ -379,6 +379,7 @@ mod tests {
         session.agent_status = Some(AgentStatus {
             kind: kind.to_string(),
             note: "sample note".to_string(),
+            set_at: None,
         });
         session
     }
@@ -704,6 +705,7 @@ mod tests {
         session.agent_status = agent_status.map(|kind| AgentStatus {
             kind: kind.to_string(),
             note: "sample note".to_string(),
+            set_at: None,
         });
         if has_bg_task {
             session.pending_bg_task_ids.insert("bg-1".to_string());

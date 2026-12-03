@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.1.1102](https://github.com/fohte/armyknife/compare/v0.1.1101...v0.1.1102) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent/sweep:** preserve post-merge waits ([#2669](https://github.com/fohte/armyknife/issues/2669)) ([e7f5190](https://github.com/fohte/armyknife/commit/e7f5190c30eefe4323f59f781e9c99069d47fd03))
+
+## [0.1.1101](https://github.com/fohte/armyknife/compare/v0.1.1100...v0.1.1101) (2026-12-03)
+
+
+### Features
+
+* **agent/watch-web:** restart sessions ([#2671](https://github.com/fohte/armyknife/issues/2671)) ([79050ff](https://github.com/fohte/armyknife/commit/79050ffbf059143a234dc0f23657ebd50eb4957c))
+
+
+### Bug Fixes
+
+* **ci:** restore PR labeler trigger ([#2670](https://github.com/fohte/armyknife/issues/2670)) ([751689a](https://github.com/fohte/armyknife/commit/751689ab32261882e71fa1a2681f011cfa229341))
+
 ## [0.1.1100](https://github.com/fohte/armyknife/compare/v0.1.1099...v0.1.1100) (2026-12-03)
 
 

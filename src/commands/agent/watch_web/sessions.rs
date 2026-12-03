@@ -1648,6 +1648,7 @@ mod tests {
                                 title: "example pull request".to_string(),
                                 state: PrState::Open,
                                 url: "https://example.com/pull/42".to_string(),
+                                merged_at: None,
                             },
                             ci_state: PrCiState::Failed,
                             head_sha: Some("fixture-head".to_string()),
@@ -1663,6 +1664,7 @@ mod tests {
                                 title: "submitted pull request".to_string(),
                                 state: PrState::Open,
                                 url: "https://example.com/pull/43".to_string(),
+                                merged_at: None,
                             },
                             ci_state: PrCiState::Successful,
                             head_sha: Some("submitted-head".to_string()),
@@ -2383,6 +2385,7 @@ mod tests {
                         title: "Ship an imaginary release".to_string(),
                         state: PrState::Open,
                         url: "https://github.com/fictional-team/paper-boat/pull/82".to_string(),
+                        merged_at: None,
                     },
                     ci_state: PrCiState::InProgress,
                     head_sha: None,
@@ -4567,6 +4570,7 @@ mod tests {
             source.sessions[0].agent_status = Some(AgentStatus {
                 kind: status_kind.to_string(),
                 note: "The synthetic task is complete.".to_string(),
+                set_at: None,
             });
             source
                 .agent_statuses
@@ -4612,6 +4616,7 @@ mod tests {
         source.sessions[0].agent_status = Some(AgentStatus {
             kind: "external_wait".to_string(),
             note: "waiting for an external build".to_string(),
+            set_at: None,
         });
         source.agent_statuses.insert(
             "external_wait".to_string(),
@@ -4738,6 +4743,7 @@ mod tests {
             source.sessions[0].agent_status = Some(AgentStatus {
                 kind: status_kind.to_string(),
                 note: "waiting for an external build".to_string(),
+                set_at: None,
             });
             source.agent_statuses.insert(
                 status_kind.to_string(),
@@ -4797,6 +4803,7 @@ mod tests {
         source.sessions[0].agent_status = Some(AgentStatus {
             kind: "external_wait".to_string(),
             note: "Review the retry policy changes".to_string(),
+            set_at: None,
         });
         source.agent_statuses.insert(
             "external_wait".to_string(),

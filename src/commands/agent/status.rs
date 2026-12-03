@@ -1,4 +1,5 @@
 use anyhow::{Result, ensure};
+use chrono::Utc;
 use clap::{Args, Subcommand};
 
 use super::error::CcError;
@@ -41,6 +42,7 @@ fn set(args: &SetArgs, agent_config: &AgentConfig) -> Result<()> {
     let status = AgentStatus {
         kind: args.kind.clone(),
         note: args.note.clone(),
+        set_at: Some(Utc::now()),
     };
     ensure_single_line(&status.note)?;
 
@@ -272,9 +274,11 @@ mod tests {
         let other_session = session("other-session", Engine::Claude);
         store::save_session_to(&sessions_dir, &calling_session).expect("session should save");
         store::save_session_to(&sessions_dir, &other_session).expect("session should save");
+        let started_at = Utc::now();
         let expected = AgentStatus {
             kind: "needs_attention".to_string(),
             note: "choose a schedule".to_string(),
+            set_at: None,
         };
         let xdg_config_home = configured_status_home
             .path()
@@ -298,22 +302,33 @@ mod tests {
                 .expect("status should save");
             },
         );
+        let finished_at = Utc::now();
 
         let calling_session = store::load_session_from(&sessions_dir, "codex-session")
             .expect("calling session should load")
             .expect("calling session should exist");
-        let actual = (
+        let actual_status = calling_session.agent_status.map(|status| {
+            let set_at_is_current = status
+                .set_at
+                .as_ref()
+                .is_some_and(|set_at| (started_at..=finished_at).contains(set_at));
             (
-                calling_session.agent_status,
-                calling_session.agent_status_clear_pending,
-            ),
+                AgentStatus {
+                    set_at: None,
+                    ..status
+                },
+                set_at_is_current,
+            )
+        });
+        let actual = (
+            (actual_status, calling_session.agent_status_clear_pending),
             store::load_session_from(&sessions_dir, "other-session")
                 .expect("other session should load")
                 .expect("other session should exist")
                 .agent_status,
         );
 
-        assert_eq!(actual, ((Some(expected), false), None));
+        assert_eq!(actual, ((Some((expected, true)), false), None));
     }
 
     #[rstest]
@@ -340,6 +355,7 @@ mod tests {
         parent_session.agent_status = Some(AgentStatus {
             kind: "needs_attention".to_string(),
             note: "parent status".to_string(),
+            set_at: None,
         });
         parent_session.agent_status_clear_pending = true;
         store::save_session_to(&sessions_dir, &parent_session).expect("session should save");

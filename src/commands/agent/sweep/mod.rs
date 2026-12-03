@@ -173,7 +173,7 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         pause_enabled,
         pause_pass,
         codex_status_pass,
-        || merged_close::close_merged_sessions(args.dry_run),
+        || merged_close::close_merged_sessions(args.dry_run, &config.agent),
         || undelivered_redelivery::spawn_recent(&sessions_dir, args.dry_run),
         |warning| eprintln!("{warning}"),
     )
@@ -1689,6 +1689,7 @@ mod tests {
 
         let codex_status_calls = Cell::new(0);
         let close_pass_calls = Cell::new(0);
+        let agent_config = crate::shared::config::AgentConfig::default();
         let warning_output = RefCell::new(Vec::<String>::new());
         let (result, warning_events) = capture_json_events(tracing::Level::WARN, || {
             let mut passes = Box::pin(run_sweep_passes(
@@ -1700,10 +1701,14 @@ mod tests {
                 },
                 || {
                     close_pass_calls.set(close_pass_calls.get() + 1);
-                    merged_close::close_merged_sessions_with_session_reader(false, || {
-                        Err(anyhow::anyhow!("database is locked")
-                            .context("opening session database"))
-                    })
+                    merged_close::close_merged_sessions_with_session_reader(
+                        false,
+                        &agent_config,
+                        || {
+                            Err(anyhow::anyhow!("database is locked")
+                                .context("opening session database"))
+                        },
+                    )
                 },
                 || Ok(4),
                 |warning| warning_output.borrow_mut().push(warning.to_string()),
