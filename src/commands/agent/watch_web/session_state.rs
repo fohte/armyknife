@@ -970,6 +970,10 @@ mod tests {
         other_task.session_id = "other-task-session".to_owned();
         other_task.created_at += chrono::Duration::seconds(2);
         store::save_session_to(dir, &other_task).unwrap();
+        let mut other_primary = session.clone();
+        other_primary.session_id = "other-primary-session".to_owned();
+        other_primary.created_at += chrono::Duration::seconds(5);
+        store::save_session_to(dir, &other_primary).unwrap();
         let mut ended_sibling = session.clone();
         ended_sibling.session_id = "ended-sibling".to_owned();
         ended_sibling.status = SessionStatus::Ended;
@@ -1003,6 +1007,13 @@ mod tests {
                 (
                     other_task.session_id.clone(),
                     vec![task_link("other-task-id")],
+                ),
+                (
+                    other_primary.session_id.clone(),
+                    vec![
+                        task_link("other-task-id"),
+                        task_link(FIXTURE_PRIMARY_TASK_ID),
+                    ],
                 ),
                 (
                     ended_sibling.session_id.clone(),
@@ -1088,6 +1099,141 @@ mod tests {
                     FIXTURE_PRIMARY_TASK_ID.to_owned(),
                     vec!["sample-task-prerequisite-id".to_owned()],
                 )],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn until_done_stops_siblings_before_returning_a_committed_primary_error(
+        saved_session_dir: TempDir,
+        session: Session,
+        task_linked_enrichment: SessionEnrichmentCache,
+        recording_tq_blockers: Arc<RecordingTqBlockers>,
+    ) {
+        let dir = saved_session_dir.path();
+        let mut sibling = session.clone();
+        sibling.session_id = "sibling-session".to_owned();
+        sibling.created_at += chrono::Duration::seconds(1);
+        store::save_session_to(dir, &sibling).unwrap();
+        let stops: RecordedStops = Arc::default();
+        let stops_for_sender = Arc::clone(&stops);
+        let dir_for_sender = dir.to_path_buf();
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(dir.to_path_buf()),
+            tq_blockers: recording_tq_blockers,
+            enrichment: Some(task_linked_enrichment),
+            until_done_stopper: Arc::new(move |stopped_session, _sessions_dir, event_data| {
+                let event_data =
+                    record_sent_later_event(&stopped_session, &dir_for_sender, event_data);
+                let stop_result = if stopped_session.session_id == "test-session" {
+                    Err(UntilDoneStopError::Committed(anyhow::anyhow!(
+                        "primary stop was recorded before delivery failed"
+                    )))
+                } else {
+                    Ok(())
+                };
+                stops_for_sender
+                    .lock()
+                    .unwrap()
+                    .push((stopped_session.session_id.clone(), event_data));
+                Box::pin(async move { stop_result })
+            }),
+            ..SessionStateStore::default()
+        });
+
+        let response = app
+            .oneshot(
+                Request::post("/sessions/test-session/later")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"preset":"until_done","targets":["42"]}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let mut later_ids = store::watch_web_session_states_from(dir)
+            .unwrap()
+            .into_iter()
+            .filter(|saved| saved.until_done_task_id.is_some())
+            .map(|saved| saved.session_id)
+            .collect::<Vec<_>>();
+        later_ids.sort();
+
+        assert_eq!(
+            (
+                response.status(),
+                later_ids,
+                stops
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|(session_id, _)| session_id.clone())
+                    .collect::<Vec<_>>(),
+            ),
+            (
+                StatusCode::BAD_GATEWAY,
+                vec!["sibling-session".to_owned(), "test-session".to_owned()],
+                vec!["test-session".to_owned(), "sibling-session".to_owned()],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn until_done_resends_stop_after_wait_state_is_cleared(
+        saved_session_dir: TempDir,
+        session: Session,
+        task_linked_enrichment: SessionEnrichmentCache,
+        recording_tq_blockers: Arc<RecordingTqBlockers>,
+    ) {
+        let dir = saved_session_dir.path();
+        let stops: RecordedStops = Arc::default();
+        let stops_for_sender = Arc::clone(&stops);
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(dir.to_path_buf()),
+            tq_blockers: recording_tq_blockers,
+            enrichment: Some(task_linked_enrichment),
+            until_done_stopper: Arc::new(move |stopped_session, _sessions_dir, event_data| {
+                stops_for_sender
+                    .lock()
+                    .unwrap()
+                    .push((stopped_session.session_id, event_data));
+                Box::pin(async { Ok(()) })
+            }),
+            ..SessionStateStore::default()
+        });
+        let request = || {
+            Request::post("/sessions/test-session/later")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"preset":"until_done","targets":["42"]}"#))
+                .unwrap()
+        };
+
+        let first_response = app.clone().oneshot(request()).await.unwrap();
+        store::clear_watch_web_until_done_wait_from(dir, "test-session").unwrap();
+        let mut resumed_session = store::load_session_from(dir, "test-session")
+            .unwrap()
+            .unwrap();
+        resumed_session.status = SessionStatus::Running;
+        resumed_session.updated_at += chrono::Duration::seconds(1);
+        store::save_session_to(dir, &resumed_session).unwrap();
+        let second_response = app.oneshot(request()).await.unwrap();
+
+        assert_eq!(
+            (
+                first_response.status(),
+                second_response.status(),
+                stops
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|(session_id, _)| session_id.clone())
+                    .collect::<Vec<_>>(),
+            ),
+            (
+                StatusCode::NO_CONTENT,
+                StatusCode::NO_CONTENT,
+                vec!["test-session".to_owned(), "test-session".to_owned()],
             ),
         );
     }
@@ -2253,6 +2399,64 @@ mod tests {
                 store::watch_web_session_states_from(dir).unwrap(),
             ),
             (StatusCode::BAD_GATEWAY, Vec::new(), Vec::new()),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn until_done_keeps_a_primary_question_pending_when_blocker_add_fails(
+        saved_session_dir: TempDir,
+        mut session: Session,
+    ) {
+        let dir = saved_session_dir.path();
+        save_pending_question(dir, &mut session, "question-request-first");
+        record_sent_later_event(
+            &session,
+            dir,
+            store::WatchWebActionEventData {
+                targets: vec![test_wait_target("42")],
+                set_at: Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
+                attempted_question_request_ids: Vec::new(),
+                sent_question_request_ids: Vec::new(),
+                recorded_without_delivery: false,
+            },
+        );
+        let stops: RecordedStops = Arc::default();
+        let stops_for_sender = Arc::clone(&stops);
+        let app = router_with_store(SessionStateStore {
+            sessions_dir: Some(dir.to_path_buf()),
+            tq_blockers: Arc::new(FailingTqBlockers),
+            until_done_stopper: Arc::new(move |stopped_session, _sessions_dir, event_data| {
+                stops_for_sender
+                    .lock()
+                    .unwrap()
+                    .push((stopped_session.session_id, event_data));
+                Box::pin(async { Ok(()) })
+            }),
+            ..SessionStateStore::default()
+        });
+
+        let response = app
+            .oneshot(
+                Request::post("/sessions/test-session/later")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"preset":"until_done","targets":["42"]}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let question = store::PermissionRequestWaiter::open(dir)
+            .unwrap()
+            .poll("test-session", "main", "question-request-first")
+            .unwrap();
+
+        assert_eq!(
+            (response.status(), question, stops.lock().unwrap().clone()),
+            (
+                StatusCode::BAD_GATEWAY,
+                store::PermissionRequestWait::Pending,
+                Vec::new()
+            ),
         );
     }
 

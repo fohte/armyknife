@@ -137,15 +137,6 @@ pub(super) async fn set_later(
             question_stop_disposition(&question_requests)?,
             QuestionStopDisposition::AlreadySent
         ) {
-            later_until_done::resolve_pending_questions(&fresh_primary, &sessions_dir)
-                .await
-                .map_err(|error| {
-                    tracing::warn!(%error, session_id = %id, "failed to resolve an already-stopped AskUserQuestion");
-                    LaterError::new(StatusCode::BAD_GATEWAY)
-                })?;
-            if sibling_session_ids.is_empty() {
-                return Ok(StatusCode::NO_CONTENT);
-            }
             primary_stop_already_sent = true;
         }
     }
@@ -261,22 +252,23 @@ pub(super) async fn set_later(
         sent_question_request_ids: Vec::new(),
         recorded_without_delivery: false,
     };
+    let mut committed_primary_stop_error = false;
     if !primary_stop_already_sent
         && let Err(error) =
             (state.until_done_stopper)(fresh_session, sessions_dir.clone(), event_data.clone())
                 .await
     {
         tracing::warn!(%error, session_id = %id, "failed to complete the Later until-done stop action");
-        if let super::UntilDoneStopError::Committed(_) = error {
-            if let Some(enrichment) = &state.enrichment {
-                enrichment.seed_blockers_for_task(&task.id, &targets).await;
+        match error {
+            super::UntilDoneStopError::Committed(_) => {
+                committed_primary_stop_error = true;
             }
-        } else {
-            restore_later_state(&sessions_dir, id, previous_state.as_ref());
-            rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
-            return Err(LaterError::new(StatusCode::BAD_GATEWAY));
+            super::UntilDoneStopError::Delivery(_) => {
+                restore_later_state(&sessions_dir, id, previous_state.as_ref());
+                rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
+                return Err(LaterError::new(StatusCode::BAD_GATEWAY));
+            }
         }
-        return Err(LaterError::new(StatusCode::BAD_GATEWAY));
     }
     if let Some(enrichment) = &state.enrichment {
         enrichment.seed_blockers_for_task(&task.id, &targets).await;
@@ -294,6 +286,9 @@ pub(super) async fn set_later(
     )
     .await;
     tracing::debug!(task_id = %task.id, "added until-done tq task blockers");
+    if committed_primary_stop_error {
+        return Err(LaterError::new(StatusCode::BAD_GATEWAY));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

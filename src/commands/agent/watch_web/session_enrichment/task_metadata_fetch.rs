@@ -149,7 +149,22 @@ pub(super) async fn fetch_task_metadata<C: TaskMetadataClient>(
             .map(|task| task.task_id.clone())
             .collect::<HashSet<_>>()
     } else if refresh_plan.restrict_task_ids {
-        refresh_plan.task_ids.clone()
+        let linked_task_ids = session_ids_to_refresh
+            .iter()
+            .filter_map(|session_id| links.get(session_id))
+            .filter(|tasks| {
+                tasks
+                    .iter()
+                    .any(|task| refresh_plan.task_ids.contains(&task.task_id))
+            })
+            .flatten()
+            .map(|task| task.task_id.clone());
+        refresh_plan
+            .task_ids
+            .iter()
+            .cloned()
+            .chain(linked_task_ids)
+            .collect()
     } else {
         refresh_plan
             .task_ids
@@ -694,19 +709,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn restricted_refresh_fetches_task_details_only_for_the_requested_task() {
+    async fn restricted_refresh_fetches_linked_task_priorities_without_fetching_unrelated_sessions()
+    {
+        let mut unrelated_task = task_summary("task-unrelated", None);
+        unrelated_task.priority = Some(1);
+        let mut target_task = task_summary("task-target", None);
+        target_task.priority = Some(2);
         let client = RecordingClient {
             session_tasks: vec![
                 session_tasks("session-a", &["task-target", "task-unrelated"]),
                 session_tasks("session-b", &["task-target"]),
+                session_tasks("session-c", &["task-not-linked-to-target"]),
             ],
-            tasks: vec![task_summary("task-target", None)],
+            tasks: vec![unrelated_task, target_task],
             ..RecordingClient::default()
         };
 
         let actual = fetch_task_metadata(
             &client,
-            ids(&["session-a", "session-b"]),
+            ids(&["session-a", "session-b", "session-c"]),
             SessionTaskMetadata::default(),
             TqRefreshPlan {
                 refresh_session_links: true,
@@ -737,14 +758,18 @@ mod tests {
                     (
                         "session-a".to_owned(),
                         vec![
-                            linked_task("task-target"),
                             linked_task_with_number("task-unrelated", 2),
+                            linked_task("task-target"),
                         ],
                     ),
                     ("session-b".to_owned(), vec![linked_task("task-target")]),
+                    (
+                        "session-c".to_owned(),
+                        vec![linked_task("task-not-linked-to-target")],
+                    ),
                 ]),
-                vec![ids(&["session-a", "session-b"])],
-                vec![ids(&["task-target"])],
+                vec![ids(&["session-a", "session-b", "session-c"])],
+                vec![ids(&["task-target", "task-unrelated"])],
             ),
         );
     }

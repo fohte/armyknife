@@ -71,10 +71,18 @@ async fn send_message_records_the_receiving_pid(action_context: ActionContext) {
 
 #[rstest]
 #[tokio::test]
-async fn send_message_clears_until_done_needs_action_after_delivery(action_context: ActionContext) {
+async fn send_message_clears_until_done_wait_after_delivery(action_context: ActionContext) {
     let session = session("sample-session");
     action_context.save_session(&session);
     let sessions_dir = action_context.temp_dir.path().join("sessions");
+    store::set_watch_web_later_after_until_done_in(
+        &sessions_dir,
+        "sample-session",
+        "sample-task-id",
+        &["sample-target".to_owned()],
+        session.updated_at,
+    )
+    .unwrap();
     store::set_watch_web_until_done_needs_action_from(
         &sessions_dir,
         "sample-session",
@@ -91,6 +99,16 @@ async fn send_message_clears_until_done_needs_action_after_delivery(action_conte
         ))
         .await
         .unwrap();
+    let cleared_wait = store::watch_web_session_state_from(&sessions_dir, "sample-session")
+        .unwrap()
+        .map(|state| {
+            (
+                state.later_until,
+                state.activity_snapshot,
+                state.until_done_task_id,
+                state.until_done_targets,
+            )
+        });
 
     assert_eq!(
         (
@@ -100,8 +118,9 @@ async fn send_message_clears_until_done_needs_action_after_delivery(action_conte
                 &["sample-session".to_owned()],
             )
             .unwrap(),
+            cleared_wait,
         ),
-        (StatusCode::OK, Vec::new()),
+        (StatusCode::OK, Vec::new(), Some((None, None, None, None))),
     );
 }
 
