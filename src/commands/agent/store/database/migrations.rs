@@ -460,14 +460,16 @@ pub(super) fn migrate_if_needed(connection: &mut Connection) -> Result<()> {
         connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if user_version < current_version() {
         let has_legacy_agent_review_state = user_version == LEGACY_RELEASED_MIGRATION_COUNT as i64
-            && connection.query_row(
-                "SELECT EXISTS(
+            && connection
+                .query_row(
+                    "SELECT EXISTS(
                     SELECT 1 FROM sqlite_master
                     WHERE type = 'table' AND name = 'agent_review_state'
                 )",
-                [],
-                |row| row.get::<_, bool>(0),
-            )?;
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )
+                .context("checking legacy agent_review_state schema")?;
         let migration_result = if has_legacy_agent_review_state {
             let mut migration_entries = MIGRATION_ENTRIES.to_vec();
             migration_entries[AGENT_REVIEW_STATE_MIGRATION_INDEX] = M::up("SELECT 1;");
