@@ -396,7 +396,7 @@ impl<A: DraftProbe> TmuxSessionProbe<'_, A> {
         else {
             return snapshot
                 .find_forked_resume_process(session.engine.process_name(), &session.session_id)
-                .map(|_| ResumePidLookup::Rejected);
+                .map(|_| ResumePidLookup::Forked);
         };
         let current_session_id = (session.engine == Engine::Claude)
             .then(|| super::claude_registry::session_id_for_pid(pid))
@@ -412,15 +412,32 @@ impl<A: DraftProbe> TmuxSessionProbe<'_, A> {
                 current_session = ?current_session_id,
                 pid = pid,
             );
-            return Some(ResumePidLookup::Rejected);
+            return Some(ResumePidLookup::SessionMismatch);
         }
         Some(ResumePidLookup::Matched(pid))
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ResumePidLookup {
     Matched(u32),
-    Rejected,
+    Forked,
+    SessionMismatch,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResumePidAction {
+    UseResumePid(u32),
+    LookupPane,
+    Reject,
+}
+
+fn resume_pid_action(lookup: Option<ResumePidLookup>) -> ResumePidAction {
+    match lookup {
+        Some(ResumePidLookup::Matched(pid)) => ResumePidAction::UseResumePid(pid),
+        Some(ResumePidLookup::SessionMismatch) => ResumePidAction::Reject,
+        Some(ResumePidLookup::Forked) | None => ResumePidAction::LookupPane,
+    }
 }
 
 fn resume_pid_matches_session(engine: Engine, expected: &str, current: Option<&str>) -> bool {
@@ -461,10 +478,10 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
         let snapshot = self
             .snapshot
             .context("Could not inspect running processes during agent sweep")?;
-        match self.resume_pid_lookup(session, snapshot) {
-            Some(ResumePidLookup::Matched(pid)) => return Ok(Some(pid)),
-            Some(ResumePidLookup::Rejected) => return Ok(None),
-            None => {}
+        match resume_pid_action(self.resume_pid_lookup(session, snapshot)) {
+            ResumePidAction::UseResumePid(pid) => return Ok(Some(pid)),
+            ResumePidAction::Reject => return Ok(None),
+            ResumePidAction::LookupPane => {}
         }
         if let Some(tmux_info) = session.tmux_info.as_ref() {
             if let Some(pane_pid) = crate::infra::tmux::get_pane_pid_for_socket(
@@ -493,10 +510,12 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
         let snapshot = self
             .snapshot
             .context("Could not inspect running processes during agent sweep")?;
-        Ok(match self.resume_pid_lookup(session, snapshot) {
-            Some(ResumePidLookup::Matched(pid)) => Some(pid),
-            Some(ResumePidLookup::Rejected) | None => None,
-        })
+        Ok(
+            match resume_pid_action(self.resume_pid_lookup(session, snapshot)) {
+                ResumePidAction::UseResumePid(pid) => Some(pid),
+                ResumePidAction::LookupPane | ResumePidAction::Reject => None,
+            },
+        )
     }
 
     fn pid_is_in_session_pane(&self, session: &Session, pid: u32) -> bool {
@@ -672,6 +691,14 @@ where
         }
 
         if session.status == SessionStatus::Paused {
+            if !auto_pause::has_timeout_elapsed(session.updated_at, now, timeout) {
+                tracing::info!(
+                    event = "agent.sweep.paused_session_within_idle_timeout",
+                    session = %session.session_id,
+                );
+                report.active += 1;
+                continue;
+            }
             match probe.resolve_pid_for_paused(&session) {
                 Ok(Some(pid)) => {
                     match classify_paused_process_start(
@@ -1259,6 +1286,27 @@ mod tests {
             resume_pid_matches_session(engine, expected, current),
             expected_match,
         );
+    }
+
+    #[rstest]
+    #[case::matched_resume_uses_resume_pid(
+        Some(ResumePidLookup::Matched(4242)),
+        ResumePidAction::UseResumePid(4242)
+    )]
+    #[case::forked_resume_uses_pane_lookup(
+        Some(ResumePidLookup::Forked),
+        ResumePidAction::LookupPane
+    )]
+    #[case::session_mismatch_rejects_pane_lookup(
+        Some(ResumePidLookup::SessionMismatch),
+        ResumePidAction::Reject
+    )]
+    #[case::no_resume_uses_pane_lookup(None, ResumePidAction::LookupPane)]
+    fn routes_resume_lookup_outcomes(
+        #[case] lookup: Option<ResumePidLookup>,
+        #[case] expected: ResumePidAction,
+    ) {
+        assert_eq!(resume_pid_action(lookup), expected);
     }
 
     #[rstest]
@@ -2082,6 +2130,52 @@ mod tests {
                 Vec::new(),
                 Vec::new(),
                 (SessionStatus::Paused, false, updated_at),
+            ),
+        );
+    }
+
+    #[rstest]
+    fn paused_process_waits_for_idle_timeout_after_late_hook(test_dir: TestDir) {
+        let now = Utc::now();
+        let updated_at = now - TimeDelta::seconds(30);
+        save_session_to(
+            &test_dir.path,
+            &make_session("sess-paused-recent-hook", SessionStatus::Paused, updated_at),
+        )
+        .expect("save");
+
+        let sender = RecordingSender::default();
+        let probe = FakeProbe::with_pids(&[("sess-paused-recent-hook", 4242)])
+            .with_process_start_times(&[(4242, updated_at - TimeDelta::minutes(1))]);
+        let report = sweep_impl(
+            &test_dir.path,
+            Duration::from_secs(60),
+            &sender,
+            &probe,
+            &RecordingTmuxStatusSyncer::default(),
+            false,
+        )
+        .expect("sweep");
+        let reloaded = store::load_session_from(&test_dir.path, "sess-paused-recent-hook")
+            .expect("load")
+            .expect("session exists");
+
+        assert_eq!(
+            (
+                report,
+                sender.calls.borrow().clone(),
+                reloaded.status,
+                reloaded.updated_at,
+            ),
+            (
+                SweepReport {
+                    scanned: 1,
+                    active: 1,
+                    ..SweepReport::default()
+                },
+                Vec::new(),
+                SessionStatus::Paused,
+                updated_at,
             ),
         );
     }
