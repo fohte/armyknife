@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::EnrichmentUpdates;
 use crate::commands::agent::tq_session_tasks::SessionTask;
-use crate::commands::agent::types::Session;
+use crate::commands::agent::types::{Session, SessionStatus};
 use crate::infra::github::{PrNumberQuery, PrProgressInfo, PrState};
 use crate::infra::tq::TqGithubLink;
 
@@ -37,6 +37,14 @@ pub(super) async fn detected_tq_client() -> Result<Option<crate::infra::tq::TqCl
 
 type BranchPrKey = (String, String, String);
 type NumberPrKey = (String, String, u64);
+
+#[derive(Clone, PartialEq, Eq)]
+struct SessionPrSnapshot {
+    // Hook events update `updated_at` individually, so status and branch changes delimit refreshes.
+    status: SessionStatus,
+    branch_key: Option<BranchPrKey>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum PullRequestKey {
     Branch(BranchPrKey),
@@ -74,6 +82,7 @@ pub(super) struct SessionEnrichmentCache {
     task_fetcher: TaskMetadataFetcher,
     blocker_fetcher: BlockerFetcher,
     pull_request_fetcher: PullRequestFetcher,
+    session_pr_snapshots: Arc<tokio::sync::Mutex<HashMap<String, SessionPrSnapshot>>>,
     pending_tq_refresh: Arc<std::sync::Mutex<Option<TqRefreshPlan>>>,
 }
 
@@ -152,12 +161,13 @@ impl SessionEnrichmentCache {
             pull_requests: Arc::new(RefreshingCache::new(
                 updates.clone(),
                 fetch_timeout,
-                Some(CACHE_TTL),
-                Some(FAILED_RETRY_INTERVAL),
+                None,
+                None,
             )),
             task_fetcher,
             blocker_fetcher,
             pull_request_fetcher,
+            session_pr_snapshots: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             pending_tq_refresh: Arc::new(std::sync::Mutex::new(None)),
         }
     }
@@ -349,6 +359,62 @@ impl SessionEnrichmentCache {
         let (blockers, fresh_blocker_task_ids) = self.task_blockers_with_fresh_keys(task_ids).await;
         metadata.blockers = blockers;
         (metadata, fresh_blocker_task_ids)
+    }
+
+    pub(super) async fn invalidate_changed_session_pr_branches(&self, sessions: &[Session]) {
+        let mut snapshots = self.session_pr_snapshots.lock().await;
+        let mut changed_branch_keys = HashSet::new();
+        for session in sessions {
+            let branch_key = session.pr_context.as_ref().map(|context| {
+                (
+                    context.owner.clone(),
+                    context.repo.clone(),
+                    context.branch.clone(),
+                )
+            });
+            let snapshot = SessionPrSnapshot {
+                status: session.status,
+                branch_key: branch_key.clone(),
+            };
+            if snapshots
+                .get(&session.session_id)
+                .is_none_or(|previous| previous != &snapshot)
+                && let Some(branch_key) = branch_key
+            {
+                changed_branch_keys.insert(PullRequestKey::Branch(branch_key));
+            }
+        }
+        self.pull_requests
+            .invalidate_keys(&changed_branch_keys)
+            .await;
+
+        for session in sessions {
+            let branch_key = session.pr_context.as_ref().map(|context| {
+                (
+                    context.owner.clone(),
+                    context.repo.clone(),
+                    context.branch.clone(),
+                )
+            });
+            snapshots.insert(
+                session.session_id.clone(),
+                SessionPrSnapshot {
+                    status: session.status,
+                    branch_key,
+                },
+            );
+        }
+    }
+
+    pub(super) async fn retain_session_pr_snapshots(&self, sessions: &[Session]) {
+        let session_ids = sessions
+            .iter()
+            .map(|session| session.session_id.as_str())
+            .collect::<HashSet<_>>();
+        self.session_pr_snapshots
+            .lock()
+            .await
+            .retain(|session_id, _| session_ids.contains(session_id.as_str()));
     }
 }
 

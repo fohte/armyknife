@@ -63,6 +63,10 @@ pub enum Commands {
     /// Update to the latest version
     Update(UpdateArgs),
 
+    /// Run the detached update rollback worker.
+    #[command(name = "rollback-worker", hide = true)]
+    RollbackWorker,
+
     /// Generate shell completion scripts
     Completions {
         /// Target shell

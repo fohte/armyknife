@@ -277,6 +277,14 @@ pub struct HookInput {
     #[serde(default)]
     pub last_assistant_message: Option<String>,
 
+    /// Claude Code's StopFailure error type. See https://code.claude.com/docs/en/hooks.
+    #[serde(default)]
+    pub error: Option<String>,
+
+    /// Additional details included in Claude Code's StopFailure hook input.
+    #[serde(default)]
+    pub error_details: Option<String>,
+
     // Ignore other fields from Claude Code / Codex hooks
     #[serde(flatten)]
     _extra: serde_json::Value,

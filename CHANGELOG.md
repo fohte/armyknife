@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.1.1094](https://github.com/fohte/armyknife/compare/v0.1.1093...v0.1.1094) (2026-12-03)
+
+
+### Features
+
+* **update:** roll back after repeated failures ([#2642](https://github.com/fohte/armyknife/issues/2642)) ([736f6c1](https://github.com/fohte/armyknife/commit/736f6c1ff5d4480a1188aff64cd008b4ab241f0a))
+
+## [0.1.1093](https://github.com/fohte/armyknife/compare/v0.1.1092...v0.1.1093) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent:** skip resuming paused or ended sessions ([#2641](https://github.com/fohte/armyknife/issues/2641)) ([6e4ee70](https://github.com/fohte/armyknife/commit/6e4ee70667c35ee25b1ca8688bb20360c603bae4))
+
+## [0.1.1092](https://github.com/fohte/armyknife/compare/v0.1.1091...v0.1.1092) (2026-12-03)
+
+
+### Features
+
+* **agent:** notify parents of delegate failures ([#2639](https://github.com/fohte/armyknife/issues/2639)) ([ead8531](https://github.com/fohte/armyknife/commit/ead8531deb01036173f0316f4412d81767479711))
+
 ## [0.1.1091](https://github.com/fohte/armyknife/compare/v0.1.1090...v0.1.1091) (2026-12-03)
 
 

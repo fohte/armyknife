@@ -502,8 +502,10 @@ pub(crate) fn update_session_tmux_pane_id_in(
     sessions_dir: &Path,
     session_id: &str,
     pane_id: &str,
-) -> Result<()> {
+) -> Result<Option<SessionStatus>> {
+    let mut status = None;
     update_session_in(sessions_dir, session_id, |session| {
+        status = Some(session.status);
         let mut changed = session.restore_from_archive();
         let Some(tmux_info) = session.tmux_info.as_mut() else {
             return changed;
@@ -513,7 +515,8 @@ pub(crate) fn update_session_tmux_pane_id_in(
             changed = true;
         }
         changed
-    })
+    })?;
+    Ok(status)
 }
 
 /// Archives a Codex thread before deleting its session record.
@@ -3004,7 +3007,7 @@ mod tests {
             session.archived_at = Some(archived_at);
             save_session_to(&temp_session_dir.sessions_path, &session).expect("save");
 
-            update_session_tmux_pane_id_in(
+            let status = update_session_tmux_pane_id_in(
                 &temp_session_dir.sessions_path,
                 "pane-target",
                 restored_pane_id,
@@ -3015,8 +3018,9 @@ mod tests {
                 .expect("load")
                 .expect("session exists");
             assert_eq!(
-                (reloaded.tmux_info, reloaded.archived_at),
+                (status, reloaded.tmux_info, reloaded.archived_at),
                 (
+                    Some(SessionStatus::Running),
                     Some(TmuxInfo {
                         session_name: "main".to_string(),
                         window_name: "dev".to_string(),
@@ -3039,19 +3043,29 @@ mod tests {
             );
             save_session_to(&temp_session_dir.sessions_path, &session).expect("save");
 
-            update_session_tmux_pane_id_in(&temp_session_dir.sessions_path, "pane-target", "%42")
-                .expect("update should succeed");
+            let status = update_session_tmux_pane_id_in(
+                &temp_session_dir.sessions_path,
+                "pane-target",
+                "%42",
+            )
+            .expect("update should succeed");
 
             let reloaded = load_session_from(&temp_session_dir.sessions_path, "pane-target")
                 .expect("load")
                 .expect("session exists");
-            assert_eq!((reloaded.tmux_info, reloaded.archived_at), (None, None));
+            assert_eq!(
+                (status, reloaded.tmux_info, reloaded.archived_at),
+                (Some(SessionStatus::Running), None, None),
+            );
         }
 
         #[rstest]
         fn missing_session_record_is_noop(temp_session_dir: TempSessionDir) {
-            update_session_tmux_pane_id_in(&temp_session_dir.sessions_path, "ghost", "%42")
-                .expect("missing session should be ok");
+            let status =
+                update_session_tmux_pane_id_in(&temp_session_dir.sessions_path, "ghost", "%42")
+                    .expect("missing session should be ok");
+
+            assert_eq!(status, None);
         }
     }
 

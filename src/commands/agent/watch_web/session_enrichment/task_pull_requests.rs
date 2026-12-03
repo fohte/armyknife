@@ -16,6 +16,8 @@ impl SessionEnrichmentCache {
         sessions: &[Session],
         task_metadata: &SessionTaskMetadata,
     ) -> HashMap<String, Vec<SessionPullRequestInfo>> {
+        self.invalidate_changed_session_pr_branches(sessions).await;
+
         let task_queries = linked_task_pr_queries(sessions, task_metadata);
         let number_queries = number_pr_queries(sessions, &task_queries);
         let query_keys = pull_request_keys(sessions, &number_queries);

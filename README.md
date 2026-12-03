@@ -35,11 +35,13 @@ armyknife reads every `*.yaml` and `*.yml` file directly under `~/.config/armykn
 
 Mapping keys are merged recursively; sequences and scalars are replaced wholesale by later files. All fields are optional and fall back to sensible defaults. If no config files exist and no `ARMYKNIFE_*` environment variable overrides are set (see [Environment variable overrides](#environment-variable-overrides)), armyknife runs entirely on defaults.
 
-Unknown configuration keys are ignored. `a config get` reports their paths in a warning on stderr. Put worktree settings under `agent.worktree`, pause settings under `agent.auto_pause`, compaction settings under `agent.auto_compact`, background task reminders under `agent.bg_task_reminder`, merge notification text under `agent.merge_notification`, unreported delegate Stop notifications under `agent.unreported_stop_notification`, status names and states under `agent.statuses`, and Stop hook instructions under `agent.stop_hook_instruction`.
+Unknown configuration keys are ignored. `a config get` reports their paths in a warning on stderr. Put worktree settings under `agent.worktree`, pause settings under `agent.auto_pause`, compaction settings under `agent.auto_compact`, background task reminders under `agent.bg_task_reminder`, merge notification text under `agent.merge_notification`, unreported delegate Stop notifications under `agent.unreported_stop_notification`, failed delegate turn notifications under `agent.failed_stop_notification`, status names and states under `agent.statuses`, and Stop hook instructions under `agent.stop_hook_instruction`.
 
 `agent.merge_notification` is an optional template sent to the delegator after a delegated PR merges. Use `{branch}` and `{pr_url}` where the branch name and PR URL should appear. When the key is omitted, no merge notification is sent.
 
 `agent.unreported_stop_notification` is an optional template sent to the direct parent when a delegate session stops without sending it a peer message newer than both the previous completed Stop check and the latest delivered message from its direct parent. Use `{session_id}` and `{last_message}` where the delegate session ID and final assistant message should appear. Stops held by the Stop hook or with background work pending are checked later. When the key is omitted, no notification is sent.
+
+`agent.failed_stop_notification` is an optional template sent to the direct parent when a delegated turn fails. It applies to Claude Code `StopFailure` hooks and failed Codex turns detected by sweep. Use `{session_id}` and `{error}` where the delegate session ID and error message should appear. When the key is omitted, no notification is sent.
 
 `agent.statuses` maps user-defined names to `user`, `waiting`, or `done` states. `user` status names appear as red labels on TASKS rows and in tmux's next action; `waiting` and `done` status names mark TASKS rows without signaling a user action. `a agent status set` accepts only names from this map. A stored name missing from the current map is treated as `user` so it remains visible.
 
@@ -67,6 +69,12 @@ agent:
     Session: {session_id}
     Last message: {last_message}
     </delegation-update>
+  # Sent to the direct parent when a delegated turn fails; omitted means no notification.
+  failed_stop_notification: |
+    <failed-stop>
+    Session: {session_id}
+    Error: {error}
+    </failed-stop>
   statuses: # user-defined status names mapped to display behavior
     finished_work: { state: done }
     waiting_for_build: { state: waiting }
@@ -206,7 +214,7 @@ a update --to <version>
 
 Releases that predate `doctor --self-check` are refused. `--force` is accepted only with an explicit `--to <version>` and skips the self-check entirely, including when the check would fail. Use it only when an emergency rollback must proceed despite the check.
 
-Release builds automatically install available updates after the same check succeeds.
+Release builds automatically install available updates after the same check succeeds. After a release or automatic update, armyknife tracks the new version for 24 hours. Three consecutive `a` process failures or panics trigger a background rollback to the previous kept version after its self-check passes. Intentional exit codes are not counted as failures. After rollback, armyknife records the failed version as rejected, which causes automatic updates to skip that version until a newer release is published. If recording the rejection marker fails, the alert says manual action is required. The failing command, including hooks, does not wait for the rollback. When tq is available, armyknife attempts to create a task labeled `alert/armyknife` with the failed version, restored version, and last error. If tq is unavailable or task creation fails, armyknife reports the problem to stderr and the log. This behavior is disabled in non-release builds.
 
 When a release asset for a published target is still uploading, `a update` retries every 10 seconds with an authenticated GitHub token or every 60 seconds anonymously, for up to 30 minutes.
 
@@ -583,7 +591,7 @@ Claude Code session monitoring with tmux integration. The canonical command is `
 | `vibe on / off / status / grant <session-id>`                                                    |         | Enable, disable, check, or grant vibe mode to a descendant session                                        |
 | `resume [session_id]`                                                                            | `r`     | Resume the pane's Claude Code session (reads pane option if no argument)                                  |
 | `resurrect save`                                                                                 |         | Save pane session IDs for tmux-resurrect (run from post-save hook)                                        |
-| `resurrect restore`                                                                              |         | Restore pane session IDs and relaunch Claude Code (from post-restore)                                     |
+| `resurrect restore`                                                                              |         | Restore pane session IDs and relaunch eligible sessions (from post-restore)                               |
 | `peer parent`                                                                                    |         | List the tracked parent, including an archived non-ended session, if any (JSON)                           |
 | `peer children`                                                                                  |         | List the sessions this one delegated to (JSON)                                                            |
 | `peer adopt <session_id> [--force]`                                                              |         | Adopt an existing session as a direct child                                                               |
@@ -603,6 +611,8 @@ Claude Code session monitoring with tmux integration. The canonical command is `
 | `auto-compact schedule --session <id>`                                                           |         | Detached worker spawned by the Stop hook (not for direct use)                                             |
 | `window-status <window_id>`                                                                      |         | Print status symbols for the sessions in a tmux window                                                    |
 | `pane-has-paused <pane_id>`                                                                      |         | Print `1` when the pane holds a Paused Claude Code session, else empty                                    |
+
+The hidden `a agent parent-notification --session-id <id> --recipient-session-id <id> --message <text>` command sends a rendered message to the specified recipient session. `unreported-stop-notification` remains a backward-compatible alias.
 
 `a agent current` prints JSON with an `engine` value of `claude-code` or `codex` when it detects a supported agent. If process ancestry is unavailable, it uses `CLAUDECODE` or `CODEX_SESSION_ID` as a fallback. For example:
 
@@ -1122,7 +1132,7 @@ $ a agent peer notify --parent -m "The delegated work is complete"
 
 #### tmux-resurrect integration
 
-Pane user options are not preserved by tmux-resurrect, so `a agent resurrect save` persists them to `~/.cache/armyknife/cc/resurrect/pane_sessions.txt`, and `a agent resurrect restore` re-applies them and types `a agent resume <session-id>` into each pane, so the coding agent comes back automatically after a tmux server crash or restart. Restore skips typing the resume command into any pane whose process tree already has a live process for the selected engine, so re-running it against a session that is already active does not retype the command into its input box.
+Pane user options are not preserved by tmux-resurrect, so `a agent resurrect save` persists them to `~/.cache/armyknife/cc/resurrect/pane_sessions.txt`, and `a agent resurrect restore` re-applies them after a tmux server crash or restart. Restore skips `a agent resume <session-id>` only when the stored status is known to be `Paused` or `Ended`; if the status cannot be read, it follows the usual resume path. It also skips typing the command when the pane's process tree already has a live process for the selected engine.
 
 `a agent resurrect save` also records each session's engine, `ancestor_session_ids` (used by `a agent peer parent`/`children`, see above), and vibe inheritance marker alongside its session ID, since a tmux server restart can wipe the session database before restore runs. `a agent resurrect restore` passes the snapshot to `a agent resume --engine ... --ancestor-session-ids ...`, restoring the marker when present so `a agent vibe status` keeps its result after the database is rebuilt.
 
