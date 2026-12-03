@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags, backup::Backup};
 
-use crate::commands::agent::{hook, store};
+use crate::commands::agent::{process_self_check, store};
 use crate::shared::{config, dirs};
 
 pub(super) fn run() -> Result<()> {
@@ -48,7 +48,7 @@ fn run_with(
         .context("configuration check failed: loading copied config")?;
     writeln!(output, "configuration: ok").context("writing self-check result")?;
 
-    hook::self_check::process(&copied_sessions_dir, temporary_directory.path())
+    process_self_check(&copied_sessions_dir, temporary_directory.path())
         .context("hook event check failed")?;
     writeln!(output, "hook event: ok").context("writing self-check result")?;
     Ok(())

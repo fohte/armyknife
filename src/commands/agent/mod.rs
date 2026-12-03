@@ -72,6 +72,7 @@ mod window_status;
 use clap::Subcommand;
 
 pub(crate) use display::{display_label, repo_name};
+pub(crate) use hook::process_self_check;
 
 pub use archive_detached::ArchiveDetachedArgs;
 pub(crate) use archive_detached::spawn_after_parent_exit;
