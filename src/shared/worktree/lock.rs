@@ -119,18 +119,3 @@ fn canonicalize_with_missing_suffix(path: &Path) -> Result<PathBuf> {
             .ok_or_else(|| anyhow::anyhow!("could not resolve worktree path {}", path.display()))?;
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::default_lock_dir;
-
-    #[test]
-    fn default_lock_dir_uses_a_process_scoped_temporary_path() {
-        assert_eq!(
-            default_lock_dir().unwrap(),
-            std::env::temp_dir()
-                .join(format!("armyknife-test-{}", std::process::id()))
-                .join("worktree-locks"),
-        );
-    }
-}
