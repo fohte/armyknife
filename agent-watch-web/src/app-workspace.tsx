@@ -127,6 +127,7 @@ type AppWorkspaceActions = {
   openWaitPalette: (id: string) => void
   submitWaitForTargets: (targets: readonly string[]) => void
   dispatchSessionOperation: (operation: SessionOperation) => void
+  runSessionOperation: (operation: SessionOperation) => Promise<unknown>
   selectSession: (id: string) => void
   orderedSessions: readonly Session[]
   onBack: () => void
@@ -424,6 +425,9 @@ export function AppWorkspace({
               actions.setCommandPaletteOpen(false)
               actions.requestCloseSession(id)
             }}
+            onRestartSession={(operation) => {
+              void actions.runSessionOperation(operation)
+            }}
             onOpenInTerminal={(id) => {
               void actions.focusSession(id)
             }}
@@ -462,6 +466,7 @@ export function AppWorkspace({
             sessions={state.sessions}
             workTypeNavLabels={state.workTypeNavLabels}
             pendingFocusSessionId={state.pendingFocusSessionId}
+            mobile={state.isMobile}
           />
         ) : null}
         {state.newSessionMode === 'palette' ? (

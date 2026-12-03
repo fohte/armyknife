@@ -37,6 +37,7 @@ mod proposal_answer_locks;
 mod proposals;
 mod queued_prompts;
 mod request_fields;
+mod restart;
 pub(super) mod resume;
 pub(super) mod rewind;
 mod runtime;
@@ -103,6 +104,7 @@ fn router_with_state(state: ActionState) -> Router {
         .route("/sessions/{id}/pane", get(pane::get_pane_snapshot))
         .route("/sessions/{id}/resume", post(resume::resume_session))
         .route("/sessions/{id}/resume/retry", post(resume::retry_resume))
+        .route("/sessions/{id}/restart", post(restart::restart_session))
         .route("/sessions/{id}/vibe", post(vibe::set_vibe))
         .route(
             "/sessions/{id}/messages",
@@ -225,6 +227,7 @@ pub(super) trait ActionRuntime: Send + Sync {
         message_id: &str,
         mode: super::rewind::RewindMode,
     ) -> Result<String>;
+    fn restart_session(&self, sessions_dir: &Path, session: &Session) -> Result<()>;
     fn pane_current_command(&self, tmux_info: &TmuxInfo) -> Option<String>;
     fn capture_pane(&self, tmux_info: &TmuxInfo) -> Result<String>;
     fn send_claude_escape_if_agent_is_running(
@@ -268,6 +271,12 @@ struct ActionCapabilities {
     interrupt: bool,
     open_in_terminal: bool,
     rewind: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    restart: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Serialize)]
@@ -298,6 +307,7 @@ async fn actions(
             (Some(status), Some(started_at))
         });
     let has_tmux = session.tmux_info.is_some();
+    let can_restart = super::session_restart::can_restart(&session);
     let can_resume_by_status =
         matches!(session.status, SessionStatus::Ended | SessionStatus::Paused);
     let has_working_directory = if can_resume_by_status && has_tmux {
@@ -339,6 +349,7 @@ async fn actions(
         interrupt: session.status == SessionStatus::Running && has_tmux,
         open_in_terminal: has_tmux,
         rewind: super::rewind::can_rewind(&session),
+        restart: can_restart,
     }))
 }
 
@@ -600,6 +611,9 @@ mod tests {
     #[path = "resume.rs"]
     mod resume;
 
+    #[path = "restart.rs"]
+    mod restart;
+
     #[path = "todos.rs"]
     mod todos;
 
@@ -786,6 +800,15 @@ mod tests {
                 return Err(super::super::rewind::SessionNotRewindableError.into());
             }
             Ok("fixture-fork-session".to_string())
+        }
+
+        fn restart_session(&self, _sessions_dir: &Path, session: &Session) -> Result<()> {
+            self.calls.lock().unwrap().push(json!({
+                "kind": "restart",
+                "sessionId": session.session_id,
+                "engine": session.engine,
+            }));
+            Ok(())
         }
         fn pane_current_command(&self, tmux_info: &TmuxInfo) -> Option<String> {
             self.calls.lock().unwrap().push(json!({
@@ -2272,6 +2295,7 @@ mod tests {
                         "interrupt": false,
                         "openInTerminal": true,
                         "rewind": false,
+                        "restart": true,
                     },
                     "calls": [],
                 }),
@@ -2325,6 +2349,7 @@ mod tests {
                     "interrupt": enabled,
                     "openInTerminal": true,
                     "rewind": matches!(status, SessionStatus::Stopped | SessionStatus::Paused),
+                    "restart": true,
                 },
                 "calls": [],
             }),
@@ -2385,6 +2410,7 @@ mod tests {
                 "interrupt": status == SessionStatus::Running,
                 "openInTerminal": has_pane,
                 "rewind": rewind_available,
+                "restart": status != SessionStatus::Ended && has_pane && !sweep_signaled,
             },
             "calls": [],
         });

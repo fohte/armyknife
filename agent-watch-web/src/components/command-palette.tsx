@@ -23,8 +23,10 @@ import {
   itemSubtitle,
   itemTitle,
 } from '#components/command-palette-item'
+import { RestartSessionConfirmation } from '#components/restart-session-confirmation'
 import { SessionRow } from '#components/session-row'
 import { useCopySessionId } from '#components/use-copy-session-id'
+import type { SessionOperation } from '#session-operation-types'
 import type { Session } from '#types'
 
 type CommandPaletteProps = {
@@ -34,9 +36,13 @@ type CommandPaletteProps = {
   initialQuery?: string
   initialScope?: PaletteScope
   initialActionItemId?: string
+  mobile?: boolean
   pendingFocusSessionId?: string | null
   onClose: () => void
   onCloseSession: (id: string) => void
+  onRestartSession: (
+    operation: Extract<SessionOperation, { type: 'restart' }>,
+  ) => void
   onOpenSession: (id: string) => void
   onOpenSessionBeside: (id: string) => void
   onLater: (id: string) => void
@@ -60,9 +66,11 @@ export function CommandPalette({
   initialQuery = '',
   initialScope = 'all',
   initialActionItemId,
+  mobile = false,
   pendingFocusSessionId = null,
   onClose,
   onCloseSession,
+  onRestartSession,
   onOpenSession,
   onOpenSessionBeside,
   onLater,
@@ -84,6 +92,8 @@ export function CommandPalette({
         }))[0] ?? null,
   )
   const [activeActionIndex, setActiveActionIndex] = useState(0)
+  const [restartConfirmationSession, setRestartConfirmationSession] =
+    useState<Session | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const groups = useMemo(
     () =>
@@ -184,6 +194,12 @@ export function CommandPalette({
         }
         setActionsFor(null)
         return
+      case 'restart':
+        if (actionsFor.type === 'session') {
+          setRestartConfirmationSession(actionsFor.session)
+        }
+        setActionsFor(null)
+        return
       case 'destination':
         activate(actionsFor)
         setActionsFor(null)
@@ -201,7 +217,35 @@ export function CommandPalette({
   }
 
   return (
-    <div className="command-palette-overlay" onMouseDown={onClose}>
+    <div
+      className="command-palette-overlay"
+      onMouseDown={(event) => {
+        if (
+          event.target instanceof Element &&
+          event.target.closest('.restart-session-confirmation') !== null
+        ) {
+          return
+        }
+        onClose()
+      }}
+    >
+      {restartConfirmationSession === null ? null : (
+        <RestartSessionConfirmation
+          mobile={mobile}
+          sessionTitle={restartConfirmationSession.title}
+          onCancel={() => {
+            setRestartConfirmationSession(null)
+          }}
+          onConfirm={() => {
+            onRestartSession({
+              type: 'restart',
+              sessionId: restartConfirmationSession.id,
+            })
+            setRestartConfirmationSession(null)
+            onClose()
+          }}
+        />
+      )}
       <section
         aria-label="Jump to"
         aria-modal="true"

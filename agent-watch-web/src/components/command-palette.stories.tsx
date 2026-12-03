@@ -35,6 +35,7 @@ const sessions: Session[] = [
     ],
     repo: 'example/web-app',
     branch: 'feature/notification-rollout',
+    engine: 'claude',
     canOpenInTerminal: true,
     project: 'notification refresh',
     parent: null,
@@ -135,6 +136,7 @@ const meta = {
     recentSessionIds: ['session-tests', 'session-docs'],
     onClose: () => undefined,
     onCloseSession: () => undefined,
+    onRestartSession: () => undefined,
     onOpenSession: () => undefined,
     onOpenSessionBeside: () => undefined,
     onLater: () => undefined,
@@ -162,7 +164,7 @@ export const TaskScopeShowsMatchingTasks: Story = {
 }
 
 export const BranchSearchShowsSessionActions: Story = {
-  name: 'A branch search shows its session action menu',
+  name: 'The supported session action menu offers Restart session',
   args: {
     initialQuery: 'feature/notification-rollout',
     initialActionItemId: 'session-review',

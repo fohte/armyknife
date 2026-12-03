@@ -481,6 +481,7 @@ function AppContent() {
           openWaitPalette,
           submitWaitForTargets,
           dispatchSessionOperation,
+          runSessionOperation,
           selectSession,
           orderedSessions,
           onBack: backToInbox,

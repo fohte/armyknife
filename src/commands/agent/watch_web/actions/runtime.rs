@@ -84,6 +84,14 @@ impl ActionRuntime for LiveActionRuntime {
         .map(|session| session.session_id)
     }
 
+    fn restart_session(&self, sessions_dir: &std::path::Path, session: &Session) -> Result<()> {
+        super::super::session_restart::restart_session(
+            sessions_dir,
+            session,
+            &super::super::session_restart::LiveHost,
+        )
+    }
+
     fn pane_current_command(&self, tmux_info: &TmuxInfo) -> Option<String> {
         crate::infra::tmux::get_pane_current_command_for_socket(
             tmux_info.socket_path.as_deref(),

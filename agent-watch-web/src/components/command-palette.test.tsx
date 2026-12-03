@@ -49,6 +49,7 @@ function renderPalette(
         recentSessionIds={[]}
         onClose={() => undefined}
         onCloseSession={() => undefined}
+        onRestartSession={() => undefined}
         onOpenSession={() => undefined}
         onOpenSessionBeside={() => undefined}
         onLater={() => undefined}
@@ -790,6 +791,49 @@ it('requests closing the highlighted session from its actions submenu', async ()
 
   expect(onCloseSession.mock.calls).toEqual([['session-alerts']])
 })
+
+it.each(['claude', 'codex'] as const)(
+  'confirms and requests restarting the highlighted %s session',
+  async (engine) => {
+    const onRestartSession =
+      vi.fn<
+        NonNullable<ComponentProps<typeof CommandPalette>['onRestartSession']>
+      >()
+    renderPalette({
+      sessions: [{ ...session, engine }],
+      initialActionItemId: session.id,
+      onRestartSession,
+    })
+
+    await vi.waitFor(() => {
+      if (container.querySelector('[role="menu"]') === null) {
+        throw new Error('Actions menu was not rendered')
+      }
+    })
+    await pressKeys(
+      '{ArrowDown}',
+      '{ArrowDown}',
+      '{ArrowDown}',
+      '{ArrowDown}',
+      '{ArrowDown}',
+      '{Enter}',
+    )
+    const confirmButton = document.body.querySelector<HTMLButtonElement>(
+      '.confirm-dialog-confirm',
+    )
+    if (confirmButton === null) {
+      throw new Error('Restart confirmation was not rendered')
+    }
+
+    await act(async () => {
+      await userEvent.click(confirmButton)
+    })
+
+    expect(onRestartSession.mock.calls).toEqual([
+      [{ type: 'restart', sessionId: session.id }],
+    ])
+  },
+)
 
 it('opens the highlighted session beside from the actions submenu', async () => {
   const onOpenSessionBeside = vi.fn<(id: string) => void>()

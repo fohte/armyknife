@@ -44,32 +44,7 @@ pub(super) struct LiveHost;
 
 impl Host for LiveHost {
     fn stop_agent(&self, session: &Session) -> Result<()> {
-        let Some(tmux_info) = session.tmux_info.as_ref() else {
-            bail!("session has no tmux pane");
-        };
-        let pane_pid =
-            tmux::get_pane_pid_for_socket(tmux_info.socket_path.as_deref(), &tmux_info.pane_id)?
-                .context("session pane is no longer available")?;
-        let snapshot = ProcessSnapshot::capture().context("could not inspect running processes")?;
-        let Some(agent_pid) = snapshot.find_self_or_descendant_by_command(
-            pane_pid,
-            session.engine.process_name(),
-            64,
-        ) else {
-            return Ok(());
-        };
-        if let Err(error) = LibcSignalSender.send(agent_pid, libc::SIGTERM)
-            && error.raw_os_error() != Some(libc::ESRCH)
-        {
-            return Err(error)
-                .with_context(|| format!("could not stop {:?} process", session.engine));
-        }
-        ensure!(
-            crate::infra::process::wait_for_process_exit(agent_pid, Duration::from_secs(5)),
-            "{:?} process did not exit after SIGTERM",
-            session.engine
-        );
-        Ok(())
+        stop_agent_with_policy(session, false)
     }
 
     fn rewind_claude_files(&self, session: &Session, message_id: &str) -> Result<()> {
@@ -112,6 +87,52 @@ impl Host for LiveHost {
             },
         )
     }
+}
+
+impl LiveHost {
+    pub(super) fn stop_agent_with_codex_graceful_quit(&self, session: &Session) -> Result<()> {
+        stop_agent_with_policy(session, true)
+    }
+}
+
+fn stop_agent_with_policy(session: &Session, graceful_codex_quit: bool) -> Result<()> {
+    let Some(tmux_info) = session.tmux_info.as_ref() else {
+        bail!("session has no tmux pane");
+    };
+    let pane_pid =
+        tmux::get_pane_pid_for_socket(tmux_info.socket_path.as_deref(), &tmux_info.pane_id)?
+            .context("session pane is no longer available")?;
+    let snapshot = ProcessSnapshot::capture().context("could not inspect running processes")?;
+    let Some(agent_pid) =
+        snapshot.find_self_or_descendant_by_command(pane_pid, session.engine.process_name(), 64)
+    else {
+        return Ok(());
+    };
+    if graceful_codex_quit && session.engine == Engine::Codex {
+        let graceful_quit = crate::commands::agent::signal::LibcSignalSender;
+        if matches!(
+            crate::commands::agent::graceful_quit::GracefulQuitRequester::request_and_wait(
+                &graceful_quit,
+                tmux_info.socket_path.as_deref(),
+                &tmux_info.pane_id,
+                agent_pid,
+            ),
+            Ok(true)
+        ) {
+            return Ok(());
+        }
+    }
+    if let Err(error) = LibcSignalSender.send(agent_pid, libc::SIGTERM)
+        && error.raw_os_error() != Some(libc::ESRCH)
+    {
+        return Err(error).with_context(|| format!("could not stop {:?} process", session.engine));
+    }
+    ensure!(
+        crate::infra::process::wait_for_process_exit(agent_pid, Duration::from_secs(5)),
+        "{:?} process did not exit after SIGTERM",
+        session.engine
+    );
+    Ok(())
 }
 
 fn respawn_pane_with_tmux(
