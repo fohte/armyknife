@@ -434,7 +434,7 @@ fn maps_released_names_to_their_original_sql() {
         .map(|name| {
             MIGRATION_ENTRIES
                 .iter()
-                .find(|migration| migration.name == **name)
+                .find(|migration| migration.name == *name)
                 .map(|migration| M::up(migration.sql))
         })
         .collect::<Option<Vec<_>>>();
