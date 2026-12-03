@@ -12,8 +12,9 @@ use crate::infra::tq::{TqChangeEvent, TqChangeResource, TqEvent};
 
 mod group_updates;
 mod resolution;
+pub(super) use resolution::sessions_for_task;
 pub(super) use resolution::target_views;
-use resolution::{failure_reason, sessions_for_task, wait_resolution};
+use resolution::{failure_reason, wait_resolution};
 
 pub(super) const CONTINUE_MESSAGE: &str = "The blockers are done. Continue with the task.";
 

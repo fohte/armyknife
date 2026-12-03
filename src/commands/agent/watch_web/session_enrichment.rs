@@ -13,6 +13,7 @@ use crate::infra::tq::TqGithubLink;
 mod cache;
 mod cache_refresh;
 mod task_metadata_fetch;
+mod task_metadata_wait;
 mod task_projects;
 mod task_pull_requests;
 mod tq_events;
@@ -88,6 +89,58 @@ pub(super) struct SessionEnrichmentCache {
 }
 
 impl SessionEnrichmentCache {
+    #[cfg(test)]
+    pub(super) fn with_session_tasks(
+        updates: EnrichmentUpdates,
+        session_tasks: HashMap<String, Vec<SessionTask>>,
+        failed_task_ids: HashSet<String>,
+        failed_session_link_ids: HashSet<String>,
+    ) -> Self {
+        let session_tasks = Arc::new(session_tasks);
+        let failed_task_ids = Arc::new(failed_task_ids);
+        let failed_session_link_ids = Arc::new(failed_session_link_ids);
+        let task_fetcher: TaskMetadataFetcher = Arc::new(
+            move |session_ids, _previous, refresh_plan| -> FetchFuture<SessionTaskMetadata> {
+                if session_ids
+                    .iter()
+                    .any(|session_id| failed_session_link_ids.contains(session_id))
+                {
+                    return Box::pin(async {
+                        Err("fixture session-task link refresh failed".to_owned())
+                    });
+                }
+                let links = session_ids
+                    .into_iter()
+                    .filter_map(|session_id| {
+                        session_tasks
+                            .get(&session_id)
+                            .cloned()
+                            .map(|tasks| (session_id, tasks))
+                    })
+                    .collect();
+                let task_details_refresh_failed = refresh_plan
+                    .task_ids
+                    .iter()
+                    .any(|task_id| failed_task_ids.contains(task_id));
+                Box::pin(async move {
+                    Ok(SessionTaskMetadata {
+                        links,
+                        task_details_refresh_failed,
+                        ..SessionTaskMetadata::default()
+                    })
+                })
+            },
+        );
+        let pull_request_fetcher: PullRequestFetcher =
+            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
+        Self::with_fetchers(
+            updates,
+            Duration::from_secs(1),
+            task_fetcher,
+            pull_request_fetcher,
+        )
+    }
+
     pub(super) fn new(updates: EnrichmentUpdates) -> Self {
         let task_fetcher: TaskMetadataFetcher = Arc::new(
             |session_ids, previous, refresh_plan| -> FetchFuture<SessionTaskMetadata> {

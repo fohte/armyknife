@@ -48,6 +48,8 @@ mod tests {
         });
         SessionView {
             is_archived: false,
+            is_closed: false,
+            is_sweep_signaled: false,
             row: super::super::SessionRowView {
                 id: id.to_string(),
                 engine: Engine::Claude,
