@@ -1,7 +1,6 @@
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use self_update::update::ReleaseUpdate;
 
 use crate::shared::command;
 
@@ -248,7 +247,10 @@ mod tests {
                 .await
                 .expect("latest release request should complete")
                 .expect("latest release should be resolved");
-        let requests = server.received_requests().await;
+        let requests = server
+            .received_requests()
+            .await
+            .expect("the request should be captured");
         let actual_requests = requests
             .iter()
             .map(|request| {
