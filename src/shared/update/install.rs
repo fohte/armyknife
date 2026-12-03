@@ -212,7 +212,7 @@ fn switch_to_kept_locked(root: &Path, version: &str) -> Result<()> {
         &current_exe,
         root,
         &current_version,
-        &version,
+        version,
         ActivationOptions {
             explicit_target: true,
             force: false,
