@@ -312,6 +312,7 @@ mod tests {
                 session database: ok
                 Error: configuration check failed: unknown key
             "}
+            .trim_end()
             .to_string()),
         );
     }
