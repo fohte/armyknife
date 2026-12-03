@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1102](https://github.com/fohte/armyknife/compare/v0.1.1101...v0.1.1102) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent/sweep:** preserve post-merge waits ([#2669](https://github.com/fohte/armyknife/issues/2669)) ([e7f5190](https://github.com/fohte/armyknife/commit/e7f5190c30eefe4323f59f781e9c99069d47fd03))
+
 ## [0.1.1101](https://github.com/fohte/armyknife/compare/v0.1.1100...v0.1.1101) (2026-12-03)
 
 
