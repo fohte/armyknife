@@ -1,7 +1,5 @@
 use std::path::Path;
 
-use anyhow::Result;
-
 use crate::commands::agent::types::{ChildLaunchPermission, HookInput, Session};
 use crate::shared::config::AgentConfig;
 use crate::shared::sanitize::strip_angle_brackets;
@@ -39,15 +37,15 @@ pub(super) fn notify_if_failed(
     sessions_dir: &Path,
     agent_config: &AgentConfig,
     mut notify: impl FnMut(&str, &str),
-) -> Result<bool> {
+) -> bool {
     if agent_id.is_some() {
-        return Ok(false);
+        return false;
     }
     let Some(parent_session_id) = session.ancestor_session_ids.last() else {
-        return Ok(false);
+        return false;
     };
     if session.child_launch != ChildLaunchPermission::Deny {
-        return Ok(false);
+        return false;
     }
     let Some(template) = agent_config.failed_stop_notification.as_deref() else {
         tracing::info!(
@@ -56,23 +54,29 @@ pub(super) fn notify_if_failed(
             parent_session = %parent_session_id,
             reason = "template_unconfigured",
         );
-        return Ok(false);
+        return false;
     };
 
     let message = template
         .replace("{session_id}", &strip_angle_brackets(&session.session_id))
         .replace("{error}", &strip_angle_brackets(error));
     // Prevent the delayed unreported-stop worker from notifying about the same failure.
-    store::clear_deferred_stop(sessions_dir, &session.session_id)?;
+    if let Err(error) = store::clear_deferred_stop(sessions_dir, &session.session_id) {
+        tracing::warn!(
+            session = %session.session_id,
+            error = %format!("{error:#}"),
+            "failed to clear deferred-stop record before sending failure notification",
+        );
+    }
     notify(parent_session_id, &message);
-    Ok(true)
+    true
 }
 
 pub(super) fn notify_codex_failed_session(
     session: &Session,
     sessions_dir: &Path,
     agent_config: &AgentConfig,
-) -> Result<bool> {
+) -> bool {
     let error = session
         .last_message
         .as_deref()

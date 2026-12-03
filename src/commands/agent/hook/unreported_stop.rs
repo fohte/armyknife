@@ -246,8 +246,7 @@ mod tests {
             sessions_dir.path(),
             &failed_config(Some(FAILED_TEMPLATE)),
             |recipient, message| calls.push((recipient.to_string(), message.to_string())),
-        )
-        .unwrap();
+        );
 
         assert_eq!(
             (notified, calls),
@@ -278,8 +277,7 @@ mod tests {
             sessions_dir.path(),
             &failed_config(None),
             |recipient, message| calls.push((recipient.to_string(), message.to_string())),
-        )
-        .unwrap();
+        );
 
         assert_eq!((notified, calls), (false, Vec::<(String, String)>::new()));
     }
@@ -295,8 +293,7 @@ mod tests {
             sessions_dir.path(),
             &failed_config(Some(FAILED_TEMPLATE)),
             |recipient, message| calls.push((recipient.to_string(), message.to_string())),
-        )
-        .unwrap();
+        );
 
         assert_eq!((notified, calls), (false, Vec::<(String, String)>::new()));
     }
@@ -315,8 +312,7 @@ mod tests {
             sessions_dir.path(),
             &failed_config(Some(FAILED_TEMPLATE)),
             |recipient, message| calls.push((recipient.to_string(), message.to_string())),
-        )
-        .unwrap();
+        );
         let deferred = take_mature_deferred_stops(
             sessions_dir.path(),
             at(9, 31),
@@ -339,6 +335,38 @@ mod tests {
                     .to_string(),
                 )],
                 Vec::new(),
+            ),
+        );
+    }
+
+    #[test]
+    fn still_notifies_when_deferred_stop_cleanup_fails(sessions_dir: TempDir) {
+        let mut session = delegate_session(Engine::Claude, "fixture-delegate", "fixture-parent");
+        session.session_id = "fictional/invalid".to_string();
+        let mut calls = Vec::new();
+        let notified = failed_stop_notification::notify_if_failed(
+            &session,
+            None,
+            "Synthetic request failure.",
+            sessions_dir.path(),
+            &failed_config(Some(FAILED_TEMPLATE)),
+            |recipient, message| calls.push((recipient.to_string(), message.to_string())),
+        );
+
+        assert_eq!(
+            (notified, calls),
+            (
+                true,
+                vec![(
+                    "fixture-parent".to_string(),
+                    indoc! {"
+                        <failed-stop>
+                        Session: fictional/invalid
+                        Error: Synthetic request failure.
+                        </failed-stop>"
+                    }
+                    .to_string(),
+                )],
             ),
         );
     }
@@ -377,7 +405,7 @@ mod tests {
                     sessions_dir,
                     &failed_config(Some(FAILED_TEMPLATE)),
                     |recipient, message| calls.push((recipient.to_string(), message.to_string())),
-                )?;
+                );
                 Ok(())
             },
         )

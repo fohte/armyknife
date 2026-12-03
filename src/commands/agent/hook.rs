@@ -523,7 +523,7 @@ fn process_hook_event_impl_with_env(
                     sessions_dir,
                     &agent_config,
                     &mut send,
-                )?;
+                );
                 Ok(())
             } else {
                 unreported_stop::notify_if_unreported(
