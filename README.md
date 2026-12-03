@@ -1491,7 +1491,7 @@ false
 
 ## Release
 
-Releases are automated with release-please. The [release workflow](.github/workflows/release-please.yml) creates or updates a release PR on pushes to `master` and automatically merges it. Merging the release PR creates a GitHub release; build jobs upload the pre-built binaries afterward.
+Releases are automated with release-please. The [release workflow](.github/workflows/release-please.yml) waits for the default branch's Test workflow to succeed before creating or updating a release PR, then automatically merges it. Build jobs upload the pre-built binaries only when Test succeeds for the tagged commit, including manually requested asset re-uploads.
 
 After the release PR is merged and the GitHub release has been created, run `a update`. You do not need to wait for the binaries to finish uploading: `a update` retries while your platform's asset is being uploaded. See [`a update`](#a-update) for retry timing.
 
