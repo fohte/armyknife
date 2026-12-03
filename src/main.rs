@@ -7,7 +7,7 @@ use clap::{CommandFactory, Parser};
 use clap_complete::aot::generate;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-static PANIC_RECORDED: AtomicBool = AtomicBool::new(false);
+static PROCESS_FAILURE_RECORDED: AtomicBool = AtomicBool::new(false);
 
 #[tokio::main]
 async fn main() {
@@ -16,7 +16,7 @@ async fn main() {
     match run().await {
         Ok((mode, track_exit)) => {
             if track_exit {
-                record_exit_mode(&mode);
+                record_successful_exit();
             }
             match mode {
                 ExitMode::Immediate => std::process::exit(0),
@@ -27,7 +27,9 @@ async fn main() {
         Err(e) => {
             eprintln!("Error: {e:?}");
             let error = format!("{e:#}");
-            shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), Some(&error));
+            if should_record_process_failure(&PROCESS_FAILURE_RECORDED) {
+                shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), Some(&error));
+            }
             std::process::exit(1);
         }
     }
@@ -48,27 +50,19 @@ fn install_panic_hook() {
             })
             .unwrap_or("non-string panic payload");
         let error = format!("panic: {message}");
-        if should_record_panic(&PANIC_RECORDED) {
+        if should_record_process_failure(&PROCESS_FAILURE_RECORDED) {
             shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), Some(&error));
         }
         previous_hook(panic_info);
     }));
 }
 
-fn should_record_panic(recorded: &AtomicBool) -> bool {
+fn should_record_process_failure(recorded: &AtomicBool) -> bool {
     !recorded.swap(true, Ordering::Relaxed)
 }
 
-fn record_exit_mode(mode: &ExitMode) {
-    let error = exit_error(mode);
-    shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), error.as_deref());
-}
-
-fn exit_error(mode: &ExitMode) -> Option<String> {
-    match mode {
-        ExitMode::ImmediateWithCode(_) => None,
-        ExitMode::RuntimeShutdown | ExitMode::Immediate => None,
-    }
+fn record_successful_exit() {
+    shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), None);
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -150,8 +144,8 @@ async fn run() -> Result<(ExitMode, bool)> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Cli, Commands, ExitMode, exit_error, exit_mode, should_auto_update_for_build,
-        should_record_panic,
+        Cli, Commands, ExitMode, exit_mode, should_auto_update_for_build,
+        should_record_process_failure,
     };
     use armyknife::commands::agent::{AgentCommands, WatchArgs};
     use clap::Parser;
@@ -174,27 +168,14 @@ mod tests {
         assert_eq!(exit_mode(&command), expected);
     }
 
-    #[rstest]
-    #[case::normal_shutdown(ExitMode::RuntimeShutdown, None)]
-    #[case::immediate_success(ExitMode::Immediate, None)]
-    #[case::immediate_zero_code(ExitMode::ImmediateWithCode(0), None)]
-    #[case::immediate_failure_code(ExitMode::ImmediateWithCode(1), None)]
-    #[case::immediate_special_code(ExitMode::ImmediateWithCode(2), None)]
-    fn classifies_immediate_exit_codes_as_successes(
-        #[case] mode: ExitMode,
-        #[case] expected_error: Option<String>,
-    ) {
-        assert_eq!(exit_error(&mode), expected_error);
-    }
-
     #[test]
-    fn records_only_the_first_panic_in_a_process() {
+    fn records_only_the_first_failure_in_a_process() {
         let recorded = AtomicBool::new(false);
 
         assert_eq!(
             (
-                should_record_panic(&recorded),
-                should_record_panic(&recorded),
+                should_record_process_failure(&recorded),
+                should_record_process_failure(&recorded),
             ),
             (true, false),
         );
