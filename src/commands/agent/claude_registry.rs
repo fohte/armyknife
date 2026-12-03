@@ -163,7 +163,7 @@ pub(crate) fn session_id_for_pid(pid: u32) -> Option<String> {
 }
 
 /// Returns the session ID for a live Claude process only when the registry
-/// entry's process start time agrees with the operating system's PID identity.
+/// timestamp is consistent with the operating system's PID start time.
 pub(crate) fn session_id_for_live_pid(pid: u32) -> Option<String> {
     let home = crate::shared::dirs::home_dir()?;
     let resolution =
@@ -220,13 +220,14 @@ fn registry_start_matches_process(
     else {
         return false;
     };
-    let Some(earliest) = registry_started_at.checked_sub_signed(resolution) else {
+    let Some(earliest) = process_started_at.checked_sub_signed(resolution) else {
         return false;
     };
-    let Some(latest) = registry_started_at.checked_add_signed(resolution) else {
+    // Claude writes its per-process registry after the process has started.
+    let Some(latest) = process_started_at.checked_add_signed(TimeDelta::seconds(30)) else {
         return false;
     };
-    (earliest..=latest).contains(&process_started_at)
+    (earliest..=latest).contains(&registry_started_at)
 }
 
 fn has_remote_control_in(home: &Path, pid: u32) -> anyhow::Result<bool> {
@@ -301,14 +302,19 @@ mod tests {
     }
 
     #[rstest]
-    #[case::matching_pid_and_start_time(
-        r#"{"pid":111,"sessionId":"session-alpha","startedAt":1700000000000}"#,
+    #[case::registry_written_after_process_start(
+        r#"{"pid":111,"sessionId":"session-alpha","startedAt":1700000012000}"#,
         Some(1_700_000_000_000),
         Some("session-alpha")
     )]
-    #[case::stale_registry_pid_start(
-        r#"{"pid":111,"sessionId":"session-alpha","startedAt":1700000000000}"#,
-        Some(1_700_000_000_002),
+    #[case::registry_written_too_long_after_process_start(
+        r#"{"pid":111,"sessionId":"session-alpha","startedAt":1700000031000}"#,
+        Some(1_700_000_000_000),
+        None
+    )]
+    #[case::registry_precedes_process_start(
+        r#"{"pid":111,"sessionId":"session-alpha","startedAt":1699999999998}"#,
+        Some(1_700_000_000_000),
         None
     )]
     #[case::missing_registry_start_time(
@@ -317,7 +323,7 @@ mod tests {
         None
     )]
     #[case::process_start_time_unavailable(
-        r#"{"pid":111,"sessionId":"session-alpha","startedAt":1700000000000}"#,
+        r#"{"pid":111,"sessionId":"session-alpha","startedAt":1700000012000}"#,
         None,
         None
     )]
