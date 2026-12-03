@@ -46,7 +46,7 @@ indoc = "=2.0.8"
 lazy-regex = "=3.6.2"
 libc = "=0.2.191"
 memchr = "=2.8.3"
-regex = "=1.13.1"
+regex = "=1.13.2"
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
 zstd = "=0.14.4"
 rusqlite_migration = "=2.9.0"
