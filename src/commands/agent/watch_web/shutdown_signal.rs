@@ -74,19 +74,28 @@ mod tests {
 
     use super::{process_shutdown_signal_with, register_signal_if_allowed};
 
-    #[test]
-    fn leaves_ignored_shutdown_signals_unregistered() {
+    #[rstest]
+    #[case::ignored(false, Ok(None), 0)]
+    #[case::allowed(true, Ok(Some("registered")), 1)]
+    fn registers_only_allowed_shutdown_signals(
+        #[case] allowed: bool,
+        #[case] expected: Result<Option<&str>, ()>,
+        #[case] expected_attempts: usize,
+    ) {
         let mut registration_attempts = 0;
         let actual = register_signal_if_allowed(
             libc::SIGINT,
-            |_| false,
+            |_| allowed,
             || {
                 registration_attempts += 1;
-                Ok::<_, ()>(())
+                Ok::<_, ()>("registered")
             },
         );
 
-        assert_eq!((actual, registration_attempts), (Ok(None), 0));
+        assert_eq!(
+            (actual, registration_attempts),
+            (expected, expected_attempts)
+        );
     }
 
     #[cfg(unix)]
