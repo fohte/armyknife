@@ -76,7 +76,7 @@ pub fn armyknife_state_dir_or(fallback_base_dir: PathBuf) -> PathBuf {
         .unwrap_or_else(|| armyknife_data_dir(fallback_base_dir, is_release_build()))
 }
 
-const fn is_release_build() -> bool {
+pub const fn is_release_build() -> bool {
     matches!(option_env!("ARMYKNIFE_RELEASE_BUILD"), Some("1"))
 }
 
@@ -108,6 +108,61 @@ mod tests {
         assert_eq!(
             armyknife_data_dir(PathBuf::from("/example/state"), release_build),
             PathBuf::from(expected),
+        );
+    }
+
+    #[test]
+    fn armyknife_data_directories_use_the_current_build_profile() {
+        let profile_dir = if is_release_build() {
+            "armyknife"
+        } else {
+            "armyknife-dev"
+        };
+
+        temp_env::with_vars(
+            [
+                ("HOME", Some("/example/home")),
+                ("XDG_CACHE_HOME", Some("/example/cache")),
+                ("XDG_STATE_HOME", Some("/example/state")),
+            ],
+            || {
+                assert_eq!(
+                    (armyknife_cache_dir(), armyknife_state_dir()),
+                    (
+                        Some(PathBuf::from("/example/cache").join(profile_dir)),
+                        state_dir().map(|dir| dir.join(profile_dir)),
+                    ),
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn armyknife_data_directory_fallbacks_use_the_current_build_profile() {
+        let profile_dir = if is_release_build() {
+            "armyknife"
+        } else {
+            "armyknife-dev"
+        };
+
+        temp_env::with_vars(
+            [
+                ("HOME", None::<&str>),
+                ("XDG_CACHE_HOME", None),
+                ("XDG_STATE_HOME", None),
+            ],
+            || {
+                assert_eq!(
+                    (
+                        armyknife_cache_dir_or(PathBuf::from("/example/cache")),
+                        armyknife_state_dir_or(PathBuf::from("/example/state")),
+                    ),
+                    (
+                        PathBuf::from("/example/cache").join(profile_dir),
+                        PathBuf::from("/example/state").join(profile_dir),
+                    ),
+                );
+            },
         );
     }
 

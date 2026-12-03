@@ -198,7 +198,7 @@ When a review command runs inside tmux, the editor opens in a floating pane over
 
 Update to the latest version.
 
-The CLI automatically checks for updates and prompts you to update when a new version is available.
+Release builds automatically check for updates and prompt you to update when a new version is available.
 
 When a release asset for a published target is still uploading, `a update` retries every 10 seconds with an authenticated GitHub token or every 60 seconds anonymously, for up to 30 minutes.
 

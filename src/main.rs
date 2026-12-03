@@ -35,7 +35,7 @@ fn exit_mode(command: &Commands) -> ExitMode {
 }
 
 fn should_auto_update(command: &Commands) -> bool {
-    should_auto_update_for_build(command, option_env!("ARMYKNIFE_RELEASE_BUILD") == Some("1"))
+    should_auto_update_for_build(command, shared::dirs::is_release_build())
 }
 
 fn should_auto_update_for_build(command: &Commands, release_build: bool) -> bool {
@@ -108,6 +108,7 @@ mod tests {
     #[case::release_config_command(&["a", "config", "get", "sample"], true, true)]
     #[case::development_config_command(&["a", "config", "get", "sample"], false, false)]
     #[case::release_agent_hook(&["a", "agent", "hook", "stop"], true, false)]
+    #[case::release_update_command(&["a", "update"], true, false)]
     #[case::development_update_command(&["a", "update"], false, false)]
     fn test_should_auto_update(
         #[case] argv: &[&str],
