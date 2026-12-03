@@ -206,7 +206,7 @@ a update --to <version>
 
 Releases that predate `doctor --self-check` are refused. `--force` is accepted only with an explicit `--to <version>` and skips the self-check entirely, including when the check would fail. Use it only when an emergency rollback must proceed despite the check.
 
-Release builds automatically install available updates after the same check succeeds.
+Release builds automatically install available updates after the same check succeeds. After a release or automatic update, armyknife tracks the new version for 24 hours. Three consecutive `a` process failures or panics trigger a background rollback to the previous kept version after its self-check passes. The failing command, including hooks, does not wait for the rollback. Armyknife then creates a tq task labeled `alert/armyknife` with the failed version, restored version, and last error. This behavior is disabled in non-release builds.
 
 When a release asset for a published target is still uploading, `a update` retries every 10 seconds with an authenticated GitHub token or every 60 seconds anonymously, for up to 30 minutes.
 

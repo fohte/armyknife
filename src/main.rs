@@ -9,15 +9,54 @@ use clap_complete::aot::generate;
 #[tokio::main]
 async fn main() {
     shared::log::init();
+    install_panic_hook();
     match run().await {
-        Ok(ExitMode::Immediate) => std::process::exit(0),
-        Ok(ExitMode::ImmediateWithCode(code)) => std::process::exit(code),
-        Ok(ExitMode::RuntimeShutdown) => {}
+        Ok((mode, track_exit)) => {
+            if track_exit {
+                record_exit_mode(&mode);
+            }
+            match mode {
+                ExitMode::Immediate => std::process::exit(0),
+                ExitMode::ImmediateWithCode(code) => std::process::exit(code),
+                ExitMode::RuntimeShutdown => {}
+            }
+        }
         Err(e) => {
             eprintln!("Error: {e:?}");
+            shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), Some(&format!("{e:#}")));
             std::process::exit(1);
         }
     }
+}
+
+fn install_panic_hook() {
+    let previous_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic_info| {
+        let message = panic_info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| {
+                panic_info
+                    .payload()
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+            })
+            .unwrap_or("non-string panic payload");
+        let error = format!("panic: {message}");
+        shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), Some(&error));
+        previous_hook(panic_info);
+    }));
+}
+
+fn record_exit_mode(mode: &ExitMode) {
+    let error = match mode {
+        ExitMode::ImmediateWithCode(code) if *code != 0 => {
+            Some(format!("command exited with status {code}"))
+        }
+        _ => None,
+    };
+    shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), error.as_deref());
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -43,6 +82,7 @@ fn should_auto_update_for_build(command: &Commands, release_build: bool) -> bool
         && !matches!(
             command,
             Commands::Update(_)
+                | Commands::RollbackWorker
                 | Commands::Completions { .. }
                 | Commands::Doctor(_)
                 | Commands::Agent(AgentCommands::Current(_))
@@ -53,9 +93,17 @@ fn should_auto_update_for_build(command: &Commands, release_build: bool) -> bool
         )
 }
 
-async fn run() -> Result<ExitMode> {
-    let Cli { command } = Cli::parse();
+async fn run() -> Result<(ExitMode, bool)> {
+    let Cli { command } = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => {
+            let failure = error.use_stderr().then(|| error.to_string());
+            shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), failure.as_deref());
+            error.exit();
+        }
+    };
     let exit_mode = exit_mode(&command);
+    let track_exit = !matches!(&command, Commands::RollbackWorker);
 
     if should_auto_update(&command) {
         // Avoid running the updater twice when `a update` was requested,
@@ -69,7 +117,7 @@ async fn run() -> Result<ExitMode> {
     match command {
         Commands::Agent(agent_cmd) => {
             if let Some(code) = agent_cmd.run().await? {
-                return Ok(ExitMode::ImmediateWithCode(code));
+                return Ok((ExitMode::ImmediateWithCode(code), track_exit));
             }
         }
         Commands::Ai(ai_cmd) => ai_cmd.run().await?,
@@ -78,13 +126,14 @@ async fn run() -> Result<ExitMode> {
         Commands::Gh(gh_cmd) => gh_cmd.run().await?,
         Commands::NameBranch(args) => args.run()?,
         Commands::Update(args) => update::do_update(&args)?,
+        Commands::RollbackWorker => update::run_rollback_worker(),
         Commands::Completions { shell } => {
             let mut cmd = Cli::command();
             generate(shell, &mut cmd, "a", &mut std::io::stdout());
         }
     }
 
-    Ok(exit_mode)
+    Ok((exit_mode, track_exit))
 }
 
 #[cfg(test)]
@@ -115,6 +164,7 @@ mod tests {
     #[case::development_config_command(&["a", "config", "get", "sample"], false, false)]
     #[case::release_agent_hook(&["a", "agent", "hook", "stop"], true, false)]
     #[case::release_update_command(&["a", "update"], true, false)]
+    #[case::release_rollback_worker(&["a", "rollback-worker"], true, false)]
     #[case::development_update_command(&["a", "update"], false, false)]
     fn test_should_auto_update(
         #[case] argv: &[&str],

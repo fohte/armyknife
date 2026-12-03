@@ -1,6 +1,7 @@
 mod auto;
 mod install;
 mod release;
+mod rollback;
 mod self_check;
 mod versions;
 
@@ -8,6 +9,14 @@ pub use install::switch_to_kept;
 
 pub async fn auto_update() {
     auto::auto_update().await;
+}
+
+pub fn record_process_exit(version: &str, error: Option<&str>) {
+    rollback::record_process_exit(version, error);
+}
+
+pub fn run_rollback_worker() {
+    rollback::run_worker();
 }
 
 pub fn do_update(args: &crate::cli::UpdateArgs) -> anyhow::Result<()> {

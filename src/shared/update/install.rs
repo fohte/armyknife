@@ -83,6 +83,7 @@ pub(super) fn do_update(args: &UpdateArgs) -> Result<()> {
         },
     )?;
     if switched {
+        super::rollback::track_update(&current_version, &target_version);
         println!("Updated to version {target_version}!");
     } else {
         println!("Already running version {current_version}.");
@@ -133,6 +134,7 @@ pub(super) fn install_latest_silently() -> Result<Option<String>> {
     match release::suppress_auto_update_error(update_result)? {
         Some(true) => {
             clear_rejected_version(&root);
+            super::rollback::track_update(&current_version, &target_version);
             Ok(Some(target_version))
         }
         Some(false) | None => Ok(None),
@@ -144,12 +146,34 @@ pub fn switch_to_kept(version: &str) -> Result<()> {
     let version = validate_version(version)?.to_owned();
     let root = versions_dir()?;
     let _lock = UpdateLock::acquire(&root)?;
+    switch_to_kept_locked(&root, &version)?;
+    println!("Switched to version {version}.");
+    Ok(())
+}
+
+pub(super) fn switch_to_kept_and_reject(
+    version: &str,
+    rejected_version: &str,
+) -> Result<Option<Result<()>>> {
+    let version = validate_version(version)?.to_owned();
+    let rejected_version = validate_version(rejected_version)?.to_owned();
+    let root = versions_dir()?;
+    let _lock = UpdateLock::acquire(&root)?;
+    let current_version = installed_version(&std::env::current_exe()?)?;
+    if current_version != rejected_version {
+        return Ok(None);
+    }
+    switch_to_kept_locked(&root, &version)?;
+    Ok(Some(write_rejected_version(&root, &rejected_version)))
+}
+
+fn switch_to_kept_locked(root: &Path, version: &str) -> Result<()> {
     let current_exe = std::env::current_exe()?;
     let current_version = installed_version(&current_exe)?;
     if version == current_version {
         return Ok(());
     }
-    let candidate = versioned_binary_path(&root, &version)?;
+    let candidate = versioned_binary_path(root, version)?;
     anyhow::ensure!(
         candidate.is_file(),
         "version {version} is not kept; use `a update --to {version}` to download it"
@@ -157,7 +181,7 @@ pub fn switch_to_kept(version: &str) -> Result<()> {
     activate_candidate(
         &candidate,
         &current_exe,
-        &root,
+        root,
         &current_version,
         &version,
         ActivationOptions {
@@ -166,7 +190,6 @@ pub fn switch_to_kept(version: &str) -> Result<()> {
             candidate_downloaded: false,
         },
     )?;
-    println!("Switched to version {version}.");
     Ok(())
 }
 
