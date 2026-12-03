@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::EnrichmentUpdates;
 use crate::commands::agent::tq_session_tasks::SessionTask;
-use crate::commands::agent::types::{Session, SessionStatus};
+use crate::commands::agent::types::{Engine, Session, SessionStatus};
 use crate::infra::github::{PrNumberQuery, PrProgressInfo, PrState};
 use crate::infra::tq::TqGithubLink;
 
@@ -84,6 +84,7 @@ pub(super) struct SessionEnrichmentCache {
     pull_request_fetcher: PullRequestFetcher,
     session_pr_snapshots: Arc<tokio::sync::Mutex<HashMap<String, SessionPrSnapshot>>>,
     pending_tq_refresh: Arc<std::sync::Mutex<Option<TqRefreshPlan>>>,
+    requested_session_engines: Arc<std::sync::Mutex<HashMap<String, Engine>>>,
 }
 
 impl SessionEnrichmentCache {
@@ -151,6 +152,7 @@ impl SessionEnrichmentCache {
             pull_request_fetcher,
             session_pr_snapshots: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             pending_tq_refresh: Arc::new(std::sync::Mutex::new(None)),
+            requested_session_engines: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
     }
 
@@ -175,6 +177,22 @@ impl SessionEnrichmentCache {
                     .chain(session.ancestor_session_ids.iter().cloned())
             })
             .collect::<HashSet<_>>();
+        {
+            let mut requested_engines = self
+                .requested_session_engines
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for session in sessions {
+                requested_engines.insert(session.session_id.clone(), session.engine);
+                requested_engines.extend(
+                    session
+                        .ancestor_session_ids
+                        .iter()
+                        .cloned()
+                        .map(|session_id| (session_id, session.engine)),
+                );
+            }
+        }
         let current_session_ids = session_ids.clone();
         let requested_session_ids = session_ids;
         let fetcher = Arc::clone(&self.task_fetcher);
@@ -295,6 +313,19 @@ impl SessionEnrichmentCache {
             )
             .await
             .0;
+        let requested_session_ids = self
+            .tq
+            .state
+            .lock()
+            .await
+            .last_requested
+            .keys()
+            .cloned()
+            .collect::<HashSet<_>>();
+        self.requested_session_engines
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|session_id, _| requested_session_ids.contains(session_id));
         let task_ids = metadata
             .links
             .values()

@@ -177,6 +177,7 @@ where
         state.generation = state.generation.wrapping_add(1);
         if stop_ttl {
             state.cache_ttl = None;
+            state.failed_retry_after = None;
         }
     }
 

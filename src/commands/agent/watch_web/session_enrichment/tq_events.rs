@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
-use crate::infra::tq::{TqChangeEvent, TqChangeResource, TqEvent};
+use crate::commands::agent::types::Engine;
+use crate::infra::tq::{TqChangeEvent, TqChangeResource, TqEvent, TqSessionProvider};
 
 use super::task_metadata_fetch::{TqRefreshPlan, task_ids_from_tq_event};
 use super::{SessionEnrichmentCache, SessionTaskMetadata};
@@ -42,33 +43,76 @@ impl SessionEnrichmentCache {
                         .cloned()
                         .collect::<HashSet<_>>()
                 };
-                let (linked_task_ids, linked_session_ids, requested_session_ids) = {
+                let event_session_ids = event.provider_session_ids.as_ref().map(|session_ids| {
+                    let requested_engines = self
+                        .requested_session_engines
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    session_ids
+                        .iter()
+                        .filter(|session_id| {
+                            let engine = match session_id.provider {
+                                TqSessionProvider::ClaudeCode => Engine::Claude,
+                                TqSessionProvider::Codex => Engine::Codex,
+                            };
+                            requested_engines.get(&session_id.session_id) == Some(&engine)
+                        })
+                        .map(|session_id| session_id.session_id.clone())
+                        .collect::<HashSet<_>>()
+                });
+                let (
+                    linked_task_ids,
+                    linked_session_ids,
+                    requested_session_ids,
+                    cached_session_task_ids,
+                ) = {
                     let state = self.tq.state.lock().await;
                     let (linked_task_ids, linked_session_ids) =
                         cached_task_scope(&state.value, &event_task_ids);
                     let requested_session_ids = state.last_requested.keys().cloned().collect();
-                    (linked_task_ids, linked_session_ids, requested_session_ids)
+                    let cached_session_task_ids = event_session_ids
+                        .as_ref()
+                        .map(|session_ids| cached_task_ids_for_sessions(&state.value, session_ids))
+                        .unwrap_or_default();
+                    (
+                        linked_task_ids,
+                        linked_session_ids,
+                        requested_session_ids,
+                        cached_session_task_ids,
+                    )
                 };
                 let mut should_notify = false;
-                let refresh_requested_session_links =
-                    !event_task_ids.is_empty() && !event_task_ids.is_subset(&linked_task_ids);
-                let refresh_all_requested_sessions = event_task_ids.is_empty()
+                let refresh_requested_session_links = event.provider_session_ids.is_none()
+                    && !event_task_ids.is_empty()
+                    && !event_task_ids.is_subset(&linked_task_ids);
+                let refresh_all_requested_sessions = event.provider_session_ids.is_none()
+                    && event_task_ids.is_empty()
                     && matches!(
                         event.resource,
                         TqChangeResource::Task | TqChangeResource::Github
                     );
-                let session_ids =
-                    if refresh_requested_session_links || refresh_all_requested_sessions {
-                        requested_session_ids
-                    } else {
-                        linked_session_ids
-                    };
+                let session_ids = if let Some(event_session_ids) = event_session_ids {
+                    let mut session_ids = linked_session_ids;
+                    session_ids.extend(
+                        event_session_ids
+                            .intersection(&requested_session_ids)
+                            .cloned(),
+                    );
+                    session_ids
+                } else if refresh_requested_session_links || refresh_all_requested_sessions {
+                    requested_session_ids
+                } else {
+                    linked_session_ids
+                };
                 if !session_ids.is_empty() {
                     let mut plan = TqRefreshPlan::default();
                     plan.include_event(event);
                     plan.refresh_requested_session_links = refresh_requested_session_links;
+                    if event.provider_session_ids.is_some() {
+                        plan.task_ids.extend(cached_session_task_ids);
+                    }
                     if !refresh_requested_session_links {
-                        plan.task_ids = linked_task_ids;
+                        plan.task_ids.extend(linked_task_ids);
                     }
                     self.tq
                         .invalidate_keys_with_owned(session_ids, |session_ids| {
@@ -163,6 +207,18 @@ fn cached_task_scope(
     (linked_task_ids, session_ids)
 }
 
+fn cached_task_ids_for_sessions(
+    metadata: &SessionTaskMetadata,
+    session_ids: &HashSet<String>,
+) -> HashSet<String> {
+    session_ids
+        .iter()
+        .filter_map(|session_id| metadata.links.get(session_id))
+        .flatten()
+        .map(|task| task.task_id.clone())
+        .collect()
+}
+
 fn sessions_linked_to_project(
     metadata: &SessionTaskMetadata,
     project_id: Option<&str>,
@@ -198,7 +254,9 @@ mod tests {
     };
     use crate::commands::agent::types::Session;
     use crate::commands::agent::watch_web::blockers::{SessionBlockerState, blocker_from_target};
-    use crate::infra::tq::{TqChangeEvent, TqChangeResource, TqEvent};
+    use crate::infra::tq::{
+        TqChangeEvent, TqChangeResource, TqEvent, TqProviderSessionId, TqSessionProvider,
+    };
     use rstest::{fixture, rstest};
     use std::collections::{HashMap, HashSet};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -211,6 +269,7 @@ mod tests {
             id: Some("task-sample".to_string()),
             origin: None,
             task_ids: Some(vec!["task-sample".to_string()]),
+            provider_session_ids: None,
         })
     }
 
@@ -390,6 +449,7 @@ mod tests {
                 id: Some("task-a".to_string()),
                 origin: None,
                 task_ids: Some(vec!["task-b".to_string()]),
+                provider_session_ids: None,
             }))
             .await;
         let _ = receiver.changed().await;
@@ -461,6 +521,7 @@ mod tests {
                 id: Some("task-a".to_string()),
                 origin: None,
                 task_ids: None,
+                provider_session_ids: None,
             }))
             .await;
         let _ = receiver.changed().await;
@@ -540,6 +601,7 @@ mod tests {
                 id: Some("task-a".to_string()),
                 origin: None,
                 task_ids: None,
+                provider_session_ids: None,
             }))
             .await;
         let _ = receiver.changed().await;
@@ -607,6 +669,7 @@ mod tests {
                 id: Some(task_id.clone()),
                 origin: None,
                 task_ids: None,
+                provider_session_ids: None,
             }))
             .await;
         let _ = receiver.changed().await;
@@ -647,6 +710,7 @@ mod tests {
         id: None,
         origin: None,
         task_ids: None,
+        provider_session_ids: None,
     }), true)]
     #[case::project(tq_change(TqChangeResource::Project), false)]
     #[case::agent_session_route_id_is_not_a_session_id(TqEvent::Change(TqChangeEvent {
@@ -654,12 +718,14 @@ mod tests {
         id: Some("provider-placeholder".to_string()),
         origin: None,
         task_ids: None,
+        provider_session_ids: None,
     }), false)]
     #[case::agent_session_without_id(TqEvent::Change(TqChangeEvent {
         resource: TqChangeResource::AgentSession,
         id: None,
         origin: None,
         task_ids: None,
+        provider_session_ids: None,
     }), false)]
     #[case::github(tq_change(TqChangeResource::Github), true)]
     #[case::github_without_ids(TqEvent::Change(TqChangeEvent {
@@ -667,6 +733,7 @@ mod tests {
         id: None,
         origin: None,
         task_ids: None,
+        provider_session_ids: None,
     }), true)]
     #[case::unknown(tq_change(TqChangeResource::Unknown), true)]
     #[case::checklist_item(tq_change(TqChangeResource::ChecklistItem), false)]
@@ -715,6 +782,7 @@ mod tests {
                 id: None,
                 origin: None,
                 task_ids: None,
+                provider_session_ids: None,
             }))
             .await;
 
@@ -763,9 +831,7 @@ mod tests {
 
     #[rstest]
     #[tokio::test(start_paused = true)]
-    async fn failed_refresh_retries_after_the_retry_interval_when_ttl_is_disabled(
-        cache_factory: CacheFactory,
-    ) {
+    async fn failed_refresh_waits_for_a_tq_event_when_ttl_is_disabled(cache_factory: CacheFactory) {
         let calls = Arc::new(AtomicUsize::new(0));
         let fetch_calls = Arc::clone(&calls);
         let task_fetcher: TaskMetadataFetcher = Arc::new(move |session_ids, _, _| {
@@ -791,11 +857,37 @@ mod tests {
         let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
         wait_for_refresh(&mut receiver).await;
         let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
-        tokio::time::advance(CACHE_TTL).await;
+        tokio::time::advance(CACHE_TTL * 2).await;
+        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
+        let calls_after_delay = calls.load(Ordering::SeqCst);
+        cache
+            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+                resource: TqChangeResource::Task,
+                id: Some("task-session-a".to_string()),
+                origin: None,
+                task_ids: None,
+                provider_session_ids: None,
+            }))
+            .await;
+        let _ = receiver.changed().await;
         let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
         wait_for_refresh(&mut receiver).await;
+        let actual = cache.task_metadata(std::slice::from_ref(&session)).await;
 
-        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(
+            (
+                calls.load(Ordering::SeqCst),
+                calls_after_delay,
+                actual,
+                cache.tq.state.lock().await.cache_ttl,
+            ),
+            (
+                3,
+                2,
+                metadata(HashSet::from(["session-a".to_string()])),
+                None
+            ),
+        );
     }
 
     #[rstest]
@@ -818,6 +910,7 @@ mod tests {
                 id: None,
                 origin: None,
                 task_ids: Some(vec!["task-session-a".to_string()]),
+                provider_session_ids: None,
             }),
         )
         .await;
@@ -877,6 +970,7 @@ mod tests {
                 id: Some("task-session-a".to_string()),
                 origin: None,
                 task_ids: Some(vec!["task-b".to_string()]),
+                provider_session_ids: None,
             }),
         )
         .await;
@@ -937,6 +1031,7 @@ mod tests {
                 id: None,
                 origin: None,
                 task_ids: None,
+                provider_session_ids: None,
             }),
         )
         .await;
@@ -1020,6 +1115,7 @@ mod tests {
                 id: event_id.map(str::to_string),
                 origin: None,
                 task_ids: event_task_ids,
+                provider_session_ids: None,
             }))
             .await;
         let _ = event_refresh_harness.receiver.changed().await;
@@ -1115,18 +1211,21 @@ mod tests {
         id: Some("task-unlinked".to_string()),
         origin: None,
         task_ids: Some(vec!["task-unlinked".to_string()]),
+        provider_session_ids: None,
     })]
     #[case::github(TqChangeEvent {
         resource: TqChangeResource::Github,
         id: Some("task-unlinked".to_string()),
         origin: None,
         task_ids: Some(vec!["task-unlinked".to_string()]),
+        provider_session_ids: None,
     })]
     #[case::agent_session(TqChangeEvent {
         resource: TqChangeResource::AgentSession,
         id: None,
         origin: None,
         task_ids: Some(vec!["task-unlinked".to_string()]),
+        provider_session_ids: None,
     })]
     #[tokio::test]
     async fn uncached_event_refreshes_requested_session_links(
@@ -1237,6 +1336,243 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
+    async fn provider_session_event_scopes_an_uncached_task_to_the_affected_session(
+        mut event_refresh_harness_with_unlinked_task: EventRefreshHarness,
+    ) {
+        let sessions = [
+            session("session-a", None),
+            session("session-b", None),
+            session("session-c", None),
+        ];
+        prime_event_refresh_harness_sessions(
+            &mut event_refresh_harness_with_unlinked_task,
+            &sessions,
+        )
+        .await;
+        let request_sets = [
+            vec![sessions[0].clone(), sessions[1].clone()],
+            vec![sessions[1].clone(), sessions[2].clone()],
+            vec![sessions[2].clone()],
+        ];
+        for request in &request_sets {
+            let _ = event_refresh_harness_with_unlinked_task
+                .cache
+                .task_metadata(request)
+                .await;
+        }
+
+        event_refresh_harness_with_unlinked_task
+            .cache
+            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+                resource: TqChangeResource::Task,
+                id: Some("task-unlinked".to_string()),
+                origin: None,
+                task_ids: Some(vec!["task-unlinked".to_string()]),
+                provider_session_ids: Some(vec![TqProviderSessionId {
+                    provider: TqSessionProvider::ClaudeCode,
+                    session_id: "session-a".to_string(),
+                }]),
+            }))
+            .await;
+        let _ = event_refresh_harness_with_unlinked_task
+            .receiver
+            .changed()
+            .await;
+        let _ = event_refresh_harness_with_unlinked_task
+            .cache
+            .task_metadata(&request_sets[0])
+            .await;
+        wait_for_refresh(&mut event_refresh_harness_with_unlinked_task.receiver).await;
+        for request in &request_sets[1..] {
+            let _ = event_refresh_harness_with_unlinked_task
+                .cache
+                .task_metadata(request)
+                .await;
+        }
+        let actual_metadata = event_refresh_harness_with_unlinked_task
+            .cache
+            .task_metadata(&request_sets[2])
+            .await;
+        let mut expected_links = metadata(HashSet::from([
+            "session-a".to_string(),
+            "session-b".to_string(),
+            "session-c".to_string(),
+        ]))
+        .links;
+        expected_links
+            .entry("session-a".to_string())
+            .or_default()
+            .push(linked_task("task-unlinked"));
+        let expected_metadata = SessionTaskMetadata {
+            links: expected_links,
+            task_projects: HashMap::from([("task-session-a".to_string(), "Old name".to_string())]),
+            task_project_ids: HashMap::from([(
+                "task-session-a".to_string(),
+                "project-a".to_string(),
+            )]),
+            project_names: HashMap::from([("project-a".to_string(), "Old name".to_string())]),
+            ..SessionTaskMetadata::default()
+        };
+
+        assert_eq!(
+            (
+                event_refresh_harness_with_unlinked_task
+                    .plans
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                event_refresh_harness_with_unlinked_task
+                    .session_sets
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                actual_metadata,
+            ),
+            (
+                vec![TqRefreshPlan {
+                    refresh_session_links: true,
+                    session_ids: HashSet::from(["session-a".to_string()]),
+                    task_ids: HashSet::from([
+                        "task-session-a".to_string(),
+                        "task-unlinked".to_string(),
+                    ]),
+                    ..TqRefreshPlan::default()
+                }],
+                vec![HashSet::from(["session-a".to_string()])],
+                expected_metadata,
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn provider_session_event_includes_sessions_linked_to_a_cached_task(
+        mut event_refresh_harness: EventRefreshHarness,
+    ) {
+        let sessions = [
+            session("session-a", None),
+            session("session-b", None),
+            session("session-c", None),
+        ];
+        prime_event_refresh_harness_sessions(&mut event_refresh_harness, &sessions).await;
+        let requests = vec![sessions[0].clone(), sessions[1].clone()];
+
+        event_refresh_harness
+            .cache
+            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+                resource: TqChangeResource::Task,
+                id: Some("task-session-a".to_string()),
+                origin: None,
+                task_ids: Some(vec!["task-session-a".to_string()]),
+                provider_session_ids: Some(vec![TqProviderSessionId {
+                    provider: TqSessionProvider::ClaudeCode,
+                    session_id: "session-b".to_string(),
+                }]),
+            }))
+            .await;
+        let _ = event_refresh_harness.receiver.changed().await;
+        let _ = event_refresh_harness.cache.task_metadata(&requests).await;
+        wait_for_refresh(&mut event_refresh_harness.receiver).await;
+        let actual = event_refresh_harness.cache.task_metadata(&requests).await;
+
+        assert_eq!(
+            (
+                event_refresh_harness
+                    .plans
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                event_refresh_harness
+                    .session_sets
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                actual,
+            ),
+            (
+                vec![TqRefreshPlan {
+                    refresh_session_links: true,
+                    session_ids: HashSet::from(["session-a".to_string(), "session-b".to_string(),]),
+                    task_ids: HashSet::from([
+                        "task-session-a".to_string(),
+                        "task-session-b".to_string(),
+                    ]),
+                    ..TqRefreshPlan::default()
+                }],
+                vec![HashSet::from([
+                    "session-a".to_string(),
+                    "session-b".to_string(),
+                ])],
+                SessionTaskMetadata {
+                    links: metadata(HashSet::from([
+                        "session-a".to_string(),
+                        "session-b".to_string(),
+                        "session-c".to_string(),
+                    ]))
+                    .links,
+                    task_projects: HashMap::from([(
+                        "task-session-a".to_string(),
+                        "Old name".to_string(),
+                    )]),
+                    task_project_ids: HashMap::from([(
+                        "task-session-a".to_string(),
+                        "project-a".to_string(),
+                    )]),
+                    project_names: HashMap::from([(
+                        "project-a".to_string(),
+                        "Old name".to_string(),
+                    )]),
+                    ..SessionTaskMetadata::default()
+                },
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn provider_session_event_does_not_match_a_different_engine(
+        mut event_refresh_harness: EventRefreshHarness,
+    ) {
+        let session = session("session-a", None);
+        prime_event_refresh_harness(&mut event_refresh_harness).await;
+        event_refresh_harness
+            .cache
+            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+                resource: TqChangeResource::Task,
+                id: None,
+                origin: None,
+                task_ids: None,
+                provider_session_ids: Some(vec![TqProviderSessionId {
+                    provider: TqSessionProvider::Codex,
+                    session_id: "session-a".to_string(),
+                }]),
+            }))
+            .await;
+        let _ = event_refresh_harness
+            .cache
+            .task_metadata(std::slice::from_ref(&session))
+            .await;
+
+        assert_eq!(
+            (
+                event_refresh_harness
+                    .plans
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                event_refresh_harness
+                    .session_sets
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                event_refresh_harness.receiver.has_changed(),
+            ),
+            (Vec::new(), Vec::new(), Ok(false)),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
     async fn uncached_task_event_during_initial_fetch_is_refetched(cache_factory: CacheFactory) {
         let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
         let recorded_calls = Arc::clone(&calls);
@@ -1278,6 +1614,7 @@ mod tests {
                 id: Some("task-session-a".to_string()),
                 origin: None,
                 task_ids: None,
+                provider_session_ids: None,
             }))
             .await;
         release.notify_one();
@@ -1379,6 +1716,7 @@ mod tests {
                 id: None,
                 origin: None,
                 task_ids: Some(vec!["task-session-a".to_string()]),
+                provider_session_ids: None,
             }))
             .await;
         let _ = receiver.changed().await;
@@ -1480,6 +1818,7 @@ mod tests {
                 id: Some("task-session-a".to_string()),
                 origin: None,
                 task_ids: None,
+                provider_session_ids: None,
             }))
             .await;
         let _ = receiver.changed().await;
@@ -1491,6 +1830,7 @@ mod tests {
                 id: None,
                 origin: None,
                 task_ids: None,
+                provider_session_ids: None,
             }))
             .await;
         let _ = receiver.changed().await;
@@ -1600,6 +1940,7 @@ mod tests {
             ),
             origin: None,
             task_ids: None,
+            provider_session_ids: None,
         };
         let mut first_plan = TqRefreshPlan::default();
         first_plan.include_event(&first_event);
@@ -1615,6 +1956,7 @@ mod tests {
                 id: Some("task-session-a".to_string()),
                 origin: None,
                 task_ids: None,
+                provider_session_ids: None,
             }))
             .await;
         let _ = receiver.changed().await;
@@ -1628,6 +1970,7 @@ mod tests {
             id: Some("task-session-a".to_string()),
             origin: None,
             task_ids: None,
+            provider_session_ids: None,
         });
         second_plan.session_ids.insert("session-a".to_string());
         retry_plan.include_plan(second_plan);
@@ -1674,6 +2017,7 @@ mod tests {
                 id: None,
                 origin: None,
                 task_ids: Some(vec!["task-session-a".to_string()]),
+                provider_session_ids: None,
             }))
             .await;
         let _ = receiver.changed().await;
@@ -1745,6 +2089,7 @@ mod tests {
                 id: Some("task-unlinked".to_string()),
                 origin: None,
                 task_ids: None,
+                provider_session_ids: None,
             }))
             .await;
         let _ = receiver.changed().await;
@@ -1852,6 +2197,7 @@ mod tests {
                 id: Some("task-unlinked".to_string()),
                 origin: None,
                 task_ids: None,
+                provider_session_ids: None,
             }))
             .await;
         let _ = cache.task_metadata(std::slice::from_ref(&session_a)).await;
@@ -1951,6 +2297,7 @@ mod tests {
                 id: Some(task_id.clone()),
                 origin: None,
                 task_ids: Some(vec![task_id.clone()]),
+                provider_session_ids: None,
             }))
             .await;
         let _ = receiver.changed().await;
