@@ -12,6 +12,10 @@ pub async fn auto_update() {
     auto::auto_update().await;
 }
 
+pub fn record_active_install_location() {
+    install::record_active_install_location();
+}
+
 pub fn record_process_exit(version: &str, error: Option<&str>) {
     rollback::record_process_exit(version, error);
 }

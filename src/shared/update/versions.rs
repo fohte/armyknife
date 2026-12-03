@@ -17,6 +17,8 @@ const INSTALL_LOCATION_FILE: &str = ".install-location.json";
 struct StoredInstallLocation {
     executable: PathBuf,
     version: String,
+    #[serde(default)]
+    pending_version: Option<String>,
 }
 
 pub(super) struct InstallLocation {
@@ -91,11 +93,22 @@ pub(super) fn install_location(root: &Path, running_executable: &Path) -> Result
     })?;
     let stored: StoredInstallLocation =
         serde_json::from_slice(&contents).context("installed executable location is invalid")?;
-    let version = validate_version(&stored.version)?.to_owned();
     anyhow::ensure!(
         stored.executable.is_absolute() && !stored.executable.starts_with(root),
         "installed executable location is invalid"
     );
+    let version = match stored.pending_version {
+        Some(pending_version) => {
+            let pending_version = validate_version(&pending_version)?.to_owned();
+            let candidate = versioned_binary_path(root, &pending_version)?;
+            if fs::read(&stored.executable)? == fs::read(candidate)? {
+                pending_version
+            } else {
+                validate_version(&stored.version)?.to_owned()
+            }
+        }
+        None => validate_version(&stored.version)?.to_owned(),
+    };
     Ok(InstallLocation {
         executable: stored.executable,
         version: Some(version),
@@ -103,13 +116,46 @@ pub(super) fn install_location(root: &Path, running_executable: &Path) -> Result
 }
 
 pub(super) fn record_install_location(root: &Path, executable: &Path, version: &str) -> Result<()> {
+    write_install_location(
+        root,
+        &StoredInstallLocation {
+            executable: executable.to_owned(),
+            version: validate_version(version)?.to_owned(),
+            pending_version: None,
+        },
+    )
+}
+
+pub(super) fn record_pending_install_location(
+    root: &Path,
+    executable: &Path,
+    current_version: &str,
+    pending_version: &str,
+) -> Result<()> {
+    write_install_location(
+        root,
+        &StoredInstallLocation {
+            executable: executable.to_owned(),
+            version: validate_version(current_version)?.to_owned(),
+            pending_version: Some(validate_version(pending_version)?.to_owned()),
+        },
+    )
+}
+
+fn write_install_location(root: &Path, stored: &StoredInstallLocation) -> Result<()> {
     let path = root.join(INSTALL_LOCATION_FILE);
     fs::create_dir_all(root)?;
-    let contents = serde_json::to_vec(&StoredInstallLocation {
-        executable: executable.to_owned(),
-        version: validate_version(version)?.to_owned(),
-    })
-    .context("failed to serialize the installed executable location")?;
+    if let Ok(contents) = fs::read(&path)
+        && serde_json::from_slice::<StoredInstallLocation>(&contents).is_ok_and(|current| {
+            current.executable == stored.executable
+                && current.version == stored.version
+                && current.pending_version == stored.pending_version
+        })
+    {
+        return Ok(());
+    }
+    let contents = serde_json::to_vec(stored)
+        .context("failed to serialize the installed executable location")?;
     let temp_path = root.join(format!(
         ".install-location-{}-{}.tmp",
         std::process::id(),
@@ -308,8 +354,9 @@ mod tests {
     use rstest::rstest;
 
     use super::{
-        UpdateLock, copy_executable_atomically, prune_versions, retained_versions,
-        validate_version, versioned_binary_path,
+        UpdateLock, copy_executable_atomically, install_location, prune_versions,
+        record_pending_install_location, retained_versions, validate_version,
+        versioned_binary_path,
     };
 
     #[rstest]
@@ -318,6 +365,34 @@ mod tests {
     #[case::path_traversal("../sample", None)]
     fn validates_version_path_components(#[case] value: &str, #[case] expected: Option<&str>) {
         assert_eq!(validate_version(value).ok(), expected);
+    }
+
+    #[rstest]
+    #[case::replacement_not_started(false, "1.2.3")]
+    #[case::replacement_finished(true, "1.2.2")]
+    fn resolves_an_interrupted_activation_from_the_installed_binary(
+        #[case] replacement_finished: bool,
+        #[case] expected_version: &str,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("versions");
+        let installed = directory.path().join("bin").join("a");
+        let candidate = versioned_binary_path(&root, "1.2.2").unwrap();
+        fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        fs::create_dir_all(candidate.parent().unwrap()).unwrap();
+        fs::write(&installed, b"old binary").unwrap();
+        fs::write(&candidate, b"new binary").unwrap();
+        if replacement_finished {
+            fs::write(&installed, b"new binary").unwrap();
+        }
+        record_pending_install_location(&root, &installed, "1.2.3", "1.2.2").unwrap();
+
+        let location = install_location(&root, &candidate).unwrap();
+
+        assert_eq!(
+            (location.executable, location.version),
+            (installed, Some(expected_version.to_string())),
+        );
     }
 
     fn write_version(root: &Path, version: &str) {

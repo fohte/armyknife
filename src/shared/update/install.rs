@@ -9,10 +9,25 @@ use super::release;
 use super::self_check::{self, SelfCheckRejected};
 use super::versions::{
     UpdateLock, copy_executable_atomically, install_location, installed_version, prune_versions,
-    record_install_location, validate_version, versioned_binary_path, versions_dir,
+    record_install_location, record_pending_install_location, validate_version,
+    versioned_binary_path, versions_dir,
 };
 
 const REJECTED_VERSION_FILE: &str = ".rejected-version";
+
+pub(super) fn record_active_install_location() {
+    let result = (|| {
+        let root = versions_dir()?;
+        let executable = std::env::current_exe()?;
+        if executable.starts_with(&root) {
+            return Ok(());
+        }
+        record_install_location(&root, &executable, env!("CARGO_PKG_VERSION"))
+    })();
+    if let Err(error) = result {
+        eprintln!("Failed to record the installed executable location: {error}");
+    }
+}
 
 #[derive(Clone, Copy)]
 struct InstallOptions {
@@ -195,7 +210,22 @@ fn kept_rollback_action(
 }
 
 fn switch_to_kept_locked(root: &Path, version: &str) -> Result<()> {
-    let (install_exe, current_version) = current_install(root)?;
+    let running_executable = std::env::current_exe()?;
+    switch_to_kept_from(root, &running_executable, version, |candidate| {
+        self_check::check_candidate(candidate, true, false)
+    })
+}
+
+fn switch_to_kept_from<C>(
+    root: &Path,
+    running_executable: &Path,
+    version: &str,
+    check: C,
+) -> Result<()>
+where
+    C: FnOnce(&Path) -> Result<()>,
+{
+    let (install_exe, current_version) = current_install_from(root, running_executable)?;
     if version == current_version {
         return Ok(());
     }
@@ -204,24 +234,25 @@ fn switch_to_kept_locked(root: &Path, version: &str) -> Result<()> {
         candidate.is_file(),
         "version {version} is not kept; use `a update --to {version}` to download it"
     );
-    activate_candidate(
+    activate_candidate_with(
         &candidate,
         &install_exe,
         root,
         &current_version,
         version,
-        ActivationOptions {
-            explicit_target: true,
-            force: false,
-            candidate_downloaded: false,
-        },
+        false,
+        check,
     )?;
     Ok(())
 }
 
 fn current_install(root: &Path) -> Result<(PathBuf, String)> {
     let running_executable = std::env::current_exe()?;
-    let location = install_location(root, &running_executable)?;
+    current_install_from(root, &running_executable)
+}
+
+fn current_install_from(root: &Path, running_executable: &Path) -> Result<(PathBuf, String)> {
+    let location = install_location(root, running_executable)?;
     let version = match location.version {
         Some(version) => version,
         None => installed_version(&location.executable)?,
@@ -340,7 +371,7 @@ where
     if previous != install_exe && previous != candidate {
         copy_executable_atomically(install_exe, &previous)?;
     }
-    record_install_location(root, install_exe, target_version)?;
+    record_pending_install_location(root, install_exe, current_version, target_version)?;
     if let Err(error) = copy_executable_atomically(candidate, install_exe) {
         if let Err(record_error) = record_install_location(root, install_exe, current_version) {
             return Err(error.context(format!(
@@ -349,6 +380,7 @@ where
         }
         return Err(error);
     }
+    record_install_location(root, install_exe, target_version)?;
     if let Err(error) = prune_versions(root, target_version, current_version) {
         eprintln!("Failed to prune old versions: {error}");
     }
@@ -440,7 +472,7 @@ mod tests {
         KeptRollbackAction, REJECTED_VERSION_FILE, RequestedTarget, SelfCheckRejected,
         activate_candidate_with, is_auto_version_rejected, kept_rollback_action,
         record_auto_rejection, rejected_version_path, resolve_requested_target,
-        validate_force_usage,
+        switch_to_kept_from, validate_force_usage,
     };
 
     #[rstest]
@@ -566,16 +598,9 @@ mod tests {
         fs::create_dir_all(candidate.parent().unwrap()).unwrap();
         fs::write(&installed, b"broken").unwrap();
         fs::write(&candidate, b"kept candidate").unwrap();
+        super::super::versions::record_install_location(&root, &installed, "1.2.3").unwrap();
 
-        let result = activate_candidate_with(
-            &candidate,
-            &installed,
-            &root,
-            "1.2.3",
-            "1.2.2",
-            false,
-            |_| Ok(()),
-        );
+        let result = switch_to_kept_from(&root, &candidate, "1.2.2", |_| Ok(()));
         let location = super::super::versions::install_location(&root, &candidate).unwrap();
 
         assert_eq!(
@@ -593,6 +618,35 @@ mod tests {
                 installed,
                 Some("1.2.2".to_string()),
             ),
+        );
+    }
+
+    #[test]
+    fn restores_previous_version_metadata_when_candidate_replacement_fails() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("versions");
+        let installed = directory.path().join("bin").join("a");
+        let candidate = root.join("1.2.2").join("a");
+        fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        fs::create_dir_all(candidate.parent().unwrap()).unwrap();
+        fs::write(&installed, b"current").unwrap();
+        fs::write(&candidate, b"candidate").unwrap();
+        super::super::versions::record_install_location(&root, &installed, "1.2.3").unwrap();
+
+        let result = switch_to_kept_from(&root, &candidate, "1.2.2", |path| {
+            fs::remove_file(path)?;
+            Ok(())
+        });
+        let location = super::super::versions::install_location(&root, &candidate).unwrap();
+
+        assert_eq!(
+            (
+                result.is_err(),
+                fs::read(&installed).unwrap(),
+                location.version,
+                candidate.exists(),
+            ),
+            (true, b"current".to_vec(), Some("1.2.3".to_string()), false,),
         );
     }
 
