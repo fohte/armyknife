@@ -240,7 +240,7 @@ pub(super) async fn set_later(
         &sessions_dir,
         &task.id,
         &targets,
-        &event_targets,
+        &event_data.targets,
         set_at,
         sibling_session_ids,
     )
