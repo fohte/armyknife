@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use clap::{Args, Subcommand};
 
 use super::auto_pause::{self, PauseDecision};
@@ -333,6 +333,11 @@ pub(crate) trait SessionProbe: DraftProbe {
         None
     }
 
+    /// Returns the precision of the OS-provided process start timestamp.
+    fn process_start_time_resolution(&self) -> TimeDelta {
+        TimeDelta::zero()
+    }
+
     /// A fresh negative result takes precedence over a snapshot that may retain a dead child.
     fn resolve_pid_for_pause(
         &self,
@@ -375,14 +380,24 @@ impl<A: DraftProbe> DraftProbe for TmuxSessionProbe<'_, A> {
     }
 
     fn observe_draft(&self, session: &Session, now: DateTime<Utc>) -> DraftObservation {
-        self.drafts.observe_draft(session, now)
+        self.drafts
+            .observe_draft_with_process_snapshot(session, now, self.snapshot)
     }
 }
 
 impl<A: DraftProbe> TmuxSessionProbe<'_, A> {
-    fn matching_resume_pid(&self, session: &Session, snapshot: &ProcessSnapshot) -> Option<u32> {
-        let pid =
-            snapshot.find_resume_process(session.engine.process_name(), &session.session_id)?;
+    fn resume_pid_lookup(
+        &self,
+        session: &Session,
+        snapshot: &ProcessSnapshot,
+    ) -> Option<ResumePidLookup> {
+        let Some(pid) =
+            snapshot.find_resume_process(session.engine.process_name(), &session.session_id)
+        else {
+            return snapshot
+                .find_forked_resume_process(session.engine.process_name(), &session.session_id)
+                .map(|_| ResumePidLookup::Rejected);
+        };
         let current_session_id = (session.engine == Engine::Claude)
             .then(|| super::claude_registry::session_id_for_pid(pid))
             .flatten();
@@ -397,10 +412,15 @@ impl<A: DraftProbe> TmuxSessionProbe<'_, A> {
                 current_session = ?current_session_id,
                 pid = pid,
             );
-            return None;
+            return Some(ResumePidLookup::Rejected);
         }
-        Some(pid)
+        Some(ResumePidLookup::Matched(pid))
     }
+}
+
+enum ResumePidLookup {
+    Matched(u32),
+    Rejected,
 }
 
 fn resume_pid_matches_session(engine: Engine, expected: &str, current: Option<&str>) -> bool {
@@ -441,17 +461,10 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
         let snapshot = self
             .snapshot
             .context("Could not inspect running processes during agent sweep")?;
-        if let Some(pid) = self.matching_resume_pid(session, snapshot) {
-            return Ok(Some(pid));
-        }
-        if snapshot
-            .find_resume_process(session.engine.process_name(), &session.session_id)
-            .is_some()
-            || snapshot
-                .find_forked_resume_process(session.engine.process_name(), &session.session_id)
-                .is_some()
-        {
-            return Ok(None);
+        match self.resume_pid_lookup(session, snapshot) {
+            Some(ResumePidLookup::Matched(pid)) => return Ok(Some(pid)),
+            Some(ResumePidLookup::Rejected) => return Ok(None),
+            None => {}
         }
         if let Some(tmux_info) = session.tmux_info.as_ref() {
             if let Some(pane_pid) = crate::infra::tmux::get_pane_pid_for_socket(
@@ -480,7 +493,10 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
         let snapshot = self
             .snapshot
             .context("Could not inspect running processes during agent sweep")?;
-        Ok(self.matching_resume_pid(session, snapshot))
+        Ok(match self.resume_pid_lookup(session, snapshot) {
+            Some(ResumePidLookup::Matched(pid)) => Some(pid),
+            Some(ResumePidLookup::Rejected) | None => None,
+        })
     }
 
     fn pid_is_in_session_pane(&self, session: &Session, pid: u32) -> bool {
@@ -511,6 +527,10 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
 
     fn process_started_at(&self, pid: u32) -> Option<DateTime<Utc>> {
         crate::infra::process::process_started_at(pid)
+    }
+
+    fn process_start_time_resolution(&self) -> TimeDelta {
+        crate::infra::process::process_start_time_resolution()
     }
 }
 
@@ -543,6 +563,35 @@ enum ShutdownOutcome {
     Exited,
     StillRunning,
     SessionChanged,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PausedProcessStart {
+    BeforePause,
+    AfterPause,
+    Ambiguous,
+    Unknown,
+}
+
+fn classify_paused_process_start(
+    started_at: Option<DateTime<Utc>>,
+    paused_at: DateTime<Utc>,
+    resolution: TimeDelta,
+) -> PausedProcessStart {
+    let Some(started_at) = started_at else {
+        return PausedProcessStart::Unknown;
+    };
+    if started_at > paused_at {
+        return PausedProcessStart::AfterPause;
+    }
+    let Some(definitely_before) = paused_at.checked_sub_signed(resolution) else {
+        return PausedProcessStart::Ambiguous;
+    };
+    if started_at >= definitely_before {
+        PausedProcessStart::Ambiguous
+    } else {
+        PausedProcessStart::BeforePause
+    }
 }
 
 /// Testable core of `run`. Reads sessions under `sessions_dir`, evaluates
@@ -623,44 +672,68 @@ where
         }
 
         if session.status == SessionStatus::Paused {
-            if probe.observe_draft(&session, now).observed_at.is_some() {
-                report.active += 1;
-                continue;
-            }
             match probe.resolve_pid_for_paused(&session) {
-                Ok(Some(pid))
-                    if probe
-                        .process_started_at(pid)
-                        .is_none_or(|started_at| started_at > session.updated_at) =>
-                {
-                    tracing::info!(
-                        event = "agent.sweep.paused_process_started_after_pause",
-                        session = %session.session_id,
-                        pid = pid,
-                    );
-                    report.active += 1;
-                }
-                Ok(Some(pid)) if probe.has_remote_control(&session, pid) => {
-                    tracing::info!(
-                        event = "agent.sweep.remote_control_active",
-                        session = %session.session_id,
-                        pid = pid,
-                    );
-                    report.active += 1;
-                }
-                Ok(Some(pid)) if dry_run => {
-                    tracing::info!(
-                        event = "agent.sweep.dry_run_signal",
-                        session = %session.session_id,
-                        pid = pid,
-                    );
-                    eprintln!(
-                        "[armyknife] agent sweep (dry-run): would signal {} (pid={pid})",
-                        session.session_id,
-                    );
-                    report.signaled += 1;
-                }
                 Ok(Some(pid)) => {
+                    match classify_paused_process_start(
+                        probe.process_started_at(pid),
+                        session.updated_at,
+                        probe.process_start_time_resolution(),
+                    ) {
+                        PausedProcessStart::BeforePause => {}
+                        PausedProcessStart::AfterPause => {
+                            tracing::info!(
+                                event = "agent.sweep.paused_process_started_after_pause",
+                                session = %session.session_id,
+                                pid = pid,
+                            );
+                            report.active += 1;
+                            continue;
+                        }
+                        PausedProcessStart::Ambiguous => {
+                            tracing::info!(
+                                event = "agent.sweep.paused_process_start_time_ambiguous",
+                                session = %session.session_id,
+                                pid = pid,
+                            );
+                            report.active += 1;
+                            continue;
+                        }
+                        PausedProcessStart::Unknown => {
+                            tracing::info!(
+                                event = "agent.sweep.paused_process_start_time_unavailable",
+                                session = %session.session_id,
+                                pid = pid,
+                            );
+                            report.active += 1;
+                            continue;
+                        }
+                    }
+                    if probe.observe_draft(&session, now).observed_at.is_some() {
+                        report.active += 1;
+                        continue;
+                    }
+                    if probe.has_remote_control(&session, pid) {
+                        tracing::info!(
+                            event = "agent.sweep.remote_control_active",
+                            session = %session.session_id,
+                            pid = pid,
+                        );
+                        report.active += 1;
+                        continue;
+                    }
+                    if dry_run {
+                        tracing::info!(
+                            event = "agent.sweep.dry_run_signal",
+                            session = %session.session_id,
+                            pid = pid,
+                        );
+                        eprintln!(
+                            "[armyknife] agent sweep (dry-run): would signal {} (pid={pid})",
+                            session.session_id,
+                        );
+                        report.signaled += 1;
+                        continue;
+                    }
                     tracing::info!(
                         event = "agent.sweep.signaled",
                         session = %session.session_id,
@@ -1910,11 +1983,13 @@ mod tests {
         false,
         false,
         false,
+        false,
     )]
     #[case::dry_run_only_reports_the_signal(
         SweepReport { scanned: 1, signaled: 1, ..SweepReport::default() },
         false,
         true,
+        false,
         false,
         false,
     )]
@@ -1924,9 +1999,19 @@ mod tests {
         false,
         true,
         false,
+        false,
+    )]
+    #[case::unknown_start_time_keeps_session_active(
+        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+        false,
+        false,
+        false,
+        true,
+        false,
     )]
     #[case::draft_keeps_session_active(
         SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+        false,
         false,
         false,
         false,
@@ -1938,6 +2023,7 @@ mod tests {
         #[case] remote_control: bool,
         #[case] dry_run: bool,
         #[case] process_started_after_pause: bool,
+        #[case] process_start_unavailable: bool,
         #[case] draft_observed: bool,
     ) {
         let updated_at = Utc::now() - TimeDelta::hours(1);
@@ -1954,8 +2040,13 @@ mod tests {
 
         let sender = RecordingSender::default();
         let syncer = RecordingTmuxStatusSyncer::default();
+        let process_start_times = if process_start_unavailable {
+            Vec::new()
+        } else {
+            vec![(4242, process_started_at)]
+        };
         let probe = FakeProbe::with_pids(&[("sess-paused-protected", 4242)])
-            .with_process_start_times(&[(4242, process_started_at)])
+            .with_process_start_times(&process_start_times)
             .with_drafts(if draft_observed {
                 &["sess-paused-protected"]
             } else {
@@ -1992,6 +2083,26 @@ mod tests {
                 Vec::new(),
                 (SessionStatus::Paused, false, updated_at),
             ),
+        );
+    }
+
+    #[rstest]
+    #[case::older_than_resolution(Some(-11), PausedProcessStart::BeforePause)]
+    #[case::at_resolution_boundary(Some(-10), PausedProcessStart::Ambiguous)]
+    #[case::same_timestamp(Some(0), PausedProcessStart::Ambiguous)]
+    #[case::newer(Some(1), PausedProcessStart::AfterPause)]
+    #[case::unavailable(None, PausedProcessStart::Unknown)]
+    fn classifies_paused_process_start_time(
+        #[case] offset_milliseconds: Option<i64>,
+        #[case] expected: PausedProcessStart,
+    ) {
+        let paused_at = DateTime::from_timestamp(1_000_000, 0).expect("valid timestamp");
+        let started_at =
+            offset_milliseconds.map(|offset| paused_at + TimeDelta::milliseconds(offset));
+
+        assert_eq!(
+            classify_paused_process_start(started_at, paused_at, TimeDelta::milliseconds(10),),
+            expected,
         );
     }
 

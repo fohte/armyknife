@@ -33,6 +33,15 @@ pub trait DraftProbe {
             ..DraftObservation::default()
         }
     }
+
+    fn observe_draft_with_process_snapshot(
+        &self,
+        session: &Session,
+        now: DateTime<Utc>,
+        _process_snapshot: Option<&ProcessSnapshot>,
+    ) -> DraftObservation {
+        self.observe_draft(session, now)
+    }
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -60,7 +69,12 @@ pub struct TmuxDraftProbe {
 }
 
 trait TmuxDraftRuntime {
-    fn codex_process_is_running(&self, socket_path: Option<&str>, pane_id: &str) -> Option<bool>;
+    fn codex_process_is_running(
+        &self,
+        socket_path: Option<&str>,
+        pane_id: &str,
+        process_snapshot: Option<&ProcessSnapshot>,
+    ) -> Option<bool>;
 
     fn pane_has_draft(
         &self,
@@ -73,13 +87,25 @@ trait TmuxDraftRuntime {
 struct LiveTmuxDraftRuntime;
 
 impl TmuxDraftRuntime for LiveTmuxDraftRuntime {
-    fn codex_process_is_running(&self, socket_path: Option<&str>, pane_id: &str) -> Option<bool> {
+    fn codex_process_is_running(
+        &self,
+        socket_path: Option<&str>,
+        pane_id: &str,
+        process_snapshot: Option<&ProcessSnapshot>,
+    ) -> Option<bool> {
         let pane_pid = crate::infra::tmux::get_pane_pid_for_socket(socket_path, pane_id).ok()??;
-        let snapshot = ProcessSnapshot::capture()?;
+        let owned_snapshot;
+        let snapshot = match process_snapshot {
+            Some(snapshot) => snapshot,
+            None => {
+                owned_snapshot = ProcessSnapshot::capture()?;
+                &owned_snapshot
+            }
+        };
         Some(pane::process::pane_has_live_agent_process(
             pane_pid,
             Engine::Codex,
-            Some(&snapshot),
+            Some(snapshot),
         ))
     }
 
@@ -116,6 +142,15 @@ impl DraftProbe for TmuxDraftProbe {
     }
 
     fn observe_draft(&self, session: &Session, now: DateTime<Utc>) -> DraftObservation {
+        self.observe_draft_with_process_snapshot(session, now, None)
+    }
+
+    fn observe_draft_with_process_snapshot(
+        &self,
+        session: &Session,
+        now: DateTime<Utc>,
+        process_snapshot: Option<&ProcessSnapshot>,
+    ) -> DraftObservation {
         let Some(tmux_info) = session.tmux_info.as_ref() else {
             return DraftObservation::default();
         };
@@ -126,7 +161,8 @@ impl DraftProbe for TmuxDraftProbe {
             .pane_has_draft(socket_path, pane_id, session.engine);
         let codex_process_running =
             if session.engine == Engine::Codex && composer_has_draft == Some(true) {
-                self.runtime.codex_process_is_running(socket_path, pane_id)
+                self.runtime
+                    .codex_process_is_running(socket_path, pane_id, process_snapshot)
             } else {
                 None
             };
@@ -283,6 +319,7 @@ mod tests {
             &self,
             socket_path: Option<&str>,
             pane_id: &str,
+            _process_snapshot: Option<&ProcessSnapshot>,
         ) -> Option<bool> {
             self.calls
                 .borrow_mut()
