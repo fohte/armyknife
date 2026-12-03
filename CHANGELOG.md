@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1105](https://github.com/fohte/armyknife/compare/v0.1.1104...v0.1.1105) (2026-12-03)
+
+
+### Features
+
+* **run-journal:** record command outcomes ([#2680](https://github.com/fohte/armyknife/issues/2680)) ([1148d06](https://github.com/fohte/armyknife/commit/1148d0620fc3de19089324a3ba4f76d61e658fff))
+
 ## [0.1.1104](https://github.com/fohte/armyknife/compare/v0.1.1103...v0.1.1104) (2026-12-03)
 
 
