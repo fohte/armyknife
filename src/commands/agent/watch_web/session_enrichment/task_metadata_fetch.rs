@@ -709,8 +709,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn restricted_refresh_fetches_linked_task_priorities_without_fetching_unrelated_sessions()
-    {
+    async fn restricted_refresh_fetches_priorities_for_requested_and_co_linked_tasks() {
         let mut unrelated_task = task_summary("task-unrelated", None);
         unrelated_task.priority = Some(1);
         let mut target_task = task_summary("task-target", None);

@@ -133,10 +133,24 @@ pub(super) async fn set_later(
                 tracing::warn!(%error, session_id = %id, "failed to inspect current AskUserQuestion requests");
                 LaterError::new(StatusCode::BAD_GATEWAY)
             })?;
-        if matches!(
-            question_stop_disposition(&question_requests)?,
-            QuestionStopDisposition::AlreadySent
-        ) {
+        let stop_disposition = question_stop_disposition(&question_requests)?;
+        if matches!(stop_disposition, QuestionStopDisposition::AlreadySent)
+            && sibling_session_ids.is_empty()
+            && previous_state.as_ref().is_some_and(|saved| {
+                saved.until_done_task_id.as_deref() == Some(task.id.as_str())
+                    && saved.until_done_targets.as_deref() == Some(targets.as_slice())
+            })
+        {
+            later_until_done::resolve_pending_questions(&fresh_primary, &sessions_dir)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, session_id = %id, "failed to resolve an already-stopped AskUserQuestion");
+                    LaterError::new(StatusCode::BAD_GATEWAY)
+                })?;
+            super::clear_until_done_needs_action(state, id).map_err(LaterError::from)?;
+            return Ok(StatusCode::NO_CONTENT);
+        }
+        if matches!(stop_disposition, QuestionStopDisposition::AlreadySent) {
             primary_stop_already_sent = true;
         }
     }
@@ -183,7 +197,7 @@ pub(super) async fn set_later(
         return Err(LaterError::new(StatusCode::CONFLICT));
     }
     let mut primary_question_request_ids = Vec::new();
-    if !primary_stop_already_sent && fresh_session.engine == Engine::Claude {
+    if fresh_session.engine == Engine::Claude {
         let question_requests = match later_until_done::question_request_status(
             &fresh_session,
             &sessions_dir,
@@ -205,6 +219,11 @@ pub(super) async fn set_later(
                 return Err(error);
             }
         };
+        if !primary_question_request_ids.is_empty()
+            && matches!(disposition, QuestionStopDisposition::Proceed)
+        {
+            primary_stop_already_sent = false;
+        }
         if matches!(disposition, QuestionStopDisposition::AlreadySent) {
             if let Err(error) =
                 later_until_done::resolve_pending_questions(&fresh_session, &sessions_dir).await

@@ -2559,7 +2559,13 @@ mod tests {
         let request = || {
             Request::post("/sessions/test-session/later")
                 .header("content-type", "application/json")
-                .body(Body::from(r#"{"preset":"until_done","targets":["42"]}"#))
+                .body(Body::from(
+                    serde_json::json!({
+                        "preset": "until_done",
+                        "targets": [FIXTURE_TASK_42_ID],
+                    })
+                    .to_string(),
+                ))
                 .unwrap()
         };
 
@@ -2598,12 +2604,12 @@ mod tests {
                 },
                 vec![(
                     "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                    vec!["sample-task-prerequisite-id".to_owned()],
+                    vec![FIXTURE_TASK_42_ID.to_owned()],
                 )],
                 vec![(
                     "test-session".to_owned(),
                     store::WatchWebActionEventData {
-                        targets: vec![test_wait_target("42")],
+                        targets: vec![test_wait_target(FIXTURE_TASK_42_ID)],
                         set_at: configured_at,
                         attempted_question_request_ids: vec!["question-request-first".to_owned()],
                         sent_question_request_ids: vec!["question-request-first".to_owned()],
@@ -2617,7 +2623,7 @@ mod tests {
                     until_activity: false,
                     blocker_later_disabled: false,
                     until_done_task_id: Some("a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned()),
-                    until_done_targets: Some(vec!["sample-task-prerequisite-id".to_owned()]),
+                    until_done_targets: Some(vec![FIXTURE_TASK_42_ID.to_owned()]),
                     is_today: false,
                     is_compacting: false,
                     primary_task_id: None,
