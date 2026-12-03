@@ -1419,7 +1419,7 @@ armyknife supports git-style hooks for command lifecycle events (session startup
 
 ### Logging
 
-armyknife writes JSONL diagnostic logs to `~/.cache/armyknife/logs/armyknife.log.YYYY-MM-DD` (daily rotation, 7 files retained). Set `ARMYKNIFE_LOG=off|error|info|debug` to control verbosity. See [docs/logging.md](docs/logging.md) for the event reference and debugging recipes.
+armyknife writes JSONL diagnostic logs to `~/.cache/armyknife/logs/armyknife.log.YYYY-MM-DD` in release builds and `~/.cache/armyknife-dev/logs/armyknife.log.YYYY-MM-DD` in development builds (daily rotation, 7 files retained). Set `ARMYKNIFE_LOG=off|error|info|debug` to control verbosity. See [docs/logging.md](docs/logging.md) for the event reference and debugging recipes.
 
 ### `a doctor`
 

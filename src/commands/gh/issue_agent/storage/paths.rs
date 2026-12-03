@@ -34,9 +34,7 @@ mod tests {
                 let dir = get_issue_dir("fohte/armyknife", 42);
                 assert_eq!(
                     dir,
-                    PathBuf::from(
-                        "/tmp/test-cache/armyknife-dev/gh-issue-agent/fohte/armyknife/42",
-                    )
+                    PathBuf::from("/tmp/test-cache/armyknife/gh-issue-agent/fohte/armyknife/42")
                 );
             },
         );
@@ -53,9 +51,7 @@ mod tests {
                 let dir = get_new_issue_dir("fohte/armyknife");
                 assert_eq!(
                     dir,
-                    PathBuf::from(
-                        "/tmp/test-cache/armyknife-dev/gh-issue-agent/fohte/armyknife/new",
-                    )
+                    PathBuf::from("/tmp/test-cache/armyknife/gh-issue-agent/fohte/armyknife/new")
                 );
             },
         );

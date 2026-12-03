@@ -71,13 +71,17 @@ pub fn wm_prompt(repo_name: &str) -> Option<PathBuf> {
 /// Cache directory for gh pr-review.
 /// Falls back to the profile-specific directory under .cache when the home directory is unavailable.
 pub fn pr_review_dir() -> PathBuf {
-    super::dirs::armyknife_cache_dir_or(PathBuf::from(".cache")).join("gh-pr-review")
+    base_dir()
+        .unwrap_or_else(|| super::dirs::armyknife_cache_dir_or(PathBuf::from(".cache")))
+        .join("gh-pr-review")
 }
 
 /// Cache directory for gh issue-agent.
 /// Falls back to the profile-specific directory under .cache when the home directory is unavailable.
 pub fn issue_agent_dir() -> PathBuf {
-    super::dirs::armyknife_cache_dir_or(PathBuf::from(".cache")).join("gh-issue-agent")
+    base_dir()
+        .unwrap_or_else(|| super::dirs::armyknife_cache_dir_or(PathBuf::from(".cache")))
+        .join("gh-issue-agent")
 }
 
 #[cfg(test)]

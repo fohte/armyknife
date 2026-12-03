@@ -7,7 +7,8 @@ fail.
 ## Where logs go
 
 ```
-~/.cache/armyknife/logs/armyknife.log.YYYY-MM-DD
+~/.cache/armyknife/logs/armyknife.log.YYYY-MM-DD (release builds)
+~/.cache/armyknife-dev/logs/armyknife.log.YYYY-MM-DD (development builds)
 ```
 
 - Daily rotation; the latest 7 files are retained, older files are removed
