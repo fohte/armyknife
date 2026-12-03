@@ -52,14 +52,13 @@ pub(super) fn notify_if_failed(
     notify(parent_session_id, &message);
 }
 
-pub(super) fn notify_codex_failed_session(session: &Session) {
-    let agent_config = crate::shared::config::load_config_or_default().agent;
+pub(super) fn notify_codex_failed_session(session: &Session, agent_config: &AgentConfig) {
     let error = session
         .last_message
         .as_deref()
         .filter(|error| !error.trim().is_empty())
         .unwrap_or("Codex turn failed");
-    notify_if_failed(session, error, &agent_config, |recipient, message| {
+    notify_if_failed(session, error, agent_config, |recipient, message| {
         parent_notification::spawn(&session.session_id, recipient, message);
     });
 }

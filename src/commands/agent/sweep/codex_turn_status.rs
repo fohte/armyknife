@@ -10,6 +10,7 @@ use super::super::codex_steer::{Client, LatestTurnStatusRead};
 use super::super::store;
 use super::super::tmux_sync::TmuxStatusSyncer;
 use super::super::types::{Engine, Session, SessionStatus, TmuxInfo};
+use crate::shared::config::AgentConfig;
 
 #[derive(Default)]
 struct AppServerTurnStatusReader {
@@ -94,6 +95,7 @@ pub(super) fn mark_finished_codex_sessions<T: TmuxStatusSyncer>(
     syncer: &T,
     dry_run: bool,
     timeout: Duration,
+    agent_config: &AgentConfig,
 ) -> Result<CodexTurnUpdates> {
     let mut reader = AppServerTurnStatusReader::default();
     let pane_liveness = RefCell::new(SweepPaneLiveness::default());
@@ -129,7 +131,12 @@ pub(super) fn mark_finished_codex_sessions<T: TmuxStatusSyncer>(
                 }
             },
         },
-        super::super::failed_stop_notification::notify_codex_failed_session,
+        |session| {
+            super::super::failed_stop_notification::notify_codex_failed_session(
+                session,
+                agent_config,
+            );
+        },
     )
 }
 

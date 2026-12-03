@@ -329,6 +329,48 @@ mod tests {
     }
 
     #[rstest]
+    #[case::details_preferred(
+        Some("429 Too Many Requests"),
+        Some("API Error: rate limited"),
+        Some("rate_limit"),
+        "429 Too Many Requests"
+    )]
+    #[case::empty_details_uses_rendered_message(
+        Some(""),
+        Some("API Error: rate limited"),
+        Some("rate_limit"),
+        "API Error: rate limited"
+    )]
+    #[case::rendered_message_without_details(
+        None,
+        Some("API Error: rate limited"),
+        Some("rate_limit"),
+        "API Error: rate limited"
+    )]
+    #[case::error_type_without_message(None, None, Some("rate_limit"), "rate_limit")]
+    #[case::unknown_when_all_fields_are_missing(None, None, None, "Unknown error")]
+    fn selects_available_stop_failure_error_content(
+        #[case] error_details: Option<&str>,
+        #[case] last_assistant_message: Option<&str>,
+        #[case] error: Option<&str>,
+        #[case] expected: &str,
+    ) {
+        let input: HookInput = serde_json::from_value(serde_json::json!({
+            "session_id": "fixture-delegate",
+            "cwd": "/fictional/repo",
+            "error": error,
+            "error_details": error_details,
+            "last_assistant_message": last_assistant_message,
+        }))
+        .unwrap();
+
+        assert_eq!(
+            failed_stop_notification::error_from_hook_input(&input),
+            expected
+        );
+    }
+
+    #[rstest]
     #[case::delivered(false)]
     #[case::failed(true)]
     fn does_not_notify_after_a_parent_report(#[case] failed: bool, sessions_dir: TempDir) {
