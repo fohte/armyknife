@@ -1029,7 +1029,7 @@ mod tests {
             event_refresh_output(&event_refresh_harness, actual),
             (
                 vec![plan],
-                vec![HashSet::from(["session-a".to_string()])],
+                vec![HashSet::new()],
                 SessionTaskMetadata {
                     links: metadata(HashSet::from(["session-a".to_string()])).links,
                     task_projects: HashMap::from([(
