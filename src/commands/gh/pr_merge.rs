@@ -21,10 +21,12 @@ use crate::shared::{
 };
 
 mod checks;
+mod cli_merge_aftercare;
 mod linked_tasks;
 mod merge_flow;
 mod watch_web;
 
+#[cfg(test)]
 use watch_web::run_merge_and_close_with_expected_head;
 pub(crate) use watch_web::{WatchWebPrMergeResult, run_watch_web_pr_merge};
 
@@ -50,17 +52,20 @@ pub async fn run(args: &PrMergeArgs) -> anyhow::Result<()> {
     ensure_repo_vibe_access_for_session(in_agent_session, load_config, &owner, &repo)?;
 
     let client = GhCli;
-    let outcome = run_merge_and_close_with_expected_head(
+    cli_merge_aftercare::run_cli_merge_with_aftercare(
         &client,
         &mut |env| hooks::run_hook("pre-pr-merge", env),
-        &owner,
-        &repo,
-        args.pr_number,
-        None,
+        cli_merge_aftercare::CliMergeContext {
+            owner: &owner,
+            repo: &repo,
+            pr_number: args.pr_number,
+        },
         |merged_pr| async move { close_merged_head_worktree(&merged_pr).await },
+        linked_tasks::report_linked_task_for_url,
+        &mut |hook_name, env| hooks::run_hook(hook_name, env),
+        |error| eprintln!("Warning: post-pr-merge hook failed: {error:#}"),
     )
     .await?;
-    linked_tasks::report_linked_task(&outcome).await;
     Ok(())
 }
 

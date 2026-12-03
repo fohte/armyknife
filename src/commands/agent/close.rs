@@ -4,15 +4,17 @@ use std::io;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use clap::Args;
+use clap::{Args, ValueEnum};
 use process_helpers::resolve_agent_pid_for_pane;
 
 mod child;
+mod children;
 mod orphan;
 mod process_helpers;
 mod safety;
 mod session_close;
 mod target;
+mod watch_web_children;
 mod worktree;
 pub(crate) use process_helpers::resolve_agent_pid_for_session;
 use target::{close_default_target, close_target, resolve_default_target};
@@ -39,16 +41,24 @@ pub(crate) async fn close_from_watch_web(
     session: &Session,
     keep_worktree: bool,
     stop_and_close: bool,
+    close_children: Option<bool>,
     discard: Option<worktree_delete::discard::ConfirmedDiscard>,
 ) -> Result<()> {
     session_close::close_session_value_from_watch_web(
         session,
         keep_worktree,
         stop_and_close,
+        close_children,
         discard,
     )
     .await
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "Choose whether to close these sessions with `--children close` or leave them running with `--children keep`"
+)]
+pub(crate) struct CloseChildrenChoiceRequired;
 
 #[derive(Args, Clone, Default, PartialEq, Eq)]
 pub struct CloseArgs {
@@ -71,6 +81,16 @@ pub struct CloseArgs {
     /// Keep the linked worktree and branch when closing a session.
     #[arg(long, conflicts_with = "skip_hooks")]
     pub keep_worktree: bool,
+
+    /// Close living direct children together, or leave them running.
+    #[arg(long, value_enum)]
+    pub children: Option<CloseChildrenChoice>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum CloseChildrenChoice {
+    Close,
+    Keep,
 }
 
 pub async fn run(args: &CloseArgs) -> Result<()> {
@@ -92,16 +112,20 @@ pub async fn run(args: &CloseArgs) -> Result<()> {
     close_default_target(target, args).await
 }
 
-fn close_tracked_session(session: &Session, force: bool) -> Result<()> {
-    close_tracked_session_with_runtime(session, force, &LiveCloseRuntime)
-}
-
 fn close_tracked_session_with_runtime<R: CloseRuntime>(
     session: &Session,
     force: bool,
     runtime: &R,
 ) -> Result<()> {
     close_tracked_session_with_runtime_and_stop(session, force, false, runtime)
+}
+
+pub(super) fn validate_close_session(
+    session: &Session,
+    force: bool,
+    stop_and_close: bool,
+) -> Result<()> {
+    prepare_close_session(session, force, stop_and_close, &LiveCloseRuntime).map(|_| ())
 }
 
 fn close_tracked_session_with_runtime_and_stop<R: CloseRuntime>(
@@ -350,7 +374,7 @@ fn prepare_close_session<'a, R: CloseRuntime>(
     runtime: &R,
 ) -> Result<Option<SessionClosePlan<'a>>> {
     let Some(tmux_info) = session.tmux_info.as_ref() else {
-        return orphan::prepare_session_without_tmux_info(session, force, stop_and_close, runtime);
+        return orphan::prepare_session_without_tmux_info(session, force, runtime);
     };
     if !runtime.pane_exists(tmux_info)? {
         return Ok(None);
@@ -672,15 +696,30 @@ mod tests {
             expected_ended_sessions: vec!["session-1"],
         },
     )]
-    #[case::stop_and_close_skips_paneless_safety_checks(
+    #[case::stop_and_close_rejects_an_active_paneless_session(
         PanelessCloseCase {
             status: SessionStatus::Running,
             force: false,
             pending_task: true,
             recent_activity: true,
             stop_and_close: true,
-            expected_error: None,
-            expected_ended_sessions: vec!["session-1"],
+            expected_error: Some("Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command"),
+            expected_ended_sessions: vec![],
+        },
+    )]
+    #[case::stop_and_close_rejects_pending_paneless_work(
+        PanelessCloseCase {
+            status: SessionStatus::Stopped,
+            force: false,
+            pending_task: true,
+            recent_activity: false,
+            stop_and_close: true,
+            expected_error: Some(indoc! {"
+                Agent session `session-1` has pending background or agent tasks:
+                  Background task ID: `task-1`
+                Finish the pending work, then retry this command.
+            "}.trim_end()),
+            expected_ended_sessions: vec![],
         },
     )]
     fn close_handles_sessions_without_tmux_panes(
@@ -755,12 +794,23 @@ mod tests {
     }
 
     #[rstest]
-    #[case::force(true, false)]
-    #[case::stop_and_close(false, true)]
-    fn paneless_running_codex_close_skips_pending_work_recheck(
+    #[case::force(true, false, Ok(()), vec!["session-1"], vec![false], vec![])]
+    #[case::stop_and_close_rejects_active_session(
+        false,
+        true,
+        Err("Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command".to_string()),
+        vec![],
+        vec![],
+        vec![Call::PendingBgRun("session-1".to_string()), Call::OrphanedCodexSession("session-1".to_string())],
+    )]
+    fn paneless_running_codex_close_respects_stop_and_close_safety(
         orphaned_codex_session: Session,
         #[case] force: bool,
         #[case] stop_and_close: bool,
+        #[case] expected_result: std::result::Result<(), String>,
+        #[case] expected_ended_sessions: Vec<&str>,
+        #[case] expected_pending_work_rechecks: Vec<bool>,
+        #[case] expected_calls: Vec<Call>,
     ) {
         let runtime = FakeRuntime::default();
 
@@ -779,10 +829,13 @@ mod tests {
                 runtime.calls.into_inner(),
             ),
             (
-                Ok(()),
-                vec!["session-1".to_string()],
-                vec![false],
-                Vec::<Call>::new(),
+                expected_result,
+                expected_ended_sessions
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect(),
+                expected_pending_work_rechecks,
+                expected_calls,
             ),
         );
     }
@@ -1746,6 +1799,8 @@ mod tests {
             "--child",
             "--force",
             "--keep-worktree",
+            "--children",
+            "close",
         ])
         .expect("the close command should parse");
 
@@ -1756,6 +1811,7 @@ mod tests {
                 args.force,
                 args.skip_hooks,
                 args.keep_worktree,
+                args.children,
             )),
             _ => None,
         };
@@ -1767,7 +1823,8 @@ mod tests {
                 true,
                 true,
                 false,
-                true
+                true,
+                Some(super::CloseChildrenChoice::Close)
             ))
         );
     }

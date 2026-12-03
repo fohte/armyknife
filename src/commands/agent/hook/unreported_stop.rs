@@ -100,9 +100,11 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::commands::agent::failed_stop_notification;
     use crate::commands::agent::store::{
         check_unreported_stop, insert_watch_web_peer_out_message_from,
-        mark_watch_web_peer_out_message_delivered_from,
+        mark_watch_web_peer_out_message_delivered_from, record_deferred_stop,
+        take_mature_deferred_stops,
     };
     use crate::commands::agent::types::{ChildLaunchPermission, Engine, SessionStatus};
 
@@ -111,6 +113,12 @@ mod tests {
         Session: {session_id}
         Last message: {last_message}
         </delegation-update>"
+    };
+    const FAILED_TEMPLATE: &str = indoc! {"
+        <failed-stop>
+        Session: {session_id}
+        Error: {error}
+        </failed-stop>"
     };
 
     #[rstest]
@@ -178,21 +186,22 @@ mod tests {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let calls_for_notify = Arc::clone(&calls);
         let agent_config = config(Some(TEMPLATE));
-        let notify_hook = move |session: &Session, input: &HookInput, sessions_dir: &Path| {
-            notify_if_unreported(
-                session,
-                input,
-                sessions_dir,
-                &agent_config,
-                |recipient, message| {
-                    calls_for_notify
-                        .lock()
-                        .unwrap()
-                        .push((recipient.to_string(), message.to_string()));
-                },
-            )
-        };
-        let result = super::super::process_hook_event_impl_with_env_and_unreported_stop(
+        let notify_hook =
+            move |_: HookEvent, session: &Session, input: &HookInput, sessions_dir: &Path| {
+                notify_if_unreported(
+                    session,
+                    input,
+                    sessions_dir,
+                    &agent_config,
+                    |recipient, message| {
+                        calls_for_notify
+                            .lock()
+                            .unwrap()
+                            .push((recipient.to_string(), message.to_string()));
+                    },
+                )
+            };
+        let result = super::super::process_hook_event_impl_with_env_and_parent_notification(
             HookEvent::Stop,
             stop_input(engine),
             sessions_dir.path(),
@@ -218,6 +227,249 @@ mod tests {
                     .to_string(),
                 )],
             ),
+        );
+    }
+
+    #[rstest]
+    #[case::claude(Engine::Claude)]
+    #[case::codex(Engine::Codex)]
+    fn sends_failed_stop_notification_to_the_direct_parent(
+        #[case] engine: Engine,
+        sessions_dir: TempDir,
+    ) {
+        let session = delegate_session(engine, "fixture-delegate", "fixture-parent");
+        let mut calls = Vec::new();
+        let notified = failed_stop_notification::notify_if_failed(
+            &session,
+            None,
+            "Synthetic request failure.",
+            sessions_dir.path(),
+            &failed_config(Some(FAILED_TEMPLATE)),
+            |recipient, message| calls.push((recipient.to_string(), message.to_string())),
+        );
+
+        assert_eq!(
+            (notified, calls),
+            (
+                true,
+                vec![(
+                    "fixture-parent".to_string(),
+                    indoc! {"
+                        <failed-stop>
+                        Session: fixture-delegate
+                        Error: Synthetic request failure.
+                        </failed-stop>"
+                    }
+                    .to_string(),
+                )],
+            ),
+        );
+    }
+
+    #[rstest]
+    fn skips_failed_stop_notification_when_the_template_is_unset(sessions_dir: TempDir) {
+        let session = delegate_session(Engine::Claude, "fixture-delegate", "fixture-parent");
+        let mut calls = Vec::new();
+        let notified = failed_stop_notification::notify_if_failed(
+            &session,
+            None,
+            "Synthetic request failure.",
+            sessions_dir.path(),
+            &failed_config(None),
+            |recipient, message| calls.push((recipient.to_string(), message.to_string())),
+        );
+
+        assert_eq!((notified, calls), (false, Vec::<(String, String)>::new()));
+    }
+
+    #[rstest]
+    fn does_not_notify_for_a_subagent_stop_failure(sessions_dir: TempDir) {
+        let session = delegate_session(Engine::Claude, "fixture-delegate", "fixture-parent");
+        let mut calls = Vec::new();
+        let notified = failed_stop_notification::notify_if_failed(
+            &session,
+            Some("fixture-agent"),
+            "Synthetic request failure.",
+            sessions_dir.path(),
+            &failed_config(Some(FAILED_TEMPLATE)),
+            |recipient, message| calls.push((recipient.to_string(), message.to_string())),
+        );
+
+        assert_eq!((notified, calls), (false, Vec::<(String, String)>::new()));
+    }
+
+    #[rstest]
+    fn error_notification_clears_an_existing_deferred_stop(sessions_dir: TempDir) {
+        let session = delegate_session(Engine::Claude, "fixture-delegate", "fixture-parent");
+        store::save_session_to(sessions_dir.path(), &session).unwrap();
+        record_deferred_stop(sessions_dir.path(), &session, "fixture-parent", at(9, 0)).unwrap();
+
+        let mut calls = Vec::new();
+        let notified = failed_stop_notification::notify_if_failed(
+            &session,
+            None,
+            "Synthetic request failure.",
+            sessions_dir.path(),
+            &failed_config(Some(FAILED_TEMPLATE)),
+            |recipient, message| calls.push((recipient.to_string(), message.to_string())),
+        );
+        let deferred = take_mature_deferred_stops(
+            sessions_dir.path(),
+            at(9, 31),
+            Duration::from_secs(30 * 60),
+        )
+        .unwrap();
+
+        assert_eq!(
+            (notified, calls, deferred),
+            (
+                true,
+                vec![(
+                    "fixture-parent".to_string(),
+                    indoc! {"
+                        <failed-stop>
+                        Session: fixture-delegate
+                        Error: Synthetic request failure.
+                        </failed-stop>"
+                    }
+                    .to_string(),
+                )],
+                Vec::new(),
+            ),
+        );
+    }
+
+    #[rstest]
+    fn still_notifies_when_deferred_stop_cleanup_fails(sessions_dir: TempDir) {
+        let mut session = delegate_session(Engine::Claude, "fixture-delegate", "fixture-parent");
+        session.session_id = "fictional/invalid".to_string();
+        let mut calls = Vec::new();
+        let notified = failed_stop_notification::notify_if_failed(
+            &session,
+            None,
+            "Synthetic request failure.",
+            sessions_dir.path(),
+            &failed_config(Some(FAILED_TEMPLATE)),
+            |recipient, message| calls.push((recipient.to_string(), message.to_string())),
+        );
+
+        assert_eq!(
+            (notified, calls),
+            (
+                true,
+                vec![(
+                    "fixture-parent".to_string(),
+                    indoc! {"
+                        <failed-stop>
+                        Session: fictional/invalid
+                        Error: Synthetic request failure.
+                        </failed-stop>"
+                    }
+                    .to_string(),
+                )],
+            ),
+        );
+    }
+
+    #[test]
+    fn stop_failure_hook_sends_error_notification() {
+        let sessions_dir = tempfile::tempdir().unwrap();
+        let mut session = delegate_session(Engine::Claude, "fixture-delegate", "fixture-parent");
+        session.status = SessionStatus::Running;
+        store::save_session_to(sessions_dir.path(), &session).unwrap();
+
+        let input: HookInput = serde_json::from_value(serde_json::json!({
+            "session_id": "fixture-delegate",
+            "cwd": "/fictional/repo",
+            "engine": "claude",
+            "error": "rate_limit",
+            "error_details": "429 Too Many Requests",
+            "last_assistant_message": "API Error: Rate limit reached",
+        }))
+        .unwrap();
+        let mut events = Vec::new();
+        let mut calls = Vec::new();
+        let result = super::super::process_hook_event_impl_with_env_and_parent_notification(
+            HookEvent::StopFailure,
+            input,
+            sessions_dir.path(),
+            &super::super::side_effects::SideEffects::none(),
+            None,
+            crate::shared::env_var::EnvVars::default(),
+            |event, session, input, sessions_dir| {
+                events.push(event);
+                failed_stop_notification::notify_if_failed(
+                    session,
+                    input.agent_id.as_deref(),
+                    &failed_stop_notification::error_from_hook_input(input),
+                    sessions_dir,
+                    &failed_config(Some(FAILED_TEMPLATE)),
+                    |recipient, message| calls.push((recipient.to_string(), message.to_string())),
+                );
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            (result, events, calls),
+            (
+                super::super::ProcessResult::SessionSaved,
+                vec![HookEvent::StopFailure],
+                vec![(
+                    "fixture-parent".to_string(),
+                    indoc! {"
+                        <failed-stop>
+                        Session: fixture-delegate
+                        Error: rate_limit: 429 Too Many Requests
+                        </failed-stop>"
+                    }
+                    .to_string(),
+                )],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::details_preferred(
+        Some("429 Too Many Requests"),
+        Some("API Error: rate limited"),
+        Some("rate_limit"),
+        "rate_limit: 429 Too Many Requests"
+    )]
+    #[case::empty_details_uses_rendered_message(
+        Some(""),
+        Some("API Error: rate limited"),
+        Some("rate_limit"),
+        "rate_limit: API Error: rate limited"
+    )]
+    #[case::rendered_message_without_details(
+        None,
+        Some("API Error: rate limited"),
+        Some("rate_limit"),
+        "rate_limit: API Error: rate limited"
+    )]
+    #[case::details_without_error_type(Some("Request failed"), None, None, "Request failed")]
+    #[case::error_type_without_message(None, None, Some("rate_limit"), "rate_limit")]
+    #[case::unknown_when_all_fields_are_missing(None, None, None, "Unknown error")]
+    fn selects_available_stop_failure_error_content(
+        #[case] error_details: Option<&str>,
+        #[case] last_assistant_message: Option<&str>,
+        #[case] error: Option<&str>,
+        #[case] expected: &str,
+    ) {
+        let input: HookInput = serde_json::from_value(serde_json::json!({
+            "session_id": "fixture-delegate",
+            "cwd": "/fictional/repo",
+            "error": error,
+            "error_details": error_details,
+            "last_assistant_message": last_assistant_message,
+        }))
+        .unwrap();
+
+        assert_eq!(
+            failed_stop_notification::error_from_hook_input(&input),
+            expected
         );
     }
 
@@ -757,6 +1009,13 @@ mod tests {
     fn config(template: Option<&str>) -> AgentConfig {
         AgentConfig {
             unreported_stop_notification: template.map(str::to_string),
+            ..AgentConfig::default()
+        }
+    }
+
+    fn failed_config(template: Option<&str>) -> AgentConfig {
+        AgentConfig {
+            failed_stop_notification: template.map(str::to_string),
             ..AgentConfig::default()
         }
     }

@@ -1,5 +1,152 @@
 # Changelog
 
+## [0.1.1096](https://github.com/fohte/armyknife/compare/v0.1.1095...v0.1.1096) (2026-12-03)
+
+
+### Bug Fixes
+
+* **update:** stop infinite latest release lookup ([#2647](https://github.com/fohte/armyknife/issues/2647)) ([526e34a](https://github.com/fohte/armyknife/commit/526e34aca0ae2641825bc108c42c28ebde796016))
+
+## [0.1.1095](https://github.com/fohte/armyknife/compare/v0.1.1094...v0.1.1095) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** stop polling PR lookups ([#2644](https://github.com/fohte/armyknife/issues/2644)) ([61bfe08](https://github.com/fohte/armyknife/commit/61bfe08c467a0c3d02c581dbb202de8da085e82d))
+
+## [0.1.1094](https://github.com/fohte/armyknife/compare/v0.1.1093...v0.1.1094) (2026-12-03)
+
+
+### Features
+
+* **update:** roll back after repeated failures ([#2642](https://github.com/fohte/armyknife/issues/2642)) ([736f6c1](https://github.com/fohte/armyknife/commit/736f6c1ff5d4480a1188aff64cd008b4ab241f0a))
+
+## [0.1.1093](https://github.com/fohte/armyknife/compare/v0.1.1092...v0.1.1093) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent:** skip resuming paused or ended sessions ([#2641](https://github.com/fohte/armyknife/issues/2641)) ([6e4ee70](https://github.com/fohte/armyknife/commit/6e4ee70667c35ee25b1ca8688bb20360c603bae4))
+
+## [0.1.1092](https://github.com/fohte/armyknife/compare/v0.1.1091...v0.1.1092) (2026-12-03)
+
+
+### Features
+
+* **agent:** notify parents of delegate failures ([#2639](https://github.com/fohte/armyknife/issues/2639)) ([ead8531](https://github.com/fohte/armyknife/commit/ead8531deb01036173f0316f4412d81767479711))
+
+## [0.1.1091](https://github.com/fohte/armyknife/compare/v0.1.1090...v0.1.1091) (2026-12-03)
+
+
+### Features
+
+* **update:** gate updates on a state self-check ([#2637](https://github.com/fohte/armyknife/issues/2637)) ([f89b0ba](https://github.com/fohte/armyknife/commit/f89b0baf3000fe7ea6a1c10130e27c7fcf58cb73))
+
+## [0.1.1090](https://github.com/fohte/armyknife/compare/v0.1.1089...v0.1.1090) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent/store:** track migrations by name ([#2634](https://github.com/fohte/armyknife/issues/2634)) ([b6b436a](https://github.com/fohte/armyknife/commit/b6b436a16e84b6b76dd5e75c2232fddefd34e811))
+
+## [0.1.1089](https://github.com/fohte/armyknife/compare/v0.1.1088...v0.1.1089) (2026-12-03)
+
+
+### Features
+
+* **agent:** support child choices on close ([#2620](https://github.com/fohte/armyknife/issues/2620)) ([bdd4671](https://github.com/fohte/armyknife/commit/bdd46719183e356de65752339795875f2b72e6ff))
+
+
+### Bug Fixes
+
+* **config:** load configs with unknown keys ([#2630](https://github.com/fohte/armyknife/issues/2630)) ([23df720](https://github.com/fohte/armyknife/commit/23df7209bb6aab9834d378f4c14b49ddd6040e20))
+
+## [0.1.1088](https://github.com/fohte/armyknife/compare/v0.1.1087...v0.1.1088) (2026-12-03)
+
+
+### Bug Fixes
+
+* **cache:** isolate development build data ([#2624](https://github.com/fohte/armyknife/issues/2624)) ([7d3ddd8](https://github.com/fohte/armyknife/commit/7d3ddd8df4e9e645a766810bc2df396c80dc7f3e))
+
+## [0.1.1087](https://github.com/fohte/armyknife/compare/v0.1.1086...v0.1.1087) (2026-12-03)
+
+
+### Features
+
+* **doctor:** add a state self-check ([#2627](https://github.com/fohte/armyknife/issues/2627)) ([2a4d502](https://github.com/fohte/armyknife/commit/2a4d5026c4bbf821de9b44b7ecaae4ae8f9ec903))
+
+## [0.1.1086](https://github.com/fohte/armyknife/compare/v0.1.1085...v0.1.1086) (2026-12-03)
+
+
+### Dependencies
+
+* update rust crate toml_edit to v0.25.21 ([#2622](https://github.com/fohte/armyknife/issues/2622)) ([43cc496](https://github.com/fohte/armyknife/commit/43cc4962210d61f5970bb2ea9abb3306f5c0b202))
+* update rust crate zstd to v0.14.5 ([#2626](https://github.com/fohte/armyknife/issues/2626)) ([b0ce682](https://github.com/fohte/armyknife/commit/b0ce682f9c350178263db6529bb8cde46c561e0e))
+
+## [0.1.1085](https://github.com/fohte/armyknife/compare/v0.1.1084...v0.1.1085) (2026-12-03)
+
+
+### Bug Fixes
+
+* **release:** skip uploads for untested commits ([#2623](https://github.com/fohte/armyknife/issues/2623)) ([c27ceba](https://github.com/fohte/armyknife/commit/c27ceba2e79ff035f60b6d73b6e75ce50af70656))
+
+## [0.1.1084](https://github.com/fohte/armyknife/compare/v0.1.1083...v0.1.1084) (2026-12-03)
+
+
+### Dependencies
+
+* update rust crate regex to v1.13.2 ([#2618](https://github.com/fohte/armyknife/issues/2618)) ([974ee02](https://github.com/fohte/armyknife/commit/974ee02b2dfdaddbed11deeb91218a696df0b76a))
+
+## [0.1.1083](https://github.com/fohte/armyknife/compare/v0.1.1082...v0.1.1083) (2026-12-03)
+
+
+### Dependencies
+
+* update rust crate clap to v4.6.10 ([#2615](https://github.com/fohte/armyknife/issues/2615)) ([4ff3324](https://github.com/fohte/armyknife/commit/4ff332420b5986987186191d55426763d077a673))
+
+## [0.1.1082](https://github.com/fohte/armyknife/compare/v0.1.1081...v0.1.1082) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent-hook:** skip auto-updates for hooks ([#2614](https://github.com/fohte/armyknife/issues/2614)) ([ba32efa](https://github.com/fohte/armyknife/commit/ba32efa64a7343622089ab1268ba4fd881c959d9))
+
+## [0.1.1081](https://github.com/fohte/armyknife/compare/v0.1.1080...v0.1.1081) (2026-12-03)
+
+
+### Dependencies
+
+* update dependency shadcn to v4.23.1 ([#2611](https://github.com/fohte/armyknife/issues/2611)) ([b30128c](https://github.com/fohte/armyknife/commit/b30128c749c3c3297ddfbae0488cb9026ce36bcb))
+* update rust crate anyhow to v1.0.105 ([#2613](https://github.com/fohte/armyknife/issues/2613)) ([4dac2f6](https://github.com/fohte/armyknife/commit/4dac2f66ccc11686bd32557bc427f74fa09b6945))
+
+## [0.1.1080](https://github.com/fohte/armyknife/compare/v0.1.1079...v0.1.1080) (2026-12-03)
+
+
+### Features
+
+* **gh/pr-merge:** add post-merge hook ([#2609](https://github.com/fohte/armyknife/issues/2609)) ([36c8da7](https://github.com/fohte/armyknife/commit/36c8da71ebf891b92121c69e718ee45cdbe472ce))
+
+## [0.1.1079](https://github.com/fohte/armyknife/compare/v0.1.1078...v0.1.1079) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent-peer:** reach archived parents ([#2605](https://github.com/fohte/armyknife/issues/2605)) ([fbb7069](https://github.com/fohte/armyknife/commit/fbb7069e68dd2100f436c911723c301c6142b18b))
+
+## [0.1.1078](https://github.com/fohte/armyknife/compare/v0.1.1077...v0.1.1078) (2026-12-03)
+
+
+### Dependencies
+
+* update rusqlite dependencies ([#2249](https://github.com/fohte/armyknife/issues/2249)) ([8cb2ca4](https://github.com/fohte/armyknife/commit/8cb2ca4768cee2be46d6c112d8a807331c6e7ee5))
+
+## [0.1.1077](https://github.com/fohte/armyknife/compare/v0.1.1076...v0.1.1077) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent:** preserve session DB migration order ([#2599](https://github.com/fohte/armyknife/issues/2599)) ([b146ca1](https://github.com/fohte/armyknife/commit/b146ca1d86521bc8032a020e046c2d8356d38446))
+
 ## [0.1.1076](https://github.com/fohte/armyknife/compare/v0.1.1075...v0.1.1076) (2026-12-02)
 
 

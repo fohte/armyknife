@@ -47,6 +47,7 @@ mod tests {
             priority_order,
         });
         SessionView {
+            is_archived: false,
             row: super::super::SessionRowView {
                 id: id.to_string(),
                 engine: Engine::Claude,

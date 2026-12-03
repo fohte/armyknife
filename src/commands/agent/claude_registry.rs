@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::Context;
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -21,8 +22,9 @@ struct RegistryEntry {
     pid: u32,
     #[serde(default)]
     name: Option<String>,
-    /// Unix-epoch milliseconds the process started. Used to break ties when
-    /// the same `session_id` shows up in more than one file -- e.g. a
+    /// Unix-epoch milliseconds when Claude wrote this process's registry
+    /// entry. This can be later than the OS process start. Used to break ties
+    /// when the same `session_id` shows up in more than one file -- e.g. a
     /// crashed process's file lingering alongside the file of a later
     /// `claude --resume` of the same session -- by keeping the entry from
     /// the most recently started process instead of whichever `read_dir`
@@ -154,6 +156,93 @@ pub fn has_remote_control(pid: u32) -> anyhow::Result<bool> {
     }
 }
 
+/// Returns the session ID currently associated with a Claude process, when
+/// its per-PID registry entry is available and belongs to that PID.
+pub(crate) fn session_id_for_pid(pid: u32) -> Option<String> {
+    let home = crate::shared::dirs::home_dir()?;
+    session_id_for_pid_in(&home, pid)
+}
+
+/// Returns the session ID for a live Claude process only when the registry
+/// timestamp is consistent with the operating system's PID start time.
+pub(crate) fn session_id_for_live_pid(pid: u32) -> Option<String> {
+    let home = crate::shared::dirs::home_dir()?;
+    let process_start_token = crate::infra::process::process_start_time(pid)?;
+    let process_started_at = crate::infra::process::process_started_at(pid)?;
+    let resolution =
+        TimeDelta::milliseconds(1).max(crate::infra::process::process_start_time_resolution());
+    let session_id = session_id_for_live_pid_in(&home, pid, Some(process_started_at), resolution)?;
+    retain_session_id_for_pid_start(
+        Some(session_id),
+        &process_start_token,
+        crate::infra::process::process_start_time(pid).as_deref(),
+    )
+}
+
+fn session_id_for_pid_in(home: &Path, pid: u32) -> Option<String> {
+    registry_entry_for_pid_in(home, pid).map(|entry| entry.session_id)
+}
+
+fn registry_entry_for_pid_in(home: &Path, pid: u32) -> Option<RegistryEntry> {
+    let path = home
+        .join(".claude")
+        .join("sessions")
+        .join(format!("{pid}.json"));
+    let content = std::fs::read_to_string(path).ok()?;
+    let entry: RegistryEntry = parse_registry_file(&content).ok()?;
+    (entry.pid == pid).then_some(entry)
+}
+
+fn session_id_for_live_pid_in(
+    home: &Path,
+    pid: u32,
+    process_started_at: Option<DateTime<Utc>>,
+    resolution: TimeDelta,
+) -> Option<String> {
+    let entry = registry_entry_for_pid_in(home, pid)?;
+    registry_start_matches_process(entry.started_at, process_started_at, resolution)
+        .then_some(entry.session_id)
+}
+
+fn registry_start_matches_process(
+    registry_started_at_millis: Option<u64>,
+    process_started_at: Option<DateTime<Utc>>,
+    resolution: TimeDelta,
+) -> bool {
+    let Some(registry_started_at_millis) = registry_started_at_millis else {
+        return false;
+    };
+    let Some(process_started_at) = process_started_at else {
+        return false;
+    };
+    let Ok(registry_started_at_millis) = i64::try_from(registry_started_at_millis) else {
+        return false;
+    };
+    let Some(registry_started_at) =
+        DateTime::<Utc>::from_timestamp_millis(registry_started_at_millis)
+    else {
+        return false;
+    };
+    let Some(earliest) = process_started_at.checked_sub_signed(resolution) else {
+        return false;
+    };
+    // Claude writes its per-process registry after the process has started.
+    let Some(latest) = process_started_at.checked_add_signed(TimeDelta::seconds(30)) else {
+        return false;
+    };
+    (earliest..=latest).contains(&registry_started_at)
+}
+
+fn retain_session_id_for_pid_start(
+    session_id: Option<String>,
+    expected_start_token: &str,
+    current_start_token: Option<&str>,
+) -> Option<String> {
+    (current_start_token == Some(expected_start_token))
+        .then_some(session_id)
+        .flatten()
+}
+
 fn has_remote_control_in(home: &Path, pid: u32) -> anyhow::Result<bool> {
     let path = home
         .join(".claude")
@@ -199,6 +288,98 @@ mod tests {
         for (filename, content) in files {
             fs::write(dir.join(filename), content).unwrap();
         }
+    }
+
+    #[rstest]
+    #[case::matching_pid(
+        111,
+        Some(r#"{"pid":111,"sessionId":"session-alpha"}"#),
+        Some("session-alpha")
+    )]
+    #[case::mismatched_pid(111, Some(r#"{"pid":222,"sessionId":"session-alpha"}"#), None)]
+    #[case::missing_entry(111, None, None)]
+    fn resolves_current_session_for_pid(
+        #[case] pid: u32,
+        #[case] registry_content: Option<&str>,
+        #[case] expected: Option<&str>,
+    ) {
+        let temp_dir = TempDir::new().expect("temporary directory");
+        if let Some(content) = registry_content {
+            write_files(temp_dir.path(), &[("111.json", content)]);
+        }
+
+        assert_eq!(
+            session_id_for_pid_in(temp_dir.path(), pid).as_deref(),
+            expected,
+        );
+    }
+
+    #[rstest]
+    #[case::registry_written_after_process_start(
+        r#"{"pid":111,"sessionId":"session-alpha","startedAt":1700000012000}"#,
+        Some(1_700_000_000_000),
+        Some("session-alpha")
+    )]
+    #[case::registry_written_too_long_after_process_start(
+        r#"{"pid":111,"sessionId":"session-alpha","startedAt":1700000031000}"#,
+        Some(1_700_000_000_000),
+        None
+    )]
+    #[case::registry_precedes_process_start(
+        r#"{"pid":111,"sessionId":"session-alpha","startedAt":1699999999998}"#,
+        Some(1_700_000_000_000),
+        None
+    )]
+    #[case::missing_registry_start_time(
+        r#"{"pid":111,"sessionId":"session-alpha"}"#,
+        Some(1_700_000_000_000),
+        None
+    )]
+    #[case::process_start_time_unavailable(
+        r#"{"pid":111,"sessionId":"session-alpha","startedAt":1700000012000}"#,
+        None,
+        None
+    )]
+    fn resolves_live_session_only_for_current_pid(
+        #[case] registry_content: &str,
+        #[case] process_started_at_millis: Option<i64>,
+        #[case] expected: Option<&str>,
+    ) {
+        let home = TempDir::new().expect("temporary directory");
+        write_files(home.path(), &[("111.json", registry_content)]);
+        let process_started_at =
+            process_started_at_millis.and_then(DateTime::<Utc>::from_timestamp_millis);
+
+        assert_eq!(
+            session_id_for_live_pid_in(
+                home.path(),
+                111,
+                process_started_at,
+                TimeDelta::milliseconds(1),
+            )
+            .as_deref(),
+            expected,
+        );
+    }
+
+    #[rstest]
+    #[case::same_process_start("process-start-a", Some("process-start-a"), Some("session-alpha"))]
+    #[case::pid_reused("process-start-a", Some("process-start-b"), None)]
+    #[case::process_exited("process-start-a", None, None)]
+    fn keeps_registry_session_only_for_same_pid_start(
+        #[case] expected_start_token: &str,
+        #[case] current_start_token: Option<&str>,
+        #[case] expected_session_id: Option<&str>,
+    ) {
+        assert_eq!(
+            retain_session_id_for_pid_start(
+                Some("session-alpha".to_string()),
+                expected_start_token,
+                current_start_token,
+            )
+            .as_deref(),
+            expected_session_id,
+        );
     }
 
     fn expected_map(pairs: &[(&str, &str)]) -> HashMap<String, String> {

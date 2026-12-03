@@ -18,6 +18,9 @@ use super::compact_transcript_slim::{
     maybe_schedule_transcript_slim, process_skipped_hook_compact_slim,
 };
 use super::error::CcError;
+use super::failed_stop_notification;
+#[cfg(not(test))]
+use super::parent_notification;
 use super::session_init;
 use super::session_status;
 use super::store;
@@ -25,8 +28,6 @@ use super::types::{
     ChildLaunchPermission, Engine, HookEvent, HookInput, MAIN_THREAD_AGENT_KEY, Session,
     SessionPrContext, SessionStatus, TmuxInfo,
 };
-#[cfg(not(test))]
-use super::unreported_stop_notification;
 use crate::infra::notification::{Notification, NotificationAction};
 use crate::infra::tmux;
 use crate::shared::cache;
@@ -42,6 +43,8 @@ pub(super) mod permission_notification;
 mod permission_request;
 mod permission_retry;
 mod prompt_skill;
+mod self_check;
+pub(crate) use self_check::process as process_self_check;
 mod session_env;
 mod session_lifecycle;
 mod session_metadata;
@@ -493,42 +496,56 @@ fn process_hook_event_impl_with_env(
     #[cfg(not(test))]
     let session_id = input.session_id.clone();
 
-    process_hook_event_impl_with_env_and_unreported_stop(
+    process_hook_event_impl_with_env_and_parent_notification(
         event,
         input,
         sessions_dir,
         side_effects,
         stop_hook_instruction,
         env,
-        move |session, input, sessions_dir| {
+        move |event, session, input, sessions_dir| {
             #[cfg(test)]
             let agent_config = AgentConfig::default();
             #[cfg(not(test))]
             let agent_config = config::load_config_or_default().agent;
-            unreported_stop::notify_if_unreported(
-                session,
-                input,
-                sessions_dir,
-                &agent_config,
-                |recipient, message| {
-                    #[cfg(test)]
-                    let _ = (recipient, message);
-                    #[cfg(not(test))]
-                    unreported_stop_notification::spawn(&session_id, recipient, message);
-                },
-            )
+            let mut send = |recipient: &str, message: &str| {
+                #[cfg(test)]
+                let _ = (recipient, message);
+                #[cfg(not(test))]
+                parent_notification::spawn(&session_id, recipient, message);
+            };
+            if event == HookEvent::StopFailure {
+                let error = failed_stop_notification::error_from_hook_input(input);
+                failed_stop_notification::notify_if_failed(
+                    session,
+                    input.agent_id.as_deref(),
+                    &error,
+                    sessions_dir,
+                    &agent_config,
+                    &mut send,
+                );
+                Ok(())
+            } else {
+                unreported_stop::notify_if_unreported(
+                    session,
+                    input,
+                    sessions_dir,
+                    &agent_config,
+                    send,
+                )
+            }
         },
     )
 }
 
-fn process_hook_event_impl_with_env_and_unreported_stop(
+fn process_hook_event_impl_with_env_and_parent_notification(
     event: HookEvent,
     input: HookInput,
     sessions_dir: &Path,
     side_effects: &SideEffects,
     stop_hook_instruction: Option<&str>,
     env: EnvVars,
-    mut notify_unreported_stop: impl FnMut(&Session, &HookInput, &Path) -> Result<()>,
+    mut notify_parent: impl FnMut(HookEvent, &Session, &HookInput, &Path) -> Result<()>,
 ) -> Result<ProcessResult> {
     session_env::refresh(input.engine, &input.session_id);
 
@@ -1300,15 +1317,19 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
         }
     }
 
-    if unreported_stop::can_check_stop(event, stop_block_reason.is_some()) {
-        if let Err(error) = notify_unreported_stop(&session, &input, sessions_dir) {
+    if unreported_stop::can_check_stop(event, stop_block_reason.is_some())
+        || event == HookEvent::StopFailure
+    {
+        if let Err(error) = notify_parent(event, &session, &input, sessions_dir) {
             tracing::warn!(
-                event = "agent.hook.unreported_stop.failed",
+                event = "agent.hook.parent_notification.failed",
                 session = %session.session_id,
                 error = %error,
             );
         }
-        title_generation::maybe_generate(&session, sessions_dir, side_effects);
+        if event == HookEvent::Stop {
+            title_generation::maybe_generate(&session, sessions_dir, side_effects);
+        }
     }
 
     // On Stop events, spawn a detached schedule worker that will SIGTERM +

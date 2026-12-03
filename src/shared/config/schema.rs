@@ -7,9 +7,9 @@ use super::{AgentConfig, EditorConfig, NotificationConfig, OrgConfig, RepoConfig
 #[derive(Default, Serialize, schemars::JsonSchema)]
 #[schemars(
     rename = "Config",
-    description = "Top-level configuration for armyknife."
+    description = "Top-level configuration for armyknife.",
+    extend("additionalProperties" = false)
 )]
-#[serde(deny_unknown_fields)]
 struct ConfigSchema {
     /// `a agent` settings.
     #[serde(default)]

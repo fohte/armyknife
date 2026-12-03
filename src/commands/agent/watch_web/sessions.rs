@@ -205,6 +205,8 @@ struct SessionView {
     is_paused: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     is_ended: Option<bool>,
+    #[serde(skip_serializing_if = "is_false")]
+    is_archived: bool,
     activity_status: SessionActivityStatus,
     waiting_reason: Option<String>,
     waiting_for_background_tasks: bool,
@@ -297,6 +299,10 @@ fn is_zero(value: &usize) -> bool {
     *value == 0
 }
 
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
 pub(super) async fn session_vibe_modes(
     snapshot: &SessionSnapshot,
     sessions: &[Session],
@@ -361,6 +367,13 @@ trait SessionSource: Clone + Send + Sync + 'static {
         sessions: &[Session],
         task_metadata: &SessionTaskMetadata,
     ) -> impl Future<Output = HashMap<String, Vec<SessionPullRequestInfo>>> + Send;
+
+    fn retain_session_pr_snapshots(
+        &self,
+        _sessions: &[Session],
+    ) -> impl Future<Output = ()> + Send {
+        async {}
+    }
 
     fn fetch_wait_task_details<'a>(
         &'a self,
@@ -454,6 +467,10 @@ impl SessionSource for LiveSessionSource {
         task_metadata: &SessionTaskMetadata,
     ) -> HashMap<String, Vec<SessionPullRequestInfo>> {
         self.enrichment.pull_requests(sessions, task_metadata).await
+    }
+
+    fn retain_session_pr_snapshots(&self, sessions: &[Session]) -> impl Future<Output = ()> + Send {
+        self.enrichment.retain_session_pr_snapshots(sessions)
     }
 
     fn review_document_queue(&self, session: &Session) -> ReviewDocumentQueue {
@@ -556,6 +573,7 @@ async fn list_sessions<S: SessionSource>(
     let (task_metadata, _fresh_blocker_task_ids) = source
         .fetch_task_metadata_with_fresh_blocker_ids(&response_sessions)
         .await;
+    source.retain_session_pr_snapshots(&response_sessions).await;
     let (pull_requests, question_previews) = tokio::join!(
         source.fetch_pull_requests(&response_sessions, &task_metadata),
         source.question_previews(&response_sessions),
@@ -796,6 +814,7 @@ async fn list_sessions<S: SessionSource>(
                 ),
                 is_paused: session.status == SessionStatus::Paused,
                 is_ended: (session.status == SessionStatus::Ended).then_some(true),
+                is_archived: session.archived_at.is_some(),
                 activity_status: if matches!(
                     display_status,
                     DisplayStatus::Running | DisplayStatus::Background
@@ -4165,6 +4184,7 @@ mod tests {
     async fn ended_folded_todos_remain_in_the_session_feed(mut source: TestSessionSource) {
         source.sessions.clear();
         source.all_sessions[0].status = SessionStatus::Ended;
+        source.all_sessions[0].archived_at = Some(Utc.timestamp_opt(1_100, 0).unwrap());
         source.folded_todo_summaries.insert(
             "child-session".to_string(),
             FoldedTodoSummary {
@@ -4197,6 +4217,7 @@ mod tests {
         expected["sessions"][0]["todoLaterTitle"] = serde_json::json!("Check the alert sound");
         expected["sessions"][0]["preview"] = serde_json::json!("Check the alert sound");
         expected["sessions"][0]["isEnded"] = serde_json::json!(true);
+        expected["sessions"][0]["isArchived"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }

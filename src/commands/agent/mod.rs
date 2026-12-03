@@ -22,6 +22,7 @@ mod crit;
 mod current;
 mod display;
 mod error;
+mod failed_stop_notification;
 mod file;
 mod file_attachment_support;
 mod focus;
@@ -34,6 +35,7 @@ mod message_link;
 pub(crate) mod new;
 pub(crate) mod pane;
 mod pane_options;
+mod parent_notification;
 pub(crate) mod peer;
 mod peer_message;
 mod profile;
@@ -72,6 +74,7 @@ mod window_status;
 use clap::Subcommand;
 
 pub(crate) use display::{display_label, repo_name};
+pub(crate) use hook::process_self_check;
 
 pub use archive_detached::ArchiveDetachedArgs;
 pub(crate) use archive_detached::spawn_after_parent_exit;
@@ -96,6 +99,7 @@ pub use mark_read::MarkReadArgs;
 pub use message_link::{MessageCommands, MessageLinkArgs};
 pub use new::NewArgs;
 pub use pane::status::HasPausedArgs;
+pub use parent_notification::ParentNotificationArgs;
 pub use peer::PeerCommands;
 pub use profile::{ProfileCommands, UseProfileArgs};
 pub use proposal::ProposalCommands;
@@ -106,7 +110,6 @@ pub use sweep::SweepArgs;
 pub use title::TitleCommands;
 pub use todo::TodoCommands;
 pub use transcript::{SlimArgs, TranscriptCommands};
-pub use unreported_stop_notification::UnreportedStopNotificationArgs;
 pub use usage::{RecordArgs, UsageCommands};
 pub use vibe::{VibeCommands, is_vibe_enabled};
 pub(crate) use vibe::{ensure_no_review_access, ensure_repo_vibe_access};
@@ -268,9 +271,13 @@ pub enum AgentCommands {
     #[command(name = "archive-tq-session-detached", hide = true)]
     ArchiveTqSessionDetached(ArchiveTqSessionDetachedArgs),
 
-    /// Internal: send a rendered notification for a delegate that stopped without reporting.
-    #[command(name = "unreported-stop-notification", hide = true)]
-    UnreportedStopNotification(UnreportedStopNotificationArgs),
+    /// Internal: send a rendered notification to a delegate's parent.
+    #[command(
+        name = "parent-notification",
+        alias = "unreported-stop-notification",
+        hide = true
+    )]
+    ParentNotification(ParentNotificationArgs),
 }
 
 impl AgentCommands {
@@ -321,7 +328,7 @@ impl AgentCommands {
             Self::GenerateTitleDetached(args) => generate_title_detached::run(args)?,
             Self::ArchiveDetached(args) => archive_detached::run(args)?,
             Self::ArchiveTqSessionDetached(args) => archive_tq_session_detached::run(args)?,
-            Self::UnreportedStopNotification(args) => unreported_stop_notification::run(args)?,
+            Self::ParentNotification(args) => parent_notification::run(args)?,
         }
         Ok(None)
     }

@@ -25,7 +25,20 @@ impl ConfigCommands {
 }
 
 async fn run_get(key: &str) -> anyhow::Result<()> {
-    let cfg = config::load_config()?;
+    let (cfg, unknown_paths) = config::load_config_with_unknown_keys()?;
+    let mut stdout = std::io::stdout();
+    let mut stderr = std::io::stderr();
+    run_get_with_config(key, &cfg, &unknown_paths, &mut stdout, &mut stderr).await
+}
+
+async fn run_get_with_config(
+    key: &str,
+    cfg: &config::Config,
+    unknown_paths: &[String],
+    stdout: &mut impl std::io::Write,
+    stderr: &mut impl std::io::Write,
+) -> anyhow::Result<()> {
+    write_unknown_config_warning(unknown_paths, stderr)?;
 
     // For repo.* and org.* keys, resolve owner/repo from CWD git remote.
     // org.* uses the owner segment; repo.* uses the full "owner/repo".
@@ -57,12 +70,34 @@ async fn run_get(key: &str) -> anyhow::Result<()> {
             })
             .await?;
         if let Some(value) = value {
-            print!("{}", format_value(&value)?);
+            stdout.write_all(format_value(&value)?.as_bytes())?;
         }
     } else if let Some(value) = configured_value {
-        print!("{}", format_value(&value)?);
+        stdout.write_all(format_value(&value)?.as_bytes())?;
     } else {
         anyhow::bail!("key not found: {key}");
+    }
+    Ok(())
+}
+
+fn write_unknown_config_warning(
+    unknown_paths: &[String],
+    output: &mut impl std::io::Write,
+) -> std::io::Result<()> {
+    if !unknown_paths.is_empty() {
+        let escaped_paths = unknown_paths
+            .iter()
+            .map(|path| {
+                path.chars()
+                    .flat_map(char::escape_debug)
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>();
+        writeln!(
+            output,
+            "Warning: ignoring unknown configuration keys: {}",
+            escaped_paths.join(", ")
+        )?;
     }
     Ok(())
 }
@@ -83,10 +118,42 @@ fn format_value(value: &serde_json::Value) -> anyhow::Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::format_value;
-    use crate::shared::config::Config;
+    use super::{format_value, run_get_with_config};
+    use crate::shared::config::{Config, NotificationConfig};
     use indoc::indoc;
     use rstest::{fixture, rstest};
+
+    #[tokio::test]
+    async fn get_config_value_routes_escaped_unknown_paths_to_stderr() {
+        let config = Config {
+            notification: NotificationConfig {
+                enabled: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let unknown_paths = vec!["notification.\u{1b}[2J".to_string()];
+        let mut stderr = Vec::new();
+        let mut stdout = Vec::new();
+
+        run_get_with_config(
+            "notification.enabled",
+            &config,
+            &unknown_paths,
+            &mut stdout,
+            &mut stderr,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            (stdout, stderr),
+            (
+                b"false\n".to_vec(),
+                b"Warning: ignoring unknown configuration keys: notification.\\u{1b}[2J\n".to_vec(),
+            ),
+        );
+    }
 
     #[rstest]
     fn get_value_agent_profile_renders_selected_profile_as_yaml(agent_profiles_config: Config) {
