@@ -50,6 +50,14 @@ version_is_less() {
     "$1" "$2"
 }
 
+version_after_latest_update() {
+  if version_is_less "$1" "$2"; then
+    printf '%s' "$2"
+  else
+    printf '%s' "$1"
+  fi
+}
+
 wait_for_latest_release_asset() {
   local deadline
   local release_data
@@ -94,8 +102,6 @@ assert_binary_version() {
 
 build_version=$(binary_version "$installed_binary")
 
-# The updater waits for a newly published release's assets; wait for the same asset before testing it.
-wait_for_latest_release_asset
 previous_tag=
 previous_version=
 release_page_number=1
@@ -128,6 +134,8 @@ if [[ -z "$previous_tag" ]]; then
   exit 1
 fi
 
+# The updater waits for a newly published release's assets; wait for the same asset before testing it.
+wait_for_latest_release_asset
 echo "Using previous release $previous_tag (version $previous_version)"
 gh release download "$latest_tag" \
   --repo fohte/armyknife \
@@ -155,19 +163,11 @@ assert_binary_version "$previous_binary" "$previous_version"
 
 echo "Checking latest-release update lookup"
 run_with_timeout 180 "$installed_binary" update
-expected_after_latest=$build_version
-if version_is_less "$build_version" "$latest_version"; then
-  expected_after_latest=$latest_version
-fi
-assert_binary_version "$installed_binary" "$expected_after_latest"
+expected_update_version=$(version_after_latest_update "$build_version" "$latest_version")
+assert_binary_version "$installed_binary" "$expected_update_version"
 restore_build_binary
 
 echo "Checking automatic update lookup"
-wait_for_latest_release_asset
-expected_after_auto=$build_version
-if version_is_less "$build_version" "$latest_version"; then
-  expected_after_auto=$latest_version
-fi
 last_update_check="$XDG_CACHE_HOME/armyknife/last_update_check"
 printf '0\n' > "$last_update_check"
 if ! auto_update_output=$(run_with_timeout 300 "$installed_binary" agent peer list 2>&1); then
@@ -184,7 +184,7 @@ if [[ ! "$last_update_check_time" =~ ^[0-9]+$ ]] || ((last_update_check_time == 
   echo "Automatic update did not refresh $last_update_check" >&2
   exit 1
 fi
-assert_binary_version "$installed_binary" "$expected_after_auto"
+assert_binary_version "$installed_binary" "$expected_update_version"
 restore_build_binary
 
 echo "Downgrading the installed binary to $previous_version"
