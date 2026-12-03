@@ -10,6 +10,10 @@ const ICON_BYTES: &[u8] = include_bytes!("../../../assets/claude-code-icon.png")
 /// Returns None if the cache directory is unavailable or the file cannot be written.
 pub fn ensure_icon() -> Option<PathBuf> {
     let dir = cache::base_dir()?;
+    ensure_icon_in(&dir)
+}
+
+fn ensure_icon_in(dir: &std::path::Path) -> Option<PathBuf> {
     // Use a truncated hash of the icon bytes to bust the cache on binary updates
     let hash = short_hash(ICON_BYTES);
     let filename = format!("claude-code-icon-{hash}.png");
@@ -55,17 +59,17 @@ mod tests {
 
     #[test]
     fn ensure_icon_writes_file_to_cache_dir() {
-        temp_env::with_vars([] as [(&str, Option<&str>); 0], || {
-            let expected_path = cache::base_dir()
-                .unwrap()
-                .join(format!("claude-code-icon-{}.png", short_hash(ICON_BYTES)));
-            let path = ensure_icon().unwrap();
-            let path2 = ensure_icon().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = ensure_icon_in(dir.path()).unwrap();
+        let path2 = ensure_icon_in(dir.path()).unwrap();
+        let expected_path = dir
+            .path()
+            .join(format!("claude-code-icon-{}.png", short_hash(ICON_BYTES)));
+        let contents = std::fs::read(&path).unwrap();
 
-            assert_eq!(
-                (path.exists(), path2.exists(), path, path2),
-                (true, true, expected_path.clone(), expected_path),
-            );
-        });
+        assert_eq!(
+            (path, path2, contents),
+            (expected_path.clone(), expected_path, ICON_BYTES.to_vec()),
+        );
     }
 }

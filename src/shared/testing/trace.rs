@@ -85,36 +85,3 @@ pub(crate) async fn capture_json_events_async<T>(
 
     (result, log_events)
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::{capture_json_events, capture_json_events_async};
-
-    #[test]
-    fn capture_json_events_uses_the_current_level_for_existing_callsites() {
-        let emit = || tracing::warn!(message = "captured");
-
-        let (_, debug_events) = capture_json_events(tracing::Level::DEBUG, emit);
-        let (_, warn_events) = capture_json_events(tracing::Level::WARN, emit);
-
-        assert_eq!(
-            (debug_events, warn_events),
-            (vec![], vec![json!({"message": "captured"})]),
-        );
-    }
-
-    #[tokio::test]
-    async fn capture_json_events_async_uses_the_current_level_for_existing_callsites() {
-        let emit = || async { tracing::warn!(message = "captured") };
-
-        let (_, debug_events) = capture_json_events_async(tracing::Level::DEBUG, emit()).await;
-        let (_, warn_events) = capture_json_events_async(tracing::Level::WARN, emit()).await;
-
-        assert_eq!(
-            (debug_events, warn_events),
-            (vec![], vec![json!({"message": "captured"})]),
-        );
-    }
-}

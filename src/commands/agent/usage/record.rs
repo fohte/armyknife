@@ -444,44 +444,49 @@ mod tests {
         .to_string();
         let observed_at = Utc.with_ymd_and_hms(2026, 11, 16, 12, 0, 0).unwrap();
 
-        let (recorded, warnings) = capture_json_events(tracing::Level::WARN, || {
-            record_status_line_from(sessions_dir.path(), Cursor::new(raw), || observed_at)
-        });
+        let (debug_warnings, (recorded, warnings)) =
+            capture_json_events(tracing::Level::DEBUG, || {
+                capture_json_events(tracing::Level::WARN, || {
+                    record_status_line_from(sessions_dir.path(), Cursor::new(raw), || observed_at)
+                })
+            });
         let recorded = recorded
             .expect("valid status-line fields should be recorded")
             .expect("session id should produce a usage record");
         let serde_error = serde_json::from_value::<String>(serde_json::json!(3))
             .expect_err("numeric effort levels should fail string deserialization")
             .to_string();
+        let expected_record = SessionUsage {
+            session_id: "sample-session-copper".to_owned(),
+            engine: Engine::Claude,
+            model: Some("sample-model-copper".to_owned()),
+            effort: None,
+            context: Some(ContextUsage {
+                used_tokens: 200,
+                window_tokens: 1000,
+                used_percentage: 25,
+            }),
+            rate_limits: RateLimits {
+                five_hour: Some(RateLimitWindow {
+                    used_percentage: 32.0,
+                    resets_at: Some(1794841200),
+                    window_seconds: 18_000,
+                }),
+                seven_day: Some(RateLimitWindow {
+                    used_percentage: 18.5,
+                    resets_at: Some(1795435200),
+                    window_seconds: 604_800,
+                }),
+            },
+            version: Some("0.99.0".to_owned()),
+            observed_at,
+        };
 
         assert_eq!(
-            (recorded, warnings),
+            (debug_warnings, recorded, warnings),
             (
-                SessionUsage {
-                    session_id: "sample-session-copper".to_owned(),
-                    engine: Engine::Claude,
-                    model: Some("sample-model-copper".to_owned()),
-                    effort: None,
-                    context: Some(ContextUsage {
-                        used_tokens: 200,
-                        window_tokens: 1000,
-                        used_percentage: 25,
-                    }),
-                    rate_limits: RateLimits {
-                        five_hour: Some(RateLimitWindow {
-                            used_percentage: 32.0,
-                            resets_at: Some(1794841200),
-                            window_seconds: 18_000,
-                        }),
-                        seven_day: Some(RateLimitWindow {
-                            used_percentage: 18.5,
-                            resets_at: Some(1795435200),
-                            window_seconds: 604_800,
-                        }),
-                    },
-                    version: Some("0.99.0".to_owned()),
-                    observed_at,
-                },
+                vec![],
+                expected_record,
                 vec![serde_json::json!({
                     "session_id": "sample-session-copper",
                     "field": "effort.level",
