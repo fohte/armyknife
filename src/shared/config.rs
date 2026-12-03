@@ -2062,9 +2062,14 @@ mod tests {
                     layout:
                       direction: horizontal
                       first:
-                        command: editor
-                        focus: true
-                        extra_pane: true
+                        direction: vertical
+                        first:
+                          command: editor
+                          focus: true
+                          extra_pane: true
+                        second:
+                          command: preview
+                        extra_nested_split: true
                       second:
                         command: shell
                         direction: vertical
@@ -2116,9 +2121,16 @@ mod tests {
                         worktree: WorktreeConfig {
                             layout: LayoutNode::Split(SplitConfig {
                                 direction: SplitDirection::Horizontal,
-                                first: Box::new(LayoutNode::Pane(PaneConfig {
-                                    command: "editor".to_string(),
-                                    focus: true,
+                                first: Box::new(LayoutNode::Split(SplitConfig {
+                                    direction: SplitDirection::Vertical,
+                                    first: Box::new(LayoutNode::Pane(PaneConfig {
+                                        command: "editor".to_string(),
+                                        focus: true,
+                                    })),
+                                    second: Box::new(LayoutNode::Pane(PaneConfig {
+                                        command: "preview".to_string(),
+                                        focus: false,
+                                    })),
                                 })),
                                 second: Box::new(LayoutNode::Pane(PaneConfig {
                                     command: "shell".to_string(),
@@ -2144,7 +2156,7 @@ mod tests {
                 },
                 vec![serde_json::json!({
                     "message": "Ignoring unknown configuration keys",
-                    "unknown_key_paths": "agent.launch_profiles.sample-kind.extra_launch, agent.statuses.finished.extra_status, agent.work_types.sample-skill.extra_work_type, agent.worktree.layout.extra_split, agent.worktree.layout.first.extra_pane, agent.worktree.layout.second.direction, agent.worktree.layout.second.extra_pane, notification.extra, repos.sample-org/sample-repo.extra, unknown_section",
+                    "unknown_key_paths": "agent.launch_profiles.sample-kind.extra_launch, agent.statuses.finished.extra_status, agent.work_types.sample-skill.extra_work_type, agent.worktree.layout.extra_split, agent.worktree.layout.first.extra_nested_split, agent.worktree.layout.first.first.extra_pane, agent.worktree.layout.second.direction, agent.worktree.layout.second.extra_pane, notification.extra, repos.sample-org/sample-repo.extra, unknown_section",
                 }),],
             )
         );
