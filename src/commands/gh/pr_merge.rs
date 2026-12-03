@@ -50,56 +50,82 @@ pub async fn run(args: &PrMergeArgs) -> anyhow::Result<()> {
     ensure_repo_vibe_access_for_session(in_agent_session, load_config, &owner, &repo)?;
 
     let client = GhCli;
-    let outcome = run_merge_and_close_with_expected_head(
+    run_cli_merge_with_aftercare(
         &client,
         &mut |env| hooks::run_hook("pre-pr-merge", env),
         &owner,
         &repo,
         args.pr_number,
+        None,
         |merged_pr| async move { close_merged_head_worktree(&merged_pr).await },
-    )
-    .await?;
-    run_post_merge_steps(
-        &outcome,
-        &owner,
-        &repo,
-        args.pr_number,
-        linked_tasks::report_linked_task(&outcome),
-        &mut |env| hooks::run_hook("post-pr-merge", env),
+        |pr_url| linked_tasks::report_linked_task_for_url(pr_url),
+        &mut |hook_name, env| hooks::run_hook(hook_name, env),
         |error| eprintln!("Warning: post-pr-merge hook failed: {error:#}"),
     )
-    .await;
+    .await?;
     Ok(())
 }
 
-async fn run_post_merge_steps<R, H, W>(
-    outcome: &MergeOutcome,
+const POST_PR_MERGE_HOOK: &str = "post-pr-merge";
+
+fn pr_merge_hook_env<'a>(
+    pr_number: &'a str,
+    owner: &'a str,
+    repo: &'a str,
+    pr_url: &'a str,
+    head_sha: &'a str,
+) -> [(&'static str, &'a str); 5] {
+    [
+        (EnvVars::pr_number_name(), pr_number),
+        (EnvVars::pr_owner_name(), owner),
+        (EnvVars::pr_repo_name(), repo),
+        (EnvVars::pr_url_name(), pr_url),
+        (EnvVars::pr_head_sha_name(), head_sha),
+    ]
+}
+
+async fn run_cli_merge_with_aftercare<C, CF, R, RF, H, W>(
+    client: &impl PrMergeClient,
+    pre_merge_hook: &mut impl FnMut(&[(&str, &str)]) -> anyhow::Result<()>,
     owner: &str,
     repo: &str,
     pr_number: u64,
+    expected_head_sha: Option<&str>,
+    close_worktree: C,
     report_linked_task: R,
     post_merge_hook: &mut H,
     mut warn_hook_failure: W,
-) where
-    R: Future<Output = ()>,
-    H: FnMut(&[(&str, &str)]) -> anyhow::Result<()>,
+) -> anyhow::Result<MergeOutcome>
+where
+    C: FnOnce(PrSnapshot) -> CF,
+    CF: Future<Output = anyhow::Result<()>>,
+    R: FnOnce(Option<String>) -> RF,
+    RF: Future<Output = ()>,
+    H: FnMut(&str, &[(&str, &str)]) -> anyhow::Result<()>,
     W: FnMut(anyhow::Error),
 {
-    report_linked_task.await;
+    let outcome = run_merge_and_close_with_expected_head(
+        client,
+        pre_merge_hook,
+        owner,
+        repo,
+        pr_number,
+        expected_head_sha,
+        close_worktree,
+    )
+    .await?;
+    report_linked_task(linked_tasks::pr_url_for_merged_outcome(&outcome).map(str::to_owned)).await;
 
-    if let MergeOutcome::Merged(merged_pr) = outcome {
+    if let MergeOutcome::Merged(merged_pr) = &outcome {
         let pr_number = pr_number.to_string();
-        let hook_env = [
-            (EnvVars::pr_number_name(), pr_number.as_str()),
-            (EnvVars::pr_owner_name(), owner),
-            (EnvVars::pr_repo_name(), repo),
-            (EnvVars::pr_url_name(), merged_pr.url.as_str()),
-            (EnvVars::pr_head_sha_name(), merged_pr.head_sha.as_str()),
-        ];
-        if let Err(error) = post_merge_hook(&hook_env) {
+        let hook_env =
+            pr_merge_hook_env(&pr_number, owner, repo, &merged_pr.url, &merged_pr.head_sha);
+        if let Err(error) = post_merge_hook(POST_PR_MERGE_HOOK, &hook_env) {
             warn_hook_failure(error);
         }
     }
+
+    Ok(outcome)
 }
 
 fn ensure_vibe_access(in_agent_session: bool, vibe_enabled: bool) -> anyhow::Result<()> {
@@ -1293,38 +1319,69 @@ mod tests {
     }
 
     #[rstest]
-    #[case::successful_hook(false, vec!["post-hook"])]
-    #[case::failed_hook(true, vec!["post-hook", "warning: fake post hook failed"])]
+    #[case::successful_hook(false, vec!["post-pr-merge"])]
+    #[case::failed_hook(true, vec!["post-pr-merge", "warning: fake post hook failed"])]
     #[tokio::test]
-    async fn post_hook_runs_after_worktree_close_and_linked_task_report(
+    async fn cli_merge_runs_post_hook_after_worktree_close_and_linked_task_report(
         #[case] hook_fails: bool,
         #[case] expected_aftercare: Vec<&str>,
+        events: Rc<RefCell<Vec<String>>>,
     ) {
-        let outcome = MergeOutcome::Merged(snapshot(PrState::Merged, "head-a", "CLEAN"));
-        let events = Rc::new(RefCell::new(vec!["worktree-close".to_string()]));
-        let hook_events = Rc::clone(&events);
+        let client = fake_client(
+            &[
+                snapshot(PrState::Open, "head-a", "CLEAN"),
+                snapshot(PrState::Open, "head-a", "CLEAN"),
+                snapshot(PrState::Merged, "head-a", "CLEAN"),
+            ],
+            Rc::clone(&events),
+            false,
+            false,
+        );
+        let mut pre_merge_hook = |_: &[(&str, &str)]| {
+            events.borrow_mut().push("pre-pr-merge".to_string());
+            Ok(())
+        };
+        let post_hook_name = Rc::new(RefCell::new(None::<String>));
+        let hook_name_capture = Rc::clone(&post_hook_name);
         let post_hook_env = Rc::new(RefCell::new(Vec::new()));
         let env_capture = Rc::clone(&post_hook_env);
-        let mut post_merge_hook = |env: &[(&str, &str)]| {
+        let hook_events = Rc::clone(&events);
+        let mut post_merge_hook = move |hook_name: &str, env: &[(&str, &str)]| {
+            *hook_name_capture.borrow_mut() = Some(hook_name.to_string());
             *env_capture.borrow_mut() = env
                 .iter()
                 .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
                 .collect();
-            hook_events.borrow_mut().push("post-hook".to_string());
+            hook_events.borrow_mut().push(hook_name.to_string());
             if hook_fails {
                 anyhow::bail!("fake post hook failed");
             }
             Ok(())
         };
-        let task_events = Rc::clone(&events);
         let warning_events = Rc::clone(&events);
-        run_post_merge_steps(
-            &outcome,
+        let result = run_cli_merge_with_aftercare(
+            &client,
+            &mut pre_merge_hook,
             "sample-org",
             "sample-repo",
             42,
-            async move {
-                task_events.borrow_mut().push("tq-report".to_string());
+            None,
+            |merged_pr| {
+                let close_events = Rc::clone(&events);
+                async move {
+                    close_events
+                        .borrow_mut()
+                        .push(format!("worktree-close:{}", merged_pr.head_ref_name));
+                    Ok(())
+                }
+            },
+            |pr_url| {
+                let task_events = Rc::clone(&events);
+                async move {
+                    if pr_url.is_some() {
+                        task_events.borrow_mut().push("tq-report".to_string());
+                    }
+                }
             },
             &mut post_merge_hook,
             |error| {
@@ -1334,18 +1391,34 @@ mod tests {
             },
         )
         .await;
-        let mut expected_events = vec!["worktree-close".to_string(), "tq-report".to_string()];
+        let mut expected_events = vec![
+            "view".to_string(),
+            "stack".to_string(),
+            "pre-pr-merge".to_string(),
+            "checks".to_string(),
+            "view".to_string(),
+            "merge:head-a".to_string(),
+            "view".to_string(),
+            "worktree-close:topic/example-branch".to_string(),
+            "tq-report".to_string(),
+        ];
         expected_events.extend(expected_aftercare.iter().map(|event| event.to_string()));
 
         assert_eq!(
             (
-                outcome,
+                result.map_err(|error| error.to_string()),
                 events.borrow().clone(),
+                post_hook_name.borrow().clone(),
                 post_hook_env.borrow().clone(),
             ),
             (
-                MergeOutcome::Merged(snapshot(PrState::Merged, "head-a", "CLEAN")),
+                Ok(MergeOutcome::Merged(snapshot(
+                    PrState::Merged,
+                    "head-a",
+                    "CLEAN"
+                ))),
                 expected_events,
+                Some("post-pr-merge".to_string()),
                 vec![
                     ("ARMYKNIFE_PR_NUMBER".to_string(), "42".to_string()),
                     ("ARMYKNIFE_PR_OWNER".to_string(), "sample-org".to_string()),
@@ -1361,35 +1434,83 @@ mod tests {
     }
 
     #[rstest]
-    #[case::already_merged(MergeOutcome::AlreadyMerged(snapshot(
-        PrState::Merged,
-        "head-a",
-        "CLEAN",
-    )))]
-    #[case::enqueued(MergeOutcome::Enqueued("waiting for queue".to_string()))]
+    #[case::already_merged(true)]
+    #[case::enqueued(false)]
     #[tokio::test]
-    async fn post_hook_skips_outcomes_that_did_not_merge(#[case] outcome: MergeOutcome) {
-        let events = Rc::new(RefCell::new(Vec::new()));
-        let hook_events = Rc::clone(&events);
-        let mut post_merge_hook = |_: &[(&str, &str)]| {
-            hook_events.borrow_mut().push("post-hook".to_string());
+    async fn cli_merge_skips_post_hook_when_merge_is_not_confirmed(
+        #[case] already_merged: bool,
+        events: Rc<RefCell<Vec<String>>>,
+    ) {
+        let snapshots = if already_merged {
+            vec![snapshot(PrState::Merged, "head-a", "CLEAN")]
+        } else {
+            vec![
+                snapshot(PrState::Open, "head-a", "CLEAN"),
+                snapshot(PrState::Open, "head-a", "CLEAN"),
+            ]
+        };
+        let mut client = fake_client(&snapshots, Rc::clone(&events), false, false);
+        if !already_merged {
+            client.merge_result = AsyncMergeResult::Enqueued {
+                message: Some("waiting for queue".to_string()),
+            };
+        }
+        let mut pre_merge_hook = |_: &[(&str, &str)]| {
+            events.borrow_mut().push("pre-pr-merge".to_string());
             Ok(())
         };
-        let task_events = Rc::clone(&events);
-        run_post_merge_steps(
-            &outcome,
+        let hook_events = Rc::clone(&events);
+        let mut post_merge_hook = move |hook_name: &str, _: &[(&str, &str)]| {
+            hook_events.borrow_mut().push(hook_name.to_string());
+            Ok(())
+        };
+        let result = run_cli_merge_with_aftercare(
+            &client,
+            &mut pre_merge_hook,
             "sample-org",
             "sample-repo",
             42,
-            async move {
-                task_events.borrow_mut().push("tq-report".to_string());
+            None,
+            |_| async { Ok(()) },
+            |pr_url| {
+                let task_events = Rc::clone(&events);
+                async move {
+                    if pr_url.is_some() {
+                        task_events.borrow_mut().push("tq-report".to_string());
+                    }
+                }
             },
             &mut post_merge_hook,
             |_| {},
         )
         .await;
+        let expected_outcome = if already_merged {
+            MergeOutcome::AlreadyMerged(snapshot(PrState::Merged, "head-a", "CLEAN"))
+        } else {
+            MergeOutcome::Enqueued("waiting for queue".to_string())
+        };
 
-        assert_eq!(*events.borrow(), vec!["tq-report".to_string()]);
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                events.borrow().clone(),
+            ),
+            (
+                Ok(expected_outcome),
+                if already_merged {
+                    vec!["view".to_string(), "tq-report".to_string()]
+                } else {
+                    vec![
+                        "view".to_string(),
+                        "stack".to_string(),
+                        "pre-pr-merge".to_string(),
+                        "checks".to_string(),
+                        "view".to_string(),
+                        "merge:head-a".to_string(),
+                    ]
+                },
+            ),
+        );
     }
 
     #[rstest]

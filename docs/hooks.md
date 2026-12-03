@@ -162,12 +162,12 @@ Runs after armyknife confirms the pull request is open and has no merge conflict
 
 ## `post-pr-merge`
 
-Runs at the end of a successful `a gh pr-merge` command, after the head worktree is closed and any linked tq task is reported. It runs only when this command confirms the merge; it does not run for an already-merged or enqueued pull request, or for merges started from watch-web. A missing hook is ignored. A hook failure prints a warning and does not change the merge result or exit code.
+Runs at the end of `a gh pr-merge`, after the head worktree cleanup attempt and any linked tq task report. It runs only when this command confirms the merge; it does not run when the PR is already merged before the command starts, while it is enqueued, or for merges started from watch-web. A missing hook is ignored. A hook failure prints a warning and does not change the merge result or exit code.
 
-| Variable                | Description                                    |
-| ----------------------- | ---------------------------------------------- |
-| `ARMYKNIFE_PR_NUMBER`   | Pull request number                            |
-| `ARMYKNIFE_PR_OWNER`    | Target repository owner                        |
-| `ARMYKNIFE_PR_REPO`     | Target repository name                         |
-| `ARMYKNIFE_PR_URL`      | Pull request URL                               |
-| `ARMYKNIFE_PR_HEAD_SHA` | Head commit SHA confirmed before the hook runs |
+| Variable                | Description                  |
+| ----------------------- | ---------------------------- |
+| `ARMYKNIFE_PR_NUMBER`   | Pull request number          |
+| `ARMYKNIFE_PR_OWNER`    | Target repository owner      |
+| `ARMYKNIFE_PR_REPO`     | Target repository name       |
+| `ARMYKNIFE_PR_URL`      | Pull request URL             |
+| `ARMYKNIFE_PR_HEAD_SHA` | Pull request head commit SHA |

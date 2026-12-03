@@ -1,9 +1,6 @@
 use anyhow::{Context, bail};
 
-use crate::{
-    infra::github::{AsyncMergeFallback, AsyncMergeResult, PrState},
-    shared::env_var::EnvVars,
-};
+use crate::infra::github::{AsyncMergeFallback, AsyncMergeResult, PrState};
 
 use super::{
     MergeOutcome, PrMergeClient, PrSnapshot, ensure_pr_is_open_and_safe, unmerged_lower_pr,
@@ -55,13 +52,13 @@ pub(super) async fn run_merge_with_expected_head(
     };
 
     let pr_number_string = pr_number.to_string();
-    let hook_env = [
-        (EnvVars::pr_number_name(), pr_number_string.as_str()),
-        (EnvVars::pr_owner_name(), owner),
-        (EnvVars::pr_repo_name(), repo),
-        (EnvVars::pr_url_name(), initial.url.as_str()),
-        (EnvVars::pr_head_sha_name(), initial.head_sha.as_str()),
-    ];
+    let hook_env = super::pr_merge_hook_env(
+        &pr_number_string,
+        owner,
+        repo,
+        &initial.url,
+        &initial.head_sha,
+    );
     hook_runner(&hook_env)?;
 
     client.wait_for_required_checks(owner, repo, pr_number)?;
