@@ -230,7 +230,10 @@ pub(super) fn exec_replacement(
         executable,
         initial_identity,
         args,
-        |path, args, extra_env| Err(process::exec_replace_with_env(path, args, extra_env)),
+        |path, args, extra_env| {
+            crate::shared::run_journal::finish_before_exec();
+            Err(process::exec_replace_with_env(path, args, extra_env))
+        },
     )
 }
 

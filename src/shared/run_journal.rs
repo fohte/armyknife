@@ -15,6 +15,7 @@ const MAX_FINGERPRINT_SIZE: usize = 2048;
 static ACTIVE_RUN: OnceLock<Mutex<Option<RunMetadata>>> = OnceLock::new();
 static DOUBLE_QUOTED_RE: Lazy<Regex> = lazy_regex!(r#""(?:\\.|[^"\\])*""#);
 static SINGLE_QUOTED_RE: Lazy<Regex> = lazy_regex!(r#"'[^']*'"#);
+static URL_RE: Lazy<Regex> = lazy_regex!(r"(?i)https?://[^\s,;()<>]+");
 static UUID_RE: Lazy<Regex> =
     lazy_regex!(r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b");
 static UNIX_PATH_RE: Lazy<Regex> = lazy_regex!(r"(^|[\s(=:])/(?:[^/\s,;:()]+/)*[^/\s,;:()]*");
@@ -37,20 +38,28 @@ struct JournalEntry<'a> {
     command: &'a str,
     timestamp_ms: u128,
     result: Option<&'static str>,
+    exit_code: Option<i32>,
     error_fingerprint: Option<String>,
     is_network_error: Option<bool>,
 }
 
 /// Starts recording a release build's command run. Journal failures never affect the command.
 pub fn start(command: &str) {
+    let active_run = ACTIVE_RUN.get_or_init(|| Mutex::new(None));
     start_with_config(
+        active_run,
         command,
         crate::shared::dirs::is_release_build(),
         crate::shared::dirs::armyknife_state_dir(),
     );
 }
 
-fn start_with_config(command: &str, release_build: bool, state_dir: Option<PathBuf>) {
+fn start_with_config(
+    active_run: &Mutex<Option<RunMetadata>>,
+    command: &str,
+    release_build: bool,
+    state_dir: Option<PathBuf>,
+) {
     if !release_build {
         return;
     }
@@ -65,7 +74,6 @@ fn start_with_config(command: &str, release_build: bool, state_dir: Option<PathB
         journal_path,
     };
 
-    let active_run = ACTIVE_RUN.get_or_init(|| Mutex::new(None));
     let Ok(mut active_run) = active_run.lock() else {
         return;
     };
@@ -75,7 +83,7 @@ fn start_with_config(command: &str, release_build: bool, state_dir: Option<PathB
 
     if append_entry(
         &metadata.journal_path,
-        &entry(&metadata, "start", None, None, None),
+        &entry(&metadata, "start", None, None, None, None),
     ) {
         *active_run = Some(metadata);
     }
@@ -83,36 +91,116 @@ fn start_with_config(command: &str, release_build: bool, state_dir: Option<PathB
 
 /// Records a successful command exit if a release run was started.
 pub fn finish_success() {
-    finish("ok", None, false);
+    finish_with_active("ok", None, false, None, true);
 }
 
 /// Records an error command exit if a release run was started.
 pub fn finish_error(error: &Error) {
-    finish("error", Some(error.to_string()), is_network_error(error));
+    finish_with_error(error, None);
+}
+
+/// Preserves a dedicated process exit code alongside its error details.
+pub fn finish_error_with_exit_code(error: &Error, code: i32) {
+    finish_with_error(error, Some(code));
 }
 
 /// Records a panic command exit if a release run was started.
 pub fn finish_panic(message: &str) {
-    finish("panic", Some(message.to_owned()), false);
+    finish_with_active("panic", Some(message.to_owned()), false, None, true);
 }
 
 /// Records an immediate exit (success for `0`, error otherwise) before `std::process::exit` skips destructors.
 pub fn finish_exit_code(code: i32) {
-    if code == 0 {
-        finish_success();
-    } else {
-        finish("error", None, false);
-    }
-}
-
-fn finish(result: &'static str, error: Option<String>, is_network_error: bool) {
     let Some(active_run) = ACTIVE_RUN.get() else {
         return;
     };
+    finish_exit_code_with_active(active_run, code);
+}
+
+/// Exec replaces the process image before main can record its completion.
+pub fn finish_before_exec() {
+    let Some(active_run) = ACTIVE_RUN.get() else {
+        return;
+    };
+    finish_with_state(active_run, "ok", None, false, None, false);
+}
+
+/// Keeps invalid CLI input separate from command failures during rollback analysis.
+pub fn finish_usage(exit_code: i32) {
+    let Some(active_run) = ACTIVE_RUN.get() else {
+        return;
+    };
+    finish_usage_with_active(active_run, exit_code);
+}
+
+fn finish_with_error(error: &Error, exit_code: Option<i32>) {
+    let Some(active_run) = ACTIVE_RUN.get() else {
+        return;
+    };
+    finish_error_with_state(active_run, error, exit_code);
+}
+
+fn finish_with_active(
+    result: &'static str,
+    error: Option<String>,
+    is_network_error: bool,
+    exit_code: Option<i32>,
+    consume: bool,
+) {
+    let Some(active_run) = ACTIVE_RUN.get() else {
+        return;
+    };
+    finish_with_state(
+        active_run,
+        result,
+        error,
+        is_network_error,
+        exit_code,
+        consume,
+    );
+}
+
+fn finish_error_with_state(
+    active_run: &Mutex<Option<RunMetadata>>,
+    error: &Error,
+    exit_code: Option<i32>,
+) {
+    finish_with_state(
+        active_run,
+        "error",
+        Some(error.to_string()),
+        is_network_error(error),
+        exit_code,
+        true,
+    );
+}
+
+fn finish_exit_code_with_active(active_run: &Mutex<Option<RunMetadata>>, code: i32) {
+    let result = if code == 0 { "ok" } else { "error" };
+    finish_with_state(active_run, result, None, false, Some(code), true);
+}
+
+fn finish_usage_with_active(active_run: &Mutex<Option<RunMetadata>>, exit_code: i32) {
+    finish_with_state(active_run, "usage", None, false, Some(exit_code), true);
+}
+
+fn finish_with_state(
+    active_run: &Mutex<Option<RunMetadata>>,
+    result: &'static str,
+    error: Option<String>,
+    is_network_error: bool,
+    exit_code: Option<i32>,
+    consume: bool,
+) {
     let Ok(mut active_run) = active_run.lock() else {
         return;
     };
-    let Some(metadata) = active_run.take() else {
+    let metadata = if consume {
+        active_run.take()
+    } else {
+        active_run.as_ref().cloned()
+    };
+    let Some(metadata) = metadata else {
         return;
     };
 
@@ -123,6 +211,7 @@ fn finish(result: &'static str, error: Option<String>, is_network_error: bool) {
             &metadata,
             "finish",
             Some(result),
+            exit_code,
             fingerprint,
             Some(is_network_error),
         ),
@@ -133,6 +222,7 @@ fn entry<'a>(
     metadata: &'a RunMetadata,
     event: &'static str,
     result: Option<&'static str>,
+    exit_code: Option<i32>,
     error_fingerprint: Option<String>,
     is_network_error: Option<bool>,
 ) -> JournalEntry<'a> {
@@ -146,6 +236,7 @@ fn entry<'a>(
             .duration_since(UNIX_EPOCH)
             .map_or(0, |duration| duration.as_millis()),
         result,
+        exit_code,
         error_fingerprint,
         is_network_error,
     }
@@ -264,7 +355,7 @@ fn rotate_if_needed(path: &Path, new_line: &[u8], max_size: usize) -> std::io::R
 }
 
 fn retain_recent_rows(existing: &[u8], new_line_len: usize, max_size: usize) -> Vec<u8> {
-    let budget = max_size.saturating_sub(new_line_len);
+    let budget = (max_size / 2).saturating_sub(new_line_len);
     let mut retained_lines = Vec::new();
     let mut retained_size = 0;
     for line in existing.split_inclusive(|byte| *byte == b'\n').rev() {
@@ -284,6 +375,7 @@ fn retain_recent_rows(existing: &[u8], new_line_len: usize, max_size: usize) -> 
 fn error_fingerprint(message: &str) -> String {
     let normalized = DOUBLE_QUOTED_RE.replace_all(message, "<quoted>");
     let normalized = SINGLE_QUOTED_RE.replace_all(&normalized, "<quoted>");
+    let normalized = URL_RE.replace_all(&normalized, "<url>");
     let normalized = UUID_RE.replace_all(&normalized, "<uuid>");
     let normalized = UNIX_PATH_RE.replace_all(&normalized, "$1<path>");
     let normalized = WINDOWS_PATH_RE.replace_all(&normalized, "$1<path>");
@@ -306,7 +398,7 @@ fn is_network_error(error: &Error) -> bool {
     error.chain().any(|cause| {
         cause
             .downcast_ref::<reqwest::Error>()
-            .is_some_and(|error| error.is_connect() || error.is_timeout())
+            .is_some_and(|error| error.is_connect() || error.is_timeout() || error.is_dns())
             || cause
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(is_network_io_error)
@@ -334,7 +426,7 @@ impl JournalLock {
         {
             use std::os::fd::AsRawFd;
             // SAFETY: `file` remains open for the lifetime of the lock.
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
                 return None;
             }
         }
@@ -358,6 +450,7 @@ impl Drop for JournalLock {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::Mutex;
 
     use anyhow::Context;
     use rstest::{fixture, rstest};
@@ -365,8 +458,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        RunMetadata, append_entry_with_limit, entry, error_fingerprint, finish_error,
-        is_network_error, start_with_config,
+        JournalLock, RunMetadata, append_entry_with_limit, entry, error_fingerprint,
+        finish_error_with_state, finish_usage_with_active, is_network_error, start_with_config,
     };
 
     #[fixture]
@@ -389,6 +482,10 @@ mod tests {
     )]
     #[case::quoted_text("could not parse \"sample value\"", "could not parse <quoted>")]
     #[case::absolute_path("failed to open /example/cache/run.json", "failed to open <path>")]
+    #[case::url(
+        "failed to fetch https://api.example.test/repos/sample/project",
+        "failed to fetch <url>"
+    )]
     #[case::uuid("record 123e4567-e89b-12d3-a456-426614174000", "record <uuid>")]
     fn fingerprints_redact_volatile_error_details(#[case] input: &str, #[case] expected: &str) {
         assert_eq!(error_fingerprint(input), expected);
@@ -399,6 +496,14 @@ mod tests {
         assert_eq!(
             error_fingerprint("failed for request 123 at /example/one"),
             error_fingerprint("failed for request 456 at /example/two"),
+        );
+    }
+
+    #[test]
+    fn fingerprints_match_urls_with_different_destinations() {
+        assert_eq!(
+            error_fingerprint("request failed at https://api.example.test/repos/alpha/tool"),
+            error_fingerprint("request failed at https://mirror.example.test/repos/beta/cli"),
         );
     }
 
@@ -418,8 +523,10 @@ mod tests {
     #[rstest]
     fn appends_start_and_finish_as_jsonl_entries(tempdir: TempDir) {
         let state_dir = tempdir.path().to_path_buf();
-        start_with_config("agent peer list", true, Some(state_dir.clone()));
-        finish_error(&anyhow::anyhow!("request failed 404 at /example/cache"));
+        let active_run = Mutex::new(None);
+        start_with_config(&active_run, "sample inspect", true, Some(state_dir.clone()));
+        let error = anyhow::anyhow!("request failed 404 at /example/cache");
+        finish_error_with_state(&active_run, &error, Some(2));
 
         let mut actual = fs::read_to_string(state_dir.join("run-journal.jsonl"))
             .expect("journal should be readable")
@@ -443,9 +550,10 @@ mod tests {
                     "event": "start",
                     "pid": 0,
                     "version": "<version>",
-                    "command": "agent peer list",
+                    "command": "sample inspect",
                     "timestamp_ms": 0,
                     "result": null,
+                    "exit_code": null,
                     "error_fingerprint": null,
                     "is_network_error": null,
                 }),
@@ -454,9 +562,10 @@ mod tests {
                     "event": "finish",
                     "pid": 0,
                     "version": "<version>",
-                    "command": "agent peer list",
+                    "command": "sample inspect",
                     "timestamp_ms": 0,
                     "result": "error",
+                    "exit_code": 2,
                     "error_fingerprint": "request failed <number> at <path>",
                     "is_network_error": false,
                 }),
@@ -465,32 +574,115 @@ mod tests {
     }
 
     #[rstest]
+    fn records_cli_usage_separately_from_command_errors(tempdir: TempDir) {
+        let state_dir = tempdir.path().to_path_buf();
+        let active_run = Mutex::new(None);
+        start_with_config(&active_run, "cli-parse", true, Some(state_dir.clone()));
+        finish_usage_with_active(&active_run, 2);
+
+        let mut actual = fs::read_to_string(state_dir.join("run-journal.jsonl"))
+            .expect("journal should be readable")
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).expect("each row should be JSON"))
+            .collect::<Vec<_>>();
+        for row in &mut actual {
+            let row = row
+                .as_object_mut()
+                .expect("journal row should be an object");
+            row.insert("pid".to_owned(), json!(0));
+            row.insert("timestamp_ms".to_owned(), json!(0));
+            row.insert("version".to_owned(), json!("<version>"));
+        }
+
+        assert_eq!(
+            actual,
+            vec![
+                json!({
+                    "schema_version": 1,
+                    "event": "start",
+                    "pid": 0,
+                    "version": "<version>",
+                    "command": "cli-parse",
+                    "timestamp_ms": 0,
+                    "result": null,
+                    "exit_code": null,
+                    "error_fingerprint": null,
+                    "is_network_error": null,
+                }),
+                json!({
+                    "schema_version": 1,
+                    "event": "finish",
+                    "pid": 0,
+                    "version": "<version>",
+                    "command": "cli-parse",
+                    "timestamp_ms": 0,
+                    "result": "usage",
+                    "exit_code": 2,
+                    "error_fingerprint": null,
+                    "is_network_error": false,
+                }),
+            ],
+        );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    fn skips_an_append_when_the_lock_is_contended(tempdir: TempDir) {
+        use std::fs::OpenOptions;
+
+        let metadata = metadata(&tempdir, "sample inspect");
+        let lock_path = metadata.journal_path.with_extension("jsonl.lock");
+        let lock_file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(lock_path)
+            .expect("lock file should open");
+        let _lock = JournalLock::acquire(lock_file).expect("first lock should be acquired");
+        let entry = entry(&metadata, "start", None, None, None, None);
+
+        assert_eq!(
+            (
+                append_entry_with_limit(&metadata.journal_path, &entry, 4096),
+                metadata.journal_path.exists(),
+            ),
+            (false, false),
+        );
+    }
+
+    #[rstest]
     fn rotates_old_rows_and_keeps_the_recent_valid_row(tempdir: TempDir) {
-        let old = metadata(&tempdir, "agent peer old");
-        let recent = metadata(&tempdir, "agent peer recent");
-        let current = metadata(&tempdir, "agent peer current");
-        let old_line = [
-            serde_json::to_vec(&entry(&old, "start", None, None, None))
-                .expect("old row should serialize"),
-            vec![b'\n'],
-        ]
-        .concat();
+        let old = metadata(&tempdir, "sample old");
+        let recent = metadata(&tempdir, "sample recent");
+        let current = metadata(&tempdir, "sample current");
         let recent_line = [
-            serde_json::to_vec(&entry(&recent, "finish", Some("ok"), None, Some(false)))
-                .expect("recent row should serialize"),
+            serde_json::to_vec(&entry(
+                &recent,
+                "finish",
+                Some("ok"),
+                None,
+                None,
+                Some(false),
+            ))
+            .expect("recent row should serialize"),
             vec![b'\n'],
         ]
         .concat();
-        let current_entry = entry(&current, "start", None, None, None);
+        let current_entry = entry(&current, "start", None, None, None, None);
         let current_line = [
             serde_json::to_vec(&current_entry).expect("new row should serialize"),
             vec![b'\n'],
         ]
         .concat();
-        let existing = [old_line, recent_line.clone()].concat();
+        let existing = recent_line.repeat(5);
         fs::write(&old.journal_path, existing).expect("old rows should be written");
-        let max_size = recent_line.len() + current_line.len();
+        let max_size = recent_line.len() * 4;
 
+        assert!(append_entry_with_limit(
+            &old.journal_path,
+            &current_entry,
+            max_size,
+        ));
         assert!(append_entry_with_limit(
             &old.journal_path,
             &current_entry,
@@ -499,16 +691,16 @@ mod tests {
 
         assert_eq!(
             fs::read(&old.journal_path).expect("journal should be readable"),
-            [recent_line, current_line].concat(),
+            [recent_line, current_line.clone(), current_line].concat(),
         );
     }
 
     #[rstest]
     fn removes_an_incomplete_tail_before_appending(tempdir: TempDir) {
-        let previous = metadata(&tempdir, "agent peer previous");
-        let current = metadata(&tempdir, "agent peer current");
+        let previous = metadata(&tempdir, "sample previous");
+        let current = metadata(&tempdir, "sample current");
         let previous_line = [
-            serde_json::to_vec(&entry(&previous, "start", None, None, None))
+            serde_json::to_vec(&entry(&previous, "start", None, None, None, None))
                 .expect("previous row should serialize"),
             vec![b'\n'],
         ]
@@ -517,6 +709,7 @@ mod tests {
             &current,
             "finish",
             Some("error"),
+            None,
             Some("interrupted".to_owned()),
             Some(false),
         );

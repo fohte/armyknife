@@ -102,6 +102,7 @@ pub fn run(args: &ResumeArgs) -> Result<()> {
         session_metadata::mark_vibe_launch_if_session_exists(&store::sessions_dir()?, &session_id)?;
     }
     let env_vars = resume_environment_variables(ancestor_session_ids, args.launched_with_vibe);
+    crate::shared::run_journal::finish_before_exec();
     let err = process::exec_replace_with_env(&binary_path, resume_args, &env_vars);
 
     bail!("Failed to exec {}: {}", binary_name, err)
