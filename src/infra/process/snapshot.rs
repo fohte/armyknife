@@ -37,6 +37,19 @@ impl ProcessSnapshot {
         Some(Self::from_ps_output(&text))
     }
 
+    /// Captures process topology and command lines for session-id lookups.
+    pub(crate) fn capture_with_command_lines() -> Option<Self> {
+        let processes = capture_process_table()?;
+        let args_output = process_args_command().output().ok()?;
+        if !args_output.status.success() {
+            return None;
+        }
+        let args_text = String::from_utf8_lossy(&args_output.stdout);
+        let mut snapshot = Self::from_ps_output(&processes);
+        snapshot.command_lines = parse_ps_args_output(&args_text);
+        Some(snapshot)
+    }
+
     /// Captures command arguments for checks that distinguish subcommands sharing one executable.
     fn capture_with_command_lines_and_groups() -> Option<Self> {
         let processes = capture_process_groups_table()?;
@@ -250,6 +263,22 @@ impl ProcessSnapshot {
         self.find_descendant_by_command(start_pid, target, max_nodes)
     }
 
+    /// Finds a resumed agent process whose command line names this session.
+    pub(crate) fn find_resume_process(&self, process_name: &str, session_id: &str) -> Option<u32> {
+        self.command_lines.iter().find_map(|(&pid, command_line)| {
+            let args = command_line.split_whitespace().collect::<Vec<_>>();
+            let executable = *args.first()?;
+            (Path::new(executable).file_name()?.to_str()? == process_name
+                && matches!(process_name, "claude" | "codex")
+                && args[1..].windows(2).any(|pair| match process_name {
+                    "claude" => pair[0] == "--resume" && pair[1] == session_id,
+                    "codex" => pair[0] == "resume" && pair[1] == session_id,
+                    _ => false,
+                }))
+            .then_some(pid)
+        })
+    }
+
     /// BFS from `start_pid` (exclusive) looking for the first descendant whose
     /// comm basename matches `target`. Visits at most `max_nodes` processes.
     pub fn find_descendant_by_command(
@@ -371,6 +400,32 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(args, ["-A", "-ww", "-o", "pid=,args="]);
+    }
+
+    #[rstest]
+    #[case::claude_resume("claude", "claude --resume session-alpha", "session-alpha", Some(200))]
+    #[case::codex_resume(
+        "codex",
+        "/opt/tools/codex resume session-alpha",
+        "session-alpha",
+        Some(200)
+    )]
+    #[case::different_session("claude", "claude --resume session-beta", "session-alpha", None)]
+    fn finds_only_the_agent_resuming_the_requested_session(
+        #[case] process_name: &str,
+        #[case] command_line: &str,
+        #[case] session_id: &str,
+        #[case] expected: Option<u32>,
+    ) {
+        let snapshot = ProcessSnapshot::from_ps_outputs_with_groups(
+            &format!("200 100 200 {process_name}\n"),
+            &format!("200 {command_line}\n"),
+        );
+
+        assert_eq!(
+            snapshot.find_resume_process(process_name, session_id),
+            expected
+        );
     }
 
     #[rstest]

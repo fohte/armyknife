@@ -139,7 +139,7 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
             .with_context(|| format!("invalid agent.auto_pause.timeout `{timeout_str}`"))?;
         let tasks_dir = super::bg_tasks::tasks_dir()?;
         let sender = LibcSignalSender;
-        let snapshot = ProcessSnapshot::capture();
+        let snapshot = ProcessSnapshot::capture_with_command_lines();
         let probe = TmuxSessionProbe {
             snapshot: snapshot.as_ref(),
             drafts: TmuxDraftProbe::default(),
@@ -315,7 +315,7 @@ where
 /// `DraftProbe`.
 pub(crate) trait SessionProbe: DraftProbe {
     /// Returns the pid of the live process hosting `session` (per
-    /// `session.engine`), if one can be located via the session's tmux pane.
+    /// `session.engine`), using its tmux pane or matching resume command line.
     fn resolve_pid(&self, session: &Session) -> Result<Option<u32>>;
 
     /// Returns when the resolved agent process started, when the OS exposes it.
@@ -329,7 +329,7 @@ pub(crate) trait SessionProbe: DraftProbe {
         session: &Session,
         draft_observation: &DraftObservation,
     ) -> Result<Option<u32>> {
-        if draft_observation.codex_process_running == Some(false) {
+        if draft_observation.codex_process_running == Some(false) && session.tmux_info.is_some() {
             return Ok(None);
         }
         self.resolve_pid(session)
@@ -400,29 +400,30 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
     }
 
     fn resolve_pid(&self, session: &Session) -> Result<Option<u32>> {
-        let Some(tmux_info) = session.tmux_info.as_ref() else {
-            return Ok(None);
-        };
-        let Some(pane_pid) = crate::infra::tmux::get_pane_pid_for_socket(
-            tmux_info.socket_path.as_deref(),
-            &tmux_info.pane_id,
-        )?
-        else {
-            return Ok(None);
-        };
-        // When the agent is launched directly as the pane command (no shell
-        // wrapper), pane_pid itself is the agent process -- BFS from
-        // pane_pid (exclusive) would miss it. Use the inclusive variant so
-        // both "pane_pid is the agent" and "pane_pid is zsh, child is the
-        // agent" resolve correctly.
         let snapshot = self
             .snapshot
             .context("Could not inspect running processes during agent sweep")?;
-        Ok(snapshot.find_self_or_descendant_by_command(
-            pane_pid,
-            session.engine.process_name(),
-            MAX_DESCENDANT_NODES,
-        ))
+        if let Some(tmux_info) = session.tmux_info.as_ref() {
+            if let Some(pane_pid) = crate::infra::tmux::get_pane_pid_for_socket(
+                tmux_info.socket_path.as_deref(),
+                &tmux_info.pane_id,
+            )? {
+                // When the agent is launched directly as the pane command (no shell
+                // wrapper), pane_pid itself is the agent process -- BFS from
+                // pane_pid (exclusive) would miss it. Use the inclusive variant so
+                // both "pane_pid is the agent" and "pane_pid is zsh, child is the
+                // agent" resolve correctly.
+                if let Some(pid) = snapshot.find_self_or_descendant_by_command(
+                    pane_pid,
+                    session.engine.process_name(),
+                    MAX_DESCENDANT_NODES,
+                ) {
+                    return Ok(Some(pid));
+                }
+            }
+        }
+
+        Ok(snapshot.find_resume_process(session.engine.process_name(), &session.session_id))
     }
 
     fn process_started_at(&self, pid: u32) -> Option<DateTime<Utc>> {
@@ -533,6 +534,57 @@ where
             ) {
                 continue;
             }
+            if session.has_pending_bg_tasks() {
+                report.active += 1;
+                continue;
+            }
+        }
+
+        if session.status == SessionStatus::Paused {
+            match probe.resolve_pid(&session) {
+                Ok(Some(pid)) if probe.has_remote_control(&session, pid) => {
+                    tracing::info!(
+                        event = "agent.sweep.remote_control_active",
+                        session = %session.session_id,
+                        pid = pid,
+                    );
+                    report.active += 1;
+                }
+                Ok(Some(pid)) if dry_run => {
+                    tracing::info!(
+                        event = "agent.sweep.dry_run_signal",
+                        session = %session.session_id,
+                        pid = pid,
+                    );
+                    eprintln!(
+                        "[armyknife] agent sweep (dry-run): would signal {} (pid={pid})",
+                        session.session_id,
+                    );
+                    report.signaled += 1;
+                }
+                Ok(Some(pid)) => {
+                    tracing::info!(
+                        event = "agent.sweep.signaled",
+                        session = %session.session_id,
+                        pid = pid,
+                    );
+                    match signal_session(sessions_dir, &mut session, pid, sender)? {
+                        ShutdownOutcome::Exited => report.paused += 1,
+                        ShutdownOutcome::StillRunning => report.signaled += 1,
+                        ShutdownOutcome::SessionChanged => {}
+                    }
+                }
+                Ok(None) => report.active += 1,
+                Err(error) => {
+                    tracing::warn!(
+                        event = "agent.sweep.pane_query_failed",
+                        session = %session.session_id,
+                        error = %error,
+                    );
+                    report.active += 1;
+                }
+            }
+            continue;
         }
 
         // Use the current time while the composer contains an unsent draft,
@@ -667,17 +719,20 @@ fn signal_session<S: SignalSender + GracefulQuitRequester>(
     sender: &S,
 ) -> Result<ShutdownOutcome> {
     let first_request = !session.sweep_signaled;
+    let expected_status = session.status;
     let expected_updated_at = session.updated_at;
     let expected_sweep_signaled = session.sweep_signaled;
     let mut signaled_session = None;
     store::update_session_in(sessions_dir, &session.session_id, |current| {
-        if current.status != SessionStatus::Stopped
+        if current.status != expected_status
             || current.updated_at != expected_updated_at
             || current.sweep_signaled != expected_sweep_signaled
         {
             return false;
         }
-        current.sweep_signaled = true;
+        if current.status == SessionStatus::Stopped {
+            current.sweep_signaled = true;
+        }
         signaled_session = Some(current.clone());
         true
     })?;
@@ -1624,6 +1679,50 @@ mod tests {
             .expect("load")
             .expect("session exists");
         assert_eq!(reloaded.status, status);
+    }
+
+    #[rstest]
+    fn signals_live_process_for_already_paused_session(test_dir: TestDir) {
+        let old = Utc::now() - TimeDelta::hours(1);
+        save_session_to(
+            &test_dir.path,
+            &make_session("sess-paused", SessionStatus::Paused, old),
+        )
+        .expect("save");
+
+        let sender = RecordingSender::default();
+        let report = sweep_impl(
+            &test_dir.path,
+            Duration::from_secs(1),
+            &sender,
+            &FakeProbe::with_pids(&[("sess-paused", 4242)]),
+            &RecordingTmuxStatusSyncer::default(),
+            false,
+        )
+        .expect("sweep");
+        let reloaded = store::load_session_from(&test_dir.path, "sess-paused")
+            .expect("load")
+            .expect("session exists");
+
+        assert_eq!(
+            (
+                report,
+                sender.calls.borrow().clone(),
+                reloaded.status,
+                reloaded.sweep_signaled
+            ),
+            (
+                SweepReport {
+                    scanned: 1,
+                    signaled: 1,
+                    active: 0,
+                    ..SweepReport::default()
+                },
+                vec![(4242, libc::SIGTERM)],
+                SessionStatus::Paused,
+                false,
+            ),
+        );
     }
 
     #[rstest]
