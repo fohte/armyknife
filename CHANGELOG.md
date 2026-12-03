@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1080](https://github.com/fohte/armyknife/compare/v0.1.1079...v0.1.1080) (2026-12-03)
+
+
+### Features
+
+* **gh/pr-merge:** add post-merge hook ([#2609](https://github.com/fohte/armyknife/issues/2609)) ([36c8da7](https://github.com/fohte/armyknife/commit/36c8da71ebf891b92121c69e718ee45cdbe472ce))
+
 ## [0.1.1079](https://github.com/fohte/armyknife/compare/v0.1.1078...v0.1.1079) (2026-12-03)
 
 
