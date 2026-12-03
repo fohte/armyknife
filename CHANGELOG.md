@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1104](https://github.com/fohte/armyknife/compare/v0.1.1103...v0.1.1104) (2026-12-03)
+
+
+### Bug Fixes
+
+* **watch-web:** move all task sessions to Later ([#2678](https://github.com/fohte/armyknife/issues/2678)) ([79b0cc9](https://github.com/fohte/armyknife/commit/79b0cc9f5f4f9baf01a2d4335e4dd6ee0833e658))
+
 ## [0.1.1103](https://github.com/fohte/armyknife/compare/v0.1.1102...v0.1.1103) (2026-12-03)
 
 
