@@ -92,7 +92,7 @@ function getConversationMessageIdentity(message: ChatItem): string {
   switch (message.type) {
     case 'proposal':
     case 'todo':
-      return `${message.type}:${String(message.seq)}`
+      return `${message.type}:${message.sourceSession?.id ?? ''}:${String(message.seq)}`
     case 'question':
       return message.requestId === undefined
         ? `${message.type}:${JSON.stringify(

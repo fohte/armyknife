@@ -49,6 +49,7 @@ export type ConversationMessageRowProps = {
     action: string,
     payload?: Record<string, unknown>,
     permissionIdentity?: PermissionRequestIdentity,
+    targetSessionId?: string,
   ) => Promise<boolean>
   onCommandExecuted?: CommandOutputRefresh
   onCommandStarted?: CommandOutputStart
@@ -265,12 +266,19 @@ export function renderConversationMessage({
     )
   }
   if (message.type === 'proposal') {
-    return (
+    const cardSessionId = message.sourceSession?.id ?? sessionId
+    const card = (
       <ProposalCard
-        {...(sessionId === undefined ? {} : { sessionId })}
+        {...(cardSessionId === undefined ? {} : { sessionId: cardSessionId })}
         seq={message.seq}
         title={message.title}
         summary={message.summary}
+        {...(message.sourceSession === undefined
+          ? {}
+          : {
+              sourceSession: message.sourceSession,
+              onSelectSession,
+            })}
         options={message.options}
         answer={message.answer}
         resolved={message.resolved}
@@ -282,25 +290,39 @@ export function renderConversationMessage({
         {...(imageSources === undefined ? {} : { imageSources })}
         isMobile={isMobile}
         onAnswer={(answer, attachments) =>
-          onAction(`proposals/${String(message.seq)}/answer`, {
-            choice: answer.choice,
-            comment: answer.comment,
-            expectedBody: {
-              title: message.title,
-              summary: message.summary,
-              options: message.options,
+          onAction(
+            `proposals/${String(message.seq)}/answer`,
+            {
+              choice: answer.choice,
+              comment: answer.comment,
+              expectedBody: {
+                title: message.title,
+                summary: message.summary,
+                options: message.options,
+              },
+              ...(attachments === undefined ? {} : { attachments }),
             },
-            ...(attachments === undefined ? {} : { attachments }),
-          })
+            undefined,
+            message.sourceSession?.id,
+          )
         }
       />
     )
+    return card
   }
   if (message.type === 'todo') {
-    return (
+    const cardSessionId = message.sourceSession?.id ?? sessionId
+    const card = (
       <TodoCard
         seq={message.seq}
-        {...(sessionId === undefined ? {} : { sessionId })}
+        {...(cardSessionId === undefined ? {} : { sessionId: cardSessionId })}
+        isMobile={isMobile}
+        {...(message.sourceSession === undefined
+          ? {}
+          : {
+              sourceSession: message.sourceSession,
+              onSelectSession,
+            })}
         title={message.title}
         detail={message.detail}
         {...(imageSources === undefined ? {} : { imageSources })}
@@ -313,19 +335,30 @@ export function renderConversationMessage({
         {...(now === undefined ? {} : { now })}
         defaultComment={message.comment ?? ''}
         onResolve={(resolution, comment, attachments) =>
-          onAction(`todos/${String(message.seq)}/resolve`, {
-            resolution,
-            comment,
-            expectedTitle: message.title,
-            expectedDetail: message.detail,
-            ...(attachments === undefined ? {} : { attachments }),
-          })
+          onAction(
+            `todos/${String(message.seq)}/resolve`,
+            {
+              resolution,
+              comment,
+              expectedTitle: message.title,
+              expectedDetail: message.detail,
+              ...(attachments === undefined ? {} : { attachments }),
+            },
+            undefined,
+            message.sourceSession?.id,
+          )
         }
         onFold={(folded) =>
-          onAction(`todos/${String(message.seq)}/fold`, { folded })
+          onAction(
+            `todos/${String(message.seq)}/fold`,
+            { folded },
+            undefined,
+            message.sourceSession?.id,
+          )
         }
       />
     )
+    return card
   }
   if (message.type === 'permission_denied') {
     const identity = { requestId: `permission-denied-${String(message.seq)}` }

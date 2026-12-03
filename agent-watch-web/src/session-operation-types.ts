@@ -145,7 +145,7 @@ export type SessionOperation =
 
 export type CloseChangeStatus = 'M' | 'A' | 'D' | 'R' | '??'
 
-export type ConfirmedDiscard = {
+type ConfirmedDiscard = {
   path: string
   branch: string | null
   changes: { status: CloseChangeStatus; path: string }[]

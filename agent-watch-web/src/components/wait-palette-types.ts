@@ -1,6 +1,6 @@
 import type { SessionRowData } from '#components/session-row'
 
-export type WaitCandidateKind = 'task' | 'pull-request' | 'issue' | 'session'
+type WaitCandidateKind = 'task' | 'pull-request' | 'issue' | 'session'
 
 export type WaitCandidate = {
   id: string

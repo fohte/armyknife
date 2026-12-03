@@ -230,6 +230,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     activeTool,
     conversationMessageCount,
     conversationTimelineMessages,
+    descendantTimelineMessages,
     hasUnansweredProposal,
     newerGapCount,
     newerTimelineMessages,
@@ -357,6 +358,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
           isMobile={isMobile}
           messageCount={conversationMessageCount}
           messages={conversationTimelineMessages}
+          trailingMessages={descendantTimelineMessages}
           newerMessages={newerTimelineMessages}
           gapCount={newerGapCount}
           gapStart={linkedWindow ? latestStart : 0}

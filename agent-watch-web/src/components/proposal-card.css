@@ -12,6 +12,20 @@
   font-weight: 700;
 }
 
+.chat-proposal-card .chat-proposal-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  line-height: 1.4;
+}
+
+.chat-proposal-card .chat-proposal-heading .conversation-parent,
+.chat-proposal-card .chat-proposal-heading .mobile-conversation-parent {
+  color: var(--aw-text-muted);
+  font-size: inherit;
+}
+
 .chat-proposal-card h3 {
   margin: 0 0 6px;
   color: var(--aw-text-primary);

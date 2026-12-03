@@ -26,6 +26,7 @@ mod usage;
 
 pub(crate) use archive::{ArchiveLogContext, archive_codex_thread_before_delete_with};
 pub(crate) use database::AgentFile;
+pub(crate) use database::IncompleteAgentTodo;
 pub(crate) use database::ProposalResolution;
 pub(crate) use database::ReviewState;
 pub(crate) use database::WatchWebReadStore;

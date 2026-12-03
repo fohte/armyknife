@@ -120,7 +120,13 @@ export function useConversationPaneOperation({
   >([])
   const error = latestOperationError(sessionOperationErrors, sessionId)
   const onAction = useCallback(
-    (action: string, payload?: Record<string, unknown>) => {
+    (
+      action: string,
+      payload?: Record<string, unknown>,
+      _permissionIdentity?: unknown,
+      targetSessionId?: string,
+    ) => {
+      const operationSessionId = targetSessionId ?? sessionId
       const messageCountBefore =
         action === 'messages'
           ? Math.max(
@@ -129,7 +135,7 @@ export function useConversationPaneOperation({
             )
           : undefined
       const operationResult = createSessionOperation(
-        sessionId,
+        operationSessionId,
         action,
         action === 'messages'
           ? {
@@ -150,12 +156,20 @@ export function useConversationPaneOperation({
         return Promise.resolve(false)
       }
       const operation = operationResult.value
-      const identity = operationErrorIdentity(operation)
+      const operationIdentity = operationErrorIdentity(operation)
+      const identity = {
+        ...operationIdentity,
+        key: JSON.stringify([operation.sessionId, operationIdentity.key]),
+      }
       if (operation.type === 'message' && messageCountBefore !== undefined) {
         nextMessageCountBefore.current = messageCountBefore + 1
       }
-      const dispatchers = [dispatchConversationOperation]
-      if (onOptimisticSessionOperation !== undefined) {
+      const dispatchers =
+        operation.sessionId === sessionId ? [dispatchConversationOperation] : []
+      if (
+        operation.sessionId === sessionId &&
+        onOptimisticSessionOperation !== undefined
+      ) {
         dispatchers.push(onOptimisticSessionOperation)
       }
       return run(operation, {

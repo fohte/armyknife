@@ -1,5 +1,47 @@
 # Changelog
 
+## [0.1.1079](https://github.com/fohte/armyknife/compare/v0.1.1078...v0.1.1079) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent-peer:** reach archived parents ([#2605](https://github.com/fohte/armyknife/issues/2605)) ([fbb7069](https://github.com/fohte/armyknife/commit/fbb7069e68dd2100f436c911723c301c6142b18b))
+
+## [0.1.1078](https://github.com/fohte/armyknife/compare/v0.1.1077...v0.1.1078) (2026-12-03)
+
+
+### Dependencies
+
+* update rusqlite dependencies ([#2249](https://github.com/fohte/armyknife/issues/2249)) ([8cb2ca4](https://github.com/fohte/armyknife/commit/8cb2ca4768cee2be46d6c112d8a807331c6e7ee5))
+
+## [0.1.1077](https://github.com/fohte/armyknife/compare/v0.1.1076...v0.1.1077) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent:** preserve session DB migration order ([#2599](https://github.com/fohte/armyknife/issues/2599)) ([b146ca1](https://github.com/fohte/armyknife/commit/b146ca1d86521bc8032a020e046c2d8356d38446))
+
+## [0.1.1076](https://github.com/fohte/armyknife/compare/v0.1.1075...v0.1.1076) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent:** clear stale Claude task records ([#2595](https://github.com/fohte/armyknife/issues/2595)) ([e80ffe9](https://github.com/fohte/armyknife/commit/e80ffe9f3ed8a870012b6eba1331623bcc7e2f29))
+
+## [0.1.1075](https://github.com/fohte/armyknife/compare/v0.1.1074...v0.1.1075) (2026-12-02)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show child cards in parent ([#2596](https://github.com/fohte/armyknife/issues/2596)) ([8a68bbc](https://github.com/fohte/armyknife/commit/8a68bbc81ab8acf7f6e7cefa5d40b4541f929b40))
+
+## [0.1.1074](https://github.com/fohte/armyknife/compare/v0.1.1073...v0.1.1074) (2026-12-02)
+
+
+### Features
+
+* **agent-watch-web:** resume when blockers finish ([#2593](https://github.com/fohte/armyknife/issues/2593)) ([d4813f0](https://github.com/fohte/armyknife/commit/d4813f0e47ee8c0239424ff591d3ba7a5a5840fc))
+
 ## [0.1.1073](https://github.com/fohte/armyknife/compare/v0.1.1072...v0.1.1073) (2026-12-02)
 
 

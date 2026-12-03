@@ -6,10 +6,12 @@ export function ConversationParentLink({
   parent,
   isMobile = false,
   onSelectSession,
+  ariaLabel,
 }: {
   parent: ParentSession | null
   isMobile?: boolean
   onSelectSession: (id: string) => void
+  ariaLabel?: string
 }) {
   if (parent === null) return null
   const title =
@@ -24,7 +26,7 @@ export function ConversationParentLink({
       }
       href={`#${encodeURIComponent(parent.id)}`}
       title={title}
-      aria-label={`Parent session: ${title}`}
+      aria-label={ariaLabel ?? `Parent session: ${title}`}
       onClick={(event) => {
         event.preventDefault()
         onSelectSession(parent.id)
