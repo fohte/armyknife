@@ -39,6 +39,7 @@ type NumberPrKey = (String, String, u64);
 
 #[derive(Clone, PartialEq, Eq)]
 struct SessionPrSnapshot {
+    // The session timestamp signals record updates for branch PRs without TQ task links.
     updated_at: chrono::DateTime<chrono::Utc>,
     branch_key: Option<BranchPrKey>,
 }
@@ -80,7 +81,7 @@ pub(super) struct SessionEnrichmentCache {
     task_fetcher: TaskMetadataFetcher,
     blocker_fetcher: BlockerFetcher,
     pull_request_fetcher: PullRequestFetcher,
-    session_pr_snapshots: Arc<std::sync::Mutex<HashMap<String, SessionPrSnapshot>>>,
+    session_pr_snapshots: Arc<tokio::sync::Mutex<HashMap<String, SessionPrSnapshot>>>,
     pending_tq_refresh: Arc<std::sync::Mutex<Option<TqRefreshPlan>>>,
 }
 
@@ -156,7 +157,7 @@ impl SessionEnrichmentCache {
                 None,
                 None,
             )),
-            // PR state and failed lookups refresh only in response to events.
+            // PR state and failed lookups refresh only after TQ events or session changes.
             pull_requests: Arc::new(RefreshingCache::new(
                 updates.clone(),
                 fetch_timeout,
@@ -166,7 +167,7 @@ impl SessionEnrichmentCache {
             task_fetcher,
             blocker_fetcher,
             pull_request_fetcher,
-            session_pr_snapshots: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            session_pr_snapshots: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             pending_tq_refresh: Arc::new(std::sync::Mutex::new(None)),
         }
     }
@@ -381,41 +382,59 @@ impl SessionEnrichmentCache {
     }
 
     pub(super) async fn invalidate_changed_session_pr_branches(&self, sessions: &[Session]) {
-        let changed_branch_keys = {
-            let mut snapshots = self
-                .session_pr_snapshots
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let mut changed_branch_keys = HashSet::new();
-
-            for session in sessions {
-                let branch_key = session.pr_context.as_ref().map(|context| {
-                    (
-                        context.owner.clone(),
-                        context.repo.clone(),
-                        context.branch.clone(),
-                    )
-                });
-                let snapshot = SessionPrSnapshot {
-                    updated_at: session.updated_at,
-                    branch_key: branch_key.clone(),
-                };
-                if snapshots
-                    .get(&session.session_id)
-                    .is_some_and(|previous| previous != &snapshot)
-                    && let Some(branch_key) = branch_key
-                {
-                    changed_branch_keys.insert(PullRequestKey::Branch(branch_key));
-                }
-                snapshots.insert(session.session_id.clone(), snapshot);
+        let mut snapshots = self.session_pr_snapshots.lock().await;
+        let mut changed_branch_keys = HashSet::new();
+        for session in sessions {
+            let branch_key = session.pr_context.as_ref().map(|context| {
+                (
+                    context.owner.clone(),
+                    context.repo.clone(),
+                    context.branch.clone(),
+                )
+            });
+            let snapshot = SessionPrSnapshot {
+                updated_at: session.updated_at,
+                branch_key: branch_key.clone(),
+            };
+            if snapshots
+                .get(&session.session_id)
+                .is_none_or(|previous| previous != &snapshot)
+                && let Some(branch_key) = branch_key
+            {
+                changed_branch_keys.insert(PullRequestKey::Branch(branch_key));
             }
-
-            changed_branch_keys
-        };
-
+        }
         self.pull_requests
             .invalidate_keys(&changed_branch_keys)
             .await;
+
+        for session in sessions {
+            let branch_key = session.pr_context.as_ref().map(|context| {
+                (
+                    context.owner.clone(),
+                    context.repo.clone(),
+                    context.branch.clone(),
+                )
+            });
+            snapshots.insert(
+                session.session_id.clone(),
+                SessionPrSnapshot {
+                    updated_at: session.updated_at,
+                    branch_key,
+                },
+            );
+        }
+    }
+
+    pub(super) async fn retain_session_pr_snapshots(&self, sessions: &[Session]) {
+        let session_ids = sessions
+            .iter()
+            .map(|session| session.session_id.as_str())
+            .collect::<HashSet<_>>();
+        self.session_pr_snapshots
+            .lock()
+            .await
+            .retain(|session_id, _| session_ids.contains(session_id.as_str()));
     }
 }
 
