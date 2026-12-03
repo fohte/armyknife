@@ -611,7 +611,7 @@ pub enum ConfigError {
 /// and no relevant environment variables.
 pub fn load_config() -> anyhow::Result<Config> {
     let (config, unknown_paths) = load_config_with_unknown_keys()?;
-    log_unknown_config_keys(&unknown_paths);
+    unknown_keys::log_unknown_config_keys(&unknown_paths);
     Ok(config)
 }
 
@@ -623,7 +623,7 @@ pub(crate) fn load_config_with_unknown_keys() -> anyhow::Result<(Config, Vec<Str
 /// Prevent a local overlay from making an otherwise unknown launch kind appear configured.
 pub(crate) fn load_config_without_file(file_name: &str) -> anyhow::Result<Config> {
     let (config, unknown_paths) = load_config_excluding_file_with_unknown_keys(Some(file_name))?;
-    log_unknown_config_keys(&unknown_paths);
+    unknown_keys::log_unknown_config_keys(&unknown_paths);
     Ok(config)
 }
 
@@ -662,14 +662,14 @@ fn deserialize_config_with_overlay(
         Some(base) => merge_yaml(base, overlay),
         None => overlay,
     };
-    match deserialize_config_value(combined) {
+    match unknown_keys::deserialize_config_value(combined) {
         Ok(config) => Ok(config),
         // The env overlay merges cleanly into the YAML document, so a single
         // deserialize error can't tell which side caused it. Re-deserialize
         // the YAML-only value to find out: if that succeeds, the environment
         // is at fault.
         Err(error) => {
-            if deserialize_config_without_warnings(yaml_merged).is_ok() {
+            if unknown_keys::deserialize_config_without_warnings(yaml_merged).is_ok() {
                 Err(ConfigError::EnvParseError {
                     message: error.to_string(),
                 }
@@ -701,7 +701,7 @@ fn deserialize_config_with_overlay(
 pub fn load_config_from_dir(dir: &Path) -> anyhow::Result<Config> {
     let merged = merged_yaml_from_dir(dir)?;
     let (config, unknown_paths) = deserialize_config(merged, dir)?;
-    log_unknown_config_keys(&unknown_paths);
+    unknown_keys::log_unknown_config_keys(&unknown_paths);
     Ok(config)
 }
 
@@ -795,39 +795,12 @@ fn deserialize_config(
         return Ok((Config::default(), Vec::new()));
     };
 
-    deserialize_config_value(value)
+    unknown_keys::deserialize_config_value(value)
         .map_err(|e| ConfigError::ParseError {
             path: blame_path.to_path_buf(),
             message: e.to_string(),
         })
         .map_err(Into::into)
-}
-
-fn deserialize_config_without_warnings(value: Option<serde_yaml::Value>) -> anyhow::Result<Config> {
-    let Some(value) = value else {
-        return Ok(Config::default());
-    };
-
-    serde_yaml::from_value::<Config>(value).map_err(Into::into)
-}
-
-fn deserialize_config_value(
-    value: serde_yaml::Value,
-) -> Result<(Config, Vec<String>), serde_yaml::Error> {
-    let mut unknown_paths = unknown_keys::collect_untagged_layout_unknown_paths(&value);
-    let result = serde_ignored::deserialize(value, |path| unknown_paths.push(path.to_string()));
-    unknown_paths.sort_unstable();
-    unknown_paths.dedup();
-    result.map(|config| (config, unknown_paths))
-}
-
-fn log_unknown_config_keys(unknown_paths: &[String]) {
-    if !unknown_paths.is_empty() {
-        tracing::warn!(
-            unknown_key_paths = %unknown_paths.join(", "),
-            "Ignoring unknown configuration keys"
-        );
-    }
 }
 
 /// Recursively merge two YAML values. Mappings merge key-by-key; any other type
@@ -875,7 +848,7 @@ mod tests {
                 .map(|(name, value)| (name.to_string(), value.to_string())),
         );
         let (config, unknown_paths) = deserialize_config_with_overlay(yaml_merged, dir, overlay)?;
-        log_unknown_config_keys(&unknown_paths);
+        unknown_keys::log_unknown_config_keys(&unknown_paths);
         Ok(config)
     }
 

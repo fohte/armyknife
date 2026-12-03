@@ -1,4 +1,33 @@
-use super::LayoutNode;
+use super::{Config, LayoutNode};
+
+pub(super) fn deserialize_config_value(
+    value: serde_yaml::Value,
+) -> Result<(Config, Vec<String>), serde_yaml::Error> {
+    let mut unknown_paths = collect_untagged_layout_unknown_paths(&value);
+    let result = serde_ignored::deserialize(value, |path| unknown_paths.push(path.to_string()));
+    unknown_paths.sort_unstable();
+    unknown_paths.dedup();
+    result.map(|config| (config, unknown_paths))
+}
+
+pub(super) fn deserialize_config_without_warnings(
+    value: Option<serde_yaml::Value>,
+) -> anyhow::Result<Config> {
+    let Some(value) = value else {
+        return Ok(Config::default());
+    };
+
+    serde_yaml::from_value::<Config>(value).map_err(Into::into)
+}
+
+pub(super) fn log_unknown_config_keys(unknown_paths: &[String]) {
+    if !unknown_paths.is_empty() {
+        tracing::warn!(
+            unknown_key_paths = %unknown_paths.join(", "),
+            "Ignoring unknown configuration keys"
+        );
+    }
+}
 
 pub(super) fn collect_untagged_layout_unknown_paths(value: &serde_yaml::Value) -> Vec<String> {
     let Some(layout) = mapping_value(value, "agent")
