@@ -1429,6 +1429,12 @@ Check availability and versions of external tools armyknife depends on (`git`, `
 a doctor
 ```
 
+Run `a doctor --self-check` to verify that the current binary can migrate and use a copy of the session database, load a copy of the current configuration, and process a hook event. It exits with status `0` when all checks pass. If a check fails, it prints the failing check name and exits with a non-zero status. The checks leave the user's session database and configuration unchanged.
+
+```sh
+a doctor --self-check
+```
+
 ### `a completions <shell>`
 
 Generate shell completion scripts.

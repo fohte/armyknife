@@ -32,6 +32,7 @@ pub(crate) use database::ReviewState;
 pub(crate) use database::WatchWebReadStore;
 pub(crate) use database::WithdrawalReason;
 pub(crate) use database::check_unreported_stop;
+pub(crate) use database::open_connection;
 pub(crate) use database::set_watch_web_compacting;
 pub(crate) use database::{
     AgentProposal, PermissionDeniedOperation, PermissionDeniedResolution, PermissionRequestData,
