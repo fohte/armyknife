@@ -22,14 +22,14 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const TheCritReviewPaneIsOpen: Story = {
-  name: 'The crit review pane is open',
+  name: 'The crit review pane shows a preview',
   args: {
     previewMessage: 'The review content is shown here.',
   },
 }
 
 export const CritReviewFillsTheScreen: Story = {
-  name: 'The crit review fills the screen',
+  name: 'A fullscreen crit pane shows a preview',
   args: {
     defaultFullscreen: true,
     previewMessage: 'The review content is shown here.',
@@ -37,7 +37,7 @@ export const CritReviewFillsTheScreen: Story = {
 }
 
 export const CanvasPageFillsTheScreen: Story = {
-  name: 'A canvas page fills the screen with its deep link',
+  name: 'A fullscreen canvas pane shows a preview and deep link',
   args: {
     name: 'Canvas editor',
     url: 'http://localhost:43123/studio/pages/sample#page-fakehash',
@@ -49,7 +49,7 @@ export const CanvasPageFillsTheScreen: Story = {
 }
 
 export const PhoneCanvasPageHasCloseButton: Story = {
-  name: 'A phone canvas page shows its URL and close button',
+  name: 'A phone canvas preview shows its URL and close button',
   args: {
     name: 'Canvas editor',
     url: 'http://localhost:43123/studio/pages/sample#page-fakehash',
@@ -99,7 +99,7 @@ export const PhoneWebUiPageFillsTheScreen: Story = {
 }
 
 export const RemotePaneOpensTheExposedUrl: Story = {
-  name: 'A remote pane opens the exposed URL',
+  name: 'A remote pane shows the exposed URL and a preview',
   args: {
     exposedUrl: 'https://review.example.invalid/review/sample',
     hostname: 'watch.example.invalid',
