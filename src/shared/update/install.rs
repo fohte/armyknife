@@ -36,6 +36,18 @@ enum RequestedTarget {
     Version(String),
 }
 
+pub(super) enum KeptRollback {
+    Stale,
+    Restored { rejection_result: Result<()> },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum KeptRollbackAction {
+    Switch,
+    AlreadyRestored,
+    Stale,
+}
+
 fn resolve_requested_target(current: &str, requested: Option<&str>) -> Result<RequestedTarget> {
     let Some(version) = requested else {
         return Ok(RequestedTarget::Latest);
@@ -83,6 +95,7 @@ pub(super) fn do_update(args: &UpdateArgs) -> Result<()> {
         },
     )?;
     if switched {
+        super::rollback::track_update(&current_version, &target_version);
         println!("Updated to version {target_version}!");
     } else {
         println!("Already running version {current_version}.");
@@ -133,6 +146,7 @@ pub(super) fn install_latest_silently() -> Result<Option<String>> {
     match release::suppress_auto_update_error(update_result)? {
         Some(true) => {
             clear_rejected_version(&root);
+            super::rollback::track_update(&current_version, &target_version);
             Ok(Some(target_version))
         }
         Some(false) | None => Ok(None),
@@ -144,12 +158,51 @@ pub fn switch_to_kept(version: &str) -> Result<()> {
     let version = validate_version(version)?.to_owned();
     let root = versions_dir()?;
     let _lock = UpdateLock::acquire(&root)?;
+    switch_to_kept_locked(&root, &version)?;
+    println!("Switched to version {version}.");
+    Ok(())
+}
+
+pub(super) fn switch_to_kept_and_reject(
+    version: &str,
+    rejected_version: &str,
+) -> Result<KeptRollback> {
+    let version = validate_version(version)?.to_owned();
+    let rejected_version = validate_version(rejected_version)?.to_owned();
+    let root = versions_dir()?;
+    let _lock = UpdateLock::acquire(&root)?;
+    let current_version = installed_version(&std::env::current_exe()?)?;
+    match kept_rollback_action(&current_version, &version, &rejected_version) {
+        KeptRollbackAction::Switch => switch_to_kept_locked(&root, &version)?,
+        KeptRollbackAction::AlreadyRestored => {}
+        KeptRollbackAction::Stale => return Ok(KeptRollback::Stale),
+    }
+    Ok(KeptRollback::Restored {
+        rejection_result: write_rejected_version(&root, &rejected_version),
+    })
+}
+
+fn kept_rollback_action(
+    current_version: &str,
+    restored_version: &str,
+    rejected_version: &str,
+) -> KeptRollbackAction {
+    if current_version == rejected_version {
+        KeptRollbackAction::Switch
+    } else if current_version == restored_version {
+        KeptRollbackAction::AlreadyRestored
+    } else {
+        KeptRollbackAction::Stale
+    }
+}
+
+fn switch_to_kept_locked(root: &Path, version: &str) -> Result<()> {
     let current_exe = std::env::current_exe()?;
     let current_version = installed_version(&current_exe)?;
     if version == current_version {
         return Ok(());
     }
-    let candidate = versioned_binary_path(&root, &version)?;
+    let candidate = versioned_binary_path(root, version)?;
     anyhow::ensure!(
         candidate.is_file(),
         "version {version} is not kept; use `a update --to {version}` to download it"
@@ -157,16 +210,15 @@ pub fn switch_to_kept(version: &str) -> Result<()> {
     activate_candidate(
         &candidate,
         &current_exe,
-        &root,
+        root,
         &current_version,
-        &version,
+        version,
         ActivationOptions {
             explicit_target: true,
             force: false,
             candidate_downloaded: false,
         },
     )?;
-    println!("Switched to version {version}.");
     Ok(())
 }
 
@@ -370,10 +422,32 @@ mod tests {
     use rstest::rstest;
 
     use super::{
-        REJECTED_VERSION_FILE, RequestedTarget, SelfCheckRejected, activate_candidate_with,
-        is_auto_version_rejected, record_auto_rejection, rejected_version_path,
-        resolve_requested_target, validate_force_usage,
+        KeptRollbackAction, REJECTED_VERSION_FILE, RequestedTarget, SelfCheckRejected,
+        activate_candidate_with, is_auto_version_rejected, kept_rollback_action,
+        record_auto_rejection, rejected_version_path, resolve_requested_target,
+        validate_force_usage,
     };
+
+    #[rstest]
+    #[case::still_on_rejected_version("2.0.0", "1.9.0", "2.0.0", KeptRollbackAction::Switch)]
+    #[case::restored_before_worker_restarted(
+        "1.9.0",
+        "1.9.0",
+        "2.0.0",
+        KeptRollbackAction::AlreadyRestored
+    )]
+    #[case::superseded_by_another_version("2.1.0", "1.9.0", "2.0.0", KeptRollbackAction::Stale)]
+    fn classifies_kept_rollback_state(
+        #[case] current_version: &str,
+        #[case] restored_version: &str,
+        #[case] rejected_version: &str,
+        #[case] expected: KeptRollbackAction,
+    ) {
+        assert_eq!(
+            kept_rollback_action(current_version, restored_version, rejected_version),
+            expected,
+        );
+    }
 
     #[rstest]
     #[case::same_version(Some("1.2.3"), RequestedTarget::Current)]

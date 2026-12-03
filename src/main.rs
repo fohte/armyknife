@@ -5,19 +5,64 @@ use armyknife::shared;
 use armyknife::shared::update;
 use clap::{CommandFactory, Parser};
 use clap_complete::aot::generate;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static PROCESS_FAILURE_RECORDED: AtomicBool = AtomicBool::new(false);
 
 #[tokio::main]
 async fn main() {
     shared::log::init();
+    install_panic_hook();
     match run().await {
-        Ok(ExitMode::Immediate) => std::process::exit(0),
-        Ok(ExitMode::ImmediateWithCode(code)) => std::process::exit(code),
-        Ok(ExitMode::RuntimeShutdown) => {}
+        Ok((mode, track_exit)) => {
+            if track_exit {
+                record_successful_exit();
+            }
+            match mode {
+                ExitMode::Immediate => std::process::exit(0),
+                ExitMode::ImmediateWithCode(code) => std::process::exit(code),
+                ExitMode::RuntimeShutdown => {}
+            }
+        }
         Err(e) => {
             eprintln!("Error: {e:?}");
+            let error = format!("{e:#}");
+            if should_record_process_failure(&PROCESS_FAILURE_RECORDED) {
+                shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), Some(&error));
+            }
             std::process::exit(1);
         }
     }
+}
+
+fn install_panic_hook() {
+    let previous_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic_info| {
+        let message = panic_info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| {
+                panic_info
+                    .payload()
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+            })
+            .unwrap_or("non-string panic payload");
+        let error = format!("panic: {message}");
+        if should_record_process_failure(&PROCESS_FAILURE_RECORDED) {
+            shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), Some(&error));
+        }
+        previous_hook(panic_info);
+    }));
+}
+
+fn should_record_process_failure(recorded: &AtomicBool) -> bool {
+    !recorded.swap(true, Ordering::Relaxed)
+}
+
+fn record_successful_exit() {
+    shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), None);
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -43,6 +88,7 @@ fn should_auto_update_for_build(command: &Commands, release_build: bool) -> bool
         && !matches!(
             command,
             Commands::Update(_)
+                | Commands::RollbackWorker
                 | Commands::Completions { .. }
                 | Commands::Doctor(_)
                 | Commands::Agent(AgentCommands::Current(_))
@@ -53,9 +99,16 @@ fn should_auto_update_for_build(command: &Commands, release_build: bool) -> bool
         )
 }
 
-async fn run() -> Result<ExitMode> {
-    let Cli { command } = Cli::parse();
+async fn run() -> Result<(ExitMode, bool)> {
+    let Cli { command } = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => {
+            shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), None);
+            error.exit();
+        }
+    };
     let exit_mode = exit_mode(&command);
+    let track_exit = !matches!(&command, Commands::RollbackWorker);
 
     if should_auto_update(&command) {
         // Avoid running the updater twice when `a update` was requested,
@@ -69,7 +122,7 @@ async fn run() -> Result<ExitMode> {
     match command {
         Commands::Agent(agent_cmd) => {
             if let Some(code) = agent_cmd.run().await? {
-                return Ok(ExitMode::ImmediateWithCode(code));
+                return Ok((ExitMode::ImmediateWithCode(code), track_exit));
             }
         }
         Commands::Ai(ai_cmd) => ai_cmd.run().await?,
@@ -78,21 +131,26 @@ async fn run() -> Result<ExitMode> {
         Commands::Gh(gh_cmd) => gh_cmd.run().await?,
         Commands::NameBranch(args) => args.run()?,
         Commands::Update(args) => update::do_update(&args)?,
+        Commands::RollbackWorker => update::run_rollback_worker(),
         Commands::Completions { shell } => {
             let mut cmd = Cli::command();
             generate(shell, &mut cmd, "a", &mut std::io::stdout());
         }
     }
 
-    Ok(exit_mode)
+    Ok((exit_mode, track_exit))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Cli, Commands, ExitMode, exit_mode, should_auto_update_for_build};
+    use super::{
+        Cli, Commands, ExitMode, exit_mode, should_auto_update_for_build,
+        should_record_process_failure,
+    };
     use armyknife::commands::agent::{AgentCommands, WatchArgs};
     use clap::Parser;
     use rstest::rstest;
+    use std::sync::atomic::AtomicBool;
 
     #[rstest]
     #[case::agent_watch(
@@ -110,11 +168,25 @@ mod tests {
         assert_eq!(exit_mode(&command), expected);
     }
 
+    #[test]
+    fn records_only_the_first_failure_in_a_process() {
+        let recorded = AtomicBool::new(false);
+
+        assert_eq!(
+            (
+                should_record_process_failure(&recorded),
+                should_record_process_failure(&recorded),
+            ),
+            (true, false),
+        );
+    }
+
     #[rstest]
     #[case::release_config_command(&["a", "config", "get", "sample"], true, true)]
     #[case::development_config_command(&["a", "config", "get", "sample"], false, false)]
     #[case::release_agent_hook(&["a", "agent", "hook", "stop"], true, false)]
     #[case::release_update_command(&["a", "update"], true, false)]
+    #[case::release_rollback_worker(&["a", "rollback-worker"], true, false)]
     #[case::development_update_command(&["a", "update"], false, false)]
     fn test_should_auto_update(
         #[case] argv: &[&str],
