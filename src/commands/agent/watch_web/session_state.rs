@@ -1316,7 +1316,7 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn until_done_sibling_stop_failure_succeeds_and_retry_does_not_repeat_primary_stop(
+    async fn until_done_retries_sibling_stop_and_resends_for_active_sessions(
         saved_session_dir: TempDir,
         session: Session,
         task_linked_enrichment: SessionEnrichmentCache,
@@ -1412,9 +1412,10 @@ mod tests {
                 vec![
                     "test-session".to_owned(),
                     "sibling-session".to_owned(),
+                    "test-session".to_owned(),
                     "sibling-session".to_owned(),
                 ],
-                vec![1, 1],
+                vec![2, 1],
             ),
         );
     }
@@ -1749,7 +1750,7 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn until_done_resolves_a_sibling_question_that_was_already_stopped(
+    async fn until_done_resends_stop_for_a_waiting_input_sibling_with_a_pending_question(
         saved_session_dir: TempDir,
         session: Session,
         task_linked_enrichment: SessionEnrichmentCache,
@@ -1773,6 +1774,7 @@ mod tests {
         let added = Arc::new(Mutex::new(Vec::new()));
         let stops: RecordedStops = Arc::default();
         let stops_for_sender = Arc::clone(&stops);
+        let dir_for_sender = dir.to_path_buf();
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(dir.to_path_buf()),
             tq_blockers: Arc::new(RecordingTqBlockers {
@@ -1781,6 +1783,22 @@ mod tests {
             }),
             enrichment: Some(task_linked_enrichment),
             until_done_stopper: Arc::new(move |stopped_session, _sessions_dir, event_data| {
+                let event_data =
+                    record_sent_later_event(&stopped_session, &dir_for_sender, event_data);
+                if stopped_session.session_id == "sibling-session" {
+                    store::resolve_permission_request_with_answers(
+                        &dir_for_sender,
+                        &stopped_session.session_id,
+                        "main",
+                        "sibling-question",
+                        &store::PermissionRequestDecision::Deny {
+                            message: "The user asked the session to wait in Later.".to_owned(),
+                            interrupt: false,
+                        },
+                        None,
+                    )
+                    .unwrap();
+                }
                 stops_for_sender
                     .lock()
                     .unwrap()
@@ -1820,11 +1838,14 @@ mod tests {
                 response.status(),
                 stopped_ids,
                 store::permission_request_data(dir, "sibling-session", "sibling-question").unwrap(),
+                store::watch_web_later_until_done_events_from(dir, "sibling-session")
+                    .unwrap()
+                    .len(),
                 later_ids,
             ),
             (
                 StatusCode::NO_CONTENT,
-                vec!["test-session".to_owned()],
+                vec!["test-session".to_owned(), "sibling-session".to_owned()],
                 Some(store::PermissionRequestData {
                     tool_name: Some("AskUserQuestion".to_owned()),
                     tool_input: serde_json::json!({
@@ -1832,6 +1853,7 @@ mod tests {
                     }),
                     pending: false,
                 }),
+                2,
                 vec!["sibling-session".to_owned(), "test-session".to_owned()],
             ),
         );
@@ -1839,7 +1861,7 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn until_done_retry_resolves_question_after_committed_sibling_stop(
+    async fn until_done_retry_resends_running_sibling_after_committed_stop(
         saved_session_dir: TempDir,
         session: Session,
         task_linked_enrichment: SessionEnrichmentCache,
@@ -1851,6 +1873,8 @@ mod tests {
         save_pending_question(dir, &mut sibling, "sibling-question");
         let stop_calls = Arc::new(Mutex::new(Vec::new()));
         let stop_calls_for_sender = Arc::clone(&stop_calls);
+        let sibling_attempts = Arc::new(Mutex::new(0));
+        let sibling_attempts_for_sender = Arc::clone(&sibling_attempts);
         let dir_for_sender = dir.to_path_buf();
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(dir.to_path_buf()),
@@ -1862,15 +1886,35 @@ mod tests {
                     .lock()
                     .unwrap()
                     .push(session_id.clone());
-                if session_id == "sibling-session" {
-                    record_sent_later_event(&stopped_session, &dir_for_sender, event_data);
-                    return Box::pin(async {
-                        Err(UntilDoneStopError::Committed(anyhow::anyhow!(
-                            "question resolution failed after stop delivery"
-                        )))
-                    });
-                }
+                let attempt = if session_id == "sibling-session" {
+                    let mut attempts = sibling_attempts_for_sender.lock().unwrap();
+                    *attempts += 1;
+                    *attempts
+                } else {
+                    0
+                };
                 record_sent_later_event(&stopped_session, &dir_for_sender, event_data);
+                if session_id == "sibling-session" {
+                    if attempt == 1 {
+                        return Box::pin(async {
+                            Err(UntilDoneStopError::Committed(anyhow::anyhow!(
+                                "question resolution failed after stop delivery"
+                            )))
+                        });
+                    }
+                    store::resolve_permission_request_with_answers(
+                        &dir_for_sender,
+                        &stopped_session.session_id,
+                        "main",
+                        "sibling-question",
+                        &store::PermissionRequestDecision::Deny {
+                            message: "The user asked the session to wait in Later.".to_owned(),
+                            interrupt: false,
+                        },
+                        None,
+                    )
+                    .unwrap();
+                }
                 Box::pin(async { Ok(()) })
             }),
             ..SessionStateStore::default()
@@ -1906,7 +1950,12 @@ mod tests {
             (
                 StatusCode::NO_CONTENT,
                 StatusCode::NO_CONTENT,
-                vec!["test-session".to_owned(), "sibling-session".to_owned()],
+                vec![
+                    "test-session".to_owned(),
+                    "sibling-session".to_owned(),
+                    "test-session".to_owned(),
+                    "sibling-session".to_owned(),
+                ],
                 Some(store::PermissionRequestData {
                     tool_name: Some("AskUserQuestion".to_owned()),
                     tool_input: serde_json::json!({
@@ -1914,7 +1963,7 @@ mod tests {
                     }),
                     pending: false,
                 }),
-                1,
+                2,
                 vec!["sibling-session".to_owned(), "test-session".to_owned()],
             ),
         );
@@ -1922,7 +1971,7 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn the_same_question_request_is_not_stopped_twice_for_repeated_targets(
+    async fn the_same_question_request_is_not_stopped_twice_for_a_stopped_session(
         saved_session_dir: TempDir,
         mut session: Session,
     ) {
@@ -1984,6 +2033,11 @@ mod tests {
             .oneshot(request(FIXTURE_TASK_42_ID))
             .await
             .unwrap();
+        let mut stopped_session = store::load_session_from(dir, "test-session")
+            .unwrap()
+            .unwrap();
+        stopped_session.status = SessionStatus::Stopped;
+        store::save_session_to(dir, &stopped_session).unwrap();
         let second_response = app.oneshot(request(FIXTURE_TASK_42_ID)).await.unwrap();
 
         let mut prompts = store::watch_web_queued_prompts_from(dir, "test-session").unwrap();
@@ -2650,6 +2704,11 @@ mod tests {
         };
 
         let first_response = app.clone().oneshot(request()).await.unwrap();
+        let mut stopped_session = store::load_session_from(dir, "test-session")
+            .unwrap()
+            .unwrap();
+        stopped_session.status = SessionStatus::Stopped;
+        store::save_session_to(dir, &stopped_session).unwrap();
         let second_response = app.oneshot(request()).await.unwrap();
         let question = store::PermissionRequestWaiter::open(dir)
             .unwrap()
