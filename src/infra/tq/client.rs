@@ -308,7 +308,7 @@ impl TqClient {
         Ok(())
     }
 
-    /// Creates a work task for an automatic rollback alert.
+    /// Creates a personal task for an automatic rollback alert.
     pub fn create_alert_task(&self, title: &str, description: &str) -> Result<()> {
         let args = build_alert_task_args(title, description);
         run_tq_command(&args)?;
