@@ -24,9 +24,8 @@ pub(super) async fn rewind(
     RoutePath(id): RoutePath<String>,
     Json(request): Json<RewindRequest>,
 ) -> Result<Json<RewindResponse>, ApiError> {
-    let sessions_dir =
-        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
-    let _session_action_guard = super::messages::lock_session_action(&sessions_dir, &id).await;
+    let _session_action_guard =
+        super::messages::lock_session_action(&state.session_action_locks, &id).await;
     let session = load_session(state.clone(), id).await?;
     if !super::super::rewind::can_rewind(&session) {
         return Err(ApiError::conflict("session cannot be rewound"));
@@ -42,6 +41,8 @@ pub(super) async fn rewind(
         return Err(ApiError::bad_request("messageId is required"));
     }
 
+    let sessions_dir =
+        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     let runtime = state.runtime;
     let message_id = request.message_id;
     let mode = request.mode;

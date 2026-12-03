@@ -31,14 +31,13 @@ mod tests {
 
     #[tokio::test]
     async fn reuses_locks_for_identical_keys_and_separates_independent_registries() {
-        let locks = KeyedMutexRegistry::<(String, i64)>::default();
-        let other_registry = KeyedMutexRegistry::<(String, i64)>::default();
-        let first = locks.get_or_create(("sample-session".to_string(), 1)).await;
-        let same_key = locks.get_or_create(("sample-session".to_string(), 1)).await;
-        let other_session = locks.get_or_create(("other-session".to_string(), 1)).await;
-        let other_item = locks.get_or_create(("sample-session".to_string(), 2)).await;
+        let locks = KeyedMutexRegistry::<String>::default();
+        let other_registry = KeyedMutexRegistry::<String>::default();
+        let first = locks.get_or_create("server-session".to_string()).await;
+        let same_key = locks.get_or_create("server-session".to_string()).await;
+        let other_session = locks.get_or_create("another-session".to_string()).await;
         let independent_registry = other_registry
-            .get_or_create(("sample-session".to_string(), 1))
+            .get_or_create("server-session".to_string())
             .await;
         let _first_guard = first.lock().await;
 
@@ -46,14 +45,12 @@ mod tests {
             (
                 Arc::ptr_eq(&first, &same_key),
                 Arc::ptr_eq(&first, &other_session),
-                Arc::ptr_eq(&first, &other_item),
                 Arc::ptr_eq(&first, &independent_registry),
                 same_key.try_lock().is_err(),
                 other_session.try_lock().is_ok(),
-                other_item.try_lock().is_ok(),
                 independent_registry.try_lock().is_ok(),
             ),
-            (true, false, false, false, true, true, true, true),
+            (true, false, false, true, true, true),
         );
     }
 }

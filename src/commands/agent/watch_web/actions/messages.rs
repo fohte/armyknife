@@ -1,14 +1,11 @@
-use std::{
-    path::{Path, PathBuf},
-    sync::{Arc, LazyLock},
-};
+use std::{path::PathBuf, sync::Arc};
 
 use anyhow::Result;
 use axum::Json;
 use axum::extract::{Path as RoutePath, State};
 use chrono::Utc;
 use serde::Deserialize;
-use tokio::sync::{Mutex, OwnedMutexGuard};
+use tokio::sync::OwnedMutexGuard;
 
 use super::super::super::{
     peer::notify,
@@ -16,7 +13,6 @@ use super::super::super::{
     types::{Engine, Session, SessionStatus},
 };
 use super::super::attachments;
-use super::keyed_mutex_registry::KeyedMutexRegistry;
 use super::{
     ActionState, ApiError, load_session, load_session_start_generation, resolve_sessions_dir,
     run_blocking,
@@ -24,22 +20,14 @@ use super::{
 
 pub(super) const MAX_MESSAGE_BODY_BYTES: usize = 72 * 1024 * 1024;
 
-static SESSION_ACTION_LOCKS: LazyLock<KeyedMutexRegistry<(PathBuf, String)>> =
-    LazyLock::new(KeyedMutexRegistry::default);
-
 pub(in crate::commands::agent::watch_web) async fn lock_session_action(
-    sessions_dir: &Path,
+    locks: &super::SessionActionLocks,
     session_id: &str,
 ) -> OwnedMutexGuard<()> {
-    session_action_mutex(sessions_dir, session_id)
+    locks
+        .get_or_create(session_id.to_owned())
         .await
         .lock_owned()
-        .await
-}
-
-async fn session_action_mutex(sessions_dir: &Path, session_id: &str) -> Arc<Mutex<()>> {
-    SESSION_ACTION_LOCKS
-        .get_or_create((sessions_dir.to_path_buf(), session_id.to_owned()))
         .await
 }
 
@@ -69,9 +57,7 @@ pub(super) async fn send_message(
     RoutePath(id): RoutePath<String>,
     Json(request): Json<MessageRequest>,
 ) -> Result<Json<MessageSuccess>, ApiError> {
-    let sessions_dir =
-        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
-    let _session_action_guard = lock_session_action(&sessions_dir, &id).await;
+    let _session_action_guard = lock_session_action(&state.session_action_locks, &id).await;
     let session_start_generation = load_session_start_generation(&state, &id).await?;
     let session = load_session(state.clone(), id).await?;
     if session.sweep_signaled {
@@ -96,6 +82,8 @@ pub(super) async fn send_message(
 
     let attachments = attachments::validate(request.attachments, request.images)
         .map_err(|error| ApiError::bad_request(error.to_string()))?;
+    let sessions_dir =
+        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     let session_id = session.session_id.clone();
     let sessions_dir_for_needs_action = sessions_dir.clone();
     let message_id_exists = run_blocking({
@@ -488,14 +476,9 @@ fn send_via_peer_notify(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-    use std::sync::Arc;
-
     use rstest::rstest;
 
-    use super::{
-        is_valid_message_id, lock_session_action, send_via_peer_notify, session_action_mutex,
-    };
+    use super::{is_valid_message_id, send_via_peer_notify};
     use crate::commands::agent::peer::notify;
 
     #[rstest]
@@ -528,27 +511,6 @@ mod tests {
                     "continue the investigation".to_string(),
                 )],
             ),
-        );
-    }
-
-    #[tokio::test]
-    async fn session_action_locks_are_scoped_to_the_sessions_directory() {
-        let first_dir = PathBuf::from("/sessions/first");
-        let second_dir = PathBuf::from("/sessions/second");
-        let first = session_action_mutex(&first_dir, "lock-scope-test-session").await;
-        let same_session = session_action_mutex(&first_dir, "lock-scope-test-session").await;
-        let other_directory = session_action_mutex(&second_dir, "lock-scope-test-session").await;
-        let first_guard = first.try_lock().ok();
-
-        assert_eq!(
-            (
-                Arc::ptr_eq(&first, &same_session),
-                Arc::ptr_eq(&first, &other_directory),
-                first_guard.is_some(),
-                same_session.try_lock().is_err(),
-                other_directory.try_lock().is_ok(),
-            ),
-            (true, false, true, true, true),
         );
     }
 }

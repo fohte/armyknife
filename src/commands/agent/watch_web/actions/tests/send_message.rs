@@ -633,8 +633,8 @@ async fn send_message_rechecks_the_session_after_waiting_for_a_rewind_action(
     action_context: ActionContext,
 ) {
     action_context.save_session(&session("sample-session"));
-    let sessions_dir = action_context.temp_dir.path().join("sessions");
-    let action_guard = lock_session_action(&sessions_dir, "sample-session").await;
+    let action_guard =
+        lock_session_action(&action_context.session_action_locks, "sample-session").await;
     let router = action_context.router();
     let request = tokio::spawn(async move {
         router

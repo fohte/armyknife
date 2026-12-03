@@ -23,9 +23,9 @@ pub(super) async fn set_vibe(
     RoutePath(id): RoutePath<String>,
     Json(request): Json<VibeRequest>,
 ) -> Result<Json<Value>, ApiError> {
+    let _session_action_guard = lock_session_action(&state.session_action_locks, &id).await;
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
-    let _session_action_guard = lock_session_action(&sessions_dir, &id).await;
     let session = load_session(state.clone(), id).await?;
     if session.status == SessionStatus::Ended {
         return Err(ApiError::conflict("session has ended"));

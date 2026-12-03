@@ -17,6 +17,7 @@ use super::resume::{
 
 pub(in crate::commands::agent::watch_web) struct UntilDoneContinuation<'a> {
     pub(in crate::commands::agent::watch_web) sessions_dir: &'a Path,
+    pub(in crate::commands::agent::watch_web) session_action_locks: super::SessionActionLocks,
     pub(in crate::commands::agent::watch_web) session: Session,
     pub(in crate::commands::agent::watch_web) task_id: &'a str,
     pub(in crate::commands::agent::watch_web) targets: &'a [String],
@@ -31,6 +32,7 @@ pub(in crate::commands::agent::watch_web) async fn continue_until_done(
 ) -> Result<Option<(DateTime<Utc>, OwnedMutexGuard<()>, std::fs::File)>> {
     let UntilDoneContinuation {
         sessions_dir,
+        session_action_locks,
         session,
         task_id,
         targets,
@@ -43,6 +45,7 @@ pub(in crate::commands::agent::watch_web) async fn continue_until_done(
     let session_locks = super::super::session_id::lock_current_action_and_delivery(
         &sessions_dir,
         &session.session_id,
+        &session_action_locks,
     )
     .await?;
     let current_session_id = session_locks.session_id.clone();
@@ -222,7 +225,7 @@ pub(in crate::commands::agent::watch_web) async fn continue_until_done(
                             .await
                             .context("failed waiting for the resumed session to start")?;
                             *guard_for_resume.lock().await = Some(
-                                messages::lock_session_action(&resume_sessions_dir, &session_id)
+                                messages::lock_session_action(&session_action_locks, &session_id)
                                     .await,
                             );
                             let _ = resume_pending

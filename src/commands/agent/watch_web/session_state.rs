@@ -22,6 +22,7 @@ use self::blockers::{LiveTqBlockerOperations, TqBlockerOperations};
 #[derive(Clone)]
 struct SessionStateStore {
     sessions_dir: Option<PathBuf>,
+    session_action_locks: super::actions::SessionActionLocks,
     clock: SessionClock,
     tq_blockers: std::sync::Arc<dyn TqBlockerOperations>,
     enrichment: Option<SessionEnrichmentCache>,
@@ -50,6 +51,7 @@ impl Default for SessionStateStore {
     fn default() -> Self {
         Self {
             sessions_dir: None,
+            session_action_locks: super::actions::SessionActionLocks::default(),
             clock: SessionClock::System,
             tq_blockers: std::sync::Arc::new(LiveTqBlockerOperations),
             enrichment: None,
@@ -81,9 +83,13 @@ impl SessionClock {
     }
 }
 
-pub(super) fn router(enrichment: SessionEnrichmentCache) -> Router {
+pub(super) fn router(
+    enrichment: SessionEnrichmentCache,
+    session_action_locks: super::actions::SessionActionLocks,
+) -> Router {
     router_with_store(SessionStateStore {
         enrichment: Some(enrichment),
+        session_action_locks,
         ..SessionStateStore::default()
     })
 }
@@ -157,15 +163,19 @@ async fn set_later(
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
                 .map_err(LaterError::from)?,
         };
-        let session_locks = super::session_id::lock_current_action_and_delivery(&sessions_dir, &id)
-            .await
-            .map_err(|error| {
-                if super::is_invalid_session_id_error(&error) {
-                    LaterError::new(StatusCode::NOT_FOUND)
-                } else {
-                    LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
-                }
-            })?;
+        let session_locks = super::session_id::lock_current_action_and_delivery(
+            &sessions_dir,
+            &id,
+            &state.session_action_locks,
+        )
+        .await
+        .map_err(|error| {
+            if super::is_invalid_session_id_error(&error) {
+                LaterError::new(StatusCode::NOT_FOUND)
+            } else {
+                LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
+            }
+        })?;
         let id = session_locks.session_id.clone();
         (
             id,

@@ -180,6 +180,7 @@ async fn forward_tq_events<E: TqEventReceiver + 'static>(
     cache: SessionEnrichmentCache,
     session_store_events: broadcast::Receiver<()>,
     resume_pending: actions::PendingSessionResumes,
+    session_action_locks: actions::SessionActionLocks,
 ) {
     let runtime = actions::live_until_done_runtime();
     forward_tq_events_with_handler(
@@ -188,11 +189,18 @@ async fn forward_tq_events<E: TqEventReceiver + 'static>(
         cache,
         session_store_events,
         resume_pending,
-        move |cache, session_store_events, resume_pending| {
+        session_action_locks,
+        move |cache, session_store_events, resume_pending, session_action_locks| {
             let runtime = Arc::clone(&runtime);
             async move {
-                until_done::handle_waits(&cache, session_store_events, resume_pending, runtime)
-                    .await;
+                until_done::handle_waits(
+                    &cache,
+                    session_store_events,
+                    resume_pending,
+                    runtime,
+                    session_action_locks,
+                )
+                .await;
             }
         },
     )
@@ -205,10 +213,16 @@ async fn forward_tq_events_with_handler<E, H, Fut>(
     cache: SessionEnrichmentCache,
     mut session_store_events: broadcast::Receiver<()>,
     resume_pending: actions::PendingSessionResumes,
+    session_action_locks: actions::SessionActionLocks,
     handle_waits: H,
 ) where
     E: TqEventReceiver + 'static,
-    H: Fn(SessionEnrichmentCache, broadcast::Receiver<()>, actions::PendingSessionResumes) -> Fut
+    H: Fn(
+            SessionEnrichmentCache,
+            broadcast::Receiver<()>,
+            actions::PendingSessionResumes,
+            actions::SessionActionLocks,
+        ) -> Fut
         + Clone
         + Send
         + Sync
@@ -222,12 +236,14 @@ async fn forward_tq_events_with_handler<E, H, Fut>(
     let until_done_cache = cache.clone();
     let until_done_session_events = session_store_events.resubscribe();
     let until_done_resume_pending = resume_pending;
+    let until_done_session_action_locks = session_action_locks;
     let _until_done_worker = tokio::spawn(async move {
         while until_done_wakeups.recv().await.is_some() {
             handle_waits.clone()(
                 until_done_cache.clone(),
                 until_done_session_events.resubscribe(),
                 until_done_resume_pending.clone(),
+                until_done_session_action_locks.clone(),
             )
             .await;
         }
@@ -563,6 +579,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     let until_done_session_store_events = session_store_events.resubscribe();
     let enrichment_updates = EnrichmentUpdates::new();
     let resume_pending = actions::PendingSessionResumes::new(enrichment_updates.clone());
+    let session_action_locks = actions::SessionActionLocks::default();
     let session_enrichment = SessionEnrichmentCache::new(enrichment_updates.clone());
     if let Some(tq_events) = tq_events {
         tokio::spawn(forward_tq_events(
@@ -571,11 +588,19 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             session_enrichment.clone(),
             until_done_session_store_events,
             resume_pending.clone(),
+            session_action_locks.clone(),
         ));
     }
     let api = Router::new()
-        .merge(actions::router(loaders.clone(), resume_pending))
-        .merge(session_state::router(session_enrichment.clone()))
+        .merge(actions::router(
+            loaders.clone(),
+            resume_pending,
+            session_action_locks.clone(),
+        ))
+        .merge(session_state::router(
+            session_enrichment.clone(),
+            session_action_locks.clone(),
+        ))
         .merge(sessions::router(
             read_store.clone(),
             session_enrichment,
@@ -687,7 +712,8 @@ mod tests {
             cache,
             store_event_receiver,
             super::actions::PendingSessionResumes::new(EnrichmentUpdates::new()),
-            move |_, _, _| {
+            super::actions::SessionActionLocks::default(),
+            move |_, _, _, _| {
                 let waits_sender = waits_sender.clone();
                 async move {
                     let _ = waits_sender.send(()).await;
