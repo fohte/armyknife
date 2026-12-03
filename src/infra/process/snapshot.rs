@@ -27,6 +27,7 @@ pub struct ProcessSnapshot {
     comms: HashMap<u32, String>,
     command_lines: HashMap<u32, String>,
     resume_processes: HashMap<(String, String), u32>,
+    forked_resume_processes: HashMap<(String, String), u32>,
     pgids: HashMap<u32, libc::pid_t>,
 }
 
@@ -68,6 +69,7 @@ impl ProcessSnapshot {
         Self::from_process_table(text, false)
     }
 
+    #[cfg(test)]
     fn from_ps_outputs_with_groups(processes: &str, args: &str) -> Self {
         let mut snapshot = Self::from_process_table(processes, true);
         snapshot.set_command_lines(args);
@@ -117,19 +119,25 @@ impl ProcessSnapshot {
             comms,
             command_lines,
             resume_processes: HashMap::new(),
+            forked_resume_processes: HashMap::new(),
             pgids,
         }
     }
 
     fn set_command_lines(&mut self, text: &str) {
         self.command_lines = parse_ps_args_output(text);
-        self.resume_processes = self
-            .command_lines
-            .iter()
-            .filter_map(|(&pid, command_line)| {
-                resume_process_key(command_line).map(|key| (key, pid))
-            })
-            .collect();
+        self.resume_processes.clear();
+        self.forked_resume_processes.clear();
+        for (&pid, command_line) in &self.command_lines {
+            let Some((key, forked)) = resume_process_key(command_line) else {
+                continue;
+            };
+            if forked {
+                self.forked_resume_processes.insert(key, pid);
+            } else {
+                self.resume_processes.insert(key, pid);
+            }
+        }
     }
 
     /// Returns `pid` and every ancestor up to (but not including) the point
@@ -285,6 +293,17 @@ impl ProcessSnapshot {
             .copied()
     }
 
+    /// Finds a Claude process that resumed a different session with `--fork-session`.
+    pub(crate) fn find_forked_resume_process(
+        &self,
+        process_name: &str,
+        session_id: &str,
+    ) -> Option<u32> {
+        self.forked_resume_processes
+            .get(&(process_name.to_string(), session_id.to_string()))
+            .copied()
+    }
+
     /// BFS from `start_pid` (exclusive) looking for the first descendant whose
     /// comm basename matches `target`. Visits at most `max_nodes` processes.
     pub fn find_descendant_by_command(
@@ -355,17 +374,17 @@ fn parse_ps_args_output(text: &str) -> HashMap<u32, String> {
         .collect()
 }
 
-fn resume_process_key(command_line: &str) -> Option<(String, String)> {
+fn resume_process_key(command_line: &str) -> Option<((String, String), bool)> {
     let args = command_line.split_whitespace().collect::<Vec<_>>();
     let executable = *args.first()?;
     let process_name = Path::new(executable).file_name()?.to_str()?;
-    let (resume_command, session_id) = match process_name {
-        "claude" => ("--resume", *args.get(2)?),
-        "codex" => ("resume", *args.get(2)?),
+    let (resume_command, session_id, forked) = match process_name {
+        "claude" => ("--resume", *args.get(2)?, args.contains(&"--fork-session")),
+        "codex" => ("resume", *args.get(2)?, false),
         _ => return None,
     };
     (args.get(1).copied() == Some(resume_command))
-        .then(|| (process_name.to_string(), session_id.to_string()))
+        .then(|| ((process_name.to_string(), session_id.to_string()), forked))
 }
 
 /// Captures the current working directory of every process visible to the
@@ -430,6 +449,12 @@ mod tests {
         Some(200)
     )]
     #[case::different_session("claude", "claude --resume session-beta", "session-alpha", None)]
+    #[case::fork_session(
+        "claude",
+        "claude --resume session-alpha --fork-session",
+        "session-alpha",
+        None
+    )]
     fn finds_only_the_agent_resuming_the_requested_session(
         #[case] process_name: &str,
         #[case] command_line: &str,
@@ -444,6 +469,22 @@ mod tests {
         assert_eq!(
             snapshot.find_resume_process(process_name, session_id),
             expected
+        );
+    }
+
+    #[rstest]
+    fn indexes_forked_resume_process_separately() {
+        let snapshot = ProcessSnapshot::from_ps_outputs_with_groups(
+            "200 100 200 claude\n",
+            "200 claude --resume session-alpha --fork-session\n",
+        );
+
+        assert_eq!(
+            (
+                snapshot.find_resume_process("claude", "session-alpha"),
+                snapshot.find_forked_resume_process("claude", "session-alpha"),
+            ),
+            (None, Some(200)),
         );
     }
 

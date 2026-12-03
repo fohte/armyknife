@@ -154,6 +154,23 @@ pub fn has_remote_control(pid: u32) -> anyhow::Result<bool> {
     }
 }
 
+/// Returns the session ID currently associated with a Claude process, when
+/// its per-PID registry entry is available and belongs to that PID.
+pub(crate) fn session_id_for_pid(pid: u32) -> Option<String> {
+    let home = crate::shared::dirs::home_dir()?;
+    session_id_for_pid_in(&home, pid)
+}
+
+fn session_id_for_pid_in(home: &Path, pid: u32) -> Option<String> {
+    let path = home
+        .join(".claude")
+        .join("sessions")
+        .join(format!("{pid}.json"));
+    let content = std::fs::read_to_string(path).ok()?;
+    let entry: RegistryEntry = parse_registry_file(&content).ok()?;
+    (entry.pid == pid).then_some(entry.session_id)
+}
+
 fn has_remote_control_in(home: &Path, pid: u32) -> anyhow::Result<bool> {
     let path = home
         .join(".claude")
@@ -199,6 +216,30 @@ mod tests {
         for (filename, content) in files {
             fs::write(dir.join(filename), content).unwrap();
         }
+    }
+
+    #[rstest]
+    #[case::matching_pid(
+        111,
+        Some(r#"{"pid":111,"sessionId":"session-alpha"}"#),
+        Some("session-alpha")
+    )]
+    #[case::mismatched_pid(111, Some(r#"{"pid":222,"sessionId":"session-alpha"}"#), None)]
+    #[case::missing_entry(111, None, None)]
+    fn resolves_current_session_for_pid(
+        #[case] pid: u32,
+        #[case] registry_content: Option<&str>,
+        #[case] expected: Option<&str>,
+    ) {
+        let temp_dir = TempDir::new().expect("temporary directory");
+        if let Some(content) = registry_content {
+            write_files(temp_dir.path(), &[("111.json", content)]);
+        }
+
+        assert_eq!(
+            session_id_for_pid_in(temp_dir.path(), pid).as_deref(),
+            expected,
+        );
     }
 
     fn expected_map(pairs: &[(&str, &str)]) -> HashMap<String, String> {
