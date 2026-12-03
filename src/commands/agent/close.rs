@@ -112,6 +112,30 @@ pub async fn run(args: &CloseArgs) -> Result<()> {
     close_default_target(target, args).await
 }
 
+pub(super) async fn run_if_session_matches(
+    args: &CloseArgs,
+    is_eligible: impl FnOnce(&Session) -> bool,
+) -> Result<bool> {
+    let Some(target) = args.target.as_deref() else {
+        return Ok(false);
+    };
+    let sessions_dir = super::store::sessions_dir()?;
+    let session = {
+        let _lock = super::store::lock_session_for_update(&sessions_dir, target)?;
+        super::store::load_session_from(&sessions_dir, target)?
+    };
+    let Some(session) = session else {
+        return Ok(false);
+    };
+    if !is_eligible(&session) {
+        return Ok(false);
+    }
+
+    let child_parent_session_id = child::parent_session_id(args)?;
+    session_close::close_session_value(&session, args, child_parent_session_id.as_deref()).await?;
+    Ok(true)
+}
+
 fn close_tracked_session_with_runtime<R: CloseRuntime>(
     session: &Session,
     force: bool,

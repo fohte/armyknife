@@ -173,7 +173,7 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         pause_enabled,
         pause_pass,
         codex_status_pass,
-        || merged_close::close_merged_sessions(args.dry_run),
+        || merged_close::close_merged_sessions(args.dry_run, &config.agent),
         || undelivered_redelivery::spawn_recent(&sessions_dir, args.dry_run),
         |warning| eprintln!("{warning}"),
     )

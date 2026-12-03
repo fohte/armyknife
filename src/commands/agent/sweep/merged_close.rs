@@ -17,11 +17,13 @@ pub(super) struct MergedSession {
     pr: PrInfo,
 }
 
-pub(super) async fn close_merged_sessions(dry_run: bool) -> Result<usize> {
-    let agent_config = crate::shared::config::load_config()?.agent;
+pub(super) async fn close_merged_sessions(
+    dry_run: bool,
+    agent_config: &AgentConfig,
+) -> Result<usize> {
     close_merged_sessions_with_session_reader(
         dry_run,
-        &agent_config,
+        agent_config,
         list_sessions_with_bg_run_status,
     )
     .await
@@ -76,7 +78,12 @@ pub(super) async fn close_merged_sessions_with_session_reader(
         &prs,
         agent_config,
         dry_run,
-        |args| async move { super::super::close::run(&args).await },
+        |args| async move {
+            super::super::close::run_if_session_matches(&args, |session| {
+                is_close_eligible(session, agent_config)
+            })
+            .await
+        },
     );
     let closed = closed.await;
 
@@ -148,7 +155,7 @@ pub(super) async fn close_merged_sessions_with<F, Fut>(
 ) -> Vec<MergedSession>
 where
     F: FnMut(super::super::close::CloseArgs) -> Fut,
-    Fut: Future<Output = Result<()>>,
+    Fut: Future<Output = Result<bool>>,
 {
     let candidates: Vec<_> = sessions
         .iter()
@@ -192,12 +199,13 @@ async fn close_candidates<F, Fut>(
 ) -> Vec<MergedSession>
 where
     F: FnMut(super::super::close::CloseArgs) -> Fut,
-    Fut: Future<Output = Result<()>>,
+    Fut: Future<Output = Result<bool>>,
 {
     let mut closed = Vec::new();
     for candidate in candidates {
         match close(close_args(&candidate.session_id)).await {
-            Ok(()) => closed.push(candidate),
+            Ok(true) => closed.push(candidate),
+            Ok(false) => {}
             Err(error) => tracing::warn!(
                 event = "agent.sweep.merged_session_close_failed",
                 session = %candidate.session_id,
@@ -416,7 +424,7 @@ mod tests {
                 &prs,
                 &agent_config,
                 false,
-                |_args| async move { Ok(()) },
+                |_args| async move { Ok(true) },
             )
             .await,
             vec![
@@ -476,7 +484,7 @@ mod tests {
                     if session_id == "failing-session" {
                         anyhow::bail!("close refused");
                     }
-                    Ok(())
+                    Ok(true)
                 }
             },
         )
@@ -499,6 +507,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn skips_sessions_rejected_by_the_close_boundary() {
+        let sessions = vec![make_session("changed-before-close", SessionStatus::Stopped)];
+        let queries_by_session = HashMap::from([(
+            "changed-before-close".to_string(),
+            make_query("changed-before-close"),
+        )]);
+        let query = &queries_by_session["changed-before-close"];
+        let prs = HashMap::from([(query.key(), Some(make_pr(18, PrState::Merged)))]);
+
+        assert_eq!(
+            close_merged_sessions_with(
+                &sessions,
+                &queries_by_session,
+                &prs,
+                &AgentConfig::default(),
+                false,
+                |_args| async move { Ok(false) },
+            )
+            .await,
+            Vec::<MergedSession>::new(),
+        );
+    }
+
+    #[tokio::test]
     async fn dry_run_does_not_call_close() {
         let sessions = vec![make_session("merged-session", SessionStatus::Paused)];
         let queries_by_session =
@@ -516,7 +548,7 @@ mod tests {
                 calls
                     .borrow_mut()
                     .push((args.target, args.force, args.skip_hooks));
-                async { Ok(()) }
+                async { Ok(true) }
             },
         )
         .await;
