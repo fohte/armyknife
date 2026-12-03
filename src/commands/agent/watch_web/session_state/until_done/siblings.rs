@@ -73,7 +73,7 @@ pub(super) async fn preflight_sibling_sessions(
     sibling_session_ids: &[String],
 ) -> Result<(), LaterError> {
     for sibling_id in sibling_session_ids {
-        let locks = lock_session(sessions_dir, sibling_id).await?;
+        let locks = lock_session(sessions_dir, sibling_id, &state.session_action_locks).await?;
         let id = &locks.session_id;
         let closed = store::is_session_closed_from(sessions_dir, id)
             .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?;
@@ -133,7 +133,7 @@ async fn stop_sibling_session(
     event_data: &store::WatchWebActionEventData,
     sibling_id: &str,
 ) -> Result<(), LaterError> {
-    let locks = lock_session(sessions_dir, sibling_id).await?;
+    let locks = lock_session(sessions_dir, sibling_id, &state.session_action_locks).await?;
     let id = &locks.session_id;
     let closed = store::is_session_closed_from(sessions_dir, id)
         .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?;
@@ -245,14 +245,19 @@ pub(super) async fn has_matching_stop_message(
 async fn lock_session(
     sessions_dir: &Path,
     session_id: &str,
+    session_action_locks: &super::super::super::actions::SessionActionLocks,
 ) -> Result<super::super::super::session_id::CurrentSessionLocks, LaterError> {
-    super::super::super::session_id::lock_current_action_and_delivery(sessions_dir, session_id)
-        .await
-        .map_err(|error| {
-            if super::super::super::is_invalid_session_id_error(&error) {
-                LaterError::new(StatusCode::NOT_FOUND)
-            } else {
-                LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
-            }
-        })
+    super::super::super::session_id::lock_current_action_and_delivery(
+        sessions_dir,
+        session_id,
+        session_action_locks,
+    )
+    .await
+    .map_err(|error| {
+        if super::super::super::is_invalid_session_id_error(&error) {
+            LaterError::new(StatusCode::NOT_FOUND)
+        } else {
+            LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
+        }
+    })
 }

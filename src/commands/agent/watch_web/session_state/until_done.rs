@@ -96,16 +96,19 @@ pub(super) async fn set_later(
         return Err(LaterError::new(StatusCode::CONFLICT));
     }
 
-    let primary_locks =
-        super::super::session_id::lock_current_action_and_delivery(&sessions_dir, id)
-            .await
-            .map_err(|error| {
-                if super::super::is_invalid_session_id_error(&error) {
-                    LaterError::new(StatusCode::NOT_FOUND)
-                } else {
-                    LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
-                }
-            })?;
+    let primary_locks = super::super::session_id::lock_current_action_and_delivery(
+        &sessions_dir,
+        id,
+        &state.session_action_locks,
+    )
+    .await
+    .map_err(|error| {
+        if super::super::is_invalid_session_id_error(&error) {
+            LaterError::new(StatusCode::NOT_FOUND)
+        } else {
+            LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
+        }
+    })?;
     if primary_locks.session_id != id {
         return Err(LaterError::new(StatusCode::CONFLICT));
     }
