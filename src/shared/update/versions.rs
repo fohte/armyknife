@@ -208,7 +208,7 @@ fn compare_versions(left: &str, right: &str) -> Result<Ordering> {
 }
 
 fn sort_versions_descending(versions: &mut Vec<String>) -> Result<()> {
-    let mut sorted = Vec::with_capacity(versions.len());
+    let mut sorted: Vec<String> = Vec::with_capacity(versions.len());
     for version in versions.drain(..) {
         let mut insertion_index = sorted.len();
         for (index, existing) in sorted.iter().enumerate() {
