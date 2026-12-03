@@ -15,6 +15,49 @@ impl ActionRuntime for LiveActionRuntime {
         crate::commands::agent::session_status::include_pending_status(session);
     }
 
+    fn codex_thread_is_idle(&self, session_id: &str) -> bool {
+        let mut client = match crate::commands::agent::codex_steer::Client::connect() {
+            Ok(client) => client,
+            Err(error) => {
+                tracing::warn!(
+                    event = "agent.watch_web.restart_when_idle.codex_connect_failed",
+                    session_id,
+                    error = %error,
+                    "could not verify Codex thread status before deferred restart"
+                );
+                return false;
+            }
+        };
+        let thread = match client.read_subagent_thread(session_id, false) {
+            Ok(thread) => thread,
+            Err(error) => {
+                tracing::warn!(
+                    event = "agent.watch_web.restart_when_idle.codex_thread_read_failed",
+                    session_id,
+                    error = %error,
+                    "could not verify Codex thread status before deferred restart"
+                );
+                return false;
+            }
+        };
+        match thread
+            .pointer("/thread/status/type")
+            .and_then(serde_json::Value::as_str)
+        {
+            Some("idle") => true,
+            Some("active") => false,
+            status => {
+                tracing::warn!(
+                    event = "agent.watch_web.restart_when_idle.codex_thread_status_unknown",
+                    session_id,
+                    ?status,
+                    "could not verify Codex thread status before deferred restart"
+                );
+                false
+            }
+        }
+    }
+
     fn resume_session(&self, session: &Session) -> Result<Option<String>> {
         match session.status {
             crate::commands::agent::types::SessionStatus::Paused => {
@@ -89,6 +132,25 @@ impl ActionRuntime for LiveActionRuntime {
             sessions_dir,
             session,
             &super::super::session_restart::LiveHost,
+        )
+    }
+
+    fn restart_session_when_idle(
+        &self,
+        sessions_dir: &std::path::Path,
+        session: &Session,
+    ) -> Result<bool> {
+        super::super::session_restart::restart_session_when_idle(
+            sessions_dir,
+            session,
+            &super::super::session_restart::LiveHost,
+            |current_session| {
+                let mut effective_session = current_session.clone();
+                self.include_pending_status(&mut effective_session);
+                let codex_idle = effective_session.engine != Engine::Codex
+                    || self.codex_thread_is_idle(&effective_session.session_id);
+                super::restart_when_idle::should_restart_when_idle(&effective_session, codex_idle)
+            },
         )
     }
 

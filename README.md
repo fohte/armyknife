@@ -1325,7 +1325,8 @@ Files sent by an agent are served by `GET /api/sessions/{id}/files/{file_id}` on
 - `POST /api/sessions/{id}/permission-denials/{seq}/dismiss` marks a denied operation as dismissed without sending a retry message
 - `POST /api/sessions/{id}/resume` resumes an ended session in a new tmux window or respawns a paused session in its existing pane
 - `POST /api/sessions/{id}/resume/retry` respawns the recorded pane for a stuck session resume and restarts its startup timeout
-- `POST /api/sessions/{id}/restart` stops an unarchived Claude Code or Codex session and resumes the same conversation in its recorded pane. Restarting stops the current turn and its background tasks and subagents; if the pane cannot be safely reused or respawn fails, the session remains Paused for the normal Resume action.
+- `POST /api/sessions/{id}/restart` stops an unarchived Claude Code or Codex session and resumes the same conversation in its recorded pane. Omit the body for an immediate restart, or send `{"mode":"whenIdle"}` to restart after the turn, background tasks, subagents, and permission requests finish. If the session is already idle, it restarts immediately. If the pane cannot be safely reused or respawn fails, the session remains Paused for the normal Resume action.
+- `POST /api/sessions/{id}/restart/cancel` clears a pending restart-when-idle request.
 - `POST /api/sessions/{id}/interrupt`
 - `POST /api/sessions/{id}/focus`
 - `POST /api/sessions/{id}/read`

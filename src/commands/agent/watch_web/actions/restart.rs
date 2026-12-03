@@ -106,12 +106,10 @@ pub(super) async fn restart_session(
     let clear_sessions_dir = sessions_dir.clone();
     let clear_session_id = current_id.clone();
     super::support::run_blocking(move || {
-        let pending =
-            crate::commands::agent::store::watch_web_session_states_from(&clear_sessions_dir)?
-                .iter()
-                .any(|web_state| {
-                    web_state.session_id == clear_session_id && web_state.restart_when_idle
-                });
+        let pending = crate::commands::agent::store::watch_web_restart_when_idle_from(
+            &clear_sessions_dir,
+            &clear_session_id,
+        )?;
         if pending {
             crate::commands::agent::store::set_watch_web_restart_when_idle(
                 &clear_sessions_dir,

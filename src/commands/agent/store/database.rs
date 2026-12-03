@@ -119,7 +119,10 @@ pub(super) use web_state::{
     set_watch_web_today, watch_web_session_start_generation, watch_web_session_states,
     watch_web_user_marker,
 };
-pub(crate) use web_state::{set_watch_web_compacting, set_watch_web_restart_when_idle};
+pub(crate) use web_state::{
+    pending_watch_web_restart_when_idle_session_ids, set_watch_web_compacting,
+    set_watch_web_restart_when_idle, watch_web_restart_when_idle,
+};
 pub(crate) use withdrawal_reason::WithdrawalReason;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);

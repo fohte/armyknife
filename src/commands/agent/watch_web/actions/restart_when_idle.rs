@@ -50,13 +50,7 @@ async fn process_all(
 ) {
     let path = sessions_dir.to_path_buf();
     let session_ids = match tokio::task::spawn_blocking(move || {
-        store::watch_web_session_states_from(&path).map(|states| {
-            states
-                .into_iter()
-                .filter(|state| state.restart_when_idle)
-                .map(|state| state.session_id)
-                .collect::<Vec<_>>()
-        })
+        store::pending_watch_web_restart_when_idle_session_ids_from(&path)
     })
     .await
     {
@@ -98,21 +92,18 @@ pub(super) async fn process_pending(
     let load_id = session_id.clone();
     let loaded = tokio::task::spawn_blocking(move || {
         let session = store::load_session_from(&load_path, &load_id)?;
-        let states = store::watch_web_session_states_from(&load_path)?;
-        Ok::<_, anyhow::Error>((session, states))
+        let restart_pending = store::watch_web_restart_when_idle_from(&load_path, &load_id)?;
+        Ok::<_, anyhow::Error>((session, restart_pending))
     })
     .await
     .context("pending restart lookup worker failed")??;
-    let Some(session) = loaded.0 else {
-        return Ok(());
-    };
-    if !loaded
-        .1
-        .iter()
-        .any(|state| state.session_id == session_id && state.restart_when_idle)
-    {
+    if !loaded.1 {
         return Ok(());
     }
+    let Some(session) = loaded.0 else {
+        set_pending(&sessions_dir, &session_id, false).await?;
+        return Ok(());
+    };
     if session.status == SessionStatus::Ended || session.archived_at.is_some() {
         set_pending(&sessions_dir, &session_id, false).await?;
         return Ok(());
@@ -125,9 +116,7 @@ pub(super) async fn process_pending(
     }
     let mut session_with_pending = session;
     runtime.include_pending_status(&mut session_with_pending);
-    let codex_idle =
-        session_with_pending.engine != Engine::Codex || codex_thread_is_idle(&session_id).await;
-    if !should_restart_when_idle(&session_with_pending, codex_idle) {
+    if !should_restart_when_idle_except_codex(&session_with_pending) {
         return Ok(());
     }
 
@@ -149,16 +138,27 @@ pub(super) async fn process_pending(
         return Ok(());
     }
 
-    set_pending(&sessions_dir, &session_id, false).await?;
     let restart_session = session_with_pending.clone();
     let restart_path = sessions_dir.clone();
-    tokio::task::spawn_blocking(move || runtime.restart_session(&restart_path, &restart_session))
-        .await
-        .context("session restart worker failed")??;
-    resume_pending
-        .mark_pending(session_id, session_start_generation)
-        .await;
-    Ok(())
+    let restart_result = tokio::task::spawn_blocking(move || {
+        runtime.restart_session_when_idle(&restart_path, &restart_session)
+    })
+    .await
+    .context("session restart worker failed")?;
+    match restart_result {
+        Ok(false) => Ok(()),
+        Ok(true) => {
+            set_pending(&sessions_dir, &session_id, false).await?;
+            resume_pending
+                .mark_pending(session_id, session_start_generation)
+                .await;
+            Ok(())
+        }
+        Err(error) => {
+            set_pending(&sessions_dir, &session_id, false).await?;
+            Err(error)
+        }
+    }
 }
 
 async fn set_pending(
@@ -176,32 +176,15 @@ async fn set_pending(
     Ok(())
 }
 
-async fn codex_thread_is_idle(session_id: &str) -> bool {
-    let session_id = session_id.to_owned();
-    tokio::task::spawn_blocking(move || {
-        let Ok(mut client) = crate::commands::agent::codex_steer::Client::connect() else {
-            return false;
-        };
-        client
-            .read_subagent_thread(&session_id, false)
-            .ok()
-            .and_then(|thread| {
-                thread
-                    .pointer("/thread/status/type")
-                    .and_then(serde_json::Value::as_str)
-                    .map(|status| status == "idle")
-            })
-            .unwrap_or(false)
-    })
-    .await
-    .unwrap_or(false)
+pub(super) fn should_restart_when_idle(session: &Session, codex_idle: bool) -> bool {
+    should_restart_when_idle_except_codex(session)
+        && (session.engine != Engine::Codex || codex_idle)
 }
 
-fn should_restart_when_idle(session: &Session, codex_idle: bool) -> bool {
+pub(super) fn should_restart_when_idle_except_codex(session: &Session) -> bool {
     session.status == SessionStatus::Stopped
         && !session.has_pending_bg_tasks()
         && !session.has_pending_permission_requests()
-        && (session.engine != Engine::Codex || codex_idle)
         && super::super::session_restart::can_restart(session)
 }
 

@@ -217,6 +217,9 @@ pub(super) struct CommandResult {
 
 pub(super) trait ActionRuntime: Send + Sync {
     fn include_pending_status(&self, session: &mut Session);
+    fn codex_thread_is_idle(&self, _session_id: &str) -> bool {
+        false
+    }
     fn resume_session(&self, session: &Session) -> Result<Option<String>>;
     fn retry_resume(
         &self,
@@ -233,6 +236,17 @@ pub(super) trait ActionRuntime: Send + Sync {
         mode: super::rewind::RewindMode,
     ) -> Result<String>;
     fn restart_session(&self, sessions_dir: &Path, session: &Session) -> Result<()>;
+    fn restart_session_when_idle(&self, sessions_dir: &Path, session: &Session) -> Result<bool> {
+        let mut session = session.clone();
+        self.include_pending_status(&mut session);
+        let codex_idle =
+            session.engine != Engine::Codex || self.codex_thread_is_idle(&session.session_id);
+        if !restart_when_idle::should_restart_when_idle(&session, codex_idle) {
+            return Ok(false);
+        }
+        self.restart_session(sessions_dir, &session)?;
+        Ok(true)
+    }
     fn pane_current_command(&self, tmux_info: &TmuxInfo) -> Option<String>;
     fn capture_pane(&self, tmux_info: &TmuxInfo) -> Result<String>;
     fn send_claude_escape_if_agent_is_running(
@@ -642,6 +656,9 @@ mod tests {
 
     pub(super) struct FakeRuntime {
         pub(super) calls: Mutex<Vec<Value>>,
+        pub(super) codex_idle: Mutex<bool>,
+        pub(super) pending_status_checks: tokio::sync::Notify,
+        pub(super) restart_notifications: tokio::sync::Notify,
         message_error: Mutex<Option<String>>,
         restart_error: Mutex<Option<String>>,
         rewind_not_available: Mutex<bool>,
@@ -682,6 +699,9 @@ mod tests {
         fn default() -> Self {
             Self {
                 calls: Mutex::new(Vec::new()),
+                codex_idle: Mutex::new(false),
+                pending_status_checks: tokio::sync::Notify::new(),
+                restart_notifications: tokio::sync::Notify::new(),
                 message_error: Mutex::new(None),
                 restart_error: Mutex::new(None),
                 rewind_not_available: Mutex::new(false),
@@ -706,7 +726,13 @@ mod tests {
     }
 
     impl ActionRuntime for FakeRuntime {
-        fn include_pending_status(&self, _session: &mut Session) {}
+        fn include_pending_status(&self, _session: &mut Session) {
+            self.pending_status_checks.notify_one();
+        }
+
+        fn codex_thread_is_idle(&self, _session_id: &str) -> bool {
+            *self.codex_idle.lock().unwrap()
+        }
 
         fn resume_session(&self, session: &Session) -> Result<Option<String>> {
             self.calls.lock().unwrap().push(json!({
@@ -815,6 +841,7 @@ mod tests {
                 "sessionId": session.session_id,
                 "engine": session.engine,
             }));
+            self.restart_notifications.notify_one();
             if let Some(error) = self.restart_error.lock().unwrap().clone() {
                 if let Some(sessions_dir) = self.sessions_dir.lock().unwrap().clone() {
                     store::update_session_in(&sessions_dir, &session.session_id, |stored| {

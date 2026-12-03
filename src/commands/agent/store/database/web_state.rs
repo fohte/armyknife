@@ -90,6 +90,37 @@ pub(super) fn watch_web_session_states_from_connection(
     .collect()
 }
 
+pub(crate) fn pending_watch_web_restart_when_idle_session_ids(
+    sessions_dir: &Path,
+) -> Result<Vec<String>> {
+    if !sessions_dir.exists() {
+        return Ok(Vec::new());
+    }
+    let connection = open_connection(sessions_dir)?;
+    let mut statement = connection
+        .prepare("SELECT session_id FROM watch_web_session_state WHERE restart_when_idle = 1")?;
+    let rows = statement.query_map([], |row| row.get(0))?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
+}
+
+pub(crate) fn watch_web_restart_when_idle(sessions_dir: &Path, session_id: &str) -> Result<bool> {
+    super::validate_session_id(session_id)?;
+    if !sessions_dir.exists() {
+        return Ok(false);
+    }
+    let connection = open_connection(sessions_dir)?;
+    connection
+        .query_row(
+            "SELECT restart_when_idle FROM watch_web_session_state WHERE session_id = ?1",
+            [session_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map(|pending| pending.unwrap_or(false))
+        .map_err(Into::into)
+}
+
 pub(crate) fn set_watch_web_restart_when_idle(
     sessions_dir: &Path,
     session_id: &str,
@@ -906,21 +937,39 @@ mod tests {
         let first =
             set_watch_web_restart_when_idle(saved_session_dir.path(), &session.session_id, true)
                 .expect("restart request should persist");
-        let pending_after_restart = watch_web_session_states(saved_session_dir.path())
-            .expect("restart request should load")
-            .first()
-            .map(|state| state.restart_when_idle);
+        let pending_sessions =
+            pending_watch_web_restart_when_idle_session_ids(saved_session_dir.path())
+                .expect("pending restart sessions should load");
+        let pending_after_restart =
+            watch_web_restart_when_idle(saved_session_dir.path(), &session.session_id)
+                .expect("restart request should load");
         let cleared =
             set_watch_web_restart_when_idle(saved_session_dir.path(), &session.session_id, false)
                 .expect("restart request should clear");
-        let pending_after_clear = watch_web_session_states(saved_session_dir.path())
-            .expect("cleared request should load")
-            .first()
-            .map(|state| state.restart_when_idle);
+        let pending_sessions_after_clear =
+            pending_watch_web_restart_when_idle_session_ids(saved_session_dir.path())
+                .expect("cleared pending restart sessions should load");
+        let pending_after_clear =
+            watch_web_restart_when_idle(saved_session_dir.path(), &session.session_id)
+                .expect("cleared restart request should load");
 
         assert_eq!(
-            (first, pending_after_restart, cleared, pending_after_clear),
-            (true, Some(true), true, Some(false)),
+            (
+                first,
+                pending_sessions,
+                pending_after_restart,
+                cleared,
+                pending_sessions_after_clear,
+                pending_after_clear,
+            ),
+            (
+                true,
+                vec![session.session_id.clone()],
+                true,
+                true,
+                Vec::new(),
+                false,
+            ),
         );
     }
 
