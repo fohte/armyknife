@@ -543,6 +543,7 @@ mod tests {
         expected.consecutive_failures = expected_failures;
         expected.last_error = error.map(str::to_owned);
         expected.rollback_started = expected_start;
+        expected.rollback_started_at = expected_start.then_some(101);
         assert_eq!(
             (read_state(root).unwrap(), should_start),
             (Some(expected), expected_start),
