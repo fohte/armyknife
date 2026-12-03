@@ -15,7 +15,8 @@ use super::versions::{
     UpdateLock, copy_executable_atomically, install_location, installed_version,
     is_kept_executable, prune_versions,
     record_active_install_location as record_active_install_location_at, record_install_location,
-    record_pending_install_location, validate_version, versioned_binary_path, versions_dir,
+    record_pending_install_location, validate_version, verified_installed_version,
+    versioned_binary_path, versions_dir,
 };
 
 pub(super) fn record_active_install_location() {
@@ -80,7 +81,9 @@ pub(super) fn do_update(args: &UpdateArgs) -> Result<()> {
     let _lock = UpdateLock::acquire(&root)?;
     let running_executable = std::env::current_exe()?;
     let invoked_from_kept = is_kept_executable(&root, &running_executable)?;
-    let (install_exe, current_version) = current_install_from(&root, &running_executable)?;
+    let (install_exe, current_version) =
+        current_install_for_update(&root, &running_executable, invoked_from_kept)?;
+    let installed_executable_existed = install_exe.is_file();
     let requested_target = resolve_requested_target(&current_version, args.to.as_deref())?;
     let target_version = match requested_target {
         RequestedTarget::Latest => {
@@ -111,13 +114,15 @@ pub(super) fn do_update(args: &UpdateArgs) -> Result<()> {
         },
     )?;
     if switched {
-        record_manual_update_result(
-            &root,
-            &current_version,
-            &target_version,
-            invoked_from_kept,
-            super::rollback::track_update,
-        )?;
+        if !invoked_from_kept || installed_executable_existed {
+            record_manual_update_result(
+                &root,
+                &current_version,
+                &target_version,
+                invoked_from_kept,
+                super::rollback::track_update,
+            )?;
+        }
         println!("Updated to version {target_version}!");
     } else {
         println!("Already running version {current_version}.");
@@ -268,6 +273,19 @@ fn current_install_from(root: &Path, running_executable: &Path) -> Result<(PathB
     Ok((location.executable, version))
 }
 
+fn current_install_for_update(
+    root: &Path,
+    running_executable: &Path,
+    invoked_from_kept: bool,
+) -> Result<(PathBuf, String)> {
+    let (install_exe, recorded_version) = current_install_from(root, running_executable)?;
+    if invoked_from_kept && install_exe.is_file() {
+        let installed_version = verified_installed_version(root, &install_exe)?;
+        return Ok((install_exe, installed_version));
+    }
+    Ok((install_exe, recorded_version))
+}
+
 fn install_version_locked(
     root: &Path,
     install_exe: &Path,
@@ -377,7 +395,7 @@ where
     }
     let previous = versioned_binary_path(root, current_version)?;
     if previous != install_exe && previous != candidate && install_exe.is_file() {
-        copy_executable_atomically(install_exe, &previous)?;
+        preserve_previous_version(install_exe, &previous, current_version)?;
     }
     record_pending_install_location(root, install_exe, current_version, target_version)?;
     if let Err(error) = copy_executable_atomically(candidate, install_exe) {
@@ -391,6 +409,43 @@ where
     record_install_location(root, install_exe, target_version)?;
     if let Err(error) = prune_versions(root, target_version, current_version) {
         eprintln!("Failed to prune old versions: {error}");
+    }
+    Ok(())
+}
+
+fn preserve_previous_version(
+    install_exe: &Path,
+    previous: &Path,
+    current_version: &str,
+) -> Result<()> {
+    let installed_contents = fs::read(install_exe).with_context(|| {
+        format!(
+            "failed to read installed executable {}",
+            install_exe.display()
+        )
+    })?;
+    match fs::symlink_metadata(previous) {
+        Ok(metadata) => {
+            anyhow::ensure!(
+                metadata.file_type().is_file(),
+                "recorded version {current_version} may be stale; refusing to overwrite kept binary at {}",
+                previous.display()
+            );
+            let previous_contents = fs::read(previous)
+                .with_context(|| format!("failed to read kept binary {}", previous.display()))?;
+            anyhow::ensure!(
+                previous_contents == installed_contents,
+                "recorded version {current_version} may be stale; refusing to overwrite kept binary at {} because its contents differ from the installed executable",
+                previous.display()
+            );
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            copy_executable_atomically(install_exe, previous)?;
+        }
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("failed to inspect kept binary {}", previous.display()));
+        }
     }
     Ok(())
 }
@@ -432,8 +487,8 @@ mod tests {
     use rstest::rstest;
 
     use super::{
-        KeptRollbackAction, RequestedTarget, activate_candidate_with, kept_rollback_action,
-        resolve_requested_target, switch_to_kept_from, validate_force_usage,
+        KeptRollbackAction, RequestedTarget, activate_candidate_with, current_install_for_update,
+        kept_rollback_action, resolve_requested_target, switch_to_kept_from, validate_force_usage,
     };
 
     #[rstest]
@@ -562,6 +617,99 @@ mod tests {
                 b"broken".to_vec(),
                 installed,
                 Some("1.2.2".to_string()),
+            ),
+        );
+    }
+
+    #[test]
+    fn refuses_to_overwrite_a_kept_binary_when_the_recorded_version_is_stale() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("versions");
+        let installed = directory.path().join("bin").join("a");
+        let previous = root.join("1.2.3").join("a");
+        let candidate = root.join("1.2.2").join("a");
+        fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        fs::create_dir_all(previous.parent().unwrap()).unwrap();
+        fs::create_dir_all(candidate.parent().unwrap()).unwrap();
+        fs::write(&installed, b"broken installed binary").unwrap();
+        fs::write(&previous, b"original kept binary").unwrap();
+        fs::write(&candidate, b"restored candidate").unwrap();
+
+        let error = activate_candidate_with(
+            &candidate,
+            &installed,
+            &root,
+            "1.2.3",
+            "1.2.2",
+            false,
+            |_| Ok(()),
+        )
+        .err()
+        .map(|error| {
+            error
+                .to_string()
+                .replace(&previous.to_string_lossy().to_string(), "<kept-path>")
+        })
+        .unwrap_or_default();
+
+        assert_eq!(
+            (
+                error,
+                fs::read(&installed).unwrap(),
+                fs::read(&previous).unwrap(),
+                root.join(".install-location.json").exists(),
+                root.join(".rejected-version").exists(),
+            ),
+            (
+                "recorded version 1.2.3 may be stale; refusing to overwrite kept binary at <kept-path> because its contents differ from the installed executable".to_string(),
+                b"broken installed binary".to_vec(),
+                b"original kept binary".to_vec(),
+                false,
+                false,
+            ),
+        );
+    }
+
+    #[test]
+    fn verifies_the_installed_version_before_recording_a_kept_restore() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("versions");
+        let installed = directory.path().join("bin").join("a");
+        let kept = root.join("1.2.2").join("a");
+        let actual = root.join("1.2.3").join("a");
+        fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        fs::create_dir_all(actual.parent().unwrap()).unwrap();
+        fs::write(&kept, b"saved launcher").unwrap();
+        fs::write(&actual, b"installed binary contents").unwrap();
+        fs::write(&installed, b"installed binary contents").unwrap();
+        super::super::versions::record_install_location(&root, &installed, "1.2.2").unwrap();
+
+        let (install_exe, current_version) =
+            current_install_for_update(&root, &kept, true).unwrap();
+        let mut tracked = false;
+        let result = super::super::rejected::record_manual_update_result(
+            &root,
+            &current_version,
+            "1.2.1",
+            true,
+            |_, _| tracked = true,
+        );
+
+        assert_eq!(
+            (
+                install_exe,
+                current_version,
+                result.is_ok(),
+                fs::read_to_string(root.join(".rejected-version")).ok(),
+                tracked,
+            ),
+            (
+                installed,
+                "1.2.3".to_string(),
+                true,
+                Some("1.2.3".to_string()),
+                false,
             ),
         );
     }

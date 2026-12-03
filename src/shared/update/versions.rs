@@ -76,6 +76,41 @@ pub(super) fn installed_version(executable: &Path) -> Result<String> {
     Ok(validate_version(version)?.to_owned())
 }
 
+pub(super) fn verified_installed_version(root: &Path, executable: &Path) -> Result<String> {
+    if let Some(version) = matching_kept_version(root, executable)? {
+        return Ok(version);
+    }
+    installed_version(executable).with_context(|| {
+        format!(
+            "could not verify the installed executable version from {}",
+            executable.display()
+        )
+    })
+}
+
+fn matching_kept_version(root: &Path, executable: &Path) -> Result<Option<String>> {
+    let executable_contents = fs::read(executable).with_context(|| {
+        format!(
+            "failed to read installed executable {}",
+            executable.display()
+        )
+    })?;
+    let mut matched_version = None;
+    for version in stored_versions(root)? {
+        let candidate = versioned_binary_path(root, &version)?;
+        let Ok(candidate_contents) = fs::read(candidate) else {
+            continue;
+        };
+        if candidate_contents == executable_contents {
+            if matched_version.is_some() {
+                return Ok(None);
+            }
+            matched_version = Some(version);
+        }
+    }
+    Ok(matched_version)
+}
+
 pub(super) fn is_kept_executable(root: &Path, executable: &Path) -> Result<bool> {
     let canonical_root = match fs::canonicalize(root) {
         Ok(path) => path,
@@ -177,7 +212,24 @@ pub(super) fn refresh_install_location_version(
     if !install_location_needs_version_refresh_from(&stored, executable, version)? {
         return Ok(());
     }
-    stored.version = validate_version(version)?.to_owned();
+    if canonicalize_allow_missing(&stored.executable)? != canonicalize_allow_missing(executable)? {
+        return Ok(());
+    }
+    let resolved_pending_version = if stored.pending_version.is_some() {
+        let Ok(resolved_version) = resolved_install_location_version(root, &stored) else {
+            return Ok(());
+        };
+        Some(resolved_version)
+    } else {
+        None
+    };
+    let Ok(installed_version) = verified_installed_version(root, &stored.executable) else {
+        return Ok(());
+    };
+    stored.version = resolved_pending_version
+        .filter(|version| version == &installed_version)
+        .unwrap_or(installed_version);
+    stored.pending_version = None;
     write_install_location(root, &stored)?;
     Ok(())
 }
@@ -198,9 +250,9 @@ fn install_location_needs_version_refresh_from(
     executable: &Path,
     version: &str,
 ) -> Result<bool> {
-    if stored.pending_version.is_some()
-        || !stored.executable.is_absolute()
-        || validate_version(&stored.version)? == validate_version(version)?
+    if !stored.executable.is_absolute()
+        || (stored.pending_version.is_none()
+            && validate_version(&stored.version)? == validate_version(version)?)
     {
         return Ok(false);
     }
@@ -228,28 +280,33 @@ pub(super) fn install_location(root: &Path, running_executable: &Path) -> Result
         stored.executable.is_absolute() && !is_kept_executable(root, &stored.executable)?,
         "installed executable location is invalid"
     );
-    let version = match stored.pending_version {
-        Some(pending_version) => {
-            let pending_version = validate_version(&pending_version)?.to_owned();
-            let candidate = versioned_binary_path(root, &pending_version)?;
-            let candidate_contents = fs::read(candidate)?;
-            let installed_contents = match fs::read(&stored.executable) {
-                Ok(contents) => Some(contents),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                Err(error) => return Err(error.into()),
-            };
-            if installed_contents.as_deref() == Some(candidate_contents.as_slice()) {
-                pending_version
-            } else {
-                validate_version(&stored.version)?.to_owned()
-            }
-        }
-        None => validate_version(&stored.version)?.to_owned(),
-    };
+    let version = resolved_install_location_version(root, &stored)?;
     Ok(InstallLocation {
         executable: stored.executable,
         version: Some(version),
     })
+}
+
+fn resolved_install_location_version(
+    root: &Path,
+    stored: &StoredInstallLocation,
+) -> Result<String> {
+    let Some(pending_version) = &stored.pending_version else {
+        return Ok(validate_version(&stored.version)?.to_owned());
+    };
+    let pending_version = validate_version(pending_version)?.to_owned();
+    let candidate = versioned_binary_path(root, &pending_version)?;
+    let candidate_contents = fs::read(candidate)?;
+    let installed_contents = match fs::read(&stored.executable) {
+        Ok(contents) => Some(contents),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    if installed_contents.as_deref() == Some(candidate_contents.as_slice()) {
+        Ok(pending_version)
+    } else {
+        Ok(validate_version(&stored.version)?.to_owned())
+    }
 }
 
 pub(super) fn record_install_location(root: &Path, executable: &Path, version: &str) -> Result<()> {
@@ -491,10 +548,10 @@ mod tests {
     use rstest::{fixture, rstest};
 
     use super::{
-        UpdateLock, copy_executable_atomically, install_location, is_kept_executable,
-        prune_versions, record_active_install_location, record_install_location,
-        record_pending_install_location, retained_versions, validate_version,
-        versioned_binary_path,
+        INSTALL_LOCATION_FILE, UpdateLock, copy_executable_atomically, install_location,
+        is_kept_executable, prune_versions, record_active_install_location,
+        record_install_location, record_pending_install_location, retained_versions,
+        validate_version, versioned_binary_path,
     };
 
     struct InstallLocationFixture {
@@ -563,6 +620,50 @@ mod tests {
         assert_eq!(
             (location.executable, location.version),
             (installed, Some(expected_version.to_string())),
+        );
+    }
+
+    #[rstest]
+    #[case::replacement_not_started("1.2.3", b"old binary", "1.2.3")]
+    #[case::replacement_completed_after_old_process_started("1.2.3", b"new binary", "1.2.2")]
+    #[case::installed_version_differs_from_stale_metadata("1.2.3", b"other binary", "1.2.4")]
+    fn resolves_pending_location_from_the_installed_contents(
+        #[case] running_version: &str,
+        #[case] installed_contents: &[u8],
+        #[case] expected_version: &str,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("versions");
+        let installed = directory.path().join("bin").join("a");
+        let old_candidate = versioned_binary_path(&root, "1.2.3").unwrap();
+        let pending_candidate = versioned_binary_path(&root, "1.2.2").unwrap();
+        let other_candidate = versioned_binary_path(&root, "1.2.4").unwrap();
+        fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        fs::create_dir_all(old_candidate.parent().unwrap()).unwrap();
+        fs::create_dir_all(pending_candidate.parent().unwrap()).unwrap();
+        fs::create_dir_all(other_candidate.parent().unwrap()).unwrap();
+        fs::write(&old_candidate, b"old binary").unwrap();
+        fs::write(&pending_candidate, b"new binary").unwrap();
+        fs::write(&other_candidate, b"other binary").unwrap();
+        fs::write(&installed, installed_contents).unwrap();
+        record_pending_install_location(&root, &installed, "1.2.3", "1.2.2").unwrap();
+
+        let result = record_active_install_location(&root, &installed, running_version);
+        let metadata = serde_json::from_slice::<serde_json::Value>(
+            &fs::read(root.join(INSTALL_LOCATION_FILE)).unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            (result.is_ok(), metadata),
+            (
+                true,
+                serde_json::json!({
+                    "executable": installed.to_string_lossy(),
+                    "version": expected_version,
+                    "pending_version": null,
+                }),
+            ),
         );
     }
 
@@ -668,6 +769,10 @@ mod tests {
             ._directory
             .path()
             .join("installed-alias");
+        let current_version =
+            versioned_binary_path(&install_location_fixture.root, "1.2.3").unwrap();
+        fs::create_dir_all(current_version.parent().unwrap()).unwrap();
+        fs::write(&current_version, b"installed").unwrap();
         symlink(&install_location_fixture.installed, &recorded_alias).unwrap();
         record_install_location(&install_location_fixture.root, &recorded_alias, "1.2.2").unwrap();
 
@@ -783,7 +888,9 @@ mod tests {
     }
 
     #[rstest]
-    fn preserves_pending_location_during_startup(install_location_fixture: InstallLocationFixture) {
+    fn preserves_pending_location_while_an_update_lock_is_held(
+        install_location_fixture: InstallLocationFixture,
+    ) {
         record_pending_install_location(
             &install_location_fixture.root,
             &install_location_fixture.installed,
@@ -791,6 +898,7 @@ mod tests {
             "1.2.2",
         )
         .unwrap();
+        let _lock = UpdateLock::acquire(&install_location_fixture.root).unwrap();
 
         let result = record_active_install_location(
             &install_location_fixture.root,
