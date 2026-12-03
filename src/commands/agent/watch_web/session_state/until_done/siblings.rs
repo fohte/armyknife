@@ -144,20 +144,7 @@ async fn stop_sibling_session(
     };
     let previous_state = store::watch_web_session_state_from(sessions_dir, id)
         .map_err(|_| LaterError::new(StatusCode::INTERNAL_SERVER_ERROR))?;
-    let matching_stop_message = has_matching_stop_message(
-        sessions_dir,
-        id,
-        task_id,
-        targets,
-        previous_state.as_ref(),
-        &event_data.targets,
-    )
-    .await
-    .map_err(|error| {
-        tracing::warn!(%error, session_id = %id, "failed to check for a previous sibling Later stop message");
-        LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
-    })?;
-
+    let mut current_question_request_ids = Vec::new();
     let mut stop_already_sent = false;
     if session.engine == Engine::Claude {
         let requests = later_until_done::question_request_status(&session, sessions_dir)
@@ -166,19 +153,38 @@ async fn stop_sibling_session(
                 tracing::warn!(%error, session_id = %id, "failed to inspect sibling AskUserQuestion requests");
                 LaterError::new(StatusCode::BAD_GATEWAY)
             })?;
+        current_question_request_ids = requests
+            .requests
+            .iter()
+            .map(|(request_id, _)| request_id.clone())
+            .collect();
         stop_already_sent = matches!(
             question_stop_disposition(&requests)?,
             QuestionStopDisposition::AlreadySent
         );
     }
+    let matching_stop_message = has_matching_stop_message(
+        sessions_dir,
+        id,
+        task_id,
+        targets,
+        previous_state.as_ref(),
+        &event_data.targets,
+        &current_question_request_ids,
+    )
+    .await
+    .map_err(|error| {
+        tracing::warn!(%error, session_id = %id, "failed to check for a previous sibling Later stop message");
+        LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
+    })?;
+
     if matching_stop_message {
-        if stop_already_sent {
-            if let Err(error) =
+        if stop_already_sent
+            && let Err(error) =
                 later_until_done::resolve_pending_questions(&session, sessions_dir).await
-            {
-                tracing::warn!(%error, session_id = %id, "failed to resolve a sibling AskUserQuestion after its Later stop was delivered");
-                return Err(LaterError::new(StatusCode::BAD_GATEWAY));
-            }
+        {
+            tracing::warn!(%error, session_id = %id, "failed to resolve a sibling AskUserQuestion after its Later stop was delivered");
+            return Err(LaterError::new(StatusCode::BAD_GATEWAY));
         }
         super::super::clear_until_done_needs_action(state, id).map_err(LaterError::from)?;
         return Ok(());
@@ -221,6 +227,7 @@ pub(super) async fn has_matching_stop_message(
     targets: &[String],
     previous_state: Option<&store::WatchWebSessionState>,
     event_targets: &[store::WatchWebWaitTarget],
+    current_question_request_ids: &[String],
 ) -> anyhow::Result<bool> {
     let state_matches = previous_state.is_some_and(|saved| {
         saved.until_done_task_id.as_deref() == Some(task_id)
@@ -233,11 +240,18 @@ pub(super) async fn has_matching_stop_message(
     let session_id = session_id.to_owned();
     let event_targets = event_targets.to_vec();
     tokio::task::spawn_blocking(move || {
-        Ok(
-            store::watch_web_later_until_done_events_from(&sessions_dir, &session_id)?
-                .into_iter()
-                .any(|data| data.targets == event_targets),
-        )
+        let mut has_matching_event = false;
+        let mut sent_request_ids = std::collections::HashSet::new();
+        for data in store::watch_web_later_until_done_events_from(&sessions_dir, &session_id)? {
+            if data.targets == event_targets {
+                has_matching_event = true;
+                sent_request_ids.extend(data.sent_question_request_ids);
+            }
+        }
+        Ok(has_matching_event
+            && current_question_request_ids
+                .iter()
+                .all(|request_id| sent_request_ids.contains(request_id)))
     })
     .await?
 }

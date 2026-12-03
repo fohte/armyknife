@@ -1103,6 +1103,10 @@ mod tests {
         let dir_for_sender = dir.to_path_buf();
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(dir.to_path_buf()),
+            tq_blockers: Arc::new(RecordingTqBlockers {
+                added: Arc::default(),
+                removed: None,
+            }),
             enrichment: Some(task_linked_enrichment),
             until_done_stopper: Arc::new(move |stopped_session, _sessions_dir, event_data| {
                 let session_id = stopped_session.session_id.clone();
@@ -1302,8 +1306,13 @@ mod tests {
         );
         let stops: RecordedStops = Arc::default();
         let stops_for_sender = Arc::clone(&stops);
+        let added: AddedBlockers = Arc::default();
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(dir.to_path_buf()),
+            tq_blockers: Arc::new(RecordingTqBlockers {
+                added: Arc::clone(&added),
+                removed: None,
+            }),
             enrichment: Some(enrichment),
             until_done_stopper: Arc::new(move |stopped_session, _sessions_dir, event_data| {
                 stops_for_sender
@@ -1340,11 +1349,20 @@ mod tests {
         later_ids.sort();
 
         assert_eq!(
-            (response.status(), stopped_ids, later_ids),
+            (
+                response.status(),
+                stopped_ids,
+                later_ids,
+                added.lock().unwrap().clone(),
+            ),
             (
                 StatusCode::NO_CONTENT,
                 vec!["sibling-session".to_owned(), "test-session".to_owned()],
                 vec!["sibling-session".to_owned(), "test-session".to_owned()],
+                vec![(
+                    FIXTURE_PRIMARY_TASK_ID.to_owned(),
+                    vec!["sample-task-prerequisite-id".to_owned()],
+                )],
             ),
         );
     }
@@ -1607,6 +1625,10 @@ mod tests {
         let dir_for_sender = dir.to_path_buf();
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(dir.to_path_buf()),
+            tq_blockers: Arc::new(RecordingTqBlockers {
+                added: Arc::default(),
+                removed: None,
+            }),
             enrichment: Some(task_linked_enrichment),
             until_done_stopper: Arc::new(move |stopped_session, _sessions_dir, event_data| {
                 let session_id = stopped_session.session_id.clone();

@@ -430,9 +430,13 @@ mod tests {
     }
 
     fn linked_task(id: &str) -> SessionTask {
+        linked_task_with_number(id, 1)
+    }
+
+    fn linked_task_with_number(id: &str, task_number: u32) -> SessionTask {
         SessionTask {
             task_id: id.to_string(),
-            task_number: 1,
+            task_number,
             task_title: format!("Task {id}"),
             parent_task_id: None,
             is_closed: false,
@@ -732,7 +736,10 @@ mod tests {
                 HashMap::from([
                     (
                         "session-a".to_owned(),
-                        vec![linked_task("task-target"), linked_task("task-unrelated")],
+                        vec![
+                            linked_task("task-target"),
+                            linked_task_with_number("task-unrelated", 2),
+                        ],
                     ),
                     ("session-b".to_owned(), vec![linked_task("task-target")]),
                 ]),

@@ -191,6 +191,7 @@ pub(super) async fn set_later(
         rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
         return Err(LaterError::new(StatusCode::CONFLICT));
     }
+    let mut primary_question_request_ids = Vec::new();
     if !primary_stop_already_sent && fresh_session.engine == Engine::Claude {
         let question_requests = match later_until_done::question_request_status(
             &fresh_session,
@@ -205,6 +206,11 @@ pub(super) async fn set_later(
                 return Err(LaterError::new(StatusCode::BAD_GATEWAY));
             }
         };
+        primary_question_request_ids = question_requests
+            .requests
+            .iter()
+            .map(|(request_id, _)| request_id.clone())
+            .collect();
         let disposition = match question_stop_disposition(&question_requests) {
             Ok(disposition) => disposition,
             Err(error) => {
@@ -232,6 +238,7 @@ pub(super) async fn set_later(
             &targets,
             previous_state.as_ref(),
             &event_targets,
+            &primary_question_request_ids,
         )
         .await
         {
