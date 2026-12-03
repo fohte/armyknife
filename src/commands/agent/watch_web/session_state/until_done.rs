@@ -78,7 +78,7 @@ pub(super) async fn set_later(
     let refreshed_primary_task_id = load_primary_task_id(state, id).map_err(LaterError::from)?;
     let refreshed_task = state
         .tq_blockers
-        .find_task_for_session(id.to_owned(), refreshed_primary_task_id)
+        .find_task_for_session(id.to_owned(), refreshed_primary_task_id.clone())
         .await
         .map_err(|error| {
             tracing::warn!(%error, session_id = %id, "failed to recheck the selected session's tq task");
@@ -90,7 +90,7 @@ pub(super) async fn set_later(
     let mut refreshed_sibling_ids =
         siblings::active_sibling_session_ids(state, &sessions_dir, &task.id, id).await?;
     refreshed_sibling_ids.sort();
-    let mut expected_sibling_ids = sibling_session_ids;
+    let mut expected_sibling_ids = sibling_session_ids.clone();
     expected_sibling_ids.sort();
     if refreshed_sibling_ids != expected_sibling_ids {
         return Err(LaterError::new(StatusCode::CONFLICT));

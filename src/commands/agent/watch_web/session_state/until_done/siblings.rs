@@ -7,7 +7,7 @@ use super::{
     save_later_after_until_done,
 };
 use crate::commands::agent::store;
-use crate::commands::agent::types::{Engine, Session};
+use crate::commands::agent::types::Engine;
 use crate::commands::agent::watch_web::actions::later_until_done;
 use crate::commands::agent::watch_web::session_state::{
     LaterError, SessionStateStore, load_session,
@@ -120,7 +120,7 @@ pub(super) async fn stop_sibling_sessions(
         )
         .await
         {
-            tracing::warn!(%error, session_id = %sibling_id, "failed to stop a sibling session for Later until-done");
+            tracing::warn!(?error, session_id = %sibling_id, "failed to stop a sibling session for Later until-done");
         }
     }
 }

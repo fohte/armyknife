@@ -231,6 +231,7 @@ struct LaterApiError {
     error: &'static str,
 }
 
+#[derive(Debug)]
 struct LaterError {
     status: StatusCode,
     message: Option<&'static str>,
@@ -480,6 +481,7 @@ mod tests {
     use axum::middleware::from_fn;
     use chrono::TimeZone;
     use rstest::{fixture, rstest};
+    use std::collections::HashSet;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
     use tempfile::TempDir;
@@ -1284,7 +1286,7 @@ mod tests {
             ]
             .into_iter()
             .collect(),
-            Default::from(["other-task-id".to_owned()]),
+            HashSet::from(["other-task-id".to_owned()]),
             Default::default(),
         );
         let stops: RecordedStops = Arc::default();
@@ -1362,7 +1364,7 @@ mod tests {
             ]
             .into_iter()
             .collect(),
-            Default::from([FIXTURE_PRIMARY_TASK_ID.to_owned()]),
+            HashSet::from([FIXTURE_PRIMARY_TASK_ID.to_owned()]),
             Default::default(),
         );
         let added: AddedBlockers = Arc::default();
@@ -1439,7 +1441,7 @@ mod tests {
             .into_iter()
             .collect(),
             Default::default(),
-            Default::from(["sibling-session".to_owned()]),
+            HashSet::from(["sibling-session".to_owned()]),
         );
         let added: AddedBlockers = Arc::default();
         let stops: RecordedStops = Arc::default();
