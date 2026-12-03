@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1083](https://github.com/fohte/armyknife/compare/v0.1.1082...v0.1.1083) (2026-12-03)
+
+
+### Dependencies
+
+* update rust crate clap to v4.6.10 ([#2615](https://github.com/fohte/armyknife/issues/2615)) ([4ff3324](https://github.com/fohte/armyknife/commit/4ff332420b5986987186191d55426763d077a673))
+
 ## [0.1.1082](https://github.com/fohte/armyknife/compare/v0.1.1081...v0.1.1082) (2026-12-03)
 
 
