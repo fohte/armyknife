@@ -6,6 +6,7 @@ use std::process::Stdio;
 
 use anyhow::{Context, Result};
 
+use super::lock::FileLock;
 use crate::shared::dirs;
 
 const BIN_NAME: &str = "a";
@@ -62,104 +63,21 @@ pub(super) fn installed_version(executable: &Path) -> Result<String> {
 }
 
 pub(super) struct UpdateLock {
-    _file: File,
+    _lock: FileLock,
 }
 
 impl UpdateLock {
     pub(super) fn acquire(root: &Path) -> Result<Self> {
-        Self::acquire_with(root, || {
-            eprintln!("Another update is in progress; waiting for it to finish...");
+        Ok(Self {
+            _lock: FileLock::acquire(&root.join(".lock"), || {
+                eprintln!("Another update is in progress; waiting for it to finish...");
+            })?,
         })
     }
 
-    fn acquire_with(root: &Path, on_wait: impl FnOnce()) -> Result<Self> {
-        let file = open_lock_file(root)?;
-        if try_lock_file(&file)
-            .with_context(|| format!("failed to lock update directory {}", root.display()))?
-        {
-            return Ok(Self { _file: file });
-        }
-        on_wait();
-        lock_file(&file)
-            .with_context(|| format!("failed to lock update directory {}", root.display()))?;
-        Ok(Self { _file: file })
-    }
-
     pub(super) fn try_acquire(root: &Path) -> Result<Option<Self>> {
-        let file = open_lock_file(root)?;
-        if try_lock_file(&file)
-            .with_context(|| format!("failed to lock update directory {}", root.display()))?
-        {
-            Ok(Some(Self { _file: file }))
-        } else {
-            Ok(None)
-        }
+        Ok(FileLock::try_acquire(&root.join(".lock"))?.map(|lock| Self { _lock: lock }))
     }
-}
-
-fn open_lock_file(root: &Path) -> Result<File> {
-    fs::create_dir_all(root)
-        .with_context(|| format!("failed to create versions directory {}", root.display()))?;
-    let path = root.join(".lock");
-    OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(&path)
-        .with_context(|| format!("failed to open update lock {}", path.display()))
-}
-
-#[cfg(unix)]
-fn lock_file(file: &File) -> io::Result<()> {
-    use std::os::fd::AsRawFd;
-
-    loop {
-        // SAFETY: `file` remains open for the lifetime of the update lock.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
-            return Ok(());
-        }
-        let error = io::Error::last_os_error();
-        if error.kind() != io::ErrorKind::Interrupted {
-            return Err(error);
-        }
-    }
-}
-
-#[cfg(not(unix))]
-fn lock_file(_file: &File) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "update locking is supported only on Unix",
-    ))
-}
-
-#[cfg(unix)]
-fn try_lock_file(file: &File) -> io::Result<bool> {
-    use std::os::fd::AsRawFd;
-
-    loop {
-        // SAFETY: `file` remains open for the lifetime of the update lock.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(true);
-        }
-        let error = io::Error::last_os_error();
-        if error.kind() == io::ErrorKind::Interrupted {
-            continue;
-        }
-        if error.kind() == io::ErrorKind::WouldBlock {
-            return Ok(false);
-        }
-        return Err(error);
-    }
-}
-
-#[cfg(not(unix))]
-fn try_lock_file(_file: &File) -> io::Result<bool> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "update locking is supported only on Unix",
-    ))
 }
 
 pub(super) fn copy_executable_atomically(source: &Path, destination: &Path) -> Result<()> {

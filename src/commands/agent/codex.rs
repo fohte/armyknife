@@ -146,11 +146,10 @@ fn finish_child_status(status: ExitStatus) -> Result<()> {
     if status.success() {
         Ok(())
     } else {
-        std::process::exit(
-            status
-                .code()
-                .unwrap_or_else(|| status.signal().map_or(1, |signal| 128 + signal)),
-        );
+        let code = status
+            .code()
+            .unwrap_or_else(|| status.signal().map_or(1, |signal| 128 + signal));
+        crate::shared::update::exit_with_message(code, &format!("Codex exited with status {code}"));
     }
 }
 

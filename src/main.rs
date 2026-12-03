@@ -23,7 +23,8 @@ async fn main() {
         }
         Err(e) => {
             eprintln!("Error: {e:?}");
-            shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), Some(&format!("{e:#}")));
+            let error = format!("{e:#}");
+            shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), Some(&error));
             std::process::exit(1);
         }
     }
@@ -50,13 +51,17 @@ fn install_panic_hook() {
 }
 
 fn record_exit_mode(mode: &ExitMode) {
-    let error = match mode {
+    let error = exit_error(mode);
+    shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), error.as_deref());
+}
+
+fn exit_error(mode: &ExitMode) -> Option<String> {
+    match mode {
         ExitMode::ImmediateWithCode(code) if *code != 0 => {
             Some(format!("command exited with status {code}"))
         }
         _ => None,
-    };
-    shared::update::record_process_exit(env!("CARGO_PKG_VERSION"), error.as_deref());
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -138,7 +143,7 @@ async fn run() -> Result<(ExitMode, bool)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cli, Commands, ExitMode, exit_mode, should_auto_update_for_build};
+    use super::{Cli, Commands, ExitMode, exit_error, exit_mode, should_auto_update_for_build};
     use armyknife::commands::agent::{AgentCommands, WatchArgs};
     use clap::Parser;
     use rstest::rstest;
@@ -157,6 +162,15 @@ mod tests {
     )]
     fn test_exit_mode(#[case] command: Commands, #[case] expected: ExitMode) {
         assert_eq!(exit_mode(&command), expected);
+    }
+
+    #[rstest]
+    #[case::normal_shutdown(ExitMode::RuntimeShutdown, None)]
+    #[case::immediate_success(ExitMode::Immediate, None)]
+    #[case::immediate_zero_code(ExitMode::ImmediateWithCode(0), None)]
+    #[case::immediate_failure(ExitMode::ImmediateWithCode(1), Some("command exited with status 1".to_owned()))]
+    fn classifies_exit_failures(#[case] mode: ExitMode, #[case] expected_error: Option<String>) {
+        assert_eq!(exit_error(&mode), expected_error);
     }
 
     #[rstest]

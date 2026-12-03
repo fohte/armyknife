@@ -1,5 +1,6 @@
 mod auto;
 mod install;
+mod lock;
 mod release;
 mod rollback;
 mod self_check;
@@ -13,6 +14,11 @@ pub async fn auto_update() {
 
 pub fn record_process_exit(version: &str, error: Option<&str>) {
     rollback::record_process_exit(version, error);
+}
+
+pub fn exit_with_message(code: i32, message: &str) -> ! {
+    record_process_exit(env!("CARGO_PKG_VERSION"), (code != 0).then_some(message));
+    std::process::exit(code)
 }
 
 pub fn run_rollback_worker() {

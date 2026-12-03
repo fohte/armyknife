@@ -1,4 +1,4 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -7,11 +7,13 @@ use anyhow::{Context, Result};
 use indoc::formatdoc;
 use serde::{Deserialize, Serialize};
 
-use crate::infra::process::spawn_detached;
+use super::lock::FileLock;
+use crate::infra::process::spawn_detached_with_pid;
 use crate::infra::tq::TqClient;
 use crate::shared::dirs;
 
 const TRACKING_WINDOW_SECS: u64 = 24 * 60 * 60;
+const WORKER_START_GRACE_SECS: u64 = 30;
 const FAILURE_LIMIT: u32 = 3;
 const STATE_FILE: &str = "update-rollback.json";
 const LOCK_FILE: &str = "update-rollback.lock";
@@ -24,6 +26,8 @@ struct RollbackState {
     consecutive_failures: u32,
     last_error: Option<String>,
     rollback_started: bool,
+    rollback_started_at: Option<u64>,
+    rollback_worker_pid: Option<u32>,
 }
 
 pub(super) fn track_update(previous_version: &str, new_version: &str) {
@@ -34,18 +38,36 @@ pub(super) fn track_update(previous_version: &str, new_version: &str) {
         tracing::warn!("could not determine the state directory for update rollback tracking");
         return;
     };
-    let activated_at = current_time_secs();
-    let state = RollbackState {
+    if let Err(error) = store_tracking(&root, previous_version, new_version, current_time_secs()) {
+        tracing::warn!(%error, "failed to record the newly activated version for rollback");
+    }
+}
+
+fn new_tracking_state(
+    previous_version: &str,
+    new_version: &str,
+    activated_at: u64,
+) -> RollbackState {
+    RollbackState {
         bad_version: new_version.to_owned(),
         previous_version: previous_version.to_owned(),
         activated_at,
         consecutive_failures: 0,
         last_error: None,
         rollback_started: false,
-    };
-    if let Err(error) = with_lock(&root, || write_state(&root, &state)) {
-        tracing::warn!(%error, "failed to record the newly activated version for rollback");
+        rollback_started_at: None,
+        rollback_worker_pid: None,
     }
+}
+
+fn store_tracking(
+    root: &Path,
+    previous_version: &str,
+    new_version: &str,
+    activated_at: u64,
+) -> Result<()> {
+    let state = new_tracking_state(previous_version, new_version, activated_at);
+    with_lock(root, || write_state(root, &state))
 }
 
 pub(super) fn record_process_exit(version: &str, error: Option<&str>) {
@@ -66,16 +88,20 @@ pub(super) fn record_process_exit(version: &str, error: Option<&str>) {
         }
     };
     if should_start {
-        if let Err(error) = spawn_worker() {
-            clear_rollback_started(&root, version);
-            tracing::error!(%error, version, "failed to start automatic rollback");
-            eprintln!(
-                "armyknife detected repeated failures in version {version}; automatic rollback could not start"
-            );
-        } else {
-            eprintln!(
-                "armyknife detected repeated failures in version {version}; automatic rollback is running in the background"
-            );
+        match spawn_worker() {
+            Ok(pid) => {
+                record_worker_pid(&root, version, pid);
+                eprintln!(
+                    "armyknife detected repeated failures in version {version}; automatic rollback is running in the background"
+                );
+            }
+            Err(error) => {
+                clear_rollback_started(&root, version);
+                tracing::error!(%error, version, "failed to start automatic rollback");
+                eprintln!(
+                    "armyknife detected repeated failures in version {version}; automatic rollback could not start"
+                );
+            }
         }
     }
 }
@@ -85,6 +111,16 @@ fn record_process_exit_at(
     version: &str,
     error: Option<&str>,
     now: u64,
+) -> Result<bool> {
+    record_process_exit_at_with(root, version, error, now, is_process_running)
+}
+
+fn record_process_exit_at_with(
+    root: &Path,
+    version: &str,
+    error: Option<&str>,
+    now: u64,
+    process_running: impl Fn(u32) -> bool,
 ) -> Result<bool> {
     with_lock(root, || {
         let Some(mut state) = read_state(root)? else {
@@ -97,9 +133,19 @@ fn record_process_exit_at(
             remove_state(root)?;
             return Ok(false);
         }
-        if state.rollback_started {
+        if state.rollback_started && worker_may_be_running(&state, now, process_running) {
             return Ok(false);
         }
+        if error.is_none()
+            && state.consecutive_failures == 0
+            && state.last_error.is_none()
+            && !state.rollback_started
+        {
+            return Ok(false);
+        }
+        state.rollback_started = false;
+        state.rollback_started_at = None;
+        state.rollback_worker_pid = None;
         if let Some(error) = error {
             state.consecutive_failures = state.consecutive_failures.saturating_add(1);
             state.last_error = Some(truncate_error(error));
@@ -109,17 +155,63 @@ fn record_process_exit_at(
         }
         let should_start = state.consecutive_failures >= FAILURE_LIMIT;
         state.rollback_started = should_start;
+        state.rollback_started_at = should_start.then_some(now);
         write_state(root, &state)?;
         Ok(should_start)
     })
 }
 
-fn spawn_worker() -> Result<()> {
+fn worker_may_be_running(
+    state: &RollbackState,
+    now: u64,
+    process_running: impl Fn(u32) -> bool,
+) -> bool {
+    if !state.rollback_started {
+        return false;
+    }
+    match state.rollback_worker_pid {
+        Some(pid) => process_running(pid),
+        None => state
+            .rollback_started_at
+            .is_some_and(|started_at| now.saturating_sub(started_at) < WORKER_START_GRACE_SECS),
+    }
+}
+
+fn is_process_running(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: signal zero checks a PID without sending it a signal.
+        let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        result == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+fn spawn_worker() -> Result<u32> {
     let executable =
         std::env::current_exe().context("failed to resolve the armyknife executable")?;
-    spawn_detached(&executable, ["rollback-worker"], Some(Path::new("/")), &[])
-        .context("failed to spawn the rollback worker")?;
-    Ok(())
+    spawn_detached_with_pid(&executable, ["rollback-worker"], Some(Path::new("/")), &[])
+        .context("failed to spawn the rollback worker")
+}
+
+fn record_worker_pid(root: &Path, version: &str, pid: u32) {
+    let result = with_lock(root, || {
+        let Some(mut state) = read_state(root)? else {
+            return Ok(());
+        };
+        if state.bad_version == version && state.rollback_started {
+            state.rollback_worker_pid = Some(pid);
+            write_state(root, &state)?;
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
+        tracing::warn!(%error, "failed to record automatic rollback worker process");
+    }
 }
 
 fn clear_rollback_started(root: &Path, version: &str) {
@@ -129,12 +221,51 @@ fn clear_rollback_started(root: &Path, version: &str) {
         };
         if state.bad_version == version {
             state.rollback_started = false;
+            state.rollback_started_at = None;
+            state.rollback_worker_pid = None;
             write_state(root, &state)?;
         }
         Ok(())
     });
     if let Err(error) = result {
         tracing::warn!(%error, "failed to reset automatic rollback state after worker startup failed");
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct WorkerOutcome {
+    restored_version: Option<String>,
+    manual_action: bool,
+    result_detail: String,
+}
+
+fn worker_outcome(
+    previous_version: &str,
+    rollback_result: Result<super::install::KeptRollback>,
+) -> Option<WorkerOutcome> {
+    match rollback_result {
+        Ok(super::install::KeptRollback::Stale) => None,
+        Ok(super::install::KeptRollback::Restored {
+            rejection_result: Ok(()),
+        }) => Some(WorkerOutcome {
+            restored_version: Some(previous_version.to_owned()),
+            manual_action: false,
+            result_detail: "the previous version passed its self-check and was restored".to_owned(),
+        }),
+        Ok(super::install::KeptRollback::Restored {
+            rejection_result: Err(error),
+        }) => Some(WorkerOutcome {
+            restored_version: Some(previous_version.to_owned()),
+            manual_action: true,
+            result_detail: format!(
+                "the previous version was restored, but the bad version could not be rejected: {error}"
+            ),
+        }),
+        Err(error) => Some(WorkerOutcome {
+            restored_version: None,
+            manual_action: true,
+            result_detail: format!("automatic rollback was refused: {error:#}"),
+        }),
     }
 }
 
@@ -160,37 +291,37 @@ pub(super) fn run_worker() {
 
     let rollback_result =
         super::install::switch_to_kept_and_reject(&state.previous_version, &state.bad_version);
-    let (restored_version, manual_action, result_detail) = match rollback_result {
-        Ok(None) => return,
-        Ok(Some(Ok(()))) => (
-            Some(state.previous_version.as_str()),
-            false,
-            "the previous version passed its self-check and was restored".to_owned(),
-        ),
-        Ok(Some(Err(error))) => (
-            Some(state.previous_version.as_str()),
-            true,
-            format!(
-                "the previous version was restored, but the bad version could not be rejected: {error}"
-            ),
-        ),
-        Err(error) => (
-            None,
-            true,
-            format!("automatic rollback was refused: {error:#}"),
-        ),
+    let Some(outcome) = worker_outcome(&state.previous_version, rollback_result) else {
+        if let Err(error) = clear_tracking_state(&root, &state) {
+            tracing::warn!(%error, "failed to clear superseded automatic rollback state");
+        }
+        return;
     };
 
-    if let Err(error) = with_lock(&root, || remove_state(&root)) {
+    if let Err(error) = clear_tracking_state(&root, &state) {
         tracing::warn!(%error, "failed to clear completed automatic rollback state");
     }
     create_alert_task(
         &root,
         &state,
-        restored_version,
-        manual_action,
-        &result_detail,
+        outcome.restored_version.as_deref(),
+        outcome.manual_action,
+        &outcome.result_detail,
     );
+}
+
+fn clear_tracking_state(root: &Path, completed_state: &RollbackState) -> Result<()> {
+    with_lock(root, || {
+        let Some(state) = read_state(root)? else {
+            return Ok(());
+        };
+        if state.bad_version == completed_state.bad_version
+            && state.activated_at == completed_state.activated_at
+        {
+            remove_state(root)?;
+        }
+        Ok(())
+    })
 }
 
 fn create_alert_task(
@@ -321,41 +452,9 @@ fn remove_state(root: &Path) -> Result<()> {
 }
 
 fn with_lock<T>(root: &Path, operation: impl FnOnce() -> Result<T>) -> Result<T> {
-    fs::create_dir_all(root).context("failed to create rollback state directory")?;
     let lock_path = root.join(LOCK_FILE);
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(lock_path)
-        .context("failed to open rollback state lock")?;
-    lock_exclusive(&file).context("failed to lock rollback state")?;
+    let _lock = FileLock::acquire(&lock_path, || {})?;
     operation()
-}
-
-#[cfg(unix)]
-fn lock_exclusive(file: &File) -> io::Result<()> {
-    use std::os::fd::AsRawFd;
-
-    loop {
-        // SAFETY: the lock file remains open for the operation's lifetime.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
-            return Ok(());
-        }
-        let error = io::Error::last_os_error();
-        if error.kind() != io::ErrorKind::Interrupted {
-            return Err(error);
-        }
-    }
-}
-
-#[cfg(not(unix))]
-fn lock_exclusive(_file: &File) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "automatic rollback locking is supported only on Unix",
-    ))
 }
 
 fn truncate_error(error: &str) -> String {
@@ -379,7 +478,11 @@ mod tests {
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
-    use super::{RollbackState, read_state, record_process_exit_at, with_lock};
+    use super::{
+        RollbackState, WorkerOutcome, clear_tracking_state, new_tracking_state, read_state,
+        record_process_exit_at, record_process_exit_at_with, store_tracking, with_lock,
+        worker_may_be_running, worker_outcome,
+    };
 
     #[fixture]
     fn directory() -> TempDir {
@@ -394,6 +497,8 @@ mod tests {
             consecutive_failures: 0,
             last_error: None,
             rollback_started: false,
+            rollback_started_at: None,
+            rollback_worker_pid: None,
         }
     }
 
@@ -462,37 +567,122 @@ mod tests {
     }
 
     #[rstest]
-    fn overwrites_tracking_when_a_new_version_is_activated(directory: TempDir) {
+    fn tracks_a_newly_activated_version(directory: TempDir) {
         let root = directory.path();
         with_lock(root, || super::write_state(root, &initial_state())).unwrap();
+        store_tracking(root, "2.0.0", "3.0.0", 200).unwrap();
 
-        let replacement = RollbackState {
-            bad_version: "3.0.0".to_owned(),
-            previous_version: "2.0.0".to_owned(),
-            activated_at: 200,
-            consecutive_failures: 0,
-            last_error: None,
-            rollback_started: false,
-        };
-        with_lock(root, || super::write_state(root, &replacement)).unwrap();
-
-        assert_eq!(read_state(root).unwrap(), Some(replacement));
+        assert_eq!(
+            read_state(root).unwrap(),
+            Some(new_tracking_state("2.0.0", "3.0.0", 200)),
+        );
     }
 
     #[rstest]
-    fn does_not_schedule_a_second_rollback(directory: TempDir) {
+    fn does_not_schedule_a_second_rollback_while_worker_is_alive(directory: TempDir) {
         let root = directory.path();
         let mut state = initial_state();
         state.consecutive_failures = 3;
         state.rollback_started = true;
+        state.rollback_started_at = Some(100);
+        state.rollback_worker_pid = Some(42);
         with_lock(root, || super::write_state(root, &state)).unwrap();
 
         assert_eq!(
             (
-                record_process_exit_at(root, "2.0.0", Some("another error"), 101).unwrap(),
+                record_process_exit_at_with(root, "2.0.0", Some("another error"), 101, |_| true,)
+                    .unwrap(),
                 read_state(root).unwrap(),
             ),
             (false, Some(state)),
+        );
+    }
+
+    #[rstest]
+    fn retries_a_rollback_after_its_worker_exits(directory: TempDir) {
+        let root = directory.path();
+        let mut state = initial_state();
+        state.consecutive_failures = 3;
+        state.rollback_started = true;
+        state.rollback_started_at = Some(100);
+        state.rollback_worker_pid = Some(42);
+        with_lock(root, || super::write_state(root, &state)).unwrap();
+
+        let should_start =
+            record_process_exit_at_with(root, "2.0.0", Some("another error"), 101, |_| false)
+                .unwrap();
+        let expected = RollbackState {
+            consecutive_failures: 4,
+            last_error: Some("another error".to_owned()),
+            rollback_started: true,
+            rollback_started_at: Some(101),
+            rollback_worker_pid: None,
+            ..state
+        };
+
+        assert_eq!(
+            (read_state(root).unwrap(), should_start),
+            (Some(expected), true)
+        );
+    }
+
+    #[test]
+    fn waits_for_worker_startup_before_retrying() {
+        let mut state = initial_state();
+        state.rollback_started = true;
+        state.rollback_started_at = Some(100);
+
+        assert_eq!(worker_may_be_running(&state, 101, |_| false), true);
+    }
+
+    #[rstest]
+    fn worker_outcome_reports_a_refused_self_check() {
+        assert_eq!(
+            worker_outcome("1.9.0", Err(anyhow::anyhow!("self-check failed"))),
+            Some(WorkerOutcome {
+                restored_version: None,
+                manual_action: true,
+                result_detail: "automatic rollback was refused: self-check failed".to_owned(),
+            }),
+        );
+    }
+
+    #[rstest]
+    fn worker_outcome_reports_a_successful_restoration() {
+        assert_eq!(
+            worker_outcome(
+                "1.9.0",
+                Ok(super::super::install::KeptRollback::Restored {
+                    rejection_result: Ok(()),
+                }),
+            ),
+            Some(WorkerOutcome {
+                restored_version: Some("1.9.0".to_owned()),
+                manual_action: false,
+                result_detail: "the previous version passed its self-check and was restored"
+                    .to_owned(),
+            }),
+        );
+    }
+
+    #[rstest]
+    fn worker_outcome_ignores_a_newer_version_that_superseded_the_rollback() {
+        assert_eq!(
+            worker_outcome("1.9.0", Ok(super::super::install::KeptRollback::Stale)),
+            None,
+        );
+    }
+
+    #[rstest]
+    fn rollback_cleanup_preserves_tracking_for_a_newer_activation(directory: TempDir) {
+        let root = directory.path();
+        let completed_state = initial_state();
+        store_tracking(root, "2.0.0", "3.0.0", 200).unwrap();
+        clear_tracking_state(root, &completed_state).unwrap();
+
+        assert_eq!(
+            read_state(root).unwrap(),
+            Some(new_tracking_state("2.0.0", "3.0.0", 200)),
         );
     }
 }
