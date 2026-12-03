@@ -990,8 +990,6 @@ mod tests {
         let refreshed = cache
             .pull_requests(&[session_a.clone(), session_b.clone()], &task_metadata)
             .await;
-        let cache_state = cache.pull_requests.state.lock().await;
-        let refresh_intervals = (cache_state.cache_ttl, cache_state.failed_retry_after);
         let mut expected_a_progress =
             head_info(17, "Terminal change", "https://example.test/terminal");
         expected_a_progress.pull_request.state = state;
@@ -1013,7 +1011,6 @@ mod tests {
                 refreshed,
                 calls.load(Ordering::SeqCst),
                 scopes.lock().unwrap().clone(),
-                refresh_intervals,
             ),
             (
                 expected.clone(),
@@ -1023,7 +1020,6 @@ mod tests {
                     "branch-a".to_string(),
                     "branch-b".to_string()
                 ])],
-                (None, None),
             )
         );
     }

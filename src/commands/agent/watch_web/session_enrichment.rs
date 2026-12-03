@@ -148,6 +148,7 @@ impl SessionEnrichmentCache {
                 None,
                 None,
             )),
+            // PR state and failed lookups refresh only in response to events.
             pull_requests: Arc::new(RefreshingCache::new(
                 updates.clone(),
                 fetch_timeout,
@@ -1479,6 +1480,76 @@ mod tests {
         assert_eq!(
             (notified, calls.load(Ordering::SeqCst)),
             (should_invalidate, if should_invalidate { 2 } else { 1 }),
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failed_pull_request_lookup_retries_after_github_event() {
+        let updates = EnrichmentUpdates::new();
+        let mut receiver = updates.subscribe();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let fetch_calls = Arc::clone(&calls);
+        let pull_request_fetcher: PullRequestFetcher = Arc::new(move |_, _| {
+            let call = fetch_calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                if call == 0 {
+                    return Err("temporary failure".to_string());
+                }
+                Ok(HashMap::from([(
+                    branch_key("feature/example"),
+                    Some(head_info(17)),
+                )]))
+            })
+        });
+        let task_fetcher: TaskMetadataFetcher =
+            Arc::new(|_, previous, _| Box::pin(async move { Ok(previous) }));
+        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let session = session_with_branch("session-a");
+        let task_metadata = SessionTaskMetadata::default();
+
+        let _ = cache
+            .pull_requests(std::slice::from_ref(&session), &task_metadata)
+            .await;
+        wait_for_refresh(&mut receiver).await;
+        let after_failure = cache
+            .pull_requests(std::slice::from_ref(&session), &task_metadata)
+            .await;
+        tokio::time::advance(CACHE_TTL * 2).await;
+        let after_ttl = cache
+            .pull_requests(std::slice::from_ref(&session), &task_metadata)
+            .await;
+
+        cache
+            .apply_tq_event(&tq_change(TqChangeResource::Github))
+            .await;
+        let _ = receiver.changed().await;
+        let after_event = cache
+            .pull_requests(std::slice::from_ref(&session), &task_metadata)
+            .await;
+        wait_for_refresh(&mut receiver).await;
+        let recovered = cache
+            .pull_requests(std::slice::from_ref(&session), &task_metadata)
+            .await;
+        let expected = HashMap::from([(
+            "session-a".to_string(),
+            vec![SessionPullRequestInfo {
+                owner: "example-owner".to_string(),
+                repo: "example-repository".to_string(),
+                progress: head_info(17),
+                from_cwd_branch: true,
+            }],
+        )]);
+        let empty = HashMap::from([("session-a".to_string(), Vec::new())]);
+
+        assert_eq!(
+            (
+                after_failure,
+                after_ttl,
+                after_event,
+                recovered,
+                calls.load(Ordering::SeqCst),
+            ),
+            (empty.clone(), empty.clone(), empty, expected, 2),
         );
     }
 
