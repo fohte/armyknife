@@ -37,6 +37,6 @@ export function joinedWaitConditions(candidates: readonly WaitCandidate[]) {
 
 export function savedBlockersSentence(task: WaitCandidate) {
   return task.number === undefined
-    ? 'Saved on its tq task, so every session of that task goes to Later.'
-    : `Saved on tq #${String(task.number)}, so every session of that task goes to Later.`
+    ? 'Saved on its tq task, so every active session on that task goes to Later.'
+    : `Saved on tq #${String(task.number)}, so every active session on that task goes to Later.`
 }

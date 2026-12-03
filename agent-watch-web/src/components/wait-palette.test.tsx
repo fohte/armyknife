@@ -440,7 +440,7 @@ it('shows the selected conditions and the tq task receiving the blockers', () =>
   expect(snapshot()).toEqual({
     summary: [
       'Waits until PR #821 is merged and tq #713 is closed',
-      'Saved on tq #713, so every session of that task goes to Later.',
+      'Saved on tq #713, so every active session on that task goes to Later.',
     ],
     label: 'Wait for 2⌘ ↵',
     disabled: false,
@@ -457,7 +457,28 @@ it('describes a selected session by its linked task', () => {
     )
   expect(snapshot()).toEqual([
     'Waits until tq #713 is closed',
-    'Saved on tq #713, so every session of that task goes to Later.',
+    'Saved on tq #713, so every active session on that task goes to Later.',
+  ])
+})
+
+it('explains task-wide Later when the task has no number', () => {
+  renderPalette({
+    sessionTask: {
+      id: 'task-imaginary-plan',
+      kind: 'task',
+      title: 'Outline a fictional feature',
+    },
+    selectedCandidates: [pullRequest],
+  })
+
+  expect(
+    Array.from(
+      container.querySelectorAll('.wait-palette-summary p'),
+      (line) => line.textContent,
+    ),
+  ).toEqual([
+    'Waits until PR #821 is merged',
+    'Saved on its tq task, so every active session on that task goes to Later.',
   ])
 })
 
@@ -474,7 +495,7 @@ it('summarizes the same blocker reference only once', () => {
   expect(snapshot()).toEqual({
     summary: [
       'Waits until tq #713 is closed',
-      'Saved on tq #713, so every session of that task goes to Later.',
+      'Saved on tq #713, so every active session on that task goes to Later.',
     ],
     waitLabel: 'Wait for 2⌘ ↵',
   })
@@ -838,7 +859,7 @@ it.each([false, true])(
       chips: ['› Later until done…', 'Prepare an imaginary announcement'],
       heading: 'This session has no tq task',
       description:
-        'What it waits for is saved as blockers on its tq task, so every session of that task waits with it. Create or link a task first.',
+        'What it waits for is saved as blockers on its tq task, so every active session on that task waits with it. Create or link a task first.',
       cancelCount: isMobile ? 1 : 0,
     })
   },

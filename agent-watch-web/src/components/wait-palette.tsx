@@ -397,8 +397,8 @@ export function WaitPalette({
               <h2>This session has no tq task</h2>
               <p>
                 What it waits for is saved as blockers on its tq task. Link a tq
-                task, so every session of that task waits with it. Create or
-                link a task first.
+                task, so every active session on that task waits with it. Create
+                or link a task first.
               </p>
             </aside>
           ) : (

@@ -137,7 +137,7 @@ export const DesktopShowsSelectedChips: Story = {
 }
 
 export const DesktopExplainsTaskWideLater: Story = {
-  name: 'The desktop palette explains that every session on the task goes to Later',
+  name: 'The desktop palette explains that every active session on the task goes to Later',
   args: {
     selectedCandidates: [relatedPullRequest],
   },
@@ -170,7 +170,7 @@ export const DesktopCannotLoadCandidates: Story = {
 }
 
 export const DesktopExplainsWaitRequiresLinkedTask: Story = {
-  name: 'The desktop palette explains that every session waits with its task',
+  name: 'The desktop palette explains that every active session waits with its task',
   args: {
     sessionTask: null,
     candidates: [],
