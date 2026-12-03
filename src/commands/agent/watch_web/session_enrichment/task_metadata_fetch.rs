@@ -35,19 +35,7 @@ impl TqRefreshPlan {
         match event.resource {
             TqChangeResource::AgentSession => {
                 self.refresh_session_links = true;
-                if let Some(session_id) = event.id.as_ref().filter(|id| !id.is_empty()) {
-                    self.session_ids.insert(session_id.clone());
-                } else {
-                    self.refresh_all = true;
-                }
-                self.task_ids.extend(
-                    event
-                        .task_ids
-                        .iter()
-                        .flatten()
-                        .filter(|task_id| !task_id.is_empty())
-                        .cloned(),
-                );
+                self.task_ids.extend(task_ids_from_tq_event(event));
             }
             TqChangeResource::Project => self.refresh_projects = true,
             TqChangeResource::Task | TqChangeResource::Github => {
@@ -97,10 +85,14 @@ impl TqRefreshPlan {
 }
 
 pub(super) fn task_ids_from_tq_event(event: &TqChangeEvent) -> HashSet<String> {
-    event
-        .id
-        .iter()
-        .chain(event.task_ids.iter().flatten())
+    let task_ids = event.task_ids.iter().flatten();
+    let task_ids = if event.resource == TqChangeResource::AgentSession {
+        task_ids.collect::<Vec<_>>()
+    } else {
+        event.id.iter().chain(task_ids).collect::<Vec<_>>()
+    };
+    task_ids
+        .into_iter()
         .filter(|task_id| !task_id.is_empty())
         .cloned()
         .collect()

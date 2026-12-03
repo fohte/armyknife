@@ -20,7 +20,7 @@ use crate::commands::agent::types::{Engine, Session, SessionPrContext, SessionSt
 use super::super::EnrichmentUpdates;
 use super::{
     PullRequestFetcher, PullRequestKey, SessionEnrichmentCache, SessionTaskMetadata,
-    TaskMetadataFetcher,
+    TaskMetadataFetcher, TaskSessionResolver,
 };
 
 pub(super) fn cache_with_fetchers(
@@ -34,6 +34,22 @@ pub(super) fn cache_with_fetchers(
         fetch_timeout,
         task_fetcher,
         pull_request_fetcher,
+    )
+}
+
+pub(super) fn cache_with_fetchers_and_task_session_resolver(
+    updates: EnrichmentUpdates,
+    fetch_timeout: Duration,
+    task_fetcher: TaskMetadataFetcher,
+    pull_request_fetcher: PullRequestFetcher,
+    task_session_resolver: TaskSessionResolver,
+) -> SessionEnrichmentCache {
+    SessionEnrichmentCache::with_fetchers_and_task_session_resolver(
+        updates,
+        fetch_timeout,
+        task_fetcher,
+        pull_request_fetcher,
+        task_session_resolver,
     )
 }
 
@@ -160,19 +176,56 @@ pub(super) struct EventRefreshHarness {
     pub(super) receiver: watch::Receiver<()>,
     pub(super) plans: Arc<std::sync::Mutex<Vec<TqRefreshPlan>>>,
     pub(super) session_sets: Arc<std::sync::Mutex<Vec<HashSet<String>>>>,
+    pub(super) task_session_lookups: Arc<std::sync::Mutex<Vec<HashSet<String>>>>,
 }
 
 #[fixture]
 pub(super) fn event_refresh_harness() -> EventRefreshHarness {
+    build_event_refresh_harness(HashMap::new())
+}
+
+#[fixture]
+pub(super) fn event_refresh_harness_with_unlinked_task() -> EventRefreshHarness {
+    build_event_refresh_harness(HashMap::from([(
+        "task-unlinked".to_string(),
+        HashSet::from(["session-a".to_string()]),
+    )]))
+}
+
+fn build_event_refresh_harness(
+    task_sessions_by_task: HashMap<String, HashSet<String>>,
+) -> EventRefreshHarness {
     let updates = EnrichmentUpdates::new();
     let receiver = updates.subscribe();
     let plans = Arc::new(std::sync::Mutex::new(Vec::new()));
     let session_sets = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let task_session_lookups = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let task_sessions_by_task = Arc::new(task_sessions_by_task);
     let recorded_plans = Arc::clone(&plans);
     let recorded_session_sets = Arc::clone(&session_sets);
+    let recorded_task_session_lookups = Arc::clone(&task_session_lookups);
+    let resolver_task_sessions = Arc::clone(&task_sessions_by_task);
+    let task_session_resolver: TaskSessionResolver = Arc::new(move |task_ids| {
+        let task_sessions_by_task = Arc::clone(&resolver_task_sessions);
+        let recorded_task_session_lookups = Arc::clone(&recorded_task_session_lookups);
+        Box::pin(async move {
+            recorded_task_session_lookups
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(task_ids.clone());
+            Ok(task_ids
+                .iter()
+                .filter_map(|task_id| task_sessions_by_task.get(task_id))
+                .flatten()
+                .cloned()
+                .collect())
+        })
+    });
+    let event_task_sessions = Arc::clone(&task_sessions_by_task);
     let task_fetcher: TaskMetadataFetcher = Arc::new(move |session_ids, mut previous, plan| {
         let recorded_plans = Arc::clone(&recorded_plans);
         let recorded_session_sets = Arc::clone(&recorded_session_sets);
+        let event_task_sessions = Arc::clone(&event_task_sessions);
         Box::pin(async move {
             let newly_requested_session_ids = session_ids
                 .iter()
@@ -198,6 +251,15 @@ pub(super) fn event_refresh_harness() -> EventRefreshHarness {
                     .links
                     .extend(metadata(session_ids_to_refresh).links);
             }
+            for task_id in &plan.task_ids {
+                if let Some(session_ids) = event_task_sessions.get(task_id) {
+                    for session_id in session_ids.intersection(&session_ids_to_refresh) {
+                        previous
+                            .links
+                            .insert(session_id.clone(), vec![linked_task(task_id)]);
+                    }
+                }
+            }
             if plan.is_full() || is_initial_request {
                 previous.task_project_ids =
                     HashMap::from([("task-session-a".to_string(), "project-a".to_string())]);
@@ -222,12 +284,19 @@ pub(super) fn event_refresh_harness() -> EventRefreshHarness {
     });
     let pull_request_fetcher: PullRequestFetcher =
         Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
-    let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+    let cache = cache_with_fetchers_and_task_session_resolver(
+        updates,
+        FETCH_TIMEOUT,
+        task_fetcher,
+        pull_request_fetcher,
+        task_session_resolver,
+    );
     EventRefreshHarness {
         cache,
         receiver,
         plans,
         session_sets,
+        task_session_lookups,
     }
 }
 

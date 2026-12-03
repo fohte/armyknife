@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+use serde::Deserialize;
 
 use super::{
     Result, SessionTasks, TqError, TqTaskSearchResult, TqTaskSummary, parse_session_list,
@@ -21,6 +22,12 @@ const TASK_LIST_ARGS: &[&str] = &[
     "priority",
 ];
 const TASK_SEARCH_ARGS: &[&str] = &["task", "search"];
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskAgentSession {
+    session_id: String,
+}
 
 /// Keep variable query parameters below common reverse-proxy request-line
 /// limits while reserving space for the endpoint and fixed filters.
@@ -102,6 +109,34 @@ pub(super) fn run_task_list(task_ids: &[String]) -> Result<Vec<TqTaskSummary>> {
     )?;
 
     merge_task_chunks(chunks, MAX_TQ_ID_QUERY_BYTES, run_task_summary_query)
+}
+
+/// Resolves the agent sessions linked to the specified tasks. The tq CLI
+/// currently accepts one task ID per invocation for this lookup.
+pub(super) fn run_task_sessions(task_ids: &[String]) -> Result<HashSet<String>> {
+    let mut session_ids = HashSet::new();
+    for task_id in task_ids {
+        let args = build_task_sessions_args(task_id);
+        let output = run_tq_command(&args)?;
+        session_ids.extend(parse_task_sessions(&output.stdout)?);
+    }
+    Ok(session_ids)
+}
+
+fn parse_task_sessions(output: &[u8]) -> Result<HashSet<String>> {
+    Ok(serde_json::from_slice::<Vec<TaskAgentSession>>(output)?
+        .into_iter()
+        .map(|session| session.session_id)
+        .filter(|session_id| !session_id.is_empty())
+        .collect())
+}
+
+pub(super) fn build_task_sessions_args(task_id: &str) -> Vec<String> {
+    vec![
+        "task".to_string(),
+        "sessions".to_string(),
+        task_id.to_string(),
+    ]
 }
 
 fn merge_task_chunks(
@@ -383,6 +418,25 @@ mod tests {
                 "--ids",
                 "task-one,task-two",
             ],
+        );
+    }
+
+    #[test]
+    fn builds_task_sessions_args_from_the_task_id() {
+        assert_eq!(
+            build_task_sessions_args("task-placeholder"),
+            vec!["task", "sessions", "task-placeholder"],
+        );
+    }
+
+    #[test]
+    fn parses_external_session_ids_from_task_session_results() {
+        assert_eq!(
+            parse_task_sessions(
+                br#"[{"id":"internal-placeholder","provider":"claude_code","sessionId":"session-placeholder"}]"#,
+            )
+            .expect("task session output is valid JSON"),
+            HashSet::from(["session-placeholder".to_string()]),
         );
     }
 

@@ -56,6 +56,8 @@ type TaskMetadataFetcher = Arc<
         + Send
         + Sync,
 >;
+type TaskSessionResolver =
+    Arc<dyn Fn(HashSet<String>) -> FetchFuture<HashSet<String>> + Send + Sync>;
 type PullRequestFetcher = Arc<
     dyn Fn(
             Vec<Session>,
@@ -80,6 +82,8 @@ pub(super) struct SessionEnrichmentCache {
     pull_requests:
         Arc<RefreshingCache<HashMap<PullRequestKey, Option<PrProgressInfo>>, PullRequestKey>>,
     task_fetcher: TaskMetadataFetcher,
+    task_session_resolver: TaskSessionResolver,
+    task_session_resolution_lock: Arc<tokio::sync::Mutex<()>>,
     blocker_fetcher: BlockerFetcher,
     pull_request_fetcher: PullRequestFetcher,
     session_pr_snapshots: Arc<tokio::sync::Mutex<HashMap<String, SessionPrSnapshot>>>,
@@ -98,6 +102,17 @@ impl SessionEnrichmentCache {
                 })
             },
         );
+        let task_session_resolver: TaskSessionResolver = Arc::new(|task_ids| {
+            Box::pin(async move {
+                let Some(client) = detected_tq_client().await? else {
+                    return Err("tq client is unavailable".to_string());
+                };
+                client
+                    .list_task_sessions(&task_ids)
+                    .await
+                    .map_err(|error| error.to_string())
+            })
+        });
         let blocker_fetcher: BlockerFetcher =
             Arc::new(|task_ids, previous| -> FetchFuture<BlockerFetchResult> {
                 Box::pin(fetch_task_blockers(task_ids, previous))
@@ -111,10 +126,11 @@ impl SessionEnrichmentCache {
                 })
             },
         );
-        Self::with_blocker_fetcher(
+        Self::with_blocker_fetcher_and_task_session_resolver(
             updates,
             FETCH_TIMEOUT,
             task_fetcher,
+            task_session_resolver,
             blocker_fetcher,
             pull_request_fetcher,
         )
@@ -138,10 +154,50 @@ impl SessionEnrichmentCache {
         )
     }
 
+    #[cfg(test)]
+    fn with_fetchers_and_task_session_resolver(
+        updates: EnrichmentUpdates,
+        fetch_timeout: Duration,
+        task_fetcher: TaskMetadataFetcher,
+        pull_request_fetcher: PullRequestFetcher,
+        task_session_resolver: TaskSessionResolver,
+    ) -> Self {
+        let blocker_fetcher: BlockerFetcher =
+            Arc::new(|_, _| Box::pin(std::future::pending::<Result<BlockerFetchResult, String>>()));
+        Self::with_blocker_fetcher_and_task_session_resolver(
+            updates,
+            fetch_timeout,
+            task_fetcher,
+            task_session_resolver,
+            blocker_fetcher,
+            pull_request_fetcher,
+        )
+    }
+
     fn with_blocker_fetcher(
         updates: EnrichmentUpdates,
         fetch_timeout: Duration,
         task_fetcher: TaskMetadataFetcher,
+        blocker_fetcher: BlockerFetcher,
+        pull_request_fetcher: PullRequestFetcher,
+    ) -> Self {
+        Self::with_blocker_fetcher_and_task_session_resolver(
+            updates,
+            fetch_timeout,
+            task_fetcher,
+            Arc::new(|_| {
+                Box::pin(async { Err("task session resolver is not configured".to_string()) })
+            }),
+            blocker_fetcher,
+            pull_request_fetcher,
+        )
+    }
+
+    fn with_blocker_fetcher_and_task_session_resolver(
+        updates: EnrichmentUpdates,
+        fetch_timeout: Duration,
+        task_fetcher: TaskMetadataFetcher,
+        task_session_resolver: TaskSessionResolver,
         blocker_fetcher: BlockerFetcher,
         pull_request_fetcher: PullRequestFetcher,
     ) -> Self {
@@ -165,6 +221,8 @@ impl SessionEnrichmentCache {
                 None,
             )),
             task_fetcher,
+            task_session_resolver,
+            task_session_resolution_lock: Arc::new(tokio::sync::Mutex::new(())),
             blocker_fetcher,
             pull_request_fetcher,
             session_pr_snapshots: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
