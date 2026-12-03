@@ -60,8 +60,29 @@ jobs:
           identity: ${{ github.event.repository.name }}-release-please
           domain: octo-sts.fohte.net
 
+      - name: Detect tested release commit
+        id: release-commit
+        if: steps.test.outputs.test_job_succeeded == 'true'
+        env:
+          GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
+          TARGET_BRANCH: ${{ github.event.repository.default_branch }}
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          PULL_REQUESTS=$(gh api "repos/${{ github.repository }}/commits/$TESTED_SHA/pulls?per_page=100")
+          if echo "$PULL_REQUESTS" | jq -e --arg sha "$TESTED_SHA" --arg branch "$TARGET_BRANCH" \
+            'any(.[]; .merge_commit_sha == $sha and .merged_at != null and .base.ref == $branch and any(.labels[]; .name == "autorelease: pending"))' >/dev/null; then
+            echo "is_release_commit=true" >> "$GITHUB_OUTPUT"
+            echo "The tested commit is a merged release PR commit"
+            exit 0
+          fi
+
+          echo "is_release_commit=false" >> "$GITHUB_OUTPUT"
+
       - name: Verify tested commit is current default branch HEAD
         id: base
+        if: >-
+          steps.test.outputs.test_job_succeeded == 'true' &&
+          steps.release-commit.outputs.is_release_commit != 'true'
         env:
           GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
           TARGET_BRANCH: ${{ github.event.repository.default_branch }}
@@ -80,11 +101,13 @@ jobs:
         id: release
         if: >-
           steps.test.outputs.test_job_succeeded == 'true' &&
-          steps.base.outputs.tested_head_is_current == 'true'
+          (steps.release-commit.outputs.is_release_commit == 'true' ||
+          steps.base.outputs.tested_head_is_current == 'true')
         with:
           token: ${{ steps.octo-sts.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+          skip-github-pull-request: ${{ steps.release-commit.outputs.is_release_commit == 'true' }}
 
       - name: Close stale release PR
         id: stale
