@@ -6,24 +6,6 @@ use anyhow::{Context, Result};
 
 use super::super::{CloseArgs, CloseChildrenChoice, LiveCloseRuntime, Session};
 
-pub(super) struct WorktreeCloseOperations<
-    Prepare,
-    CloseChildren,
-    CloseRemainingChildren,
-    Validate,
-    Load,
-    Close,
-    Remove,
-> {
-    pub(super) close_children: CloseChildren,
-    pub(super) close_remaining_children: CloseRemainingChildren,
-    pub(super) prepare: Prepare,
-    pub(super) validate_session: Validate,
-    pub(super) load_session: Load,
-    pub(super) close_session: Close,
-    pub(super) remove_worktree: Remove,
-}
-
 pub(super) async fn close_worktree_child_sessions(
     target_sessions: Vec<Session>,
     worktree_root: PathBuf,

@@ -12,7 +12,7 @@ use crate::infra::git::GitRepo;
 
 mod child_close;
 
-use child_close::{WorktreeCloseOperations, close_worktree_child_sessions};
+use child_close::close_worktree_child_sessions;
 
 pub(super) async fn close_worktree(
     worktree_root: &Path,
@@ -153,6 +153,24 @@ struct WorktreeCloseContext<'a> {
     child_parent_session_id: Option<&'a str>,
     caller_session_id: Option<&'a str>,
     caller_pane_id: Option<&'a str>,
+}
+
+struct WorktreeCloseOperations<
+    Prepare,
+    CloseChildren,
+    CloseRemainingChildren,
+    Validate,
+    Load,
+    Close,
+    Remove,
+> {
+    close_children: CloseChildren,
+    close_remaining_children: CloseRemainingChildren,
+    prepare: Prepare,
+    validate_session: Validate,
+    load_session: Load,
+    close_session: Close,
+    remove_worktree: Remove,
 }
 
 #[cfg(test)]
