@@ -26,8 +26,8 @@ use crate::shared::run_journal;
 use crate::shared::update::judgment::judge_rollback;
 use crate::shared::update::versions::{install_location, versions_dir};
 use analysis::{
-    ActiveRun, active_runs, failure_for_run, is_resident_command, merge_previous_errors,
-    observations, process_matches_run,
+    active_runs, failure_for_run, is_resident_command, merge_previous_errors, observations,
+    process_matches_run,
 };
 
 const HUNG_COMMAND_TIMEOUT_MS: u128 = 30 * 60 * 1_000;
@@ -252,10 +252,10 @@ fn journal_watcher(
             }
         })?;
     watcher.watch(state_dir, RecursiveMode::NonRecursive)?;
-    if let Some(parent) = installed_executable.parent() {
-        if parent != state_dir {
-            watcher.watch(parent, RecursiveMode::NonRecursive)?;
-        }
+    if let Some(parent) = installed_executable.parent()
+        && parent != state_dir
+    {
+        watcher.watch(parent, RecursiveMode::NonRecursive)?;
     }
     Ok(watcher)
 }
@@ -520,9 +520,10 @@ mod tests {
         GuardState, ObservedFailureRecord, ObservedFailureRecordKind, read_state, with_lock,
         write_state,
     };
+    use super::analysis::ActiveRun;
     use super::{
-        ActiveRun, EXIT_WAIT, GuardWake, ProcessControl, ProcessSignal, TERMINATE_WAIT,
-        active_runs, failure_for_run, is_resident_command, journal_watcher, merge_previous_errors,
+        EXIT_WAIT, GuardWake, ProcessControl, ProcessSignal, TERMINATE_WAIT, active_runs,
+        failure_for_run, is_resident_command, journal_watcher, merge_previous_errors,
         refresh_journal_watch, rollback_outcome, state_is_active_at, stop_hung_process_with,
     };
     use crate::shared::run_journal::{JournalEvent, JournalResult, RunJournalEntry};
@@ -546,7 +547,7 @@ mod tests {
         }
     }
 
-    #[test]
+    #[rstest]
     fn watches_journal_appends_and_reopens_after_rotation(directory: TempDir) {
         let journal_path = directory.path().join("run-journal.jsonl");
         let (sender, receiver) = mpsc::channel();
@@ -775,7 +776,7 @@ mod tests {
         );
     }
 
-    #[derive(Debug, PartialEq, Eq)]
+    #[derive(Clone, Debug, PartialEq, Eq)]
     enum ProcessCall {
         Match {
             pid: u32,

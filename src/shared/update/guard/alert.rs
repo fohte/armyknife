@@ -161,8 +161,9 @@ mod tests {
         assert_eq!(description, expected);
     }
 
-    #[rstest]
-    fn reports_alert_failure_to_the_log_file(directory: TempDir) {
+    #[test]
+    fn reports_alert_failure_to_the_log_file() {
+        let directory = TempDir::new().unwrap();
         report_failure(directory.path(), "synthetic alert");
 
         let line = std::fs::read_to_string(directory.path().join("update-rollback.log")).unwrap();

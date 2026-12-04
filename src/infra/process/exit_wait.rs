@@ -376,6 +376,8 @@ mod tests {
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
+    use crate::infra::process::process_start_time;
+
     use super::*;
 
     type Wait = fn(&[u32], &Path, &[String], Option<Duration>) -> Wake;

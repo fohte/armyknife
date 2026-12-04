@@ -81,15 +81,6 @@ pub(crate) fn read_version(
     storage::read_entries(path.as_ref(), version)
 }
 
-/// Reads supported records written by one process of one armyknife version.
-pub(crate) fn read_version_for_pid(
-    path: impl AsRef<std::path::Path>,
-    version: &str,
-    pid: u32,
-) -> anyhow::Result<Vec<RunJournalEntry>> {
-    storage::read_entries_for_pid(path.as_ref(), version, pid)
-}
-
 /// Reads active-version records and late previous-version records needed for rollback judgment.
 pub(crate) fn read_rollback_entries(
     path: impl AsRef<std::path::Path>,
