@@ -737,6 +737,7 @@ mod tests {
                     "error_fingerprint": "exec failed for <path>",
                     "is_network_error": false,
                     "signal": null,
+                    "process_start_time": "<process-start-time>",
                 }),
             ],
         );

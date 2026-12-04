@@ -173,6 +173,9 @@ mod tests {
                 .split_once(' ')
                 .map_or("", |(_, detail)| detail)
         );
-        assert_eq!(normalized, "<timestamp> synthetic alert");
+        assert_eq!(
+            normalized,
+            "<timestamp> armyknife automatic rollback needs attention: synthetic alert",
+        );
     }
 }
