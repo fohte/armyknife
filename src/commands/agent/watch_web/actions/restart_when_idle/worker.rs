@@ -33,6 +33,16 @@ enum RestartDecision {
     Restart,
 }
 
+#[derive(Clone)]
+struct RestartWorkerContext {
+    sessions_dir: PathBuf,
+    runtime: Arc<dyn ActionRuntime>,
+    resume_pending: PendingSessionResumes,
+    session_action_locks: SessionActionLocks,
+    retries: RetryScheduler,
+    shutdown: Option<watch::Receiver<bool>>,
+}
+
 pub(in crate::commands::agent::watch_web) fn spawn_restart_when_idle(
     sessions_dir: PathBuf,
     events: broadcast::Receiver<()>,
@@ -114,23 +124,22 @@ async fn process_all(
         }
     };
     retries.retain_pending(&session_ids).await;
+    let worker_context = RestartWorkerContext {
+        sessions_dir: sessions_dir.to_path_buf(),
+        runtime,
+        resume_pending,
+        session_action_locks,
+        retries,
+        shutdown: Some(shutdown),
+    };
 
     for session_id in session_ids {
         let context = RetryContext {
-            codex_retries: retries.retry_count(&session_id).await,
+            codex_retries: worker_context.retries.retry_count(&session_id).await,
             claude_grace_elapsed_for: None,
         };
-        if let Err(error) = process_pending_with_retry(
-            sessions_dir.to_path_buf(),
-            runtime.clone(),
-            resume_pending.clone(),
-            session_action_locks.clone(),
-            session_id,
-            context,
-            retries.clone(),
-            Some(shutdown.clone()),
-        )
-        .await
+        if let Err(error) =
+            process_pending_with_retry(worker_context.clone(), session_id, context).await
         {
             tracing::warn!(error = %format!("{error:#}"), "failed to restart idle session");
         }
@@ -144,18 +153,15 @@ pub(in crate::commands::agent::watch_web) async fn process_pending(
     session_action_locks: SessionActionLocks,
     session_id: String,
 ) -> Result<()> {
-    let retries = RetryScheduler::default();
-    let result = process_pending_inner(
+    let worker_context = RestartWorkerContext {
         sessions_dir,
         runtime,
         resume_pending,
         session_action_locks,
-        session_id,
-        RetryContext::default(),
-        retries,
-        None,
-    )
-    .await;
+        retries: RetryScheduler::default(),
+        shutdown: None,
+    };
+    let result = process_pending_inner(worker_context, session_id, RetryContext::default()).await;
     if let Err(error) = &result {
         tracing::warn!(error = %format!("{error:#}"), "failed to restart idle session");
     }
@@ -163,40 +169,24 @@ pub(in crate::commands::agent::watch_web) async fn process_pending(
 }
 
 fn process_pending_with_retry(
-    sessions_dir: PathBuf,
-    runtime: Arc<dyn ActionRuntime>,
-    resume_pending: PendingSessionResumes,
-    session_action_locks: SessionActionLocks,
+    worker_context: RestartWorkerContext,
     session_id: String,
     context: RetryContext,
-    retries: RetryScheduler,
-    shutdown: Option<watch::Receiver<bool>>,
 ) -> BoxFuture<'static, Result<()>> {
-    Box::pin(process_pending_inner(
-        sessions_dir,
-        runtime,
-        resume_pending,
-        session_action_locks,
-        session_id,
-        context,
-        retries,
-        shutdown,
-    ))
+    Box::pin(process_pending_inner(worker_context, session_id, context))
 }
 
 async fn process_pending_inner(
-    sessions_dir: PathBuf,
-    runtime: Arc<dyn ActionRuntime>,
-    resume_pending: PendingSessionResumes,
-    session_action_locks: SessionActionLocks,
+    worker_context: RestartWorkerContext,
     session_id: String,
     context: RetryContext,
-    retries: RetryScheduler,
-    shutdown: Option<watch::Receiver<bool>>,
 ) -> Result<()> {
-    let _guard =
-        super::super::messages::lock_session_action(&session_action_locks, &session_id).await;
-    let load_path = sessions_dir.clone();
+    let _guard = super::super::messages::lock_session_action(
+        &worker_context.session_action_locks,
+        &session_id,
+    )
+    .await;
+    let load_path = worker_context.sessions_dir.clone();
     let load_id = session_id.clone();
     let loaded = tokio::task::spawn_blocking(move || {
         let session = store::load_session_from(&load_path, &load_id)?;
@@ -206,22 +196,32 @@ async fn process_pending_inner(
     .await
     .context("pending restart lookup worker failed")??;
     if !loaded.1 {
-        retries.cancel(&session_id).await;
+        worker_context.retries.cancel(&session_id).await;
         return Ok(());
     }
     let Some(session) = loaded.0 else {
-        clear_pending(&sessions_dir, &session_id, &retries).await?;
+        clear_pending(
+            &worker_context.sessions_dir,
+            &session_id,
+            &worker_context.retries,
+        )
+        .await?;
         return Ok(());
     };
     if session.status == SessionStatus::Ended || session.archived_at.is_some() {
-        clear_pending(&sessions_dir, &session_id, &retries).await?;
+        clear_pending(
+            &worker_context.sessions_dir,
+            &session_id,
+            &worker_context.retries,
+        )
+        .await?;
         return Ok(());
     }
     if !super::should_restart_when_idle_except_codex(&session) {
         return Ok(());
     }
 
-    let runtime_for_status = runtime.clone();
+    let runtime_for_status = worker_context.runtime.clone();
     let mut session_with_pending = session.clone();
     let (session_with_pending, codex_idle) = tokio::task::spawn_blocking(move || {
         runtime_for_status.include_pending_status(&mut session_with_pending);
@@ -246,49 +246,26 @@ async fn process_pending_inner(
         }
         RestartDecision::RetryCodex(next_context) => {
             if schedule_retry(
-                &retries,
+                &worker_context,
                 CODEX_RETRY_INTERVAL,
-                &sessions_dir,
-                runtime,
-                resume_pending,
-                session_action_locks,
                 session_id.clone(),
                 next_context.clone(),
-                shutdown,
             )
             .await
             {
-                retries
+                worker_context
+                    .retries
                     .set_retry_count(&session_id, next_context.codex_retries)
                     .await;
             }
             Ok(())
         }
         RestartDecision::RetryClaude { delay, context } => {
-            schedule_retry(
-                &retries,
-                delay,
-                &sessions_dir,
-                runtime,
-                resume_pending,
-                session_action_locks,
-                session_id,
-                context,
-                shutdown,
-            )
-            .await;
+            schedule_retry(&worker_context, delay, session_id, context).await;
             Ok(())
         }
         RestartDecision::Restart => {
-            execute_deferred_restart(
-                sessions_dir,
-                runtime,
-                resume_pending,
-                session_id,
-                retries,
-                session_with_pending,
-            )
-            .await
+            execute_deferred_restart(worker_context, session_id, session_with_pending).await
         }
     }
 }
@@ -316,7 +293,7 @@ fn decide_restart(
             delay,
             context: RetryContext {
                 codex_retries: context.codex_retries,
-                claude_grace_elapsed_for: Some(session.updated_at.clone()),
+                claude_grace_elapsed_for: Some(session.updated_at),
             },
         };
     }
@@ -324,53 +301,39 @@ fn decide_restart(
 }
 
 async fn schedule_retry(
-    retries: &RetryScheduler,
+    worker_context: &RestartWorkerContext,
     delay: Duration,
-    sessions_dir: &Path,
-    runtime: Arc<dyn ActionRuntime>,
-    resume_pending: PendingSessionResumes,
-    session_action_locks: SessionActionLocks,
     session_id: String,
     context: RetryContext,
-    shutdown: Option<watch::Receiver<bool>>,
 ) -> bool {
-    retries
-        .schedule(
-            delay,
-            sessions_dir.to_path_buf(),
-            runtime,
-            resume_pending,
-            session_action_locks,
-            session_id,
-            context,
-            shutdown,
-        )
+    worker_context
+        .retries
+        .schedule(delay, worker_context.clone(), session_id, context)
         .await
 }
 
 async fn execute_deferred_restart(
-    sessions_dir: PathBuf,
-    runtime: Arc<dyn ActionRuntime>,
-    resume_pending: PendingSessionResumes,
+    worker_context: RestartWorkerContext,
     session_id: String,
-    retries: RetryScheduler,
     session: Session,
 ) -> Result<()> {
     let session_start_generation = tokio::task::spawn_blocking({
-        let sessions_dir = sessions_dir.clone();
+        let sessions_dir = worker_context.sessions_dir.clone();
         let session_id = session_id.clone();
         move || store::watch_web_session_start_generation_from(&sessions_dir, &session_id)
     })
     .await
     .context("session generation lookup worker failed")??;
-    if resume_pending
+    if worker_context
+        .resume_pending
         .is_pending(&session_id, session.status, session_start_generation)
         .await
     {
         return Ok(());
     }
 
-    let restart_path = sessions_dir.clone();
+    let restart_path = worker_context.sessions_dir.clone();
+    let runtime = worker_context.runtime.clone();
     let restart_result = tokio::task::spawn_blocking(move || {
         runtime.restart_session_when_idle(&restart_path, &session)
     })
@@ -379,14 +342,26 @@ async fn execute_deferred_restart(
     match restart_result {
         Ok(false) => Ok(()),
         Ok(true) => {
-            clear_pending(&sessions_dir, &session_id, &retries).await?;
-            resume_pending
+            clear_pending(
+                &worker_context.sessions_dir,
+                &session_id,
+                &worker_context.retries,
+            )
+            .await?;
+            worker_context
+                .resume_pending
                 .mark_pending(session_id, session_start_generation)
                 .await;
             Ok(())
         }
         Err(error) => {
-            if let Err(clear_error) = clear_pending(&sessions_dir, &session_id, &retries).await {
+            if let Err(clear_error) = clear_pending(
+                &worker_context.sessions_dir,
+                &session_id,
+                &worker_context.retries,
+            )
+            .await
+            {
                 return Err(error).context(format!(
                     "could not clear the restart request after restart failed: {clear_error:#}"
                 ));
@@ -428,10 +403,7 @@ fn claude_restart_grace_delay(
     {
         return None;
     }
-    super::super::super::session_restart::stopped_restart_grace_remaining(
-        session.updated_at.clone(),
-        now,
-    )
+    super::super::super::session_restart::stopped_restart_grace_remaining(session.updated_at, now)
 }
 
 fn next_codex_retry_context(context: RetryContext) -> Option<RetryContext> {

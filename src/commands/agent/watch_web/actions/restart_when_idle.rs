@@ -173,6 +173,6 @@ mod tests {
         session.engine = Engine::Codex;
         session.status = SessionStatus::Paused;
 
-        assert_eq!(should_restart_when_idle(&session, false), true);
+        assert!(should_restart_when_idle(&session, false));
     }
 }

@@ -95,13 +95,7 @@ pub(super) fn restart_session_when_idle(
     if !can_restart(&session) || !is_idle_in_store(&session) || !is_idle(&session) {
         return Ok(false);
     }
-    restart_session_locked(
-        sessions_dir,
-        &session,
-        host,
-        true,
-        Some(session.updated_at.clone()),
-    )
+    restart_session_locked(sessions_dir, &session, host, true, Some(session.updated_at))
 }
 
 fn restart_session_locked(

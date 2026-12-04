@@ -1,14 +1,13 @@
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use tokio::sync::{Mutex, watch};
+use tokio::sync::Mutex;
 
+use super::RestartWorkerContext;
 use super::process_pending_with_retry;
-use super::{ActionRuntime, PendingSessionResumes, SessionActionLocks};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct RetryContext {
@@ -27,13 +26,9 @@ impl RetryScheduler {
     pub(super) async fn schedule(
         &self,
         delay: Duration,
-        sessions_dir: PathBuf,
-        runtime: Arc<dyn ActionRuntime>,
-        resume_pending: PendingSessionResumes,
-        session_action_locks: SessionActionLocks,
+        worker_context: RestartWorkerContext,
         session_id: String,
         context: RetryContext,
-        shutdown: Option<watch::Receiver<bool>>,
     ) -> bool {
         let token = self.next_token.fetch_add(1, Ordering::Relaxed);
         {
@@ -46,7 +41,7 @@ impl RetryScheduler {
 
         let scheduler = self.clone();
         tokio::spawn(async move {
-            let mut shutdown = shutdown;
+            let mut shutdown = worker_context.shutdown.clone();
             if let Some(signal) = shutdown.as_mut() {
                 tokio::select! {
                     () = tokio::time::sleep(delay) => {}
@@ -67,17 +62,8 @@ impl RetryScheduler {
                 return;
             }
 
-            if let Err(error) = process_pending_with_retry(
-                sessions_dir,
-                runtime,
-                resume_pending,
-                session_action_locks,
-                session_id,
-                context,
-                scheduler,
-                shutdown,
-            )
-            .await
+            if let Err(error) =
+                process_pending_with_retry(worker_context, session_id, context).await
             {
                 tracing::warn!(error = %format!("{error:#}"), "failed to retry restart-when-idle request");
             }

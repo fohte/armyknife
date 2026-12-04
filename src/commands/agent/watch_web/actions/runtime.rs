@@ -189,7 +189,7 @@ impl ActionRuntime for LiveActionRuntime {
         sessions_dir: &std::path::Path,
         session: &Session,
     ) -> Result<bool> {
-        let expected_updated_at = session.updated_at.clone();
+        let expected_updated_at = session.updated_at;
         super::super::session_restart::restart_session_when_idle(
             sessions_dir,
             session,
