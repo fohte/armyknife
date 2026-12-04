@@ -4,7 +4,7 @@ use super::{current_install, switch_to_kept_locked};
 use crate::shared::update::rejected::write_rejected_version;
 use crate::shared::update::versions::{UpdateLock, validate_version, versions_dir};
 
-pub(super) enum KeptRollback {
+pub(in crate::shared::update) enum KeptRollback {
     Stale,
     Restored { rejection_result: Result<()> },
 }
@@ -16,7 +16,7 @@ enum KeptRollbackAction {
     Stale,
 }
 
-pub(super) fn switch_to_kept_and_reject(
+pub(in crate::shared::update) fn switch_to_kept_and_reject(
     version: &str,
     rejected_version: &str,
     before_switch: impl FnOnce() -> Result<()>,
