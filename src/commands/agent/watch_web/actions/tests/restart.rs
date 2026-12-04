@@ -183,6 +183,7 @@ async fn restart_when_idle_waits_ten_seconds_after_a_claude_stop(action_context:
     tokio::pin!(restarted);
 
     process_pending_restart(&action_context).await.unwrap();
+    tokio::task::yield_now().await;
     tokio::time::advance(Duration::from_secs(9)).await;
     tokio::task::yield_now().await;
 

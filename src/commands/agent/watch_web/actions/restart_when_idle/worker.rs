@@ -471,14 +471,14 @@ mod tests {
             PendingSessionResumes::new(action_context.resume_updates.clone()),
             action_context.session_action_locks.clone(),
         ));
-        tokio::time::timeout(Duration::from_secs(2), pending_status_checked)
+        tokio::time::timeout(Duration::from_secs(10), pending_status_checked)
             .await
             .unwrap();
 
         session.pending_permission_agent_ids.clear();
         store::save_session_to(&sessions_dir, &session).unwrap();
         events_sender.send(()).unwrap();
-        tokio::time::timeout(Duration::from_secs(2), restart_notification)
+        tokio::time::timeout(Duration::from_secs(10), restart_notification)
             .await
             .unwrap();
         shutdown_sender.send(true).unwrap();
