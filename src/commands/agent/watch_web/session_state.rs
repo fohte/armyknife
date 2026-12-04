@@ -3681,6 +3681,7 @@ mod tests {
                         until_done_targets: Some(vec!["sample-task-prerequisite-id".to_owned()]),
                         is_today: false,
                         is_compacting: false,
+                        restart_when_idle: false,
                         primary_task_id: None,
                     }],
                 ),
