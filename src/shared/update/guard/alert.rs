@@ -58,6 +58,11 @@ pub(super) fn create_alert_task(state_dir: &Path, state: &GuardState, outcome: R
 }
 
 fn alert_description(state: &GuardState, outcome: &RollbackOutcome) -> String {
+    let reason = if state.guard_restart_abandoned {
+        "見張り役の起動が繰り返し失敗し、監視を継続できなくなった"
+    } else {
+        "更新直後の自己検査または実行結果の監視が失敗した"
+    };
     let restored = outcome
         .restored_version
         .as_deref()
@@ -65,7 +70,7 @@ fn alert_description(state: &GuardState, outcome: &RollbackOutcome) -> String {
     formatdoc! {"
         ## なぜやるか
 
-        armyknife のバージョン {} で、更新直後の自己検査または実行結果の監視が失敗した
+        armyknife のバージョン {} で、{reason}
 
         ## やること
 
@@ -127,6 +132,7 @@ mod tests {
             candidate_self_check_passed: false,
             guard_failure_count: 0,
             guard_last_failure_ms: None,
+            guard_restart_abandoned: false,
         }
     }
 
@@ -162,6 +168,37 @@ mod tests {
             - [ ] ロールバック結果を確認する
             "};
         assert_eq!(description, expected);
+    }
+
+    #[test]
+    fn alert_explains_when_guard_restarts_were_abandoned() {
+        let mut state = state();
+        state.guard_restart_abandoned = true;
+        let outcome = RollbackOutcome {
+            restored_version: None,
+            manual_action: true,
+            detail: "見張り役の起動が5回失敗したため再試行を停止した".to_owned(),
+        };
+
+        assert_eq!(
+            alert_description(&state, &outcome),
+            formatdoc! {"
+                ## なぜやるか
+
+                armyknife のバージョン 9.8.7 で、見張り役の起動が繰り返し失敗し、監視を継続できなくなった
+
+                ## やること
+
+                自動ロールバックの結果: 見張り役の起動が5回失敗したため再試行を停止した
+                失敗したバージョン: 9.8.7
+                復元したバージョン: なし。手動対応が必要
+                最後のエラー: fixture inspect: synthetic failure
+
+                ## 完了条件
+
+                - [ ] ロールバック結果を確認する
+                "}
+        );
     }
 
     #[test]

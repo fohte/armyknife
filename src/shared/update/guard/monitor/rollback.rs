@@ -59,19 +59,30 @@ fn rollback_outcome(
     match result {
         Ok(crate::shared::update::install::KeptRollback::Stale) => None,
         Ok(crate::shared::update::install::KeptRollback::Restored {
-            rejection_result: Ok(()),
-        }) => Some(RollbackOutcome {
-            restored_version: Some(previous_version.to_owned()),
-            manual_action: false,
-            detail: "前のバージョンに復元した".to_owned(),
-        }),
-        Ok(crate::shared::update::install::KeptRollback::Restored {
-            rejection_result: Err(error),
-        }) => Some(RollbackOutcome {
-            restored_version: Some(previous_version.to_owned()),
-            manual_action: true,
-            detail: format!("前のバージョンに戻したが、自動更新の対象外にできなかった: {error}"),
-        }),
+            rejection_result,
+            process_stop_errors,
+        }) => {
+            let (rejection_failed, detail) = match rejection_result {
+                Ok(()) => (false, "前のバージョンに復元した".to_owned()),
+                Err(error) => (
+                    true,
+                    format!("前のバージョンに戻したが、自動更新の対象外にできなかった: {error}"),
+                ),
+            };
+            let detail = if process_stop_errors.is_empty() {
+                detail
+            } else {
+                format!(
+                    "{detail}; ハングしたプロセスを停止できなかった: {}",
+                    process_stop_errors.join("; ")
+                )
+            };
+            Some(RollbackOutcome {
+                restored_version: Some(previous_version.to_owned()),
+                manual_action: rejection_failed || !process_stop_errors.is_empty(),
+                detail,
+            })
+        }
         Err(error) => Some(RollbackOutcome {
             restored_version: None,
             manual_action: true,
@@ -101,6 +112,7 @@ mod tests {
         RejectionFailed,
         Stale,
         SwitchFailed,
+        StopFailed,
     }
 
     #[rstest]
@@ -111,6 +123,14 @@ mod tests {
     #[case::rejection_failed(
         RollbackCase::RejectionFailed,
         Some((Some("9.8.6"), true, "前のバージョンに戻したが、自動更新の対象外にできなかった: synthetic marker failure"))
+    )]
+    #[case::stop_failed(
+        RollbackCase::StopFailed,
+        Some((
+            Some("9.8.6"),
+            true,
+            "前のバージョンに復元した; ハングしたプロセスを停止できなかった: process 19: synthetic stop failure"
+        ))
     )]
     #[case::stale(RollbackCase::Stale, None)]
     #[case::switch_failed(
@@ -124,10 +144,18 @@ mod tests {
         let result = match rollback_case {
             RollbackCase::Restored => Ok(crate::shared::update::install::KeptRollback::Restored {
                 rejection_result: Ok(()),
+                process_stop_errors: Vec::new(),
             }),
             RollbackCase::RejectionFailed => {
                 Ok(crate::shared::update::install::KeptRollback::Restored {
                     rejection_result: Err(anyhow::anyhow!("synthetic marker failure")),
+                    process_stop_errors: Vec::new(),
+                })
+            }
+            RollbackCase::StopFailed => {
+                Ok(crate::shared::update::install::KeptRollback::Restored {
+                    rejection_result: Ok(()),
+                    process_stop_errors: vec!["process 19: synthetic stop failure".to_owned()],
                 })
             }
             RollbackCase::Stale => Ok(crate::shared::update::install::KeptRollback::Stale),

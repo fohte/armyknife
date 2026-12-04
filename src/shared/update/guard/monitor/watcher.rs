@@ -14,11 +14,14 @@ pub(super) fn journal_watcher(
     installed_executable: &Path,
     sender: mpsc::Sender<GuardWake>,
 ) -> Result<RecommendedWatcher> {
-    let watched_paths = [
-        state_dir.join("run-journal.jsonl"),
-        state_dir.join(super::super::GUARD_FILE),
-        installed_executable.to_owned(),
-    ];
+    let watched_paths = watched_paths_with_canonical_parents(
+        &[
+            state_dir.join("run-journal.jsonl"),
+            state_dir.join(super::super::GUARD_FILE),
+            installed_executable.to_owned(),
+        ],
+        |parent| fs::canonicalize(parent).ok(),
+    );
     let mut watcher =
         notify::recommended_watcher(move |event: notify::Result<notify::Event>| match event {
             Ok(event) if should_wake_for_event(&event.kind, &event.paths, &watched_paths) => {
@@ -36,6 +39,26 @@ pub(super) fn journal_watcher(
         watcher.watch(parent, RecursiveMode::NonRecursive)?;
     }
     Ok(watcher)
+}
+
+fn watched_paths_with_canonical_parents(
+    paths: &[PathBuf],
+    canonicalize_parent: impl Fn(&Path) -> Option<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut watched_paths = paths.to_vec();
+    for path in paths {
+        let (Some(parent), Some(file_name)) = (path.parent(), path.file_name()) else {
+            continue;
+        };
+        let Some(canonical_parent) = canonicalize_parent(parent) else {
+            continue;
+        };
+        let canonical_path = canonical_parent.join(file_name);
+        if !watched_paths.contains(&canonical_path) {
+            watched_paths.push(canonical_path);
+        }
+    }
+    watched_paths
 }
 
 fn should_wake_for_event(
@@ -73,13 +96,36 @@ pub(super) fn refresh_journal_watch(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use notify::EventKind;
     use notify::event::{AccessKind, AccessMode, DataChange, ModifyKind};
     use rstest::rstest;
 
-    use super::should_wake_for_event;
+    use super::{should_wake_for_event, watched_paths_with_canonical_parents};
+
+    #[test]
+    fn watches_paths_resolved_through_symlinked_parent_directories() {
+        let original = vec![
+            PathBuf::from("/alias/state/run-journal.jsonl"),
+            PathBuf::from("/alias/install/a"),
+        ];
+        let watched = watched_paths_with_canonical_parents(&original, |parent| match parent {
+            path if path == Path::new("/alias/state") => Some(PathBuf::from("/private/state")),
+            path if path == Path::new("/alias/install") => Some(PathBuf::from("/private/install")),
+            _ => None,
+        });
+
+        assert_eq!(
+            watched,
+            vec![
+                PathBuf::from("/alias/state/run-journal.jsonl"),
+                PathBuf::from("/alias/install/a"),
+                PathBuf::from("/private/state/run-journal.jsonl"),
+                PathBuf::from("/private/install/a"),
+            ],
+        );
+    }
 
     fn watched_paths() -> Vec<PathBuf> {
         [

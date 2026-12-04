@@ -25,6 +25,13 @@ pub(crate) enum Wake {
     TimedOut,
 }
 
+pub(crate) fn process_exit_event_unavailable(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::Unsupported
+        || error
+            .raw_os_error()
+            .is_some_and(|code| code == libc::ENOSYS || code == libc::EPERM)
+}
+
 /// Waits for one process to exit through kqueue or pidfd, without repeatedly checking its PID.
 pub(crate) fn wait_for_process_exit_event(
     pid: u32,
@@ -376,7 +383,7 @@ mod tests {
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
-    use super::{Wake, dir_entry_names, wake_for_observed_changes};
+    use super::{Wake, dir_entry_names, process_exit_event_unavailable, wake_for_observed_changes};
 
     #[fixture]
     fn dir() -> TempDir {
@@ -396,6 +403,18 @@ mod tests {
             wake_for_observed_changes(exited, directory_changed),
             expected
         );
+    }
+
+    #[rstest]
+    #[case::unsupported_kind(io::Error::new(io::ErrorKind::Unsupported, "unsupported"), true)]
+    #[case::missing_syscall(io::Error::from_raw_os_error(libc::ENOSYS), true)]
+    #[case::permission_denied(io::Error::from_raw_os_error(libc::EPERM), true)]
+    #[case::other_error(io::Error::from_raw_os_error(libc::EIO), false)]
+    fn classifies_unavailable_process_exit_events(
+        #[case] error: io::Error,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(process_exit_event_unavailable(&error), expected);
     }
 
     #[rstest]

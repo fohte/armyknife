@@ -50,21 +50,23 @@ impl ProcessControl for SystemProcessControl {
     }
 }
 
-pub(super) fn stop_hung_processes(processes: &[ObservedFailureRecord]) -> Result<()> {
-    let control = SystemProcessControl;
+pub(super) fn stop_hung_processes(processes: &[ObservedFailureRecord]) -> Vec<String> {
+    stop_hung_processes_with(processes, &SystemProcessControl)
+}
+
+fn stop_hung_processes_with(
+    processes: &[ObservedFailureRecord],
+    control: &impl ProcessControl,
+) -> Vec<String> {
     let mut errors = Vec::new();
     for process in processes {
         if let Err(error) =
-            stop_hung_process_with(process.pid, process.process_start_time.as_deref(), &control)
+            stop_hung_process_with(process.pid, process.process_start_time.as_deref(), control)
         {
             errors.push(format!("process {}: {error:#}", process.pid));
         }
     }
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        anyhow::bail!("{}", errors.join("; "))
-    }
+    errors
 }
 
 fn stop_hung_process_with(
@@ -104,7 +106,11 @@ mod tests {
 
     use rstest::rstest;
 
-    use super::{EXIT_WAIT, ProcessControl, ProcessSignal, TERMINATE_WAIT, stop_hung_process_with};
+    use super::{
+        EXIT_WAIT, ProcessControl, ProcessSignal, TERMINATE_WAIT, stop_hung_process_with,
+        stop_hung_processes_with,
+    };
+    use crate::shared::update::guard::{ObservedFailureRecord, ObservedFailureRecordKind};
 
     #[derive(Clone, Debug, PartialEq, Eq)]
     enum ProcessCall {
@@ -248,6 +254,45 @@ mod tests {
         assert_eq!(
             (result, control.calls.borrow().clone()),
             (expected_result, expected_calls)
+        );
+    }
+
+    #[test]
+    fn collects_signal_failures_for_the_rollback_alert() {
+        let control = MockProcessControl {
+            identity_matches: RefCell::new(vec![true].into()),
+            signals: RefCell::new(vec![Err("signal denied")].into()),
+            waits: RefCell::new(VecDeque::new()),
+            calls: RefCell::new(Vec::new()),
+        };
+        let errors = stop_hung_processes_with(
+            &[ObservedFailureRecord {
+                pid: 19,
+                command: "agent hook".to_owned(),
+                started_at_ms: 1_000,
+                timestamp_ms: 31 * 60 * 1_000,
+                kind: ObservedFailureRecordKind::Hung,
+                process_start_time: Some("fixture-process-start".to_owned()),
+            }],
+            &control,
+        );
+
+        assert_eq!(
+            (errors, control.calls.borrow().clone(),),
+            (
+                vec!["process 19: failed to signal the hung process: signal denied".to_owned()],
+                vec![
+                    ProcessCall::Match {
+                        pid: 19,
+                        start: "fixture-process-start".to_owned()
+                    },
+                    ProcessCall::Signal {
+                        pid: 19,
+                        start: "fixture-process-start".to_owned(),
+                        signal: ProcessSignal::Terminate
+                    },
+                ],
+            ),
         );
     }
 }

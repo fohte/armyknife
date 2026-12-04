@@ -731,6 +731,44 @@ mod tests {
     }
 
     #[rstest]
+    fn refreshed_successful_finish_supersedes_a_stale_abnormal_exit_observation(
+        journal: Vec<RunJournalEntry>,
+    ) {
+        let mut entries = journal;
+        entries.extend([
+            entry(
+                JournalEvent::Start,
+                "9.8.7",
+                "fixture inspect",
+                1,
+                None,
+                None,
+                None,
+                41,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                4,
+                Some(JournalResult::Ok),
+                None,
+                None,
+                41,
+            ),
+        ]);
+        let observations = [ObservedFailure {
+            pid: 41,
+            command: "fixture inspect".to_owned(),
+            started_at_ms: 1,
+            timestamp_ms: 2,
+            kind: ObservedFailureKind::AbnormalExit,
+        }];
+
+        assert_eq!(judge(&entries, &observations), RollbackJudgment::default());
+    }
+
+    #[rstest]
     fn intentional_results_do_not_count_or_reset(journal: Vec<RunJournalEntry>) {
         let mut entries = journal;
         entries.extend([

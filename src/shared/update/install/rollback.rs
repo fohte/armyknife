@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use super::{current_install, switch_to_kept_locked};
 use crate::shared::update::rejected::write_rejected_version;
@@ -6,7 +6,10 @@ use crate::shared::update::versions::{UpdateLock, validate_version, versions_dir
 
 pub(in crate::shared::update) enum KeptRollback {
     Stale,
-    Restored { rejection_result: Result<()> },
+    Restored {
+        rejection_result: Result<()>,
+        process_stop_errors: Vec<String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,10 +19,15 @@ enum KeptRollbackAction {
     Stale,
 }
 
+struct KeptRollbackActionResult {
+    action: KeptRollbackAction,
+    process_stop_errors: Vec<String>,
+}
+
 pub(in crate::shared::update) fn switch_to_kept_and_reject(
     version: &str,
     rejected_version: &str,
-    before_switch: impl FnOnce() -> Result<()>,
+    stop_processes: impl FnOnce() -> Vec<String>,
 ) -> Result<KeptRollback> {
     let version = validate_version(version)?.to_owned();
     let rejected_version = validate_version(rejected_version)?.to_owned();
@@ -29,14 +37,16 @@ pub(in crate::shared::update) fn switch_to_kept_and_reject(
         || {
             let (_, current_version) = current_install(&root)?;
             let action = kept_rollback_action(&current_version, &version, &rejected_version);
-            match run_kept_rollback_action(action, before_switch, || {
+            let action_result = run_kept_rollback_action(action, stop_processes, || {
                 switch_to_kept_locked(&root, &version)
-            })? {
+            })?;
+            match action_result.action {
                 KeptRollbackAction::Stale => return Ok(KeptRollback::Stale),
                 KeptRollbackAction::Switch | KeptRollbackAction::AlreadyRestored => {}
             }
             Ok(KeptRollback::Restored {
                 rejection_result: write_rejected_version(&root, &rejected_version),
+                process_stop_errors: action_result.process_stop_errors,
             })
         },
     )
@@ -54,19 +64,34 @@ fn with_rollback_update_lock<L>(
 
 fn run_kept_rollback_action(
     action: KeptRollbackAction,
-    before_switch: impl FnOnce() -> Result<()>,
+    stop_processes: impl FnOnce() -> Vec<String>,
     switch: impl FnOnce() -> Result<()>,
-) -> Result<KeptRollbackAction> {
+) -> Result<KeptRollbackActionResult> {
     match action {
-        KeptRollbackAction::Stale => Ok(KeptRollbackAction::Stale),
-        KeptRollbackAction::AlreadyRestored => {
-            before_switch()?;
-            Ok(KeptRollbackAction::AlreadyRestored)
-        }
+        KeptRollbackAction::Stale => Ok(KeptRollbackActionResult {
+            action: KeptRollbackAction::Stale,
+            process_stop_errors: Vec::new(),
+        }),
+        KeptRollbackAction::AlreadyRestored => Ok(KeptRollbackActionResult {
+            action: KeptRollbackAction::AlreadyRestored,
+            process_stop_errors: stop_processes(),
+        }),
         KeptRollbackAction::Switch => {
-            before_switch()?;
-            switch()?;
-            Ok(KeptRollbackAction::Switch)
+            let process_stop_errors = stop_processes();
+            if process_stop_errors.is_empty() {
+                switch()?;
+            } else {
+                switch().with_context(|| {
+                    format!(
+                        "hung processes could not be stopped: {}",
+                        process_stop_errors.join("; ")
+                    )
+                })?;
+            }
+            Ok(KeptRollbackActionResult {
+                action: KeptRollbackAction::Switch,
+                process_stop_errors,
+            })
         }
     }
 }
@@ -121,17 +146,31 @@ mod tests {
     #[case::switch(
         KeptRollbackAction::Switch,
         KeptRollbackAction::Switch,
+        vec![],
         vec!["stop", "switch"]
     )]
     #[case::already_restored(
         KeptRollbackAction::AlreadyRestored,
         KeptRollbackAction::AlreadyRestored,
+        vec![],
         vec!["stop"]
     )]
-    #[case::stale(KeptRollbackAction::Stale, KeptRollbackAction::Stale, vec![])]
+    #[case::stale(
+        KeptRollbackAction::Stale,
+        KeptRollbackAction::Stale,
+        vec![],
+        vec![]
+    )]
+    #[case::stop_failure_still_switches(
+        KeptRollbackAction::Switch,
+        KeptRollbackAction::Switch,
+        vec!["process 19: synthetic stop failure".to_owned()],
+        vec!["stop", "switch"]
+    )]
     fn checks_staleness_before_stopping_or_switching(
         #[case] action: KeptRollbackAction,
         #[case] expected_action: KeptRollbackAction,
+        #[case] expected_stop_errors: Vec<String>,
         #[case] expected_calls: Vec<&str>,
     ) {
         let calls = RefCell::new(Vec::new());
@@ -139,7 +178,7 @@ mod tests {
             action,
             || {
                 calls.borrow_mut().push("stop");
-                Ok(())
+                expected_stop_errors.clone()
             },
             || {
                 calls.borrow_mut().push("switch");
@@ -149,30 +188,11 @@ mod tests {
         .map_err(|error| error.to_string());
 
         assert_eq!(
-            (result, calls.into_inner()),
-            (Ok(expected_action), expected_calls),
-        );
-    }
-
-    #[test]
-    fn does_not_switch_when_stopping_processes_fails() {
-        let calls = RefCell::new(Vec::new());
-        let result = run_kept_rollback_action(
-            KeptRollbackAction::Switch,
-            || {
-                calls.borrow_mut().push("stop");
-                Err(anyhow::anyhow!("synthetic stop failure"))
-            },
-            || {
-                calls.borrow_mut().push("switch");
-                Ok(())
-            },
-        )
-        .map_err(|error| error.to_string());
-
-        assert_eq!(
-            (result, calls.into_inner()),
-            (Err("synthetic stop failure".to_owned()), vec!["stop"]),
+            (
+                result.map(|result| (result.action, result.process_stop_errors)),
+                calls.into_inner(),
+            ),
+            (Ok((expected_action, expected_stop_errors)), expected_calls,),
         );
     }
 

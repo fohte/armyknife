@@ -15,7 +15,10 @@ use super::{
     GuardState, ObservedFailureRecord, TRACKING_WINDOW_MS, current_time_millis, read_state,
     remove_state, with_lock, write_state,
 };
-use crate::infra::process::{is_process_alive, process_start_time, wait_for_process_exit_event};
+use crate::infra::process::{
+    is_process_alive, process_exit_event_unavailable, process_start_time,
+    wait_for_process_exit_event,
+};
 use crate::shared::dirs;
 use crate::shared::run_journal;
 use crate::shared::update::judgment::judge_rollback;
@@ -41,6 +44,7 @@ struct JournalFileIdentity {
     inode: u64,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum GuardWake {
     Journal,
     ProcessExited(RunKey),
@@ -103,7 +107,7 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
     let mut watched_journal_identity = None;
     let mut watched_pids = HashSet::new();
     let mut exited_runs = HashSet::new();
-    loop {
+    'guard: loop {
         refresh_journal_watch(&mut watcher, &journal_path, &mut watched_journal_identity)?;
         let Some(mut current) = with_lock(state_dir, || read_state(state_dir))? else {
             return Ok(());
@@ -155,7 +159,7 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
                 Some(expected_process_start_time.to_owned()),
             ) {
                 persist_observation(state_dir, &state, failure)?;
-                continue;
+                continue 'guard;
             }
             if watched_pids.insert(key) {
                 let sender = sender.clone();
@@ -167,10 +171,9 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
                         }
                         Ok(false) => {}
                         Err(error) => {
-                            let _ = sender.send(GuardWake::WatchError(format!(
-                                "could not watch process {}: {error}",
-                                key.pid
-                            )));
+                            if let Some(wake) = process_exit_watch_error(key, &error) {
+                                let _ = sender.send(wake);
+                            }
                         }
                     }
                 });
@@ -236,6 +239,22 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
     }
 }
 
+fn process_exit_watch_error(key: RunKey, error: &std::io::Error) -> Option<GuardWake> {
+    if process_exit_event_unavailable(error) {
+        tracing::warn!(
+            pid = key.pid,
+            %error,
+            "process exit events are unavailable; continuing journal and hung-process monitoring"
+        );
+        None
+    } else {
+        Some(GuardWake::WatchError(format!(
+            "could not watch process {}: {error}",
+            key.pid
+        )))
+    }
+}
+
 fn persist_observation(
     state_dir: &Path,
     expected: &GuardState,
@@ -291,13 +310,17 @@ fn clear_state_if_current(state_dir: &Path, expected: &GuardState) -> Result<()>
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::io;
 
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
     use super::super::{GuardState, read_state, with_lock, write_state};
     use super::analysis::ActiveRun;
-    use super::{active_runs, merge_previous_errors, state_is_active_at};
+    use super::{
+        GuardWake, RunKey, active_runs, merge_previous_errors, process_exit_watch_error,
+        state_is_active_at,
+    };
     use crate::shared::run_journal::{JournalEvent, JournalResult, RunJournalEntry};
 
     #[fixture]
@@ -319,6 +342,7 @@ mod tests {
             candidate_self_check_passed: false,
             guard_failure_count: 0,
             guard_last_failure_ms: None,
+            guard_restart_abandoned: false,
         }
     }
 
@@ -375,6 +399,28 @@ mod tests {
         assert_eq!(
             state_is_active_at(&tracking_state(), now_ms),
             expected_active
+        );
+    }
+
+    #[rstest]
+    #[case::unavailable(io::Error::from_raw_os_error(libc::ENOSYS), None)]
+    #[case::other_error(
+        io::Error::other("synthetic watcher error"),
+        Some(GuardWake::WatchError("could not watch process 19: synthetic watcher error".to_owned()))
+    )]
+    fn ignores_only_unavailable_process_exit_watch_errors(
+        #[case] error: io::Error,
+        #[case] expected: Option<GuardWake>,
+    ) {
+        assert_eq!(
+            process_exit_watch_error(
+                RunKey {
+                    pid: 19,
+                    started_at_ms: 1_000,
+                },
+                &error,
+            ),
+            expected,
         );
     }
 

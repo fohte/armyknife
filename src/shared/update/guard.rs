@@ -18,6 +18,7 @@ const GUARD_LOCK_FILE: &str = "update-guard.lock";
 const GUARD_SUPPORT_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const GUARD_RETRY_BASE_MS: u128 = 60 * 1_000;
 const GUARD_RETRY_MAX_MS: u128 = 30 * 60 * 1_000;
+const GUARD_FAILURE_ALERT_THRESHOLD: u32 = 5;
 pub(super) const TRACKING_WINDOW_MS: u128 = 24 * 60 * 60 * 1_000;
 
 mod alert;
@@ -46,6 +47,8 @@ pub(super) struct GuardState {
     pub(super) guard_failure_count: u32,
     #[serde(default)]
     pub(super) guard_last_failure_ms: Option<u128>,
+    #[serde(default)]
+    pub(super) guard_restart_abandoned: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +98,7 @@ pub(super) fn track_update(previous_version: &str, new_version: &str) {
         candidate_self_check_passed: false,
         guard_failure_count: 0,
         guard_last_failure_ms: None,
+        guard_restart_abandoned: false,
     };
     if let Err(error) = with_lock(&state_dir, || write_state(&state_dir, &state)) {
         tracing::warn!(%error, "failed to start the update guard");
@@ -152,6 +156,7 @@ pub(super) fn ensure_guard_for_current_version() {
         || now < state.activated_at_ms
         || now - state.activated_at_ms >= TRACKING_WINDOW_MS
         || state.guard_supported == Some(false)
+        || state.guard_restart_abandoned
         || guard_is_running(&state)
         || !guard_retry_due(&state, now)
     {
@@ -269,9 +274,10 @@ fn guard_is_running_with(
 }
 
 fn guard_retry_due(state: &GuardState, now_ms: u128) -> bool {
-    state.guard_last_failure_ms.is_none_or(|failed_at| {
-        now_ms >= failed_at.saturating_add(guard_retry_delay_ms(state.guard_failure_count))
-    })
+    !state.guard_restart_abandoned
+        && state.guard_last_failure_ms.is_none_or(|failed_at| {
+            now_ms >= failed_at.saturating_add(guard_retry_delay_ms(state.guard_failure_count))
+        })
 }
 
 fn guard_retry_delay_ms(failure_count: u32) -> u128 {
@@ -282,22 +288,49 @@ fn guard_retry_delay_ms(failure_count: u32) -> u128 {
 }
 
 pub(super) fn record_guard_failure(state_dir: &Path, expected: &GuardState, message: &str) {
+    record_guard_failure_with(state_dir, expected, message, |state, outcome| {
+        alert::create_alert_task(state_dir, state, outcome);
+    });
+}
+
+fn record_guard_failure_with(
+    state_dir: &Path,
+    expected: &GuardState,
+    message: &str,
+    notify: impl FnOnce(&GuardState, alert::RollbackOutcome),
+) {
     let result = with_lock(state_dir, || {
         let Some(mut current) = read_state(state_dir)? else {
-            return Ok(());
+            return Ok(None);
         };
-        if !monitor::same_tracking_window(expected, &current) {
-            return Ok(());
+        if !monitor::same_tracking_window(expected, &current) || current.guard_restart_abandoned {
+            return Ok(None);
         }
         current.guard_failure_count = current.guard_failure_count.saturating_add(1);
         current.guard_last_failure_ms = Some(current_time_millis());
         current.last_error = Some(message.to_owned());
         current.guard_pid = None;
         current.guard_process_start_time = None;
-        write_state(state_dir, &current)
+        let should_alert = current.guard_failure_count >= GUARD_FAILURE_ALERT_THRESHOLD;
+        current.guard_restart_abandoned = should_alert;
+        write_state(state_dir, &current)?;
+        Ok(should_alert.then_some(current))
     });
-    if let Err(error) = result {
-        tracing::warn!(%error, "failed to record update guard restart backoff");
+    match result {
+        Ok(Some(state)) => notify(
+            &state,
+            alert::RollbackOutcome {
+                restored_version: None,
+                manual_action: true,
+                detail: format!(
+                    "見張り役の起動が{}回失敗したため再試行を停止した: {}",
+                    state.guard_failure_count,
+                    state.last_error.as_deref().unwrap_or("unknown"),
+                ),
+            },
+        ),
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, "failed to record update guard restart backoff"),
     }
 }
 
@@ -420,6 +453,7 @@ fn current_time_millis() -> u128 {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::collections::BTreeSet;
 
     use anyhow::anyhow;
@@ -428,7 +462,7 @@ mod tests {
     use super::{
         CandidateSelfCheckResult, GuardState, check_candidate_once, guard_is_running_with,
         guard_retry_delay_ms, guard_retry_due, read_state, record_guard_failure,
-        record_guard_support_and_launch, with_lock, write_state,
+        record_guard_failure_with, record_guard_support_and_launch, with_lock, write_state,
     };
 
     #[test]
@@ -446,6 +480,7 @@ mod tests {
             candidate_self_check_passed: false,
             guard_failure_count: 0,
             guard_last_failure_ms: None,
+            guard_restart_abandoned: false,
         };
         let current = guard_is_running_with(&state, |pid, start| {
             pid == 19 && start == "fixture-process-start"
@@ -535,6 +570,67 @@ mod tests {
     }
 
     #[test]
+    fn abandons_repeated_guard_restarts_and_alerts_once() {
+        let directory = TempDir::new().unwrap();
+        let state = guard_state();
+        with_lock(directory.path(), || write_state(directory.path(), &state)).unwrap();
+        let alerts = RefCell::new(Vec::new());
+
+        for _ in 0..super::GUARD_FAILURE_ALERT_THRESHOLD {
+            record_guard_failure_with(
+                directory.path(),
+                &state,
+                "synthetic watcher failure",
+                |state, outcome| {
+                    alerts.borrow_mut().push((
+                        state.guard_failure_count,
+                        state.guard_restart_abandoned,
+                        outcome.manual_action,
+                        outcome.detail,
+                    ));
+                },
+            );
+        }
+        record_guard_failure_with(
+            directory.path(),
+            &state,
+            "another synthetic failure",
+            |state, outcome| {
+                alerts.borrow_mut().push((
+                    state.guard_failure_count,
+                    state.guard_restart_abandoned,
+                    outcome.manual_action,
+                    outcome.detail,
+                ));
+            },
+        );
+
+        let failed = read_state(directory.path()).unwrap().unwrap();
+        assert_eq!(
+            (
+                failed.guard_failure_count,
+                failed.guard_restart_abandoned,
+                guard_retry_due(&failed, u128::MAX),
+                alerts.into_inner(),
+            ),
+            (
+                super::GUARD_FAILURE_ALERT_THRESHOLD,
+                true,
+                false,
+                vec![(
+                    super::GUARD_FAILURE_ALERT_THRESHOLD,
+                    true,
+                    true,
+                    format!(
+                        "見張り役の起動が{}回失敗したため再試行を停止した: synthetic watcher failure",
+                        super::GUARD_FAILURE_ALERT_THRESHOLD,
+                    ),
+                )],
+            ),
+        );
+    }
+
+    #[test]
     fn rejects_a_failed_candidate_self_check() {
         let directory = TempDir::new().unwrap();
         let state = guard_state();
@@ -569,6 +665,7 @@ mod tests {
             candidate_self_check_passed: false,
             guard_failure_count: 0,
             guard_last_failure_ms: None,
+            guard_restart_abandoned: false,
         }
     }
 
