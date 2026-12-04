@@ -5,8 +5,8 @@ import { ConversationLifecycleBand } from '#components/conversation-lifecycle-ba
 const decorator: Decorator = (Story, context) => (
   <div
     className="conversation-pane"
-    data-mobile={context.args.isMobile === true}
-    style={{ width: context.args.isMobile === true ? 390 : 800 }}
+    data-mobile={context.args['isMobile'] === true}
+    style={{ width: context.args['isMobile'] === true ? 390 : 800 }}
   >
     <Story />
   </div>
