@@ -70,17 +70,36 @@ pub struct RunJournalEntry {
     pub signal: Option<i32>,
 }
 
-/// Reads a snapshot of journal records. An incomplete concurrent append at the tail is ignored.
-pub fn read(path: impl AsRef<std::path::Path>) -> anyhow::Result<Vec<RunJournalEntry>> {
-    storage::read_entries(path.as_ref())
-}
-
 /// Reads supported records written by one armyknife version.
-pub fn read_version(
+pub(crate) fn read_version(
     path: impl AsRef<std::path::Path>,
     version: &str,
 ) -> anyhow::Result<Vec<RunJournalEntry>> {
-    storage::read_entries_for_version(path.as_ref(), Some(version))
+    storage::read_entries(path.as_ref(), version)
+}
+
+/// Reads supported records written by one process of one armyknife version.
+pub(crate) fn read_version_for_pid(
+    path: impl AsRef<std::path::Path>,
+    version: &str,
+    pid: u32,
+) -> anyhow::Result<Vec<RunJournalEntry>> {
+    storage::read_entries_for_pid(path.as_ref(), version, pid)
+}
+
+/// Reads active-version records and late previous-version records needed for rollback judgment.
+pub(crate) fn read_rollback_entries(
+    path: impl AsRef<std::path::Path>,
+    active_version: &str,
+    previous_version: &str,
+    after_timestamp_ms: u128,
+) -> anyhow::Result<Vec<RunJournalEntry>> {
+    storage::read_rollback_entries(
+        path.as_ref(),
+        active_version,
+        previous_version,
+        after_timestamp_ms,
+    )
 }
 
 /// Starts recording a release build's command run. Journal failures never affect the command.

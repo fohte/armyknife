@@ -1,17 +1,15 @@
 use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use indoc::formatdoc;
 use serde::{Deserialize, Serialize};
 
 use super::lock::FileLock;
 use super::{FailureReason, judge_rollback};
 use crate::infra::process::spawn_detached_with_pid;
-use crate::infra::tq::TqClient;
 use crate::shared::dirs;
 use crate::shared::run_journal::{self, JournalEvent, JournalResult};
 
@@ -20,11 +18,16 @@ const WORKER_START_GRACE_SECS: u64 = 30;
 const STATE_FILE: &str = "update-rollback.json";
 const LOCK_FILE: &str = "update-rollback.lock";
 
+mod worker;
+pub(super) use worker::run_worker;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct RollbackState {
     bad_version: String,
     previous_version: String,
     activated_at: u64,
+    #[serde(default)]
+    activated_at_ms: Option<u128>,
     #[serde(default)]
     previous_error_fingerprints: BTreeSet<(String, String)>,
     consecutive_failures: u32,
@@ -42,7 +45,15 @@ pub(super) fn track_update(previous_version: &str, new_version: &str) {
         tracing::warn!("could not determine the state directory for update rollback tracking");
         return;
     };
-    if let Err(error) = store_tracking(&root, previous_version, new_version, current_time_secs()) {
+    let activated_at_ms = current_time_millis();
+    let activated_at = u64::try_from(activated_at_ms / 1_000).unwrap_or(u64::MAX);
+    if let Err(error) = store_tracking(
+        &root,
+        previous_version,
+        new_version,
+        activated_at,
+        activated_at_ms,
+    ) {
         tracing::warn!(%error, "failed to record the newly activated version for rollback");
     }
 }
@@ -51,12 +62,14 @@ fn new_tracking_state(
     previous_version: &str,
     new_version: &str,
     activated_at: u64,
+    activated_at_ms: u128,
     previous_error_fingerprints: BTreeSet<(String, String)>,
 ) -> RollbackState {
     RollbackState {
         bad_version: new_version.to_owned(),
         previous_version: previous_version.to_owned(),
         activated_at,
+        activated_at_ms: Some(activated_at_ms),
         previous_error_fingerprints,
         consecutive_failures: 0,
         last_error: None,
@@ -71,12 +84,14 @@ fn store_tracking(
     previous_version: &str,
     new_version: &str,
     activated_at: u64,
+    activated_at_ms: u128,
 ) -> Result<()> {
     let previous_error_fingerprints = previous_error_fingerprints(root, previous_version);
     let state = new_tracking_state(
         previous_version,
         new_version,
         activated_at,
+        activated_at_ms,
         previous_error_fingerprints,
     );
     with_lock(root, || write_state(root, &state))
@@ -159,7 +174,22 @@ fn record_process_exit_at_with(
             state.rollback_started_at,
             state.rollback_worker_pid,
         );
+        let activation_timestamp_ms = state
+            .activated_at_ms
+            .unwrap_or_else(|| u128::from(state.activated_at).saturating_mul(1_000));
         if state.bad_version != version {
+            if state.previous_version == version
+                && now.saturating_sub(state.activated_at) < TRACKING_WINDOW_SECS
+                && record_previous_process_errors(
+                    root,
+                    &mut state,
+                    version,
+                    activation_timestamp_ms,
+                    std::process::id(),
+                )?
+            {
+                write_state(root, &state)?;
+            }
             return Ok(false);
         }
         if now.saturating_sub(state.activated_at) >= TRACKING_WINDOW_SECS {
@@ -170,19 +200,30 @@ fn record_process_exit_at_with(
             return Ok(false);
         }
 
-        let activation_timestamp_ms = u128::from(state.activated_at).saturating_mul(1_000);
-        let entries =
-            run_journal::read_version(root.join("run-journal.jsonl"), &state.bad_version)?
-                .into_iter()
-                .filter(|entry| {
-                    entry.version != state.bad_version
-                        || entry.timestamp_ms >= activation_timestamp_ms
-                })
-                .collect::<Vec<_>>();
+        let entries = run_journal::read_rollback_entries(
+            root.join("run-journal.jsonl"),
+            &state.bad_version,
+            &state.previous_version,
+            activation_timestamp_ms,
+        )?;
+        let mut baseline_changed = false;
+        let mut active_entries = Vec::new();
+        for entry in entries {
+            if entry.version == state.bad_version {
+                active_entries.push(entry);
+            } else if entry.event == JournalEvent::Finish
+                && entry.result == Some(JournalResult::Error)
+                && let Some(fingerprint) = entry.error_fingerprint
+            {
+                baseline_changed |= state
+                    .previous_error_fingerprints
+                    .insert((entry.command, fingerprint));
+            }
+        }
         let judgment = judge_rollback(
             &state.bad_version,
             &state.previous_error_fingerprints,
-            &entries,
+            &active_entries,
             &[],
         );
         let trigger = judgment.trigger;
@@ -211,23 +252,51 @@ fn record_process_exit_at_with(
         let should_start = trigger.is_some();
         state.rollback_started = should_start;
         state.rollback_started_at = should_start.then_some(now);
-        if (
-            state.consecutive_failures,
-            state.last_error.as_ref(),
-            state.rollback_started,
-            state.rollback_started_at,
-            state.rollback_worker_pid,
-        ) != (
-            original_progress.0,
-            original_progress.1.as_ref(),
-            original_progress.2,
-            original_progress.3,
-            original_progress.4,
-        ) {
+        if baseline_changed
+            || (
+                state.consecutive_failures,
+                state.last_error.as_ref(),
+                state.rollback_started,
+                state.rollback_started_at,
+                state.rollback_worker_pid,
+            ) != (
+                original_progress.0,
+                original_progress.1.as_ref(),
+                original_progress.2,
+                original_progress.3,
+                original_progress.4,
+            )
+        {
             write_state(root, &state)?;
         }
         Ok(should_start)
     })
+}
+
+fn record_previous_process_errors(
+    root: &Path,
+    state: &mut RollbackState,
+    version: &str,
+    activation_timestamp_ms: u128,
+    pid: u32,
+) -> Result<bool> {
+    let entries = run_journal::read_version_for_pid(root.join("run-journal.jsonl"), version, pid)?;
+    let errors = entries
+        .into_iter()
+        .filter(|entry| {
+            entry.timestamp_ms >= activation_timestamp_ms
+                && entry.event == JournalEvent::Finish
+                && entry.result == Some(JournalResult::Error)
+        })
+        .filter_map(|entry| {
+            entry
+                .error_fingerprint
+                .map(|fingerprint| (entry.command, fingerprint))
+        })
+        .collect::<BTreeSet<_>>();
+    let previous_count = state.previous_error_fingerprints.len();
+    state.previous_error_fingerprints.extend(errors);
+    Ok(state.previous_error_fingerprints.len() != previous_count)
 }
 
 fn failure_reason_label(reason: FailureReason) -> &'static str {
@@ -310,196 +379,6 @@ fn clear_rollback_started(root: &Path, version: &str) {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct WorkerOutcome {
-    restored_version: Option<String>,
-    manual_action: bool,
-    result_detail: String,
-}
-
-fn worker_outcome(
-    previous_version: &str,
-    rollback_result: Result<super::install::KeptRollback>,
-) -> Option<WorkerOutcome> {
-    match rollback_result {
-        Ok(super::install::KeptRollback::Stale) => None,
-        Ok(super::install::KeptRollback::Restored {
-            rejection_result: Ok(()),
-        }) => Some(WorkerOutcome {
-            restored_version: Some(previous_version.to_owned()),
-            manual_action: false,
-            result_detail: "前のバージョンの self-check に通過し、復元した".to_owned(),
-        }),
-        Ok(super::install::KeptRollback::Restored {
-            rejection_result: Err(error),
-        }) => Some(WorkerOutcome {
-            restored_version: Some(previous_version.to_owned()),
-            manual_action: true,
-            result_detail: format!(
-                "前のバージョンに戻したが、不良バージョンを自動更新の対象外にできなかった: {error}"
-            ),
-        }),
-        Err(error) => Some(WorkerOutcome {
-            restored_version: None,
-            manual_action: true,
-            result_detail: format!("自動ロールバックを実行できなかった: {error:#}"),
-        }),
-    }
-}
-
-pub(super) fn run_worker() {
-    if !dirs::is_release_build() {
-        return;
-    }
-    let Some(root) = dirs::armyknife_state_dir() else {
-        return;
-    };
-    let state = match with_lock(&root, || read_state(&root)) {
-        Ok(Some(state)) if state.rollback_started => state,
-        Ok(_) => return,
-        Err(error) => {
-            report_failure(
-                &root,
-                None,
-                &format!("failed to read rollback state: {error}"),
-            );
-            return;
-        }
-    };
-
-    let rollback_result =
-        super::install::switch_to_kept_and_reject(&state.previous_version, &state.bad_version);
-    let Some(outcome) = worker_outcome(&state.previous_version, rollback_result) else {
-        if let Err(error) = clear_tracking_state(&root, &state) {
-            tracing::warn!(%error, "failed to clear superseded automatic rollback state");
-        }
-        return;
-    };
-
-    if let Err(error) = clear_tracking_state(&root, &state) {
-        tracing::warn!(%error, "failed to clear completed automatic rollback state");
-    }
-    create_alert_task(
-        &root,
-        &state,
-        outcome.restored_version.as_deref(),
-        outcome.manual_action,
-        &outcome.result_detail,
-    );
-}
-
-fn clear_tracking_state(root: &Path, completed_state: &RollbackState) -> Result<()> {
-    with_lock(root, || {
-        let Some(state) = read_state(root)? else {
-            return Ok(());
-        };
-        if state.bad_version == completed_state.bad_version
-            && state.activated_at == completed_state.activated_at
-        {
-            remove_state(root)?;
-        }
-        Ok(())
-    })
-}
-
-fn create_alert_task(
-    root: &Path,
-    state: &RollbackState,
-    restored_version: Option<&str>,
-    manual_action: bool,
-    result_detail: &str,
-) {
-    let title = format!(
-        "armyknife auto-rollback: {} failed repeatedly",
-        state.bad_version
-    );
-    let description = alert_description(state, restored_version, result_detail);
-    let Some(client) = TqClient::detect() else {
-        report_failure(
-            root,
-            Some(&state.bad_version),
-            &format!(
-                "tq is not available; alert task was not created; {result_detail}; last error: {}",
-                state.last_error.as_deref().unwrap_or("unknown"),
-            ),
-        );
-        return;
-    };
-    match client.create_alert_task(&title, &description) {
-        Ok(()) => {
-            let action = if manual_action {
-                "manual action is required"
-            } else {
-                "rollback succeeded"
-            };
-            eprintln!(
-                "armyknife automatic rollback for version {} finished; {action}; tq alert created",
-                state.bad_version
-            );
-            tracing::warn!(bad_version = %state.bad_version, restored = restored_version.unwrap_or("none"), manual_action, "automatic rollback finished and tq alert was created");
-        }
-        Err(error) => report_failure(
-            root,
-            Some(&state.bad_version),
-            &format!(
-                "tq alert task could not be created: {error}; {result_detail}; last error: {}",
-                state.last_error.as_deref().unwrap_or("unknown"),
-            ),
-        ),
-    }
-}
-
-fn alert_description(
-    state: &RollbackState,
-    restored_version: Option<&str>,
-    result_detail: &str,
-) -> String {
-    let restored = restored_version.unwrap_or("なし。手動対応が必要");
-    formatdoc! {"
-        ## なぜやるか
-
-        armyknife のバージョン {} で、同じコマンドの失敗が {} 回連続して発生した
-
-        ## やること
-
-        自動ロールバックの結果: {result_detail}
-        失敗したバージョン: {}
-        復元したバージョン: {restored}
-        最後のエラー: {}
-
-        ## 完了条件
-
-        - [ ] ロールバック結果を確認する
-        ",
-        state.bad_version,
-        state.consecutive_failures,
-        state.bad_version,
-        state.last_error.as_deref().unwrap_or("unknown"),
-    }
-}
-
-fn report_failure(root: &Path, bad_version: Option<&str>, detail: &str) {
-    let detail = detail.replace(['\n', '\r'], " ");
-    let line = format!(
-        "armyknife automatic rollback{} needs attention: {detail}",
-        bad_version
-            .map(|version| format!(" for version {version}"))
-            .unwrap_or_default(),
-    );
-    eprintln!("{line}");
-    tracing::error!(%line, "automatic rollback alert fallback");
-    if let Err(error) = append_log(root, &line) {
-        tracing::warn!(%error, "failed to append automatic rollback details to the state log");
-    }
-}
-
-fn append_log(root: &Path, line: &str) -> io::Result<()> {
-    fs::create_dir_all(root)?;
-    let path = root.join("update-rollback.log");
-    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-    writeln!(file, "{} {line}", current_time_secs())
-}
-
 fn state_path(root: &Path) -> PathBuf {
     root.join(STATE_FILE)
 }
@@ -560,6 +439,12 @@ fn current_time_secs() -> u64 {
         .map_or(0, |duration| duration.as_secs())
 }
 
+fn current_time_millis() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_millis())
+}
+
 fn current_time_nanos() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -572,15 +457,13 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    use indoc::formatdoc;
     use rstest::{fixture, rstest};
     use serde_json::json;
     use tempfile::TempDir;
 
     use super::{
-        RollbackState, WorkerOutcome, alert_description, clear_tracking_state, new_tracking_state,
-        read_state, record_process_exit_at, record_process_exit_at_with, store_tracking, with_lock,
-        worker_may_be_running, worker_outcome,
+        RollbackState, new_tracking_state, read_state, record_process_exit_at,
+        record_process_exit_at_with, store_tracking, with_lock, worker_may_be_running,
     };
 
     #[fixture]
@@ -593,6 +476,7 @@ mod tests {
             bad_version: "9.8.7".to_owned(),
             previous_version: "9.8.6".to_owned(),
             activated_at: 100,
+            activated_at_ms: Some(100_000),
             previous_error_fingerprints: BTreeSet::new(),
             consecutive_failures: 0,
             last_error: None,
@@ -603,9 +487,19 @@ mod tests {
     }
 
     fn write_failures(root: &Path, version: &str, command: &str, count: u32) {
+        write_failures_at(root, version, command, count, 300_000);
+    }
+
+    fn write_failures_at(
+        root: &Path,
+        version: &str,
+        command: &str,
+        count: u32,
+        first_timestamp_ms: u128,
+    ) {
         let entries = (1..=count)
             .map(|timestamp| {
-                let timestamp_ms = 100_000 + u128::from(timestamp);
+                let timestamp_ms = first_timestamp_ms + u128::from(timestamp - 1);
                 json!({
                     "schema_version": 1,
                     "event": "finish",
@@ -624,6 +518,33 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         fs::write(root.join("run-journal.jsonl"), format!("{entries}\n")).unwrap();
+    }
+
+    fn append_failure_for_pid(
+        root: &Path,
+        version: &str,
+        command: &str,
+        pid: u32,
+        timestamp_ms: u128,
+    ) {
+        let entry = json!({
+            "schema_version": 1,
+            "event": "finish",
+            "pid": pid,
+            "version": version,
+            "command": command,
+            "timestamp_ms": timestamp_ms,
+            "result": "error",
+            "exit_code": 1,
+            "error_fingerprint": "synthetic failure",
+            "is_network_error": false,
+            "signal": null,
+        });
+        let path = root.join("run-journal.jsonl");
+        let mut contents = fs::read_to_string(&path).unwrap_or_default();
+        contents.push_str(&serde_json::to_string(&entry).unwrap());
+        contents.push('\n');
+        fs::write(path, contents).unwrap();
     }
 
     #[rstest]
@@ -650,17 +571,44 @@ mod tests {
     fn ignores_same_version_failures_from_an_earlier_activation(directory: TempDir) {
         let root = directory.path();
         let mut state = initial_state();
-        state.activated_at = 1_000;
+        state.activated_at = 100;
+        state.activated_at_ms = Some(100_900);
         with_lock(root, || super::write_state(root, &state)).unwrap();
-        write_failures(root, "9.8.7", "fixture inspect", 3);
+        write_failures_at(root, "9.8.7", "fixture inspect", 3, 100_100);
 
         assert_eq!(
             (
-                record_process_exit_at(root, "9.8.7", 1_001).unwrap(),
+                record_process_exit_at(root, "9.8.7", 101).unwrap(),
                 read_state(root).unwrap(),
             ),
             (false, Some(state)),
         );
+    }
+
+    #[rstest]
+    fn reads_legacy_rollback_state_without_new_fields(directory: TempDir) {
+        let root = directory.path();
+        let legacy_state = json!({
+            "bad_version": "9.8.7",
+            "previous_version": "9.8.6",
+            "activated_at": 100,
+            "consecutive_failures": 0,
+            "last_error": null,
+            "rollback_started": false,
+            "rollback_started_at": null,
+            "rollback_worker_pid": null,
+        });
+        fs::write(
+            root.join("update-rollback.json"),
+            serde_json::to_vec(&legacy_state).unwrap(),
+        )
+        .unwrap();
+        let expected = RollbackState {
+            activated_at_ms: None,
+            ..initial_state()
+        };
+
+        assert_eq!(read_state(root).unwrap(), Some(expected));
     }
 
     #[rstest]
@@ -704,7 +652,7 @@ mod tests {
         let root = directory.path();
         with_lock(root, || super::write_state(root, &initial_state())).unwrap();
         write_failures(root, "9.8.7", "fixture inspect", 1);
-        store_tracking(root, "9.8.7", "9.8.8", 200).unwrap();
+        store_tracking(root, "9.8.7", "9.8.8", 200, 200_000).unwrap();
 
         assert_eq!(
             read_state(root).unwrap(),
@@ -712,8 +660,67 @@ mod tests {
                 "9.8.7",
                 "9.8.8",
                 200,
+                200_000,
                 BTreeSet::from([("fixture inspect".to_owned(), "synthetic failure".to_owned(),)]),
             )),
+        );
+    }
+
+    #[rstest]
+    fn captures_an_outgoing_process_error_after_activation(directory: TempDir) {
+        let root = directory.path();
+        store_tracking(root, "9.8.6", "9.8.7", 200, 200_000).unwrap();
+        append_failure_for_pid(
+            root,
+            "9.8.6",
+            "fixture inspect",
+            std::process::id(),
+            200_001,
+        );
+        let outgoing_process_result = record_process_exit_at(root, "9.8.6", 201).unwrap();
+        let baseline_state = read_state(root).unwrap();
+        write_failures(root, "9.8.7", "fixture inspect", 3);
+        let new_version_result = record_process_exit_at(root, "9.8.7", 202).unwrap();
+        let final_state = read_state(root).unwrap();
+        let expected = new_tracking_state(
+            "9.8.6",
+            "9.8.7",
+            200,
+            200_000,
+            BTreeSet::from([("fixture inspect".to_owned(), "synthetic failure".to_owned())]),
+        );
+
+        assert_eq!(
+            (
+                outgoing_process_result,
+                baseline_state,
+                new_version_result,
+                final_state,
+            ),
+            (false, Some(expected.clone()), false, Some(expected)),
+        );
+    }
+
+    #[rstest]
+    fn merges_late_previous_version_errors_before_judging(directory: TempDir) {
+        let root = directory.path();
+        store_tracking(root, "9.8.6", "9.8.7", 200, 200_000).unwrap();
+        append_failure_for_pid(root, "9.8.6", "fixture inspect", 44, 200_001);
+        write_failures(root, "9.8.7", "fixture inspect", 3);
+
+        let expected = new_tracking_state(
+            "9.8.6",
+            "9.8.7",
+            200,
+            200_000,
+            BTreeSet::from([("fixture inspect".to_owned(), "synthetic failure".to_owned())]),
+        );
+        assert_eq!(
+            (
+                record_process_exit_at(root, "9.8.7", 201).unwrap(),
+                read_state(root).unwrap(),
+            ),
+            (false, Some(expected)),
         );
     }
 
@@ -721,7 +728,7 @@ mod tests {
     fn keeps_the_previous_error_baseline_after_journal_rotation(directory: TempDir) {
         let root = directory.path();
         write_failures(root, "9.8.6", "fixture inspect", 1);
-        store_tracking(root, "9.8.6", "9.8.7", 200).unwrap();
+        store_tracking(root, "9.8.6", "9.8.7", 200, 200_000).unwrap();
         write_failures(root, "9.8.7", "fixture inspect", 3);
 
         let state = read_state(root).unwrap().unwrap();
@@ -737,10 +744,10 @@ mod tests {
     #[rstest]
     fn treats_errors_as_new_when_the_previous_version_has_no_journal(directory: TempDir) {
         let root = directory.path();
-        store_tracking(root, "9.8.6", "9.8.7", 200).unwrap();
+        store_tracking(root, "9.8.6", "9.8.7", 200, 200_000).unwrap();
         write_failures(root, "9.8.7", "fixture inspect", 3);
 
-        let mut expected = new_tracking_state("9.8.6", "9.8.7", 200, BTreeSet::new());
+        let mut expected = new_tracking_state("9.8.6", "9.8.7", 200, 200_000, BTreeSet::new());
         expected.consecutive_failures = 3;
         expected.last_error = Some("fixture inspect: synthetic failure".to_owned());
         expected.rollback_started = true;
@@ -807,91 +814,5 @@ mod tests {
         state.rollback_started_at = Some(100);
 
         assert_eq!((worker_may_be_running(&state, 101, |_| false),), (true,));
-    }
-
-    #[rstest]
-    fn worker_outcome_reports_a_refused_self_check() {
-        assert_eq!(
-            worker_outcome("1.9.0", Err(anyhow::anyhow!("self-check failed"))),
-            Some(WorkerOutcome {
-                restored_version: None,
-                manual_action: true,
-                result_detail: "自動ロールバックを実行できなかった: self-check failed".to_owned(),
-            }),
-        );
-    }
-
-    #[rstest]
-    fn worker_outcome_reports_a_successful_restoration() {
-        assert_eq!(
-            worker_outcome(
-                "1.9.0",
-                Ok(super::super::install::KeptRollback::Restored {
-                    rejection_result: Ok(()),
-                }),
-            ),
-            Some(WorkerOutcome {
-                restored_version: Some("1.9.0".to_owned()),
-                manual_action: false,
-                result_detail: "前のバージョンの self-check に通過し、復元した".to_owned(),
-            }),
-        );
-    }
-
-    #[rstest]
-    fn worker_outcome_ignores_a_newer_version_that_superseded_the_rollback() {
-        assert_eq!(
-            worker_outcome("1.9.0", Ok(super::super::install::KeptRollback::Stale)),
-            None,
-        );
-    }
-
-    #[rstest]
-    #[case::restored_version(Some("1.9.0"), "1.9.0")]
-    #[case::manual_action_required(None, "なし。手動対応が必要")]
-    fn alert_description_matches_the_task_template_and_names_both_versions_and_last_error(
-        #[case] restored_version: Option<&str>,
-        #[case] restored_description: &str,
-    ) {
-        let state = RollbackState {
-            consecutive_failures: 3,
-            last_error: Some("fixture inspect: synthetic failure".to_owned()),
-            ..initial_state()
-        };
-
-        let expected = formatdoc! {"
-            ## なぜやるか
-
-            armyknife のバージョン 9.8.7 で、同じコマンドの失敗が 3 回連続して発生した
-
-            ## やること
-
-            自動ロールバックの結果: 前のバージョンを復元した
-            失敗したバージョン: 9.8.7
-            復元したバージョン: {restored_description}
-            最後のエラー: fixture inspect: synthetic failure
-
-            ## 完了条件
-
-            - [ ] ロールバック結果を確認する
-            "};
-
-        assert_eq!(
-            alert_description(&state, restored_version, "前のバージョンを復元した"),
-            expected,
-        );
-    }
-
-    #[rstest]
-    fn rollback_cleanup_preserves_tracking_for_a_newer_activation(directory: TempDir) {
-        let root = directory.path();
-        let completed_state = initial_state();
-        store_tracking(root, "2.0.0", "3.0.0", 200).unwrap();
-        clear_tracking_state(root, &completed_state).unwrap();
-
-        assert_eq!(
-            read_state(root).unwrap(),
-            Some(new_tracking_state("2.0.0", "3.0.0", 200, BTreeSet::new())),
-        );
     }
 }
