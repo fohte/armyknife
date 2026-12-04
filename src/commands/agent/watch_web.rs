@@ -593,6 +593,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     let enrichment_updates = EnrichmentUpdates::new();
     let resume_pending = actions::PendingSessionResumes::new(enrichment_updates.clone());
     let session_enrichment = SessionEnrichmentCache::new(enrichment_updates.clone());
+    let restart_retries = actions::RestartWhenIdleRetryScheduler::default();
     if let Some(sessions_dir) = sessions_dir {
         actions::spawn_restart_when_idle(
             sessions_dir,
@@ -600,6 +601,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             output_shutdown_signal.clone(),
             resume_pending.clone(),
             session_action_locks.clone(),
+            restart_retries.clone(),
         );
     }
     if let Some(tq_events) = tq_events {
@@ -613,10 +615,12 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
         ));
     }
     let api = Router::new()
-        .merge(actions::router(
+        .merge(actions::router_with_restart_dependencies(
             loaders.clone(),
             resume_pending,
             session_action_locks.clone(),
+            restart_retries,
+            Some(output_shutdown_signal.clone()),
         ))
         .merge(session_state::router(
             session_enrichment.clone(),

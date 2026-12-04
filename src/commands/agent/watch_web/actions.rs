@@ -55,6 +55,7 @@ pub(super) type SessionActionLocks = KeyedMutexRegistry<String>;
 pub(super) use messages::lock_session_action;
 use permission_denied_locks::PermissionDeniedLocks;
 use proposal_answer_locks::ProposalAnswerLocks;
+pub(in crate::commands::agent::watch_web) use restart_when_idle::RestartWhenIdleRetryScheduler;
 pub(super) use restart_when_idle::spawn_restart_when_idle;
 pub(super) use resume::PendingSessionResumes;
 pub(super) use runtime::{ActionRuntime, LiveActionRuntime};
@@ -73,6 +74,22 @@ pub(super) fn router(
     resume_pending: PendingSessionResumes,
     session_action_locks: SessionActionLocks,
 ) -> Router {
+    router_with_restart_dependencies(
+        message_loaders,
+        resume_pending,
+        session_action_locks,
+        RestartWhenIdleRetryScheduler::default(),
+        None,
+    )
+}
+
+pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
+    message_loaders: RouteLoaders,
+    resume_pending: PendingSessionResumes,
+    session_action_locks: SessionActionLocks,
+    restart_retries: RestartWhenIdleRetryScheduler,
+    restart_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
+) -> Router {
     router_with_state(ActionState {
         sessions_dir: None,
         attachment_dir: None,
@@ -86,6 +103,8 @@ pub(super) fn router(
         resume_locks: KeyedMutexRegistry::default(),
         session_action_locks,
         resume_pending,
+        restart_retries,
+        restart_shutdown,
         process_is_alive: Arc::new(crate::infra::process::is_process_alive),
         current_peer_pid: Arc::new(|session_id| {
             crate::commands::agent::claude_registry::load_peer_connection(session_id)
@@ -193,6 +212,8 @@ struct ActionState {
     resume_locks: KeyedMutexRegistry<String>,
     session_action_locks: SessionActionLocks,
     resume_pending: resume::PendingSessionResumes,
+    restart_retries: RestartWhenIdleRetryScheduler,
+    restart_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
     process_is_alive: ProcessLiveness,
     current_peer_pid: CurrentPeerPidResolver,
 }
@@ -725,6 +746,12 @@ mod tests {
         }
 
         fn send_message(&self, session: &Session, content: &str) -> Result<Option<u32>> {
+            if let Some(sessions_dir) = self.sessions_dir.lock().unwrap().clone() {
+                store::update_session_in(&sessions_dir, &session.session_id, |stored_session| {
+                    stored_session.updated_at = Utc::now();
+                    true
+                })?;
+            }
             self.calls.lock().unwrap().push(json!({
                 "kind": "message",
                 "sessionId": session.session_id,
@@ -1049,6 +1076,8 @@ mod tests {
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
+                restart_retries: RestartWhenIdleRetryScheduler::default(),
+                restart_shutdown: None,
                 process_is_alive,
                 current_peer_pid,
                 message_loaders: empty_message_loaders(),
@@ -1074,6 +1103,8 @@ mod tests {
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
+                restart_retries: RestartWhenIdleRetryScheduler::default(),
+                restart_shutdown: None,
                 process_is_alive,
                 current_peer_pid,
                 message_loaders: empty_message_loaders(),
@@ -1103,6 +1134,8 @@ mod tests {
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
+                restart_retries: RestartWhenIdleRetryScheduler::default(),
+                restart_shutdown: None,
                 process_is_alive,
                 current_peer_pid,
                 message_loaders,

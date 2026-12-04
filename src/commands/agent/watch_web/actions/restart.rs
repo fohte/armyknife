@@ -78,6 +78,8 @@ pub(super) async fn restart_session(
             state.runtime.clone(),
             state.resume_pending.clone(),
             state.session_action_locks.clone(),
+            state.restart_retries.clone(),
+            state.restart_shutdown.clone(),
             current_id,
         )
         .await

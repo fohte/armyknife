@@ -426,20 +426,23 @@ pub(crate) fn notify_with_receiver_pid(
             from_engine_hint,
             &session,
             |_| Ok(None),
-            |session, content| match session.engine {
-                Engine::Claude => {
-                    receiver_pid = Some(send_to_claude(&session.session_id, content)?);
-                    Ok(Delivery::Sent)
-                }
-                Engine::Codex => send_to_codex(
-                    &session.session_id,
-                    content,
-                    matches!(
-                        session.status,
-                        SessionStatus::Running | SessionStatus::WaitingInput
+            |session, content| {
+                mark_session_updated_for_delivery(&sessions_dir, &session.session_id)?;
+                match session.engine {
+                    Engine::Claude => {
+                        receiver_pid = Some(send_to_claude(&session.session_id, content)?);
+                        Ok(Delivery::Sent)
+                    }
+                    Engine::Codex => send_to_codex(
+                        &session.session_id,
+                        content,
+                        matches!(
+                            session.status,
+                            SessionStatus::Running | SessionStatus::WaitingInput
+                        ),
+                        codex_steer::send_message,
                     ),
-                    codex_steer::send_message,
-                ),
+                }
             },
         )?;
         return Ok((delivery, receiver_pid));
@@ -500,6 +503,13 @@ fn notify_session(
 
     let content = build_content(message, from, sender_engine(from, from_engine_hint));
     deliver(session, &content)
+}
+
+fn mark_session_updated_for_delivery(sessions_dir: &Path, session_id: &str) -> Result<()> {
+    store::update_session_in(sessions_dir, session_id, |session| {
+        session.updated_at = chrono::Utc::now();
+        true
+    })
 }
 
 fn send_to_codex<S>(session_id: &str, content: &str, was_active: bool, steer: S) -> Result<Delivery>
@@ -646,6 +656,33 @@ mod tests {
             model: None,
             effort: None,
         }
+    }
+
+    #[rstest]
+    fn peer_delivery_refreshes_the_stopped_session_timestamp(session_store: TestSessionStore) {
+        let mut session =
+            suggestion_session("fixture-session", SessionStatus::Stopped, Engine::Claude);
+        session.updated_at = Utc::now() - chrono::Duration::seconds(11);
+        let stopped_at = session.updated_at;
+        store::save_session_to(&session_store.sessions_dir, &session).unwrap();
+
+        let _wake_lock =
+            store::lock_session_for_wake(&session_store.sessions_dir, &session.session_id).unwrap();
+        mark_session_updated_for_delivery(&session_store.sessions_dir, &session.session_id)
+            .unwrap();
+        let delivered_at =
+            store::load_session_from(&session_store.sessions_dir, &session.session_id)
+                .unwrap()
+                .unwrap()
+                .updated_at;
+
+        assert_eq!(
+            (
+                delivered_at > stopped_at,
+                Utc::now() - delivered_at < chrono::Duration::seconds(10),
+            ),
+            (true, true),
+        );
     }
 
     fn missing_session_error(

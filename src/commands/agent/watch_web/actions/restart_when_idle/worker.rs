@@ -15,7 +15,8 @@ use crate::commands::agent::types::{Engine, Session, SessionStatus};
 
 mod retry_scheduler;
 
-use retry_scheduler::{RetryContext, RetryScheduler};
+use retry_scheduler::RetryContext;
+pub(in crate::commands::agent::watch_web) use retry_scheduler::RetryScheduler;
 
 const CODEX_RETRY_INTERVAL: Duration = Duration::from_secs(3);
 const MAX_CODEX_RETRIES: u8 = 5;
@@ -49,6 +50,7 @@ pub(in crate::commands::agent::watch_web) fn spawn_restart_when_idle(
     shutdown: watch::Receiver<bool>,
     resume_pending: PendingSessionResumes,
     session_action_locks: SessionActionLocks,
+    retries: RetryScheduler,
 ) {
     tokio::spawn(run(
         sessions_dir,
@@ -57,6 +59,7 @@ pub(in crate::commands::agent::watch_web) fn spawn_restart_when_idle(
         live_until_done_runtime(),
         resume_pending,
         session_action_locks,
+        retries,
     ));
 }
 
@@ -67,8 +70,8 @@ async fn run(
     runtime: Arc<dyn ActionRuntime>,
     resume_pending: PendingSessionResumes,
     session_action_locks: SessionActionLocks,
+    retries: RetryScheduler,
 ) {
-    let retries = RetryScheduler::default();
     process_all(
         &sessions_dir,
         runtime.clone(),
@@ -134,12 +137,9 @@ async fn process_all(
     };
 
     for session_id in session_ids {
-        let context = RetryContext {
-            codex_retries: worker_context.retries.retry_count(&session_id).await,
-            claude_grace_elapsed_for: None,
-        };
         if let Err(error) =
-            process_pending_with_retry(worker_context.clone(), session_id, context).await
+            process_pending_with_retry(worker_context.clone(), session_id, RetryContext::default())
+                .await
         {
             tracing::warn!(error = %format!("{error:#}"), "failed to restart idle session");
         }
@@ -151,6 +151,8 @@ pub(in crate::commands::agent::watch_web) async fn process_pending(
     runtime: Arc<dyn ActionRuntime>,
     resume_pending: PendingSessionResumes,
     session_action_locks: SessionActionLocks,
+    retries: RetryScheduler,
+    shutdown: Option<watch::Receiver<bool>>,
     session_id: String,
 ) -> Result<()> {
     let worker_context = RestartWorkerContext {
@@ -158,8 +160,8 @@ pub(in crate::commands::agent::watch_web) async fn process_pending(
         runtime,
         resume_pending,
         session_action_locks,
-        retries: RetryScheduler::default(),
-        shutdown: None,
+        retries,
+        shutdown,
     };
     let result = process_pending_inner(worker_context, session_id, RetryContext::default()).await;
     if let Err(error) = &result {
@@ -179,7 +181,7 @@ fn process_pending_with_retry(
 async fn process_pending_inner(
     worker_context: RestartWorkerContext,
     session_id: String,
-    context: RetryContext,
+    mut context: RetryContext,
 ) -> Result<()> {
     let _guard = super::super::messages::lock_session_action(
         &worker_context.session_action_locks,
@@ -208,6 +210,13 @@ async fn process_pending_inner(
         .await?;
         return Ok(());
     };
+    context.codex_retries = worker_context
+        .retries
+        .retry_count(&session_id, session.updated_at)
+        .await;
+    if context.claude_grace_elapsed_for != Some(session.updated_at) {
+        context.claude_grace_elapsed_for = None;
+    }
     if session.status == SessionStatus::Ended || session.archived_at.is_some() {
         clear_pending(
             &worker_context.sessions_dir,
@@ -255,7 +264,11 @@ async fn process_pending_inner(
             {
                 worker_context
                     .retries
-                    .set_retry_count(&session_id, next_context.codex_retries)
+                    .set_retry_count(
+                        &session_id,
+                        session_with_pending.updated_at,
+                        next_context.codex_retries,
+                    )
                     .await;
             }
             Ok(())
@@ -473,6 +486,7 @@ mod tests {
             action_context.runtime.clone(),
             PendingSessionResumes::new(action_context.resume_updates.clone()),
             action_context.session_action_locks.clone(),
+            RetryScheduler::default(),
         ));
         tokio::time::timeout(Duration::from_secs(10), pending_status_checked)
             .await

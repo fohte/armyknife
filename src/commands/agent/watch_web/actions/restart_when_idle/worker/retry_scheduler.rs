@@ -16,9 +16,9 @@ pub(super) struct RetryContext {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct RetryScheduler {
+pub(in crate::commands::agent::watch_web) struct RetryScheduler {
     pending: Arc<Mutex<HashMap<String, u64>>>,
-    codex_retries: Arc<Mutex<HashMap<String, u8>>>,
+    codex_retries: Arc<Mutex<HashMap<String, (DateTime<Utc>, u8)>>>,
     next_token: Arc<AtomicU64>,
 }
 
@@ -85,20 +85,28 @@ impl RetryScheduler {
         self.codex_retries.lock().await.remove(session_id);
     }
 
-    pub(super) async fn retry_count(&self, session_id: &str) -> u8 {
-        self.codex_retries
-            .lock()
-            .await
-            .get(session_id)
-            .copied()
-            .unwrap_or_default()
+    pub(super) async fn retry_count(&self, session_id: &str, updated_at: DateTime<Utc>) -> u8 {
+        let mut codex_retries = self.codex_retries.lock().await;
+        let (stored_updated_at, retries) = codex_retries
+            .entry(session_id.to_string())
+            .or_insert((updated_at, 0));
+        if *stored_updated_at != updated_at {
+            *stored_updated_at = updated_at;
+            *retries = 0;
+        }
+        *retries
     }
 
-    pub(super) async fn set_retry_count(&self, session_id: &str, retries: u8) {
+    pub(super) async fn set_retry_count(
+        &self,
+        session_id: &str,
+        updated_at: DateTime<Utc>,
+        retries: u8,
+    ) {
         self.codex_retries
             .lock()
             .await
-            .insert(session_id.to_string(), retries);
+            .insert(session_id.to_string(), (updated_at, retries));
     }
 
     pub(super) async fn retain_pending(&self, session_ids: &[String]) {
@@ -111,5 +119,28 @@ impl RetryScheduler {
             .lock()
             .await
             .retain(|session_id, _| pending_session_ids.contains(session_id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn retry_count_resets_after_session_activity_changes() {
+        let scheduler = RetryScheduler::default();
+        let stopped_at = Utc::now();
+        scheduler
+            .set_retry_count("fixture-session", stopped_at, 3)
+            .await;
+
+        let actual = (
+            scheduler.retry_count("fixture-session", stopped_at).await,
+            scheduler
+                .retry_count("fixture-session", stopped_at + chrono::Duration::seconds(1))
+                .await,
+        );
+
+        assert_eq!(actual, (3, 0));
     }
 }
