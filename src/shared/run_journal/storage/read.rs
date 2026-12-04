@@ -15,14 +15,6 @@ pub(in crate::shared::run_journal) fn read_entries(
     read_matching_entries(path, JournalFilter::Version(version))
 }
 
-pub(in crate::shared::run_journal) fn read_entries_for_pid(
-    path: &Path,
-    version: &str,
-    pid: u32,
-) -> Result<Vec<RunJournalEntry>> {
-    read_matching_entries(path, JournalFilter::Process { version, pid })
-}
-
 pub(in crate::shared::run_journal) fn read_rollback_entries(
     path: &Path,
     active_version: &str,
@@ -155,16 +147,11 @@ struct JournalHeader<'a> {
     schema_version: u8,
     #[serde(borrow)]
     version: &'a str,
-    pid: u32,
     timestamp_ms: u128,
 }
 
 enum JournalFilter<'a> {
     Version(&'a str),
-    Process {
-        version: &'a str,
-        pid: u32,
-    },
     Rollback {
         active_version: &'a str,
         previous_version: &'a str,
@@ -176,7 +163,6 @@ impl JournalFilter<'_> {
     fn matches(&self, header: &JournalHeader<'_>) -> bool {
         match self {
             Self::Version(version) => header.version == *version,
-            Self::Process { version, pid } => header.version == *version && header.pid == *pid,
             Self::Rollback {
                 active_version,
                 previous_version,
@@ -235,6 +221,7 @@ mod tests {
                 error_fingerprint: Some("synthetic failure".to_owned()),
                 is_network_error: Some(false),
                 signal: None,
+                process_start_time: None,
             }],
         );
     }
@@ -269,6 +256,7 @@ mod tests {
                 error_fingerprint: Some("current failure".to_owned()),
                 is_network_error: Some(false),
                 signal: None,
+                process_start_time: None,
             }],
         );
     }

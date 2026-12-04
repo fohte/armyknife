@@ -97,6 +97,7 @@ pub(super) fn record_update_result(
     target_version: &str,
     invoked_from_kept: bool,
     installed_executable_existed: bool,
+    track_guard: bool,
     track_update: impl FnOnce(&str, &str),
 ) -> Result<bool> {
     match update_install.source {
@@ -112,6 +113,7 @@ pub(super) fn record_update_result(
                 &update_install.version,
                 target_version,
                 invoked_from_kept,
+                track_guard,
                 track_update,
             )?;
             Ok(false)

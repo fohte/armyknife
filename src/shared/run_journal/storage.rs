@@ -9,7 +9,7 @@ use super::{JournalEvent, JournalResult, RunMetadata};
 
 mod read;
 
-pub(super) use read::{read_entries, read_entries_for_pid, read_rollback_entries};
+pub(super) use read::{read_entries, read_rollback_entries};
 
 const MAX_JOURNAL_SIZE: usize = 1024 * 1024;
 const MAX_LINE_SIZE: usize = 4096;
@@ -30,6 +30,8 @@ pub(super) struct JournalEntry<'a> {
     error_fingerprint: Option<String>,
     is_network_error: Option<bool>,
     signal: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    process_start_time: Option<&'a str>,
 }
 
 pub(super) fn entry(
@@ -55,6 +57,7 @@ pub(super) fn entry(
         error_fingerprint,
         is_network_error,
         signal,
+        process_start_time: metadata.process_start_time.as_deref(),
     }
 }
 
@@ -413,6 +416,7 @@ mod tests {
             command: command.to_owned(),
             version: "0.0.0".to_owned(),
             journal_path: state_dir.path().join("run-journal.jsonl"),
+            process_start_time: None,
         }
     }
 

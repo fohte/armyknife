@@ -18,17 +18,21 @@ mod ancestry;
 mod exit_wait;
 mod identity;
 mod output_tail;
+mod signal;
 mod snapshot;
 
 use snapshot::list_process_cwds;
 
 pub use ancestry::get_parent_pid;
 pub(crate) use ancestry::{ProcessInfo, get_process_info};
+pub(crate) use exit_wait::process_exit_event_unavailable;
+pub(crate) use exit_wait::wait_for_process_exit_event;
 pub(crate) use exit_wait::{Wake, dir_entry_names, wait_for_exit_or_dir_change};
 pub(crate) use identity::{
     process_start_time, process_start_time_matches, process_start_time_resolution,
     process_started_at,
 };
+pub(crate) use signal::send_signal_to_process;
 
 pub(crate) use output_tail::{
     DrainDeadlineCheck, OutputTail, OutputTailOptions, read_output_tail, set_nonblocking,

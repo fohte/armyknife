@@ -11,9 +11,11 @@ pub enum ObservedFailureKind {
     Hung,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObservedFailure {
     pub pid: u32,
+    pub command: String,
+    pub started_at_ms: u128,
     pub timestamp_ms: u128,
     pub kind: ObservedFailureKind,
 }
@@ -58,6 +60,7 @@ struct ActiveRun {
     pid: u32,
     version: String,
     command: String,
+    started_at_ms: u128,
     terminal: bool,
 }
 
@@ -92,6 +95,7 @@ pub fn judge_rollback(
                     pid: entry.pid,
                     version: entry.version.clone(),
                     command: entry.command.clone(),
+                    started_at_ms: entry.timestamp_ms,
                     terminal: false,
                 }),
                 JournalEvent::Handoff => {
@@ -137,7 +141,11 @@ pub fn judge_rollback(
             },
             TimelineItem::Observation(observation, _) => {
                 let Some(active) = active_runs.iter_mut().rev().find(|run| {
-                    run.pid == observation.pid && run.version == new_version && !run.terminal
+                    run.pid == observation.pid
+                        && run.version == new_version
+                        && run.command == observation.command
+                        && run.started_at_ms == observation.started_at_ms
+                        && !run.terminal
                 }) else {
                     continue;
                 };
@@ -259,6 +267,7 @@ mod tests {
             error_fingerprint: fingerprint.map(str::to_owned),
             is_network_error,
             signal: None,
+            process_start_time: None,
         }
     }
 
@@ -515,6 +524,8 @@ mod tests {
         ]);
         let observations = [ObservedFailure {
             pid: 41,
+            command: "fixture inspect".to_owned(),
+            started_at_ms: 4,
             timestamp_ms: 5,
             kind: ObservedFailureKind::Hung,
         }];
@@ -692,11 +703,15 @@ mod tests {
         let observations = [
             ObservedFailure {
                 pid: 41,
+                command: "fixture inspect".to_owned(),
+                started_at_ms: 1,
                 timestamp_ms: 2,
                 kind,
             },
             ObservedFailure {
                 pid: 43,
+                command: "fixture inspect".to_owned(),
+                started_at_ms: 5,
                 timestamp_ms: 6,
                 kind,
             },
@@ -713,6 +728,44 @@ mod tests {
                 }),
             },
         );
+    }
+
+    #[rstest]
+    fn refreshed_successful_finish_supersedes_a_stale_abnormal_exit_observation(
+        journal: Vec<RunJournalEntry>,
+    ) {
+        let mut entries = journal;
+        entries.extend([
+            entry(
+                JournalEvent::Start,
+                "9.8.7",
+                "fixture inspect",
+                1,
+                None,
+                None,
+                None,
+                41,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                4,
+                Some(JournalResult::Ok),
+                None,
+                None,
+                41,
+            ),
+        ]);
+        let observations = [ObservedFailure {
+            pid: 41,
+            command: "fixture inspect".to_owned(),
+            started_at_ms: 1,
+            timestamp_ms: 2,
+            kind: ObservedFailureKind::AbnormalExit,
+        }];
+
+        assert_eq!(judge(&entries, &observations), RollbackJudgment::default());
     }
 
     #[rstest]
