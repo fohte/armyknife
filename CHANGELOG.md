@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1107](https://github.com/fohte/armyknife/compare/v0.1.1106...v0.1.1107) (2026-12-04)
+
+
+### Features
+
+* **update:** support prior-version monitoring ([#2686](https://github.com/fohte/armyknife/issues/2686)) ([f621794](https://github.com/fohte/armyknife/commit/f621794762955de12c9fcfd5190b1926b0c7334b))
+
 ## [0.1.1106](https://github.com/fohte/armyknife/compare/v0.1.1105...v0.1.1106) (2026-12-04)
 
 
