@@ -243,6 +243,8 @@ struct SessionView {
     waiting_for_blocker_count: Option<usize>,
     is_today: bool,
     is_compacting: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    restart_when_idle: bool,
     #[serde(skip_serializing_if = "is_zero")]
     todo_later_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -882,6 +884,7 @@ async fn list_sessions<S: SessionSource>(
                 waiting_for_blocker_count,
                 is_today: state.is_some_and(|state| state.is_today),
                 is_compacting: state.is_some_and(|state| state.is_compacting),
+                restart_when_idle: state.is_some_and(|state| state.restart_when_idle),
                 todo_later_count: snapshot
                     .folded_todo_summaries
                     .get(&session.session_id)
@@ -1578,6 +1581,7 @@ mod tests {
                 until_done_targets: None,
                 is_today: true,
                 is_compacting: false,
+                restart_when_idle: false,
                 primary_task_id: None,
             }],
             title_by_id: HashMap::from([
@@ -2225,6 +2229,37 @@ mod tests {
             },
         );
         expected["sessions"][0]["launchId"] = serde_json::json!("launch-fixture");
+
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn sessions_feed_exposes_pending_restart_when_idle(mut source: TestSessionSource) {
+        source.sessions[0].status = SessionStatus::Running;
+        source.web_states[0].later_until = None;
+        source.web_states[0].restart_when_idle = true;
+        let mut expected = expected_response(
+            "in_progress",
+            None,
+            true,
+            ExpectedSessionDetails {
+                kind: None,
+                category_when_not_later: "in_progress",
+                is_paused: false,
+                unread: false,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+        expected["sessions"][0]["restartWhenIdle"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }

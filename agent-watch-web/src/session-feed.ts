@@ -104,6 +104,8 @@ function isSession(value: unknown): value is Session {
       value['launchId'] === null ||
       typeof value['launchId'] === 'string') &&
     typeof value['isPaused'] === 'boolean' &&
+    (value['restartWhenIdle'] === undefined ||
+      typeof value['restartWhenIdle'] === 'boolean') &&
     (value['activityStatus'] === undefined ||
       value['activityStatus'] === 'working' ||
       value['activityStatus'] === 'waiting' ||

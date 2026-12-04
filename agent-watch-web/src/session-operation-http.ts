@@ -180,8 +180,22 @@ export function createSessionOperation(
       return ok<SessionOperation, Error>({ type: 'focus', sessionId })
     case 'resume':
       return ok<SessionOperation, Error>({ type: 'resume', sessionId })
-    case 'restart':
-      return ok<SessionOperation, Error>({ type: 'restart', sessionId })
+    case 'restart': {
+      const mode = payload['mode']
+      if (mode !== undefined && mode !== 'immediate' && mode !== 'whenIdle') {
+        return errOperation('Invalid restart operation')
+      }
+      return ok<SessionOperation, Error>({
+        type: 'restart',
+        sessionId,
+        ...(mode === undefined ? {} : { mode }),
+      })
+    }
+    case 'restart/cancel':
+      return ok<SessionOperation, Error>({
+        type: 'restart_cancel',
+        sessionId,
+      })
     case 'resume/retry':
       return ok<SessionOperation, Error>({ type: 'resume_retry', sessionId })
     case 'interrupt':

@@ -6,6 +6,12 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use super::{increment_revision, open_connection};
 
+mod restart_when_idle;
+pub(crate) use restart_when_idle::{
+    pending_watch_web_restart_when_idle_session_ids, set_watch_web_restart_when_idle,
+    watch_web_restart_when_idle,
+};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WatchWebSessionState {
     pub(crate) session_id: String,
@@ -17,6 +23,7 @@ pub(crate) struct WatchWebSessionState {
     pub(crate) until_done_targets: Option<Vec<String>>,
     pub(crate) is_today: bool,
     pub(crate) is_compacting: bool,
+    pub(crate) restart_when_idle: bool,
     pub(crate) primary_task_id: Option<String>,
 }
 
@@ -99,7 +106,8 @@ pub(super) fn watch_web_session_states_from_connection(
 ) -> Result<Vec<WatchWebSessionState>> {
     let mut statement = connection.prepare(
         "SELECT session_id, later_until, activity_snapshot, until_activity, is_today, is_compacting,
-                primary_task_id, blocker_later_disabled, until_done_task_id, until_done_targets
+                primary_task_id, blocker_later_disabled, until_done_task_id, until_done_targets,
+                restart_when_idle
          FROM watch_web_session_state",
     )?;
     let rows = statement.query_map([], |row| {
@@ -116,6 +124,7 @@ pub(super) fn watch_web_session_states_from_connection(
             row.get::<_, bool>(7)?,
             row.get::<_, Option<String>>(8)?,
             row.get::<_, Option<String>>(9)?,
+            row.get::<_, bool>(10)?,
         ))
     })?;
     rows.map(|row| {
@@ -130,6 +139,7 @@ pub(super) fn watch_web_session_states_from_connection(
             blocker_later_disabled,
             until_done_task_id,
             until_done_targets,
+            restart_when_idle,
         ) = row?;
         Ok(WatchWebSessionState {
             session_id,
@@ -143,6 +153,7 @@ pub(super) fn watch_web_session_states_from_connection(
                 .transpose()?,
             is_today,
             is_compacting,
+            restart_when_idle,
             primary_task_id,
         })
     })
@@ -645,6 +656,7 @@ mod tests {
                     until_done_targets: None,
                     is_today: false,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
             ),
@@ -716,6 +728,7 @@ mod tests {
                     until_done_targets: None,
                     is_today: false,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
             ),
@@ -796,6 +809,7 @@ mod tests {
                 until_done_targets: None,
                 is_today: false,
                 is_compacting: false,
+                restart_when_idle: false,
                 primary_task_id: None,
             }],
         );
@@ -841,6 +855,7 @@ mod tests {
                 until_done_targets: Some(new_targets),
                 is_today: false,
                 is_compacting: false,
+                restart_when_idle: false,
                 primary_task_id: None,
             }],
         );

@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::super::store;
-use super::super::types::{Engine, Session, SessionStatus, TmuxInfo};
+use super::super::types::{Engine, Session, SessionStatus};
 use super::messages::RouteLoaders;
 #[cfg(test)]
 use crate::infra::process::SHELL_COMMANDS;
@@ -38,6 +38,7 @@ mod proposals;
 mod queued_prompts;
 mod request_fields;
 mod restart;
+pub(super) mod restart_when_idle;
 pub(super) mod resume;
 pub(super) mod rewind;
 mod runtime;
@@ -54,8 +55,10 @@ pub(super) type SessionActionLocks = KeyedMutexRegistry<String>;
 pub(super) use messages::lock_session_action;
 use permission_denied_locks::PermissionDeniedLocks;
 use proposal_answer_locks::ProposalAnswerLocks;
+pub(in crate::commands::agent::watch_web) use restart_when_idle::RestartWhenIdleRetryScheduler;
+pub(super) use restart_when_idle::spawn_restart_when_idle;
 pub(super) use resume::PendingSessionResumes;
-use runtime::LiveActionRuntime;
+pub(super) use runtime::{ActionRuntime, LiveActionRuntime};
 use support::{
     Success, load_session, load_session_start_generation, require_tmux, resolve_current_session_id,
     resolve_sessions_dir, run_blocking, send_claude_escape,
@@ -66,10 +69,12 @@ pub(super) fn live_until_done_runtime() -> Arc<dyn ActionRuntime> {
     Arc::new(LiveActionRuntime)
 }
 
-pub(super) fn router(
+pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
     message_loaders: RouteLoaders,
     resume_pending: PendingSessionResumes,
     session_action_locks: SessionActionLocks,
+    restart_retries: RestartWhenIdleRetryScheduler,
+    restart_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
 ) -> Router {
     router_with_state(ActionState {
         sessions_dir: None,
@@ -84,6 +89,8 @@ pub(super) fn router(
         resume_locks: KeyedMutexRegistry::default(),
         session_action_locks,
         resume_pending,
+        restart_retries,
+        restart_shutdown,
         process_is_alive: Arc::new(crate::infra::process::is_process_alive),
         current_peer_pid: Arc::new(|session_id| {
             crate::commands::agent::claude_registry::load_peer_connection(session_id)
@@ -105,6 +112,10 @@ fn router_with_state(state: ActionState) -> Router {
         .route("/sessions/{id}/resume", post(resume::resume_session))
         .route("/sessions/{id}/resume/retry", post(resume::retry_resume))
         .route("/sessions/{id}/restart", post(restart::restart_session))
+        .route(
+            "/sessions/{id}/restart/cancel",
+            post(restart::cancel_restart_when_idle),
+        )
         .route("/sessions/{id}/vibe", post(vibe::set_vibe))
         .route(
             "/sessions/{id}/messages",
@@ -187,6 +198,8 @@ struct ActionState {
     resume_locks: KeyedMutexRegistry<String>,
     session_action_locks: SessionActionLocks,
     resume_pending: resume::PendingSessionResumes,
+    restart_retries: RestartWhenIdleRetryScheduler,
+    restart_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
     process_is_alive: ProcessLiveness,
     current_peer_pid: CurrentPeerPidResolver,
 }
@@ -208,50 +221,6 @@ pub(super) struct CommandResult {
     pub(super) stdout: String,
     pub(super) stderr: String,
     pub(super) timed_out: bool,
-}
-
-pub(super) trait ActionRuntime: Send + Sync {
-    fn include_pending_status(&self, session: &mut Session);
-    fn resume_session(&self, session: &Session) -> Result<Option<String>>;
-    fn retry_resume(
-        &self,
-        session: &Session,
-        check_generation: &mut dyn FnMut() -> std::result::Result<bool, resume::RetryResumeError>,
-    ) -> std::result::Result<resume::RetryResumeOutcome, resume::RetryResumeError>;
-    fn send_message(&self, session: &Session, content: &str) -> Result<Option<u32>>;
-    fn execute_command(&self, cwd: &std::path::Path, command: &str) -> Result<CommandResult>;
-    fn rewind_session(
-        &self,
-        sessions_dir: &Path,
-        session: &Session,
-        message_id: &str,
-        mode: super::rewind::RewindMode,
-    ) -> Result<String>;
-    fn restart_session(&self, sessions_dir: &Path, session: &Session) -> Result<()>;
-    fn pane_current_command(&self, tmux_info: &TmuxInfo) -> Option<String>;
-    fn capture_pane(&self, tmux_info: &TmuxInfo) -> Result<String>;
-    fn send_claude_escape_if_agent_is_running(
-        &self,
-        tmux_info: &TmuxInfo,
-        current_command: &str,
-    ) -> Result<bool>;
-    fn interrupt_codex(&self, thread_id: &str) -> Result<()>;
-    fn focus(&self, tmux_info: &TmuxInfo) -> Result<()>;
-    fn close_session<'a>(
-        &'a self,
-        session: &'a Session,
-        keep_worktree: bool,
-        stop_and_close: bool,
-        close_children: Option<bool>,
-        discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
-    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
-    fn merge_pull_request<'a>(
-        &'a self,
-        owner: &'a str,
-        repo: &'a str,
-        pr_number: u64,
-        expected_head_sha: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<crate::commands::gh::WatchWebPrMergeResult>> + Send + 'a>>;
 }
 
 #[derive(Serialize)]
@@ -637,7 +606,12 @@ mod tests {
 
     pub(super) struct FakeRuntime {
         pub(super) calls: Mutex<Vec<Value>>,
+        pub(super) codex_idle: Mutex<bool>,
+        pub(super) pending_status_checks: tokio::sync::Notify,
+        pub(super) include_pending_permission_request: Mutex<bool>,
+        pub(super) restart_notifications: tokio::sync::Notify,
         message_error: Mutex<Option<String>>,
+        restart_error: Mutex<Option<String>>,
         rewind_not_available: Mutex<bool>,
         after_message: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         message_gate: Mutex<
@@ -676,7 +650,12 @@ mod tests {
         fn default() -> Self {
             Self {
                 calls: Mutex::new(Vec::new()),
+                codex_idle: Mutex::new(false),
+                pending_status_checks: tokio::sync::Notify::new(),
+                include_pending_permission_request: Mutex::new(false),
+                restart_notifications: tokio::sync::Notify::new(),
                 message_error: Mutex::new(None),
+                restart_error: Mutex::new(None),
                 rewind_not_available: Mutex::new(false),
                 after_message: Mutex::new(None),
                 message_gate: Mutex::new(None),
@@ -699,7 +678,18 @@ mod tests {
     }
 
     impl ActionRuntime for FakeRuntime {
-        fn include_pending_status(&self, _session: &mut Session) {}
+        fn include_pending_status(&self, session: &mut Session) {
+            if *self.include_pending_permission_request.lock().unwrap() {
+                session
+                    .pending_permission_agent_ids
+                    .insert("fixture-permission".to_string());
+            }
+            self.pending_status_checks.notify_one();
+        }
+
+        fn codex_thread_is_idle(&self, _session_id: &str) -> bool {
+            *self.codex_idle.lock().unwrap()
+        }
 
         fn resume_session(&self, session: &Session) -> Result<Option<String>> {
             self.calls.lock().unwrap().push(json!({
@@ -757,6 +747,19 @@ mod tests {
             if let Some(message) = self.message_error.lock().unwrap().clone() {
                 return Err(anyhow::anyhow!(message));
             }
+            if let Some(sessions_dir) = self.sessions_dir.lock().unwrap().clone()
+                && let Err(error) =
+                    store::update_session_in(&sessions_dir, &session.session_id, |stored_session| {
+                        stored_session.updated_at = Utc::now();
+                        true
+                    })
+            {
+                tracing::warn!(
+                    session_id = %session.session_id,
+                    error = %error,
+                    "fake peer delivery could not update the session timestamp"
+                );
+            }
             Ok((session.engine == Engine::Claude).then_some(4242))
         }
 
@@ -808,8 +811,36 @@ mod tests {
                 "sessionId": session.session_id,
                 "engine": session.engine,
             }));
+            self.restart_notifications.notify_one();
+            if let Some(error) = self.restart_error.lock().unwrap().clone() {
+                if let Some(sessions_dir) = self.sessions_dir.lock().unwrap().clone() {
+                    store::update_session_in(&sessions_dir, &session.session_id, |stored| {
+                        stored.status = SessionStatus::Paused;
+                        true
+                    })?;
+                }
+                return Err(anyhow::anyhow!(error));
+            }
             Ok(())
         }
+
+        fn restart_session_when_idle(
+            &self,
+            sessions_dir: &Path,
+            session: &Session,
+        ) -> Result<bool> {
+            let mut effective_session = session.clone();
+            self.include_pending_status(&mut effective_session);
+            let codex_idle = effective_session.status == SessionStatus::Paused
+                || effective_session.engine != Engine::Codex
+                || self.codex_thread_is_idle(&effective_session.session_id);
+            if !super::restart_when_idle::should_restart_when_idle(&effective_session, codex_idle) {
+                return Ok(false);
+            }
+            self.restart_session(sessions_dir, &effective_session)?;
+            Ok(true)
+        }
+
         fn pane_current_command(&self, tmux_info: &TmuxInfo) -> Option<String> {
             self.calls.lock().unwrap().push(json!({
                 "kind": "pane-command",
@@ -983,10 +1014,10 @@ mod tests {
     pub(super) struct ActionContext {
         pub(super) temp_dir: TempDir,
         pub(super) runtime: Arc<FakeRuntime>,
-        resume_updates: super::super::EnrichmentUpdates,
+        pub(super) resume_updates: super::super::EnrichmentUpdates,
         process_is_alive: Arc<Mutex<bool>>,
         current_peer_pid: Arc<Mutex<Option<u32>>>,
-        session_action_locks: SessionActionLocks,
+        pub(super) session_action_locks: SessionActionLocks,
     }
 
     impl ActionContext {
@@ -1038,6 +1069,8 @@ mod tests {
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
+                restart_retries: RestartWhenIdleRetryScheduler::default(),
+                restart_shutdown: None,
                 process_is_alive,
                 current_peer_pid,
                 message_loaders: empty_message_loaders(),
@@ -1063,6 +1096,8 @@ mod tests {
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
+                restart_retries: RestartWhenIdleRetryScheduler::default(),
+                restart_shutdown: None,
                 process_is_alive,
                 current_peer_pid,
                 message_loaders: empty_message_loaders(),
@@ -1092,6 +1127,8 @@ mod tests {
                 resume_pending: super::resume::PendingSessionResumes::new(
                     self.resume_updates.clone(),
                 ),
+                restart_retries: RestartWhenIdleRetryScheduler::default(),
+                restart_shutdown: None,
                 process_is_alive,
                 current_peer_pid,
                 message_loaders,
@@ -2554,6 +2591,7 @@ mod tests {
                     until_done_targets: None,
                     is_today: false,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: Some("sample-task".to_string()),
                 }],
                 before_revision + 1,

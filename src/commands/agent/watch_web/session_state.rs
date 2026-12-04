@@ -935,6 +935,7 @@ mod tests {
                     until_done_targets: Some(expected_targets.clone()),
                     is_today: false,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
                 true,
@@ -2084,6 +2085,7 @@ mod tests {
                     until_done_targets: Some(vec![FIXTURE_TASK_42_ID.to_owned()]),
                     is_today: false,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
                 vec![store::WatchWebQueuedPrompt {
@@ -2787,6 +2789,7 @@ mod tests {
                     until_done_targets: Some(vec![FIXTURE_TASK_42_ID.to_owned()]),
                     is_today: false,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
             ),
@@ -3397,6 +3400,7 @@ mod tests {
                     until_done_targets: None,
                     is_today: true,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
                 before_revision + 2,
@@ -3463,6 +3467,7 @@ mod tests {
                     until_done_targets: None,
                     is_today: true,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
                 before_revision + 1,
@@ -3523,6 +3528,7 @@ mod tests {
                     until_done_targets: None,
                     is_today: false,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
             ),
@@ -3541,7 +3547,7 @@ mod tests {
         let locks = super::super::actions::SessionActionLocks::default();
         let action_lock = locks.get_or_create(session_id.clone()).await;
         let action_guard = super::super::actions::lock_session_action(&locks, &session_id).await;
-        let action_router = super::super::actions::router(
+        let action_router = super::super::actions::router_with_restart_dependencies(
             super::super::messages::RouteLoaders::new(
                 |_| Ok(Vec::new()),
                 |_| Ok(Vec::new()),
@@ -3550,6 +3556,8 @@ mod tests {
             ),
             super::super::actions::PendingSessionResumes::new(EnrichmentUpdates::new()),
             locks.clone(),
+            super::super::actions::RestartWhenIdleRetryScheduler::default(),
+            None,
         );
         let app = action_router.merge(router_with_store(SessionStateStore {
             sessions_dir: Some(saved_session_dir.path().to_path_buf()),
@@ -3862,6 +3870,7 @@ mod tests {
                     until_done_targets: None,
                     is_today: false,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
             ),
@@ -3930,6 +3939,7 @@ mod tests {
             until_done_targets: None,
             is_today: false,
             is_compacting: false,
+            restart_when_idle: false,
             primary_task_id: None,
         };
         assert_eq!(
@@ -4012,6 +4022,7 @@ mod tests {
                 until_done_targets: None,
                 is_today: true,
                 is_compacting: false,
+                restart_when_idle: false,
                 primary_task_id: None,
             }]
         );

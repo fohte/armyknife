@@ -17,6 +17,9 @@ export function getCommandPaletteActions(
         : []),
       { id: 'close', label: 'Close this session' },
       ...(canRestart ? [{ id: 'restart', label: 'Restart session' }] : []),
+      ...(canRestart
+        ? [{ id: 'restart-when-idle', label: 'Restart when idle' }]
+        : []),
     ]
   }
   if (item?.type === 'command') {

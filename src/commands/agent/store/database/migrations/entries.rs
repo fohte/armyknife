@@ -21,7 +21,7 @@ impl MigrationEntry {
     }
 }
 
-pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 47] = [
+pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 48] = [
     MigrationEntry::new(
         "create_session_tables",
         "CREATE TABLE sessions (
@@ -475,5 +475,10 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 47] = [
     MigrationEntry::new(
         "repair_watch_web_until_done_schema",
         WATCH_WEB_UNTIL_DONE_REPAIR_SCHEMA,
+    ),
+    MigrationEntry::new(
+        "add_watch_web_restart_when_idle",
+        "ALTER TABLE watch_web_session_state
+         ADD COLUMN restart_when_idle INTEGER NOT NULL DEFAULT 0;",
     ),
 ];

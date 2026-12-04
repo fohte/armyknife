@@ -698,6 +698,7 @@ mod tests {
             until_done_targets: None,
             is_today: false,
             is_compacting: false,
+            restart_when_idle: false,
             primary_task_id: None,
         };
 
@@ -837,6 +838,7 @@ mod tests {
             until_done_targets: watch_web_until_done.then(|| vec!["requested-target".to_string()]),
             is_today: false,
             is_compacting: false,
+            restart_when_idle: false,
             primary_task_id: None,
         };
 

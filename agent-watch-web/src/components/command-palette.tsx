@@ -245,6 +245,17 @@ export function CommandPalette({
         }
         setActionsFor(null)
         return
+      case 'restart-when-idle':
+        if (actionsFor.type === 'session') {
+          onRestartSession({
+            type: 'restart',
+            sessionId: actionsFor.session.id,
+            mode: 'whenIdle',
+          })
+        }
+        setActionsFor(null)
+        onClose()
+        return
       case 'destination':
         activate(actionsFor)
         setActionsFor(null)

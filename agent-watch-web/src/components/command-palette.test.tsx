@@ -858,6 +858,32 @@ it('uses the server restart capability and confirms the restart with Enter', asy
   expect(onClose.mock.calls).toEqual([[]])
 })
 
+it('requests a restart when idle without opening a confirmation', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() => Promise.resolve(actionsResponse(true))),
+  )
+  const onRestartSession =
+    vi.fn<
+      NonNullable<ComponentProps<typeof CommandPalette>['onRestartSession']>
+    >()
+  renderPalette({ initialActionItemId: session.id, onRestartSession })
+  await openActionsMenu()
+
+  const restartWhenIdle = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+  ).find((item) => item.textContent === 'Restart when idle')
+  if (restartWhenIdle === undefined) {
+    throw new Error('Restart when idle action was not rendered')
+  }
+  await userEvent.click(restartWhenIdle)
+
+  expect(onRestartSession.mock.calls).toEqual([
+    [{ type: 'restart', sessionId: session.id, mode: 'whenIdle' }],
+  ])
+  expect(container.querySelector('.restart-session-confirmation')).toBeNull()
+})
+
 it('opens the highlighted session beside from the actions submenu', async () => {
   const onOpenSessionBeside = vi.fn<(id: string) => void>()
   renderPalette({ onOpenSessionBeside })

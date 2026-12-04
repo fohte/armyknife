@@ -38,7 +38,15 @@ export function requestFor(operation: SessionOperation) {
     case 'resume':
       return { path: 'resume', body: undefined }
     case 'restart':
-      return { path: 'restart', body: undefined }
+      return {
+        path: 'restart',
+        body:
+          operation.mode === undefined || operation.mode === 'immediate'
+            ? undefined
+            : { mode: operation.mode },
+      }
+    case 'restart_cancel':
+      return { path: 'restart/cancel', body: undefined }
     case 'resume_retry':
       return { path: 'resume/retry', body: undefined }
     case 'interrupt':

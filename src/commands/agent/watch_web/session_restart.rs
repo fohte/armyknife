@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
-use chrono::Utc;
+use chrono::{DateTime, Duration, Utc};
 
 use super::store;
 use crate::commands::agent::stop::StopOutcome;
@@ -10,6 +10,15 @@ use crate::commands::agent::types::{Engine, Session, SessionStatus};
 #[derive(Debug, thiserror::Error)]
 #[error("session cannot be restarted")]
 pub(in crate::commands::agent::watch_web) struct SessionNotRestartableError;
+
+pub(in crate::commands::agent::watch_web) fn stopped_restart_grace_remaining(
+    updated_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Option<std::time::Duration> {
+    (Duration::seconds(10) - now.signed_duration_since(updated_at))
+        .to_std()
+        .ok()
+}
 
 pub(super) trait Host: Send + Sync {
     fn stop_agent(&self, session: &Session) -> Result<StopOutcome>;
@@ -67,12 +76,50 @@ pub(in crate::commands::agent::watch_web) fn restart_session(
         .context("session no longer exists")?;
     ensure!(can_restart(&session), SessionNotRestartableError);
     ensure!(
+        restart_session_locked(sessions_dir, &session, host, false, None)?,
+        SessionNotRestartableError
+    );
+    Ok(())
+}
+
+pub(super) fn restart_session_when_idle(
+    sessions_dir: &Path,
+    session: &Session,
+    host: &dyn Host,
+    is_idle: impl FnOnce(&Session) -> bool,
+) -> Result<bool> {
+    let _wake_lock = store::lock_session_for_wake(sessions_dir, &session.session_id)?;
+    let Some(session) = store::load_session_from(sessions_dir, &session.session_id)? else {
+        return Ok(false);
+    };
+    if !can_restart(&session) || !is_idle_in_store(&session) || !is_idle(&session) {
+        return Ok(false);
+    }
+    restart_session_locked(sessions_dir, &session, host, true, Some(session.updated_at))
+}
+
+fn restart_session_locked(
+    sessions_dir: &Path,
+    session: &Session,
+    host: &dyn Host,
+    require_idle: bool,
+    expected_updated_at: Option<DateTime<Utc>>,
+) -> Result<bool> {
+    ensure!(
         session.cwd.is_dir(),
         "session working directory does not exist: {}",
         session.cwd.display()
     );
 
-    let session = mark_restart_started(sessions_dir, &session.session_id)?;
+    let Some(session) = mark_restart_started(
+        sessions_dir,
+        &session.session_id,
+        require_idle,
+        expected_updated_at,
+    )?
+    else {
+        return Ok(false);
+    };
     let stop_outcome = match host.stop_agent(&session) {
         Ok(outcome) => outcome,
         Err(error) => {
@@ -95,13 +142,24 @@ pub(in crate::commands::agent::watch_web) fn restart_session(
         }
         return Err(error);
     }
-    host.respawn_session(&session, stop_outcome)
+    host.respawn_session(&session, stop_outcome)?;
+    Ok(true)
 }
 
-fn mark_restart_started(sessions_dir: &Path, session_id: &str) -> Result<Session> {
+fn mark_restart_started(
+    sessions_dir: &Path,
+    session_id: &str,
+    require_idle: bool,
+    expected_updated_at: Option<DateTime<Utc>>,
+) -> Result<Option<Session>> {
     let mut marked_session = None;
     store::update_session_in(sessions_dir, session_id, |session| {
-        if !can_restart(session) {
+        if !can_restart(session)
+            || (require_idle
+                && (!is_idle_in_store(session)
+                    || (session.status == SessionStatus::Stopped
+                        && expected_updated_at.as_ref() != Some(&session.updated_at))))
+        {
             return false;
         }
         session.sweep_signaled = true;
@@ -109,7 +167,15 @@ fn mark_restart_started(sessions_dir: &Path, session_id: &str) -> Result<Session
         marked_session = Some(session.clone());
         true
     })?;
-    marked_session.ok_or_else(|| anyhow::Error::new(SessionNotRestartableError))
+    Ok(marked_session)
+}
+
+pub(in crate::commands::agent::watch_web) fn is_idle_in_store(session: &Session) -> bool {
+    matches!(
+        session.status,
+        SessionStatus::Stopped | SessionStatus::Paused
+    ) && !session.has_pending_bg_tasks()
+        && !session.has_pending_permission_requests()
 }
 
 fn clear_restart_marker(sessions_dir: &Path, session_id: &str) -> Result<()> {
@@ -249,6 +315,159 @@ mod tests {
                 SessionStatus::Paused,
                 false,
             ),
+        );
+    }
+
+    #[rstest]
+    fn deferred_restart_rechecks_status_after_acquiring_the_wake_lock(
+        restart_fixture: (TempDir, Session),
+    ) {
+        let (directory, stale_session) = restart_fixture;
+        let sessions_dir = directory.path().join("sessions");
+        let mut current_session = stale_session.clone();
+        current_session.status = SessionStatus::Running;
+        store::save_session_to(&sessions_dir, &current_session).unwrap();
+        let host = FakeHost {
+            calls: Mutex::new(Vec::new()),
+            failure_point: None,
+            stop_outcome: StopOutcome::Stopped,
+        };
+
+        let result = restart_session_when_idle(&sessions_dir, &stale_session, &host, |_| true);
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                host.calls.into_inner().unwrap(),
+                store::load_session_from(&sessions_dir, &stale_session.session_id)
+                    .unwrap()
+                    .unwrap()
+                    .status,
+            ),
+            (Ok(false), Vec::new(), SessionStatus::Running),
+        );
+    }
+
+    #[rstest]
+    #[case::stop(
+        FailurePoint::Stop,
+        "agent stop failed",
+        vec!["stop"],
+        SessionStatus::Stopped,
+    )]
+    #[case::respawn(
+        FailurePoint::Respawn,
+        "pane respawn failed",
+        vec!["stop", "respawn:Stopped:a agent resume fixture-session --engine claude"],
+        SessionStatus::Paused,
+    )]
+    fn deferred_restart_only_pauses_after_stopping_the_agent(
+        restart_fixture: (TempDir, Session),
+        #[case] failure_point: FailurePoint,
+        #[case] expected_error: &str,
+        #[case] expected_calls: Vec<&str>,
+        #[case] expected_status: SessionStatus,
+    ) {
+        let (directory, mut session) = restart_fixture;
+        let sessions_dir = directory.path().join("sessions");
+        session.status = SessionStatus::Stopped;
+        store::save_session_to(&sessions_dir, &session).unwrap();
+        let host = FakeHost {
+            calls: Mutex::new(Vec::new()),
+            failure_point: Some(failure_point),
+            stop_outcome: StopOutcome::Stopped,
+        };
+
+        let result = restart_session_when_idle(&sessions_dir, &session, &host, |_| true)
+            .map_err(|error| error.to_string());
+        let failed = store::load_session_from(&sessions_dir, &session.session_id)
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(
+            (
+                result,
+                host.calls.into_inner().unwrap(),
+                failed.status,
+                failed.sweep_signaled,
+            ),
+            (
+                Err(expected_error.to_owned()),
+                expected_calls
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>(),
+                expected_status,
+                false,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn paused_session_restarts_immediately_when_idle(restart_fixture: (TempDir, Session)) {
+        let (directory, mut session) = restart_fixture;
+        let sessions_dir = directory.path().join("sessions");
+        session.status = SessionStatus::Paused;
+        store::save_session_to(&sessions_dir, &session).unwrap();
+        let host = FakeHost {
+            calls: Mutex::new(Vec::new()),
+            failure_point: None,
+            stop_outcome: StopOutcome::NotStopped,
+        };
+
+        let result = restart_session_when_idle(&sessions_dir, &session, &host, |_| true)
+            .map_err(|error| error.to_string());
+
+        assert_eq!(
+            (
+                result,
+                host.calls.into_inner().unwrap(),
+                store::load_session_from(&sessions_dir, &session.session_id)
+                    .unwrap()
+                    .unwrap()
+                    .status,
+            ),
+            (
+                Ok(true),
+                vec![
+                    "stop".to_string(),
+                    "respawn:NotStopped:a agent resume fixture-session --engine claude".to_string(),
+                ],
+                SessionStatus::Paused,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn paused_session_waits_for_pending_background_and_permission_work(
+        restart_fixture: (TempDir, Session),
+    ) {
+        let (directory, mut session) = restart_fixture;
+        let sessions_dir = directory.path().join("sessions");
+        session.status = SessionStatus::Paused;
+        session.pending_agent_task_ids =
+            std::collections::BTreeSet::from(["fixture-subagent".to_string()]);
+        session.pending_permission_agent_ids =
+            std::collections::BTreeSet::from(["fixture-agent".to_string()]);
+        store::save_session_to(&sessions_dir, &session).unwrap();
+        let host = FakeHost {
+            calls: Mutex::new(Vec::new()),
+            failure_point: None,
+            stop_outcome: StopOutcome::Stopped,
+        };
+
+        let result = restart_session_when_idle(&sessions_dir, &session, &host, |_| true);
+
+        assert_eq!(
+            (
+                result.unwrap(),
+                host.calls.into_inner().unwrap(),
+                store::load_session_from(&sessions_dir, &session.session_id)
+                    .unwrap()
+                    .unwrap()
+                    .status,
+            ),
+            (false, Vec::new(), SessionStatus::Paused),
         );
     }
 
