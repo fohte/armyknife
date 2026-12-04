@@ -1,4 +1,7 @@
 use std::collections::HashSet;
+use std::fs;
+use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
@@ -15,7 +18,8 @@ use super::{
     current_time_millis, read_state, remove_state, with_lock, write_state,
 };
 use crate::infra::process::{
-    is_process_alive, process_start_time, process_start_time_matches, wait_for_process_exit_event,
+    is_process_alive, process_start_time, process_start_time_matches, send_signal_to_process,
+    wait_for_process_exit_event,
 };
 use crate::shared::dirs;
 use crate::shared::run_journal;
@@ -23,7 +27,7 @@ use crate::shared::update::judgment::judge_rollback;
 use crate::shared::update::versions::{install_location, versions_dir};
 use analysis::{
     ActiveRun, active_runs, failure_for_run, is_resident_command, merge_previous_errors,
-    observations,
+    observations, process_matches_run,
 };
 
 const HUNG_COMMAND_TIMEOUT_MS: u128 = 30 * 60 * 1_000;
@@ -34,6 +38,12 @@ const EXIT_WAIT: Duration = Duration::from_secs(5);
 struct RunKey {
     pid: u32,
     started_at_ms: u128,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct JournalFileIdentity {
+    device: u64,
+    inode: u64,
 }
 
 enum GuardWake {
@@ -84,11 +94,13 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
     }
 
     let (sender, receiver) = mpsc::channel();
-    let _watcher = journal_watcher(state_dir, &location.executable, sender.clone())?;
+    let mut watcher = journal_watcher(state_dir, &location.executable, sender.clone())?;
     let journal_path = state_dir.join("run-journal.jsonl");
+    let mut watched_journal_identity = None;
     let mut watched_pids = HashSet::new();
     let mut exited_runs = HashSet::new();
     loop {
+        refresh_journal_watch(&mut watcher, &journal_path, &mut watched_journal_identity)?;
         let Some(mut current) = with_lock(state_dir, || read_state(state_dir))? else {
             return Ok(());
         };
@@ -124,26 +136,38 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
                 pid: run.pid,
                 started_at_ms: run.started_at_ms,
             };
+            let Some(expected_process_start_time) = run.process_start_time.as_deref() else {
+                tracing::warn!(pid = run.pid, command = %run.command, "run journal has no process identity; skipping process monitoring");
+                continue;
+            };
             let process_start = process_start_time(run.pid);
-            let is_alive = !exited_runs.contains(&key) && is_process_alive(run.pid);
-            if let Some(failure) =
-                failure_for_run(run, is_alive, current_time_millis(), process_start)
-            {
+            let is_alive = !exited_runs.contains(&key)
+                && process_matches_run(run, process_start.as_deref())
+                && is_process_alive(run.pid);
+            if let Some(failure) = failure_for_run(
+                run,
+                is_alive,
+                current_time_millis(),
+                Some(expected_process_start_time.to_owned()),
+            ) {
                 persist_observation(state_dir, &state, failure)?;
                 continue;
             }
             if watched_pids.insert(key) {
                 let sender = sender.clone();
-                thread::spawn(move || match wait_for_process_exit_event(key.pid, None) {
-                    Ok(true) => {
-                        let _ = sender.send(GuardWake::ProcessExited(key));
-                    }
-                    Ok(false) => {}
-                    Err(error) => {
-                        let _ = sender.send(GuardWake::WatchError(format!(
-                            "could not watch process {}: {error}",
-                            key.pid
-                        )));
+                let process_start_time = expected_process_start_time.to_owned();
+                thread::spawn(move || {
+                    match wait_for_process_exit_event(key.pid, Some(&process_start_time), None) {
+                        Ok(true) => {
+                            let _ = sender.send(GuardWake::ProcessExited(key));
+                        }
+                        Ok(false) => {}
+                        Err(error) => {
+                            let _ = sender.send(GuardWake::WatchError(format!(
+                                "could not watch process {}: {error}",
+                                key.pid
+                            )));
+                        }
                     }
                 });
             }
@@ -153,12 +177,6 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
         if !same_tracking_window(&state, &current) {
             return Ok(());
         }
-        let entries = run_journal::read_rollback_entries(
-            &journal_path,
-            &current.bad_version,
-            &current.previous_version,
-            current.activated_at_ms,
-        )?;
         let observations = observations(&current.observed_failures);
         let judgment = judge_rollback(
             &current.bad_version,
@@ -240,6 +258,28 @@ fn journal_watcher(
         }
     }
     Ok(watcher)
+}
+
+fn refresh_journal_watch(
+    watcher: &mut RecommendedWatcher,
+    journal_path: &Path,
+    watched_identity: &mut Option<JournalFileIdentity>,
+) -> Result<()> {
+    let identity = match fs::metadata(journal_path) {
+        Ok(metadata) => Some(JournalFileIdentity {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        }),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error).context("failed to inspect the run journal"),
+    };
+    if identity != *watched_identity {
+        if identity.is_some() {
+            watcher.watch(journal_path, RecursiveMode::NonRecursive)?;
+        }
+        *watched_identity = identity;
+    }
+    Ok(())
 }
 
 fn persist_observation(
@@ -382,39 +422,73 @@ fn rollback_outcome(
 }
 
 fn stop_hung_process(pid: u32, expected_start: Option<&str>) -> Result<()> {
+    stop_hung_process_with(pid, expected_start, &SystemProcessControl)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProcessSignal {
+    Terminate,
+    Kill,
+}
+
+trait ProcessControl {
+    fn start_time_matches(&self, pid: u32, expected_start: &str) -> bool;
+    fn send_signal(&self, pid: u32, expected_start: &str, signal: ProcessSignal) -> Result<bool>;
+    fn wait_for_exit(&self, pid: u32, expected_start: &str, timeout: Duration) -> Result<bool>;
+}
+
+struct SystemProcessControl;
+
+impl ProcessControl for SystemProcessControl {
+    fn start_time_matches(&self, pid: u32, expected_start: &str) -> bool {
+        process_start_time_matches(pid, expected_start)
+    }
+
+    fn send_signal(&self, pid: u32, expected_start: &str, signal: ProcessSignal) -> Result<bool> {
+        #[cfg(unix)]
+        let signal = match signal {
+            ProcessSignal::Terminate => libc::SIGTERM,
+            ProcessSignal::Kill => libc::SIGKILL,
+        };
+        #[cfg(not(unix))]
+        let signal = {
+            let _ = signal;
+            anyhow::bail!("process signaling is not supported on this platform");
+        };
+        send_signal_to_process(pid, expected_start, signal)
+            .context("failed to signal the hung process")
+    }
+
+    fn wait_for_exit(&self, pid: u32, expected_start: &str, timeout: Duration) -> Result<bool> {
+        wait_for_process_exit_event(pid, Some(expected_start), Some(timeout))
+            .context("failed to wait for the hung process to exit")
+    }
+}
+
+fn stop_hung_process_with(
+    pid: u32,
+    expected_start: Option<&str>,
+    control: &impl ProcessControl,
+) -> Result<()> {
     let Some(expected_start) = expected_start else {
         anyhow::bail!("process {pid} has no recorded start identity");
     };
-    if !process_start_time_matches(pid, expected_start) {
+    if !control.start_time_matches(pid, expected_start) {
         return Ok(());
     }
-    #[cfg(unix)]
-    {
-        // SAFETY: SIGTERM is sent only to the PID identified by the bad-version journal.
-        if unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) } == -1 {
-            let error = std::io::Error::last_os_error();
-            if error.raw_os_error() != Some(libc::ESRCH) {
-                return Err(error).context("failed to send SIGTERM to hung process");
-            }
-        }
-    }
-    if wait_for_process_exit_event(pid, Some(TERMINATE_WAIT))? {
+    if !control.send_signal(pid, expected_start, ProcessSignal::Terminate)? {
         return Ok(());
     }
-    if !process_start_time_matches(pid, expected_start) {
+    if control.wait_for_exit(pid, expected_start, TERMINATE_WAIT)? {
         return Ok(());
     }
-    #[cfg(unix)]
-    {
-        // SAFETY: this is the same journal-observed PID after its bounded graceful stop wait.
-        if unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) } == -1 {
-            let error = std::io::Error::last_os_error();
-            if error.raw_os_error() != Some(libc::ESRCH) {
-                return Err(error).context("failed to send SIGKILL to hung process");
-            }
-        }
+    if !control.start_time_matches(pid, expected_start) {
+        return Ok(());
     }
-    if !wait_for_process_exit_event(pid, Some(EXIT_WAIT))? {
+    if !control.send_signal(pid, expected_start, ProcessSignal::Kill)? {
+        return Ok(());
+    }
+    if !control.wait_for_exit(pid, expected_start, EXIT_WAIT)? {
         anyhow::bail!("hung process {pid} did not exit after SIGKILL");
     }
     Ok(())
@@ -431,15 +505,25 @@ fn failure_reason_label(reason: crate::shared::update::FailureReason) -> &'stati
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::collections::BTreeSet;
+    use std::collections::VecDeque;
+    use std::fs::{self, OpenOptions};
+    use std::io::Write;
+    use std::sync::mpsc;
+    use std::time::Duration;
 
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
-    use super::super::{GuardState, read_state, with_lock, write_state};
+    use super::super::{
+        GuardState, ObservedFailureRecord, ObservedFailureRecordKind, read_state, with_lock,
+        write_state,
+    };
     use super::{
-        ActiveRun, ObservedFailureRecordKind, active_runs, failure_for_run, is_resident_command,
-        merge_previous_errors, rollback_outcome, state_is_active_at,
+        ActiveRun, EXIT_WAIT, GuardWake, ProcessControl, ProcessSignal, TERMINATE_WAIT,
+        active_runs, failure_for_run, is_resident_command, journal_watcher, merge_previous_errors,
+        refresh_journal_watch, rollback_outcome, state_is_active_at, stop_hung_process_with,
     };
     use crate::shared::run_journal::{JournalEvent, JournalResult, RunJournalEntry};
 
@@ -458,7 +542,66 @@ mod tests {
             last_error: None,
             guard_pid: None,
             guard_process_start_time: None,
+            guard_supported: Some(true),
         }
+    }
+
+    #[test]
+    fn watches_journal_appends_and_reopens_after_rotation(directory: TempDir) {
+        let journal_path = directory.path().join("run-journal.jsonl");
+        let (sender, receiver) = mpsc::channel();
+        let mut watcher =
+            journal_watcher(directory.path(), &directory.path().join("a"), sender).unwrap();
+        let mut watched_identity = None;
+        refresh_journal_watch(&mut watcher, &journal_path, &mut watched_identity).unwrap();
+
+        fs::write(&journal_path, "initial\n").unwrap();
+        assert_eq!(
+            receiver
+                .recv_timeout(Duration::from_secs(2))
+                .map(|event| matches!(event, GuardWake::Journal))
+                .map_err(|_| "journal creation was not observed"),
+            Ok(true),
+        );
+        refresh_journal_watch(&mut watcher, &journal_path, &mut watched_identity).unwrap();
+        while receiver.try_recv().is_ok() {}
+
+        let mut journal = OpenOptions::new().append(true).open(&journal_path).unwrap();
+        journal.write_all(b"appended\n").unwrap();
+        drop(journal);
+
+        assert_eq!(
+            receiver
+                .recv_timeout(Duration::from_secs(2))
+                .map(|event| matches!(event, GuardWake::Journal))
+                .map_err(|_| "journal append was not observed"),
+            Ok(true),
+        );
+
+        let rotated_path = directory.path().join("run-journal.old");
+        fs::rename(&journal_path, rotated_path).unwrap();
+        fs::write(&journal_path, "rotated\n").unwrap();
+        assert_eq!(
+            receiver
+                .recv_timeout(Duration::from_secs(2))
+                .map(|event| matches!(event, GuardWake::Journal))
+                .map_err(|_| "journal rotation was not observed"),
+            Ok(true),
+        );
+        refresh_journal_watch(&mut watcher, &journal_path, &mut watched_identity).unwrap();
+        while receiver.try_recv().is_ok() {}
+
+        let mut journal = OpenOptions::new().append(true).open(&journal_path).unwrap();
+        journal.write_all(b"after rotation\n").unwrap();
+        drop(journal);
+
+        assert_eq!(
+            receiver
+                .recv_timeout(Duration::from_secs(2))
+                .map(|event| matches!(event, GuardWake::Journal))
+                .map_err(|_| "rotated journal append was not observed"),
+            Ok(true),
+        );
     }
 
     fn entry(event: JournalEvent, pid: u32, timestamp_ms: u128) -> RunJournalEntry {
@@ -474,6 +617,7 @@ mod tests {
             error_fingerprint: None,
             is_network_error: None,
             signal: None,
+            process_start_time: Some("fixture-process-start".to_owned()),
         }
     }
 
@@ -482,19 +626,24 @@ mod tests {
         vec![entry(JournalEvent::Start, 17, 1), entry(JournalEvent::Finish, 17, 2)],
         Vec::new()
     )]
-    #[case::abnormal_exit(vec![entry(JournalEvent::Start, 18, 1)], vec![18])]
-    #[case::handoff(vec![entry(JournalEvent::Start, 19, 1), entry(JournalEvent::Handoff, 19, 2)], Vec::new())]
+    #[case::abnormal_exit(
+        vec![entry(JournalEvent::Start, 18, 1)],
+        vec![ActiveRun {
+            pid: 18,
+            command: "fixture inspect".to_owned(),
+            started_at_ms: 1,
+            process_start_time: Some("fixture-process-start".to_owned()),
+        }]
+    )]
+    #[case::handoff(
+        vec![entry(JournalEvent::Start, 19, 1), entry(JournalEvent::Handoff, 19, 2)],
+        Vec::new()
+    )]
     fn finds_only_unfinished_runs(
         #[case] entries: Vec<RunJournalEntry>,
-        #[case] expected_pids: Vec<u32>,
+        #[case] expected_runs: Vec<ActiveRun>,
     ) {
-        assert_eq!(
-            active_runs(&entries, "9.8.7")
-                .into_iter()
-                .map(|run| run.pid)
-                .collect::<Vec<_>>(),
-            expected_pids,
-        );
+        assert_eq!(active_runs(&entries, "9.8.7"), expected_runs);
     }
 
     #[rstest]
@@ -513,6 +662,7 @@ mod tests {
             pid: 19,
             command: command.to_owned(),
             started_at_ms: 1_000,
+            process_start_time: Some("fixture-process-start".to_owned()),
         };
         assert_eq!(
             failure_for_run(
@@ -520,9 +670,16 @@ mod tests {
                 is_alive,
                 run.started_at_ms + elapsed_ms,
                 Some("fixture-process-start".to_owned()),
-            )
-            .map(|failure| failure.kind),
-            expected_kind,
+            ),
+            expected_kind.map(|kind| ObservedFailureRecord {
+                pid: 19,
+                command: command.to_owned(),
+                started_at_ms: 1_000,
+                timestamp_ms: 1_000 + elapsed_ms,
+                kind,
+                process_start_time: (kind == ObservedFailureRecordKind::Hung)
+                    .then(|| "fixture-process-start".to_owned()),
+            }),
         );
     }
 
@@ -615,6 +772,145 @@ mod tests {
                 manual_action,
                 detail.to_owned(),
             )),
+        );
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum ProcessCall {
+        Match {
+            pid: u32,
+            start: String,
+        },
+        Signal {
+            pid: u32,
+            start: String,
+            signal: ProcessSignal,
+        },
+        Wait {
+            pid: u32,
+            start: String,
+            timeout: std::time::Duration,
+        },
+    }
+
+    #[derive(Default)]
+    struct MockProcessControl {
+        identity_matches: RefCell<VecDeque<bool>>,
+        signals: RefCell<VecDeque<Result<bool, &'static str>>>,
+        waits: RefCell<VecDeque<Result<bool, &'static str>>>,
+        calls: RefCell<Vec<ProcessCall>>,
+    }
+
+    impl ProcessControl for MockProcessControl {
+        fn start_time_matches(&self, pid: u32, expected_start: &str) -> bool {
+            self.calls.borrow_mut().push(ProcessCall::Match {
+                pid,
+                start: expected_start.to_owned(),
+            });
+            self.identity_matches
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or(true)
+        }
+
+        fn send_signal(
+            &self,
+            pid: u32,
+            expected_start: &str,
+            signal: ProcessSignal,
+        ) -> anyhow::Result<bool> {
+            self.calls.borrow_mut().push(ProcessCall::Signal {
+                pid,
+                start: expected_start.to_owned(),
+                signal,
+            });
+            self.signals
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or(Ok(true))
+                .map_err(anyhow::Error::msg)
+        }
+
+        fn wait_for_exit(
+            &self,
+            pid: u32,
+            expected_start: &str,
+            timeout: std::time::Duration,
+        ) -> anyhow::Result<bool> {
+            self.calls.borrow_mut().push(ProcessCall::Wait {
+                pid,
+                start: expected_start.to_owned(),
+                timeout,
+            });
+            self.waits
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or(Ok(true))
+                .map_err(anyhow::Error::msg)
+        }
+    }
+
+    #[rstest]
+    #[case::pid_reused(vec![false], vec![], vec![], Ok(()), vec![ProcessCall::Match { pid: 19, start: "fixture-process-start".to_owned() }])]
+    #[case::graceful_exit(
+        vec![true],
+        vec![Ok(true)],
+        vec![Ok(true)],
+        Ok(()),
+        vec![
+            ProcessCall::Match { pid: 19, start: "fixture-process-start".to_owned() },
+            ProcessCall::Signal { pid: 19, start: "fixture-process-start".to_owned(), signal: ProcessSignal::Terminate },
+            ProcessCall::Wait { pid: 19, start: "fixture-process-start".to_owned(), timeout: TERMINATE_WAIT },
+        ]
+    )]
+    #[case::forced_exit(
+        vec![true, true],
+        vec![Ok(true), Ok(true)],
+        vec![Ok(false), Ok(true)],
+        Ok(()),
+        vec![
+            ProcessCall::Match { pid: 19, start: "fixture-process-start".to_owned() },
+            ProcessCall::Signal { pid: 19, start: "fixture-process-start".to_owned(), signal: ProcessSignal::Terminate },
+            ProcessCall::Wait { pid: 19, start: "fixture-process-start".to_owned(), timeout: TERMINATE_WAIT },
+            ProcessCall::Match { pid: 19, start: "fixture-process-start".to_owned() },
+            ProcessCall::Signal { pid: 19, start: "fixture-process-start".to_owned(), signal: ProcessSignal::Kill },
+            ProcessCall::Wait { pid: 19, start: "fixture-process-start".to_owned(), timeout: EXIT_WAIT },
+        ]
+    )]
+    #[case::kill_timeout(
+        vec![true, true],
+        vec![Ok(true), Ok(true)],
+        vec![Ok(false), Ok(false)],
+        Err("hung process 19 did not exit after SIGKILL".to_owned()),
+        vec![
+            ProcessCall::Match { pid: 19, start: "fixture-process-start".to_owned() },
+            ProcessCall::Signal { pid: 19, start: "fixture-process-start".to_owned(), signal: ProcessSignal::Terminate },
+            ProcessCall::Wait { pid: 19, start: "fixture-process-start".to_owned(), timeout: TERMINATE_WAIT },
+            ProcessCall::Match { pid: 19, start: "fixture-process-start".to_owned() },
+            ProcessCall::Signal { pid: 19, start: "fixture-process-start".to_owned(), signal: ProcessSignal::Kill },
+            ProcessCall::Wait { pid: 19, start: "fixture-process-start".to_owned(), timeout: EXIT_WAIT },
+        ]
+    )]
+    fn stops_only_the_recorded_hung_process(
+        #[case] identities: Vec<bool>,
+        #[case] signals: Vec<Result<bool, &'static str>>,
+        #[case] waits: Vec<Result<bool, &'static str>>,
+        #[case] expected_result: Result<(), String>,
+        #[case] expected_calls: Vec<ProcessCall>,
+    ) {
+        let control = MockProcessControl {
+            identity_matches: RefCell::new(identities.into()),
+            signals: RefCell::new(signals.into()),
+            waits: RefCell::new(waits.into()),
+            calls: RefCell::new(Vec::new()),
+        };
+
+        let result = stop_hung_process_with(19, Some("fixture-process-start"), &control)
+            .map_err(|error| error.to_string());
+
+        assert_eq!(
+            (result, control.calls.borrow().clone()),
+            (expected_result, expected_calls)
         );
     }
 }

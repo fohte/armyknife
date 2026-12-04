@@ -34,6 +34,7 @@ struct RunMetadata {
     command: String,
     version: String,
     journal_path: PathBuf,
+    process_start_time: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -68,6 +69,8 @@ pub struct RunJournalEntry {
     pub error_fingerprint: Option<String>,
     pub is_network_error: Option<bool>,
     pub signal: Option<i32>,
+    #[serde(default)]
+    pub process_start_time: Option<String>,
 }
 
 /// Reads supported records written by one armyknife version.
@@ -131,6 +134,7 @@ fn start_with_config(
         command: command.to_owned(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         journal_path,
+        process_start_time: crate::infra::process::process_start_time(std::process::id()),
     };
 
     let Ok(mut active_run) = active_run.lock() else {
@@ -461,6 +465,15 @@ mod tests {
             entry.insert("pid".to_owned(), json!(0));
             entry.insert("timestamp_ms".to_owned(), json!(0));
             entry.insert("version".to_owned(), json!("<version>"));
+            if entry
+                .get("process_start_time")
+                .is_some_and(Value::is_string)
+            {
+                entry.insert(
+                    "process_start_time".to_owned(),
+                    json!("<process-start-time>"),
+                );
+            }
         }
         entries
     }
@@ -533,6 +546,7 @@ mod tests {
                     "error_fingerprint": null,
                     "is_network_error": null,
                     "signal": null,
+                    "process_start_time": "<process-start-time>",
                 }),
                 json!({
                     "schema_version": 1,
@@ -546,6 +560,7 @@ mod tests {
                     "error_fingerprint": "request failed <number> at <path>",
                     "is_network_error": false,
                     "signal": null,
+                    "process_start_time": "<process-start-time>",
                 }),
             ],
         );
@@ -572,6 +587,7 @@ mod tests {
                     "error_fingerprint": null,
                     "is_network_error": null,
                     "signal": null,
+                    "process_start_time": "<process-start-time>",
                 }),
                 json!({
                     "schema_version": 1,
@@ -585,6 +601,7 @@ mod tests {
                     "error_fingerprint": "failure ",
                     "is_network_error": false,
                     "signal": null,
+                    "process_start_time": "<process-start-time>",
                 }),
             ],
         );
@@ -618,6 +635,7 @@ mod tests {
                     "error_fingerprint": null,
                     "is_network_error": null,
                     "signal": null,
+                    "process_start_time": "<process-start-time>",
                 }),
                 json!({
                     "schema_version": 1,
@@ -631,6 +649,7 @@ mod tests {
                     "error_fingerprint": null,
                     "is_network_error": false,
                     "signal": null,
+                    "process_start_time": "<process-start-time>",
                 }),
             ],
         );
@@ -655,6 +674,7 @@ mod tests {
                     "error_fingerprint": null,
                     "is_network_error": null,
                     "signal": null,
+                    "process_start_time": "<process-start-time>",
                 }),
                 json!({
                     "schema_version": 1,
@@ -668,6 +688,7 @@ mod tests {
                     "error_fingerprint": "sample panic",
                     "is_network_error": false,
                     "signal": null,
+                    "process_start_time": "<process-start-time>",
                 }),
             ],
         );
@@ -697,6 +718,7 @@ mod tests {
                     "error_fingerprint": null,
                     "is_network_error": null,
                     "signal": null,
+                    "process_start_time": "<process-start-time>",
                 }),
                 json!({
                     "schema_version": 1,
@@ -710,6 +732,7 @@ mod tests {
                     "error_fingerprint": null,
                     "is_network_error": false,
                     "signal": null,
+                    "process_start_time": "<process-start-time>",
                 }),
                 json!({
                     "schema_version": 1,
@@ -752,6 +775,7 @@ mod tests {
                     "error_fingerprint": null,
                     "is_network_error": null,
                     "signal": null,
+                    "process_start_time": "<process-start-time>",
                 }),
                 json!({
                     "schema_version": 1,
@@ -765,6 +789,7 @@ mod tests {
                     "error_fingerprint": null,
                     "is_network_error": false,
                     "signal": null,
+                    "process_start_time": "<process-start-time>",
                 }),
             ],
         );
@@ -799,6 +824,7 @@ mod tests {
                     "error_fingerprint": null,
                     "is_network_error": null,
                     "signal": null,
+                    "process_start_time": "<process-start-time>",
                 }),
                 json!({
                     "schema_version": 1,
@@ -812,6 +838,7 @@ mod tests {
                     "error_fingerprint": null,
                     "is_network_error": false,
                     "signal": signal,
+                    "process_start_time": "<process-start-time>",
                 }),
             ],
         );

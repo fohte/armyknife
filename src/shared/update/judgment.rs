@@ -267,6 +267,7 @@ mod tests {
             error_fingerprint: fingerprint.map(str::to_owned),
             is_network_error,
             signal: None,
+            process_start_time: None,
         }
     }
 

@@ -235,6 +235,7 @@ mod tests {
                 error_fingerprint: Some("synthetic failure".to_owned()),
                 is_network_error: Some(false),
                 signal: None,
+                process_start_time: None,
             }],
         );
     }
@@ -269,6 +270,7 @@ mod tests {
                 error_fingerprint: Some("current failure".to_owned()),
                 is_network_error: Some(false),
                 signal: None,
+                process_start_time: None,
             }],
         );
     }

@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use thiserror::Error;
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::infra::process::wait_for_process_exit_event;
+
 pub(super) const SELF_CHECK_TIMEOUT: Duration = Duration::from_secs(120);
 pub(super) const PROCESS_TERMINATION_WAIT: Duration = Duration::from_secs(1);
 const PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -68,16 +71,7 @@ fn self_check_output(binary: &Path) -> Result<Output> {
             )
         })?;
     let started_at = Instant::now();
-    let outcome = wait_for_child_with(
-        &mut child,
-        SELF_CHECK_TIMEOUT,
-        PROCESS_TERMINATION_WAIT,
-        || started_at.elapsed(),
-        |child: &mut Child| child.try_wait(),
-        |child: &mut Child| child.kill(),
-        std::thread::sleep,
-    )
-    .map_err(|error| {
+    let outcome = wait_for_child(&mut child, started_at).map_err(|error| {
         rejection(
             binary,
             format!("could not wait for `doctor --self-check`: {error}"),
@@ -134,6 +128,65 @@ pub(super) enum ChildWaitOutcome<T> {
     },
 }
 
+fn wait_for_child(
+    child: &mut Child,
+    started_at: Instant,
+) -> io::Result<ChildWaitOutcome<std::process::ExitStatus>> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let _ = started_at;
+        wait_for_child_with_events(
+            child,
+            SELF_CHECK_TIMEOUT,
+            PROCESS_TERMINATION_WAIT,
+            |child, timeout| wait_for_process_exit_event(child.id(), None, Some(timeout)),
+            Child::kill,
+            Child::wait,
+        )
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        wait_for_child_with(
+            child,
+            SELF_CHECK_TIMEOUT,
+            PROCESS_TERMINATION_WAIT,
+            || started_at.elapsed(),
+            Child::try_wait,
+            Child::kill,
+            std::thread::sleep,
+        )
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn wait_for_child_with_events<P, T, W, K, R>(
+    process: &mut P,
+    timeout: Duration,
+    termination_wait: Duration,
+    mut wait_for_exit: W,
+    mut terminate: K,
+    mut reap: R,
+) -> io::Result<ChildWaitOutcome<T>>
+where
+    W: FnMut(&mut P, Duration) -> io::Result<bool>,
+    K: FnMut(&mut P) -> io::Result<()>,
+    R: FnMut(&mut P) -> io::Result<T>,
+{
+    if wait_for_exit(process, timeout)? {
+        return Ok(ChildWaitOutcome::Exited(reap(process)?));
+    }
+
+    let termination = terminate(process).map_err(|error| error.to_string());
+    let exit_status = wait_for_exit(process, termination_wait)?
+        .then(|| reap(process))
+        .transpose()?;
+    Ok(ChildWaitOutcome::TimedOut {
+        termination,
+        exit_status,
+    })
+}
+
+#[cfg(any(not(any(target_os = "linux", target_os = "macos")), test))]
 pub(super) fn wait_for_child_with<P, T, N, W, K, S>(
     process: &mut P,
     timeout: Duration,
@@ -264,7 +317,7 @@ mod tests {
 
     use super::{
         ChildWaitOutcome, is_self_check_unsupported_result, should_skip_self_check,
-        validate_self_check_result, wait_for_child_with,
+        validate_self_check_result, wait_for_child_with, wait_for_child_with_events,
     };
     use std::cell::Cell;
     use std::time::Duration;
@@ -350,6 +403,105 @@ mod tests {
                 }),
                 true,
                 Duration::from_millis(1_100),
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::already_exited(
+        vec![true],
+        Ok(()),
+        Ok(ChildWaitOutcome::Exited(23)),
+        false,
+        1,
+        vec![Duration::from_secs(120)],
+    )]
+    #[case::terminated_after_timeout(
+        vec![false, true],
+        Ok(()),
+        Ok(ChildWaitOutcome::TimedOut {
+            termination: Ok(()),
+            exit_status: Some(23),
+        }),
+        true,
+        1,
+        vec![Duration::from_secs(120), Duration::from_secs(1)],
+    )]
+    #[case::exit_not_confirmed(
+        vec![false, false],
+        Ok(()),
+        Ok(ChildWaitOutcome::TimedOut {
+            termination: Ok(()),
+            exit_status: None,
+        }),
+        true,
+        0,
+        vec![Duration::from_secs(120), Duration::from_secs(1)],
+    )]
+    #[case::termination_failed(
+        vec![false, false],
+        Err("synthetic termination failure"),
+        Ok(ChildWaitOutcome::TimedOut {
+            termination: Err("synthetic termination failure".to_owned()),
+            exit_status: None,
+        }),
+        true,
+        0,
+        vec![Duration::from_secs(120), Duration::from_secs(1)],
+    )]
+    fn event_wait_handles_exit_and_timeout_branches(
+        #[case] waits: Vec<bool>,
+        #[case] termination_result: Result<(), &'static str>,
+        #[case] expected_outcome: Result<ChildWaitOutcome<u8>, String>,
+        #[case] expected_termination_request: bool,
+        #[case] expected_reap_count: usize,
+        #[case] expected_wait_timeouts: Vec<Duration>,
+    ) {
+        struct FakeChild {
+            waits: Vec<bool>,
+            termination_requested: bool,
+            termination_result: Result<(), &'static str>,
+            reap_count: usize,
+        }
+
+        let mut child = FakeChild {
+            waits,
+            termination_requested: false,
+            termination_result,
+            reap_count: 0,
+        };
+        let mut wait_timeouts = Vec::new();
+        let outcome = wait_for_child_with_events(
+            &mut child,
+            Duration::from_secs(120),
+            Duration::from_secs(1),
+            |child, timeout| {
+                wait_timeouts.push(timeout);
+                Ok(child.waits.remove(0))
+            },
+            |child| {
+                child.termination_requested = true;
+                child.termination_result.map_err(std::io::Error::other)
+            },
+            |child| {
+                child.reap_count += 1;
+                Ok(23)
+            },
+        )
+        .map_err(|error| error.to_string());
+
+        assert_eq!(
+            (
+                outcome,
+                child.termination_requested,
+                child.reap_count,
+                wait_timeouts,
+            ),
+            (
+                expected_outcome,
+                expected_termination_request,
+                expected_reap_count,
+                expected_wait_timeouts,
             ),
         );
     }

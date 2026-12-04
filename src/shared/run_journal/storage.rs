@@ -30,6 +30,8 @@ pub(super) struct JournalEntry<'a> {
     error_fingerprint: Option<String>,
     is_network_error: Option<bool>,
     signal: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    process_start_time: Option<&'a str>,
 }
 
 pub(super) fn entry(
@@ -55,6 +57,7 @@ pub(super) fn entry(
         error_fingerprint,
         is_network_error,
         signal,
+        process_start_time: metadata.process_start_time.as_deref(),
     }
 }
 
@@ -413,6 +416,7 @@ mod tests {
             command: command.to_owned(),
             version: "0.0.0".to_owned(),
             journal_path: state_dir.path().join("run-journal.jsonl"),
+            process_start_time: None,
         }
     }
 

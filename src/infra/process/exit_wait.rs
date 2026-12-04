@@ -7,6 +7,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::is_process_alive;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use super::process_start_time_matches;
 
 /// How late the polling fallback may notice an event. Coarse on purpose:
 /// callers that need prompt wake-ups run on macOS, where kqueue is used.
@@ -23,19 +25,23 @@ pub(crate) enum Wake {
     TimedOut,
 }
 
-/// Waits for one process to exit without repeatedly checking its PID.
-pub(crate) fn wait_for_process_exit_event(pid: u32, timeout: Option<Duration>) -> io::Result<bool> {
+/// Waits for one process to exit through kqueue or pidfd, without repeatedly checking its PID.
+pub(crate) fn wait_for_process_exit_event(
+    pid: u32,
+    expected_start_time: Option<&str>,
+    timeout: Option<Duration>,
+) -> io::Result<bool> {
     #[cfg(target_os = "macos")]
     {
-        wait_for_process_exit_with_kqueue(pid, timeout)
+        wait_for_process_exit_with_kqueue(pid, expected_start_time, timeout)
     }
     #[cfg(target_os = "linux")]
     {
-        wait_for_process_exit_with_pidfd(pid, timeout)
+        wait_for_process_exit_with_pidfd(pid, expected_start_time, timeout)
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
-        let _ = (pid, timeout);
+        let _ = (pid, expected_start_time, timeout);
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "event-driven process exit waiting is not supported on this platform",
@@ -44,7 +50,11 @@ pub(crate) fn wait_for_process_exit_event(pid: u32, timeout: Option<Duration>) -
 }
 
 #[cfg(target_os = "macos")]
-fn wait_for_process_exit_with_kqueue(pid: u32, timeout: Option<Duration>) -> io::Result<bool> {
+fn wait_for_process_exit_with_kqueue(
+    pid: u32,
+    expected_start_time: Option<&str>,
+    timeout: Option<Duration>,
+) -> io::Result<bool> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::ptr;
 
@@ -69,6 +79,11 @@ fn wait_for_process_exit_with_kqueue(pid: u32, timeout: Option<Duration>) -> io:
         }
         return Err(error);
     }
+    if expected_start_time
+        .is_some_and(|start_time| !process_start_time_matches(pid as u32, start_time))
+    {
+        return Ok(true);
+    }
     let mut event = new_kevent(0, 0, 0, 0);
     let timespec = timeout.map(|timeout| libc::timespec {
         tv_sec: libc::time_t::try_from(timeout.as_secs()).unwrap_or(libc::time_t::MAX),
@@ -88,7 +103,7 @@ fn wait_for_process_exit_with_kqueue(pid: u32, timeout: Option<Duration>) -> io:
     if ready == -1 {
         let error = io::Error::last_os_error();
         if error.kind() == io::ErrorKind::Interrupted {
-            return wait_for_process_exit_with_kqueue(pid as u32, timeout);
+            return wait_for_process_exit_with_kqueue(pid as u32, expected_start_time, timeout);
         }
         return Err(error);
     }
@@ -96,7 +111,11 @@ fn wait_for_process_exit_with_kqueue(pid: u32, timeout: Option<Duration>) -> io:
 }
 
 #[cfg(target_os = "linux")]
-fn wait_for_process_exit_with_pidfd(pid: u32, timeout: Option<Duration>) -> io::Result<bool> {
+fn wait_for_process_exit_with_pidfd(
+    pid: u32,
+    expected_start_time: Option<&str>,
+    timeout: Option<Duration>,
+) -> io::Result<bool> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
     let pid = libc::pid_t::try_from(pid)
@@ -114,6 +133,11 @@ fn wait_for_process_exit_with_pidfd(pid: u32, timeout: Option<Duration>) -> io::
         .map_err(|_| io::Error::other("pidfd descriptor is out of range"))?;
     // SAFETY: pidfd_open returned a new descriptor owned by this function.
     let pidfd = unsafe { OwnedFd::from_raw_fd(raw) };
+    if expected_start_time
+        .is_some_and(|start_time| !process_start_time_matches(pid as u32, start_time))
+    {
+        return Ok(true);
+    }
     let timeout_ms = timeout.map_or(-1, |timeout| {
         i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX)
     });
@@ -345,6 +369,7 @@ fn wait_with_kqueue(
 #[cfg(test)]
 mod tests {
     use std::io;
+    use std::io::Read;
     use std::process::{Child, ChildStdin, Command, Stdio};
     use std::thread::JoinHandle;
 
@@ -359,10 +384,91 @@ mod tests {
     #[test]
     fn process_exit_event_wait_times_out_for_the_current_process() {
         assert_eq!(
-            wait_for_process_exit_event(std::process::id(), Some(Duration::from_millis(10)),)
+            wait_for_process_exit_event(std::process::id(), None, Some(Duration::from_millis(10)))
                 .map_err(|error| error.to_string()),
             Ok(false),
         );
+    }
+
+    const EXIT_WAIT_CHILD_ENV: &str = "ARMYKNIFE_EXIT_WAIT_CHILD";
+
+    #[test]
+    fn process_exit_event_child_waits_for_stdin() {
+        if std::env::var_os(EXIT_WAIT_CHILD_ENV).is_none() {
+            return;
+        }
+        let mut stdin = std::io::stdin().lock();
+        let mut input = Vec::new();
+        stdin
+            .read_to_end(&mut input)
+            .expect("child stdin should reach EOF");
+    }
+
+    struct HeldTestChild {
+        child: Child,
+        stdin: Option<ChildStdin>,
+    }
+
+    impl HeldTestChild {
+        fn spawn() -> Self {
+            let executable = std::env::current_exe().expect("test executable path should exist");
+            let mut child = Command::new(executable)
+                .arg("process_exit_event_child_waits_for_stdin")
+                .env(EXIT_WAIT_CHILD_ENV, "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("test process should spawn");
+            let stdin = child.stdin.take();
+            Self { child, stdin }
+        }
+
+        fn release(&mut self) {
+            drop(self.stdin.take());
+        }
+    }
+
+    impl Drop for HeldTestChild {
+        fn drop(&mut self) {
+            self.release();
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[rstest]
+    #[case::exits_while_watched(false)]
+    #[case::already_exited(true)]
+    fn process_exit_event_wait_reports_a_child_exit(#[case] already_exited: bool) {
+        let mut child = HeldTestChild::spawn();
+        let pid = child.child.id();
+        let start_time =
+            process_start_time(pid).expect("child process identity should be available");
+        if already_exited {
+            child.release();
+            child.child.wait().expect("child should exit");
+        }
+        let releaser = if already_exited {
+            None
+        } else {
+            let mut stdin = child.stdin.take();
+            Some(thread::spawn(move || {
+                thread::sleep(Duration::from_millis(50));
+                drop(stdin.take());
+            }))
+        };
+
+        let result =
+            wait_for_process_exit_event(pid, Some(&start_time), Some(Duration::from_secs(10)))
+                .map_err(|error| error.to_string());
+        if let Some(releaser) = releaser {
+            releaser.join().expect("child releaser should finish");
+        }
+        child.child.wait().expect("child should be reaped");
+
+        assert_eq!(result, Ok(true));
     }
 
     #[cfg(target_os = "macos")]

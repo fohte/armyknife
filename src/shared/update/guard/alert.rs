@@ -111,7 +111,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::super::GuardState;
-    use super::{RollbackOutcome, alert_description, append_log};
+    use super::{RollbackOutcome, alert_description, report_failure};
 
     fn state() -> GuardState {
         GuardState {
@@ -123,6 +123,7 @@ mod tests {
             last_error: Some("fixture inspect: synthetic failure".to_owned()),
             guard_pid: None,
             guard_process_start_time: None,
+            guard_supported: Some(true),
         }
     }
 
@@ -161,8 +162,8 @@ mod tests {
     }
 
     #[rstest]
-    fn appends_alert_fallback_to_a_log_file(directory: TempDir) {
-        append_log(directory.path(), "synthetic alert").unwrap();
+    fn reports_alert_failure_to_the_log_file(directory: TempDir) {
+        report_failure(directory.path(), "synthetic alert");
 
         let line = std::fs::read_to_string(directory.path().join("update-rollback.log")).unwrap();
         let normalized = format!(

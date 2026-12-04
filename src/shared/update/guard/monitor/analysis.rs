@@ -14,6 +14,7 @@ pub(super) struct ActiveRun {
     pub(super) pid: u32,
     pub(super) command: String,
     pub(super) started_at_ms: u128,
+    pub(super) process_start_time: Option<String>,
 }
 
 pub(super) fn active_runs(entries: &[RunJournalEntry], bad_version: &str) -> Vec<ActiveRun> {
@@ -25,6 +26,7 @@ pub(super) fn active_runs(entries: &[RunJournalEntry], bad_version: &str) -> Vec
                     pid: entry.pid,
                     command: entry.command.clone(),
                     started_at_ms: entry.timestamp_ms,
+                    process_start_time: entry.process_start_time.clone(),
                 },
                 false,
             )),
@@ -71,6 +73,10 @@ pub(super) fn failure_for_run(
         });
     }
     None
+}
+
+pub(super) fn process_matches_run(run: &ActiveRun, current_start_time: Option<&str>) -> bool {
+    run.process_start_time.as_deref() == current_start_time
 }
 
 pub(super) fn is_resident_command(command: &str) -> bool {
@@ -129,4 +135,29 @@ pub(super) fn merge_previous_errors(
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::{ActiveRun, process_matches_run};
+
+    #[rstest]
+    #[case::same_process(Some("fixture-process-start"), true)]
+    #[case::reused_pid(Some("replacement-process-start"), false)]
+    #[case::process_gone(None, false)]
+    fn matches_journal_runs_to_the_recorded_process(
+        #[case] current_start_time: Option<&str>,
+        #[case] expected: bool,
+    ) {
+        let run = ActiveRun {
+            pid: 19,
+            command: "fixture inspect".to_owned(),
+            started_at_ms: 1_000,
+            process_start_time: Some("fixture-process-start".to_owned()),
+        };
+
+        assert_eq!(process_matches_run(&run, current_start_time), expected);
+    }
 }

@@ -18,6 +18,7 @@ mod ancestry;
 mod exit_wait;
 mod identity;
 mod output_tail;
+mod signal;
 mod snapshot;
 
 use snapshot::list_process_cwds;
@@ -30,6 +31,7 @@ pub(crate) use identity::{
     process_start_time, process_start_time_matches, process_start_time_resolution,
     process_started_at,
 };
+pub(crate) use signal::send_signal_to_process;
 
 pub(crate) use output_tail::{
     DrainDeadlineCheck, OutputTail, OutputTailOptions, read_output_tail, set_nonblocking,
