@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ use super::{FailureReason, judge_rollback};
 use crate::infra::process::spawn_detached_with_pid;
 use crate::infra::tq::TqClient;
 use crate::shared::dirs;
-use crate::shared::run_journal;
+use crate::shared::run_journal::{self, JournalEvent, JournalResult};
 
 const TRACKING_WINDOW_SECS: u64 = 24 * 60 * 60;
 const WORKER_START_GRACE_SECS: u64 = 30;
@@ -24,6 +25,8 @@ struct RollbackState {
     bad_version: String,
     previous_version: String,
     activated_at: u64,
+    #[serde(default)]
+    previous_error_fingerprints: BTreeSet<(String, String)>,
     consecutive_failures: u32,
     last_error: Option<String>,
     rollback_started: bool,
@@ -48,11 +51,13 @@ fn new_tracking_state(
     previous_version: &str,
     new_version: &str,
     activated_at: u64,
+    previous_error_fingerprints: BTreeSet<(String, String)>,
 ) -> RollbackState {
     RollbackState {
         bad_version: new_version.to_owned(),
         previous_version: previous_version.to_owned(),
         activated_at,
+        previous_error_fingerprints,
         consecutive_failures: 0,
         last_error: None,
         rollback_started: false,
@@ -67,8 +72,34 @@ fn store_tracking(
     new_version: &str,
     activated_at: u64,
 ) -> Result<()> {
-    let state = new_tracking_state(previous_version, new_version, activated_at);
+    let previous_error_fingerprints = previous_error_fingerprints(root, previous_version);
+    let state = new_tracking_state(
+        previous_version,
+        new_version,
+        activated_at,
+        previous_error_fingerprints,
+    );
     with_lock(root, || write_state(root, &state))
+}
+
+fn previous_error_fingerprints(root: &Path, version: &str) -> BTreeSet<(String, String)> {
+    match run_journal::read_version(root.join("run-journal.jsonl"), version) {
+        Ok(entries) => entries
+            .into_iter()
+            .filter(|entry| {
+                entry.event == JournalEvent::Finish && entry.result == Some(JournalResult::Error)
+            })
+            .filter_map(|entry| {
+                entry
+                    .error_fingerprint
+                    .map(|fingerprint| (entry.command, fingerprint))
+            })
+            .collect(),
+        Err(error) => {
+            tracing::warn!(%error, version, "failed to read previous-version error fingerprints");
+            BTreeSet::new()
+        }
+    }
 }
 
 pub(super) fn record_process_exit(version: &str) {
@@ -121,6 +152,13 @@ fn record_process_exit_at_with(
         let Some(mut state) = read_state(root)? else {
             return Ok(false);
         };
+        let original_progress = (
+            state.consecutive_failures,
+            state.last_error.clone(),
+            state.rollback_started,
+            state.rollback_started_at,
+            state.rollback_worker_pid,
+        );
         if state.bad_version != version {
             return Ok(false);
         }
@@ -133,13 +171,20 @@ fn record_process_exit_at_with(
         }
 
         let activation_timestamp_ms = u128::from(state.activated_at).saturating_mul(1_000);
-        let entries = run_journal::read(root.join("run-journal.jsonl"))?
-            .into_iter()
-            .filter(|entry| {
-                entry.version != state.bad_version || entry.timestamp_ms >= activation_timestamp_ms
-            })
-            .collect::<Vec<_>>();
-        let judgment = judge_rollback(&state.bad_version, &state.previous_version, &entries, &[]);
+        let entries =
+            run_journal::read_version(root.join("run-journal.jsonl"), &state.bad_version)?
+                .into_iter()
+                .filter(|entry| {
+                    entry.version != state.bad_version
+                        || entry.timestamp_ms >= activation_timestamp_ms
+                })
+                .collect::<Vec<_>>();
+        let judgment = judge_rollback(
+            &state.bad_version,
+            &state.previous_error_fingerprints,
+            &entries,
+            &[],
+        );
         let trigger = judgment.trigger;
         let consecutive_failures = judgment
             .consecutive_failures
@@ -166,7 +211,21 @@ fn record_process_exit_at_with(
         let should_start = trigger.is_some();
         state.rollback_started = should_start;
         state.rollback_started_at = should_start.then_some(now);
-        write_state(root, &state)?;
+        if (
+            state.consecutive_failures,
+            state.last_error.as_ref(),
+            state.rollback_started,
+            state.rollback_started_at,
+            state.rollback_worker_pid,
+        ) != (
+            original_progress.0,
+            original_progress.1.as_ref(),
+            original_progress.2,
+            original_progress.3,
+            original_progress.4,
+        ) {
+            write_state(root, &state)?;
+        }
         Ok(should_start)
     })
 }
@@ -509,6 +568,7 @@ fn current_time_nanos() -> u128 {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::fs;
     use std::path::Path;
 
@@ -533,6 +593,7 @@ mod tests {
             bad_version: "9.8.7".to_owned(),
             previous_version: "9.8.6".to_owned(),
             activated_at: 100,
+            previous_error_fingerprints: BTreeSet::new(),
             consecutive_failures: 0,
             last_error: None,
             rollback_started: false,
@@ -642,11 +703,54 @@ mod tests {
     fn tracks_a_newly_activated_version(directory: TempDir) {
         let root = directory.path();
         with_lock(root, || super::write_state(root, &initial_state())).unwrap();
+        write_failures(root, "9.8.7", "fixture inspect", 1);
         store_tracking(root, "9.8.7", "9.8.8", 200).unwrap();
 
         assert_eq!(
             read_state(root).unwrap(),
-            Some(new_tracking_state("9.8.7", "9.8.8", 200)),
+            Some(new_tracking_state(
+                "9.8.7",
+                "9.8.8",
+                200,
+                BTreeSet::from([("fixture inspect".to_owned(), "synthetic failure".to_owned(),)]),
+            )),
+        );
+    }
+
+    #[rstest]
+    fn keeps_the_previous_error_baseline_after_journal_rotation(directory: TempDir) {
+        let root = directory.path();
+        write_failures(root, "9.8.6", "fixture inspect", 1);
+        store_tracking(root, "9.8.6", "9.8.7", 200).unwrap();
+        write_failures(root, "9.8.7", "fixture inspect", 3);
+
+        let state = read_state(root).unwrap().unwrap();
+        assert_eq!(
+            (
+                record_process_exit_at(root, "9.8.7", 201).unwrap(),
+                read_state(root).unwrap(),
+            ),
+            (false, Some(state)),
+        );
+    }
+
+    #[rstest]
+    fn treats_errors_as_new_when_the_previous_version_has_no_journal(directory: TempDir) {
+        let root = directory.path();
+        store_tracking(root, "9.8.6", "9.8.7", 200).unwrap();
+        write_failures(root, "9.8.7", "fixture inspect", 3);
+
+        let mut expected = new_tracking_state("9.8.6", "9.8.7", 200, BTreeSet::new());
+        expected.consecutive_failures = 3;
+        expected.last_error = Some("fixture inspect: synthetic failure".to_owned());
+        expected.rollback_started = true;
+        expected.rollback_started_at = Some(201);
+        assert_eq!(
+            (
+                record_process_exit_at(root, "9.8.7", 201).unwrap(),
+                read_state(root).unwrap(),
+            ),
+            (true, Some(expected)),
         );
     }
 
@@ -787,7 +891,7 @@ mod tests {
 
         assert_eq!(
             read_state(root).unwrap(),
-            Some(new_tracking_state("2.0.0", "3.0.0", 200)),
+            Some(new_tracking_state("2.0.0", "3.0.0", 200, BTreeSet::new())),
         );
     }
 }

@@ -3,8 +3,8 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, bail};
-use serde::Serialize;
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 
 use super::{JournalEvent, JournalResult, RunJournalEntry, RunMetadata};
 
@@ -12,12 +12,80 @@ const MAX_JOURNAL_SIZE: usize = 1024 * 1024;
 const MAX_LINE_SIZE: usize = 4096;
 
 pub(super) fn read_entries(path: &Path) -> Result<Vec<RunJournalEntry>> {
-    match fs::metadata(path) {
-        Ok(metadata) if metadata.len() > MAX_JOURNAL_SIZE as u64 => {
-            bail!("run journal exceeds its size limit")
+    read_entries_for_version(path, None)
+}
+
+pub(super) fn read_entries_for_version(
+    path: &Path,
+    version: Option<&str>,
+) -> Result<Vec<RunJournalEntry>> {
+    let Some(contents) = read_contents(path)? else {
+        return Ok(Vec::new());
+    };
+
+    let mut entries = Vec::new();
+    let mut lines = contents.split(|byte| *byte == b'\n').peekable();
+    let mut line_number = 0;
+    while let Some(line) = lines.next() {
+        if line.is_empty() {
+            continue;
         }
+        line_number += 1;
+        if lines.peek().is_none() && contents.last() != Some(&b'\n') {
+            break;
+        }
+        if line.len() >= MAX_LINE_SIZE {
+            tracing::warn!(line_number, "skipping oversized run journal row");
+            continue;
+        }
+
+        if let Some(version) = version {
+            let header: JournalHeader<'_> = match serde_json::from_slice(line) {
+                Ok(header) => header,
+                Err(error) => {
+                    tracing::warn!(line_number, %error, "skipping unreadable run journal row");
+                    continue;
+                }
+            };
+            if header.schema_version != 1 {
+                tracing::warn!(
+                    line_number,
+                    schema_version = header.schema_version,
+                    "skipping run journal row with an unknown schema"
+                );
+                continue;
+            }
+            if header.version != version {
+                continue;
+            }
+        }
+
+        let entry: RunJournalEntry = match serde_json::from_slice(line) {
+            Ok(entry) => entry,
+            Err(error) => {
+                tracing::warn!(line_number, %error, "skipping unreadable run journal row");
+                continue;
+            }
+        };
+        if entry.schema_version != 1 {
+            tracing::warn!(
+                line_number,
+                schema_version = entry.schema_version,
+                "skipping run journal row with an unknown schema"
+            );
+            continue;
+        }
+        if version.is_none_or(|version| entry.version == version) {
+            entries.push(entry);
+        }
+    }
+    Ok(entries)
+}
+
+fn read_contents(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::metadata(path) {
         Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error).context("failed to inspect run journal"),
     }
 
@@ -37,38 +105,17 @@ pub(super) fn read_entries(path: &Path) -> Result<Vec<RunJournalEntry>> {
             file.read_to_end(&mut contents)
                 .context("failed to read run journal")?;
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error).context("failed to open run journal"),
     }
-    if contents.len() > MAX_JOURNAL_SIZE {
-        bail!("run journal exceeds its size limit");
-    }
+    Ok(Some(contents))
+}
 
-    let mut entries = Vec::new();
-    let mut lines = contents.split(|byte| *byte == b'\n').peekable();
-    let mut line_number = 0;
-    while let Some(line) = lines.next() {
-        if line.is_empty() {
-            continue;
-        }
-        line_number += 1;
-        if lines.peek().is_none() && contents.last() != Some(&b'\n') {
-            break;
-        }
-        if line.len() >= MAX_LINE_SIZE {
-            bail!("run journal line {line_number} exceeds its size limit");
-        }
-        let entry: RunJournalEntry = serde_json::from_slice(line)
-            .with_context(|| format!("invalid run journal line {line_number}"))?;
-        if entry.schema_version != 1 {
-            bail!(
-                "unsupported run journal schema version {}",
-                entry.schema_version
-            );
-        }
-        entries.push(entry);
-    }
-    Ok(entries)
+#[derive(Deserialize)]
+struct JournalHeader<'a> {
+    schema_version: u8,
+    #[serde(borrow)]
+    version: &'a str,
 }
 
 #[derive(Clone, Serialize)]
@@ -479,6 +526,10 @@ mod tests {
         let path = tempdir.path().join("run-journal.jsonl");
         let contents = indoc! {r#"
             {"schema_version":1,"event":"finish","pid":42,"version":"9.8.7","command":"fixture command","timestamp_ms":123,"result":"error","exit_code":1,"error_fingerprint":"synthetic failure","is_network_error":false,"signal":null}
+            {"schema_version":2,"event":"finish","pid":43,"version":"9.8.7","command":"fixture command","timestamp_ms":124,"result":"error","exit_code":1,"error_fingerprint":"future schema","is_network_error":false,"signal":null}
+            {"schema_version":1,"event":"finish","pid":44,"version":"9.8.7","command":"fixture command","timestamp_ms":125,"result":"future result","exit_code":1,"error_fingerprint":null,"is_network_error":false,"signal":null}
+            {"schema_version":1,"event":"future event","pid":45,"version":"9.8.7","command":"fixture command","timestamp_ms":126,"result":"error","exit_code":1,"error_fingerprint":null,"is_network_error":false,"signal":null}
+            {"schema_version":1,
             {"schema_version":"#};
         fs::write(&path, contents).expect("journal rows should be written");
 
@@ -498,6 +549,46 @@ mod tests {
                 signal: None,
             }],
         );
+    }
+
+    #[rstest]
+    fn reads_journals_larger_than_the_writer_rotation_limit(tempdir: TempDir) {
+        let path = tempdir.path().join("run-journal.jsonl");
+        let metadata = metadata(&tempdir, "fixture command");
+        let row = serde_json::to_vec(&entry(
+            &metadata,
+            JournalEvent::Finish,
+            Some(JournalResult::Error),
+            Some(1),
+            Some("synthetic failure".to_owned()),
+            Some(false),
+            None,
+        ))
+        .expect("journal row should be serialized");
+        let count = MAX_JOURNAL_SIZE / (row.len() + 1) + 1;
+        let mut contents = Vec::with_capacity(count * (row.len() + 1));
+        for _ in 0..count {
+            contents.extend_from_slice(&row);
+            contents.push(b'\n');
+        }
+        fs::write(&path, contents).expect("large journal should be written");
+
+        assert_eq!(
+            read_entries(&path)
+                .expect("large journal should be read")
+                .len(),
+            count,
+        );
+    }
+
+    #[rstest]
+    fn skips_oversized_rows(tempdir: TempDir) {
+        let path = tempdir.path().join("run-journal.jsonl");
+        let mut contents = vec![b'x'; MAX_LINE_SIZE];
+        contents.push(b'\n');
+        fs::write(&path, contents).expect("oversized row should be written");
+
+        assert_eq!(read_entries(&path).expect("journal should be read"), []);
     }
 
     #[cfg(unix)]

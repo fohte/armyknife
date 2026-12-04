@@ -75,6 +75,14 @@ pub fn read(path: impl AsRef<std::path::Path>) -> anyhow::Result<Vec<RunJournalE
     storage::read_entries(path.as_ref())
 }
 
+/// Reads supported records written by one armyknife version.
+pub fn read_version(
+    path: impl AsRef<std::path::Path>,
+    version: &str,
+) -> anyhow::Result<Vec<RunJournalEntry>> {
+    storage::read_entries_for_version(path.as_ref(), Some(version))
+}
+
 /// Starts recording a release build's command run. Journal failures never affect the command.
 pub fn start(command: &str) {
     let active_run = ACTIVE_RUN.get_or_init(|| Mutex::new(None));
