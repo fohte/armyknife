@@ -280,7 +280,7 @@ mod tests {
         assert_eq!(
             (errors, control.calls.borrow().clone(),),
             (
-                vec!["process 19: failed to signal the hung process: signal denied".to_owned()],
+                vec!["process 19: signal denied".to_owned()],
                 vec![
                     ProcessCall::Match {
                         pid: 19,
