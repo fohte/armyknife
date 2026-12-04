@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.1106](https://github.com/fohte/armyknife/compare/v0.1.1105...v0.1.1106) (2026-12-04)
+
+
+### Features
+
+* **agent/watch-web:** queue restart until idle ([#2682](https://github.com/fohte/armyknife/issues/2682)) ([2bbaa09](https://github.com/fohte/armyknife/commit/2bbaa09ab6d74663a91eccd8388760b07387a79c))
+
+
+### Bug Fixes
+
+* **agent/watch-web:** read the idle restart flag ([#2684](https://github.com/fohte/armyknife/issues/2684)) ([91eaec4](https://github.com/fohte/armyknife/commit/91eaec4827b92d54ffc7b8b404afb5b2865dad7c))
+* **update:** judge rollbacks per command ([#2683](https://github.com/fohte/armyknife/issues/2683)) ([9353866](https://github.com/fohte/armyknife/commit/9353866a12ebd8a0fa5cab913a4e85bdd6f04dea))
+
 ## [0.1.1105](https://github.com/fohte/armyknife/compare/v0.1.1104...v0.1.1105) (2026-12-03)
 
 
