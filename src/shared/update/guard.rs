@@ -512,19 +512,26 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        let passed_state = match passed {
-            CandidateSelfCheckResult::Passed(state) => state,
-            CandidateSelfCheckResult::Rejected(_) => unreachable!(),
-        };
-        let restarted = check_candidate_once(directory.path(), &passed_state, || {
+        let passed_succeeded = matches!(passed, CandidateSelfCheckResult::Passed(_));
+        let persisted_state = read_state(directory.path()).unwrap().unwrap();
+        let restarted = check_candidate_once(directory.path(), &persisted_state, || {
             check_calls += 1;
             Ok(())
         })
         .unwrap();
-        let restarted_state_matches =
-            matches!(restarted, CandidateSelfCheckResult::Passed(state) if state == passed_state);
+        let restarted_state_matches = matches!(restarted, CandidateSelfCheckResult::Passed(state) if state == persisted_state);
+        let mut expected_passed_state = failed;
+        expected_passed_state.candidate_self_check_passed = true;
 
-        assert_eq!((check_calls, restarted_state_matches), (1, true),);
+        assert_eq!(
+            (
+                passed_succeeded,
+                persisted_state,
+                check_calls,
+                restarted_state_matches,
+            ),
+            (true, expected_passed_state, 1, true),
+        );
     }
 
     #[test]

@@ -7,9 +7,7 @@ use super::super::{
     write_state,
 };
 use crate::shared::run_journal::{JournalEvent, JournalResult, RunJournalEntry};
-use crate::shared::update::judgment::{
-    FailureReason, ObservedFailure, ObservedFailureKind, RollbackTrigger,
-};
+use crate::shared::update::judgment::{ObservedFailure, ObservedFailureKind, RollbackTrigger};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ActiveRun {
@@ -84,7 +82,10 @@ pub(super) fn process_matches_run(run: &ActiveRun, current_start_time: Option<&s
 pub(super) fn is_short_lived_command(command: &str) -> bool {
     matches!(
         command,
-        "agent attribution"
+        "agent attribution commit-msg"
+            | "agent attribution pre-tool-use"
+            | "agent attribution prepare-commit-msg"
+            | "agent attribution reference-transaction"
             | "agent bg reminder-hook"
             | "agent current"
             | "agent hook"
@@ -96,9 +97,6 @@ pub(super) fn hung_runs_for_trigger(
     trigger: &RollbackTrigger,
     records: &[ObservedFailureRecord],
 ) -> Vec<ObservedFailureRecord> {
-    if trigger.reason != FailureReason::Hung {
-        return Vec::new();
-    }
     records
         .iter()
         .filter(|record| {
@@ -196,7 +194,11 @@ mod tests {
     #[case::hook("agent hook", true)]
     #[case::reminder_hook("agent bg reminder-hook", true)]
     #[case::current_session("agent current", true)]
-    #[case::attribution("agent attribution", true)]
+    #[case::attribution_pre_tool_use("agent attribution pre-tool-use", true)]
+    #[case::attribution_commit_msg("agent attribution commit-msg", true)]
+    #[case::attribution_prepare_commit_msg("agent attribution prepare-commit-msg", true)]
+    #[case::attribution_reference_transaction("agent attribution reference-transaction", true)]
+    #[case::attribution_group("agent attribution", false)]
     #[case::completions("completions", true)]
     #[case::codex_session("agent codex", false)]
     #[case::interactive_review("ai pr-draft review", false)]
@@ -273,7 +275,17 @@ mod tests {
             process_start_time: Some("hook-process-start".to_owned()),
         }]
     )]
-    #[case::non_hung_failure(FailureReason::NewError, vec![])]
+    #[case::later_error_still_stops_earlier_hang(
+        FailureReason::NewError,
+        vec![ObservedFailureRecord {
+            pid: 17,
+            command: "agent hook".to_owned(),
+            started_at_ms: 100,
+            timestamp_ms: 31 * 60 * 1_000,
+            kind: ObservedFailureRecordKind::Hung,
+            process_start_time: Some("hook-process-start".to_owned()),
+        }]
+    )]
     fn selects_only_hung_runs_for_the_triggering_command(
         #[case] reason: FailureReason,
         #[case] expected: Vec<ObservedFailureRecord>,

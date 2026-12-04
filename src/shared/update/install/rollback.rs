@@ -155,6 +155,28 @@ mod tests {
     }
 
     #[test]
+    fn does_not_switch_when_stopping_processes_fails() {
+        let calls = RefCell::new(Vec::new());
+        let result = run_kept_rollback_action(
+            KeptRollbackAction::Switch,
+            || {
+                calls.borrow_mut().push("stop");
+                Err(anyhow::anyhow!("synthetic stop failure"))
+            },
+            || {
+                calls.borrow_mut().push("switch");
+                Ok(())
+            },
+        )
+        .map_err(|error| error.to_string());
+
+        assert_eq!(
+            (result, calls.into_inner()),
+            (Err("synthetic stop failure".to_owned()), vec!["stop"]),
+        );
+    }
+
+    #[test]
     fn does_not_wait_or_stop_when_an_update_lock_is_busy() {
         let operation_called = RefCell::new(false);
         let result = with_rollback_update_lock(
