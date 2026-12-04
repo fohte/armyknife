@@ -3,7 +3,6 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result};
 use serde::Serialize;
 
 use super::{JournalEvent, JournalResult, RunMetadata};

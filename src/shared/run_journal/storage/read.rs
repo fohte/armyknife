@@ -5,14 +5,17 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
-use super::super::{JournalEvent, JournalResult, RunJournalEntry};
+use super::super::RunJournalEntry;
 use super::{JournalLock, MAX_LINE_SIZE};
 
-pub(super) fn read_entries(path: &Path, version: &str) -> Result<Vec<RunJournalEntry>> {
+pub(in crate::shared::run_journal) fn read_entries(
+    path: &Path,
+    version: &str,
+) -> Result<Vec<RunJournalEntry>> {
     read_matching_entries(path, JournalFilter::Version(version))
 }
 
-pub(super) fn read_entries_for_pid(
+pub(in crate::shared::run_journal) fn read_entries_for_pid(
     path: &Path,
     version: &str,
     pid: u32,
@@ -20,7 +23,7 @@ pub(super) fn read_entries_for_pid(
     read_matching_entries(path, JournalFilter::Process { version, pid })
 }
 
-pub(super) fn read_rollback_entries(
+pub(in crate::shared::run_journal) fn read_rollback_entries(
     path: &Path,
     active_version: &str,
     previous_version: &str,
