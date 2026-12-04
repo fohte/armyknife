@@ -453,11 +453,14 @@ mod tests {
         let mut session = session("fixture-session");
         session.status = SessionStatus::Stopped;
         session.updated_at = Utc::now() - chrono::Duration::seconds(11);
-        session.pending_permission_agent_ids =
-            std::collections::BTreeSet::from(["fixture-permission".to_string()]);
         let sessions_dir = action_context.temp_dir.path().join("sessions");
         store::save_session_to(&sessions_dir, &session).unwrap();
         store::set_watch_web_restart_when_idle(&sessions_dir, &session.session_id, true).unwrap();
+        *action_context
+            .runtime
+            .include_pending_permission_request
+            .lock()
+            .unwrap() = true;
 
         let (events_sender, events_receiver) = broadcast::channel(8);
         let (shutdown_sender, shutdown_receiver) = watch::channel(false);
@@ -475,6 +478,18 @@ mod tests {
             .await
             .unwrap();
 
+        assert_eq!(
+            (
+                has_pending_restart(&action_context),
+                action_context.runtime.calls.lock().unwrap().clone(),
+            ),
+            (true, Vec::new()),
+        );
+        *action_context
+            .runtime
+            .include_pending_permission_request
+            .lock()
+            .unwrap() = false;
         session.pending_permission_agent_ids.clear();
         store::save_session_to(&sessions_dir, &session).unwrap();
         events_sender.send(()).unwrap();

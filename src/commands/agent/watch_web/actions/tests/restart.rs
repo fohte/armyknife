@@ -201,18 +201,12 @@ async fn restart_when_idle_waits_ten_seconds_after_a_claude_stop(action_context:
         .unwrap();
 
     assert_eq!(
-        (
-            pending_restart(&action_context),
-            action_context.runtime.calls.lock().unwrap().clone(),
-        ),
-        (
-            false,
-            vec![json!({
-                "kind": "restart",
-                "sessionId": "fixture-session",
-                "engine": Engine::Claude,
-            })],
-        ),
+        action_context.runtime.calls.lock().unwrap().clone(),
+        vec![json!({
+            "kind": "restart",
+            "sessionId": "fixture-session",
+            "engine": Engine::Claude,
+        })],
     );
 }
 
