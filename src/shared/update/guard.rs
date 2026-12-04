@@ -504,7 +504,7 @@ mod tests {
         let retry_due = failed.guard_last_failure_ms.is_some_and(|failed_at| {
             guard_retry_due(&failed, failed_at + super::GUARD_RETRY_BASE_MS)
         });
-        assert_eq!((failed, retry_due), (expected_failed, true));
+        assert_eq!((&failed, retry_due), (&expected_failed, true));
 
         let mut check_calls = 0;
         let passed = check_candidate_once(directory.path(), &failed, || {

@@ -76,7 +76,7 @@ mod tests {
     use std::path::PathBuf;
 
     use notify::EventKind;
-    use notify::event::{AccessKind, DataChange, ModifyKind};
+    use notify::event::{AccessKind, AccessMode, DataChange, ModifyKind};
     use rstest::rstest;
 
     use super::should_wake_for_event;
@@ -113,7 +113,11 @@ mod tests {
         "/state/update-guard.lock",
         false
     )]
-    #[case::self_open(EventKind::Access(AccessKind::Open), "/state/run-journal.jsonl", false)]
+    #[case::self_open(
+        EventKind::Access(AccessKind::Open(AccessMode::Read)),
+        "/state/run-journal.jsonl",
+        false
+    )]
     fn filters_watcher_events_by_kind_and_path(
         #[case] kind: EventKind,
         #[case] path: &str,
