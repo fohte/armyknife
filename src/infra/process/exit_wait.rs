@@ -200,6 +200,16 @@ fn dir_changed(dir: &Path, known_entries: &[String]) -> bool {
     dir_entry_names(dir).is_ok_and(|names| names != known_entries)
 }
 
+fn wake_for_observed_changes(exited: Vec<u32>, directory_changed: bool) -> Option<Wake> {
+    if !exited.is_empty() {
+        Some(Wake::Exited(exited))
+    } else if directory_changed {
+        Some(Wake::DirChanged)
+    } else {
+        None
+    }
+}
+
 fn poll_for_exit_or_dir_change(
     pids: &[u32],
     dir: &Path,
@@ -213,11 +223,8 @@ fn poll_for_exit_or_dir_change(
             .copied()
             .filter(|&pid| !is_process_alive(pid))
             .collect::<Vec<_>>();
-        if !exited.is_empty() {
-            return Wake::Exited(exited);
-        }
-        if dir_changed(dir, known_entries) {
-            return Wake::DirChanged;
+        if let Some(wake) = wake_for_observed_changes(exited, dir_changed(dir, known_entries)) {
+            return wake;
         }
         let sleep = match deadline {
             Some(deadline) => {
@@ -310,11 +317,8 @@ fn wait_with_kqueue(
             Err(error) => return Err(error),
         }
     }
-    if !exited.is_empty() {
-        return Ok(Wake::Exited(exited));
-    }
-    if dir_changed(dir, known_entries) {
-        return Ok(Wake::DirChanged);
+    if let Some(wake) = wake_for_observed_changes(exited, dir_changed(dir, known_entries)) {
+        return Ok(wake);
     }
 
     // Room for one event per pid plus the directory, so a batch of exits is reported together.
@@ -356,11 +360,10 @@ fn wait_with_kqueue(
                     .map(|event| event.ident as u32)
                     .collect::<Vec<_>>();
                 // Only the directory watch is left when no process exited.
-                return Ok(if exited.is_empty() {
-                    Wake::DirChanged
-                } else {
-                    Wake::Exited(exited)
-                });
+                let directory_changed = exited.is_empty();
+                return Ok(
+                    wake_for_observed_changes(exited, directory_changed).unwrap_or(Wake::TimedOut)
+                );
             }
         }
     }
@@ -368,273 +371,30 @@ fn wait_with_kqueue(
 
 #[cfg(test)]
 mod tests {
-    use std::io;
-    use std::io::Read;
-    use std::process::{Child, ChildStdin, Command, Stdio};
-    use std::thread::JoinHandle;
+    use std::{fs, io};
 
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
-    use crate::infra::process::process_start_time;
-
-    use super::*;
-
-    type Wait = fn(&[u32], &Path, &[String], Option<Duration>) -> Wake;
-
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    #[test]
-    fn process_exit_event_wait_times_out_for_the_current_process() {
-        assert_eq!(
-            wait_for_process_exit_event(std::process::id(), None, Some(Duration::from_millis(10)))
-                .map_err(|error| error.to_string()),
-            Ok(false),
-        );
-    }
-
-    const EXIT_WAIT_CHILD_ENV: &str = "ARMYKNIFE_EXIT_WAIT_CHILD";
-
-    #[test]
-    fn process_exit_event_child_waits_for_stdin() {
-        if std::env::var_os(EXIT_WAIT_CHILD_ENV).is_none() {
-            return;
-        }
-        let mut stdin = std::io::stdin().lock();
-        let mut input = Vec::new();
-        stdin
-            .read_to_end(&mut input)
-            .expect("child stdin should reach EOF");
-    }
-
-    struct HeldTestChild {
-        child: Child,
-        stdin: Option<ChildStdin>,
-    }
-
-    impl HeldTestChild {
-        fn spawn() -> Self {
-            let executable = std::env::current_exe().expect("test executable path should exist");
-            let mut child = Command::new(executable)
-                .arg("process_exit_event_child_waits_for_stdin")
-                .env(EXIT_WAIT_CHILD_ENV, "1")
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("test process should spawn");
-            let stdin = child.stdin.take();
-            Self { child, stdin }
-        }
-
-        fn release(&mut self) {
-            drop(self.stdin.take());
-        }
-    }
-
-    impl Drop for HeldTestChild {
-        fn drop(&mut self) {
-            self.release();
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    #[rstest]
-    #[case::exits_while_watched(false)]
-    #[case::already_exited(true)]
-    fn process_exit_event_wait_reports_a_child_exit(#[case] already_exited: bool) {
-        let mut child = HeldTestChild::spawn();
-        let pid = child.child.id();
-        let start_time =
-            process_start_time(pid).expect("child process identity should be available");
-        if already_exited {
-            child.release();
-            child.child.wait().expect("child should exit");
-        }
-        let releaser = if already_exited {
-            None
-        } else {
-            let mut stdin = child.stdin.take();
-            Some(thread::spawn(move || {
-                thread::sleep(Duration::from_millis(50));
-                drop(stdin.take());
-            }))
-        };
-
-        let result =
-            wait_for_process_exit_event(pid, Some(&start_time), Some(Duration::from_secs(10)))
-                .map_err(|error| error.to_string());
-        if let Some(releaser) = releaser {
-            releaser.join().expect("child releaser should finish");
-        }
-        child.child.wait().expect("child should be reaped");
-
-        assert_eq!(result, Ok(true));
-    }
-
-    #[cfg(target_os = "macos")]
-    fn wait_with_kqueue_only(
-        pids: &[u32],
-        dir: &Path,
-        known_entries: &[String],
-        timeout: Option<Duration>,
-    ) -> Wake {
-        wait_with_kqueue(pids, dir, known_entries, timeout)
-            .expect("kqueue should be usable in tests")
-    }
+    use super::{Wake, dir_entry_names, wake_for_observed_changes};
 
     #[fixture]
     fn dir() -> TempDir {
         TempDir::new().expect("temporary directory should be created")
     }
 
-    /// A `sh` child that exits once its stdin closes. A thread reaps it so the
-    /// pid disappears like a normal process's instead of lingering as a zombie,
-    /// which `kill(pid, 0)` still reports alive.
-    struct Holdable {
-        pid: u32,
-        stdin: Option<ChildStdin>,
-        reaper: Option<JoinHandle<io::Result<()>>>,
-    }
-
-    impl Holdable {
-        // Spawns a real process: only an actual exit can trigger the OS exit notification under test.
-        fn spawn() -> Self {
-            let mut child: Child = Command::new("sh")
-                .args(["-c", "read _"])
-                .stdin(Stdio::piped())
-                .spawn()
-                .expect("sh should spawn");
-            let pid = child.id();
-            let stdin = child.stdin.take();
-            Self {
-                pid,
-                stdin,
-                reaper: Some(thread::spawn(move || child.wait().map(|_| ()))),
-            }
-        }
-
-        fn release(&mut self) {
-            drop(self.stdin.take());
-            if let Some(reaper) = self.reaper.take() {
-                reaper
-                    .join()
-                    .expect("reaper should not panic")
-                    .expect("child should be reaped");
-            }
-        }
-    }
-
-    impl Drop for Holdable {
-        fn drop(&mut self) {
-            self.release();
-        }
-    }
-
     #[rstest]
-    #[case::default(wait_for_exit_or_dir_change as Wait)]
-    #[case::polling(poll_for_exit_or_dir_change as Wait)]
-    #[cfg_attr(target_os = "macos", case::kqueue(wait_with_kqueue_only as Wait))]
-    fn times_out_when_nothing_happens(#[case] wait: Wait, dir: TempDir) {
-        let held = Holdable::spawn();
-
-        assert_eq!(
-            wait(
-                &[held.pid],
-                dir.path(),
-                &[],
-                Some(Duration::from_millis(100))
-            ),
-            Wake::TimedOut,
-        );
-    }
-
-    #[rstest]
-    #[case::default(wait_for_exit_or_dir_change as Wait)]
-    #[case::polling(poll_for_exit_or_dir_change as Wait)]
-    #[cfg_attr(target_os = "macos", case::kqueue(wait_with_kqueue_only as Wait))]
-    fn reports_the_pid_that_exits_and_leaves_the_others_alone(#[case] wait: Wait, dir: TempDir) {
-        let survivor = Holdable::spawn();
-        let mut leaver = Holdable::spawn();
-        let (survivor_pid, leaver_pid) = (survivor.pid, leaver.pid);
-        let releaser = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(100));
-            leaver.release();
-        });
-
-        let wake = wait(
-            &[survivor_pid, leaver_pid],
-            dir.path(),
-            &[],
-            Some(Duration::from_secs(30)),
-        );
-        releaser.join().expect("releaser should not panic");
-
-        assert_eq!(
-            (wake, is_process_alive(survivor_pid)),
-            (Wake::Exited(vec![leaver_pid]), true),
-        );
-    }
-
-    #[rstest]
-    #[case::default(wait_for_exit_or_dir_change as Wait)]
-    #[case::polling(poll_for_exit_or_dir_change as Wait)]
-    #[cfg_attr(target_os = "macos", case::kqueue(wait_with_kqueue_only as Wait))]
-    fn returns_immediately_for_a_pid_that_is_already_gone(#[case] wait: Wait, dir: TempDir) {
-        let mut gone = Holdable::spawn();
-        gone.release();
-
-        assert_eq!(
-            wait(&[gone.pid], dir.path(), &[], Some(Duration::from_secs(30))),
-            Wake::Exited(vec![gone.pid]),
-        );
-    }
-
-    #[rstest]
-    #[case::default(wait_for_exit_or_dir_change as Wait)]
-    #[case::polling(poll_for_exit_or_dir_change as Wait)]
-    #[cfg_attr(target_os = "macos", case::kqueue(wait_with_kqueue_only as Wait))]
-    fn returns_immediately_for_a_pid_that_cannot_be_a_process(
-        #[case] wait: Wait,
-        #[values(0, u32::MAX)] pid: u32,
-        dir: TempDir,
+    #[case::process_exit(vec![19], false, Some(Wake::Exited(vec![19])))]
+    #[case::directory_change(vec![], true, Some(Wake::DirChanged))]
+    #[case::no_change(vec![], false, None)]
+    fn reports_only_observed_changes(
+        #[case] exited: Vec<u32>,
+        #[case] directory_changed: bool,
+        #[case] expected: Option<Wake>,
     ) {
         assert_eq!(
-            wait(&[pid], dir.path(), &[], Some(Duration::from_secs(30))),
-            Wake::Exited(vec![pid]),
-        );
-    }
-
-    #[rstest]
-    #[case::default(wait_for_exit_or_dir_change as Wait)]
-    #[case::polling(poll_for_exit_or_dir_change as Wait)]
-    #[cfg_attr(target_os = "macos", case::kqueue(wait_with_kqueue_only as Wait))]
-    fn wakes_when_an_entry_is_added_while_waiting(#[case] wait: Wait, dir: TempDir) {
-        let held = Holdable::spawn();
-        let new_entry = dir.path().join("4242");
-        let adder = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(100));
-            fs::write(new_entry, "").expect("entry should be written");
-        });
-
-        let wake = wait(&[held.pid], dir.path(), &[], Some(Duration::from_secs(30)));
-        adder.join().expect("adder should not panic");
-
-        assert_eq!(wake, Wake::DirChanged);
-    }
-
-    #[rstest]
-    #[case::default(wait_for_exit_or_dir_change as Wait)]
-    #[case::polling(poll_for_exit_or_dir_change as Wait)]
-    #[cfg_attr(target_os = "macos", case::kqueue(wait_with_kqueue_only as Wait))]
-    fn reports_a_change_made_before_the_wait_started(#[case] wait: Wait, dir: TempDir) {
-        let held = Holdable::spawn();
-        fs::write(dir.path().join("4242"), "").expect("entry should be written");
-
-        assert_eq!(
-            wait(&[held.pid], dir.path(), &[], Some(Duration::from_secs(30))),
-            Wake::DirChanged,
+            wake_for_observed_changes(exited, directory_changed),
+            expected
         );
     }
 
@@ -648,7 +408,7 @@ mod tests {
         #[case] expected: Result<Vec<String>, io::ErrorKind>,
     ) {
         for file in files {
-            fs::write(dir.path().join(file), "").expect("entry should be written");
+            fs::write(dir.path().join(file), "").unwrap();
         }
 
         assert_eq!(

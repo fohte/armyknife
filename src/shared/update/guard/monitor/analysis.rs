@@ -7,7 +7,9 @@ use super::super::{
     write_state,
 };
 use crate::shared::run_journal::{JournalEvent, JournalResult, RunJournalEntry};
-use crate::shared::update::judgment::{ObservedFailure, ObservedFailureKind};
+use crate::shared::update::judgment::{
+    FailureReason, ObservedFailure, ObservedFailureKind, RollbackTrigger,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ActiveRun {
@@ -60,7 +62,7 @@ pub(super) fn failure_for_run(
             process_start_time: None,
         });
     }
-    if !is_resident_command(&run.command)
+    if is_short_lived_command(&run.command)
         && now_ms.saturating_sub(run.started_at_ms) >= super::HUNG_COMMAND_TIMEOUT_MS
     {
         return Some(ObservedFailureRecord {
@@ -79,8 +81,31 @@ pub(super) fn process_matches_run(run: &ActiveRun, current_start_time: Option<&s
     run.process_start_time.as_deref() == current_start_time
 }
 
-pub(super) fn is_resident_command(command: &str) -> bool {
-    matches!(command, "agent watch" | "agent watch-web")
+pub(super) fn is_short_lived_command(command: &str) -> bool {
+    matches!(
+        command,
+        "agent attribution"
+            | "agent bg reminder-hook"
+            | "agent current"
+            | "agent hook"
+            | "completions"
+    )
+}
+
+pub(super) fn hung_runs_for_trigger(
+    trigger: &RollbackTrigger,
+    records: &[ObservedFailureRecord],
+) -> Vec<ObservedFailureRecord> {
+    if trigger.reason != FailureReason::Hung {
+        return Vec::new();
+    }
+    records
+        .iter()
+        .filter(|record| {
+            record.command == trigger.command && record.kind == ObservedFailureRecordKind::Hung
+        })
+        .cloned()
+        .collect()
 }
 
 pub(super) fn observations(records: &[ObservedFailureRecord]) -> Vec<ObservedFailure> {
@@ -141,7 +166,13 @@ pub(super) fn merge_previous_errors(
 mod tests {
     use rstest::rstest;
 
-    use super::{ActiveRun, process_matches_run};
+    use super::{
+        ActiveRun, failure_for_run, hung_runs_for_trigger, is_short_lived_command,
+        process_matches_run,
+    };
+    use crate::shared::update::FailureReason;
+    use crate::shared::update::guard::{ObservedFailureRecord, ObservedFailureRecordKind};
+    use crate::shared::update::judgment::RollbackTrigger;
 
     #[rstest]
     #[case::same_process(Some("fixture-process-start"), true)]
@@ -159,5 +190,127 @@ mod tests {
         };
 
         assert_eq!(process_matches_run(&run, current_start_time), expected);
+    }
+
+    #[rstest]
+    #[case::hook("agent hook", true)]
+    #[case::reminder_hook("agent bg reminder-hook", true)]
+    #[case::current_session("agent current", true)]
+    #[case::attribution("agent attribution", true)]
+    #[case::completions("completions", true)]
+    #[case::codex_session("agent codex", false)]
+    #[case::interactive_review("ai pr-draft review", false)]
+    #[case::issue_review("gh issue-agent review", false)]
+    #[case::pull_request_merge("gh pr-merge", false)]
+    #[case::update("update", false)]
+    #[case::resident_watch("agent watch", false)]
+    #[case::unknown_command("unknown command", false)]
+    fn only_known_short_commands_are_checked_for_hangs(
+        #[case] command: &str,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(is_short_lived_command(command), expected);
+    }
+
+    #[rstest]
+    #[case::short_command_hung(
+        "agent hook",
+        true,
+        Some(ObservedFailureRecord {
+            pid: 19,
+            command: "agent hook".to_owned(),
+            started_at_ms: 1_000,
+            timestamp_ms: 1_000 + 30 * 60 * 1_000,
+            kind: ObservedFailureRecordKind::Hung,
+            process_start_time: Some("fixture-process-start".to_owned()),
+        })
+    )]
+    #[case::long_running_command_is_not_hung("agent codex", true, None)]
+    #[case::abnormal_exit_is_still_detected(
+        "agent codex",
+        false,
+        Some(ObservedFailureRecord {
+            pid: 19,
+            command: "agent codex".to_owned(),
+            started_at_ms: 1_000,
+            timestamp_ms: 1_000 + 30 * 60 * 1_000,
+            kind: ObservedFailureRecordKind::AbnormalExit,
+            process_start_time: None,
+        })
+    )]
+    fn classifies_hangs_only_for_allowlisted_commands(
+        #[case] command: &str,
+        #[case] is_alive: bool,
+        #[case] expected: Option<ObservedFailureRecord>,
+    ) {
+        let run = ActiveRun {
+            pid: 19,
+            command: command.to_owned(),
+            started_at_ms: 1_000,
+            process_start_time: Some("fixture-process-start".to_owned()),
+        };
+
+        assert_eq!(
+            failure_for_run(
+                &run,
+                is_alive,
+                1_000 + 30 * 60 * 1_000,
+                Some("fixture-process-start".to_owned()),
+            ),
+            expected,
+        );
+    }
+
+    #[rstest]
+    #[case::triggered_hang(
+        FailureReason::Hung,
+        vec![ObservedFailureRecord {
+            pid: 17,
+            command: "agent hook".to_owned(),
+            started_at_ms: 100,
+            timestamp_ms: 31 * 60 * 1_000,
+            kind: ObservedFailureRecordKind::Hung,
+            process_start_time: Some("hook-process-start".to_owned()),
+        }]
+    )]
+    #[case::non_hung_failure(FailureReason::NewError, vec![])]
+    fn selects_only_hung_runs_for_the_triggering_command(
+        #[case] reason: FailureReason,
+        #[case] expected: Vec<ObservedFailureRecord>,
+    ) {
+        let records = vec![
+            ObservedFailureRecord {
+                pid: 17,
+                command: "agent hook".to_owned(),
+                started_at_ms: 100,
+                timestamp_ms: 31 * 60 * 1_000,
+                kind: ObservedFailureRecordKind::Hung,
+                process_start_time: Some("hook-process-start".to_owned()),
+            },
+            ObservedFailureRecord {
+                pid: 18,
+                command: "agent codex".to_owned(),
+                started_at_ms: 100,
+                timestamp_ms: 31 * 60 * 1_000,
+                kind: ObservedFailureRecordKind::Hung,
+                process_start_time: Some("codex-process-start".to_owned()),
+            },
+            ObservedFailureRecord {
+                pid: 19,
+                command: "agent hook".to_owned(),
+                started_at_ms: 200,
+                timestamp_ms: 31 * 60 * 1_000,
+                kind: ObservedFailureRecordKind::AbnormalExit,
+                process_start_time: None,
+            },
+        ];
+        let trigger = RollbackTrigger {
+            command: "agent hook".to_owned(),
+            consecutive_failures: 3,
+            reason,
+            error_fingerprint: None,
+        };
+
+        assert_eq!(hung_runs_for_trigger(&trigger, &records), expected);
     }
 }

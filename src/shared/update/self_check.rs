@@ -134,14 +134,29 @@ fn wait_for_child(
 ) -> io::Result<ChildWaitOutcome<std::process::ExitStatus>> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        let _ = started_at;
-        wait_for_child_with_events(
+        wait_for_child_with_fallback(
             child,
-            SELF_CHECK_TIMEOUT,
-            PROCESS_TERMINATION_WAIT,
-            |child, timeout| wait_for_process_exit_event(child.id(), None, Some(timeout)),
-            Child::kill,
-            Child::wait,
+            |child| {
+                wait_for_child_with_events(
+                    child,
+                    SELF_CHECK_TIMEOUT,
+                    PROCESS_TERMINATION_WAIT,
+                    |child, timeout| wait_for_process_exit_event(child.id(), None, Some(timeout)),
+                    Child::kill,
+                    Child::wait,
+                )
+            },
+            |child| {
+                wait_for_child_with(
+                    child,
+                    SELF_CHECK_TIMEOUT,
+                    PROCESS_TERMINATION_WAIT,
+                    || started_at.elapsed(),
+                    Child::try_wait,
+                    Child::kill,
+                    std::thread::sleep,
+                )
+            },
         )
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -156,6 +171,24 @@ fn wait_for_child(
             std::thread::sleep,
         )
     }
+}
+
+fn wait_for_child_with_fallback<P, T>(
+    process: &mut P,
+    wait_for_exit_event: impl FnOnce(&mut P) -> io::Result<T>,
+    fallback: impl FnOnce(&mut P) -> io::Result<T>,
+) -> io::Result<T> {
+    match wait_for_exit_event(process) {
+        Err(error) if process_exit_event_unavailable(&error) => fallback(process),
+        result => result,
+    }
+}
+
+fn process_exit_event_unavailable(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::Unsupported
+        || error
+            .raw_os_error()
+            .is_some_and(|code| code == libc::ENOSYS || code == libc::EPERM)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -315,8 +348,9 @@ mod tests {
     use rstest::{fixture, rstest};
 
     use super::{
-        ChildWaitOutcome, is_self_check_unsupported_result, should_skip_self_check,
-        validate_self_check_result, wait_for_child_with, wait_for_child_with_events,
+        ChildWaitOutcome, is_self_check_unsupported_result, process_exit_event_unavailable,
+        should_skip_self_check, validate_self_check_result, wait_for_child_with,
+        wait_for_child_with_events, wait_for_child_with_fallback,
     };
     use std::cell::Cell;
     use std::time::Duration;
@@ -530,5 +564,49 @@ mod tests {
                 expected_wait_timeouts,
             ),
         );
+    }
+
+    #[rstest]
+    #[case::unsupported_kind(std::io::Error::new(std::io::ErrorKind::Unsupported, "unsupported"))]
+    #[case::missing_syscall(std::io::Error::from_raw_os_error(libc::ENOSYS))]
+    #[case::permission_denied(std::io::Error::from_raw_os_error(libc::EPERM))]
+    fn retries_child_wait_with_polling_when_event_wait_is_unavailable(
+        mut child: FakeChild,
+        #[case] event_error: std::io::Error,
+    ) {
+        let event_calls = Cell::new(0);
+        let fallback_calls = Cell::new(0);
+        let outcome = wait_for_child_with_fallback(
+            &mut child,
+            |_| {
+                event_calls.set(event_calls.get() + 1);
+                Err(event_error)
+            },
+            |_| {
+                fallback_calls.set(fallback_calls.get() + 1);
+                Ok(23_u8)
+            },
+        )
+        .map_err(|error| error.kind());
+
+        assert_eq!(
+            (outcome, event_calls.get(), fallback_calls.get()),
+            (Ok(23), 1, 1),
+        );
+    }
+
+    #[rstest]
+    #[case::unsupported_kind(
+        std::io::Error::new(std::io::ErrorKind::Unsupported, "unsupported"),
+        true
+    )]
+    #[case::missing_syscall(std::io::Error::from_raw_os_error(libc::ENOSYS), true)]
+    #[case::permission_denied(std::io::Error::from_raw_os_error(libc::EPERM), true)]
+    #[case::other_error(std::io::Error::from_raw_os_error(libc::EIO), false)]
+    fn only_falls_back_for_unavailable_exit_events(
+        #[case] error: std::io::Error,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(process_exit_event_unavailable(&error), expected);
     }
 }

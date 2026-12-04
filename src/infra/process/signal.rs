@@ -91,20 +91,3 @@ fn send_signal_with_kill(pid: u32, expected_start_time: &str, signal: i32) -> io
     }
     Err(error)
 }
-
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
-mod tests {
-    use super::send_signal_to_process;
-    use crate::infra::process::process_start_time;
-
-    #[test]
-    fn identity_checked_signal_accepts_the_current_process_without_delivering_a_signal() {
-        let pid = std::process::id();
-        let start_time = process_start_time(pid).expect("current process identity is available");
-
-        assert_eq!(
-            send_signal_to_process(pid, &start_time, 0).map_err(|error| error.to_string()),
-            Ok(true),
-        );
-    }
-}

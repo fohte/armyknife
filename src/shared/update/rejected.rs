@@ -13,12 +13,13 @@ pub(super) fn record_manual_update_result(
     current_version: &str,
     target_version: &str,
     invoked_from_kept: bool,
+    track_guard: bool,
     track_update: impl FnOnce(&str, &str),
 ) -> Result<()> {
     if invoked_from_kept && self_update::version::bump_is_greater(target_version, current_version)?
     {
         record_manual_rejection(root, current_version);
-    } else {
+    } else if track_guard {
         track_update(current_version, target_version);
     }
     Ok(())
@@ -113,13 +114,15 @@ mod tests {
     }
 
     #[rstest]
-    #[case::restoring_from_kept("1.2.3", "1.2.2", true, Some("1.2.3"), None)]
-    #[case::ordinary_upgrade("1.2.3", "1.2.4", false, None, Some(("1.2.3", "1.2.4")))]
-    #[case::kept_executable_upgrade("1.2.3", "1.2.4", true, None, Some(("1.2.3", "1.2.4")))]
+    #[case::restoring_from_kept("1.2.3", "1.2.2", true, true, Some("1.2.3"), None)]
+    #[case::ordinary_upgrade("1.2.3", "1.2.4", false, true, None, Some(("1.2.3", "1.2.4")))]
+    #[case::kept_executable_upgrade("1.2.3", "1.2.4", true, true, None, Some(("1.2.3", "1.2.4")))]
+    #[case::forced_upgrade("1.2.3", "1.2.4", false, false, None, None)]
     fn records_manual_update_result(
         #[case] current_version: &str,
         #[case] target_version: &str,
         #[case] invoked_from_kept: bool,
+        #[case] track_guard: bool,
         #[case] expected_rejected: Option<&str>,
         #[case] expected_tracked: Option<(&str, &str)>,
         temp_directory: tempfile::TempDir,
@@ -132,6 +135,7 @@ mod tests {
             current_version,
             target_version,
             invoked_from_kept,
+            track_guard,
             |current, target| tracked = Some((current.to_string(), target.to_string())),
         );
 
@@ -157,8 +161,9 @@ mod tests {
         fs::write(&root, "not a directory").unwrap();
         let mut tracked = false;
 
-        let result =
-            record_manual_update_result(&root, "1.2.3", "1.2.2", true, |_, _| tracked = true);
+        let result = record_manual_update_result(&root, "1.2.3", "1.2.2", true, true, |_, _| {
+            tracked = true;
+        });
 
         assert_eq!(
             (result.is_ok(), tracked, root.is_file()),

@@ -8,10 +8,12 @@ use crate::cli::UpdateArgs;
 mod backup;
 mod candidate;
 mod current;
+mod rollback;
+
+pub(super) use rollback::{KeptRollback, switch_to_kept_and_reject};
 
 use super::rejected::{
     clear_rejected_version, is_auto_version_rejected, record_auto_rejection, rejected_version,
-    write_rejected_version,
 };
 use super::release;
 use super::self_check;
@@ -65,18 +67,6 @@ enum RequestedTarget {
     Latest,
     Current,
     Version(String),
-}
-
-pub(super) enum KeptRollback {
-    Stale,
-    Restored { rejection_result: Result<()> },
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum KeptRollbackAction {
-    Switch,
-    AlreadyRestored,
-    Stale,
 }
 
 fn resolve_requested_target(current: &str, requested: Option<&str>) -> Result<RequestedTarget> {
@@ -161,6 +151,7 @@ pub(super) fn do_update(args: &UpdateArgs) -> Result<()> {
             &target_version,
             invoked_from_kept,
             installed_executable_existed,
+            !args.force,
             super::guard::track_update,
         )? {
             eprintln!(
@@ -244,39 +235,6 @@ pub fn switch_to_kept(version: &str) -> Result<()> {
     switch_to_kept_locked(&root, &version)?;
     println!("Switched to version {version}.");
     Ok(())
-}
-
-pub(super) fn switch_to_kept_and_reject(
-    version: &str,
-    rejected_version: &str,
-) -> Result<KeptRollback> {
-    let version = validate_version(version)?.to_owned();
-    let rejected_version = validate_version(rejected_version)?.to_owned();
-    let root = versions_dir()?;
-    let _lock = UpdateLock::acquire(&root)?;
-    let (_, current_version) = current_install(&root)?;
-    match kept_rollback_action(&current_version, &version, &rejected_version) {
-        KeptRollbackAction::Switch => switch_to_kept_locked(&root, &version)?,
-        KeptRollbackAction::AlreadyRestored => {}
-        KeptRollbackAction::Stale => return Ok(KeptRollback::Stale),
-    }
-    Ok(KeptRollback::Restored {
-        rejection_result: write_rejected_version(&root, &rejected_version),
-    })
-}
-
-fn kept_rollback_action(
-    current_version: &str,
-    restored_version: &str,
-    rejected_version: &str,
-) -> KeptRollbackAction {
-    if current_version == rejected_version {
-        KeptRollbackAction::Switch
-    } else if current_version == restored_version {
-        KeptRollbackAction::AlreadyRestored
-    } else {
-        KeptRollbackAction::Stale
-    }
 }
 
 fn switch_to_kept_locked(root: &Path, version: &str) -> Result<()> {
@@ -489,10 +447,10 @@ mod tests {
     use rstest::rstest;
 
     use super::{
-        ActivationOptions, CurrentVersionSource, KeptRollbackAction, RequestedTarget,
-        activate_candidate_with_source, current_install_for_update, kept_rollback_action,
-        log_install_location_result, record_update_result, resolve_requested_target,
-        switch_to_kept_from, target_for_current_request, validate_force_usage,
+        ActivationOptions, CurrentVersionSource, RequestedTarget, activate_candidate_with_source,
+        current_install_for_update, log_install_location_result, record_update_result,
+        resolve_requested_target, switch_to_kept_from, target_for_current_request,
+        validate_force_usage,
     };
 
     #[test]
@@ -508,27 +466,6 @@ mod tests {
                 "message": "Failed to record the installed executable location",
                 "error": "synthetic storage failure",
             })],
-        );
-    }
-
-    #[rstest]
-    #[case::still_on_rejected_version("2.0.0", "1.9.0", "2.0.0", KeptRollbackAction::Switch)]
-    #[case::restored_before_worker_restarted(
-        "1.9.0",
-        "1.9.0",
-        "2.0.0",
-        KeptRollbackAction::AlreadyRestored
-    )]
-    #[case::superseded_by_another_version("2.1.0", "1.9.0", "2.0.0", KeptRollbackAction::Stale)]
-    fn classifies_kept_rollback_state(
-        #[case] current_version: &str,
-        #[case] restored_version: &str,
-        #[case] rejected_version: &str,
-        #[case] expected: KeptRollbackAction,
-    ) {
-        assert_eq!(
-            kept_rollback_action(current_version, restored_version, rejected_version),
-            expected,
         );
     }
 
@@ -769,7 +706,7 @@ mod tests {
         );
         let mut tracked = false;
         let warn_about_unknown_version =
-            record_update_result(&root, &update_install, "1.2.2", true, true, |_, _| {
+            record_update_result(&root, &update_install, "1.2.2", true, true, true, |_, _| {
                 tracked = true
             })
             .unwrap();
@@ -869,7 +806,7 @@ mod tests {
         .unwrap();
         let mut tracked = false;
         let warn_about_unknown_version =
-            record_update_result(&root, &update_install, "1.2.1", true, true, |_, _| {
+            record_update_result(&root, &update_install, "1.2.1", true, true, true, |_, _| {
                 tracked = true
             })
             .unwrap();
@@ -924,9 +861,15 @@ mod tests {
         .unwrap();
         let result = switch_to_kept_from(&root, &candidate, "1.2.2", |_| Ok(()));
         let mut tracked = false;
-        let warning = record_update_result(&root, &update_install, "1.2.2", true, false, |_, _| {
-            tracked = true
-        })
+        let warning = record_update_result(
+            &root,
+            &update_install,
+            "1.2.2",
+            true,
+            false,
+            true,
+            |_, _| tracked = true,
+        )
         .unwrap();
         let location = super::super::versions::install_location(&root, &candidate).unwrap();
 

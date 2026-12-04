@@ -124,6 +124,9 @@ mod tests {
             guard_pid: None,
             guard_process_start_time: None,
             guard_supported: Some(true),
+            candidate_self_check_passed: false,
+            guard_failure_count: 0,
+            guard_last_failure_ms: None,
         }
     }
 
