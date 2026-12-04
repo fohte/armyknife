@@ -419,28 +419,31 @@ pub(crate) fn notify_with_receiver_pid(
             &session,
         )?;
         let mut receiver_pid = None;
-        let delivery = notify_session_with_timestamp(
-            &sessions_dir,
+        let delivery = notify_session(
             &current_session_id,
             message,
             from,
             from_engine_hint,
             &session,
             |_| Ok(None),
-            |session, content| match session.engine {
-                Engine::Claude => {
-                    receiver_pid = Some(send_to_claude(&session.session_id, content)?);
-                    Ok(Delivery::Sent)
-                }
-                Engine::Codex => send_to_codex(
-                    &session.session_id,
-                    content,
-                    matches!(
-                        session.status,
-                        SessionStatus::Running | SessionStatus::WaitingInput
-                    ),
-                    codex_steer::send_message,
-                ),
+            |session, content| {
+                deliver_with_timestamp(&sessions_dir, session, content, |session, content| {
+                    match session.engine {
+                        Engine::Claude => {
+                            receiver_pid = Some(send_to_claude(&session.session_id, content)?);
+                            Ok(Delivery::Sent)
+                        }
+                        Engine::Codex => send_to_codex(
+                            &session.session_id,
+                            content,
+                            matches!(
+                                session.status,
+                                SessionStatus::Running | SessionStatus::WaitingInput
+                            ),
+                            codex_steer::send_message,
+                        ),
+                    }
+                })
             },
         )?;
         return Ok((delivery, receiver_pid));
@@ -503,37 +506,22 @@ fn notify_session(
     deliver(session, &content)
 }
 
-fn notify_session_with_timestamp(
+fn deliver_with_timestamp(
     sessions_dir: &Path,
-    session_id: &str,
-    message: &str,
-    from: Option<&str>,
-    from_engine_hint: Option<Engine>,
     session: &Session,
-    wake_session: impl FnOnce(&str) -> Result<Option<String>>,
+    content: &str,
     deliver: impl FnOnce(&Session, &str) -> Result<Delivery>,
 ) -> Result<Delivery> {
-    notify_session(
-        session_id,
-        message,
-        from,
-        from_engine_hint,
-        session,
-        wake_session,
-        |session, content| {
-            let delivery = deliver(session, content)?;
-            if let Err(error) = mark_session_updated_for_delivery(sessions_dir, &session.session_id)
-            {
-                tracing::warn!(
-                    event = "agent.peer.notify.timestamp_update_failed",
-                    session = %session.session_id,
-                    error = %error,
-                    "delivered peer message without updating the session timestamp"
-                );
-            }
-            Ok(delivery)
-        },
-    )
+    let delivery = deliver(session, content)?;
+    if let Err(error) = mark_session_updated_for_delivery(sessions_dir, &session.session_id) {
+        tracing::warn!(
+            event = "agent.peer.notify.timestamp_update_failed",
+            session = %session.session_id,
+            error = %error,
+            "delivered peer message without updating the session timestamp"
+        );
+    }
+    Ok(delivery)
 }
 
 fn mark_session_updated_for_delivery(sessions_dir: &Path, session_id: &str) -> Result<()> {
@@ -712,17 +700,20 @@ mod tests {
 
         let _wake_lock =
             store::lock_session_for_wake(&session_store.sessions_dir, &session.session_id).unwrap();
-        let actual_delivery = notify_session_with_timestamp(
-            &session_store.sessions_dir,
+        let actual_delivery = notify_session(
             &session.session_id,
             "hello",
             None,
             None,
             &session,
             |_| Ok(None),
-            |_, _| match delivery {
-                Ok(delivery) => Ok(delivery),
-                Err(error) => Err(anyhow::anyhow!(error)),
+            |session, content| {
+                deliver_with_timestamp(&session_store.sessions_dir, session, content, |_, _| {
+                    match delivery {
+                        Ok(delivery) => Ok(delivery),
+                        Err(error) => Err(anyhow::anyhow!(error)),
+                    }
+                })
             },
         )
         .map_err(|error| error.to_string());

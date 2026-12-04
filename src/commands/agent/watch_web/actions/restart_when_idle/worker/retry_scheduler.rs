@@ -9,6 +9,12 @@ use tokio::sync::Mutex;
 use super::RestartWorkerContext;
 use super::process_pending_with_retry;
 
+#[derive(Clone)]
+struct CodexRetryState {
+    updated_at: DateTime<Utc>,
+    retries: u8,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct RetryContext {
     pub(super) codex_retries: u8,
@@ -18,7 +24,7 @@ pub(super) struct RetryContext {
 #[derive(Clone, Default)]
 pub(in crate::commands::agent::watch_web) struct RetryScheduler {
     pending: Arc<Mutex<HashMap<String, u64>>>,
-    codex_retries: Arc<Mutex<HashMap<String, (DateTime<Utc>, u8)>>>,
+    codex_retries: Arc<Mutex<HashMap<String, CodexRetryState>>>,
     next_token: Arc<AtomicU64>,
 }
 
@@ -87,14 +93,17 @@ impl RetryScheduler {
 
     pub(super) async fn retry_count(&self, session_id: &str, updated_at: DateTime<Utc>) -> u8 {
         let mut codex_retries = self.codex_retries.lock().await;
-        let (stored_updated_at, retries) = codex_retries
+        let state = codex_retries
             .entry(session_id.to_string())
-            .or_insert((updated_at, 0));
-        if *stored_updated_at != updated_at {
-            *stored_updated_at = updated_at;
-            *retries = 0;
+            .or_insert_with(|| CodexRetryState {
+                updated_at,
+                retries: 0,
+            });
+        if state.updated_at != updated_at {
+            state.updated_at = updated_at;
+            state.retries = 0;
         }
-        *retries
+        state.retries
     }
 
     pub(super) async fn set_retry_count(
@@ -103,10 +112,13 @@ impl RetryScheduler {
         updated_at: DateTime<Utc>,
         retries: u8,
     ) {
-        self.codex_retries
-            .lock()
-            .await
-            .insert(session_id.to_string(), (updated_at, retries));
+        self.codex_retries.lock().await.insert(
+            session_id.to_string(),
+            CodexRetryState {
+                updated_at,
+                retries,
+            },
+        );
     }
 
     pub(super) async fn retain_pending(&self, session_ids: &[String]) {

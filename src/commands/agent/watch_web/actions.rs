@@ -69,20 +69,6 @@ pub(super) fn live_until_done_runtime() -> Arc<dyn ActionRuntime> {
     Arc::new(LiveActionRuntime)
 }
 
-pub(super) fn router(
-    message_loaders: RouteLoaders,
-    resume_pending: PendingSessionResumes,
-    session_action_locks: SessionActionLocks,
-) -> Router {
-    router_with_restart_dependencies(
-        message_loaders,
-        resume_pending,
-        session_action_locks,
-        RestartWhenIdleRetryScheduler::default(),
-        None,
-    )
-}
-
 pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
     message_loaders: RouteLoaders,
     resume_pending: PendingSessionResumes,
