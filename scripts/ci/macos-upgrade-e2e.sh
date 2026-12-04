@@ -301,7 +301,7 @@ bad_version="$((build_major + 1)).0.0"
 version_root="$HOME/Library/Application Support/armyknife/versions/aarch64-apple-darwin"
 bad_binary="$version_root/$bad_version/a"
 rejected_version_file="$version_root/.rejected-version"
-failure_marker="$e2e_root/update-guard-self-check-$BASHPID"
+failure_marker="$e2e_root/update-guard-self-check-$$"
 mkdir -p "$(dirname "$bad_binary")"
 cat > "$bad_binary" << EOF
 #!/bin/sh
