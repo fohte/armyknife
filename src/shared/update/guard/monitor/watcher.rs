@@ -136,9 +136,6 @@ mod tests {
         vec![PathBuf::from("/state/temporary-file")]
     )]
     fn ignores_events_without_a_watched_path(#[case] kind: EventKind, #[case] paths: Vec<PathBuf>) {
-        assert_eq!(
-            should_wake_for_event(&kind, &paths, &watched_paths()),
-            false
-        );
+        assert!(!should_wake_for_event(&kind, &paths, &watched_paths()));
     }
 }
