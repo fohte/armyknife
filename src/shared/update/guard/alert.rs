@@ -59,7 +59,7 @@ pub(super) fn create_alert_task(state_dir: &Path, state: &GuardState, outcome: R
 
 fn alert_description(state: &GuardState, outcome: &RollbackOutcome) -> String {
     let reason = if state.guard_restart_abandoned {
-        "見張り役の起動が繰り返し失敗し、監視を継続できなくなった"
+        "見張り役が繰り返し失敗し、監視を継続できなくなった"
     } else {
         "更新直後の自己検査または実行結果の監視が失敗した"
     };
@@ -177,7 +177,7 @@ mod tests {
         let outcome = RollbackOutcome {
             restored_version: None,
             manual_action: true,
-            detail: "見張り役の起動が5回失敗したため再試行を停止した".to_owned(),
+            detail: "見張り役が5回失敗したため再試行を停止した".to_owned(),
         };
 
         assert_eq!(
@@ -185,11 +185,11 @@ mod tests {
             formatdoc! {"
                 ## なぜやるか
 
-                armyknife のバージョン 9.8.7 で、見張り役の起動が繰り返し失敗し、監視を継続できなくなった
+                armyknife のバージョン 9.8.7 で、見張り役が繰り返し失敗し、監視を継続できなくなった
 
                 ## やること
 
-                自動ロールバックの結果: 見張り役の起動が5回失敗したため再試行を停止した
+                自動ロールバックの結果: 見張り役が5回失敗したため再試行を停止した
                 失敗したバージョン: 9.8.7
                 復元したバージョン: なし。手動対応が必要
                 最後のエラー: fixture inspect: synthetic failure

@@ -323,7 +323,7 @@ fn record_guard_failure_with(
                 restored_version: None,
                 manual_action: true,
                 detail: format!(
-                    "見張り役の起動が{}回失敗したため再試行を停止した: {}",
+                    "見張り役が{}回失敗したため再試行を停止した: {}",
                     state.guard_failure_count,
                     state.last_error.as_deref().unwrap_or("unknown"),
                 ),
@@ -622,7 +622,7 @@ mod tests {
                     true,
                     true,
                     format!(
-                        "見張り役の起動が{}回失敗したため再試行を停止した: synthetic watcher failure",
+                        "見張り役が{}回失敗したため再試行を停止した: synthetic watcher failure",
                         super::GUARD_FAILURE_ALERT_THRESHOLD,
                     ),
                 )],

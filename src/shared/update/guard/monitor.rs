@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
@@ -48,6 +50,7 @@ struct JournalFileIdentity {
 enum GuardWake {
     Journal,
     ProcessExited(RunKey),
+    ProcessExitUnavailable(RunKey, String),
     WatchError(String),
 }
 
@@ -107,6 +110,8 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
     let mut watched_journal_identity = None;
     let mut watched_pids = HashSet::new();
     let mut exited_runs = HashSet::new();
+    let process_exit_events_available = Arc::new(AtomicBool::new(true));
+    let mut process_exit_warning_reported = false;
     'guard: loop {
         refresh_journal_watch(&mut watcher, &journal_path, &mut watched_journal_identity)?;
         let Some(mut current) = with_lock(state_dir, || read_state(state_dir))? else {
@@ -115,7 +120,7 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
         if !same_tracking_window(&state, &current) {
             return Ok(());
         }
-        if !state_is_active(&current) {
+        if current_time_millis() < current.activated_at_ms {
             clear_state_if_current(state_dir, &current)?;
             return Ok(());
         }
@@ -161,19 +166,25 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
                 persist_observation(state_dir, &state, failure)?;
                 continue 'guard;
             }
-            if watched_pids.insert(key) {
+            if process_exit_events_available.load(Ordering::Relaxed) && watched_pids.insert(key) {
                 let sender = sender.clone();
+                let process_exit_events_available = Arc::clone(&process_exit_events_available);
                 let process_start_time = expected_process_start_time.to_owned();
                 thread::spawn(move || {
+                    if !process_exit_events_available.load(Ordering::Relaxed) {
+                        return;
+                    }
                     match wait_for_process_exit_event(key.pid, Some(&process_start_time), None) {
                         Ok(true) => {
                             let _ = sender.send(GuardWake::ProcessExited(key));
                         }
                         Ok(false) => {}
                         Err(error) => {
-                            if let Some(wake) = process_exit_watch_error(key, &error) {
-                                let _ = sender.send(wake);
+                            let wake = process_exit_watch_error(key, &error);
+                            if matches!(&wake, GuardWake::ProcessExitUnavailable(..)) {
+                                process_exit_events_available.store(false, Ordering::Relaxed);
                             }
+                            let _ = sender.send(wake);
                         }
                     }
                 });
@@ -228,6 +239,19 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
                 watched_pids.remove(&key);
                 exited_runs.insert(key);
             }
+            Ok(GuardWake::ProcessExitUnavailable(key, error)) => {
+                if disable_process_exit_watches(
+                    &process_exit_events_available,
+                    &mut process_exit_warning_reported,
+                    &mut watched_pids,
+                ) {
+                    tracing::warn!(
+                        pid = key.pid,
+                        %error,
+                        "process exit events are unavailable; continuing journal and hung-process monitoring"
+                    );
+                }
+            }
             Ok(GuardWake::WatchError(message)) => {
                 anyhow::bail!("update guard watcher failed: {message}");
             }
@@ -239,19 +263,26 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
     }
 }
 
-fn process_exit_watch_error(key: RunKey, error: &std::io::Error) -> Option<GuardWake> {
-    if process_exit_event_unavailable(error) {
-        tracing::warn!(
-            pid = key.pid,
-            %error,
-            "process exit events are unavailable; continuing journal and hung-process monitoring"
-        );
-        None
+fn disable_process_exit_watches(
+    available: &AtomicBool,
+    warning_reported: &mut bool,
+    watched_pids: &mut HashSet<RunKey>,
+) -> bool {
+    available.store(false, Ordering::Relaxed);
+    watched_pids.clear();
+    if *warning_reported {
+        false
     } else {
-        Some(GuardWake::WatchError(format!(
-            "could not watch process {}: {error}",
-            key.pid
-        )))
+        *warning_reported = true;
+        true
+    }
+}
+
+fn process_exit_watch_error(key: RunKey, error: &std::io::Error) -> GuardWake {
+    if process_exit_event_unavailable(error) {
+        GuardWake::ProcessExitUnavailable(key, error.to_string())
+    } else {
+        GuardWake::WatchError(format!("could not watch process {}: {error}", key.pid))
     }
 }
 
@@ -309,8 +340,9 @@ fn clear_state_if_current(state_dir: &Path, expected: &GuardState) -> Result<()>
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeSet, HashSet};
     use std::io;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
@@ -318,8 +350,8 @@ mod tests {
     use super::super::{GuardState, read_state, with_lock, write_state};
     use super::analysis::ActiveRun;
     use super::{
-        GuardWake, RunKey, active_runs, merge_previous_errors, process_exit_watch_error,
-        state_is_active_at,
+        GuardWake, RunKey, active_runs, disable_process_exit_watches, merge_previous_errors,
+        process_exit_watch_error, state_is_active_at,
     };
     use crate::shared::run_journal::{JournalEvent, JournalResult, RunJournalEntry};
 
@@ -403,14 +435,20 @@ mod tests {
     }
 
     #[rstest]
-    #[case::unavailable(io::Error::from_raw_os_error(libc::ENOSYS), None)]
+    #[case::unavailable(
+        io::Error::new(io::ErrorKind::Unsupported, "synthetic unsupported"),
+        GuardWake::ProcessExitUnavailable(
+            RunKey { pid: 19, started_at_ms: 1_000 },
+            "synthetic unsupported".to_owned(),
+        )
+    )]
     #[case::other_error(
         io::Error::other("synthetic watcher error"),
-        Some(GuardWake::WatchError("could not watch process 19: synthetic watcher error".to_owned()))
+        GuardWake::WatchError("could not watch process 19: synthetic watcher error".to_owned())
     )]
     fn ignores_only_unavailable_process_exit_watch_errors(
         #[case] error: io::Error,
-        #[case] expected: Option<GuardWake>,
+        #[case] expected: GuardWake,
     ) {
         assert_eq!(
             process_exit_watch_error(
@@ -421,6 +459,39 @@ mod tests {
                 &error,
             ),
             expected,
+        );
+    }
+
+    #[test]
+    fn disables_unavailable_process_watchers_once_and_releases_tracked_keys() {
+        let available = AtomicBool::new(true);
+        let first_key = RunKey {
+            pid: 19,
+            started_at_ms: 1_000,
+        };
+        let mut watched_pids = HashSet::from([
+            first_key,
+            RunKey {
+                pid: 20,
+                started_at_ms: 2_000,
+            },
+        ]);
+        let mut warning_reported = false;
+
+        let first =
+            disable_process_exit_watches(&available, &mut warning_reported, &mut watched_pids);
+        let second =
+            disable_process_exit_watches(&available, &mut warning_reported, &mut watched_pids);
+
+        assert_eq!(
+            (
+                first,
+                second,
+                available.load(Ordering::Relaxed),
+                warning_reported,
+                watched_pids,
+            ),
+            (true, false, false, true, HashSet::new()),
         );
     }
 
