@@ -312,7 +312,7 @@ fn rejection(binary: &Path, message: String) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use indoc::indoc;
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
 
     use super::{
         ChildWaitOutcome, is_self_check_unsupported_result, should_skip_self_check,
@@ -320,6 +320,17 @@ mod tests {
     };
     use std::cell::Cell;
     use std::time::Duration;
+
+    struct FakeChild {
+        termination_requested: bool,
+    }
+
+    #[fixture]
+    fn child() -> FakeChild {
+        FakeChild {
+            termination_requested: false,
+        }
+    }
 
     #[rstest]
     #[case::automatic_update(false, false, false)]
@@ -369,15 +380,31 @@ mod tests {
         );
     }
 
-    #[test]
-    fn timeout_terminates_the_child_and_bounds_exit_wait() {
-        struct FakeChild {
-            termination_requested: bool,
-        }
+    #[rstest]
+    fn returns_when_the_child_exits_before_timeout(mut child: FakeChild) {
+        let elapsed = Cell::new(Duration::ZERO);
+        let outcome = wait_for_child_with(
+            &mut child,
+            Duration::from_secs(1),
+            Duration::from_millis(100),
+            || elapsed.get(),
+            |_child| Ok(Some(23_u8)),
+            |child| {
+                child.termination_requested = true;
+                Ok(())
+            },
+            |duration| elapsed.set(elapsed.get() + duration),
+        )
+        .map_err(|error| error.to_string());
 
-        let mut child = FakeChild {
-            termination_requested: false,
-        };
+        assert_eq!(
+            (outcome, child.termination_requested, elapsed.get()),
+            (Ok(ChildWaitOutcome::Exited(23)), false, Duration::ZERO,),
+        );
+    }
+
+    #[rstest]
+    fn timeout_terminates_the_child_and_bounds_exit_wait(mut child: FakeChild) {
         let elapsed = Cell::new(Duration::ZERO);
         let outcome = wait_for_child_with(
             &mut child,
