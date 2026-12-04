@@ -708,8 +708,8 @@ mod tests {
     fn merges_late_previous_version_errors_before_judging(directory: TempDir) {
         let root = directory.path();
         store_tracking(root, "9.8.6", "9.8.7", 200, 200_000).unwrap();
-        append_failure_for_pid(root, "9.8.6", "fixture inspect", 44, 200_001);
         write_failures(root, "9.8.7", "fixture inspect", 3);
+        append_failure_for_pid(root, "9.8.6", "fixture inspect", 44, 200_001);
 
         let expected = new_tracking_state(
             "9.8.6",
