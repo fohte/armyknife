@@ -672,12 +672,12 @@ mod tests {
 
     impl ActionRuntime for FakeRuntime {
         fn include_pending_status(&self, session: &mut Session) {
-            self.pending_status_checks.notify_one();
             if *self.include_pending_permission_request.lock().unwrap() {
                 session
                     .pending_permission_agent_ids
                     .insert("fixture-permission".to_string());
             }
+            self.pending_status_checks.notify_one();
         }
 
         fn codex_thread_is_idle(&self, _session_id: &str) -> bool {

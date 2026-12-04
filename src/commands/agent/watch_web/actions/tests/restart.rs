@@ -27,6 +27,28 @@ fn pending_restart(context: &ActionContext) -> bool {
         .any(|state| state.session_id == "fixture-session" && state.restart_when_idle)
 }
 
+async fn wait_for_restart_request_to_clear(context: &ActionContext) -> bool {
+    let sessions_dir = context.temp_dir.path().join("sessions");
+    tokio::task::spawn_blocking(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let pending = store::watch_web_session_states_from(&sessions_dir)
+                .unwrap()
+                .iter()
+                .any(|state| state.session_id == "fixture-session" && state.restart_when_idle);
+            if !pending {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    })
+    .await
+    .unwrap()
+}
+
 fn set_pending_restart(context: &ActionContext, pending: bool) {
     store::set_watch_web_restart_when_idle(
         &context.temp_dir.path().join("sessions"),
@@ -199,14 +221,23 @@ async fn restart_when_idle_waits_ten_seconds_after_a_claude_stop(action_context:
     tokio::time::timeout(Duration::from_secs(2), &mut restarted)
         .await
         .unwrap();
+    let restart_request_cleared = wait_for_restart_request_to_clear(&action_context).await;
 
     assert_eq!(
-        action_context.runtime.calls.lock().unwrap().clone(),
-        vec![json!({
-            "kind": "restart",
-            "sessionId": "fixture-session",
-            "engine": Engine::Claude,
-        })],
+        (
+            restart_request_cleared,
+            pending_restart(&action_context),
+            action_context.runtime.calls.lock().unwrap().clone(),
+        ),
+        (
+            true,
+            false,
+            vec![json!({
+                "kind": "restart",
+                "sessionId": "fixture-session",
+                "engine": Engine::Claude,
+            })],
+        ),
     );
 }
 
