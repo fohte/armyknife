@@ -19,7 +19,10 @@ const STATE_FILE: &str = "update-rollback.json";
 const LOCK_FILE: &str = "update-rollback.lock";
 
 mod worker;
-pub(super) use worker::run_worker;
+
+pub(super) fn run_worker() {
+    worker::run_worker();
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct RollbackState {

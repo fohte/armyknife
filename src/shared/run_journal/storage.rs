@@ -577,7 +577,10 @@ mod tests {
     use tempfile::TempDir;
 
     use super::super::{JournalEvent, JournalResult, RunJournalEntry, RunMetadata};
-    use super::{JournalLock, append_entry_with_limit, append_signal_entry, entry, read_entries};
+    use super::{
+        JournalLock, MAX_LINE_SIZE, append_entry_with_limit, append_signal_entry, entry,
+        read_entries,
+    };
 
     #[fixture]
     fn tempdir() -> TempDir {
