@@ -746,12 +746,6 @@ mod tests {
         }
 
         fn send_message(&self, session: &Session, content: &str) -> Result<Option<u32>> {
-            if let Some(sessions_dir) = self.sessions_dir.lock().unwrap().clone() {
-                store::update_session_in(&sessions_dir, &session.session_id, |stored_session| {
-                    stored_session.updated_at = Utc::now();
-                    true
-                })?;
-            }
             self.calls.lock().unwrap().push(json!({
                 "kind": "message",
                 "sessionId": session.session_id,
@@ -766,6 +760,19 @@ mod tests {
             }
             if let Some(message) = self.message_error.lock().unwrap().clone() {
                 return Err(anyhow::anyhow!(message));
+            }
+            if let Some(sessions_dir) = self.sessions_dir.lock().unwrap().clone()
+                && let Err(error) =
+                    store::update_session_in(&sessions_dir, &session.session_id, |stored_session| {
+                        stored_session.updated_at = Utc::now();
+                        true
+                    })
+            {
+                tracing::warn!(
+                    session_id = %session.session_id,
+                    error = %error,
+                    "fake peer delivery could not update the session timestamp"
+                );
             }
             Ok((session.engine == Engine::Claude).then_some(4242))
         }
