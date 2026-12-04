@@ -224,7 +224,7 @@ mod tests {
             previous_version: "9.8.6".to_owned(),
             activated_at: 100,
             activated_at_ms: Some(100_000),
-            previous_error_fingerprints: BTreeSet::new(),
+            previous_error_fingerprints: Some(BTreeSet::new()),
             consecutive_failures: 0,
             last_error: None,
             rollback_started: false,

@@ -32,7 +32,7 @@ struct RollbackState {
     #[serde(default)]
     activated_at_ms: Option<u128>,
     #[serde(default)]
-    previous_error_fingerprints: BTreeSet<(String, String)>,
+    previous_error_fingerprints: Option<BTreeSet<(String, String)>>,
     consecutive_failures: u32,
     last_error: Option<String>,
     rollback_started: bool,
@@ -73,7 +73,7 @@ fn new_tracking_state(
         previous_version: previous_version.to_owned(),
         activated_at,
         activated_at_ms: Some(activated_at_ms),
-        previous_error_fingerprints,
+        previous_error_fingerprints: Some(previous_error_fingerprints),
         consecutive_failures: 0,
         last_error: None,
         rollback_started: false,
@@ -209,8 +209,12 @@ fn record_process_exit_at_with(
             &state.previous_version,
             activation_timestamp_ms,
         )?;
-        let mut baseline_changed = false;
+        let mut baseline_changed = state.previous_error_fingerprints.is_none();
         let mut active_entries = Vec::new();
+        let previous_version = state.previous_version.clone();
+        let baseline = state
+            .previous_error_fingerprints
+            .get_or_insert_with(|| previous_error_fingerprints(root, &previous_version));
         for entry in entries {
             if entry.version == state.bad_version {
                 active_entries.push(entry);
@@ -218,17 +222,10 @@ fn record_process_exit_at_with(
                 && entry.result == Some(JournalResult::Error)
                 && let Some(fingerprint) = entry.error_fingerprint
             {
-                baseline_changed |= state
-                    .previous_error_fingerprints
-                    .insert((entry.command, fingerprint));
+                baseline_changed |= baseline.insert((entry.command, fingerprint));
             }
         }
-        let judgment = judge_rollback(
-            &state.bad_version,
-            &state.previous_error_fingerprints,
-            &active_entries,
-            &[],
-        );
+        let judgment = judge_rollback(&state.bad_version, baseline, &active_entries, &[]);
         let trigger = judgment.trigger;
         let consecutive_failures = judgment
             .consecutive_failures
@@ -283,6 +280,10 @@ fn record_previous_process_errors(
     activation_timestamp_ms: u128,
     pid: u32,
 ) -> Result<bool> {
+    let baseline_was_missing = state.previous_error_fingerprints.is_none();
+    let baseline = state
+        .previous_error_fingerprints
+        .get_or_insert_with(|| previous_error_fingerprints(root, version));
     let entries = run_journal::read_version_for_pid(root.join("run-journal.jsonl"), version, pid)?;
     let errors = entries
         .into_iter()
@@ -297,9 +298,9 @@ fn record_previous_process_errors(
                 .map(|fingerprint| (entry.command, fingerprint))
         })
         .collect::<BTreeSet<_>>();
-    let previous_count = state.previous_error_fingerprints.len();
-    state.previous_error_fingerprints.extend(errors);
-    Ok(state.previous_error_fingerprints.len() != previous_count)
+    let previous_count = baseline.len();
+    baseline.extend(errors);
+    Ok(baseline_was_missing || baseline.len() != previous_count)
 }
 
 fn failure_reason_label(reason: FailureReason) -> &'static str {
@@ -480,7 +481,7 @@ mod tests {
             previous_version: "9.8.6".to_owned(),
             activated_at: 100,
             activated_at_ms: Some(100_000),
-            previous_error_fingerprints: BTreeSet::new(),
+            previous_error_fingerprints: Some(BTreeSet::new()),
             consecutive_failures: 0,
             last_error: None,
             rollback_started: false,
@@ -608,10 +609,48 @@ mod tests {
         .unwrap();
         let expected = RollbackState {
             activated_at_ms: None,
+            previous_error_fingerprints: None,
             ..initial_state()
         };
 
         assert_eq!(read_state(root).unwrap(), Some(expected));
+    }
+
+    #[rstest]
+    fn keeps_legacy_state_errors_from_triggering_rollback(directory: TempDir) {
+        let root = directory.path();
+        let legacy_state = json!({
+            "bad_version": "9.8.7",
+            "previous_version": "9.8.6",
+            "activated_at": 100,
+            "consecutive_failures": 0,
+            "last_error": null,
+            "rollback_started": false,
+            "rollback_started_at": null,
+            "rollback_worker_pid": null,
+        });
+        fs::write(
+            root.join("update-rollback.json"),
+            serde_json::to_vec(&legacy_state).unwrap(),
+        )
+        .unwrap();
+        write_failures(root, "9.8.7", "fixture inspect", 3);
+        for (pid, timestamp_ms) in [(42, 99_997), (43, 99_998), (44, 99_999)] {
+            append_failure_for_pid(root, "9.8.6", "fixture inspect", pid, timestamp_ms);
+        }
+
+        let should_start = record_process_exit_at(root, "9.8.7", 101).unwrap();
+        let mut expected = initial_state();
+        expected.activated_at_ms = None;
+        expected.previous_error_fingerprints = Some(BTreeSet::from([(
+            "fixture inspect".to_owned(),
+            "synthetic failure".to_owned(),
+        )]));
+
+        assert_eq!(
+            (should_start, read_state(root).unwrap()),
+            (false, Some(expected))
+        );
     }
 
     #[rstest]
