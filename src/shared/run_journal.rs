@@ -1,9 +1,9 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use anyhow::Error;
 use lazy_regex::{Lazy, Regex, lazy_regex};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 const MAX_FINGERPRINT_SIZE: usize = 1024;
 const PANIC_EXIT_CODE: i32 = 101;
@@ -36,23 +36,70 @@ struct RunMetadata {
     journal_path: PathBuf,
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum JournalEvent {
+pub enum JournalEvent {
     Start,
     Finish,
     Handoff,
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum JournalResult {
+pub enum JournalResult {
     Ok,
     Error,
     Panic,
     Usage,
     Exit,
     Signal,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct RunJournalEntry {
+    pub schema_version: u8,
+    pub event: JournalEvent,
+    pub pid: u32,
+    pub version: String,
+    pub command: String,
+    pub timestamp_ms: u128,
+    pub result: Option<JournalResult>,
+    pub exit_code: Option<i32>,
+    pub error_fingerprint: Option<String>,
+    pub is_network_error: Option<bool>,
+    pub signal: Option<i32>,
+}
+
+/// Reads supported records written by one armyknife version.
+pub(crate) fn read_version(
+    path: impl AsRef<std::path::Path>,
+    version: &str,
+) -> anyhow::Result<Vec<RunJournalEntry>> {
+    storage::read_entries(path.as_ref(), version)
+}
+
+/// Reads supported records written by one process of one armyknife version.
+pub(crate) fn read_version_for_pid(
+    path: impl AsRef<std::path::Path>,
+    version: &str,
+    pid: u32,
+) -> anyhow::Result<Vec<RunJournalEntry>> {
+    storage::read_entries_for_pid(path.as_ref(), version, pid)
+}
+
+/// Reads active-version records and late previous-version records needed for rollback judgment.
+pub(crate) fn read_rollback_entries(
+    path: impl AsRef<std::path::Path>,
+    active_version: &str,
+    previous_version: &str,
+    after_timestamp_ms: u128,
+) -> anyhow::Result<Vec<RunJournalEntry>> {
+    storage::read_rollback_entries(
+        path.as_ref(),
+        active_version,
+        previous_version,
+        after_timestamp_ms,
+    )
 }
 
 /// Starts recording a release build's command run. Journal failures never affect the command.
@@ -98,6 +145,8 @@ fn start_with_config(
         &storage::entry(&metadata, JournalEvent::Start, None, None, None, None, None),
     ) {
         *active_run = Some(metadata);
+    } else {
+        warn_failed_append(&metadata.journal_path, JournalEvent::Start);
     }
 }
 
@@ -232,7 +281,7 @@ fn record_exec_handoff_with_state(active_run: &Mutex<Option<RunMetadata>>) {
     let Some(metadata) = active_run.as_ref() else {
         return;
     };
-    storage::append_entry(
+    if !storage::append_entry(
         &metadata.journal_path,
         &storage::entry(
             metadata,
@@ -243,7 +292,9 @@ fn record_exec_handoff_with_state(active_run: &Mutex<Option<RunMetadata>>) {
             Some(false),
             None,
         ),
-    );
+    ) {
+        warn_failed_append(&metadata.journal_path, JournalEvent::Handoff);
+    }
 }
 
 fn finish_signal_with_state(active_run: &Mutex<Option<RunMetadata>>, signal: i32, graceful: bool) {
@@ -288,11 +339,22 @@ fn finish_with_state(
         Some(is_network_error),
         signal,
     );
-    if matches!(result, JournalResult::Signal) {
-        storage::append_signal_entry(&metadata.journal_path, &entry);
+    let appended = if matches!(result, JournalResult::Signal) {
+        storage::append_signal_entry(&metadata.journal_path, &entry)
     } else {
-        storage::append_entry(&metadata.journal_path, &entry);
+        storage::append_entry(&metadata.journal_path, &entry)
+    };
+    if !appended {
+        warn_failed_append(&metadata.journal_path, JournalEvent::Finish);
     }
+}
+
+fn warn_failed_append(path: &Path, event: JournalEvent) {
+    tracing::warn!(
+        path = %path.display(),
+        ?event,
+        "failed to append run journal entry"
+    );
 }
 
 fn error_fingerprint(message: &str) -> String {

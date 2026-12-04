@@ -7,6 +7,10 @@ use serde::Serialize;
 
 use super::{JournalEvent, JournalResult, RunMetadata};
 
+mod read;
+
+pub(super) use read::{read_entries, read_entries_for_pid, read_rollback_entries};
+
 const MAX_JOURNAL_SIZE: usize = 1024 * 1024;
 const MAX_LINE_SIZE: usize = 4096;
 
