@@ -295,3 +295,59 @@ assert_session_visible "$new_binary"
 
 echo "Reading upgraded state with $latest_tag"
 assert_session_visible "$latest_binary"
+
+build_major=${build_version%%.*}
+bad_version="$((build_major + 1)).0.0"
+version_root="$HOME/Library/Application Support/armyknife/versions/aarch64-apple-darwin"
+bad_binary="$version_root/$bad_version/a"
+rejected_version_file="$version_root/.rejected-version"
+mkdir -p "$(dirname "$bad_binary")"
+cat > "$bad_binary" << EOF
+#!/bin/sh
+fake_version='$bad_version'
+installed_binary='$installed_binary'
+
+if [ "\$1" = "--version" ]; then
+  printf 'armyknife %s\\n' "\$fake_version"
+  exit 0
+fi
+
+if [ "\$1" = "doctor" ] && [ "\$2" = "--self-check" ]; then
+  if [ "\$0" = "\$installed_binary" ]; then
+    echo 'synthetic post-activation self-check failure' >&2
+    exit 1
+  fi
+  exit 0
+fi
+
+exit 1
+EOF
+chmod +x "$bad_binary"
+
+echo "Checking the saved candidate passes self-check before activation"
+run_with_timeout 10 "$bad_binary" doctor --self-check
+
+echo "Activating synthetic broken version $bad_version"
+run_with_timeout 300 "$installed_binary" update --to "$bad_version"
+assert_binary_version "$installed_binary" "$bad_version"
+
+echo "Waiting up to 60 seconds for update-guard rollback"
+rollback_deadline=$((SECONDS + 60))
+while ((SECONDS < rollback_deadline)); do
+  current_version=$(binary_version "$installed_binary" 2> /dev/null || true)
+  rejected_version=$(cat "$rejected_version_file" 2> /dev/null || true)
+  if [[ "$current_version" == "$build_version" && "$rejected_version" == "$bad_version" ]]; then
+    break
+  fi
+  sleep 1
+done
+
+assert_binary_version "$installed_binary" "$build_version"
+if ! cmp -s "$installed_binary" "$new_binary"; then
+  echo "The update guard did not restore the current build binary" >&2
+  exit 1
+fi
+if [[ ! -f "$rejected_version_file" ]] || [[ "$(cat "$rejected_version_file")" != "$bad_version" ]]; then
+  echo "The update guard did not reject automatic updates to $bad_version" >&2
+  exit 1
+fi
