@@ -161,7 +161,7 @@ pub(super) fn do_update(args: &UpdateArgs) -> Result<()> {
             &target_version,
             invoked_from_kept,
             installed_executable_existed,
-            super::rollback::track_update,
+            super::guard::track_update,
         )? {
             eprintln!(
                 "Warning: the replaced executable version could not be identified; automatic updates may install it again."
@@ -229,7 +229,7 @@ pub(super) fn install_latest_silently() -> Result<Option<String>> {
     match release::suppress_auto_update_error(update_result)? {
         Some(true) => {
             clear_rejected_version(&root);
-            super::rollback::track_update(current_version, &target_version);
+            super::guard::track_update(current_version, &target_version);
             Ok(Some(target_version))
         }
         Some(false) | None => Ok(None),

@@ -23,6 +23,118 @@ pub(crate) enum Wake {
     TimedOut,
 }
 
+/// Waits for one process to exit without repeatedly checking its PID.
+pub(crate) fn wait_for_process_exit_event(pid: u32, timeout: Option<Duration>) -> io::Result<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        wait_for_process_exit_with_kqueue(pid, timeout)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        wait_for_process_exit_with_pidfd(pid, timeout)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (pid, timeout);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "event-driven process exit waiting is not supported on this platform",
+        ))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn wait_for_process_exit_with_kqueue(pid: u32, timeout: Option<Duration>) -> io::Result<bool> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::ptr;
+
+    let pid = libc::pid_t::try_from(pid)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "PID is out of range"))?;
+    // SAFETY: `kqueue` takes no arguments and returns a new descriptor or -1.
+    let raw = unsafe { libc::kqueue() };
+    if raw == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `raw` was just created and nothing else owns it; `OwnedFd` closes it.
+    let kq = unsafe { OwnedFd::from_raw_fd(raw) };
+    let change = new_kevent(
+        pid as libc::uintptr_t,
+        libc::EVFILT_PROC,
+        libc::EV_ADD | libc::EV_ONESHOT,
+        libc::NOTE_EXIT,
+    );
+    if let Err(error) = register_kevent(kq.as_raw_fd(), &change) {
+        if error.raw_os_error() == Some(libc::ESRCH) {
+            return Ok(true);
+        }
+        return Err(error);
+    }
+    let mut event = new_kevent(0, 0, 0, 0);
+    let timespec = timeout.map(|timeout| libc::timespec {
+        tv_sec: libc::time_t::try_from(timeout.as_secs()).unwrap_or(libc::time_t::MAX),
+        tv_nsec: libc::c_long::from(timeout.subsec_nanos()),
+    });
+    // SAFETY: `event` has room for one event and `timespec` outlives the call.
+    let ready = unsafe {
+        libc::kevent(
+            kq.as_raw_fd(),
+            ptr::null(),
+            0,
+            &mut event,
+            1,
+            timespec.as_ref().map_or(ptr::null(), ptr::from_ref),
+        )
+    };
+    if ready == -1 {
+        let error = io::Error::last_os_error();
+        if error.kind() == io::ErrorKind::Interrupted {
+            return wait_for_process_exit_with_kqueue(pid as u32, timeout);
+        }
+        return Err(error);
+    }
+    Ok(ready != 0)
+}
+
+#[cfg(target_os = "linux")]
+fn wait_for_process_exit_with_pidfd(pid: u32, timeout: Option<Duration>) -> io::Result<bool> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    let pid = libc::pid_t::try_from(pid)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "PID is out of range"))?;
+    // SAFETY: pidfd_open takes a PID and flags and returns a new descriptor or -1.
+    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    if raw == -1 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() == Some(libc::ESRCH) {
+            return Ok(true);
+        }
+        return Err(error);
+    }
+    let raw = libc::c_int::try_from(raw)
+        .map_err(|_| io::Error::other("pidfd descriptor is out of range"))?;
+    // SAFETY: pidfd_open returned a new descriptor owned by this function.
+    let pidfd = unsafe { OwnedFd::from_raw_fd(raw) };
+    let timeout_ms = timeout.map_or(-1, |timeout| {
+        i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX)
+    });
+    let mut descriptor = libc::pollfd {
+        fd: pidfd.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    loop {
+        // SAFETY: `descriptor` points to one initialized pollfd for the duration of the call.
+        let ready = unsafe { libc::poll(&mut descriptor, 1, timeout_ms) };
+        if ready >= 0 {
+            return Ok(ready != 0);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
 /// Sorted entry names of `dir`; a missing directory has none.
 pub(crate) fn dir_entry_names(dir: &Path) -> io::Result<Vec<String>> {
     let entries = match fs::read_dir(dir) {
@@ -242,6 +354,16 @@ mod tests {
     use super::*;
 
     type Wait = fn(&[u32], &Path, &[String], Option<Duration>) -> Wake;
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn process_exit_event_wait_times_out_for_the_current_process() {
+        assert_eq!(
+            wait_for_process_exit_event(std::process::id(), Some(Duration::from_millis(10)),)
+                .map_err(|error| error.to_string()),
+            Ok(false),
+        );
+    }
 
     #[cfg(target_os = "macos")]
     fn wait_with_kqueue_only(

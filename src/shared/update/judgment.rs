@@ -11,9 +11,11 @@ pub enum ObservedFailureKind {
     Hung,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObservedFailure {
     pub pid: u32,
+    pub command: String,
+    pub started_at_ms: u128,
     pub timestamp_ms: u128,
     pub kind: ObservedFailureKind,
 }
@@ -58,6 +60,7 @@ struct ActiveRun {
     pid: u32,
     version: String,
     command: String,
+    started_at_ms: u128,
     terminal: bool,
 }
 
@@ -92,6 +95,7 @@ pub fn judge_rollback(
                     pid: entry.pid,
                     version: entry.version.clone(),
                     command: entry.command.clone(),
+                    started_at_ms: entry.timestamp_ms,
                     terminal: false,
                 }),
                 JournalEvent::Handoff => {
@@ -137,7 +141,11 @@ pub fn judge_rollback(
             },
             TimelineItem::Observation(observation, _) => {
                 let Some(active) = active_runs.iter_mut().rev().find(|run| {
-                    run.pid == observation.pid && run.version == new_version && !run.terminal
+                    run.pid == observation.pid
+                        && run.version == new_version
+                        && run.command == observation.command
+                        && run.started_at_ms == observation.started_at_ms
+                        && !run.terminal
                 }) else {
                     continue;
                 };
@@ -515,6 +523,8 @@ mod tests {
         ]);
         let observations = [ObservedFailure {
             pid: 41,
+            command: "fixture inspect".to_owned(),
+            started_at_ms: 4,
             timestamp_ms: 5,
             kind: ObservedFailureKind::Hung,
         }];
@@ -692,11 +702,15 @@ mod tests {
         let observations = [
             ObservedFailure {
                 pid: 41,
+                command: "fixture inspect".to_owned(),
+                started_at_ms: 1,
                 timestamp_ms: 2,
                 kind,
             },
             ObservedFailure {
                 pid: 43,
+                command: "fixture inspect".to_owned(),
+                started_at_ms: 5,
                 timestamp_ms: 6,
                 kind,
             },

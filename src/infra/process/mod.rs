@@ -24,6 +24,7 @@ use snapshot::list_process_cwds;
 
 pub use ancestry::get_parent_pid;
 pub(crate) use ancestry::{ProcessInfo, get_process_info};
+pub(crate) use exit_wait::wait_for_process_exit_event;
 pub(crate) use exit_wait::{Wake, dir_entry_names, wait_for_exit_or_dir_change};
 pub(crate) use identity::{
     process_start_time, process_start_time_matches, process_start_time_resolution,
