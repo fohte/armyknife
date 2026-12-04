@@ -186,7 +186,6 @@ where
     })
 }
 
-#[cfg(any(not(any(target_os = "linux", target_os = "macos")), test))]
 pub(super) fn wait_for_child_with<P, T, N, W, K, S>(
     process: &mut P,
     timeout: Duration,
