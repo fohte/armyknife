@@ -49,7 +49,8 @@ pub(in crate::commands::agent::store) fn watch_web_session_state(
     let state = connection
         .query_row(
             "SELECT session_id, later_until, activity_snapshot, until_activity, is_today, is_compacting,
-                    primary_task_id, blocker_later_disabled, until_done_task_id, until_done_targets
+                    primary_task_id, blocker_later_disabled, until_done_task_id, until_done_targets,
+                    restart_when_idle
              FROM watch_web_session_state WHERE session_id = ?1",
             [session_id],
             |row| {
@@ -64,6 +65,7 @@ pub(in crate::commands::agent::store) fn watch_web_session_state(
                     row.get::<_, bool>(7)?,
                     row.get::<_, Option<String>>(8)?,
                     row.get::<_, Option<String>>(9)?,
+                    row.get::<_, bool>(10)?,
                 ))
             },
         )
@@ -81,6 +83,7 @@ pub(in crate::commands::agent::store) fn watch_web_session_state(
                 blocker_later_disabled,
                 until_done_task_id,
                 until_done_targets,
+                restart_when_idle,
             )| {
                 Ok(WatchWebSessionState {
                     session_id,
@@ -94,6 +97,7 @@ pub(in crate::commands::agent::store) fn watch_web_session_state(
                         .transpose()?,
                     is_today,
                     is_compacting,
+                    restart_when_idle,
                     primary_task_id,
                 })
             },
@@ -618,6 +622,33 @@ mod tests {
     ) -> TempDir {
         save_session(temp_dir.path(), &session).expect("session should save");
         temp_dir
+    }
+
+    #[rstest]
+    fn watch_web_session_state_returns_saved_restart_when_idle(
+        saved_session_dir: TempDir,
+        session: crate::commands::agent::types::Session,
+    ) {
+        set_watch_web_restart_when_idle(saved_session_dir.path(), &session.session_id, true)
+            .expect("restart-when-idle state should save");
+
+        assert_eq!(
+            watch_web_session_state(saved_session_dir.path(), &session.session_id)
+                .expect("state should load"),
+            Some(WatchWebSessionState {
+                session_id: session.session_id,
+                later_until: None,
+                activity_snapshot: None,
+                until_activity: false,
+                blocker_later_disabled: false,
+                until_done_task_id: None,
+                until_done_targets: None,
+                is_today: false,
+                is_compacting: false,
+                restart_when_idle: true,
+                primary_task_id: None,
+            }),
+        );
     }
 
     #[rstest]
