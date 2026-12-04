@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use anyhow::Error;
@@ -118,6 +118,8 @@ fn start_with_config(
         &storage::entry(&metadata, JournalEvent::Start, None, None, None, None, None),
     ) {
         *active_run = Some(metadata);
+    } else {
+        warn_failed_append(&metadata.journal_path, JournalEvent::Start);
     }
 }
 
@@ -252,7 +254,7 @@ fn record_exec_handoff_with_state(active_run: &Mutex<Option<RunMetadata>>) {
     let Some(metadata) = active_run.as_ref() else {
         return;
     };
-    storage::append_entry(
+    if !storage::append_entry(
         &metadata.journal_path,
         &storage::entry(
             metadata,
@@ -263,7 +265,9 @@ fn record_exec_handoff_with_state(active_run: &Mutex<Option<RunMetadata>>) {
             Some(false),
             None,
         ),
-    );
+    ) {
+        warn_failed_append(&metadata.journal_path, JournalEvent::Handoff);
+    }
 }
 
 fn finish_signal_with_state(active_run: &Mutex<Option<RunMetadata>>, signal: i32, graceful: bool) {
@@ -308,11 +312,22 @@ fn finish_with_state(
         Some(is_network_error),
         signal,
     );
-    if matches!(result, JournalResult::Signal) {
-        storage::append_signal_entry(&metadata.journal_path, &entry);
+    let appended = if matches!(result, JournalResult::Signal) {
+        storage::append_signal_entry(&metadata.journal_path, &entry)
     } else {
-        storage::append_entry(&metadata.journal_path, &entry);
+        storage::append_entry(&metadata.journal_path, &entry)
+    };
+    if !appended {
+        warn_failed_append(&metadata.journal_path, JournalEvent::Finish);
     }
+}
+
+fn warn_failed_append(path: &Path, event: JournalEvent) {
+    tracing::warn!(
+        path = %path.display(),
+        ?event,
+        "failed to append run journal entry"
+    );
 }
 
 fn error_fingerprint(message: &str) -> String {

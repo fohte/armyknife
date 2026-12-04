@@ -454,6 +454,7 @@ impl Drop for JournalLock<'_> {
 mod tests {
     use std::fs::{self, OpenOptions};
 
+    use indoc::indoc;
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
@@ -476,14 +477,10 @@ mod tests {
     #[rstest]
     fn reads_complete_entries_and_ignores_an_incomplete_tail(tempdir: TempDir) {
         let path = tempdir.path().join("run-journal.jsonl");
-        fs::write(
-            &path,
-            concat!(
-                "{\"schema_version\":1,\"event\":\"finish\",\"pid\":42,\"version\":\"9.8.7\",\"command\":\"fixture command\",\"timestamp_ms\":123,\"result\":\"error\",\"exit_code\":1,\"error_fingerprint\":\"synthetic failure\",\"is_network_error\":false,\"signal\":null}\n",
-                "{\"schema_version\":"
-            ),
-        )
-        .expect("journal rows should be written");
+        let contents = indoc! {r#"
+            {"schema_version":1,"event":"finish","pid":42,"version":"9.8.7","command":"fixture command","timestamp_ms":123,"result":"error","exit_code":1,"error_fingerprint":"synthetic failure","is_network_error":false,"signal":null}
+            {"schema_version":"#};
+        fs::write(&path, contents).expect("journal rows should be written");
 
         assert_eq!(
             read_entries(&path).expect("complete rows should be read"),

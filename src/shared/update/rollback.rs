@@ -132,7 +132,13 @@ fn record_process_exit_at_with(
             return Ok(false);
         }
 
-        let entries = run_journal::read(root.join("run-journal.jsonl"))?;
+        let activation_timestamp_ms = u128::from(state.activated_at).saturating_mul(1_000);
+        let entries = run_journal::read(root.join("run-journal.jsonl"))?
+            .into_iter()
+            .filter(|entry| {
+                entry.version != state.bad_version || entry.timestamp_ms >= activation_timestamp_ms
+            })
+            .collect::<Vec<_>>();
         let judgment = judge_rollback(&state.bad_version, &state.previous_version, &entries, &[]);
         let trigger = judgment.trigger;
         let consecutive_failures = judgment
@@ -148,13 +154,14 @@ fn record_process_exit_at_with(
             .as_ref()
             .map_or(consecutive_failures, |trigger| trigger.consecutive_failures);
         state.last_error = trigger.as_ref().map(|trigger| {
-            trigger.error_fingerprint.clone().unwrap_or_else(|| {
-                format!(
-                    "{}: {}",
-                    trigger.command,
-                    failure_reason_label(trigger.reason)
-                )
-            })
+            format!(
+                "{}: {}",
+                trigger.command,
+                trigger
+                    .error_fingerprint
+                    .as_deref()
+                    .unwrap_or_else(|| failure_reason_label(trigger.reason))
+            )
         });
         let should_start = trigger.is_some();
         state.rollback_started = should_start;
@@ -392,7 +399,7 @@ fn alert_description(
     formatdoc! {"
         ## なぜやるか
 
-        armyknife のバージョン {} で 3 回連続のプロセス失敗が検出された
+        armyknife のバージョン {} で、同じコマンドの失敗が {} 回連続して発生した
 
         ## やること
 
@@ -406,6 +413,7 @@ fn alert_description(
         - [ ] ロールバック結果を確認する
         ",
         state.bad_version,
+        state.consecutive_failures,
         state.bad_version,
         state.last_error.as_deref().unwrap_or("unknown"),
     }
@@ -536,13 +544,14 @@ mod tests {
     fn write_failures(root: &Path, version: &str, command: &str, count: u32) {
         let entries = (1..=count)
             .map(|timestamp| {
+                let timestamp_ms = 100_000 + u128::from(timestamp);
                 json!({
                     "schema_version": 1,
                     "event": "finish",
-                    "pid": timestamp,
+                    "pid": 40 + timestamp,
                     "version": version,
                     "command": command,
-                    "timestamp_ms": timestamp,
+                    "timestamp_ms": timestamp_ms,
                     "result": "error",
                     "exit_code": 1,
                     "error_fingerprint": "synthetic failure",
@@ -567,12 +576,29 @@ mod tests {
 
         let mut expected = state;
         expected.consecutive_failures = 3;
-        expected.last_error = Some("synthetic failure".to_owned());
+        expected.last_error = Some("fixture inspect: synthetic failure".to_owned());
         expected.rollback_started = true;
         expected.rollback_started_at = Some(101);
         assert_eq!(
             (read_state(root).unwrap(), should_start),
             (Some(expected), true),
+        );
+    }
+
+    #[rstest]
+    fn ignores_same_version_failures_from_an_earlier_activation(directory: TempDir) {
+        let root = directory.path();
+        let mut state = initial_state();
+        state.activated_at = 1_000;
+        with_lock(root, || super::write_state(root, &state)).unwrap();
+        write_failures(root, "9.8.7", "fixture inspect", 3);
+
+        assert_eq!(
+            (
+                record_process_exit_at(root, "9.8.7", 1_001).unwrap(),
+                read_state(root).unwrap(),
+            ),
+            (false, Some(state)),
         );
     }
 
@@ -657,7 +683,7 @@ mod tests {
         let should_start = record_process_exit_at_with(root, "9.8.7", 101, |_| false).unwrap();
         let expected = RollbackState {
             consecutive_failures: 3,
-            last_error: Some("synthetic failure".to_owned()),
+            last_error: Some("fixture inspect: synthetic failure".to_owned()),
             rollback_started: true,
             rollback_started_at: Some(101),
             rollback_worker_pid: None,
@@ -724,21 +750,22 @@ mod tests {
         #[case] restored_description: &str,
     ) {
         let state = RollbackState {
-            last_error: Some("database error".to_owned()),
+            consecutive_failures: 3,
+            last_error: Some("fixture inspect: synthetic failure".to_owned()),
             ..initial_state()
         };
 
         let expected = formatdoc! {"
             ## なぜやるか
 
-            armyknife のバージョン 2.0.0 で 3 回連続のプロセス失敗が検出された
+            armyknife のバージョン 9.8.7 で、同じコマンドの失敗が 3 回連続して発生した
 
             ## やること
 
             自動ロールバックの結果: 前のバージョンを復元した
-            失敗したバージョン: 2.0.0
+            失敗したバージョン: 9.8.7
             復元したバージョン: {restored_description}
-            最後のエラー: database error
+            最後のエラー: fixture inspect: synthetic failure
 
             ## 完了条件
 
