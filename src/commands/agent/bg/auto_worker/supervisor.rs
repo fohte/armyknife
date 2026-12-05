@@ -32,17 +32,36 @@ pub(super) trait WorkerEffects {
     fn complete_task(&mut self, args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]);
 }
 
+pub(super) struct WorkerEvents {
+    receiver: Receiver<Event>,
+    exit_state: Arc<Mutex<Option<(i32, Duration)>>>,
+}
+
+impl WorkerEvents {
+    pub(super) fn new(
+        receiver: Receiver<Event>,
+        exit_state: Arc<Mutex<Option<(i32, Duration)>>>,
+    ) -> Self {
+        Self {
+            receiver,
+            exit_state,
+        }
+    }
+}
+
 pub(super) fn run(
     args: &AutoWorkerArgs,
     command_pid: u32,
-    receiver: Receiver<Event>,
+    events: WorkerEvents,
     mut log: Option<File>,
-    log_available: bool,
-    exit_state: Arc<Mutex<Option<(i32, Duration)>>>,
     protocol: &mut impl Write,
     output_drain_window: Duration,
     effects: &mut impl WorkerEffects,
 ) -> Result<()> {
+    let WorkerEvents {
+        receiver,
+        exit_state,
+    } = events;
     let mut status = None;
     let mut eof_count = 0;
     let mut handed_off = false;
@@ -175,11 +194,11 @@ pub(super) fn run(
                     accept_handoff(
                         args,
                         command_pid,
-                        log_available,
                         &mut handed_off,
                         &mut log_incomplete,
                         effects,
                         protocol,
+                        log.is_some(),
                     );
                 }
             }
@@ -188,11 +207,11 @@ pub(super) fn run(
                 accept_handoff(
                     args,
                     command_pid,
-                    log_available,
                     &mut handed_off,
                     &mut log_incomplete,
                     effects,
                     protocol,
+                    log.is_some(),
                 );
             }
             Event::Control(Err(_)) => {}
@@ -229,11 +248,11 @@ pub(super) fn run(
 fn accept_handoff(
     args: &AutoWorkerArgs,
     command_pid: u32,
-    log_available: bool,
     handed_off: &mut bool,
     log_incomplete: &mut Vec<String>,
     effects: &mut impl WorkerEffects,
     protocol: &mut impl Write,
+    log_available: bool,
 ) {
     if !log_available {
         log_incomplete.push("combined log unavailable".to_owned());
@@ -342,7 +361,6 @@ mod tests {
         events: impl IntoIterator<Item = Event>,
         completed_early: Option<(i32, Duration)>,
         log: Option<File>,
-        log_available: bool,
         output_drain_window: Duration,
         effects: &mut RecordingEffects,
     ) -> Vec<u8> {
@@ -351,10 +369,8 @@ mod tests {
         run(
             args,
             42,
-            receiver,
+            WorkerEvents::new(receiver, Arc::new(Mutex::new(completed_early))),
             log,
-            log_available,
-            Arc::new(Mutex::new(completed_early)),
             &mut protocol,
             output_drain_window,
             effects,
@@ -395,7 +411,6 @@ mod tests {
             ],
             Some((0, Duration::from_secs(1))),
             None,
-            false,
             POST_EXIT_OUTPUT_GRACE,
             &mut recording_effects,
         );
@@ -434,7 +449,6 @@ mod tests {
             ],
             None,
             Some(log_file),
-            true,
             POST_EXIT_OUTPUT_GRACE,
             &mut recording_effects,
         );
@@ -473,7 +487,6 @@ mod tests {
             ],
             None,
             None,
-            false,
             POST_EXIT_OUTPUT_GRACE,
             &mut recording_effects,
         );
@@ -511,7 +524,6 @@ mod tests {
             ],
             None,
             None,
-            false,
             Duration::ZERO,
             &mut recording_effects,
         );
@@ -545,7 +557,6 @@ mod tests {
             ],
             None,
             Some(log_file),
-            true,
             Duration::ZERO,
             &mut recording_effects,
         );
@@ -586,7 +597,6 @@ mod tests {
             ],
             None,
             None,
-            false,
             Duration::ZERO,
             &mut recording_effects,
         );

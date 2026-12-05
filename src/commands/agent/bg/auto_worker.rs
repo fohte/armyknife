@@ -49,7 +49,6 @@ pub fn run(args: &AutoWorkerArgs) -> Result<()> {
             None
         }
     };
-    let log_available = log.is_some();
     let mut protocol = io::stdout().lock();
     // A disconnect before this acknowledgement must mean that no shell was spawned.
     write_worker_message(&mut protocol, &WorkerMessage::Started)
@@ -99,10 +98,8 @@ pub fn run(args: &AutoWorkerArgs) -> Result<()> {
     supervisor::run(
         args,
         command_pid,
-        receiver,
+        supervisor::WorkerEvents::new(receiver, exit_state),
         log,
-        log_available,
-        exit_state,
         &mut protocol,
         POST_EXIT_OUTPUT_GRACE,
         &mut effects,

@@ -109,8 +109,7 @@ pub fn run(args: &AutoArgs) -> Result<i32> {
         launch_worker,
         POST_EXIT_OUTPUT_GRACE,
         run_foreground,
-        &mut io::stdout(),
-        &mut io::stderr(),
+        (&mut io::stdout(), &mut io::stderr()),
     )
 }
 
@@ -187,9 +186,9 @@ pub(super) fn run_with_worker(
     launch: impl FnOnce(&str, &str, &TaskOutput) -> Result<WorkerConnection>,
     post_exit_output_grace: Duration,
     mut run_foreground: impl FnMut(&str) -> Result<i32>,
-    stdout: &mut impl Write,
-    stderr: &mut impl Write,
+    outputs: (&mut dyn Write, &mut dyn Write),
 ) -> Result<i32> {
+    let (stdout, stderr) = outputs;
     let mut worker = match launch(session_id, shell_command, &output) {
         Ok(worker) => worker,
         Err(error) => {
@@ -366,8 +365,8 @@ fn send_worker_command(writer: &mut impl Write, command: WorkerCommand) -> Resul
 
 fn write_chunks(
     chunks: &[(Stream, Vec<u8>)],
-    stdout: &mut impl Write,
-    stderr: &mut impl Write,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
 ) -> Result<()> {
     for (stream, bytes) in chunks {
         match stream {
@@ -514,8 +513,7 @@ mod tests {
             },
             POST_EXIT_OUTPUT_GRACE,
             |_| Ok(99),
-            &mut stdout,
-            &mut stderr,
+            (&mut stdout, &mut stderr),
         )
         .expect("quick command completes");
 
@@ -564,8 +562,7 @@ mod tests {
             },
             Duration::ZERO,
             |_| Ok(99),
-            &mut stdout,
-            &mut stderr,
+            (&mut stdout, &mut stderr),
         )
         .expect("wrapper returns when output pipes stay open");
         drop(sender_guard);
@@ -636,8 +633,7 @@ mod tests {
             },
             Duration::from_secs(1),
             |_| Ok(99),
-            &mut stdout,
-            &mut stderr,
+            (&mut stdout, &mut stderr),
         )
         .expect("wrapper returns the output received during its grace");
         delayed_output
@@ -683,8 +679,7 @@ mod tests {
             },
             POST_EXIT_OUTPUT_GRACE,
             |_| Ok(99),
-            &mut stdout,
-            &mut stderr,
+            (&mut stdout, &mut stderr),
         )
         .expect("handoff returns to the caller");
 
@@ -726,8 +721,7 @@ mod tests {
                 fallback_commands.push(command.to_owned());
                 Ok(29)
             },
-            &mut stdout,
-            &mut stderr,
+            (&mut stdout, &mut stderr),
         )
         .expect("command runs in the foreground after worker startup failure");
 
@@ -773,8 +767,7 @@ mod tests {
                 fallback_commands.push(command.to_owned());
                 Ok(37)
             },
-            &mut stdout,
-            &mut stderr,
+            (&mut stdout, &mut stderr),
         )
         .expect("command falls back when the worker cannot start the shell");
 
