@@ -12,14 +12,13 @@ import {
 import { type SubmitEvent, useState } from 'react'
 import { createPortal } from 'react-dom'
 
+import { ConversationHeaderActionsMenu } from '#components/conversation-header-actions-menu'
 import { ConversationHeaderContext } from '#components/conversation-header-context'
+import type { ConversationPaneHeaderProps } from '#components/conversation-pane-header-props'
 import { ConversationParentLink } from '#components/conversation-parent-link'
-import { DesktopConversationActionsMenu } from '#components/desktop-conversation-actions-menu'
 import { MergeBand } from '#components/merge-band'
-import { MobileConversationActionsMenu } from '#components/mobile-conversation-actions-menu'
 import { OpenInTerminalAction } from '#components/open-in-terminal-action'
 import { PullRequestMergeConfirmation } from '#components/pull-request-merge-confirmation'
-import { RestartSessionConfirmation } from '#components/restart-session-confirmation'
 import { SessionHeading } from '#components/session-heading'
 import { getSessionPullRequests } from '#components/session-pull-request-utils'
 import {
@@ -31,50 +30,6 @@ import { StarredSessionToggle } from '#components/starred-session-toggle'
 import { useConversationPaneHeaderMerge } from '#components/use-conversation-pane-header-merge'
 import { VibeIndicator } from '#components/vibe-indicator'
 import { VibeModeControl } from '#components/vibe-mode-control'
-import type {
-  BackgroundTask,
-  OpenInTerminalStatus,
-  Session,
-  SessionActions,
-  VibeMode,
-} from '#types'
-
-type ConversationPaneHeaderProps = {
-  session: Session
-  timelineIndex?: number
-  vibeMode?: VibeMode | undefined
-  actions: SessionActions | null
-  isMobile: boolean
-  statusPanelOpen: boolean
-  backgroundTasks: readonly BackgroundTask[]
-  openInTerminalStatus: OpenInTerminalStatus
-  isToday: boolean
-  titleEditing?: boolean
-  mobileActionsMenuOpen?: boolean
-  pullRequestsOpen?: boolean
-  pullRequestListTarget?: HTMLElement | null
-  worktreePathTooltipOpen?: boolean | undefined
-  activityFailed?: boolean
-  mobileNavOpen?: boolean
-  mergeBandTarget?: HTMLElement | null
-  onAction: (
-    action: string,
-    payload?: Record<string, unknown>,
-  ) => Promise<boolean>
-  onOpenInTerminal: () => void
-  onSelectSession: (id: string) => void
-  onToggleStatusPanel: () => void
-  onOpenTasks?: () => void
-  onToggleToday?: (isToday: boolean) => void
-  onBack?: () => void
-  onOpenNavigation?: () => void
-  onLater?: () => void
-  onClose?: () => void
-  onRestartSession?: (
-    sessionId: string,
-    mode?: 'immediate' | 'whenIdle',
-  ) => void
-}
 
 export function ConversationPaneHeader({
   session,
@@ -117,7 +72,6 @@ export function ConversationPaneHeader({
     if (isMobile && !open && statusPanelOpen) onToggleStatusPanel()
   }
   const [mobileVibeOpen, setMobileVibeOpen] = useState(false)
-  const [restartConfirmationOpen, setRestartConfirmationOpen] = useState(false)
   const canRestart = actions?.restart === true && onRestartSession !== undefined
   const restartWhenIdlePending = session.restartWhenIdle === true
   const pullRequests = getSessionPullRequests(session)
@@ -345,12 +299,14 @@ export function ConversationPaneHeader({
                 />
               ) : null}
             </Button>
-            <MobileConversationActionsMenu
+            <ConversationHeaderActionsMenu
+              isMobile
               sessionId={session.id}
+              sessionTitle={session.title}
               vibeMode={vibeMode}
               isDone={session.category === 'done'}
               isStarred={isToday}
-              canRestart={canRestart}
+              restartAvailable={canRestart}
               restartWhenIdlePending={restartWhenIdlePending}
               {...(mobileActionsMenuOpen === undefined
                 ? {}
@@ -361,15 +317,10 @@ export function ConversationPaneHeader({
                 ? {}
                 : { onToggleStarred: onToggleToday })}
               onEditTitle={editTitle}
-              onRestart={() => {
-                setRestartConfirmationOpen(true)
-              }}
-              onRestartWhenIdle={() => {
-                onRestartSession?.(session.id, 'whenIdle')
-              }}
               onOpenVibe={() => {
                 setMobileVibeOpen(true)
               }}
+              onRestartSession={onRestartSession}
             />
             {vibeMode === undefined ? null : (
               <VibeModeControl
@@ -449,18 +400,26 @@ export function ConversationPaneHeader({
                     >
                       Close
                     </Button>
-                  ) : session.category !== 'done' && onClose !== undefined ? (
-                    <DesktopConversationActionsMenu
-                      canRestart={canRestart}
+                  ) : null}
+                  {(
+                    session.category === 'done'
+                      ? canRestart
+                      : onClose !== undefined || canRestart
+                  ) ? (
+                    <ConversationHeaderActionsMenu
+                      isMobile={false}
+                      sessionId={session.id}
+                      sessionTitle={session.title}
+                      isDone={session.category === 'done'}
+                      isStarred={isToday}
+                      restartAvailable={canRestart}
                       restartWhenIdlePending={restartWhenIdlePending}
                       {...(onLater === undefined ? {} : { onLater })}
-                      onRestart={() => {
-                        setRestartConfirmationOpen(true)
-                      }}
-                      onRestartWhenIdle={() => {
-                        onRestartSession?.(session.id, 'whenIdle')
-                      }}
-                      onClose={onClose}
+                      {...(session.category === 'done' || onClose === undefined
+                        ? {}
+                        : { onClose })}
+                      onEditTitle={editTitle}
+                      onRestartSession={onRestartSession}
                     />
                   ) : null}
                   {actions?.openInTerminal === true ? (
@@ -501,19 +460,6 @@ export function ConversationPaneHeader({
           )
         : null}
       {mergeBand}
-      {restartConfirmationOpen ? (
-        <RestartSessionConfirmation
-          mobile={isMobile}
-          sessionTitle={session.title}
-          onCancel={() => {
-            setRestartConfirmationOpen(false)
-          }}
-          onConfirm={() => {
-            onRestartSession?.(session.id)
-            setRestartConfirmationOpen(false)
-          }}
-        />
-      ) : null}
       {merge.mergeConfirmationOpen && merge.mergeTarget !== null ? (
         <PullRequestMergeConfirmation
           number={merge.mergeTarget.number}

@@ -5,7 +5,7 @@ type DesktopConversationActionsMenuProps = {
   canRestart?: boolean
   restartWhenIdlePending?: boolean
   open?: boolean
-  onClose: () => void
+  onClose?: () => void
   onLater?: () => void
   onRestart?: () => void
   onRestartWhenIdle?: () => void
@@ -64,16 +64,18 @@ export function DesktopConversationActionsMenu({
                 )}
               </>
             ) : null}
-            {canRestart || onLater !== undefined ? (
+            {onClose !== undefined && (canRestart || onLater !== undefined) ? (
               <Menu.Separator className="conversation-actions-menu-separator" />
             ) : null}
-            <Menu.Item
-              className="conversation-actions-menu-close"
-              onClick={onClose}
-            >
-              <X aria-hidden="true" size={15} />
-              <span>Close session…</span>
-            </Menu.Item>
+            {onClose === undefined ? null : (
+              <Menu.Item
+                className="conversation-actions-menu-close"
+                onClick={onClose}
+              >
+                <X aria-hidden="true" size={15} />
+                <span>Close session…</span>
+              </Menu.Item>
+            )}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>

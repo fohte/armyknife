@@ -94,12 +94,15 @@ export function useCommandPaletteController({
         sessionId,
         ...(mode === undefined ? {} : { mode }),
       })
-      result.match(
+      return result.match(
         () => {
           setError(null)
+          return null
         },
         (error) => {
-          setError(error.message || 'Could not restart the session.')
+          const message = error.message || 'Could not restart the session.'
+          setError(message)
+          return message
         },
       )
     },

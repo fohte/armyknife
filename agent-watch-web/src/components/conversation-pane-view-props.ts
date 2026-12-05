@@ -110,7 +110,7 @@ export type ConversationPaneViewProps = {
   onRestartSession?: (
     sessionId: string,
     mode?: 'immediate' | 'whenIdle',
-  ) => void
+  ) => undefined | Promise<string | null>
   isToday?: boolean
   onToggleToday?: (isToday: boolean) => void
   composerFocusRequestId?: number | null

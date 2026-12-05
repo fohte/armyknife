@@ -69,7 +69,7 @@ type ConversationPaneProps = {
   onRestartSession?: (
     sessionId: string,
     mode?: 'immediate' | 'whenIdle',
-  ) => void
+  ) => undefined | Promise<string | null>
   onOptimisticSessionOperation?: (operation: SessionOperation) => void
   isToday?: boolean
   onToggleToday?: (isToday: boolean) => void

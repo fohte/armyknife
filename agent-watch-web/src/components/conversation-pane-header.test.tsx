@@ -113,7 +113,7 @@ function renderHeader(
     onRestartSession?: (
       sessionId: string,
       mode?: 'immediate' | 'whenIdle',
-    ) => void
+    ) => undefined | Promise<string | null>
   } = {},
 ) {
   act(() => {
@@ -630,6 +630,42 @@ it('shows restart actions in the mobile menu and disables a pending idle restart
   ])
 })
 
+it('disables a pending idle restart in the desktop menu', async () => {
+  renderHeader(
+    false,
+    vi.fn(() => Promise.resolve(true)),
+    session,
+    {
+      canRestart: true,
+      restartWhenIdlePending: true,
+      onClose: vi.fn(),
+    },
+  )
+  await act(async () => {
+    requireElement(
+      container.querySelector<HTMLButtonElement>(
+        'button[aria-label="More session actions"]',
+      ),
+    ).click()
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+  })
+
+  const snapshot = () =>
+    Array.from(
+      document.body.querySelectorAll<HTMLElement>(
+        '.conversation-actions-menu [role="menuitem"]',
+      ),
+    ).map((item) => ({
+      label: item.textContent,
+      disabled: item.getAttribute('aria-disabled'),
+    }))
+  expect(snapshot()).toEqual([
+    { label: 'Restart session…', disabled: null },
+    { label: 'Restart when idle', disabled: 'true' },
+    { label: 'Close session…', disabled: null },
+  ])
+})
+
 it.each([
   { description: 'desktop', isMobile: false },
   { description: 'phone', isMobile: true },
@@ -752,6 +788,7 @@ it('confirms an immediate restart from the desktop actions menu', async () => {
     {
       canRestart: true,
       onRestartSession,
+      onClose: vi.fn(),
     },
   )
 
@@ -767,6 +804,70 @@ it('confirms an immediate restart from the desktop actions menu', async () => {
   })
 
   expect(onRestartSession.mock.calls).toEqual([[['fixture-session']]])
+})
+
+it('shows restart actions for a restartable Done session on desktop', async () => {
+  renderHeader(
+    false,
+    vi.fn(() => Promise.resolve(true)),
+    { ...session, category: 'done' },
+    {
+      canRestart: true,
+      onRestartSession: vi.fn(),
+      onClose: vi.fn(),
+    },
+  )
+  await act(async () => {
+    requireElement(
+      container.querySelector<HTMLButtonElement>(
+        'button[aria-label="More session actions"]',
+      ),
+    ).click()
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+  })
+
+  const snapshot = () => ({
+    menuItems: Array.from(
+      document.body.querySelectorAll<HTMLElement>(
+        '.conversation-actions-menu [role="menuitem"]',
+      ),
+    ).map((item) => item.textContent),
+    closeButton: container.querySelector('.conversation-close')?.textContent,
+  })
+  expect(snapshot()).toEqual({
+    menuItems: ['Restart session…', 'Restart when idle'],
+    closeButton: 'Close',
+  })
+})
+
+it('shows restart failures in the active conversation', async () => {
+  const onRestartSession = vi
+    .fn()
+    .mockResolvedValue('Could not restart this session.')
+  renderHeader(
+    true,
+    vi.fn(() => Promise.resolve(true)),
+    session,
+    {
+      canRestart: true,
+      onRestartSession,
+    },
+  )
+
+  await clickMobileActionMenuItem('Restart session…')
+  const confirmButton = requireElement(
+    document.body.querySelector<HTMLButtonElement>(
+      '.restart-session-confirmation .confirm-dialog-confirm',
+    ),
+  )
+  await act(async () => {
+    confirmButton.click()
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+  })
+
+  const snapshot = () =>
+    document.body.querySelector('[role="alert"]')?.textContent
+  expect(snapshot()).toBe('Could not restart this session.')
 })
 
 it('runs Later from the mobile actions menu', async () => {

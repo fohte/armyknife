@@ -1,0 +1,116 @@
+import { useState } from 'react'
+
+import { DesktopConversationActionsMenu } from '#components/desktop-conversation-actions-menu'
+import { MobileConversationActionsMenu } from '#components/mobile-conversation-actions-menu'
+import { RestartSessionConfirmation } from '#components/restart-session-confirmation'
+import type { VibeMode } from '#types'
+
+type ConversationHeaderActionsMenuProps = {
+  isMobile: boolean
+  sessionId: string
+  sessionTitle: string
+  isDone: boolean
+  isStarred: boolean
+  vibeMode?: VibeMode | undefined
+  open?: boolean
+  restartAvailable: boolean
+  restartWhenIdlePending: boolean
+  onLater?: () => void
+  onClose?: () => void
+  onToggleStarred?: (isStarred: boolean) => void
+  onEditTitle: () => void
+  onOpenVibe?: () => void
+  onRestartSession?: (
+    sessionId: string,
+    mode?: 'immediate' | 'whenIdle',
+  ) => undefined | Promise<string | null>
+}
+
+export function ConversationHeaderActionsMenu({
+  isMobile,
+  sessionId,
+  sessionTitle,
+  isDone,
+  isStarred,
+  vibeMode,
+  open,
+  restartAvailable,
+  restartWhenIdlePending,
+  onLater,
+  onClose,
+  onToggleStarred,
+  onEditTitle,
+  onOpenVibe,
+  onRestartSession,
+}: ConversationHeaderActionsMenuProps) {
+  const [restartConfirmationOpen, setRestartConfirmationOpen] = useState(false)
+  const [restartError, setRestartError] = useState<string | null>(null)
+  const canRestart = restartAvailable && onRestartSession !== undefined
+
+  async function restart(mode?: 'immediate' | 'whenIdle') {
+    setRestartError(null)
+    const message = await onRestartSession?.(sessionId, mode)
+    setRestartError(typeof message === 'string' ? message : null)
+  }
+
+  const menu = isMobile ? (
+    <MobileConversationActionsMenu
+      sessionId={sessionId}
+      vibeMode={vibeMode}
+      isDone={isDone}
+      isStarred={isStarred}
+      canRestart={canRestart}
+      restartWhenIdlePending={restartWhenIdlePending}
+      open={open}
+      onLater={onLater}
+      onClose={onClose}
+      onToggleStarred={onToggleStarred}
+      onEditTitle={onEditTitle}
+      onOpenVibe={onOpenVibe}
+      onRestart={() => {
+        setRestartConfirmationOpen(true)
+      }}
+      onRestartWhenIdle={() => {
+        void restart('whenIdle')
+      }}
+    />
+  ) : canRestart || onLater !== undefined || onClose !== undefined ? (
+    <DesktopConversationActionsMenu
+      canRestart={canRestart}
+      restartWhenIdlePending={restartWhenIdlePending}
+      open={open}
+      onLater={onLater}
+      onClose={onClose}
+      onRestart={() => {
+        setRestartConfirmationOpen(true)
+      }}
+      onRestartWhenIdle={() => {
+        void restart('whenIdle')
+      }}
+    />
+  ) : null
+
+  return (
+    <div className="conversation-header-actions-menu">
+      {menu}
+      {restartError === null ? null : (
+        <p className="conversation-restart-error" role="alert">
+          {restartError}
+        </p>
+      )}
+      {restartConfirmationOpen ? (
+        <RestartSessionConfirmation
+          mobile={isMobile}
+          sessionTitle={sessionTitle}
+          onCancel={() => {
+            setRestartConfirmationOpen(false)
+          }}
+          onConfirm={() => {
+            void restart()
+            setRestartConfirmationOpen(false)
+          }}
+        />
+      ) : null}
+    </div>
+  )
+}

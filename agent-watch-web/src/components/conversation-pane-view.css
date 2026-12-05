@@ -210,6 +210,28 @@
   margin-left: auto;
 }
 
+.conversation-header-actions-menu {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+.conversation-restart-error {
+  position: absolute;
+  z-index: 8;
+  top: calc(100% + 4px);
+  right: 0;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 24px));
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--aw-border);
+  background: var(--aw-bg-surface);
+  color: var(--aw-color-error);
+  font-size: 12px;
+}
+
 .conversation-header-actions
   [data-slot='button']:not(.aw-button):not(
     .conversation-status-panel-toggle

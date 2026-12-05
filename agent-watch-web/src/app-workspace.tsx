@@ -127,7 +127,10 @@ type AppWorkspaceActions = {
   openWaitPalette: (id: string) => void
   submitWaitForTargets: (targets: readonly string[]) => void
   dispatchSessionOperation: (operation: SessionOperation) => void
-  restartSession: (sessionId: string, mode?: 'immediate' | 'whenIdle') => void
+  restartSession: (
+    sessionId: string,
+    mode?: 'immediate' | 'whenIdle',
+  ) => Promise<string | null>
   selectSession: (id: string) => void
   orderedSessions: readonly Session[]
   onBack: () => void
@@ -427,7 +430,7 @@ export function AppWorkspace({
               actions.requestCloseSession(id)
             }}
             onRestartSession={(operation) => {
-              actions.restartSession(operation.sessionId, operation.mode)
+              void actions.restartSession(operation.sessionId, operation.mode)
             }}
             onOpenInTerminal={(id) => {
               void actions.focusSession(id)

@@ -94,7 +94,7 @@ type InboxConversationPanesProps = {
   onRestartSession?: (
     sessionId: string,
     mode?: 'immediate' | 'whenIdle',
-  ) => void
+  ) => undefined | Promise<string | null>
   onOptimisticSessionOperation?: (operation: SessionOperation) => void
   onSelectSession: (id: string) => void
   onSelectMessage?: (sessionId: string, messageId: string) => void
