@@ -216,7 +216,7 @@ fn find_session_by_id<'a>(sessions: &'a [Session], self_id: &str) -> Result<&'a 
     sessions
         .iter()
         .find(|s| s.session_id == self_id)
-        .ok_or_else(|| CcError::SessionNotFound(self_id.to_string()).into())
+        .ok_or_else(|| CcError::OwnSessionNotFound(self_id.to_string()).into())
 }
 
 /// The session that is `session`'s immediate parent -- a subset of `list`

@@ -822,4 +822,69 @@ mod tests {
             },
         );
     }
+
+    #[rstest]
+    fn caller_target_usage_results_do_not_count_or_reset(journal: Vec<RunJournalEntry>) {
+        let mut entries = journal;
+        entries.extend([
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                1,
+                Some(JournalResult::Error),
+                Some("synthetic failure"),
+                Some(false),
+                1,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                2,
+                Some(JournalResult::Usage),
+                Some("caller target missing"),
+                Some(false),
+                2,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                3,
+                Some(JournalResult::Usage),
+                Some("caller target ended"),
+                Some(false),
+                3,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                4,
+                Some(JournalResult::Usage),
+                Some("caller target missing"),
+                Some(false),
+                4,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                5,
+                Some(JournalResult::Error),
+                Some("synthetic failure"),
+                Some(false),
+                5,
+            ),
+        ]);
+
+        assert_eq!(
+            judge(&entries, &[]),
+            RollbackJudgment {
+                consecutive_failures: BTreeMap::from([("fixture inspect".to_owned(), 2)]),
+                trigger: None,
+            },
+        );
+    }
 }
