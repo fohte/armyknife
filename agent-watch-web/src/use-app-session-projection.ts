@@ -1,3 +1,4 @@
+import { Result } from 'neverthrow'
 import type { Dispatch, SetStateAction } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
@@ -31,14 +32,21 @@ type UseAppSessionProjectionOptions = {
 }
 
 function groupIdsFromSignature(signature: string) {
-  const parsed: unknown = JSON.parse(signature)
-  const groupIds = new Set<string>()
-  if (!Array.isArray(parsed)) return groupIds
+  return Result.fromThrowable(
+    () => JSON.parse(signature) as unknown,
+    (error: unknown) => error,
+  )().match(
+    (parsed) => {
+      const groupIds = new Set<string>()
+      if (!Array.isArray(parsed)) return groupIds
 
-  for (const groupId of parsed) {
-    if (typeof groupId === 'string') groupIds.add(groupId)
-  }
-  return groupIds
+      for (const groupId of parsed) {
+        if (typeof groupId === 'string') groupIds.add(groupId)
+      }
+      return groupIds
+    },
+    () => new Set<string>(),
+  )
 }
 
 export function useAppSessionProjection({
@@ -109,8 +117,9 @@ export function useAppSessionProjection({
       ),
     [inboxSessions],
   )
-  const currentLaterGroupIdSignature = JSON.stringify(
-    Array.from(currentLaterGroupIds).sort(),
+  const currentLaterGroupIdSignature = useMemo(
+    () => JSON.stringify(Array.from(currentLaterGroupIds).sort()),
+    [currentLaterGroupIds],
   )
   useEffect(() => {
     const availableGroupIds = groupIdsFromSignature(
