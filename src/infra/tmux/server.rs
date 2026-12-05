@@ -165,18 +165,7 @@ pub(crate) fn list_all_pane_process_info_for_socket(
     legacy_option: &str,
 ) -> Result<Vec<PaneProcessInfo>> {
     let format = format!("#{{pane_id}}\t#{{pane_pid}}\t#{{{option}}}\t#{{{legacy_option}}}");
-    pane_process_info_from_query(run_tmux_output_for_socket(
-        socket_path,
-        &["list-panes", "-a", "-F", &format],
-    ))
-}
-
-fn pane_process_info_from_query(query: Result<String>) -> Result<Vec<PaneProcessInfo>> {
-    let output = match query {
-        Ok(output) => output,
-        Err(error) if is_stopped_server(&error) => return Ok(Vec::new()),
-        Err(error) => return Err(error),
-    };
+    let output = run_tmux_output_for_socket(socket_path, &["list-panes", "-a", "-F", &format])?;
     output
         .lines()
         .map(parse_pane_process_info_line)
@@ -533,36 +522,6 @@ mod tests {
         assert_eq!(
             pane_ids_from_query(query, socket_path).expect("there are no live panes"),
             HashSet::new(),
-        );
-    }
-
-    #[rstest]
-    #[case::stopped_server(
-        Err(TmuxError::CommandFailed(CommandFailedError {
-            command: "tmux".to_string(),
-            args: vec!["list-panes".to_string()],
-            message: "command exited with non-zero status".to_string(),
-            stderr: Some("no server running on /fixture/tmux.sock".to_string()),
-        })),
-        Ok(Vec::new()),
-    )]
-    #[case::empty_listing(Ok(String::new()), Ok(Vec::new()))]
-    #[case::other_command_error(
-        Err(TmuxError::CommandFailed(CommandFailedError {
-            command: "tmux".to_string(),
-            args: vec!["list-panes".to_string()],
-            message: "command exited with non-zero status".to_string(),
-            stderr: Some("permission denied".to_string()),
-        })),
-        Err("query failed"),
-    )]
-    fn pane_process_info_classifies_query_results(
-        #[case] query: Result<String>,
-        #[case] expected: std::result::Result<Vec<PaneProcessInfo>, &'static str>,
-    ) {
-        assert_eq!(
-            pane_process_info_from_query(query).map_err(|_| "query failed"),
-            expected,
         );
     }
 

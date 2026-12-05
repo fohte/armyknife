@@ -1,6 +1,5 @@
-use std::cell::RefCell;
+#[cfg(test)]
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -10,13 +9,15 @@ use chrono::{DateTime, Utc};
 
 use super::error::CcError;
 #[cfg(test)]
-use super::types::Engine;
+use super::types::{Engine, TmuxInfo};
 use super::types::{Session, SessionStatus, TMUX_SESSION_OPTION, TMUX_SESSION_OPTION_LEGACY};
 use crate::infra::tmux;
 use crate::shared::cache;
 
 mod archive;
+mod cleanup;
 mod database;
+mod pane_liveness;
 mod peer_out_messages;
 mod queued_prompts;
 mod review_state;
@@ -1057,15 +1058,39 @@ pub fn cleanup_stale_sessions() -> Result<bool> {
     let storage_root = agent_file_storage_root();
     cleanup_stale_sessions_by_socket_with_storage(
         &sessions_dir()?,
-        |socket_path| {
-            tmux::list_all_pane_process_info_for_socket(
-                socket_path,
-                TMUX_SESSION_OPTION,
-                TMUX_SESSION_OPTION_LEGACY,
-            )
-        },
+        pane_process_info_for_cleanup,
         cwd_exists,
         storage_root.as_deref(),
+    )
+}
+
+fn pane_process_info_for_cleanup(
+    socket_path: Option<&str>,
+) -> tmux::Result<Vec<tmux::PaneProcessInfo>> {
+    pane_query_result_for_cleanup(tmux::list_all_pane_process_info_for_socket(
+        socket_path,
+        TMUX_SESSION_OPTION,
+        TMUX_SESSION_OPTION_LEGACY,
+    ))
+}
+
+fn pane_query_result_for_cleanup(
+    result: tmux::Result<Vec<tmux::PaneProcessInfo>>,
+) -> tmux::Result<Vec<tmux::PaneProcessInfo>> {
+    match result {
+        Err(error) if is_stopped_tmux_server(&error) => Ok(Vec::new()),
+        result => result,
+    }
+}
+
+fn is_stopped_tmux_server(error: &tmux::TmuxError) -> bool {
+    matches!(
+        error,
+        tmux::TmuxError::CommandFailed(command_error)
+            if command_error
+                .stderr
+                .as_deref()
+                .is_some_and(|stderr| stderr.trim_start().starts_with("no server running on "))
     )
 }
 
@@ -1078,94 +1103,6 @@ where
     cleanup_stale_sessions_by_socket_with_storage(dir, list_panes, cwd_exists, None)
 }
 
-type PaneSessionSnapshot = HashMap<String, Option<String>>;
-
-struct PaneSessionSnapshotCache<F> {
-    list_panes: RefCell<F>,
-    snapshots: RefCell<HashMap<Option<String>, Option<PaneSessionSnapshot>>>,
-}
-
-impl<F> PaneSessionSnapshotCache<F>
-where
-    F: FnMut(Option<&str>) -> tmux::Result<Vec<tmux::PaneProcessInfo>>,
-{
-    fn new(list_panes: F) -> Self {
-        Self {
-            list_panes: RefCell::new(list_panes),
-            snapshots: RefCell::new(HashMap::new()),
-        }
-    }
-
-    fn query(&self, socket_path: Option<&str>) -> Option<PaneSessionSnapshot> {
-        match (self.list_panes.borrow_mut())(socket_path) {
-            Ok(panes) => Some(
-                panes
-                    .into_iter()
-                    .map(|pane| (pane.pane_id, pane.session_id))
-                    .collect(),
-            ),
-            Err(error) => {
-                tracing::warn!(
-                    event = "agent.store.cleanup.pane_query_failed",
-                    ?socket_path,
-                    error = %error,
-                );
-                None
-            }
-        }
-    }
-
-    fn with_cached_snapshot(
-        &self,
-        socket_path: Option<&str>,
-        pane_id: &str,
-        check: impl FnOnce(&PaneSessionSnapshot, &str) -> bool,
-    ) -> Option<bool> {
-        let key = socket_path.map(str::to_owned);
-        if !self.snapshots.borrow().contains_key(&key) {
-            let snapshot = self.query(socket_path);
-            self.snapshots.borrow_mut().insert(key.clone(), snapshot);
-        }
-        self.snapshots
-            .borrow()
-            .get(&key)
-            .and_then(Option::as_ref)
-            .map(|snapshot| check(snapshot, pane_id))
-    }
-
-    fn is_alive(&self, socket_path: Option<&str>, pane_id: &str) -> Option<bool> {
-        self.with_cached_snapshot(socket_path, pane_id, |snapshot, pane_id| {
-            snapshot.contains_key(pane_id)
-        })
-    }
-
-    fn belongs_to_session(
-        &self,
-        socket_path: Option<&str>,
-        pane_id: &str,
-        session_id: &str,
-    ) -> Option<bool> {
-        self.with_cached_snapshot(socket_path, pane_id, |snapshot, pane_id| {
-            snapshot
-                .get(pane_id)
-                .is_some_and(|pane_session_id| pane_session_id.as_deref() == Some(session_id))
-        })
-    }
-
-    fn belongs_to_session_fresh(
-        &self,
-        socket_path: Option<&str>,
-        pane_id: &str,
-        session_id: &str,
-    ) -> Option<bool> {
-        self.query(socket_path).map(|snapshot| {
-            snapshot
-                .get(pane_id)
-                .is_some_and(|pane_session_id| pane_session_id.as_deref() == Some(session_id))
-        })
-    }
-}
-
 fn cleanup_stale_sessions_by_socket_with_storage<F, G>(
     dir: &Path,
     list_panes: F,
@@ -1176,22 +1113,11 @@ where
     F: FnMut(Option<&str>) -> tmux::Result<Vec<tmux::PaneProcessInfo>>,
     G: Fn(&Path) -> bool,
 {
-    let pane_cache = PaneSessionSnapshotCache::new(list_panes);
-    let is_pane_alive = |info: &super::types::TmuxInfo| {
-        pane_cache.is_alive(info.socket_path.as_deref(), &info.pane_id)
-    };
-    let is_pane_session = |info: &super::types::TmuxInfo, session_id: &str| {
-        pane_cache.belongs_to_session(info.socket_path.as_deref(), &info.pane_id, session_id)
-    };
-    let recheck_pane_session = |info: &super::types::TmuxInfo, session_id: &str| {
-        pane_cache.belongs_to_session_fresh(info.socket_path.as_deref(), &info.pane_id, session_id)
-    };
-    archive::cleanup_stale_sessions_in_with_archive_at_storage_and_pane_session(
+    let pane_state = pane_liveness::CachedSessionPaneState::new(list_panes);
+    cleanup::cleanup_stale_sessions_in_with_archive_at_storage(
         dir,
         storage_root,
-        is_pane_alive,
-        is_pane_session,
-        recheck_pane_session,
+        &pane_state,
         cwd_exists,
         Utc::now(),
         crate::commands::agent::codex_steer::archive_thread,
@@ -1234,6 +1160,7 @@ where
     )
 }
 
+#[cfg(test)]
 fn cleanup_stale_sessions_in_with_archive_and_storage<F, G, A>(
     dir: &Path,
     is_pane_alive: F,
@@ -1265,6 +1192,25 @@ mod tests {
     use rusqlite::{Connection, OptionalExtension};
     use std::fs::OpenOptions;
     use tempfile::TempDir;
+
+    #[test]
+    fn stopped_tmux_server_is_empty_only_for_cleanup_pane_queries() {
+        let result = pane_query_result_for_cleanup(Err(tmux::TmuxError::CommandFailed(
+            tmux::CommandFailedError {
+                command: "tmux".to_string(),
+                args: vec!["list-panes".to_string()],
+                message: "command exited with non-zero status".to_string(),
+                stderr: Some("no server running on /fixture/tmux.sock".to_string()),
+            },
+        )));
+
+        assert_eq!(
+            result
+                .map(|panes| panes.len())
+                .map_err(|error| error.to_string()),
+            Ok(0)
+        );
+    }
 
     struct TempSessionDir {
         temp_dir: TempDir,
@@ -2921,6 +2867,12 @@ mod tests {
             pane_is_listed: true,
             query_succeeds: true,
             pane_session_id: Some("different-session"),
+            expected_removed: true,
+        })]
+        #[case::pane_session_option_is_missing(PausedPaneOwnershipCase {
+            pane_is_listed: true,
+            query_succeeds: true,
+            pane_session_id: None,
             expected_removed: true,
         })]
         #[case::pane_missing(PausedPaneOwnershipCase {
