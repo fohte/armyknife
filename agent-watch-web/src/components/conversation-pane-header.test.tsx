@@ -108,6 +108,12 @@ function renderHeader(
     onToggleStatusPanel?: () => void
     mobileActionsMenuOpen?: boolean
     isToday?: boolean
+    canRestart?: boolean
+    restartWhenIdlePending?: boolean
+    onRestartSession?: (
+      sessionId: string,
+      mode?: 'immediate' | 'whenIdle',
+    ) => void
   } = {},
 ) {
   act(() => {
@@ -115,8 +121,11 @@ function renderHeader(
       <AsyncActionFeedbackProvider>
         <HeaderWithMergeBandTarget
           key={currentSession.id}
-          session={currentSession}
-          actions={actions}
+          actions={{ ...actions, restart: options.canRestart ?? false }}
+          session={{
+            ...currentSession,
+            restartWhenIdle: options.restartWhenIdlePending ?? false,
+          }}
           isMobile={isMobile}
           statusPanelOpen={false}
           backgroundTasks={[]}
@@ -135,6 +144,9 @@ function renderHeader(
           {...(options.onClose === undefined
             ? {}
             : { onClose: options.onClose })}
+          {...(options.onRestartSession === undefined
+            ? {}
+            : { onRestartSession: options.onRestartSession })}
           {...(options.onToggleToday === undefined
             ? {}
             : { onToggleToday: options.onToggleToday })}
@@ -180,6 +192,27 @@ async function clickMobileActionMenuItem(label: string) {
   })
   await act(async () => {
     mobileActionMenuItem(label).click()
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+  })
+}
+
+async function clickDesktopActionMenuItem(label: string) {
+  await act(async () => {
+    requireElement(
+      container.querySelector<HTMLButtonElement>(
+        'button[aria-label="More session actions"]',
+      ),
+    ).click()
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+  })
+  await act(async () => {
+    requireElement(
+      Array.from(
+        document.body.querySelectorAll<HTMLElement>(
+          '.conversation-actions-menu [role="menuitem"]',
+        ),
+      ).find((item) => item.textContent.includes(label)) ?? null,
+    ).click()
     await new Promise((resolve) => window.setTimeout(resolve, 0))
   })
 }
@@ -564,6 +597,178 @@ it('shows Close session as the final mobile action for an active session', () =>
   ])
 })
 
+it('shows restart actions in the mobile menu and disables a pending idle restart', () => {
+  renderHeader(
+    true,
+    vi.fn(() => Promise.resolve(true)),
+    session,
+    {
+      canRestart: true,
+      restartWhenIdlePending: true,
+      mobileActionsMenuOpen: true,
+      onClose: vi.fn(),
+    },
+  )
+
+  const snapshot = () =>
+    Array.from(
+      document.body.querySelectorAll<HTMLElement>(
+        '.mobile-conversation-actions-menu [role="menuitem"]',
+      ),
+    ).map((item) => ({
+      label: item.textContent,
+      disabled: item.getAttribute('aria-disabled'),
+    }))
+  expect(snapshot()).toEqual([
+    { label: 'Later', disabled: null },
+    { label: 'Add to Starred', disabled: null },
+    { label: 'Copy session ID', disabled: null },
+    { label: 'Edit title', disabled: null },
+    { label: 'Restart session…', disabled: null },
+    { label: 'Restart when idle', disabled: 'true' },
+    { label: 'Close session…', disabled: null },
+  ])
+})
+
+it.each([
+  { description: 'desktop', isMobile: false },
+  { description: 'phone', isMobile: true },
+])(
+  '$description hides restart actions when restart is unavailable',
+  async ({ isMobile }) => {
+    renderHeader(
+      isMobile,
+      vi.fn(() => Promise.resolve(true)),
+      session,
+      {
+        canRestart: false,
+        mobileActionsMenuOpen: isMobile,
+        onClose: vi.fn(),
+      },
+    )
+    if (!isMobile) {
+      await act(async () => {
+        requireElement(
+          container.querySelector<HTMLButtonElement>(
+            'button[aria-label="More session actions"]',
+          ),
+        ).click()
+        await new Promise((resolve) => window.setTimeout(resolve, 0))
+      })
+    }
+
+    const snapshot = () =>
+      Array.from(
+        document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ).map((item) => item.textContent)
+    expect(snapshot()).toEqual(
+      isMobile
+        ? [
+            'Later',
+            'Add to Starred',
+            'Copy session ID',
+            'Edit title',
+            'Close session…',
+          ]
+        : ['Close session…'],
+    )
+  },
+)
+
+it('requests an idle restart from the desktop actions menu', async () => {
+  const onRestartSession = vi.fn()
+  renderHeader(
+    false,
+    vi.fn(() => Promise.resolve(true)),
+    session,
+    {
+      canRestart: true,
+      onRestartSession,
+      onClose: vi.fn(),
+    },
+  )
+
+  await clickDesktopActionMenuItem('Restart when idle')
+
+  expect(onRestartSession.mock.calls).toEqual([
+    [['fixture-session', 'whenIdle']],
+  ])
+})
+
+it('requests an idle restart from the mobile actions menu', async () => {
+  const onRestartSession = vi.fn()
+  renderHeader(
+    true,
+    vi.fn(() => Promise.resolve(true)),
+    session,
+    {
+      canRestart: true,
+      onRestartSession,
+    },
+  )
+
+  await clickMobileActionMenuItem('Restart when idle')
+
+  expect(onRestartSession.mock.calls).toEqual([
+    [['fixture-session', 'whenIdle']],
+  ])
+})
+
+it('confirms an immediate restart from the mobile actions menu', async () => {
+  const onRestartSession = vi.fn()
+  renderHeader(
+    true,
+    vi.fn(() => Promise.resolve(true)),
+    session,
+    {
+      canRestart: true,
+      onRestartSession,
+    },
+  )
+
+  await clickMobileActionMenuItem('Restart session…')
+  const confirmButton = requireElement(
+    document.body.querySelector<HTMLButtonElement>(
+      '.restart-session-confirmation .confirm-dialog-confirm',
+    ),
+  )
+  expect(confirmButton.className).toBe(
+    'confirm-dialog-confirm confirm-dialog-confirm--default',
+  )
+  await act(async () => {
+    confirmButton.click()
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+  })
+
+  expect(onRestartSession.mock.calls).toEqual([[['fixture-session']]])
+})
+
+it('confirms an immediate restart from the desktop actions menu', async () => {
+  const onRestartSession = vi.fn()
+  renderHeader(
+    false,
+    vi.fn(() => Promise.resolve(true)),
+    session,
+    {
+      canRestart: true,
+      onRestartSession,
+    },
+  )
+
+  await clickDesktopActionMenuItem('Restart session…')
+  const confirmButton = requireElement(
+    document.body.querySelector<HTMLButtonElement>(
+      '.restart-session-confirmation .confirm-dialog-confirm',
+    ),
+  )
+  await act(async () => {
+    confirmButton.click()
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+  })
+
+  expect(onRestartSession.mock.calls).toEqual([[['fixture-session']]])
+})
+
 it('runs Later from the mobile actions menu', async () => {
   const onLater = vi.fn()
   renderHeader(
@@ -579,6 +784,23 @@ it('runs Later from the mobile actions menu', async () => {
     menuClosed: isMobileActionMenuClosed(),
   })
   expect(snapshot()).toEqual({ calls: [[]], menuClosed: true })
+})
+
+it('runs Later from the desktop actions menu', async () => {
+  const onLater = vi.fn()
+  renderHeader(
+    false,
+    vi.fn(() => Promise.resolve(true)),
+    session,
+    {
+      onLater,
+      onClose: vi.fn(),
+    },
+  )
+
+  await clickDesktopActionMenuItem('Later')
+
+  expect(onLater.mock.calls).toEqual([[]])
 })
 
 it('opens the inherited vibe sheet from the first mobile menu item', async () => {

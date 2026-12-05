@@ -308,6 +308,7 @@ export function AppWorkspace({
           showMobileNewSession={state.newSessionMode === 'form'}
           onLater={actions.onLater}
           onCloseSession={actions.requestCloseSession}
+          onRestartSession={actions.restartSession}
           onOptimisticSessionOperation={actions.dispatchSessionOperation}
           onSelectSession={(id) => {
             if (!actions.orderedSessions.some((session) => session.id === id)) {

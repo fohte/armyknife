@@ -107,6 +107,10 @@ export type ConversationPaneViewProps = {
   mobileNavOpen?: boolean
   onLater?: () => void
   onClose?: () => void
+  onRestartSession?: (
+    sessionId: string,
+    mode?: 'immediate' | 'whenIdle',
+  ) => void
   isToday?: boolean
   onToggleToday?: (isToday: boolean) => void
   composerFocusRequestId?: number | null

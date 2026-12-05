@@ -18,7 +18,7 @@ export function RestartSessionConfirmation({
       title="Restart this session?"
       description={`Restarting “${sessionTitle}” stops the current turn, background tasks, and subagents. The same conversation will resume in the same pane.`}
       confirmLabel="Restart session"
-      confirmVariant="danger"
+      confirmVariant="default"
       mobile={mobile}
       trapFocus={mobile}
       className="restart-session-confirmation"

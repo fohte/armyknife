@@ -19,6 +19,7 @@ import { MergeBand } from '#components/merge-band'
 import { MobileConversationActionsMenu } from '#components/mobile-conversation-actions-menu'
 import { OpenInTerminalAction } from '#components/open-in-terminal-action'
 import { PullRequestMergeConfirmation } from '#components/pull-request-merge-confirmation'
+import { RestartSessionConfirmation } from '#components/restart-session-confirmation'
 import { SessionHeading } from '#components/session-heading'
 import { getSessionPullRequests } from '#components/session-pull-request-utils'
 import {
@@ -69,6 +70,10 @@ type ConversationPaneHeaderProps = {
   onOpenNavigation?: () => void
   onLater?: () => void
   onClose?: () => void
+  onRestartSession?: (
+    sessionId: string,
+    mode?: 'immediate' | 'whenIdle',
+  ) => void
 }
 
 export function ConversationPaneHeader({
@@ -99,6 +104,7 @@ export function ConversationPaneHeader({
   onOpenNavigation,
   onLater,
   onClose,
+  onRestartSession,
 }: ConversationPaneHeaderProps) {
   const [isEditingTitle, setIsEditingTitle] = useState(titleEditing)
   const [titleDraft, setTitleDraft] = useState(session.title)
@@ -111,6 +117,9 @@ export function ConversationPaneHeader({
     if (isMobile && !open && statusPanelOpen) onToggleStatusPanel()
   }
   const [mobileVibeOpen, setMobileVibeOpen] = useState(false)
+  const [restartConfirmationOpen, setRestartConfirmationOpen] = useState(false)
+  const canRestart = actions?.restart === true && onRestartSession !== undefined
+  const restartWhenIdlePending = session.restartWhenIdle === true
   const pullRequests = getSessionPullRequests(session)
   const contextProps = {
     session,
@@ -341,6 +350,8 @@ export function ConversationPaneHeader({
               vibeMode={vibeMode}
               isDone={session.category === 'done'}
               isStarred={isToday}
+              canRestart={canRestart}
+              restartWhenIdlePending={restartWhenIdlePending}
               {...(mobileActionsMenuOpen === undefined
                 ? {}
                 : { open: mobileActionsMenuOpen })}
@@ -350,6 +361,12 @@ export function ConversationPaneHeader({
                 ? {}
                 : { onToggleStarred: onToggleToday })}
               onEditTitle={editTitle}
+              onRestart={() => {
+                setRestartConfirmationOpen(true)
+              }}
+              onRestartWhenIdle={() => {
+                onRestartSession?.(session.id, 'whenIdle')
+              }}
               onOpenVibe={() => {
                 setMobileVibeOpen(true)
               }}
@@ -433,7 +450,18 @@ export function ConversationPaneHeader({
                       Close
                     </Button>
                   ) : session.category !== 'done' && onClose !== undefined ? (
-                    <DesktopConversationActionsMenu onClose={onClose} />
+                    <DesktopConversationActionsMenu
+                      canRestart={canRestart}
+                      restartWhenIdlePending={restartWhenIdlePending}
+                      {...(onLater === undefined ? {} : { onLater })}
+                      onRestart={() => {
+                        setRestartConfirmationOpen(true)
+                      }}
+                      onRestartWhenIdle={() => {
+                        onRestartSession?.(session.id, 'whenIdle')
+                      }}
+                      onClose={onClose}
+                    />
                   ) : null}
                   {actions?.openInTerminal === true ? (
                     <OpenInTerminalAction
@@ -473,6 +501,19 @@ export function ConversationPaneHeader({
           )
         : null}
       {mergeBand}
+      {restartConfirmationOpen ? (
+        <RestartSessionConfirmation
+          mobile={isMobile}
+          sessionTitle={session.title}
+          onCancel={() => {
+            setRestartConfirmationOpen(false)
+          }}
+          onConfirm={() => {
+            onRestartSession?.(session.id)
+            setRestartConfirmationOpen(false)
+          }}
+        />
+      ) : null}
       {merge.mergeConfirmationOpen && merge.mergeTarget !== null ? (
         <PullRequestMergeConfirmation
           number={merge.mergeTarget.number}

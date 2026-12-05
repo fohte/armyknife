@@ -84,6 +84,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     mobileNavOpen = false,
     onLater,
     onClose,
+    onRestartSession,
     isToday = false,
     onToggleToday,
     composerFocusRequestId = null,
@@ -334,6 +335,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
         {...(onOpenNavigation === undefined ? {} : { onOpenNavigation })}
         {...(onLater === undefined ? {} : { onLater })}
         {...(onClose === undefined ? {} : { onClose })}
+        {...(onRestartSession === undefined ? {} : { onRestartSession })}
       />
       {isMobile ? mobileUpdateNotice : null}
 

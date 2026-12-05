@@ -15,7 +15,7 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const Confirmation: Story = {
-  name: 'The confirmation explains that the current turn and background work will stop',
+  name: 'The confirmation uses a primary action before current work stops',
 }
 
 export const MobileConfirmation: Story = {

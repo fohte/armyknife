@@ -1,5 +1,15 @@
 import { Menu } from '@base-ui/react/menu'
-import { Check, Clock3, Copy, Ellipsis, Pencil, Star, X } from 'lucide-react'
+import {
+  Check,
+  Clock3,
+  Copy,
+  Ellipsis,
+  Hourglass,
+  Pencil,
+  RotateCcw,
+  Star,
+  X,
+} from 'lucide-react'
 import { useState } from 'react'
 
 import { useCopySessionId } from '#components/use-copy-session-id'
@@ -12,12 +22,16 @@ type MobileConversationActionsMenuProps = {
   vibeMode?: VibeMode | undefined
   isDone: boolean
   isStarred: boolean
+  canRestart?: boolean
+  restartWhenIdlePending?: boolean
   open?: boolean
   onLater?: () => void
   onClose?: () => void
   onToggleStarred?: (isStarred: boolean) => void
   onEditTitle: () => void
   onOpenVibe?: () => void
+  onRestart?: () => void
+  onRestartWhenIdle?: () => void
 }
 
 export function MobileConversationActionsMenu({
@@ -25,12 +39,16 @@ export function MobileConversationActionsMenu({
   vibeMode,
   isDone,
   isStarred,
+  canRestart = false,
+  restartWhenIdlePending = false,
   open,
   onLater,
   onClose,
   onToggleStarred,
   onEditTitle,
   onOpenVibe,
+  onRestart,
+  onRestartWhenIdle,
 }: MobileConversationActionsMenuProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const { status: copySessionIdStatus, copySessionId } =
@@ -125,6 +143,27 @@ export function MobileConversationActionsMenu({
                 <Pencil aria-hidden="true" size={16} />
                 <span>Edit title</span>
               </Menu.Item>
+              {canRestart && onRestart !== undefined ? (
+                <>
+                  <Menu.Item
+                    className="mobile-conversation-actions-menu-item mobile-conversation-actions-menu-restart"
+                    onClick={onRestart}
+                  >
+                    <RotateCcw aria-hidden="true" size={16} />
+                    <span>Restart session…</span>
+                  </Menu.Item>
+                  {onRestartWhenIdle === undefined ? null : (
+                    <Menu.Item
+                      className="mobile-conversation-actions-menu-item"
+                      disabled={restartWhenIdlePending}
+                      onClick={onRestartWhenIdle}
+                    >
+                      <Hourglass aria-hidden="true" size={16} />
+                      <span>Restart when idle</span>
+                    </Menu.Item>
+                  )}
+                </>
+              ) : null}
               {!isDone && onClose !== undefined ? (
                 <Menu.Item
                   className="mobile-conversation-actions-menu-item mobile-conversation-actions-menu-close"
