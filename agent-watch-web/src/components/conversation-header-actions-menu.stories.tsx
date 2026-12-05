@@ -14,7 +14,6 @@ const meta = {
     restartAvailable: true,
     restartWhenIdlePending: false,
     onLater: () => undefined,
-    onClose: () => undefined,
     onEditTitle: () => undefined,
     onRestartSession: () => undefined,
   },
@@ -25,19 +24,24 @@ type Story = StoryObj<typeof meta>
 
 export const DesktopActions: Story = {
   name: 'The desktop menu offers restart actions between Later and Close',
+  args: { onClose: () => undefined },
 }
 
 export const MobileActions: Story = {
   name: 'The phone menu offers restart actions after Edit title',
-  args: { isMobile: true },
+  args: { isMobile: true, onClose: () => undefined },
 }
 
 export const MobileWithPendingRestart: Story = {
   name: 'The phone menu disables the idle restart that is already pending',
-  args: { isMobile: true, restartWhenIdlePending: true },
+  args: {
+    isMobile: true,
+    restartWhenIdlePending: true,
+    onClose: () => undefined,
+  },
 }
 
 export const DesktopDoneSession: Story = {
   name: 'The desktop menu keeps restart actions available for a restartable Done session',
-  args: { onClose: undefined, isDone: true },
+  args: { isDone: true },
 }
