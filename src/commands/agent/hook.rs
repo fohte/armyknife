@@ -38,6 +38,7 @@ use crate::shared::env_var::{EnvVars, parse_ancestor_session_ids};
 use crate::shared::log::short_run_id;
 
 mod background_tasks;
+mod delegated_question;
 mod pane_binding;
 pub(super) mod permission_notification;
 mod permission_request;
@@ -152,6 +153,16 @@ pub fn run(args: &HookArgs) -> Result<()> {
         .as_ref()
         .map(|tool_input| tool_input.raw.clone());
     let result = process_hook_event(event, input)?;
+    if delegated_question::handle_pre_tool_use(
+        event,
+        args.engine,
+        &session_id,
+        tool_name.as_deref(),
+        tool_input.as_ref(),
+        io::stdout().lock(),
+    ) {
+        return Ok(());
+    }
     if event == HookEvent::SessionStart {
         tmux_cleanup_hooks::configure_for_session_start(&session_id);
     }
@@ -862,7 +873,9 @@ fn process_hook_event_impl_with_env_and_parent_notification(
     }
     let was_waiting_for_input = session.status == SessionStatus::WaitingInput;
     let had_pending_permission_requests = session.has_pending_permission_requests();
-    let was_asking_user = session.is_current_tool_named("AskUserQuestion");
+    let was_asking_user = session.is_current_tool_named("AskUserQuestion")
+        || (input.engine == Engine::Codex
+            && session.is_current_tool_named("request_user_input_async"));
 
     let work_type_config =
         (may_contain_work_type || session.work_type.is_some()).then(config::load_config_or_default);
@@ -5961,6 +5974,7 @@ mod tests {
         IncompleteTodo,
         PermissionPrompt,
         AskUserQuestion,
+        CodexQuestion,
         StopHookActive,
         Paused,
     }
@@ -5977,6 +5991,7 @@ mod tests {
     #[case::incomplete_todo(StopReason::IncompleteTodo, true, false)]
     #[case::permission_prompt(StopReason::PermissionPrompt, false, false)]
     #[case::ask_user_question(StopReason::AskUserQuestion, false, false)]
+    #[case::codex_question(StopReason::CodexQuestion, true, false)]
     #[case::stop_hook_active(StopReason::StopHookActive, false, false)]
     #[case::paused(StopReason::Paused, false, false)]
     fn stop_blocking_requires_an_instruction_and_an_unknown_reason(
@@ -6011,8 +6026,11 @@ mod tests {
                 "last_assistant_message": "Example response.",
             }),
         };
-        let input: HookInput =
+        let mut input: HookInput =
             serde_json::from_value(payload).expect("stop payload should deserialize");
+        if matches!(reason, StopReason::CodexQuestion) {
+            input.engine = Engine::Codex;
+        }
 
         save_test_session(sessions_dir, "test-123", |session| match reason {
             StopReason::Unknown
@@ -6030,6 +6048,11 @@ mod tests {
             StopReason::AskUserQuestion => {
                 session.current_tool = Some("AskUserQuestion".to_string());
                 session.current_tool_name = Some("AskUserQuestion".to_string());
+            }
+            StopReason::CodexQuestion => {
+                session.engine = Engine::Codex;
+                session.current_tool = Some("request_user_input_async".to_string());
+                session.current_tool_name = Some("request_user_input_async".to_string());
             }
             StopReason::Paused => session.status = SessionStatus::Paused,
             StopReason::UnansweredProposal | StopReason::IncompleteTodo => {}

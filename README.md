@@ -35,7 +35,7 @@ armyknife reads every `*.yaml` and `*.yml` file directly under `~/.config/armykn
 
 Mapping keys are merged recursively; sequences and scalars are replaced wholesale by later files. All fields are optional and fall back to sensible defaults. If no config files exist and no `ARMYKNIFE_*` environment variable overrides are set (see [Environment variable overrides](#environment-variable-overrides)), armyknife runs entirely on defaults.
 
-Unknown configuration keys are ignored. `a config get` reports their paths in a warning on stderr. Put worktree settings under `agent.worktree`, pause settings under `agent.auto_pause`, compaction settings under `agent.auto_compact`, background task reminders under `agent.bg_task_reminder`, merge notification text under `agent.merge_notification`, delegated todo and proposal requests under `agent.delegated_request_notification`, unreported delegate Stop notifications under `agent.unreported_stop_notification`, failed delegate turn notifications under `agent.failed_stop_notification`, status names and states under `agent.statuses`, and Stop hook instructions under `agent.stop_hook_instruction`.
+Unknown configuration keys are ignored. `a config get` reports their paths in a warning on stderr. Put worktree settings under `agent.worktree`, pause settings under `agent.auto_pause`, compaction settings under `agent.auto_compact`, background task reminders under `agent.bg_task_reminder`, merge notification text under `agent.merge_notification`, delegated todo, proposal, and question requests under `agent.delegated_request_notification`, unreported delegate Stop notifications under `agent.unreported_stop_notification`, failed delegate turn notifications under `agent.failed_stop_notification`, status names and states under `agent.statuses`, and Stop hook instructions under `agent.stop_hook_instruction`.
 
 `agent.merge_notification` is an optional template sent to the delegator after a delegated PR merges. Use `{branch}` and `{pr_url}` where the branch name and PR URL should appear. When the key is omitted, no merge notification is sent.
 
@@ -43,7 +43,7 @@ Unknown configuration keys are ignored. `a config get` reports their paths in a 
 
 `agent.failed_stop_notification` is an optional template sent to the direct parent when a delegated turn fails. It applies to Claude Code `StopFailure` hooks and failed Codex turns detected by sweep. Use `{session_id}` and `{error}` where the delegate session ID and error message should appear. When the key is omitted, no notification is sent.
 
-`agent.delegated_request_notification` is an optional template sent to the direct parent when a delegated session adds a todo or proposal. Use `{session_id}` for the delegate session ID and `{request}` for JSON containing the request type and all todo or proposal fields. If forwarding is unavailable, including when the key is omitted or the parent has ended, the request is recorded for the user instead.
+`agent.delegated_request_notification` is an optional template sent to the direct parent when a delegated session adds a todo or proposal, or calls Claude Code's `AskUserQuestion` or Codex's `request_user_input_async`. Use `{session_id}` for the delegate session ID and `{request}` for JSON containing the request type and all request fields. Forwarded questions are denied with instructions to wait for the parent and end the turn. If forwarding is unavailable, including when the key is omitted or the parent has ended, the question tool proceeds normally; todos and proposals are recorded for the user instead.
 
 `agent.statuses` maps user-defined names to `user`, `waiting`, or `done` states. `user` status names appear as red labels on TASKS rows and in tmux's next action; `waiting` and `done` status names mark TASKS rows without signaling a user action. `a agent status set` accepts only names from this map. A stored name missing from the current map is treated as `user` so it remains visible.
 
@@ -77,7 +77,7 @@ agent:
     Session: {session_id}
     Error: {error}
     </failed-stop>
-  # Sent to the direct parent when a delegate adds a todo or proposal; omitted means record it for the user.
+  # Sent to the direct parent when a delegate adds a todo or proposal or asks a question; omitted disables forwarding.
   delegated_request_notification: |
     <delegated-request>
     Session: {session_id}
@@ -1035,12 +1035,15 @@ The pane is normally found by walking the hook process's ancestry up to it. A Co
 
 Claude Code and Codex `PermissionRequest` hooks let watch-web approve or reject requests from the main thread and subagents. Claude Code also supports answering `AskUserQuestion`; Codex's hook schema does not accept the `updatedInput` needed for question answers. The hook waits up to 590 seconds for a watch-web or terminal decision. If neither responds in time, it removes the pending request and returns a deny decision with `interrupt: false`. If the terminal resolves a request first, the hook exits without a decision. Approve returns an allow decision; reject returns a deny decision with `interrupt: false`. Skipping a Claude Code question returns a deny decision with `interrupt: false` and tells Claude that the user skipped it.
 
+For a delegated session with `child_launch: deny`, the `PreToolUse` hook forwards Claude Code `AskUserQuestion` and Codex `request_user_input_async` calls to the direct parent when `agent.delegated_request_notification` is configured. A successful delivery denies the tool call and tells the child to wait for the parent's response, then end the turn. If the template, parent, or delivery is unavailable, the question tool proceeds normally.
+
 Register these in Codex's `hooks.json` (each command with `--engine codex`) to track Codex sessions the same way as Claude Code sessions:
 
 | Codex event         | Command                                          |
 | ------------------- | ------------------------------------------------ |
 | `SessionStart`      | `a agent hook session-start --engine codex`      |
 | `UserPromptSubmit`  | `a agent hook user-prompt-submit --engine codex` |
+| `PreToolUse`        | `a agent hook pre-tool-use --engine codex`       |
 | `PostToolUse`       | `a agent hook post-tool-use --engine codex`      |
 | `PermissionRequest` | `a agent hook permission-request --engine codex` |
 | `Stop`              | `a agent hook stop --engine codex`               |
