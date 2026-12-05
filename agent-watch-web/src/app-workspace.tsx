@@ -179,6 +179,7 @@ export function AppWorkspace({
           showMobileNewSession={state.newSessionMode === 'form'}
           onLater={actions.onLater}
           onCloseSession={actions.requestCloseSession}
+          onRestartSession={actions.restartSession}
           onOptimisticSessionOperation={actions.dispatchSessionOperation}
           onSelectSession={(id) => {
             if (!actions.orderedSessions.some((session) => session.id === id)) {
@@ -297,7 +298,7 @@ export function AppWorkspace({
               actions.requestCloseSession(id)
             }}
             onRestartSession={(operation) => {
-              actions.restartSession(operation.sessionId, operation.mode)
+              void actions.restartSession(operation.sessionId, operation.mode)
             }}
             onOpenInTerminal={(id) => {
               void actions.focusSession(id)

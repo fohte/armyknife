@@ -471,9 +471,7 @@ function AppContent() {
           openWaitPalette,
           submitWaitForTargets,
           dispatchSessionOperation,
-          restartSession: (sessionId, mode) => {
-            void restartSession(sessionId, mode)
-          },
+          restartSession,
           selectSession,
           orderedSessions,
           onBack: backToInbox,

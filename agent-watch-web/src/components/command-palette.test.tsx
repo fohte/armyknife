@@ -330,7 +330,7 @@ it.each([
         ?.querySelector('.session-row-status')
         ?.getAttribute('aria-label'),
       hasKindIcon: item?.querySelector('.session-row-kind-icon') !== null,
-      hasWorkingDot: item?.querySelector('.session-row-working-dot') !== null,
+      hasWorkingDot: item?.querySelector('.session-row-status-mark') !== null,
       age: item?.querySelector('.session-age')?.textContent,
       title: item?.querySelector('.session-title')?.textContent,
     })

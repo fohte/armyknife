@@ -1,6 +1,16 @@
 import { Menu } from '@base-ui/react/menu'
-import { Check, Clock3, Copy, Ellipsis, Pencil, Star, X } from 'lucide-react'
-import { useState } from 'react'
+import {
+  Check,
+  Clock3,
+  Copy,
+  Ellipsis,
+  Hourglass,
+  Pencil,
+  RotateCcw,
+  Star,
+  X,
+} from 'lucide-react'
+import { type Ref, useState } from 'react'
 
 import { useCopySessionId } from '#components/use-copy-session-id'
 import { VibeIndicator } from '#components/vibe-indicator'
@@ -12,12 +22,18 @@ type MobileConversationActionsMenuProps = {
   vibeMode?: VibeMode | undefined
   isDone: boolean
   isStarred: boolean
-  open?: boolean
-  onLater?: () => void
-  onClose?: () => void
-  onToggleStarred?: (isStarred: boolean) => void
+  canRestart?: boolean
+  restartWhenIdlePending?: boolean
+  suppressFocusRestore?: boolean | undefined
+  triggerRef?: Ref<HTMLButtonElement> | undefined
+  open?: boolean | undefined
+  onLater?: (() => void) | undefined
+  onClose?: (() => void) | undefined
+  onToggleStarred?: ((isStarred: boolean) => void) | undefined
   onEditTitle: () => void
-  onOpenVibe?: () => void
+  onOpenVibe?: (() => void) | undefined
+  onRestart?: () => void
+  onRestartWhenIdle?: () => void
 }
 
 export function MobileConversationActionsMenu({
@@ -25,12 +41,18 @@ export function MobileConversationActionsMenu({
   vibeMode,
   isDone,
   isStarred,
+  canRestart = false,
+  restartWhenIdlePending = false,
+  suppressFocusRestore = false,
+  triggerRef,
   open,
   onLater,
   onClose,
   onToggleStarred,
   onEditTitle,
   onOpenVibe,
+  onRestart,
+  onRestartWhenIdle,
 }: MobileConversationActionsMenuProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const { status: copySessionIdStatus, copySessionId } =
@@ -46,6 +68,7 @@ export function MobileConversationActionsMenu({
         }}
       >
         <Menu.Trigger
+          ref={triggerRef}
           className="mobile-conversation-more cursor-pointer"
           type="button"
           aria-label="More actions"
@@ -58,6 +81,7 @@ export function MobileConversationActionsMenu({
             <Menu.Popup
               className="mobile-conversation-actions-menu"
               aria-label="Session actions"
+              finalFocus={suppressFocusRestore ? false : undefined}
             >
               {vibeMode === undefined || onOpenVibe === undefined ? null : (
                 <Menu.Item
@@ -125,6 +149,27 @@ export function MobileConversationActionsMenu({
                 <Pencil aria-hidden="true" size={16} />
                 <span>Edit title</span>
               </Menu.Item>
+              {canRestart && onRestart !== undefined ? (
+                <>
+                  <Menu.Item
+                    className="mobile-conversation-actions-menu-item mobile-conversation-actions-menu-restart"
+                    onClick={onRestart}
+                  >
+                    <RotateCcw aria-hidden="true" size={16} />
+                    <span>Restart session…</span>
+                  </Menu.Item>
+                  {onRestartWhenIdle === undefined ? null : (
+                    <Menu.Item
+                      className="mobile-conversation-actions-menu-item"
+                      disabled={restartWhenIdlePending}
+                      onClick={onRestartWhenIdle}
+                    >
+                      <Hourglass aria-hidden="true" size={16} />
+                      <span>Restart when idle</span>
+                    </Menu.Item>
+                  )}
+                </>
+              ) : null}
               {!isDone && onClose !== undefined ? (
                 <Menu.Item
                   className="mobile-conversation-actions-menu-item mobile-conversation-actions-menu-close"
