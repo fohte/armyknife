@@ -342,10 +342,6 @@ where
     }
 
     let still_orphaned = current.status != SessionStatus::Ended && !cwd_exists(&current.cwd);
-    if !still_orphaned && !stale_pane {
-        return false;
-    }
-
     let reason = match (stale_pane, still_orphaned) {
         (true, true) => "pane_missing_and_cwd_missing",
         (true, false) => "pane_missing",
@@ -540,20 +536,60 @@ mod tests {
     }
 
     #[rstest]
-    #[case::pane_missing(false, true, "pane_missing")]
-    #[case::cwd_missing(true, false, "cwd_missing")]
-    #[case::pane_and_cwd_missing(false, false, "pane_missing_and_cwd_missing")]
-    fn cleanup_logs_the_reason_for_archiving_a_stale_session(
+    #[case::pane_missing(
+        "stale-session",
+        SessionStatus::Stopped,
+        false,
+        true,
+        false,
+        "agent.store.cleanup.session_archived",
+        "pane_missing"
+    )]
+    #[case::cwd_missing(
+        "stale-session",
+        SessionStatus::Stopped,
+        true,
+        false,
+        false,
+        "agent.store.cleanup.session_archived",
+        "cwd_missing"
+    )]
+    #[case::pane_and_cwd_missing(
+        "stale-session",
+        SessionStatus::Stopped,
+        false,
+        false,
+        false,
+        "agent.store.cleanup.session_archived",
+        "pane_missing_and_cwd_missing"
+    )]
+    #[case::retention_expired(
+        "expired-session",
+        SessionStatus::Ended,
+        true,
+        true,
+        true,
+        "agent.store.cleanup.session_deleted",
+        "retention_expired"
+    )]
+    fn cleanup_logs_session_action_and_reason(
         test_session_dir: TestSessionDir,
+        #[case] session_id: &str,
+        #[case] status: SessionStatus,
         #[case] pane_is_alive: bool,
         #[case] cwd_exists: bool,
+        #[case] retention_expired: bool,
+        #[case] expected_event: &str,
         #[case] expected_reason: &str,
     ) {
-        let now = Utc
-            .with_ymd_and_hms(2026, 1, 10, 0, 0, 0)
-            .single()
-            .expect("timestamp should be valid");
-        let session = make_session("stale-session", Engine::Claude);
+        let now = Utc::now();
+        let mut session = make_session(session_id, Engine::Claude);
+        session.status = status;
+        session.updated_at = if retention_expired {
+            now - TimeDelta::days(super::super::ENDED_SESSION_RETENTION_DAYS + 1)
+        } else {
+            now
+        };
         super::super::save_session_to(&test_session_dir.sessions_dir, &session)
             .expect("session save should succeed");
 
@@ -567,46 +603,6 @@ mod tests {
                 |_| Ok(()),
                 |_, _| Ok(()),
             )
-            .expect("stale session cleanup should succeed")
-        });
-
-        assert_eq!(
-            (changed, events),
-            (
-                true,
-                vec![serde_json::json!({
-                    "event": "agent.store.cleanup.session_archived",
-                    "session": "stale-session",
-                    "reason": expected_reason,
-                })],
-            ),
-        );
-    }
-
-    #[rstest]
-    fn cleanup_logs_retention_expiration_when_deleting_an_expired_session(
-        test_session_dir: TestSessionDir,
-    ) {
-        let now = Utc
-            .with_ymd_and_hms(2026, 1, 10, 0, 0, 0)
-            .single()
-            .expect("timestamp should be valid");
-        let mut session = make_session("expired-session", Engine::Claude);
-        session.status = SessionStatus::Ended;
-        session.updated_at = now - TimeDelta::days(8);
-        super::super::save_session_to(&test_session_dir.sessions_dir, &session)
-            .expect("session save should succeed");
-
-        let (changed, events) = capture_json_events(tracing::Level::INFO, || {
-            cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup(
-                &test_session_dir.sessions_dir,
-                None,
-                |_| Some(true),
-                |_| true,
-                now,
-                |_| Ok(()),
-                |_, _| Ok(()),
-            )
             .expect("session cleanup should succeed")
         });
 
@@ -615,9 +611,9 @@ mod tests {
             (
                 true,
                 vec![serde_json::json!({
-                    "event": "agent.store.cleanup.session_deleted",
-                    "session": "expired-session",
-                    "reason": "retention_expired",
+                    "event": expected_event,
+                    "session": session_id,
+                    "reason": expected_reason,
                 })],
             ),
         );
