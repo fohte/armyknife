@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1114](https://github.com/fohte/armyknife/compare/v0.1.1113...v0.1.1114) (2026-12-05)
+
+
+### Bug Fixes
+
+* **update:** ignore caller errors in guard ([#2712](https://github.com/fohte/armyknife/issues/2712)) ([147d46c](https://github.com/fohte/armyknife/commit/147d46c28bd3a415a3746d1f771c5454c67df2e4))
+
 ## [0.1.1113](https://github.com/fohte/armyknife/compare/v0.1.1112...v0.1.1113) (2026-12-05)
 
 
