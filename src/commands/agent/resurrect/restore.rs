@@ -19,10 +19,9 @@ use crate::shared::log::short_run_id;
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PauseCandidate {
     session_id: String,
-    pane_pid: u32,
+    pane_targets: Vec<(u32, Engine)>,
     status: SessionStatus,
     updated_at: chrono::DateTime<Utc>,
-    engine: Engine,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -227,10 +226,9 @@ fn prepare_restored_pane(
             if !matches!(status, SessionStatus::Paused | SessionStatus::Ended) {
                 plan.pause_candidate = Some(PauseCandidate {
                     session_id: pane_session.session_id.clone(),
-                    pane_pid: pane_info.pane_pid,
+                    pane_targets: vec![(pane_info.pane_pid, engine)],
                     status,
                     updated_at,
-                    engine,
                 });
             }
         }
@@ -256,23 +254,39 @@ fn pause_candidates_if_idle(
     candidates: Vec<PauseCandidate>,
     has_live_agent: Option<&mut dyn FnMut(u32, Engine) -> bool>,
 ) -> Vec<PauseWarning> {
+    let mut candidates_by_session = HashMap::new();
+    for mut candidate in candidates {
+        match candidates_by_session.entry(candidate.session_id.clone()) {
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                let current = entry.get_mut();
+                current.pane_targets.append(&mut candidate.pane_targets);
+                if candidate.updated_at > current.updated_at {
+                    current.status = candidate.status;
+                    current.updated_at = candidate.updated_at;
+                }
+            }
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(candidate);
+            }
+        }
+    }
+
     let Some(has_live_agent) = has_live_agent else {
-        return if candidates.is_empty() {
-            Vec::new()
-        } else {
-            vec![PauseWarning::ProcessSnapshotUnavailable(
-                candidates
-                    .into_iter()
-                    .map(|candidate| candidate.session_id)
-                    .collect(),
-            )]
-        };
+        if candidates_by_session.is_empty() {
+            return Vec::new();
+        }
+        let mut session_ids: Vec<_> = candidates_by_session.into_keys().collect();
+        session_ids.sort();
+        return vec![PauseWarning::ProcessSnapshotUnavailable(session_ids)];
     };
 
-    candidates
-        .into_iter()
+    candidates_by_session
+        .into_values()
         .filter_map(|candidate| {
-            let pane_has_live_agent = has_live_agent(candidate.pane_pid, candidate.engine);
+            let pane_has_live_agent = candidate
+                .pane_targets
+                .iter()
+                .any(|(pane_pid, engine)| has_live_agent(*pane_pid, *engine));
             pause_session_if_unchanged(
                 sessions_dir,
                 &candidate.session_id,
@@ -472,6 +486,15 @@ mod tests {
         value
     }
 
+    fn pause_candidate(session: &Session, pane_targets: &[(u32, Engine)]) -> PauseCandidate {
+        PauseCandidate {
+            session_id: session.session_id.clone(),
+            pane_targets: pane_targets.to_vec(),
+            status: session.status,
+            updated_at: session.updated_at,
+        }
+    }
+
     #[rstest]
     fn resolves_a_replaced_session_to_its_current_successor(sessions_dir: TempDir) {
         let mut previous: Session = serde_json::from_value(serde_json::json!({
@@ -547,14 +570,6 @@ mod tests {
             &restored_tmux_info,
             Ok(None),
         );
-        assert_eq!(
-            plan,
-            PaneRestorePlan {
-                commands: restore_pane_commands("%9", "fixture-session"),
-                pause_candidate: None,
-                warnings: Vec::new(),
-            },
-        );
         let actual = store::load_session_from(sessions_dir.path(), "fixture-session")
             .expect("session should load")
             .expect("session should exist");
@@ -600,7 +615,17 @@ mod tests {
             effort: None,
         };
 
-        assert_eq!(normalized_session(&actual), normalized_session(&expected),);
+        assert_eq!(
+            (plan, normalized_session(&actual)),
+            (
+                PaneRestorePlan {
+                    commands: restore_pane_commands("%9", "fixture-session"),
+                    pause_candidate: None,
+                    warnings: Vec::new(),
+                },
+                normalized_session(&expected),
+            ),
+        );
     }
 
     #[rstest]
@@ -629,10 +654,9 @@ mod tests {
                 commands: restore_pane_commands("%9", "fixture-session"),
                 pause_candidate: Some(PauseCandidate {
                     session_id: "fixture-session".to_string(),
-                    pane_pid: 321,
+                    pane_targets: vec![(321, Engine::Codex)],
                     status: SessionStatus::Running,
                     updated_at: stored_session.updated_at,
-                    engine: Engine::Codex,
                 }),
                 warnings: Vec::new(),
             },
@@ -671,23 +695,49 @@ mod tests {
         sessions_dir: TempDir,
         stored_session: Session,
     ) {
+        store::save_session_to(sessions_dir.path(), &stored_session).expect("session should save");
         let warnings = pause_candidates_if_idle(
             sessions_dir.path(),
-            vec![PauseCandidate {
-                session_id: stored_session.session_id.clone(),
-                pane_pid: 321,
-                status: SessionStatus::Running,
-                updated_at: stored_session.updated_at,
-                engine: Engine::Claude,
-            }],
+            vec![pause_candidate(&stored_session, &[(321, Engine::Claude)])],
             None,
         );
+        let actual = store::load_session_from(sessions_dir.path(), "fixture-session")
+            .expect("session should load")
+            .expect("session should exist");
 
         assert_eq!(
-            warnings,
-            vec![PauseWarning::ProcessSnapshotUnavailable(vec![
-                "fixture-session".to_string(),
-            ])],
+            (warnings, normalized_session(&actual)),
+            (
+                vec![PauseWarning::ProcessSnapshotUnavailable(vec![
+                    "fixture-session".to_string(),
+                ])],
+                normalized_session(&stored_session),
+            ),
+        );
+    }
+
+    #[rstest]
+    fn keeps_a_session_active_when_any_duplicate_pane_has_a_live_agent(
+        sessions_dir: TempDir,
+        stored_session: Session,
+    ) {
+        store::save_session_to(sessions_dir.path(), &stored_session).expect("session should save");
+        let mut has_live_agent = |pane_pid, _| pane_pid == 654;
+        let warnings = pause_candidates_if_idle(
+            sessions_dir.path(),
+            vec![
+                pause_candidate(&stored_session, &[(321, Engine::Claude)]),
+                pause_candidate(&stored_session, &[(654, Engine::Claude)]),
+            ],
+            Some(&mut has_live_agent),
+        );
+        let actual = store::load_session_from(sessions_dir.path(), "fixture-session")
+            .expect("session should load")
+            .expect("session should exist");
+
+        assert_eq!(
+            (warnings, normalized_session(&actual)),
+            (Vec::new(), normalized_session(&stored_session)),
         );
     }
 
@@ -714,10 +764,9 @@ mod tests {
             sessions_dir.path(),
             vec![PauseCandidate {
                 session_id: "fixture-session".to_string(),
-                pane_pid: 321,
+                pane_targets: vec![(321, Engine::Claude)],
                 status: initial_status,
                 updated_at: stored_session.updated_at,
-                engine: Engine::Claude,
             }],
             Some(&mut has_live_agent),
         );
