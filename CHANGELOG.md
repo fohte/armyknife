@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1121](https://github.com/fohte/armyknife/compare/v0.1.1120...v0.1.1121) (2026-12-05)
+
+
+### Features
+
+* **agent-watch-web:** restart sessions in chat ([#2726](https://github.com/fohte/armyknife/issues/2726)) ([e7e4522](https://github.com/fohte/armyknife/commit/e7e4522baa8df9d250b85a4bd5652fea8492fce0))
+
+
+### Dependencies
+
+* update dependency @codemirror/lang-markdown to v6.5.3 ([#2728](https://github.com/fohte/armyknife/issues/2728)) ([73a9c85](https://github.com/fohte/armyknife/commit/73a9c853b7d7f2a421cd339bb790a41ac6424a85))
+
 ## [0.1.1120](https://github.com/fohte/armyknife/compare/v0.1.1119...v0.1.1120) (2026-12-05)
 
 
