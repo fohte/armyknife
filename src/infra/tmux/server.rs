@@ -110,14 +110,7 @@ fn pane_ids_from_query(
 ) -> Result<HashSet<String>> {
     let output = match output {
         Ok(output) => output,
-        Err(TmuxError::CommandFailed(error))
-            if error
-                .stderr
-                .as_deref()
-                .is_some_and(|stderr| stderr.trim_start().starts_with("no server running on ")) =>
-        {
-            return Ok(HashSet::new());
-        }
+        Err(error) if is_stopped_server(&error) => return Ok(HashSet::new()),
         Err(error) => return Err(error),
     };
     match parse_pane_ids(&output) {
@@ -181,14 +174,7 @@ pub(crate) fn list_all_pane_process_info_for_socket(
 fn pane_process_info_from_query(query: Result<String>) -> Result<Vec<PaneProcessInfo>> {
     let output = match query {
         Ok(output) => output,
-        Err(TmuxError::CommandFailed(error))
-            if error
-                .stderr
-                .as_deref()
-                .is_some_and(|stderr| stderr.trim_start().starts_with("no server running on ")) =>
-        {
-            return Ok(Vec::new());
-        }
+        Err(error) if is_stopped_server(&error) => return Ok(Vec::new()),
         Err(error) => return Err(error),
     };
     output
@@ -196,6 +182,17 @@ fn pane_process_info_from_query(query: Result<String>) -> Result<Vec<PaneProcess
         .map(parse_pane_process_info_line)
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(|error| TmuxError::Internal(error.to_string()))
+}
+
+fn is_stopped_server(error: &TmuxError) -> bool {
+    matches!(
+        error,
+        TmuxError::CommandFailed(command_error)
+            if command_error
+                .stderr
+                .as_deref()
+                .is_some_and(|stderr| stderr.trim_start().starts_with("no server running on "))
+    )
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -540,17 +537,32 @@ mod tests {
     }
 
     #[rstest]
-    #[case::stopped_server(Err(TmuxError::CommandFailed(CommandFailedError {
-        command: "tmux".to_string(),
-        args: vec!["list-panes".to_string()],
-        message: "command exited with non-zero status".to_string(),
-        stderr: Some("no server running on /fixture/tmux.sock".to_string()),
-    })))]
-    #[case::empty_listing(Ok(String::new()))]
-    fn pane_process_info_treats_a_stopped_server_as_no_panes(#[case] query: Result<String>) {
+    #[case::stopped_server(
+        Err(TmuxError::CommandFailed(CommandFailedError {
+            command: "tmux".to_string(),
+            args: vec!["list-panes".to_string()],
+            message: "command exited with non-zero status".to_string(),
+            stderr: Some("no server running on /fixture/tmux.sock".to_string()),
+        })),
+        Ok(Vec::new()),
+    )]
+    #[case::empty_listing(Ok(String::new()), Ok(Vec::new()))]
+    #[case::other_command_error(
+        Err(TmuxError::CommandFailed(CommandFailedError {
+            command: "tmux".to_string(),
+            args: vec!["list-panes".to_string()],
+            message: "command exited with non-zero status".to_string(),
+            stderr: Some("permission denied".to_string()),
+        })),
+        Err("query failed"),
+    )]
+    fn pane_process_info_classifies_query_results(
+        #[case] query: Result<String>,
+        #[case] expected: std::result::Result<Vec<PaneProcessInfo>, &'static str>,
+    ) {
         assert_eq!(
-            pane_process_info_from_query(query).expect("stopped server should have no panes"),
-            Vec::new(),
+            pane_process_info_from_query(query).map_err(|_| "query failed"),
+            expected,
         );
     }
 

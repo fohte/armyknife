@@ -124,17 +124,19 @@ where
         storage_root,
         is_pane_alive,
         |_| Some(false),
+        |_, _| Some(false),
         cwd_exists,
         now,
         archive_codex_thread,
     )
 }
 
-pub(super) fn cleanup_stale_sessions_in_with_archive_at_storage_and_pane_session<F, P, G, A>(
+pub(super) fn cleanup_stale_sessions_in_with_archive_at_storage_and_pane_session<F, P, R, G, A>(
     dir: &Path,
     storage_root: Option<&Path>,
     is_pane_alive: F,
     is_pane_session: P,
+    recheck_pane_session: R,
     cwd_exists: G,
     now: DateTime<Utc>,
     archive_codex_thread: A,
@@ -142,6 +144,7 @@ pub(super) fn cleanup_stale_sessions_in_with_archive_at_storage_and_pane_session
 where
     F: Fn(&TmuxInfo) -> Option<bool>,
     P: Fn(&TmuxInfo, &str) -> Option<bool>,
+    R: Fn(&TmuxInfo, &str) -> Option<bool>,
     G: Fn(&Path) -> bool,
     A: FnMut(&str) -> anyhow::Result<()>,
 {
@@ -150,6 +153,7 @@ where
         storage_root,
         is_pane_alive,
         is_pane_session,
+        recheck_pane_session,
         cwd_exists,
         now,
         archive_codex_thread,
@@ -157,11 +161,12 @@ where
     )
 }
 
-fn cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup<F, P, G, A, C>(
+fn cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup<F, P, R, G, A, C>(
     dir: &Path,
     storage_root: Option<&Path>,
     is_pane_alive: F,
     is_pane_session: P,
+    recheck_pane_session: R,
     cwd_exists: G,
     now: DateTime<Utc>,
     mut archive_codex_thread: A,
@@ -170,6 +175,7 @@ fn cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup<F, P, G, A
 where
     F: Fn(&TmuxInfo) -> Option<bool>,
     P: Fn(&TmuxInfo, &str) -> Option<bool>,
+    R: Fn(&TmuxInfo, &str) -> Option<bool>,
     G: Fn(&Path) -> bool,
     A: FnMut(&str) -> anyhow::Result<()>,
     C: FnMut(&Session, &Path) -> anyhow::Result<()>,
@@ -200,7 +206,8 @@ where
                     session_id,
                     now,
                     retention,
-                    &is_pane_session,
+                    session.status == SessionStatus::Paused,
+                    &recheck_pane_session,
                     &mut archive_codex_thread,
                     &mut stop_expired_crit_daemons,
                 );
@@ -249,6 +256,7 @@ fn collect_expired_session<A, C>(
     session_id: &str,
     now: DateTime<Utc>,
     retention: TimeDelta,
+    serialize_with_wake: bool,
     is_pane_session: &impl Fn(&TmuxInfo, &str) -> Option<bool>,
     archive_codex_thread: &mut A,
     stop_expired_crit_daemons: &mut C,
@@ -257,6 +265,17 @@ where
     A: FnMut(&str) -> anyhow::Result<()>,
     C: FnMut(&Session, &Path) -> anyhow::Result<()>,
 {
+    let _wake_lock = if serialize_with_wake {
+        match super::lock_session_for_wake(dir, session_id) {
+            Ok(lock) => Some(lock),
+            Err(error) => {
+                warn_cleanup_entry_failure(session_id, "lock_wake", &error);
+                return false;
+            }
+        }
+    } else {
+        None
+    };
     // Keep todo state stable so an incomplete todo cannot keep a session after its thread is archived.
     let _todo_resolution_lock = match super::lock_agent_todo_resolution(dir, session_id) {
         Ok(lock) => lock,
@@ -666,6 +685,7 @@ mod tests {
                 None,
                 |_| Some(case.pane_is_alive),
                 |_, _| Some(false),
+                |_, _| Some(false),
                 |_| case.cwd_exists,
                 now,
                 |_| Ok(()),
@@ -709,6 +729,7 @@ mod tests {
             None,
             |_| Some(true),
             |_, _| pane_belongs_to_session,
+            |_, _| pane_belongs_to_session,
             |_| true,
             now,
             |_| Ok(()),
@@ -730,6 +751,41 @@ mod tests {
                     vec![session_id.to_string()]
                 },
             ),
+        );
+    }
+
+    #[rstest]
+    fn fresh_pane_ownership_recheck_preserves_a_session_resumed_during_cleanup(
+        test_session_dir: TestSessionDir,
+    ) {
+        let now = Utc::now();
+        let session_id = "paused-session";
+        let mut session = make_session(session_id, Engine::Claude);
+        session.status = SessionStatus::Paused;
+        session.updated_at = now - TimeDelta::days(super::super::ENDED_SESSION_RETENTION_DAYS + 1);
+        super::super::save_session_to(&test_session_dir.sessions_dir, &session)
+            .expect("session save should succeed");
+
+        let changed = cleanup_stale_sessions_in_with_archive_at_storage_and_pane_session(
+            &test_session_dir.sessions_dir,
+            None,
+            |_| Some(false),
+            |_, _| Some(false),
+            |_, _| Some(true),
+            |_| true,
+            now,
+            |_| Ok(()),
+        )
+        .expect("session cleanup should succeed");
+        let session_ids = super::super::database::all_sessions(&test_session_dir.sessions_dir)
+            .expect("sessions should load")
+            .into_iter()
+            .map(|session| session.session_id)
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            (changed, session_ids),
+            (false, vec![session_id.to_string()])
         );
     }
 
@@ -756,6 +812,7 @@ mod tests {
             &test_session_dir.sessions_dir,
             None,
             |_| Some(true),
+            |_, session_id| Some(session_id == descendant.session_id.as_str()),
             |_, session_id| Some(session_id == descendant.session_id.as_str()),
             |_| true,
             now,
@@ -791,6 +848,7 @@ mod tests {
             None,
             |_| Some(true),
             |_, _| Some(true),
+            |_, _| Some(true),
             |_| true,
             now,
             |_| Ok(()),
@@ -825,6 +883,7 @@ mod tests {
             &test_session_dir.sessions_dir,
             None,
             |_| pane_is_alive,
+            |_, _| pane_belongs_to_session,
             |_, _| pane_belongs_to_session,
             |_| false,
             now,
@@ -1059,6 +1118,7 @@ mod tests {
                 &test_session_dir.sessions_dir,
                 None,
                 |_| None,
+                |_, _| Some(false),
                 |_, _| Some(false),
                 |_| true,
                 now,
