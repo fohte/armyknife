@@ -21,6 +21,8 @@ mod pane_liveness;
 mod peer_out_messages;
 mod queued_prompts;
 mod review_state;
+#[cfg(test)]
+mod test_support;
 mod todos;
 mod usage;
 

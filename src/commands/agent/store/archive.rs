@@ -157,112 +157,15 @@ where
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_support::{
+        IncompleteTodoSession, TestSessionDir, incomplete_todo_session, make_session,
+        test_session_dir,
+    };
     use super::*;
-    use crate::commands::agent::types::{SessionStatus, TmuxInfo};
-    use chrono::Utc;
-    use rstest::{fixture, rstest};
+    use rstest::rstest;
     use sha2::Digest;
     use std::cell::RefCell;
     use std::fs;
-    use std::path::PathBuf;
-    use tempfile::TempDir;
-
-    struct TestSessionDir {
-        temp_dir: TempDir,
-        sessions_dir: PathBuf,
-    }
-
-    struct IncompleteTodoSession {
-        test_session_dir: TestSessionDir,
-        session_id: String,
-        todo_seq: i64,
-    }
-
-    #[fixture]
-    fn test_session_dir() -> TestSessionDir {
-        let temp_dir = TempDir::new().expect("temp directory creation should succeed");
-        let sessions_dir = temp_dir.path().join("sessions");
-        fs::create_dir_all(&sessions_dir).expect("sessions directory creation should succeed");
-        TestSessionDir {
-            temp_dir,
-            sessions_dir,
-        }
-    }
-
-    #[fixture]
-    fn incomplete_todo_session(test_session_dir: TestSessionDir) -> IncompleteTodoSession {
-        use super::super::database::add_agent_todo;
-
-        let session_id = "session-with-todo".to_string();
-        let mut session = make_session(&session_id, Engine::Codex);
-        session.status = SessionStatus::Ended;
-        super::super::save_session_to(&test_session_dir.sessions_dir, &session)
-            .expect("session save should succeed");
-        let todo_seq = add_agent_todo(
-            &test_session_dir.sessions_dir,
-            &session_id,
-            "Finish task",
-            None,
-            false,
-        )
-        .expect("todo should be created");
-
-        IncompleteTodoSession {
-            test_session_dir,
-            session_id,
-            todo_seq,
-        }
-    }
-
-    fn make_session(session_id: &str, engine: Engine) -> Session {
-        Session {
-            launch_id: None,
-            archived_at: None,
-            pr_context: None,
-            created_pr_urls: Vec::new(),
-            session_id: session_id.to_string(),
-            crit_urls: Vec::new(),
-            crit_not_waiting_urls: Default::default(),
-            web_uis: Vec::new(),
-            pending_human_review_ids: Default::default(),
-            cwd: PathBuf::from("/tmp/example-worktree"),
-            transcript_path: None,
-            tty: None,
-            tmux_info: Some(TmuxInfo {
-                session_name: "example".to_string(),
-                window_name: "example".to_string(),
-                window_index: 0,
-                pane_id: "%1".to_string(),
-                socket_path: None,
-            }),
-            status: SessionStatus::Stopped,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
-            last_prompted_at: None,
-            last_message: None,
-            current_tool: None,
-            current_tool_name: None,
-            label: None,
-            work_type: None,
-            work_type_pinned: false,
-            vibe_enabled: false,
-            launched_with_vibe: false,
-            child_launch: Default::default(),
-            ancestor_session_ids: Vec::new(),
-            pending_bg_task_ids: Default::default(),
-            pending_agent_task_ids: Default::default(),
-            pending_permission_agent_ids: Default::default(),
-            pending_permission_request_ids: Default::default(),
-            read_at: None,
-            sweep_signaled: false,
-            stop_blocked_by_armyknife: false,
-            agent_status: None,
-            agent_status_clear_pending: false,
-            engine,
-            model: None,
-            effort: None,
-        }
-    }
 
     #[rstest]
     #[case::claude(Engine::Claude, Vec::new())]
@@ -341,6 +244,7 @@ mod tests {
 
         let IncompleteTodoSession {
             test_session_dir,
+            now: _,
             session_id,
             todo_seq,
         } = incomplete_todo_session;

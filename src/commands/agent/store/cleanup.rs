@@ -74,9 +74,8 @@ where
                 changed_any |= collect_expired_session(
                     dir,
                     storage_root,
-                    session_id,
+                    session,
                     &context,
-                    session.status == SessionStatus::Paused,
                     &mut archive_codex_thread,
                     &mut stop_expired_crit_daemons,
                 );
@@ -116,9 +115,8 @@ fn uncollectable_session_ancestors<'a>(
 fn collect_expired_session<A, C>(
     dir: &Path,
     storage_root: Option<&Path>,
-    session_id: &str,
+    candidate: &Session,
     context: &CleanupContext<'_>,
-    serialize_with_wake: bool,
     archive_codex_thread: &mut A,
     stop_expired_crit_daemons: &mut C,
 ) -> bool
@@ -126,7 +124,8 @@ where
     A: FnMut(&str) -> anyhow::Result<()>,
     C: FnMut(&Session, &Path) -> anyhow::Result<()>,
 {
-    let _wake_lock = if serialize_with_wake {
+    let session_id = candidate.session_id.as_str();
+    let _wake_lock = if candidate.status == SessionStatus::Paused {
         match super::lock_session_for_wake(dir, session_id) {
             Ok(lock) => Some(lock),
             Err(error) => {
@@ -137,6 +136,17 @@ where
     } else {
         None
     };
+    if !is_collectable(candidate, context, PaneQuery::Fresh) {
+        return false;
+    }
+    let candidate_snapshot = match super::serialize_session(candidate) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            warn_cleanup_entry_failure(session_id, "snapshot_before_collection", &error);
+            return false;
+        }
+    };
+
     // Keep todo state stable so an incomplete todo cannot keep a session after its thread is archived.
     let _todo_resolution_lock = match super::lock_agent_todo_resolution(dir, session_id) {
         Ok(lock) => lock,
@@ -150,7 +160,14 @@ where
     else {
         return false;
     };
-    if !is_collectable(&current, context, PaneQuery::Fresh) {
+    let snapshot = match super::serialize_session(&current) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            warn_cleanup_entry_failure(session_id, "snapshot_before_collection", &error);
+            return false;
+        }
+    };
+    if snapshot != candidate_snapshot || !is_expired_for_retention(&current, context) {
         return false;
     }
 
@@ -163,13 +180,6 @@ where
                 return false;
             }
         }
-        let snapshot = match super::serialize_session(&current) {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
-                warn_cleanup_entry_failure(session_id, "snapshot_before_archive", &error);
-                return false;
-            }
-        };
         drop(session_lock);
         archive_codex_thread_before_delete_with(
             &current,
@@ -188,7 +198,7 @@ where
                 return false;
             }
         };
-        if current_snapshot != snapshot || !is_collectable(&current, context, PaneQuery::Fresh) {
+        if current_snapshot != snapshot || !is_expired_for_retention(&current, context) {
             return false;
         }
         session_lock
@@ -344,6 +354,10 @@ fn is_collectable(session: &Session, context: &CleanupContext<'_>, pane_query: P
         return false;
     }
 
+    is_expired_for_retention(session, context)
+}
+
+fn is_expired_for_retention(session: &Session, context: &CleanupContext<'_>) -> bool {
     if session.archived_at.is_some() {
         is_expired_archive(session, context.now, context.retention)
     } else {
@@ -365,28 +379,17 @@ fn is_expired_ended(session: &Session, now: DateTime<Utc>, retention: TimeDelta)
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_support::{
+        IncompleteTodoSession, TestSessionDir, incomplete_todo_session, make_session,
+        test_session_dir,
+    };
     use super::*;
     use crate::commands::agent::test_support::{agent_card_state, session_end_cards};
     use crate::commands::agent::types::{SessionStatus, TmuxInfo};
     use crate::shared::testing::capture_json_events;
     use chrono::Utc;
     use rstest::{fixture, rstest};
-    use std::cell::RefCell;
-    use std::fs;
-    use std::path::PathBuf;
-    use tempfile::TempDir;
-
-    struct TestSessionDir {
-        _temp_dir: TempDir,
-        sessions_dir: PathBuf,
-    }
-
-    struct IncompleteTodoSession {
-        test_session_dir: TestSessionDir,
-        now: chrono::DateTime<Utc>,
-        session_id: String,
-        todo_seq: i64,
-    }
+    use std::cell::{Cell, RefCell};
 
     struct ExpiredPausedSession {
         test_session_dir: TestSessionDir,
@@ -398,6 +401,7 @@ mod tests {
         is_alive: Option<bool>,
         belongs_to_session: Option<bool>,
         recheck_belongs_to_session: Option<bool>,
+        fresh_recheck_count: Cell<usize>,
     }
 
     impl TestPaneState {
@@ -410,6 +414,7 @@ mod tests {
                 is_alive,
                 belongs_to_session,
                 recheck_belongs_to_session,
+                fresh_recheck_count: Cell::new(0),
             }
         }
     }
@@ -424,18 +429,9 @@ mod tests {
         }
 
         fn recheck_belongs_to_session(&self, _info: &TmuxInfo, _session_id: &str) -> Option<bool> {
+            self.fresh_recheck_count
+                .set(self.fresh_recheck_count.get() + 1);
             self.recheck_belongs_to_session
-        }
-    }
-
-    #[fixture]
-    fn test_session_dir() -> TestSessionDir {
-        let temp_dir = TempDir::new().expect("temp directory creation should succeed");
-        let sessions_dir = temp_dir.path().join("sessions");
-        fs::create_dir_all(&sessions_dir).expect("sessions directory creation should succeed");
-        TestSessionDir {
-            _temp_dir: temp_dir,
-            sessions_dir,
         }
     }
 
@@ -464,83 +460,23 @@ mod tests {
         session_ids
     }
 
-    #[fixture]
-    fn incomplete_todo_session(test_session_dir: TestSessionDir) -> IncompleteTodoSession {
-        use super::super::database::add_agent_todo;
-
-        let now = Utc::now();
-        let session_id = "session-with-todo".to_string();
-        let mut session = make_session(&session_id, Engine::Codex);
-        session.crit_urls = vec!["http://review.example.test:43120/review".to_string()];
-        session.status = SessionStatus::Ended;
-        session.updated_at = now - TimeDelta::days(super::super::ENDED_SESSION_RETENTION_DAYS + 1);
-        super::super::save_session_to(&test_session_dir.sessions_dir, &session)
-            .expect("session save should succeed");
-        let todo_seq = add_agent_todo(
-            &test_session_dir.sessions_dir,
-            &session_id,
-            "Finish task",
+    fn cleanup_and_stored_session_ids(
+        sessions_dir: &Path,
+        pane_state: &impl SessionPaneState,
+        now: chrono::DateTime<Utc>,
+    ) -> (bool, Vec<String>) {
+        let changed = cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup(
+            sessions_dir,
             None,
-            false,
-        )
-        .expect("todo should be created");
-
-        IncompleteTodoSession {
-            test_session_dir,
+            pane_state,
+            |_| true,
             now,
-            session_id,
-            todo_seq,
-        }
-    }
+            |_| Ok(()),
+            |_, _| Ok(()),
+        )
+        .expect("session cleanup should succeed");
 
-    fn make_session(session_id: &str, engine: Engine) -> Session {
-        Session {
-            launch_id: None,
-            archived_at: None,
-            pr_context: None,
-            created_pr_urls: Vec::new(),
-            session_id: session_id.to_string(),
-            crit_urls: Vec::new(),
-            crit_not_waiting_urls: Default::default(),
-            web_uis: Vec::new(),
-            pending_human_review_ids: Default::default(),
-            cwd: PathBuf::from("/tmp/example-worktree"),
-            transcript_path: None,
-            tty: None,
-            tmux_info: Some(TmuxInfo {
-                session_name: "example".to_string(),
-                window_name: "example".to_string(),
-                window_index: 0,
-                pane_id: "%1".to_string(),
-                socket_path: None,
-            }),
-            status: SessionStatus::Stopped,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
-            last_prompted_at: None,
-            last_message: None,
-            current_tool: None,
-            current_tool_name: None,
-            label: None,
-            work_type: None,
-            work_type_pinned: false,
-            vibe_enabled: false,
-            launched_with_vibe: false,
-            child_launch: Default::default(),
-            ancestor_session_ids: Vec::new(),
-            pending_bg_task_ids: Default::default(),
-            pending_agent_task_ids: Default::default(),
-            pending_permission_agent_ids: Default::default(),
-            pending_permission_request_ids: Default::default(),
-            read_at: None,
-            sweep_signaled: false,
-            stop_blocked_by_armyknife: false,
-            agent_status: None,
-            agent_status_clear_pending: false,
-            engine,
-            model: None,
-            effort: None,
-        }
+        (changed, stored_session_ids(sessions_dir))
     }
 
     #[derive(Debug)]
@@ -649,17 +585,11 @@ mod tests {
             pane_belongs_to_session,
             pane_belongs_to_session,
         );
-        let changed = cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup(
+        let (changed, session_ids) = cleanup_and_stored_session_ids(
             &expired_paused_session.test_session_dir.sessions_dir,
-            None,
             &pane_state,
-            |_| true,
             expired_paused_session.now,
-            |_| Ok(()),
-            |_, _| Ok(()),
-        )
-        .expect("session cleanup should succeed");
-        let session_ids = stored_session_ids(&expired_paused_session.test_session_dir.sessions_dir);
+        );
         assert_eq!(
             (changed, session_ids),
             (
@@ -678,21 +608,15 @@ mod tests {
         expired_paused_session: ExpiredPausedSession,
     ) {
         let pane_state = TestPaneState::new(Some(false), Some(false), Some(true));
-        let changed = cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup(
+        let (changed, session_ids) = cleanup_and_stored_session_ids(
             &expired_paused_session.test_session_dir.sessions_dir,
-            None,
             &pane_state,
-            |_| true,
             expired_paused_session.now,
-            |_| Ok(()),
-            |_, _| Ok(()),
-        )
-        .expect("session cleanup should succeed");
-        let session_ids = stored_session_ids(&expired_paused_session.test_session_dir.sessions_dir);
+        );
 
         assert_eq!(
-            (changed, session_ids),
-            (false, vec![expired_paused_session.session.session_id])
+            (changed, session_ids, pane_state.fresh_recheck_count.get(),),
+            (false, vec![expired_paused_session.session.session_id], 1,),
         );
     }
 
@@ -712,17 +636,7 @@ mod tests {
         super::super::save_session_to(sessions_dir, &descendant).expect("descendant should save");
 
         let pane_state = TestPaneState::new(Some(true), Some(true), Some(true));
-        let changed = cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup(
-            sessions_dir,
-            None,
-            &pane_state,
-            |_| true,
-            now,
-            |_| Ok(()),
-            |_, _| Ok(()),
-        )
-        .expect("session cleanup should succeed");
-        let session_ids = stored_session_ids(sessions_dir);
+        let (changed, session_ids) = cleanup_and_stored_session_ids(sessions_dir, &pane_state, now);
 
         assert_eq!(
             (changed, session_ids),
@@ -743,17 +657,8 @@ mod tests {
             .expect("session save should succeed");
 
         let pane_state = TestPaneState::new(Some(true), Some(true), Some(true));
-        let changed = cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup(
-            &test_session_dir.sessions_dir,
-            None,
-            &pane_state,
-            |_| true,
-            now,
-            |_| Ok(()),
-            |_, _| Ok(()),
-        )
-        .expect("session cleanup should succeed");
-        let session_ids = stored_session_ids(&test_session_dir.sessions_dir);
+        let (changed, session_ids) =
+            cleanup_and_stored_session_ids(&test_session_dir.sessions_dir, &pane_state, now);
 
         assert_eq!((changed, session_ids), (true, Vec::<String>::new()));
     }
