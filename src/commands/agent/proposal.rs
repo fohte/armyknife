@@ -6,7 +6,7 @@ use clap::{Args, Subcommand};
 use serde::{Deserialize, Serialize};
 
 use super::error::CcError;
-use super::store;
+use super::{delegated_request_notification, parent_notification, store};
 use crate::shared::env_var::EnvVars;
 
 #[derive(Subcommand, Clone, PartialEq, Eq)]
@@ -158,7 +158,26 @@ fn withdraw_proposal(
 }
 
 fn add() -> Result<()> {
-    add_from_input(std::io::stdin().lock())
+    let session_id = EnvVars::load()
+        .own_session_id()
+        .ok_or(CcError::SelfSessionUnknown)?;
+    let sessions_dir = store::sessions_dir()?;
+    let agent_config = crate::shared::config::load_config()?.agent;
+    match add_or_forward(
+        &sessions_dir,
+        &session_id,
+        std::io::stdin().lock(),
+        &agent_config,
+        |recipient, message| parent_notification::spawn(&session_id, recipient, message),
+    )? {
+        AddOutcome::Recorded(seq) => println!("Recorded proposal {seq}"),
+        AddOutcome::Forwarded => {
+            println!(
+                "Forwarded the request to the parent. Wait for the parent's response, then end this turn."
+            );
+        }
+    }
+    Ok(())
 }
 
 fn add_from_input(input: impl Read) -> Result<()> {
@@ -173,6 +192,41 @@ fn add_from_input(input: impl Read) -> Result<()> {
 
 fn record_proposal(sessions_dir: &Path, session_id: &str, mut input: impl Read) -> Result<i64> {
     let body = read_proposal_body(&mut input)?;
+    save_proposal(sessions_dir, session_id, &body)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum AddOutcome {
+    Recorded(i64),
+    Forwarded,
+}
+
+fn add_or_forward(
+    sessions_dir: &Path,
+    session_id: &str,
+    input: impl Read,
+    agent_config: &crate::shared::config::AgentConfig,
+    notify: impl FnMut(&str, &str),
+) -> Result<AddOutcome> {
+    let body = read_proposal_body(input)?;
+    if delegated_request_notification::notify_if_delegated_request(
+        sessions_dir,
+        session_id,
+        "proposal",
+        &body,
+        agent_config,
+        notify,
+    )? {
+        return Ok(AddOutcome::Forwarded);
+    }
+    Ok(AddOutcome::Recorded(save_proposal(
+        sessions_dir,
+        session_id,
+        &body,
+    )?))
+}
+
+fn save_proposal(sessions_dir: &Path, session_id: &str, body: &ProposalBody) -> Result<i64> {
     let body_json = serde_json::to_string(&body).context("serializing validated proposal")?;
     store::add_agent_proposal_in(sessions_dir, session_id, &body_json)
 }
@@ -223,7 +277,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        ProposalCommands, add_from_input, edit_proposal, record_proposal, withdraw_proposal,
+        AddOutcome, ProposalCommands, add_from_input, add_or_forward, edit_proposal,
+        record_proposal, withdraw_proposal,
     };
     use crate::commands::agent::store::{self, ProposalResolution};
 
@@ -279,6 +334,46 @@ mod tests {
 
     const VALID_PROPOSAL_INPUT: &str =
         r#"{"title":"Pick a format","options":[{"label":"Format A"},{"label":"Format B"}]}"#;
+
+    #[rstest]
+    fn forwards_a_delegated_proposal_without_recording_a_card(sessions_dir: TempDir) {
+        crate::commands::agent::test_support::save_paused_parent_and_delegated_child(
+            sessions_dir.path(),
+            "session-a",
+        )
+        .expect("delegated sessions should save");
+        let agent_config = crate::shared::config::AgentConfig {
+            delegated_request_notification: Some("{session_id}: {request}".to_string()),
+            ..Default::default()
+        };
+        let mut notified = false;
+
+        let actual = add_or_forward(
+            sessions_dir.path(),
+            "session-a",
+            std::io::Cursor::new(
+                r#"{"title":"Pick a format","summary":"Need a decision","options":[{"label":"Compact","description":"A small format","pros":["Fast"],"cons":["Less detail"],"recommended":true},{"label":"Readable"}]}"#,
+            ),
+            &agent_config,
+            |recipient, message| {
+                notified = recipient == "parent-session"
+                    && message.starts_with("session-a: ")
+                    && message.contains("Pick a format")
+                    && message.contains("Less detail")
+                    && message.contains("recommended");
+            },
+        )
+        .expect("delegated proposal should be forwarded");
+
+        assert_eq!(
+            (
+                actual,
+                stored_proposal_bodies(sessions_dir.path(), "session-a"),
+                notified,
+            ),
+            (AddOutcome::Forwarded, vec![], true),
+        );
+    }
 
     fn add_proposal_for_session(
         context: &ProposalAddContext,

@@ -1,0 +1,179 @@
+use std::path::Path;
+
+use anyhow::Result;
+use serde::Serialize;
+
+use super::store;
+use crate::commands::agent::types::{ChildLaunchPermission, SessionStatus};
+use crate::shared::config::AgentConfig;
+use crate::shared::sanitize::strip_angle_brackets;
+
+pub(super) fn notify_if_delegated_request(
+    sessions_dir: &Path,
+    session_id: &str,
+    request_type: &str,
+    request: &impl Serialize,
+    agent_config: &AgentConfig,
+    mut notify: impl FnMut(&str, &str),
+) -> Result<bool> {
+    let Some(template) = agent_config.delegated_request_notification.as_deref() else {
+        return Ok(false);
+    };
+    let Some(session) = store::load_session_from(sessions_dir, session_id)? else {
+        return Ok(false);
+    };
+    if session.child_launch != ChildLaunchPermission::Deny {
+        return Ok(false);
+    }
+    let Some(parent_session_id) = session.ancestor_session_ids.last() else {
+        return Ok(false);
+    };
+    let Some(parent) = store::load_session_from(sessions_dir, parent_session_id)? else {
+        return Ok(false);
+    };
+    if parent.status == SessionStatus::Ended {
+        return Ok(false);
+    }
+
+    let request = serde_json::to_string_pretty(&serde_json::json!({
+        "type": request_type,
+        "request": request,
+    }))?;
+    let message = template
+        .replace("{session_id}", &strip_angle_brackets(session_id))
+        .replace("{request}", &strip_angle_brackets(&request));
+    notify(parent_session_id, &message);
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use rstest::{fixture, rstest};
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    use super::notify_if_delegated_request;
+    use crate::commands::agent::store;
+    use crate::shared::config::AgentConfig;
+
+    #[fixture]
+    fn sessions_dir() -> TempDir {
+        tempfile::tempdir().expect("temporary sessions directory should be created")
+    }
+
+    fn save_session(sessions_dir: &Path, session_id: &str, status: &str, ancestors: &[&str]) {
+        let session = serde_json::from_value(json!({
+            "session_id": session_id,
+            "cwd": "/tmp/fixture-worktree",
+            "status": status,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "child_launch": if ancestors.is_empty() { "allow" } else { "deny" },
+            "ancestor_session_ids": ancestors,
+        }))
+        .expect("test session should deserialize");
+        store::save_session_to(sessions_dir, &session).expect("test session should save");
+    }
+
+    fn config(template: Option<&str>) -> AgentConfig {
+        AgentConfig {
+            delegated_request_notification: template.map(str::to_string),
+            ..AgentConfig::default()
+        }
+    }
+
+    #[rstest]
+    fn sends_the_typed_request_to_the_live_parent(sessions_dir: TempDir) {
+        save_session(sessions_dir.path(), "parent-session", "paused", &[]);
+        save_session(
+            sessions_dir.path(),
+            "child-session",
+            "running",
+            &["parent-session"],
+        );
+        let mut sent = None;
+
+        let notified = notify_if_delegated_request(
+            sessions_dir.path(),
+            "child-session",
+            "proposal",
+            &json!({
+                "title": "Pick a format",
+                "options": [{
+                    "label": "Compact",
+                    "description": "A <small> format",
+                    "pros": ["Fast"],
+                    "cons": [],
+                    "recommended": true,
+                }],
+            }),
+            &config(Some("Delegate {session_id}: {request}")),
+            |recipient, message| sent = Some((recipient.to_string(), message.to_string())),
+        )
+        .expect("request should be delivered");
+
+        assert_eq!(
+            (notified, sent),
+            (
+                true,
+                Some((
+                    "parent-session".to_string(),
+                    "Delegate child-session: {\n  \"request\": {\n    \"options\": [\n      {\n        \"cons\": [],\n        \"description\": \"A small format\",\n        \"label\": \"Compact\",\n        \"pros\": [\n          \"Fast\"\n        ],\n        \"recommended\": true\n      }\n    ],\n    \"title\": \"Pick a format\"\n  },\n  \"type\": \"proposal\"\n}".to_string(),
+                )),
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::template_unset(None, "running", &[], "running", false)]
+    #[case::not_delegated(Some("{request}"), "running", &[], "running", false)]
+    #[case::parent_missing(Some("{request}"), "running", &["missing-parent"], "running", false)]
+    #[case::parent_ended(Some("{request}"), "ended", &["parent-session"], "running", false)]
+    #[case::parent_paused(Some("{request}"), "paused", &["parent-session"], "running", true)]
+    fn routes_only_when_configured_and_parent_is_available(
+        sessions_dir: TempDir,
+        #[case] template: Option<&str>,
+        #[case] parent_status: &str,
+        #[case] ancestors: &[&str],
+        #[case] child_status: &str,
+        #[case] expected: bool,
+    ) {
+        if ancestors.first() == Some(&"parent-session") {
+            save_session(sessions_dir.path(), "parent-session", parent_status, &[]);
+        }
+        save_session(
+            sessions_dir.path(),
+            "child-session",
+            child_status,
+            ancestors,
+        );
+        let mut messages = Vec::new();
+
+        let actual = notify_if_delegated_request(
+            sessions_dir.path(),
+            "child-session",
+            "todo",
+            &json!({"title": "Check the layout"}),
+            &config(template),
+            |recipient, message| messages.push((recipient.to_string(), message.to_string())),
+        )
+        .expect("request routing should succeed");
+
+        assert_eq!(
+            (actual, messages),
+            (
+                expected,
+                if expected {
+                    vec![(
+                        "parent-session".to_string(),
+                        "{\n  \"request\": {\n    \"title\": \"Check the layout\"\n  },\n  \"type\": \"todo\"\n}".to_string(),
+                    )]
+                } else {
+                    vec![]
+                },
+            ),
+        );
+    }
+}

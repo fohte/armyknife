@@ -900,6 +900,7 @@ mod tests {
                     merge_notification: None,
                     unreported_stop_notification: None,
                     failed_stop_notification: None,
+                    delegated_request_notification: None,
                     stop_hook_instruction: None,
                     bg_task_reminder: BgTaskReminderConfig::default(),
                     codex: CodexConfig {
@@ -1067,6 +1068,21 @@ mod tests {
                 "}
                 .to_string(),
             ),
+        );
+    }
+
+    #[test]
+    fn parse_agent_delegated_request_notification_yaml() {
+        let yaml = indoc! {"
+            agent:
+              delegated_request_notification: |
+                Delegate {session_id}: {request}
+        "};
+        let config: Config = serde_yaml::from_str(yaml).unwrap();
+
+        assert_eq!(
+            config.agent.delegated_request_notification,
+            Some("Delegate {session_id}: {request}\n".to_string()),
         );
     }
 
@@ -2352,6 +2368,23 @@ mod tests {
                 "description": indoc! {"
                     Message template sent to the delegator when a delegate turn fails.
                     Supports `{session_id}` and `{error}`. When unset, no notification is sent."},
+                "type": ["string", "null"],
+                "default": null,
+            })
+        );
+    }
+
+    #[cfg(feature = "schema-gen")]
+    #[rstest]
+    fn generate_schema_contains_delegated_request_notification_description(
+        schema_value: serde_json::Value,
+    ) {
+        assert_eq!(
+            schema_value["$defs"]["AgentConfig"]["properties"]["delegated_request_notification"],
+            serde_json::json!({
+                "description": indoc! {"
+                    Message template sent to the delegator when a delegate requests a user todo or proposal.
+                    Supports `{session_id}` and `{request}`. When unset, the request is recorded for the user."},
                 "type": ["string", "null"],
                 "default": null,
             })

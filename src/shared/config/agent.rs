@@ -88,6 +88,11 @@ pub struct AgentConfig {
     #[serde(default)]
     pub failed_stop_notification: Option<String>,
 
+    /// Message template sent to the delegator when a delegate requests a user todo or proposal.
+    /// Supports `{session_id}` and `{request}`. When unset, the request is recorded for the user.
+    #[serde(default)]
+    pub delegated_request_notification: Option<String>,
+
     /// Instruction returned by the Stop hook when it blocks a session.
     /// At least one status must be configured.
     #[serde(default)]
