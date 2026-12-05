@@ -1,24 +1,23 @@
+use std::ffi::OsString;
 use std::fs;
-use std::io::{Read, Write};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::PathBuf;
-use std::process::{Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use clap::Args;
-use indoc::formatdoc;
 use uuid::Uuid;
 
-use super::super::{bg_tasks, store, types::SessionStatus, window_status};
-use super::{output, worker};
-use crate::commands::agent::bg::undelivered;
-use crate::commands::agent::peer::notify;
+use super::super::{store, types::SessionStatus};
+use super::output;
+use crate::infra::process;
 use crate::shared::{command, env_var::EnvVars};
 
-const FOREGROUND_WINDOW: Duration = Duration::from_secs(8);
+pub(super) const FOREGROUND_WINDOW: Duration = Duration::from_secs(8);
+pub(super) const MESSAGE_QUEUE_CAPACITY: usize = 32;
 
 #[derive(Args, Clone, PartialEq, Eq)]
 pub struct AutoArgs {
@@ -27,29 +26,49 @@ pub struct AutoArgs {
     pub command: String,
 }
 
-#[derive(Clone, Copy)]
-enum Stream {
+#[derive(Args, Clone, PartialEq, Eq)]
+pub struct AutoWorkerArgs {
+    #[arg(long)]
+    pub(super) session: String,
+    #[arg(long)]
+    pub(super) task_id: String,
+    #[arg(long, value_name = "FILE")]
+    pub(super) log_file: PathBuf,
+    #[arg(long, allow_hyphen_values = true)]
+    pub(super) command: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Stream {
     Stdout,
     Stderr,
 }
 
-enum Event {
-    Chunk {
-        stream: Stream,
-        bytes: Vec<u8>,
-        elapsed: Duration,
-    },
-    Eof,
-    Exited {
-        status: std::io::Result<ExitStatus>,
-        elapsed: Duration,
-    },
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum WorkerMessage {
+    Started,
+    Chunk { stream: Stream, bytes: Vec<u8> },
+    Exited { code: i32, elapsed: Duration },
+    HandoffAccepted { command_pid: u32 },
+    HandoffRejected(String),
+    ForegroundResult(i32),
+    ReadError { stream: Stream, message: String },
+}
+
+pub(super) enum WorkerCommand {
+    Handoff,
+    Finish,
 }
 
 struct TaskOutput {
     task_id: String,
     directory: PathBuf,
     log_path: PathBuf,
+}
+
+struct WorkerConnection {
+    control: Box<dyn Write + Send>,
+    messages: Receiver<WorkerMessage>,
 }
 
 impl TaskOutput {
@@ -75,33 +94,43 @@ impl TaskOutput {
 }
 
 pub fn run(args: &AutoArgs) -> Result<i32> {
-    let Some(session_id) = active_session_id() else {
-        return run_foreground(&args.command);
+    let session_id = match active_session_id() {
+        Ok(Some(session_id)) => session_id,
+        Ok(None) => return run_foreground(&args.command),
+        Err(error) => {
+            tracing::warn!(event = "agent.bg_auto.session_lookup_failed", error = %format!("{error:#}"));
+            return run_foreground(&args.command);
+        }
     };
     if !stdin_is_pipe() {
         return run_foreground(&args.command);
     }
     let output = match TaskOutput::create() {
         Ok(output) => output,
-        Err(_) => return run_foreground(&args.command),
-    };
-    let log = match output::open_output_file(&output.log_path) {
-        Ok(log) => log,
-        Err(_) => {
-            output.discard();
+        Err(error) => {
+            tracing::warn!(event = "agent.bg_auto.output_setup_failed", error = %error);
             return run_foreground(&args.command);
         }
     };
-    run_auto(&session_id, &args.command, output, log)
+    run_with_worker(
+        &session_id,
+        &args.command,
+        output,
+        launch_worker,
+        &mut io::stdout(),
+        &mut io::stderr(),
+    )
 }
 
-fn active_session_id() -> Option<String> {
-    let session_id = EnvVars::load().own_session_id()?;
-    store::load_session(&session_id)
-        .ok()
-        .flatten()
+fn active_session_id() -> Result<Option<String>> {
+    let Some(session_id) = EnvVars::load().own_session_id() else {
+        return Ok(None);
+    };
+    let session = store::load_session(&session_id)
+        .with_context(|| format!("failed to load session {session_id}"))?;
+    Ok(session
         .filter(|session| session.status != SessionStatus::Ended)
-        .map(|_| session_id)
+        .map(|_| session_id))
 }
 
 fn stdin_is_pipe() -> bool {
@@ -111,357 +140,323 @@ fn stdin_is_pipe() -> bool {
     unsafe { libc::isatty(libc::STDIN_FILENO) == 0 }
 }
 
-fn run_foreground(command: &str) -> Result<i32> {
+fn run_foreground(shell_command: &str) -> Result<i32> {
     let status = command::new("/bin/sh")
         .arg("-c")
-        .arg(command)
+        .arg(shell_command)
         .status()
         .context("failed to run shell command")?;
     Ok(exit_code(status))
 }
 
-fn run_auto(
+fn launch_worker(
     session_id: &str,
-    command_text: &str,
-    output: TaskOutput,
-    log: fs::File,
-) -> Result<i32> {
-    let started = Instant::now();
-    let mut command = command::new("/bin/sh");
-    command
-        .arg("-c")
-        .arg(command_text)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0);
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(_) => {
-            output.discard();
-            return run_foreground(command_text);
-        }
-    };
-    let command_pid = child.id();
+    shell_command: &str,
+    output: &TaskOutput,
+) -> Result<WorkerConnection> {
+    let executable = std::env::current_exe().context("failed to resolve armyknife executable")?;
+    let args = [
+        OsString::from("agent"),
+        OsString::from("bg"),
+        OsString::from("auto-worker"),
+        OsString::from("--session"),
+        OsString::from(session_id),
+        OsString::from("--task-id"),
+        OsString::from(output.task_id.as_str()),
+        OsString::from("--log-file"),
+        output.log_path.as_os_str().to_os_string(),
+        OsString::from("--command"),
+        OsString::from(shell_command),
+    ];
+    let mut child = process::spawn_detached_with_piped_stdio(executable, args)
+        .context("failed to start detached shell command worker")?;
+    let control = child
+        .stdin
+        .take()
+        .context("background worker stdin pipe was not created")?;
     let stdout = child
         .stdout
         .take()
-        .context("shell stdout pipe was not created")?;
-    let stderr = child
-        .stderr
-        .take()
-        .context("shell stderr pipe was not created")?;
-    let (sender, receiver) = mpsc::channel();
-    spawn_reader(stdout, Stream::Stdout, sender.clone(), started);
-    spawn_reader(stderr, Stream::Stderr, sender.clone(), started);
-    let exit_sender = sender.clone();
-    drop(sender);
-    drop(thread::spawn(move || {
-        let status = child.wait();
-        let _ = exit_sender.send(Event::Exited {
-            status,
-            elapsed: started.elapsed(),
-        });
-    }));
+        .context("background worker stdout pipe was not created")?;
+    drop(child);
 
-    collect(
-        receiver,
-        session_id,
-        command_text,
-        command_pid,
-        started,
-        output,
-        log,
-    )
+    let (sender, messages) = mpsc::sync_channel(MESSAGE_QUEUE_CAPACITY);
+    spawn_protocol_reader(stdout, sender);
+    Ok(WorkerConnection {
+        control: Box::new(control),
+        messages,
+    })
 }
 
-fn spawn_reader<R: Read + Send + 'static>(
-    mut reader: R,
-    stream: Stream,
-    sender: Sender<Event>,
-    started: Instant,
+fn run_with_worker(
+    session_id: &str,
+    shell_command: &str,
+    output: TaskOutput,
+    launch: impl FnOnce(&str, &str, &TaskOutput) -> Result<WorkerConnection>,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> Result<i32> {
+    let mut worker = match launch(session_id, shell_command, &output) {
+        Ok(worker) => worker,
+        Err(error) => {
+            tracing::warn!(event = "agent.bg_auto.worker_start_failed", error = %format!("{error:#}"));
+            output.discard();
+            return run_foreground(shell_command);
+        }
+    };
+    let mut chunks = Vec::new();
+    let mut handoff_sent = false;
+    let mut finish_sent = false;
+    let mut exit_elapsed = None;
+    let mut started = None;
+    loop {
+        if !handoff_sent
+            && !finish_sent
+            && started.is_some_and(|started: Instant| started.elapsed() >= FOREGROUND_WINDOW)
+        {
+            if let Some(elapsed) = exit_elapsed
+                && elapsed <= FOREGROUND_WINDOW
+            {
+                send_worker_command(&mut worker.control, WorkerCommand::Finish)?;
+                finish_sent = true;
+            } else {
+                send_worker_command(&mut worker.control, WorkerCommand::Handoff)?;
+                handoff_sent = true;
+            }
+        }
+
+        let timeout = if handoff_sent || finish_sent {
+            None
+        } else {
+            started.map(|started: Instant| FOREGROUND_WINDOW.saturating_sub(started.elapsed()))
+        };
+        let message = match timeout {
+            Some(timeout) => match worker.messages.recv_timeout(timeout) {
+                Ok(message) => Some(message),
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => None,
+            },
+            None => worker.messages.recv().ok(),
+        };
+        let Some(message) = message else {
+            output.discard();
+            anyhow::bail!("detached background worker stopped before reporting its result");
+        };
+
+        match message {
+            WorkerMessage::Started => started = Some(Instant::now()),
+            WorkerMessage::Chunk { stream, bytes } => chunks.push((stream, bytes)),
+            WorkerMessage::Exited { code, elapsed } => {
+                exit_elapsed = Some(elapsed);
+                if elapsed <= FOREGROUND_WINDOW && !finish_sent && !handoff_sent {
+                    send_worker_command(&mut worker.control, WorkerCommand::Finish)?;
+                    finish_sent = true;
+                } else if elapsed > FOREGROUND_WINDOW && !handoff_sent {
+                    send_worker_command(&mut worker.control, WorkerCommand::Handoff)?;
+                    handoff_sent = true;
+                }
+                tracing::trace!(event = "agent.bg_auto.command_exited", code);
+            }
+            WorkerMessage::HandoffAccepted { command_pid } => {
+                log_handoff_output("command output", write_chunks(&chunks, stdout, stderr));
+                let notice = handoff_notice(command_pid, &output.log_path);
+                log_handoff_output("handoff notice", write_output(stderr, notice.as_bytes()));
+                drop(worker.control);
+                return Ok(0);
+            }
+            WorkerMessage::HandoffRejected(reason) => {
+                tracing::warn!(
+                    event = "agent.bg_auto.handoff_rejected",
+                    session = %session_id,
+                    reason = %reason,
+                );
+                send_worker_command(&mut worker.control, WorkerCommand::Finish)?;
+                finish_sent = true;
+                handoff_sent = true;
+            }
+            WorkerMessage::ForegroundResult(code) => {
+                write_chunks(&chunks, stdout, stderr)?;
+                output.discard();
+                return Ok(code);
+            }
+            WorkerMessage::ReadError { stream, message } => {
+                let label = stream_name(stream);
+                let notice = format!("Failed to read command {label}: {message}\n");
+                write_output(stderr, notice.as_bytes())?;
+            }
+        }
+    }
+}
+
+fn spawn_protocol_reader(
+    mut reader: impl Read + Send + 'static,
+    sender: SyncSender<WorkerMessage>,
 ) {
     drop(thread::spawn(move || {
-        let mut buffer = [0_u8; 8192];
         loop {
-            match reader.read(&mut buffer) {
-                Ok(0) => {
-                    let _ = sender.send(Event::Eof);
-                    break;
-                }
-                Ok(length) => {
-                    if sender
-                        .send(Event::Chunk {
-                            stream,
-                            bytes: buffer[..length].to_vec(),
-                            elapsed: started.elapsed(),
-                        })
-                        .is_err()
-                    {
+            match read_worker_message(&mut reader) {
+                Ok(message) => {
+                    if sender.send(message).is_err() {
                         break;
                     }
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(_) => {
-                    let _ = sender.send(Event::Eof);
-                    break;
-                }
+                Err(_) => break,
             }
         }
     }));
 }
 
-fn collect(
-    receiver: Receiver<Event>,
-    session_id: &str,
-    command_text: &str,
-    command_pid: u32,
-    started: Instant,
-    output: TaskOutput,
-    mut log: fs::File,
-) -> Result<i32> {
-    let mut chunks = Vec::new();
-    let mut status = None;
-    let mut status_elapsed = None;
-    let mut eof_count = 0;
-    let mut background = false;
-    let mut handoff_attempted = false;
-
-    loop {
-        let timeout = FOREGROUND_WINDOW.saturating_sub(started.elapsed());
-        let event = if background || handoff_attempted {
-            receiver.recv().ok()
-        } else if let Some(elapsed) = status_elapsed.filter(|elapsed| *elapsed <= FOREGROUND_WINDOW)
-        {
-            if eof_count >= 2 {
-                break;
-            }
-            let eof_timeout = (started + elapsed + Duration::from_millis(50))
-                .saturating_duration_since(Instant::now());
-            match receiver.recv_timeout(eof_timeout) {
-                Ok(event) => Some(event),
-                Err(_) => break,
-            }
-        } else {
-            match receiver.recv_timeout(timeout) {
-                Ok(event) => Some(event),
-                Err(RecvTimeoutError::Disconnected) => None,
-                Err(RecvTimeoutError::Timeout) => {
-                    for event in receiver.try_iter() {
-                        process_event(
-                            event,
-                            &mut log,
-                            &mut chunks,
-                            &mut status,
-                            &mut status_elapsed,
-                            &mut eof_count,
-                            !background,
-                        )?;
-                    }
-                    if status_elapsed.is_some_and(|elapsed| elapsed <= FOREGROUND_WINDOW) {
-                        continue;
-                    }
-                    handoff_attempted = true;
-                    if let Err(error) = detach_self() {
-                        tracing::warn!(
-                            event = "agent.bg_auto.detach_failed",
-                            error = %error,
-                        );
-                    } else {
-                        match register_task(session_id, command_text, command_pid, &output) {
-                            Ok(()) => {
-                                background = true;
-                                let (stdout, stderr) = foreground_output(&chunks, true);
-                                log_handoff_output(
-                                    "stdout",
-                                    write_output(&mut std::io::stdout(), &stdout),
-                                );
-                                log_handoff_output(
-                                    "stderr",
-                                    write_output(&mut std::io::stderr(), &stderr),
-                                );
-                                let notice = handoff_notice(command_pid, &output.log_path);
-                                log_handoff_output(
-                                    "notice",
-                                    write_output(&mut std::io::stderr(), notice.as_bytes()),
-                                );
-                            }
-                            Err(error) => tracing::warn!(
-                                event = "agent.bg_auto.register_failed",
-                                session = %session_id,
-                                error = %format!("{error:#}"),
-                            ),
-                        }
-                    }
-                    continue;
-                }
-            }
-        };
-        let Some(event) = event else {
-            break;
-        };
-        process_event(
-            event,
-            &mut log,
-            &mut chunks,
-            &mut status,
-            &mut status_elapsed,
-            &mut eof_count,
-            !background,
-        )?;
-        if status.is_some() && eof_count >= 2 {
-            break;
-        }
-    }
-
-    if background {
-        let code = status.map(exit_code).unwrap_or(1);
-        bg_tasks::clear_best_effort(session_id, &output.task_id);
-        window_status::sync_window_status_for_session(session_id);
-        notify_completion(session_id, command_text, &output, code);
-        Ok(0)
-    } else {
-        let (stdout, stderr) = foreground_output(&chunks, false);
-        write_output(&mut std::io::stdout(), &stdout)?;
-        write_output(&mut std::io::stderr(), &stderr)?;
-        let status = status.context("shell command exited without a status")?;
-        output.discard();
-        Ok(exit_code(status))
-    }
-}
-
-fn process_event(
-    event: Event,
-    log: &mut fs::File,
-    chunks: &mut Vec<(Stream, Vec<u8>, Duration)>,
-    status: &mut Option<ExitStatus>,
-    status_elapsed: &mut Option<Duration>,
-    eof_count: &mut usize,
-    retain_output: bool,
-) -> Result<()> {
-    match event {
-        Event::Chunk {
-            stream,
-            bytes,
-            elapsed,
-        } => {
-            if let Err(error) = log.write_all(&bytes) {
-                tracing::warn!(event = "agent.bg_auto.log_write_failed", error = %error);
-            }
-            if retain_output {
-                chunks.push((stream, bytes, elapsed));
-            }
-        }
-        Event::Eof => *eof_count += 1,
-        Event::Exited {
-            status: child_status,
-            elapsed,
-        } => {
-            *status_elapsed = Some(elapsed);
-            *status = Some(child_status.context("failed to wait for shell command")?);
-        }
-    }
-    Ok(())
-}
-
-fn foreground_output(
-    chunks: &[(Stream, Vec<u8>, Duration)],
-    before_handoff: bool,
-) -> (Vec<u8>, Vec<u8>) {
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    for (stream, bytes, elapsed) in chunks {
-        if before_handoff && *elapsed > FOREGROUND_WINDOW {
-            continue;
-        }
-        match stream {
-            Stream::Stdout => stdout.extend_from_slice(bytes),
-            Stream::Stderr => stderr.extend_from_slice(bytes),
-        }
-    }
-    (stdout, stderr)
-}
-
-fn register_task(
-    session_id: &str,
-    command_text: &str,
-    command_pid: u32,
-    output: &TaskOutput,
-) -> Result<()> {
-    let command = bg_tasks::redact_command_arguments(&[
-        "/bin/sh".to_string(),
-        "-c".to_string(),
-        command_text.to_string(),
-    ]);
-    bg_tasks::register(
-        session_id,
-        &output.task_id,
-        "Shell command",
-        &command,
-        &output.log_path,
-    )?;
-    if let Err(error) = bg_tasks::set_worker_pid(session_id, &output.task_id, std::process::id()) {
-        bg_tasks::clear_best_effort(session_id, &output.task_id);
-        return Err(error);
-    }
-    if let Err(error) = bg_tasks::set_command_pid(session_id, &output.task_id, command_pid) {
-        bg_tasks::clear_best_effort(session_id, &output.task_id);
-        return Err(error);
-    }
-    window_status::sync_window_status_for_session(session_id);
-    Ok(())
-}
-
-fn detach_self() -> std::io::Result<()> {
-    // SAFETY: setsid only changes this process's session membership.
-    let result = unsafe { libc::setsid() };
-    if result == -1 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
-}
-
-fn handoff_notice(command_pid: u32, log_path: &std::path::Path) -> String {
-    format!(
-        "Command is still running (PID {command_pid}). If nothing else needs attention, end this turn and wait for `<background-task-complete>`; do not poll or reread the log. If it is a server or another command meant to keep running, continue your work. Stop it with `kill -TERM -{command_pid}`. Log: {}\n",
-        log_path.display()
-    )
-}
-
-fn notify_completion(session_id: &str, command_text: &str, output: &TaskOutput, code: i32) {
-    let message = formatdoc! {"
-        <background-task-complete>
-        - Task ID: {task_id}
-        - Command: {command_text:?}
-        - Exit code: {code}
-        - Combined log: {log_path:?}
-        </background-task-complete>",
-        task_id = output.task_id,
-        log_path = output.log_path,
+fn send_worker_command(writer: &mut impl Write, command: WorkerCommand) -> Result<()> {
+    let tag = match command {
+        WorkerCommand::Handoff => 1,
+        WorkerCommand::Finish => 2,
     };
-    match worker::send_or_save_completion(
-        session_id,
-        &output.task_id,
-        &message,
-        || notify::notify(session_id, &message, None, None),
-        undelivered::save,
-        Instant::now,
-        thread::sleep,
-    ) {
-        Ok(_) => tracing::info!(
-            event = "agent.bg_auto.completed",
-            session = %session_id,
-            task = %output.task_id,
-            exit_code = code,
-        ),
-        Err(error) => tracing::warn!(
-            event = "agent.bg_auto.notification_failed",
-            session = %session_id,
-            task = %output.task_id,
-            error = %format!("{error:#}"),
-        ),
+    writer
+        .write_all(&[tag])
+        .context("failed to signal background worker")?;
+    writer
+        .flush()
+        .context("failed to flush background worker signal")
+}
+
+pub(super) fn write_worker_message(
+    writer: &mut impl Write,
+    message: &WorkerMessage,
+) -> io::Result<()> {
+    match message {
+        WorkerMessage::Started => writer.write_all(&[7])?,
+        WorkerMessage::Chunk { stream, bytes } => {
+            writer.write_all(&[1, stream_tag(*stream)])?;
+            write_bytes(writer, bytes)?;
+        }
+        WorkerMessage::Exited { code, elapsed } => {
+            writer.write_all(&[2])?;
+            writer.write_all(&code.to_le_bytes())?;
+            writer.write_all(&elapsed.as_nanos().min(u64::MAX as u128).to_le_bytes())?;
+        }
+        WorkerMessage::HandoffAccepted { command_pid } => {
+            writer.write_all(&[3])?;
+            writer.write_all(&command_pid.to_le_bytes())?;
+        }
+        WorkerMessage::HandoffRejected(reason) => {
+            writer.write_all(&[4])?;
+            write_bytes(writer, reason.as_bytes())?;
+        }
+        WorkerMessage::ForegroundResult(code) => {
+            writer.write_all(&[5])?;
+            writer.write_all(&code.to_le_bytes())?;
+        }
+        WorkerMessage::ReadError { stream, message } => {
+            writer.write_all(&[6, stream_tag(*stream)])?;
+            write_bytes(writer, message.as_bytes())?;
+        }
     }
+    writer.flush()
+}
+
+fn read_worker_message(reader: &mut impl Read) -> io::Result<WorkerMessage> {
+    let mut tag = [0];
+    reader.read_exact(&mut tag)?;
+    match tag[0] {
+        7 => Ok(WorkerMessage::Started),
+        1 => {
+            let mut stream = [0];
+            reader.read_exact(&mut stream)?;
+            Ok(WorkerMessage::Chunk {
+                stream: parse_stream(stream[0])?,
+                bytes: read_bytes(reader)?,
+            })
+        }
+        2 => {
+            let mut code = [0; 4];
+            let mut elapsed = [0; 8];
+            reader.read_exact(&mut code)?;
+            reader.read_exact(&mut elapsed)?;
+            Ok(WorkerMessage::Exited {
+                code: i32::from_le_bytes(code),
+                elapsed: Duration::from_nanos(u64::from_le_bytes(elapsed)),
+            })
+        }
+        3 => {
+            let mut pid = [0; 4];
+            reader.read_exact(&mut pid)?;
+            Ok(WorkerMessage::HandoffAccepted {
+                command_pid: u32::from_le_bytes(pid),
+            })
+        }
+        4 => Ok(WorkerMessage::HandoffRejected(read_text(reader)?)),
+        5 => {
+            let mut code = [0; 4];
+            reader.read_exact(&mut code)?;
+            Ok(WorkerMessage::ForegroundResult(i32::from_le_bytes(code)))
+        }
+        6 => {
+            let mut stream = [0];
+            reader.read_exact(&mut stream)?;
+            Ok(WorkerMessage::ReadError {
+                stream: parse_stream(stream[0])?,
+                message: read_text(reader)?,
+            })
+        }
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unknown background worker message",
+        )),
+    }
+}
+
+fn write_bytes(writer: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+    let length = u32::try_from(bytes.len())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "message is too large"))?;
+    writer.write_all(&length.to_le_bytes())?;
+    writer.write_all(bytes)
+}
+
+fn read_bytes(reader: &mut impl Read) -> io::Result<Vec<u8>> {
+    let mut length = [0; 4];
+    reader.read_exact(&mut length)?;
+    let mut bytes = vec![0; u32::from_le_bytes(length) as usize];
+    reader.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn read_text(reader: &mut impl Read) -> io::Result<String> {
+    String::from_utf8(read_bytes(reader)?)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+fn stream_tag(stream: Stream) -> u8 {
+    match stream {
+        Stream::Stdout => 1,
+        Stream::Stderr => 2,
+    }
+}
+
+fn parse_stream(stream: u8) -> io::Result<Stream> {
+    match stream {
+        1 => Ok(Stream::Stdout),
+        2 => Ok(Stream::Stderr),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unknown output stream",
+        )),
+    }
+}
+
+fn write_chunks(
+    chunks: &[(Stream, Vec<u8>)],
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> Result<()> {
+    for (stream, bytes) in chunks {
+        match stream {
+            Stream::Stdout => stdout.write_all(bytes)?,
+            Stream::Stderr => stderr.write_all(bytes)?,
+        }
+    }
+    stdout.flush()?;
+    stderr.flush()?;
+    Ok(())
 }
 
 fn write_output(writer: &mut impl Write, bytes: &[u8]) -> Result<()> {
@@ -480,6 +475,20 @@ fn log_handoff_output(label: &str, result: Result<()>) {
     }
 }
 
+fn stream_name(stream: Stream) -> &'static str {
+    match stream {
+        Stream::Stdout => "stdout",
+        Stream::Stderr => "stderr",
+    }
+}
+
+fn handoff_notice(command_pid: u32, log_path: &Path) -> String {
+    format!(
+        "Command is still running (PID {command_pid}). If nothing else needs attention, end this turn and wait for `<background-task-complete>`; do not poll or reread the log. If it is a server or another command meant to keep running, continue your work. Stop it with `kill -TERM -{command_pid}`. Log: {}\n",
+        log_path.display()
+    )
+}
+
 fn exit_code(status: ExitStatus) -> i32 {
     status
         .code()
@@ -489,35 +498,179 @@ fn exit_code(status: ExitStatus) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rstest::rstest;
+    use std::io::Cursor;
+    use std::sync::{Arc, Mutex};
 
-    #[rstest]
-    #[case::foreground_returns_output_through_completion(
-        false,
-        (b"firstlater".to_vec(), b"warning".to_vec()),
-    )]
-    #[case::background_returns_output_before_handoff(
-        true,
-        (b"first".to_vec(), b"warning".to_vec()),
-    )]
-    fn foreground_output_preserves_each_stream(
-        #[case] before_handoff: bool,
-        #[case] expected: (Vec<u8>, Vec<u8>),
-    ) {
-        let chunks = vec![
-            (Stream::Stdout, b"first".to_vec(), Duration::from_secs(1)),
-            (Stream::Stderr, b"warning".to_vec(), Duration::from_secs(2)),
-            (Stream::Stdout, b"later".to_vec(), Duration::from_secs(9)),
-        ];
+    #[derive(Clone, Default)]
+    struct SharedWriter(Arc<Mutex<Vec<u8>>>);
 
-        assert_eq!(foreground_output(&chunks, before_handoff), expected);
+    impl Write for SharedWriter {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0
+                .lock()
+                .expect("writer mutex is available")
+                .extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn worker_connection(messages: Vec<WorkerMessage>, sent: SharedWriter) -> WorkerConnection {
+        let (sender, receiver) = mpsc::sync_channel(messages.len().max(1));
+        for message in messages {
+            sender.send(message).expect("worker message is queued");
+        }
+        WorkerConnection {
+            control: Box::new(sent),
+            messages: receiver,
+        }
+    }
+
+    fn task_output() -> TaskOutput {
+        let task_id = Uuid::new_v4().to_string();
+        TaskOutput {
+            directory: std::env::temp_dir().join(format!("armyknife-agent-bg-{task_id}")),
+            task_id,
+            log_path: PathBuf::from("/fixture/combined.log"),
+        }
     }
 
     #[test]
-    fn handoff_notice_tells_the_agent_to_wait_or_stop_the_command() {
+    fn auto_command_returns_the_worker_output_and_exit_code_when_it_finishes_quickly() {
+        let sent = SharedWriter::default();
+        let control = sent.clone();
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let code = run_with_worker(
+            "fixture-session",
+            "fixture command",
+            task_output(),
+            move |_, _, _| {
+                Ok(worker_connection(
+                    vec![
+                        WorkerMessage::Started,
+                        WorkerMessage::Chunk {
+                            stream: Stream::Stdout,
+                            bytes: b"fixture result".to_vec(),
+                        },
+                        WorkerMessage::Chunk {
+                            stream: Stream::Stderr,
+                            bytes: b"fixture warning".to_vec(),
+                        },
+                        WorkerMessage::Exited {
+                            code: 13,
+                            elapsed: Duration::from_secs(2),
+                        },
+                        WorkerMessage::ForegroundResult(13),
+                    ],
+                    control,
+                ))
+            },
+            &mut stdout,
+            &mut stderr,
+        )
+        .expect("quick command completes");
+
         assert_eq!(
-            handoff_notice(42, std::path::Path::new("/fixture/background.log")),
-            "Command is still running (PID 42). If nothing else needs attention, end this turn and wait for `<background-task-complete>`; do not poll or reread the log. If it is a server or another command meant to keep running, continue your work. Stop it with `kill -TERM -42`. Log: /fixture/background.log\n",
+            (
+                code,
+                stdout,
+                stderr,
+                sent.0.lock().expect("writer mutex is available").clone()
+            ),
+            (
+                13,
+                b"fixture result".to_vec(),
+                b"fixture warning".to_vec(),
+                vec![2]
+            ),
         );
+    }
+
+    #[test]
+    fn auto_command_returns_after_handoff_and_sends_the_wait_instructions() {
+        let sent = SharedWriter::default();
+        let control = sent.clone();
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let code = run_with_worker(
+            "fixture-session",
+            "fixture command",
+            task_output(),
+            move |_, _, _| {
+                Ok(worker_connection(
+                    vec![
+                        WorkerMessage::Started,
+                        WorkerMessage::Chunk {
+                            stream: Stream::Stdout,
+                            bytes: b"partial output".to_vec(),
+                        },
+                        WorkerMessage::Exited {
+                            code: 0,
+                            elapsed: Duration::from_secs(9),
+                        },
+                        WorkerMessage::HandoffAccepted { command_pid: 42 },
+                    ],
+                    control,
+                ))
+            },
+            &mut stdout,
+            &mut stderr,
+        )
+        .expect("handoff returns to the caller");
+
+        assert_eq!(
+            (
+                code,
+                stdout,
+                stderr,
+                sent.0.lock().expect("writer mutex is available").clone(),
+            ),
+            (
+                0,
+                b"partial output".to_vec(),
+                b"Command is still running (PID 42). If nothing else needs attention, end this turn and wait for `<background-task-complete>`; do not poll or reread the log. If it is a server or another command meant to keep running, continue your work. Stop it with `kill -TERM -42`. Log: /fixture/combined.log\n".to_vec(),
+                vec![1],
+            ),
+        );
+    }
+
+    #[test]
+    fn worker_messages_round_trip_through_the_protocol() {
+        let messages = [
+            WorkerMessage::Started,
+            WorkerMessage::Chunk {
+                stream: Stream::Stdout,
+                bytes: b"fixture output".to_vec(),
+            },
+            WorkerMessage::Exited {
+                code: 17,
+                elapsed: Duration::from_millis(8001),
+            },
+            WorkerMessage::HandoffAccepted { command_pid: 42 },
+            WorkerMessage::HandoffRejected("fixture failure".to_owned()),
+            WorkerMessage::ForegroundResult(17),
+            WorkerMessage::ReadError {
+                stream: Stream::Stderr,
+                message: "fixture read error".to_owned(),
+            },
+        ];
+        let encoded = messages
+            .iter()
+            .map(|message| {
+                let mut bytes = Vec::new();
+                write_worker_message(&mut bytes, message).expect("protocol encoding succeeds");
+                bytes
+            })
+            .collect::<Vec<_>>();
+        let bytes = encoded.concat();
+        let mut reader = Cursor::new(bytes);
+        let expected = messages.to_vec();
+        let actual = (0..messages.len())
+            .map(|_| read_worker_message(&mut reader).expect("protocol decoding succeeds"))
+            .collect::<Vec<_>>();
+
+        assert_eq!(actual, expected);
     }
 }
