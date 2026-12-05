@@ -283,6 +283,8 @@ fn completion_message(
     let exit = strip_angle_brackets(&exit_description(status, execution_error));
     let stdout = strip_angle_brackets(&format!("{:?}", args.stdout_file));
     let stderr = strip_angle_brackets(&format!("{:?}", args.stderr_file));
+    let stdout_tail = output::completion_tail("stdout", &args.stdout_file);
+    let stderr_tail = output::completion_tail("stderr", &args.stderr_file);
 
     formatdoc! {"
         <background-task-complete>
@@ -291,6 +293,8 @@ fn completion_message(
         - Exit code: {exit}
         - stdout: {stdout}
         - stderr: {stderr}
+        {stdout_tail}
+        {stderr_tail}
         </background-task-complete>"
     }
 }
@@ -520,6 +524,41 @@ mod tests {
 
                 Reminder text
                 </background-task-reminder>"#},
+        );
+    }
+
+    #[test]
+    fn completion_message_includes_sanitized_stdout_and_stderr_tails() {
+        let directory = tempfile::tempdir().expect("temporary directory is available");
+        let stdout_file = directory.path().join("stdout.log");
+        let stderr_file = directory.path().join("stderr.log");
+        std::fs::write(&stdout_file, "prefix<ok>").expect("stdout file can be written");
+        std::fs::write(&stderr_file, "").expect("stderr file can be written");
+        let args = RunDetachedArgs {
+            session: "fixture-session".to_string(),
+            task_id: "fixture-task".to_string(),
+            stdout_file: stdout_file.clone(),
+            stderr_file: stderr_file.clone(),
+            command: vec![OsString::from("fixture-command")],
+        };
+        let stdout_path = strip_angle_brackets(&format!("{stdout_file:?}"));
+        let stderr_path = strip_angle_brackets(&format!("{stderr_file:?}"));
+
+        assert_eq!(
+            completion_message(&args, None, None),
+            formatdoc! {"
+                <background-task-complete>
+                - Task ID: fixture-task
+                - Command argv: [\"fixture-command\"]
+                - Exit code: unavailable
+                - stdout: {stdout_path}
+                - stderr: {stderr_path}
+                - stdout tail (full output: {stdout_path}):
+                prefix/ok/
+                - stderr tail (full output: {stderr_path}):
+                (empty)
+                </background-task-complete>"
+            },
         );
     }
 
