@@ -24,7 +24,7 @@ pub(super) fn prepare_restored_panes(
     }
 
     let mut positions: Vec<_> = pane_sessions.iter().collect();
-    positions.sort_by(|(left, _), (right, _)| left.cmp(right));
+    positions.sort_by_key(|(pane_position, _)| *pane_position);
     let session_ids_with_existing_panes: HashSet<_> = positions
         .iter()
         .filter(|(pane_position, _)| panes_by_position.contains_key(*pane_position))
@@ -138,10 +138,8 @@ fn tmux_session_name_from_position(pane_position: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-    use std::path::PathBuf;
-
     use rstest::{fixture, rstest};
+    use std::collections::HashMap;
     use tempfile::TempDir;
 
     use super::{RestoredPane, RestoredPaneSession, prepare_restored_panes};
