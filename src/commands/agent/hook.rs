@@ -38,6 +38,7 @@ use crate::shared::env_var::{EnvVars, parse_ancestor_session_ids};
 use crate::shared::log::short_run_id;
 
 mod background_tasks;
+mod delegated_question;
 mod pane_binding;
 pub(super) mod permission_notification;
 mod permission_request;
@@ -152,6 +153,33 @@ pub fn run(args: &HookArgs) -> Result<()> {
         .as_ref()
         .map(|tool_input| tool_input.raw.clone());
     let result = process_hook_event(event, input)?;
+    if event == HookEvent::PreToolUse {
+        let forwarded = match delegated_question::notify_if_question_forwarded(
+            event,
+            args.engine,
+            &session_id,
+            tool_name.as_deref(),
+            tool_input.as_ref(),
+            &store::sessions_dir()?,
+            || config::load_config().map(|config| config.agent),
+            |recipient, message| {
+                super::peer::notify::notify(recipient, message, Some(&session_id), None).map(|_| ())
+            },
+        ) {
+            Ok(forwarded) => forwarded,
+            Err(error) => {
+                tracing::warn!(
+                    event = "agent.delegated_question.routing_failed",
+                    session = %session_id,
+                    error = %format!("{error:#}"),
+                );
+                false
+            }
+        };
+        if forwarded {
+            return delegated_question::write_deny_response(io::stdout().lock());
+        }
+    }
     if event == HookEvent::SessionStart {
         tmux_cleanup_hooks::configure_for_session_start(&session_id);
     }
