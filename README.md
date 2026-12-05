@@ -1523,7 +1523,7 @@ false
 
 ## Release
 
-Releases are automated with release-please. The [release workflow](.github/workflows/release-please.yml) creates or updates a release PR after Test succeeds on the current default branch HEAD, then automatically merges it. After Test succeeds on the merged release commit, the workflow creates the GitHub release even if the default branch has advanced. Build jobs upload the pre-built binaries only when Test succeeds for the tagged commit, including manually requested asset re-uploads.
+Releases are automated with release-please. The [release workflow](.github/workflows/release-please.yml) creates or updates a release PR after Test succeeds on the current default branch HEAD, then automatically merges it. A GitHub release is created only by a workflow run triggered by Test succeeding on that merged release commit while the release is pending, even if the default branch has advanced. If Test fails or times out for a merged release commit, the workflow creates a tag for its manifest version as a changelog boundary without publishing a GitHub release, then removes the pending release label. Once the current default branch HEAD has a successful Test, release-please creates a new PR from that tested state, and its changelog covers commits after the boundary tag. The failed version may be skipped. Build jobs upload the pre-built binaries only when Test succeeds for the tagged commit, including manually requested asset re-uploads.
 
 After the release PR is merged and the GitHub release has been created, run `a update`. You do not need to wait for the binaries to finish uploading: `a update` retries while your platform's asset is being uploaded. See [`a update`](#a-update) for retry timing.
 
