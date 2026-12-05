@@ -16,6 +16,10 @@ import { BranchLabel, RepositoryLabel } from '#components/repository-label'
 import { useSessionElapsedStartedAt } from '#components/session-elapsed-context'
 import { VibeIndicator } from '#components/vibe-indicator'
 import { sessionKindIcon } from '#session-kind-label'
+import {
+  sessionRowStatusClassName,
+  sessionRowStatusLabel,
+} from '#session-row-status'
 import { formatLinkedTaskCount } from '#session-task-count'
 import type { Session, SessionTask } from '#types'
 import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
@@ -135,7 +139,7 @@ function statusIcon(session: SessionRowData) {
     return <Hourglass aria-hidden="true" size={14} />
   }
   if (session.category === 'in_progress') {
-    return <span className="session-row-working-dot" />
+    return <span className="session-row-status-mark" />
   }
   if (session.category === 'done') return <span aria-hidden="true">✓</span>
 
@@ -211,17 +215,9 @@ export const SessionRow = memo(function SessionRow({
     >
       {showStatus ? (
         <span
-          className={`session-row-status category-${session.category}`}
+          className={sessionRowStatusClassName(session)}
           role="img"
-          aria-label={
-            session.category === 'in_progress'
-              ? 'Working'
-              : session.category === 'waiting'
-                ? 'Waiting'
-                : session.category === 'done'
-                  ? 'Done'
-                  : (session.kind ?? 'Stopped')
-          }
+          aria-label={sessionRowStatusLabel(session)}
           title={
             session.category === 'in_progress'
               ? 'Working'

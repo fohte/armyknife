@@ -127,7 +127,11 @@ type AppWorkspaceActions = {
   openWaitPalette: (id: string) => void
   submitWaitForTargets: (targets: readonly string[]) => void
   dispatchSessionOperation: (operation: SessionOperation) => void
-  restartSession: (sessionId: string, mode?: 'immediate' | 'whenIdle') => void
+  restartSession: (
+    sessionId: string,
+    mode?: 'immediate' | 'whenIdle',
+    reportErrorGlobally?: boolean,
+  ) => Promise<string | null>
   selectSession: (id: string) => void
   orderedSessions: readonly Session[]
   onBack: () => void
@@ -308,6 +312,7 @@ export function AppWorkspace({
           showMobileNewSession={state.newSessionMode === 'form'}
           onLater={actions.onLater}
           onCloseSession={actions.requestCloseSession}
+          onRestartSession={actions.restartSession}
           onOptimisticSessionOperation={actions.dispatchSessionOperation}
           onSelectSession={(id) => {
             if (!actions.orderedSessions.some((session) => session.id === id)) {
@@ -426,7 +431,7 @@ export function AppWorkspace({
               actions.requestCloseSession(id)
             }}
             onRestartSession={(operation) => {
-              actions.restartSession(operation.sessionId, operation.mode)
+              void actions.restartSession(operation.sessionId, operation.mode)
             }}
             onOpenInTerminal={(id) => {
               void actions.focusSession(id)

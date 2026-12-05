@@ -4,7 +4,13 @@ import { DesktopConversationActionsMenu } from '#components/desktop-conversation
 
 const meta = {
   component: DesktopConversationActionsMenu,
-  args: { onClose: () => undefined },
+  args: {
+    canRestart: true,
+    onClose: () => undefined,
+    onLater: () => undefined,
+    onRestart: () => undefined,
+    onRestartWhenIdle: () => undefined,
+  },
 } satisfies Meta<typeof DesktopConversationActionsMenu>
 
 export default meta
@@ -15,6 +21,6 @@ export const Closed: Story = {
 }
 
 export const Open: Story = {
-  name: 'The open header menu offers a guarded close action',
+  name: 'The open header menu offers Later, restart, and close actions',
   args: { open: true },
 }

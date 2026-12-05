@@ -288,7 +288,7 @@ export function CommandPalette({
       {restartConfirmationSession === null ? null : (
         <RestartSessionConfirmation
           mobile={mobile}
-          sessionTitle={restartConfirmationSession.title}
+          session={restartConfirmationSession}
           onCancel={() => {
             setRestartConfirmationSession(null)
           }}
