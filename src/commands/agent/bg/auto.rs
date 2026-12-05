@@ -12,11 +12,13 @@ use anyhow::{Context, Result};
 use clap::Args;
 use uuid::Uuid;
 
-use super::super::{store, types::SessionStatus};
+use super::super::{bg_tasks, store, types::SessionStatus};
 use super::output;
+mod log_poll_guard;
 mod protocol;
 use crate::infra::process;
 use crate::shared::{command, env_var::EnvVars};
+use log_poll_guard::run_with_pending_log_guard;
 use protocol::read_worker_message;
 pub(super) use protocol::{Stream, WorkerMessage, write_worker_message};
 
@@ -95,20 +97,27 @@ pub fn run(args: &AutoArgs) -> Result<i32> {
     if !stdin_is_pipe() {
         return run_foreground(&args.command);
     }
-    let output = match TaskOutput::create() {
-        Ok(output) => output,
-        Err(error) => {
-            tracing::warn!(event = "agent.bg_auto.output_setup_failed", error = %error);
-            return run_foreground(&args.command);
-        }
-    };
-    run_with_worker(
-        &session_id,
+    run_with_pending_log_guard(
         &args.command,
-        output,
-        launch_worker,
-        run_foreground,
-        (&mut io::stdout(), &mut io::stderr()),
+        |task_id| bg_tasks::try_pending_task(&session_id, task_id),
+        &mut io::stdout(),
+        || {
+            let output = match TaskOutput::create() {
+                Ok(output) => output,
+                Err(error) => {
+                    tracing::warn!(event = "agent.bg_auto.output_setup_failed", error = %error);
+                    return run_foreground(&args.command);
+                }
+            };
+            run_with_worker(
+                &session_id,
+                &args.command,
+                output,
+                launch_worker,
+                run_foreground,
+                (&mut io::stdout(), &mut io::stderr()),
+            )
+        },
     )
 }
 

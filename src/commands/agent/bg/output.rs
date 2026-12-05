@@ -16,6 +16,8 @@ struct OutputTail {
     truncated: bool,
 }
 
+pub(super) const OUTPUT_DIR_PREFIX: &str = "armyknife-agent-bg-";
+
 pub(super) fn output_dir(task_id: &str) -> Result<PathBuf> {
     let dir = output_dir_path(task_id);
     fs::DirBuilder::new()
@@ -26,7 +28,7 @@ pub(super) fn output_dir(task_id: &str) -> Result<PathBuf> {
 }
 
 pub(super) fn output_dir_path(task_id: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("armyknife-agent-bg-{task_id}"))
+    std::env::temp_dir().join(format!("{OUTPUT_DIR_PREFIX}{task_id}"))
 }
 
 pub(super) fn open_output_file(path: &Path) -> io::Result<File> {

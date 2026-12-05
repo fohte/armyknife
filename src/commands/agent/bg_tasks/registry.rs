@@ -1,0 +1,287 @@
+use std::fs::{self, OpenOptions, TryLockError};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+
+use super::super::{bg_storage, store};
+use crate::shared::cache;
+use anyhow::{Context, Result};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize, Serialize)]
+pub(super) struct TaskRecord {
+    pub(super) parent_pid: Option<u32>,
+    pub(super) worker_pid: Option<u32>,
+    pub(super) command_pid: Option<u32>,
+    #[serde(default)]
+    pub(super) stdout_path: Option<PathBuf>,
+    #[serde(default)]
+    pub(super) description: Option<String>,
+    #[serde(default)]
+    pub(super) command: Option<Vec<String>>,
+    #[serde(default)]
+    pub(super) started_at: Option<DateTime<Utc>>,
+}
+
+pub(crate) fn tasks_dir() -> Result<PathBuf> {
+    let base_dir = cache::base_dir().context("Unable to determine cache directory")?;
+    Ok(tasks_dir_in(&base_dir))
+}
+
+fn tasks_dir_in(base_dir: &Path) -> PathBuf {
+    base_dir.join("agent-bg").join("tasks")
+}
+
+pub(super) fn session_tasks_dir(tasks_root: &Path, session_id: &str) -> PathBuf {
+    bg_storage::session_dir(tasks_root, session_id)
+}
+
+pub(super) fn marker_path(tasks_root: &Path, session_id: &str, task_id: &str) -> Result<PathBuf> {
+    let task_id = bg_storage::task_id(task_id)?;
+    Ok(session_tasks_dir(tasks_root, session_id).join(format!("{task_id}.pending")))
+}
+
+pub(crate) fn register(
+    session_id: &str,
+    task_id: &str,
+    description: &str,
+    command: &[String],
+    stdout_path: &Path,
+) -> Result<()> {
+    let tasks_root = tasks_dir()?;
+    let sessions_dir = store::sessions_dir()?;
+    register_if_active_in(
+        &tasks_root,
+        session_id,
+        task_id,
+        description,
+        command,
+        stdout_path,
+        || {
+            Ok(store::load_session_from(&sessions_dir, session_id)?
+                .is_some_and(|session| session.status == super::super::types::SessionStatus::Ended))
+        },
+    )?;
+    if let Err(error) = store::touch_session(session_id) {
+        let _ = clear_in(&tasks_root, session_id, task_id);
+        return Err(error).context("failed to refresh session after registering background task");
+    }
+    Ok(())
+}
+
+fn register_if_active_in(
+    tasks_root: &Path,
+    session_id: &str,
+    task_id: &str,
+    description: &str,
+    command: &[String],
+    stdout_path: &Path,
+    is_ended: impl FnOnce() -> Result<bool>,
+) -> Result<()> {
+    with_registry_lock(tasks_root, || {
+        // The caller's initial status check can become stale while registration waits here.
+        if is_ended()? {
+            anyhow::bail!("session {session_id} has ended");
+        }
+        register_locked(
+            tasks_root,
+            session_id,
+            task_id,
+            description,
+            command,
+            stdout_path,
+        )
+    })
+}
+
+fn register_locked(
+    tasks_root: &Path,
+    session_id: &str,
+    task_id: &str,
+    description: &str,
+    command: &[String],
+    stdout_path: &Path,
+) -> Result<()> {
+    let marker = marker_path(tasks_root, session_id, task_id)?;
+    let dir = marker
+        .parent()
+        .context("background task marker has no parent directory")?;
+    bg_storage::create_dir_secure(dir).with_context(|| {
+        format!(
+            "failed to create background task directory: {}",
+            dir.display()
+        )
+    })?;
+
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&marker)
+        .with_context(|| format!("failed to register background task: {}", marker.display()))?;
+    serde_json::to_writer(
+        &mut file,
+        &TaskRecord {
+            parent_pid: Some(std::process::id()),
+            worker_pid: None,
+            command_pid: None,
+            stdout_path: Some(stdout_path.to_path_buf()),
+            description: Some(description.to_owned()),
+            command: Some(command.to_vec()),
+            started_at: Some(Utc::now()),
+        },
+    )?;
+    file.write_all(b"\n")?;
+    file.sync_all()?;
+    Ok(())
+}
+
+pub(crate) fn set_worker_pid(session_id: &str, task_id: &str, pid: u32) -> Result<()> {
+    update_record(&tasks_dir()?, session_id, task_id, |record| {
+        record.parent_pid = None;
+        record.worker_pid = Some(pid);
+    })
+}
+
+pub(crate) fn set_command_pid(session_id: &str, task_id: &str, pid: u32) -> Result<()> {
+    update_record(&tasks_dir()?, session_id, task_id, |record| {
+        record.parent_pid = None;
+        record.command_pid = Some(pid);
+    })
+}
+
+fn update_record(
+    tasks_root: &Path,
+    session_id: &str,
+    task_id: &str,
+    update: impl FnOnce(&mut TaskRecord),
+) -> Result<()> {
+    let marker = marker_path(tasks_root, session_id, task_id)?;
+    with_registry_lock(tasks_root, || {
+        let content = match fs::read_to_string(&marker) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("failed to read task marker: {}", marker.display()));
+            }
+        };
+        let mut record: TaskRecord = serde_json::from_str(&content)
+            .with_context(|| format!("failed to parse task marker: {}", marker.display()))?;
+        update(&mut record);
+        write_record(&marker, &record)
+    })
+}
+
+fn write_record(marker: &Path, record: &TaskRecord) -> Result<()> {
+    bg_storage::write_atomic(marker, |file| {
+        serde_json::to_writer(&mut *file, record)?;
+        file.write_all(b"\n")?;
+        Ok(())
+    })
+}
+
+pub(crate) fn clear(session_id: &str, task_id: &str) -> Result<()> {
+    clear_in(&tasks_dir()?, session_id, task_id)?;
+    store::touch_session(session_id)
+}
+
+pub(crate) fn clear_best_effort(session_id: &str, task_id: &str) {
+    if let Err(error) = clear(session_id, task_id) {
+        tracing::warn!(
+            event = "agent.bg_run.task_clear_failed",
+            session = %session_id,
+            task = %task_id,
+            error = %error,
+        );
+    }
+}
+
+fn clear_in(tasks_root: &Path, session_id: &str, task_id: &str) -> Result<()> {
+    let marker = marker_path(tasks_root, session_id, task_id)?;
+    with_registry_lock(tasks_root, || match fs::remove_file(&marker) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error)
+            .with_context(|| format!("failed to clear background task: {}", marker.display())),
+    })
+}
+
+pub(super) fn with_registry_lock<T>(
+    tasks_root: &Path,
+    operation: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let lock_file = open_registry_lock_file(tasks_root)?;
+    let lock_path = tasks_root.join(".lock");
+    lock_file
+        .lock()
+        .with_context(|| format!("failed to lock task registry: {}", lock_path.display()))?;
+    operation()
+}
+
+pub(super) fn with_registry_lock_if_available<T>(
+    tasks_root: &Path,
+    operation: impl FnOnce() -> Result<T>,
+) -> Result<Option<T>> {
+    let lock_file = open_registry_lock_file(tasks_root)?;
+    let lock_path = tasks_root.join(".lock");
+    match lock_file.try_lock() {
+        Ok(()) => operation().map(Some),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error)
+            .with_context(|| format!("failed to try-lock task registry: {}", lock_path.display())),
+    }
+}
+
+fn open_registry_lock_file(tasks_root: &Path) -> Result<std::fs::File> {
+    bg_storage::create_dir_secure(tasks_root).with_context(|| {
+        format!(
+            "failed to create background task registry: {}",
+            tasks_root.display()
+        )
+    })?;
+    let lock_path = tasks_root.join(".lock");
+    let lock_file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(&lock_path)
+        .with_context(|| format!("failed to open task registry lock: {}", lock_path.display()))?;
+    Ok(lock_file)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use tempfile::TempDir;
+
+    use super::{marker_path, register_if_active_in};
+
+    #[test]
+    fn registration_rechecks_session_status_before_writing_marker() {
+        let tasks_root = TempDir::new().expect("task registry directory should be created");
+        let session_id = "fixture-session";
+        let task_id = uuid::Uuid::new_v4().to_string();
+        let stdout_path = PathBuf::from("/fixture/background.stdout");
+
+        let result = register_if_active_in(
+            tasks_root.path(),
+            session_id,
+            &task_id,
+            "Run synthetic task",
+            &["synthetic-command".to_owned()],
+            &stdout_path,
+            || Ok(true),
+        );
+        let marker = marker_path(tasks_root.path(), session_id, &task_id)
+            .expect("task marker path should be valid");
+
+        assert_eq!(
+            (result.map_err(|error| error.to_string()), marker.exists()),
+            (Err("session fixture-session has ended".to_owned()), false),
+        );
+    }
+}
