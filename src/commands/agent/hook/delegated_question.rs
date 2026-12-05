@@ -13,25 +13,32 @@ use crate::shared::config::{self, AgentConfig};
 const FORWARDED_REASON: &str =
     "The question was forwarded to the parent. Wait for the parent's response, then end this turn.";
 
-pub(super) fn notify_if_question_forwarded(
+struct QuestionToolCall<'a> {
     event: HookEvent,
     engine: Engine,
-    session_id: &str,
-    tool_name: Option<&str>,
-    tool_input: Option<&Value>,
+    session_id: &'a str,
+    tool_name: Option<&'a str>,
+    tool_input: Option<&'a Value>,
+}
+
+fn notify_if_question_forwarded(
+    request: &QuestionToolCall<'_>,
     sessions_dir: &Path,
     load_config: impl FnOnce() -> Result<AgentConfig>,
     send: impl FnMut(&str, &str) -> Result<()>,
 ) -> Result<bool> {
-    if !is_question_tool(event, engine, tool_name) {
+    if !is_question_tool(request.event, request.engine, request.tool_name) {
         return Ok(false);
     }
-    let Some(tool_input) = tool_input else {
+    let Some(tool_input) = request.tool_input else {
         return Ok(false);
     };
 
-    let (session, agent_config) =
-        delegated_request_notification::load_routing_context(sessions_dir, session_id, load_config);
+    let (session, agent_config) = delegated_request_notification::load_routing_context(
+        sessions_dir,
+        request.session_id,
+        load_config,
+    );
     delegated_request_notification::notify_if_delegated_request(
         sessions_dir,
         session.as_ref(),
@@ -50,7 +57,16 @@ pub(super) fn handle_pre_tool_use(
     tool_input: Option<&Value>,
     output: impl Write,
 ) -> bool {
-    if !is_question_tool(event, engine, tool_name) || tool_input.is_none() {
+    let request = QuestionToolCall {
+        event,
+        engine,
+        session_id,
+        tool_name,
+        tool_input,
+    };
+    if !is_question_tool(request.event, request.engine, request.tool_name)
+        || request.tool_input.is_none()
+    {
         return false;
     }
     let sessions_dir = match store::sessions_dir() {
@@ -58,18 +74,14 @@ pub(super) fn handle_pre_tool_use(
         Err(error) => {
             tracing::warn!(
                 event = "agent.delegated_question.session_directory_failed",
-                session = %session_id,
+                session = %request.session_id,
                 error = %format!("{error:#}"),
             );
             return false;
         }
     };
     handle_pre_tool_use_with(
-        event,
-        engine,
-        session_id,
-        tool_name,
-        tool_input,
+        &request,
         &sessions_dir,
         || config::load_config().map(|config| config.agent),
         |recipient, message| notify::notify(recipient, message, Some(session_id), None).map(|_| ()),
@@ -78,31 +90,18 @@ pub(super) fn handle_pre_tool_use(
 }
 
 fn handle_pre_tool_use_with(
-    event: HookEvent,
-    engine: Engine,
-    session_id: &str,
-    tool_name: Option<&str>,
-    tool_input: Option<&Value>,
+    request: &QuestionToolCall<'_>,
     sessions_dir: &Path,
     load_config: impl FnOnce() -> Result<AgentConfig>,
     send: impl FnMut(&str, &str) -> Result<()>,
     output: impl Write,
 ) -> bool {
-    let forwarded = match notify_if_question_forwarded(
-        event,
-        engine,
-        session_id,
-        tool_name,
-        tool_input,
-        sessions_dir,
-        load_config,
-        send,
-    ) {
+    let forwarded = match notify_if_question_forwarded(request, sessions_dir, load_config, send) {
         Ok(forwarded) => forwarded,
         Err(error) => {
             tracing::warn!(
                 event = "agent.delegated_question.routing_failed",
-                session = %session_id,
+                session = %request.session_id,
                 error = %format!("{error:#}"),
             );
             false
@@ -114,7 +113,7 @@ fn handle_pre_tool_use_with(
     if let Err(error) = write_deny_response(output) {
         tracing::warn!(
             event = "agent.delegated_question.deny_response_failed",
-            session = %session_id,
+            session = %request.session_id,
             error = %format!("{error:#}"),
         );
     }
@@ -152,7 +151,7 @@ mod tests {
     use serde_json::{Value, json};
     use tempfile::TempDir;
 
-    use super::{handle_pre_tool_use_with, is_question_tool};
+    use super::{QuestionToolCall, handle_pre_tool_use_with, is_question_tool};
     use crate::commands::agent::store;
     use crate::commands::agent::types::{Engine, HookEvent};
     use crate::shared::config::AgentConfig;
@@ -180,6 +179,22 @@ mod tests {
         AgentConfig {
             delegated_request_notification: template.map(str::to_string),
             ..AgentConfig::default()
+        }
+    }
+
+    fn question_tool_call<'a>(
+        event: HookEvent,
+        engine: Engine,
+        session_id: &'a str,
+        tool_name: Option<&'a str>,
+        tool_input: Option<&'a Value>,
+    ) -> QuestionToolCall<'a> {
+        QuestionToolCall {
+            event,
+            engine,
+            session_id,
+            tool_name,
+            tool_input,
         }
     }
 
@@ -241,13 +256,16 @@ mod tests {
         );
         let mut sent = Vec::new();
 
-        let mut output = Vec::new();
-        let forwarded = handle_pre_tool_use_with(
+        let request = question_tool_call(
             HookEvent::PreToolUse,
             engine,
             "child-session",
             Some(tool_name),
             Some(&question),
+        );
+        let mut output = Vec::new();
+        let forwarded = handle_pre_tool_use_with(
+            &request,
             sessions_dir.path(),
             || Ok(config(Some("{request}"))),
             |recipient, message| {
@@ -304,13 +322,17 @@ mod tests {
             &["parent-session"],
         );
 
-        let mut output = Vec::new();
-        let forwarded = handle_pre_tool_use_with(
+        let question = json!({ "questions": [{ "question": "Continue?" }] });
+        let request = question_tool_call(
             HookEvent::PreToolUse,
             Engine::Claude,
             "child-session",
             Some("AskUserQuestion"),
-            Some(&json!({ "questions": [{ "question": "Continue?" }] })),
+            Some(&question),
+        );
+        let mut output = Vec::new();
+        let forwarded = handle_pre_tool_use_with(
+            &request,
             sessions_dir.path(),
             || Ok(config(template)),
             |_, _| {
@@ -337,14 +359,12 @@ mod tests {
     ) {
         let mut config_loaded = false;
         let mut sent = false;
+        let input = json!({ "questions": [{ "question": "Continue?" }] });
+        let request = question_tool_call(event, engine, "child-session", tool_name, Some(&input));
         let mut output = Vec::new();
 
         let handled = handle_pre_tool_use_with(
-            event,
-            engine,
-            "child-session",
-            tool_name,
-            Some(&json!({ "questions": [{ "question": "Continue?" }] })),
+            &request,
             sessions_dir.path(),
             || {
                 config_loaded = true;
@@ -369,13 +389,17 @@ mod tests {
         save_session(sessions_dir.path(), "main-session", "running", &[]);
         let mut sent = false;
 
-        let mut output = Vec::new();
-        let forwarded = handle_pre_tool_use_with(
+        let question = json!({ "questions": [{ "question": "Continue?" }] });
+        let request = question_tool_call(
             HookEvent::PreToolUse,
             Engine::Claude,
             "main-session",
             Some("AskUserQuestion"),
-            Some(&json!({ "questions": [{ "question": "Continue?" }] })),
+            Some(&question),
+        );
+        let mut output = Vec::new();
+        let forwarded = handle_pre_tool_use_with(
+            &request,
             sessions_dir.path(),
             || Ok(config(Some("{request}"))),
             |_, _| {
@@ -399,12 +423,16 @@ mod tests {
         );
         let mut sent = false;
 
-        let handled = handle_pre_tool_use_with(
+        let question = json!({ "questions": [{ "question": "Continue?" }] });
+        let request = question_tool_call(
             HookEvent::PreToolUse,
             Engine::Claude,
             "child-session",
             Some("AskUserQuestion"),
-            Some(&json!({ "questions": [{ "question": "Continue?" }] })),
+            Some(&question),
+        );
+        let handled = handle_pre_tool_use_with(
+            &request,
             sessions_dir.path(),
             || Ok(config(Some("{request}"))),
             |_, _| {
