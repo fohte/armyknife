@@ -123,7 +123,7 @@ impl PendingSessionResumes {
         }
     }
 
-    async fn is_pending(
+    pub(super) async fn is_pending(
         &self,
         session_id: &str,
         status: SessionStatus,
@@ -281,7 +281,10 @@ pub(super) async fn resume_session(
     RoutePath(id): RoutePath<String>,
 ) -> Result<Json<Success>, ApiError> {
     let current_id = resolve_current_session_id(&state, &id).await?;
-    let _session_action_guard = super::messages::lock_session_action(&current_id).await;
+    let _session_action_guard =
+        super::messages::lock_session_action(&state.session_action_locks, &current_id).await;
+    let sessions_dir =
+        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     let LockedResumeSession {
         current_id,
         session_start_generation,
@@ -316,34 +319,24 @@ pub(super) async fn resume_session(
         .mark_pending(current_id.clone(), session_start_generation)
         .await;
     if let Some(pane_id) = pane_id {
-        match resolve_sessions_dir(state.sessions_dir.clone()) {
-            Ok(sessions_dir) => {
-                let session_id = current_id.clone();
-                if let Err(error) = run_blocking(move || {
-                    store::update_session_in(&sessions_dir, &session_id, |session| {
-                        let Some(tmux_info) = session.tmux_info.as_mut() else {
-                            return false;
-                        };
-                        tmux_info.pane_id = pane_id;
-                        true
-                    })
-                })
-                .await
-                {
-                    tracing::warn!(
-                        session_id = %current_id,
-                        error = %error.message,
-                        "failed to persist resumed session pane ID"
-                    );
-                }
-            }
-            Err(error) => {
-                tracing::warn!(
-                    session_id = %current_id,
-                    error = %error,
-                    "failed to resolve session storage while persisting resumed pane ID"
-                );
-            }
+        let session_id = current_id.clone();
+        let sessions_dir = sessions_dir.clone();
+        if let Err(error) = run_blocking(move || {
+            store::update_session_in(&sessions_dir, &session_id, |session| {
+                let Some(tmux_info) = session.tmux_info.as_mut() else {
+                    return false;
+                };
+                tmux_info.pane_id = pane_id;
+                true
+            })
+        })
+        .await
+        {
+            tracing::warn!(
+                session_id = %current_id,
+                error = %error.message,
+                "failed to persist resumed session pane ID"
+            );
         }
     }
     Ok(Json(Success::new()))
@@ -374,7 +367,10 @@ pub(super) async fn retry_resume(
     RoutePath(id): RoutePath<String>,
 ) -> Result<Json<Success>, ApiError> {
     let current_id = resolve_current_session_id(&state, &id).await?;
-    let _session_action_guard = super::messages::lock_session_action(&current_id).await;
+    let _session_action_guard =
+        super::messages::lock_session_action(&state.session_action_locks, &current_id).await;
+    let sessions_dir =
+        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     let LockedResumeSession {
         current_id,
         session_start_generation,
@@ -391,8 +387,6 @@ pub(super) async fn retry_resume(
         return Err(ApiError::conflict("session startup is not stuck"));
     }
 
-    let sessions_dir =
-        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     let sessions_dir_for_validation = sessions_dir.clone();
     let retry_session_id = current_id.clone();
     let session_for_retry =

@@ -65,6 +65,26 @@ pub struct TqChangeEvent {
     pub origin: Option<String>,
     #[serde(default)]
     pub task_ids: Option<Vec<String>>,
+    #[serde(default)]
+    pub provider_session_ids: Option<Vec<TqProviderSessionId>>,
+}
+
+/// An agent session affected by a tq change event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TqSessionProvider {
+    ClaudeCode,
+    Codex,
+    #[serde(other)]
+    Unknown,
+}
+
+/// A provider-qualified session ID from a tq change event.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TqProviderSessionId {
+    pub provider: TqSessionProvider,
+    pub session_id: String,
 }
 
 /// A live subscription. Dropping it or calling [`shutdown`](Self::shutdown) stops the child.
@@ -272,12 +292,29 @@ mod tests {
     #[rstest]
     #[case::connected(r#"{"type":"connected"}"#, TqEvent::Connected)]
     #[case::change(
-        r#"{"resource":"task","id":"task-placeholder","origin":"ui","taskIds":["task-placeholder"]}"#,
+        r#"{"resource":"task","id":"task-placeholder","origin":"ui","taskIds":["task-placeholder"],"providerSessionIds":[{"provider":"claude_code","sessionId":"session-placeholder"}]}"#,
         TqEvent::Change(TqChangeEvent {
             resource: TqChangeResource::Task,
             id: Some("task-placeholder".to_string()),
             origin: Some("ui".to_string()),
             task_ids: Some(vec!["task-placeholder".to_string()]),
+            provider_session_ids: Some(vec![TqProviderSessionId {
+                provider: TqSessionProvider::ClaudeCode,
+                session_id: "session-placeholder".to_string(),
+            }]),
+        }),
+    )]
+    #[case::unknown_provider(
+        r#"{"resource":"agent_session","id":null,"origin":null,"taskIds":null,"providerSessionIds":[{"provider":"future_provider","sessionId":"session-placeholder"}]}"#,
+        TqEvent::Change(TqChangeEvent {
+            resource: TqChangeResource::AgentSession,
+            id: None,
+            origin: None,
+            task_ids: None,
+            provider_session_ids: Some(vec![TqProviderSessionId {
+                provider: TqSessionProvider::Unknown,
+                session_id: "session-placeholder".to_string(),
+            }]),
         }),
     )]
     #[case::unknown_resource(
@@ -287,6 +324,7 @@ mod tests {
             id: None,
             origin: None,
             task_ids: None,
+            provider_session_ids: None,
         }),
     )]
     fn parses_event_lines(#[case] line: &str, #[case] expected: TqEvent) {
@@ -321,6 +359,7 @@ mod tests {
                     id: Some("project-placeholder".to_string()),
                     origin: None,
                     task_ids: None,
+                    provider_session_ids: None,
                 })),
             ]
         );
@@ -428,6 +467,7 @@ mod tests {
                         id: Some("task-placeholder".to_string()),
                         origin: None,
                         task_ids: None,
+                        provider_session_ids: None,
                     })),
                 ],
             )

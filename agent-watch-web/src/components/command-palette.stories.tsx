@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { http, HttpResponse } from 'msw'
 
 import { CommandPalette } from '#components/command-palette'
 import type { Session } from '#types'
@@ -35,6 +36,7 @@ const sessions: Session[] = [
     ],
     repo: 'example/web-app',
     branch: 'feature/notification-rollout',
+    engine: 'claude',
     canOpenInTerminal: true,
     project: 'notification refresh',
     parent: null,
@@ -130,11 +132,28 @@ const sessions: Session[] = [
 
 const meta = {
   component: CommandPalette,
+  parameters: {
+    msw: {
+      handlers: [
+        http.get('/api/sessions/:sessionId/actions', () =>
+          HttpResponse.json({
+            message: true,
+            answerQuestion: false,
+            interrupt: false,
+            openInTerminal: true,
+            rewind: false,
+            restart: true,
+          }),
+        ),
+      ],
+    },
+  },
   args: {
     sessions,
     recentSessionIds: ['session-tests', 'session-docs'],
     onClose: () => undefined,
     onCloseSession: () => undefined,
+    onRestartSession: () => undefined,
     onOpenSession: () => undefined,
     onOpenSessionBeside: () => undefined,
     onLater: () => undefined,
@@ -162,7 +181,7 @@ export const TaskScopeShowsMatchingTasks: Story = {
 }
 
 export const BranchSearchShowsSessionActions: Story = {
-  name: 'A branch search shows its session action menu',
+  name: 'The session action menu offers immediate and when-idle restarts',
   args: {
     initialQuery: 'feature/notification-rollout',
     initialActionItemId: 'session-review',

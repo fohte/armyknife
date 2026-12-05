@@ -172,12 +172,14 @@ fn run_impl(args: &ReviewArgs, run_hook: HookRunner<'_>) -> anyhow::Result<()> {
     // If the editor was already open, exit with a distinct code so callers
     // can distinguish "already open" from "user did not approve".
     let Some(review) = review else {
+        crate::shared::run_journal::finish_exit_code(exit_code::ALREADY_OPEN);
         std::process::exit(exit_code::ALREADY_OPEN);
     };
 
     let steps_changed = review.document.frontmatter.steps != before.frontmatter.steps;
     if !review_was_approved(steps_changed, review.action_result.as_ref()) {
         eprintln!("No steps changed. Review not approved.");
+        crate::shared::run_journal::finish_exit_code(exit_code::NOT_APPROVED);
         std::process::exit(exit_code::NOT_APPROVED);
     }
 

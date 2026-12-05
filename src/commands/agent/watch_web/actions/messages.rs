@@ -1,7 +1,4 @@
-use std::{
-    path::PathBuf,
-    sync::{Arc, LazyLock},
-};
+use std::{path::PathBuf, sync::Arc};
 
 use anyhow::Result;
 use axum::Json;
@@ -16,7 +13,6 @@ use super::super::super::{
     types::{Engine, Session, SessionStatus},
 };
 use super::super::attachments;
-use super::keyed_mutex_registry::KeyedMutexRegistry;
 use super::{
     ActionState, ApiError, load_session, load_session_start_generation, resolve_sessions_dir,
     run_blocking,
@@ -24,13 +20,11 @@ use super::{
 
 pub(super) const MAX_MESSAGE_BODY_BYTES: usize = 72 * 1024 * 1024;
 
-static SESSION_ACTION_LOCKS: LazyLock<KeyedMutexRegistry<String>> =
-    LazyLock::new(KeyedMutexRegistry::default);
-
 pub(in crate::commands::agent::watch_web) async fn lock_session_action(
+    locks: &super::SessionActionLocks,
     session_id: &str,
 ) -> OwnedMutexGuard<()> {
-    SESSION_ACTION_LOCKS
+    locks
         .get_or_create(session_id.to_owned())
         .await
         .lock_owned()
@@ -63,7 +57,7 @@ pub(super) async fn send_message(
     RoutePath(id): RoutePath<String>,
     Json(request): Json<MessageRequest>,
 ) -> Result<Json<MessageSuccess>, ApiError> {
-    let _session_action_guard = lock_session_action(&id).await;
+    let _session_action_guard = lock_session_action(&state.session_action_locks, &id).await;
     let session_start_generation = load_session_start_generation(&state, &id).await?;
     let session = load_session(state.clone(), id).await?;
     if session.sweep_signaled {
@@ -91,7 +85,7 @@ pub(super) async fn send_message(
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     let session_id = session.session_id.clone();
-    let sessions_dir_for_needs_action = sessions_dir.clone();
+    let sessions_dir_for_wait = sessions_dir.clone();
     let message_id_exists = run_blocking({
         let sessions_dir = sessions_dir.clone();
         let message_id = message_id.clone();
@@ -178,19 +172,16 @@ pub(super) async fn send_message(
             return Err(error);
         }
     };
-    let session_id_for_needs_action = pending_session_id.clone();
+    let session_id_for_wait = pending_session_id.clone();
     if let Err(error) = run_blocking(move || {
-        store::clear_watch_web_until_done_needs_action_from(
-            &sessions_dir_for_needs_action,
-            &session_id_for_needs_action,
-        )
+        store::clear_watch_web_until_done_wait_from(&sessions_dir_for_wait, &session_id_for_wait)
     })
     .await
     {
         tracing::warn!(
             session_id = %pending_session_id,
             error = %error.message,
-            "failed to clear until-done needs-action state after delivering a watch-web message"
+            "failed to clear until-done wait after delivering a watch-web message"
         );
     }
     Ok(Json(MessageSuccess {

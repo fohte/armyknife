@@ -37,6 +37,7 @@ const emptyWaitPalette: AppWorkspaceProps['state']['waitPalette'] = {
   sessionTitle: '',
   sessionCategory: 'needs_action',
   sessionTask: null,
+  linkedSessionCount: 0,
   relatedCandidates: [],
   candidates: [],
   recentCandidates: [],
@@ -155,6 +156,7 @@ function WorkspaceProbe({
     workTypeNavLabels: {},
     pendingFocusSessionId: null,
     closeConfirmationSession: confirmationSession,
+    closeConfirmationChildren: [],
     discardConfirmation,
   }
   const actions: AppWorkspaceProps['actions'] = {
@@ -206,6 +208,7 @@ function WorkspaceProbe({
     openWaitPalette: noop,
     submitWaitForTargets: noop,
     dispatchSessionOperation: noop,
+    restartSession: noop,
     selectSession: noop,
     orderedSessions: sessions,
     onBack: noop,

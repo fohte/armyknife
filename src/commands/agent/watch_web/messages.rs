@@ -57,7 +57,9 @@ pub(super) use self::pending_permissions::{
 use self::questions::QuestionChoice;
 use self::questions::{QuestionPrompt, question_item_from_input};
 use self::routes::MessagesRouteState;
-pub(super) use self::routes::{RouteLoaders, routes_with_proposals_and_peer_out_messages};
+pub(super) use self::routes::{
+    PendingSessionCards, RouteLoaders, routes_with_proposals_and_peer_out_messages,
+};
 use self::withdrawal::session_ended_at;
 
 pub(in crate::commands::agent::watch_web) mod action_event;
@@ -333,7 +335,7 @@ mod tests {
         AgentFile, AgentProposal, AgentTodo, PermissionDeniedOperation, PermissionRequestData,
         ProposalResolution, TodoResolution, WatchWebPeerOutMessage, WatchWebQueuedPrompt,
     };
-    use crate::commands::agent::types::{Engine, MAIN_THREAD_AGENT_KEY, Session};
+    use crate::commands::agent::types::{Engine, MAIN_THREAD_AGENT_KEY, Session, SessionStatus};
     use crate::shared::config::Config;
 
     fn stored_session() -> Session {
@@ -2075,6 +2077,352 @@ mod tests {
                     Some("application/json".to_string()),
                     json!({"messages":[{"type":"proposal","seq":1,"title":"Sample proposal","summary":null,"options":[{"label":"Option A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Option B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":true,"resolution":"withdrawn","comment":"The decision changed."}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null})
                 ),
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn parent_messages_show_pending_cards_from_stopped_descendants_until_resolved() {
+        let created_at = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let proposal = Arc::new(Mutex::new(AgentProposal {
+            session_id: "child-session".to_string(),
+            seq: 1,
+            body: r#"{"title":"Choose a retry policy","summary":null,"options":[{"label":"Retry once","description":null,"pros":[],"cons":[],"recommended":false}]}"#.to_string(),
+            created_at,
+            answer: None,
+            resolved_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        }));
+        let child_proposal = Arc::clone(&proposal);
+        let todo_created_at = created_at;
+        let todo = Arc::new(Mutex::new(AgentTodo {
+            session_id: "child-session".to_string(),
+            seq: 2,
+            title: "Verify the retry flow".to_string(),
+            detail: Some("Check that one retry reaches fallback.".to_string()),
+            folded: false,
+            added_folded: false,
+            created_at: todo_created_at,
+            completed_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        }));
+        let child_todo = Arc::clone(&todo);
+        let mut child = stored_session();
+        child.session_id = "child-session".to_string();
+        child.label = Some("Update retry strategy".to_string());
+        child.status = SessionStatus::Stopped;
+        child.ancestor_session_ids = vec!["fixture-session".to_string()];
+        let router = routes_with_proposals_and_peer_out_messages(
+            |id| Ok((id == "fixture-session").then(stored_session)),
+            |_| Ok(None),
+            RouteLoaders::new(
+                |_| Ok(Vec::new()),
+                |_| Ok(Vec::new()),
+                |_, _| Ok(()),
+                move |id| {
+                    let proposals = match id {
+                        "child-session" => vec![child_proposal.lock().unwrap().clone()],
+                        _ => Vec::new(),
+                    };
+                    Ok(proposals)
+                },
+            )
+            .with_todo_loader(move |id| {
+                Ok((id == "child-session")
+                    .then(|| child_todo.lock().unwrap().clone())
+                    .into_iter()
+                    .collect())
+            })
+            .with_session_list_loader(move || Ok(vec![stored_session(), child.clone()])),
+        );
+
+        let pending = message_response(&router).await;
+        proposal.lock().unwrap().resolved_at = Some(created_at);
+        proposal.lock().unwrap().answer = Some(r#"{"choice":0,"comment":null}"#.to_string());
+        let resolved = message_response(&router).await;
+        proposal.lock().unwrap().answer = None;
+        proposal.lock().unwrap().resolution = Some(ProposalResolution::Withdrawn);
+        proposal.lock().unwrap().comment = Some("No longer needed.".to_string());
+        let withdrawn = message_response(&router).await;
+        todo.lock().unwrap().completed_at = Some(created_at);
+        let completed = message_response(&router).await;
+
+        assert_eq!(
+            (pending, resolved, withdrawn, completed),
+            (
+                (
+                    StatusCode::OK,
+                    Some("application/json".to_string()),
+                    json!({
+                        "messages": [],
+                        "pendingDescendantCards": [{
+                            "sessionId": "child-session",
+                            "sessionTitle": "Update retry strategy",
+                            "item": {
+                                "type": "proposal",
+                                "seq": 1,
+                                "title": "Choose a retry policy",
+                                "summary": null,
+                                "options": [{
+                                    "label": "Retry once",
+                                    "description": null,
+                                    "pros": [],
+                                    "cons": [],
+                                    "recommended": false
+                                }],
+                                "answer": null,
+                                "resolved": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }, {
+                            "sessionId": "child-session",
+                            "sessionTitle": "Update retry strategy",
+                            "item": {
+                                "type": "todo",
+                                "seq": 2,
+                                "title": "Verify the retry flow",
+                                "detail": "Check that one retry reaches fallback.",
+                                "completed": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }],
+                        "backgroundTasks": [],
+                        "start": 0,
+                        "total": 0,
+                        "hasUnansweredProposal": false,
+                        "activeQuestionIndex": null
+                    })
+                ),
+                (
+                    StatusCode::OK,
+                    Some("application/json".to_string()),
+                    json!({
+                        "messages": [],
+                        "pendingDescendantCards": [{
+                            "sessionId": "child-session",
+                            "sessionTitle": "Update retry strategy",
+                            "item": {
+                                "type": "todo",
+                                "seq": 2,
+                                "title": "Verify the retry flow",
+                                "detail": "Check that one retry reaches fallback.",
+                                "completed": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }],
+                        "backgroundTasks": [],
+                        "start": 0,
+                        "total": 0,
+                        "hasUnansweredProposal": false,
+                        "activeQuestionIndex": null
+                    })
+                ),
+                (
+                    StatusCode::OK,
+                    Some("application/json".to_string()),
+                    json!({
+                        "messages": [],
+                        "pendingDescendantCards": [{
+                            "sessionId": "child-session",
+                            "sessionTitle": "Update retry strategy",
+                            "item": {
+                                "type": "todo",
+                                "seq": 2,
+                                "title": "Verify the retry flow",
+                                "detail": "Check that one retry reaches fallback.",
+                                "completed": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }],
+                        "backgroundTasks": [],
+                        "start": 0,
+                        "total": 0,
+                        "hasUnansweredProposal": false,
+                        "activeQuestionIndex": null
+                    })
+                ),
+                (
+                    StatusCode::OK,
+                    Some("application/json".to_string()),
+                    json!({
+                        "messages": [],
+                        "backgroundTasks": [],
+                        "start": 0,
+                        "total": 0,
+                        "hasUnansweredProposal": false,
+                        "activeQuestionIndex": null
+                    })
+                ),
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn descendant_card_load_failure_does_not_hide_parent_messages() {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = directory.path().join("parent.jsonl");
+        std::fs::write(
+            &transcript_path,
+            br#"{"type":"assistant","message":{"content":[{"type":"text","text":"Parent conversation remains visible."}]}}"#,
+        )
+        .unwrap();
+        let mut parent = stored_session();
+        parent.transcript_path = Some(transcript_path);
+        let mut child = stored_session();
+        child.session_id = "child-session".to_string();
+        child.ancestor_session_ids = vec!["fixture-session".to_string()];
+        let parent_for_lookup = parent.clone();
+        let parent_for_list = parent.clone();
+        let router = routes_with_proposals_and_peer_out_messages(
+            move |id| Ok((id == "fixture-session").then(|| parent_for_lookup.clone())),
+            |_| Ok(None),
+            RouteLoaders::new(
+                |_| Ok(Vec::new()),
+                |_| Ok(Vec::new()),
+                |_, _| Ok(()),
+                |id| {
+                    if id == "child-session" {
+                        anyhow::bail!("proposal store unavailable");
+                    }
+                    Ok(Vec::new())
+                },
+            )
+            .with_session_list_loader(move || Ok(vec![parent_for_list.clone(), child.clone()])),
+        );
+
+        assert_eq!(
+            message_response(&router).await,
+            (
+                StatusCode::OK,
+                Some("application/json".to_string()),
+                json!({
+                    "messages": [{
+                        "type": "assistant",
+                        "text": "Parent conversation remains visible."
+                    }],
+                    "backgroundTasks": [],
+                    "start": 0,
+                    "total": 1,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null
+                })
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn parent_messages_include_pending_cards_from_ended_descendants() {
+        let created_at = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let proposal = AgentProposal {
+            session_id: "ended-child-session".to_string(),
+            seq: 4,
+            body: r#"{"title":"Review the final report","summary":null,"options":[{"label":"Share","description":null,"pros":[],"cons":[],"recommended":false}]}"#.to_string(),
+            created_at,
+            answer: None,
+            resolved_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        };
+        let todo = AgentTodo {
+            session_id: "ended-child-session".to_string(),
+            seq: 5,
+            title: "Check the final report".to_string(),
+            detail: Some("Verify the summary before sharing it.".to_string()),
+            folded: false,
+            added_folded: false,
+            created_at,
+            completed_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        };
+        let mut ended_child = stored_session();
+        ended_child.session_id = "ended-child-session".to_string();
+        ended_child.label = Some("Prepare the final report".to_string());
+        ended_child.status = SessionStatus::Ended;
+        ended_child.ancestor_session_ids = vec!["fixture-session".to_string()];
+        let router = routes_with_proposals_and_peer_out_messages(
+            |id| Ok((id == "fixture-session").then(stored_session)),
+            |_| Ok(None),
+            RouteLoaders::new(
+                |_| Ok(Vec::new()),
+                |_| Ok(Vec::new()),
+                |_, _| Ok(()),
+                move |id| {
+                    Ok((id == "ended-child-session")
+                        .then(|| proposal.clone())
+                        .into_iter()
+                        .collect())
+                },
+            )
+            .with_todo_loader(move |id| {
+                Ok((id == "ended-child-session")
+                    .then(|| todo.clone())
+                    .into_iter()
+                    .collect())
+            })
+            .with_session_list_loader(move || Ok(vec![stored_session(), ended_child.clone()])),
+        );
+
+        assert_eq!(
+            message_response(&router).await,
+            (
+                StatusCode::OK,
+                Some("application/json".to_string()),
+                json!({
+                    "messages": [],
+                    "pendingDescendantCards": [{
+                            "sessionId": "ended-child-session",
+                            "sessionTitle": "Prepare the final report",
+                            "item": {
+                                "type": "proposal",
+                                "seq": 4,
+                                "title": "Review the final report",
+                                "summary": null,
+                                "options": [{
+                                    "label": "Share",
+                                    "description": null,
+                                    "pros": [],
+                                    "cons": [],
+                                    "recommended": false
+                                }],
+                                "answer": null,
+                                "resolved": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }, {
+                        "sessionId": "ended-child-session",
+                        "sessionTitle": "Prepare the final report",
+                        "item": {
+                            "type": "todo",
+                            "seq": 5,
+                            "title": "Check the final report",
+                            "detail": "Verify the summary before sharing it.",
+                            "completed": false,
+                            "resolution": null,
+                            "comment": null
+                        }
+                    }],
+                    "backgroundTasks": [],
+                    "start": 0,
+                    "total": 0,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null
+                })
             ),
         );
     }

@@ -11,6 +11,10 @@ use crate::commands::agent::file_attachment_support::{
 };
 use crate::commands::agent::watch_web::image_attachments::MAX_IMAGES_PER_MESSAGE;
 
+mod descendant_cards;
+
+use descendant_cards::attach_descendant_cards_with_storage_root;
+
 const MAX_MESSAGE_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
 
 pub(super) fn attach(session_id: &str, conversation: &mut super::ConversationResponse) {
@@ -91,6 +95,13 @@ fn attach_with_storage_root(
             .message_image_sources
             .insert(conversation.start + message_index, sources);
     }
+}
+
+pub(super) fn attach_descendant_cards(cards: &mut [super::messages_api::PendingDescendantCard]) {
+    let storage_root = storage_root()
+        .map_err(|error| tracing::warn!(%error, "failed to locate descendant card image storage"))
+        .ok();
+    attach_descendant_cards_with_storage_root(cards, storage_root.as_deref());
 }
 
 fn attach_unavailable_images(conversation: &mut super::ConversationResponse) {
@@ -493,10 +504,12 @@ mod tests {
     use crate::commands::agent::proposal::{ProposalAnswer, ProposalOption};
 
     use super::{
-        MAX_AGENT_FILE_BYTES, MAX_IMAGES_PER_MESSAGE, attach_with_storage_root,
-        attach_with_storage_root_result, image_key, legacy_image_key, markdown_image_paths,
+        MAX_AGENT_FILE_BYTES, MAX_IMAGES_PER_MESSAGE, attach_descendant_cards_with_storage_root,
+        attach_with_storage_root, attach_with_storage_root_result, image_key, legacy_image_key,
+        markdown_image_paths,
     };
     use crate::commands::agent::file::{self, remove_session_storage};
+    use crate::commands::agent::watch_web::messages::messages_api::PendingDescendantCard;
     use crate::commands::agent::watch_web::messages::{ChatItem, ConversationResponse};
 
     const PNG_HEADER: &[u8] = &[137, 80, 78, 71, 13, 10, 26, 10];
@@ -738,6 +751,101 @@ mod tests {
                 true,
                 true,
                 (Some((original, "image/png")), Some((updated, "image/png"))),
+            ),
+        );
+    }
+
+    #[rstest]
+    fn attaches_descendant_card_images_using_the_child_identity(
+        image_directories: (TempDir, TempDir),
+    ) {
+        let (sources, storage) = image_directories;
+        let parent_path = image_file(&sources, "parent.png", 8);
+        let child_path = image_file(&sources, "child.png", 8);
+        let parent_path_text = parent_path.display().to_string();
+        let child_path_text = child_path.display().to_string();
+        let mut parent_conversation =
+            conversation(format!("Parent image ![](<{parent_path_text}>)"));
+        attach_with_storage_root("parent-session", &mut parent_conversation, storage.path());
+
+        let proposal = proposal(
+            4,
+            Some(format!("Child proposal ![](<{child_path_text}>)")),
+            None,
+            None,
+        );
+        let todo = todo(
+            8,
+            Some(format!("Child todo ![](<{child_path_text}>)")),
+            None,
+        );
+        let proposal_key = image_key("child-session", &proposal, &child_path_text).unwrap();
+        let todo_key = image_key("child-session", &todo, &child_path_text).unwrap();
+        let parent_key = image_key(
+            "parent-session",
+            &parent_conversation.messages[0],
+            &parent_path_text,
+        )
+        .unwrap();
+        let mut cards = vec![
+            PendingDescendantCard::new(
+                "child-session".to_owned(),
+                "Child session".to_owned(),
+                proposal,
+            ),
+            PendingDescendantCard::new(
+                "child-session".to_owned(),
+                "Child session".to_owned(),
+                todo,
+            ),
+        ];
+
+        attach_descendant_cards_with_storage_root(&mut cards, Some(storage.path()));
+
+        let expected_card_sources = vec![
+            BTreeMap::from([(
+                child_path_text.clone(),
+                Some(format!(
+                    "/api/sessions/child-session/answer-images/{proposal_key}"
+                )),
+            )]),
+            BTreeMap::from([(
+                child_path_text.clone(),
+                Some(format!(
+                    "/api/sessions/child-session/answer-images/{todo_key}"
+                )),
+            )]),
+        ];
+        let expected_parent_sources = BTreeMap::from([(
+            0,
+            BTreeMap::from([(
+                parent_path_text.clone(),
+                Some(format!(
+                    "/api/sessions/parent-session/answer-images/{parent_key}"
+                )),
+            )]),
+        )]);
+        let snapshots = vec![
+            super::read_snapshot(storage.path(), "child-session", &proposal_key).unwrap(),
+            super::read_snapshot(storage.path(), "child-session", &todo_key).unwrap(),
+        ];
+
+        assert_eq!(
+            (
+                cards
+                    .iter()
+                    .map(|card| card.image_sources.clone())
+                    .collect::<Vec<_>>(),
+                parent_conversation.message_image_sources,
+                snapshots,
+            ),
+            (
+                expected_card_sources,
+                expected_parent_sources,
+                vec![
+                    Some((PNG_HEADER.to_vec(), "image/png")),
+                    Some((PNG_HEADER.to_vec(), "image/png")),
+                ],
             ),
         );
     }

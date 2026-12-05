@@ -10,6 +10,7 @@ import {
 import { withThemeByClassName } from '@storybook/addon-themes'
 import type { Preview } from '@storybook/react-vite'
 import { setupWorker } from 'msw/browser'
+import { HttpNetworkFrame } from 'msw/experimental'
 import { mswLoader } from 'msw-storybook-addon/csf3'
 
 configureUnhandledApiRequestCheck({ pathPrefixes: ['/api/'] })
@@ -34,9 +35,12 @@ const preview: Preview = {
     mswLoader(async () => {
       const worker = setupWorker()
       await worker.start({
-        onUnhandledRequest: (request, print) => {
-          if (reportUnhandledApiRequest(request.url)) {
-            print.error()
+        onUnhandledFrame: ({ frame, defaults }) => {
+          if (
+            frame instanceof HttpNetworkFrame &&
+            reportUnhandledApiRequest(frame.data.request.url)
+          ) {
+            defaults.error()
           }
         },
       })

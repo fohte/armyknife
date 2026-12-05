@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::client::GitHubClient;
@@ -34,6 +35,9 @@ pub struct PrInfo {
     pub title: String,
     pub state: PrState,
     pub url: String,
+    /// GitHub's merge time, used to compare with persisted agent status timestamps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_at: Option<DateTime<Utc>>,
 }
 
 /// Information returned when GitHub creates a pull request.
@@ -264,6 +268,7 @@ fn pr_info_from_response(pr: PrResponse) -> PrInfo {
         title: pr.title.unwrap_or_default(),
         state,
         url: pr.html_url.unwrap_or_default(),
+        merged_at: parse_merge_time(pr.merged_at.as_deref()),
     }
 }
 
@@ -503,7 +508,14 @@ fn parse_pr_node(node: &serde_json::Value) -> Option<PrInfo> {
         title,
         state,
         url,
+        merged_at: parse_merge_time(merged_at),
     })
+}
+
+fn parse_merge_time(value: Option<&str>) -> Option<DateTime<Utc>> {
+    value
+        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+        .map(|value| value.with_timezone(&Utc))
 }
 
 pub(super) fn parse_pr_progress_node(node: &serde_json::Value) -> Option<PrProgressInfo> {
@@ -539,6 +551,7 @@ pub(super) fn parse_pr_progress_node(node: &serde_json::Value) -> Option<PrProgr
 mod tests {
     use std::collections::HashMap;
 
+    use chrono::{DateTime, Utc};
     use rstest::rstest;
     use serde_json::json;
 
@@ -546,6 +559,12 @@ mod tests {
         BranchPrQuery, PrBodyClient, PrCiState, PrHeadInfo, PrInfo, PrProgressInfo, PrState,
         UpdatePrBodyParams, parse_pr_node, parse_pr_progress_node,
     };
+
+    fn expected_timestamp(value: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(value)
+            .expect("test timestamp should be valid")
+            .with_timezone(&Utc)
+    }
 
     #[tokio::test]
     async fn batch_lookup_requests_and_returns_pull_request_title() {
@@ -579,6 +598,7 @@ mod tests {
                     title: "A merged change".to_string(),
                     state: PrState::Merged,
                     url: "https://github.com/owner/repo/pull/42".to_string(),
+                    merged_at: Some(expected_timestamp("2025-01-01T00:00:00Z")),
                 }),
             )]),
         );
@@ -625,6 +645,7 @@ mod tests {
                         title: "Example change".to_string(),
                         state: PrState::Open,
                         url: "https://github.com/example-org/example-project/pull/7".to_string(),
+                        merged_at: None,
                     },
                     ci_state: PrCiState::InProgress,
                     head_sha: Some("head-sha".to_string()),
@@ -671,6 +692,7 @@ mod tests {
                             title: "Sample change".to_string(),
                             state: PrState::Open,
                             url: "https://github.com/sample-owner/sample-repo/pull/31".to_string(),
+                            merged_at: None,
                         },
                         head_sha: Some("sample-head-sha".to_string()),
                     }),
@@ -746,6 +768,7 @@ mod tests {
             title: "A merged change".to_string(),
             state: PrState::Merged,
             url: "https://github.com/owner/repo/pull/42".to_string(),
+            merged_at: Some(expected_timestamp("2026-10-04T00:00:00Z")),
         }),
     )]
     #[case::closed_unmerged(
@@ -761,6 +784,7 @@ mod tests {
             title: "A closed change".to_string(),
             state: PrState::Closed,
             url: "https://github.com/owner/repo/pull/43".to_string(),
+            merged_at: None,
         }),
     )]
     fn parses_pull_request_title_and_state(
@@ -801,6 +825,7 @@ mod tests {
                     title: "Example change".to_string(),
                     state: PrState::Open,
                     url: "https://github.com/example-org/example-project/pull/7".to_string(),
+                    merged_at: None,
                 },
                 ci_state: expected,
                 head_sha: Some("head-sha".to_string()),

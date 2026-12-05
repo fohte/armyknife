@@ -21,7 +21,7 @@ import { useSessionHistory } from '#session-history'
 import { SessionOperationProvider } from '#session-operation-context'
 import type { Session } from '#types'
 import { useAppInboxRowSelection } from '#use-app-inbox-row-selection'
-import { useAppSavedViewNavigation } from '#use-app-saved-view-navigation'
+import { useAppNavigationActions } from '#use-app-navigation-actions'
 import { useAppSessionClose } from '#use-app-session-close'
 import { useAppSessionFeed } from '#use-app-session-feed'
 import { useAppSessionNavigationEffects } from '#use-app-session-navigation-effects'
@@ -194,6 +194,7 @@ function AppContent() {
     openMessageInInbox,
     openTodaySession,
     focusSession,
+    restartSession,
     pendingFocusSessionId,
     closeDoneSessions,
     toggleToday,
@@ -223,6 +224,7 @@ function AppContent() {
 
   const {
     confirmationSession: closeConfirmationSession,
+    confirmationChildren: closeConfirmationChildren,
     discardConfirmation,
     requestCloseSession,
     cancelCloseConfirmation,
@@ -275,38 +277,26 @@ function AppContent() {
       sessionsLoaded: loaded,
       navigate,
     })
-  const closeMobileNav = useCallback(() => {
-    setMobileNavOpen(false)
-  }, [])
-  const { selectInboxSavedView, selectSavedViewFromNavigation } =
-    useAppSavedViewNavigation({
-      closeMobileNav,
-      isMobile,
-      navigate,
-      savedViews,
-      setInboxFilterQuery,
-    })
+  const {
+    closeMobileNav,
+    openMobilePalette,
+    openSessionFromNavigation,
+    openMessageFromNavigation,
+    selectInboxSavedView,
+    selectSavedViewFromNavigation,
+  } = useAppNavigationActions({
+    isMobile,
+    navigate,
+    savedViews,
+    setCommandPaletteOpen,
+    setInboxFilterQuery,
+    setMobileNavOpen,
+    openSessionInInbox,
+    openMessageInInbox,
+  })
   useEffect(() => {
     if (!isMobile || showMobileConversation) closeMobileNav()
   }, [closeMobileNav, isMobile, showMobileConversation])
-  const openMobilePalette = useCallback(() => {
-    closeMobileNav()
-    setCommandPaletteOpen(true)
-  }, [closeMobileNav])
-  const openSessionFromNavigation = useCallback(
-    (id: string) => {
-      closeMobileNav()
-      openSessionInInbox(id)
-    },
-    [closeMobileNav, openSessionInInbox],
-  )
-  const openMessageFromNavigation = useCallback(
-    (sessionId: string, messageId: string) => {
-      closeMobileNav()
-      openMessageInInbox(sessionId, messageId)
-    },
-    [closeMobileNav, openMessageInInbox],
-  )
   const {
     pendingLaunch,
     start: startSessionLaunch,
@@ -426,6 +416,7 @@ function AppContent() {
           workTypeNavLabels,
           pendingFocusSessionId,
           closeConfirmationSession,
+          closeConfirmationChildren,
           discardConfirmation,
         }}
         updateNoticeVersion={
@@ -480,6 +471,9 @@ function AppContent() {
           openWaitPalette,
           submitWaitForTargets,
           dispatchSessionOperation,
+          restartSession: (sessionId, mode) => {
+            void restartSession(sessionId, mode)
+          },
           selectSession,
           orderedSessions,
           onBack: backToInbox,

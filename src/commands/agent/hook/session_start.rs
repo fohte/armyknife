@@ -3,7 +3,29 @@ use std::io::Write;
 use anyhow::Result;
 
 use super::stop;
-use crate::commands::agent::types::{Engine, HookEvent};
+use crate::commands::agent::types::{BG_RUN_PENDING_TASK_MARKER, Engine, HookEvent, Session};
+
+pub(super) fn clear_pending_tasks_for_new_process(
+    session: &mut Session,
+    engine: Engine,
+    source: Option<&str>,
+) -> bool {
+    if engine != Engine::Claude || !matches!(source, Some("startup" | "resume")) {
+        return false;
+    }
+
+    let had_claude_tasks = session
+        .pending_bg_task_ids
+        .iter()
+        .any(|task_id| task_id.as_str() != BG_RUN_PENDING_TASK_MARKER)
+        || !session.pending_agent_task_ids.is_empty();
+    // The detached armyknife run outlives Claude and is tracked separately.
+    session
+        .pending_bg_task_ids
+        .retain(|task_id| task_id.as_str() == BG_RUN_PENDING_TASK_MARKER);
+    session.pending_agent_task_ids.clear();
+    had_claude_tasks
+}
 
 pub(super) fn write_hook_response(
     event: HookEvent,

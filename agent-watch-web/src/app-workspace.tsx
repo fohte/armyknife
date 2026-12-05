@@ -296,6 +296,9 @@ export function AppWorkspace({
               actions.setCommandPaletteOpen(false)
               actions.requestCloseSession(id)
             }}
+            onRestartSession={(operation) => {
+              actions.restartSession(operation.sessionId, operation.mode)
+            }}
             onOpenInTerminal={(id) => {
               void actions.focusSession(id)
             }}
@@ -334,6 +337,7 @@ export function AppWorkspace({
             sessions={state.sessions}
             workTypeNavLabels={state.workTypeNavLabels}
             pendingFocusSessionId={state.pendingFocusSessionId}
+            mobile={state.isMobile}
           />
         ) : null}
         {state.newSessionMode === 'palette' ? (
@@ -351,6 +355,7 @@ export function AppWorkspace({
         <AppWorkspaceSessionConfirmations
           isMobile={state.isMobile}
           closeConfirmationSession={closeConfirmationSession}
+          closeConfirmationChildren={state.closeConfirmationChildren}
           discardConfirmation={state.discardConfirmation}
           onCancelClose={actions.cancelCloseConfirmation}
           onConfirmClose={actions.confirmCloseSession}

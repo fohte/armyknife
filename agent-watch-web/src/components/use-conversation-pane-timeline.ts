@@ -1,3 +1,5 @@
+import { useMemo } from 'react'
+
 import type { AsyncAction } from '#async-action-feedback'
 import { createConversationTimelineGroups } from '#components/conversation-pane-timeline-messages'
 import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
@@ -58,7 +60,26 @@ export function useConversationPaneTimeline({
     onCommandStarted,
     onRefresh = () => Promise.resolve(),
     onSelectSession,
+    pendingDescendantCards = [],
   } = viewProps
+  const descendantMessages = useMemo(
+    () =>
+      pendingDescendantCards.map(({ item, sessionId, sessionTitle }) => ({
+        ...item,
+        sourceSession: { id: sessionId, title: sessionTitle },
+      })),
+    [pendingDescendantCards],
+  )
+  const descendantMessageImageSources = useMemo(
+    () =>
+      Object.fromEntries(
+        pendingDescendantCards.map(({ imageSources }, index) => [
+          String(index),
+          imageSources ?? {},
+        ]),
+      ),
+    [pendingDescendantCards],
+  )
   const messagePages = useConversationPaneMessagePages({
     sessionId: session.id,
     sessionTitle: session.title,
@@ -87,6 +108,13 @@ export function useConversationPaneTimeline({
       messages,
       start,
       ...(messageImageSources === undefined ? {} : { messageImageSources }),
+    },
+    trailing: {
+      messages: descendantMessages,
+      start: 0,
+      ...(pendingDescendantCards.length === 0
+        ? {}
+        : { messageImageSources: descendantMessageImageSources }),
     },
     newer: {
       messages: newerMessages,
@@ -158,6 +186,7 @@ export function useConversationPaneTimeline({
     newerTimelineMessages: timelineGroups.newer,
     statusBandState,
     timelineActions,
+    descendantTimelineMessages: messagePages.trailing.elements,
     timelineStart: linkedWindow ? linkedWindowStart : start,
   }
 }

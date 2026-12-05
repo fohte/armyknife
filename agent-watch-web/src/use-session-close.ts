@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from 'react'
 import { type AsyncAction, useAsyncActionStarter } from '#async-action-feedback'
 import { useSessionConversationCache } from '#components/session-conversation-cache'
 import { clearSessionAttachments } from '#components/use-composer-message'
+import { isLivingDirectChildOf } from '#session-child-state'
 import type { CloseWorktreeChecks } from '#session-operation-types'
 import {
   type SessionOperation,
@@ -25,6 +26,7 @@ type DiscardConfirmationSnapshot = {
   sourceActionId: number
   sessionId: string
   sessionName: string
+  closeChildren: boolean | undefined
   checks: CloseWorktreeChecks
   previousChecks?: CloseWorktreeChecks
 }
@@ -161,9 +163,15 @@ export function useSessionClose({
   const confirmationSession = sessions.find(
     (session) => session.id === confirmationSessionId,
   )
+  const confirmationChildren =
+    confirmationSession === undefined
+      ? []
+      : sessions.filter((candidate) =>
+          isLivingDirectChildOf(candidate, confirmationSession.id),
+        )
 
   const closeNonDoneSession = useCallback(
-    (sessionId: string, keepWorktree: boolean) => {
+    (sessionId: string, keepWorktree: boolean, closeChildren?: boolean) => {
       const session = sessions.find((candidate) => candidate.id === sessionId)
       if (session === undefined) return
       startAsyncAction({
@@ -177,6 +185,7 @@ export function useSessionClose({
             sessionId,
             keepWorktree,
             stopAndClose: true,
+            ...(closeChildren === undefined ? {} : { closeChildren }),
           }).then((result) =>
             result.match(
               () => {
@@ -197,7 +206,7 @@ export function useSessionClose({
             ),
           ),
         onCloseKeepWorktree: () => {
-          closeNonDoneSession(sessionId, true)
+          closeNonDoneSession(sessionId, true, closeChildren)
         },
         onDiscardChanges: (action) => {
           if (
@@ -211,6 +220,7 @@ export function useSessionClose({
             sourceActionId: action.id,
             sessionId: action.sessionId,
             sessionName: action.sessionTitle,
+            closeChildren,
             checks: action.checks,
           })
         },
@@ -235,7 +245,10 @@ export function useSessionClose({
         (candidate) => candidate.id === sessionId,
       )
       if (session === undefined) return
-      if (session.category === 'done') {
+      const hasLivingChildren = sessionsRef.current.some((candidate) =>
+        isLivingDirectChildOf(candidate, session.id),
+      )
+      if (session.category === 'done' && !hasLivingChildren) {
         closeDoneSession(sessionId)
       } else {
         setConfirmationSessionId(sessionId)
@@ -249,9 +262,9 @@ export function useSessionClose({
   }, [])
 
   const confirmCloseSession = useCallback(
-    (sessionId: string) => {
+    (sessionId: string, closeChildren: boolean) => {
       setConfirmationSessionId(null)
-      closeNonDoneSession(sessionId, false)
+      closeNonDoneSession(sessionId, false, closeChildren)
     },
     [closeNonDoneSession],
   )
@@ -275,6 +288,9 @@ export function useSessionClose({
           sessionId: snapshot.sessionId,
           keepWorktree: false,
           stopAndClose: true,
+          ...(snapshot.closeChildren === undefined
+            ? {}
+            : { closeChildren: snapshot.closeChildren }),
           discard: discardPayload(snapshot.checks),
         }).then((result) =>
           result.match(
@@ -318,7 +334,7 @@ export function useSessionClose({
           ),
         ),
       onCloseKeepWorktree: () => {
-        closeNonDoneSession(snapshot.sessionId, true)
+        closeNonDoneSession(snapshot.sessionId, true, snapshot.closeChildren)
       },
       onOpenInTerminal: () => {
         openInTerminal(snapshot.sessionId)
@@ -335,6 +351,7 @@ export function useSessionClose({
           sourceActionId: action.id,
           sessionId: action.sessionId,
           sessionName: action.sessionTitle,
+          closeChildren: snapshot.closeChildren,
           checks: action.checks,
           previousChecks: snapshot.checks,
         })
@@ -355,6 +372,7 @@ export function useSessionClose({
 
   return {
     confirmationSession,
+    confirmationChildren,
     discardConfirmation,
     requestCloseSession,
     cancelCloseConfirmation,

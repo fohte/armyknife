@@ -582,6 +582,11 @@ const invalidSessionCases: {
 }[] = [
   { name: 'a non-boolean paused state', overrides: { isPaused: 'true' } },
   { name: 'a non-boolean ended state', overrides: { isEnded: 'true' } },
+  { name: 'a non-boolean closed state', overrides: { isClosed: 'true' } },
+  {
+    name: 'a non-boolean sweep-signaled state',
+    overrides: { isSweepSignaled: 'true' },
+  },
   {
     name: 'an inherited vibe state without an ancestor ID',
     overrides: { isPaused: false, vibeMode: { mode: 'inherited' } },

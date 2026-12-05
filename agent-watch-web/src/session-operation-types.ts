@@ -45,11 +45,18 @@ export type SessionOperation =
       sessionId: string
       keepWorktree: boolean
       stopAndClose?: boolean
+      closeChildren?: boolean
       discard?: ConfirmedDiscard
     }
   | { type: 'focus'; sessionId: string }
   | { type: 'resume'; sessionId: string }
   | { type: 'resume_retry'; sessionId: string }
+  | {
+      type: 'restart'
+      sessionId: string
+      mode?: 'immediate' | 'whenIdle'
+    }
+  | { type: 'restart_cancel'; sessionId: string }
   | { type: 'interrupt'; sessionId: string }
   | { type: 'vibe'; sessionId: string; enabled: boolean }
   | { type: 'title'; sessionId: string; title: string }
@@ -144,7 +151,7 @@ export type SessionOperation =
 
 export type CloseChangeStatus = 'M' | 'A' | 'D' | 'R' | '??'
 
-export type ConfirmedDiscard = {
+type ConfirmedDiscard = {
   path: string
   branch: string | null
   changes: { status: CloseChangeStatus; path: string }[]

@@ -78,7 +78,28 @@
 }
 
 .chat-todo-heading h2 {
+  min-width: 0;
+  flex: 1;
   margin: 0;
+}
+
+.chat-todo-card .chat-todo-descendant-heading,
+.chat-todo-card--folded .chat-todo-descendant-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  line-height: 1.4;
+}
+
+.chat-todo-card .chat-todo-descendant-heading .conversation-parent,
+.chat-todo-card .chat-todo-descendant-heading .mobile-conversation-parent {
+  color: var(--aw-text-muted);
+  font-size: inherit;
+}
+
+.chat-todo-card--folded .chat-todo-heading {
+  padding: 8px 14px 0;
 }
 
 .chat-todo-fold-button {
@@ -192,6 +213,11 @@
 
   .chat-todo-heading {
     min-height: 24px;
+  }
+
+  .chat-todo-card:not(.chat-todo-card--folded) .chat-todo-heading {
+    margin-right: -10px;
+    padding-right: 10px;
   }
 
   .chat-todo-fold-button {

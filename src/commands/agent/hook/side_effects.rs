@@ -58,8 +58,8 @@ impl PaneBindingOperations for LivePaneBindingOperations {
 }
 
 /// Controls which side effects `process_hook_event_impl` executes.
-/// Production code uses `SideEffects::all()`; tests use `SideEffects::none()`
-/// to avoid external commands and the shared background-task registry.
+/// Production hooks use `SideEffects::all()`; diagnostics and tests use
+/// `SideEffects::none()` to avoid external commands and shared state.
 pub(super) struct SideEffects {
     /// Call tmux commands (get_pane_info_by_pid, set_pane_option, refresh_status)
     pub(super) tmux: bool,
@@ -154,7 +154,6 @@ impl SideEffects {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn none() -> Self {
         Self {
             tmux: false,
@@ -167,13 +166,21 @@ impl SideEffects {
             track_bg_run_tasks: false,
             redeliver_bg_notifications: false,
             pane_binding: None,
+            #[cfg(test)]
             removed_notification_groups: None,
+            #[cfg(test)]
             tmux_sync_calls: None,
+            #[cfg(test)]
             tq_archive_calls: None,
+            #[cfg(test)]
             notification_calls: None,
+            #[cfg(test)]
             auto_compact_calls: None,
+            #[cfg(test)]
             transcript_slim_calls: None,
+            #[cfg(test)]
             title_generation_calls: None,
+            #[cfg(test)]
             redelivery_calls: None,
         }
     }

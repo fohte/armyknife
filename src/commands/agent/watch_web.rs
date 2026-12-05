@@ -21,15 +21,18 @@ mod rewind;
 mod security;
 mod session_enrichment;
 mod session_id;
+mod session_restart;
 mod session_state;
 mod session_store_watcher;
 mod sessions;
+mod shutdown_signal;
 mod stale_session_cleanup;
 mod until_done;
 mod usage;
 mod web_ui_proxy;
 mod web_ui_relays;
 
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -154,6 +157,7 @@ pub(super) struct EnrichmentUpdates {
 struct SessionStoreWatch {
     events: tokio::sync::broadcast::Receiver<()>,
     available: bool,
+    sessions_dir: Option<std::path::PathBuf>,
 }
 
 trait TqEventReceiver: Send {
@@ -179,6 +183,7 @@ async fn forward_tq_events<E: TqEventReceiver + 'static>(
     cache: SessionEnrichmentCache,
     session_store_events: broadcast::Receiver<()>,
     resume_pending: actions::PendingSessionResumes,
+    session_action_locks: actions::SessionActionLocks,
 ) {
     let runtime = actions::live_until_done_runtime();
     forward_tq_events_with_handler(
@@ -187,11 +192,18 @@ async fn forward_tq_events<E: TqEventReceiver + 'static>(
         cache,
         session_store_events,
         resume_pending,
-        move |cache, session_store_events, resume_pending| {
+        session_action_locks,
+        move |cache, session_store_events, resume_pending, session_action_locks| {
             let runtime = Arc::clone(&runtime);
             async move {
-                until_done::handle_waits(&cache, session_store_events, resume_pending, runtime)
-                    .await;
+                until_done::handle_waits(
+                    &cache,
+                    session_store_events,
+                    resume_pending,
+                    runtime,
+                    session_action_locks,
+                )
+                .await;
             }
         },
     )
@@ -204,10 +216,16 @@ async fn forward_tq_events_with_handler<E, H, Fut>(
     cache: SessionEnrichmentCache,
     mut session_store_events: broadcast::Receiver<()>,
     resume_pending: actions::PendingSessionResumes,
+    session_action_locks: actions::SessionActionLocks,
     handle_waits: H,
 ) where
     E: TqEventReceiver + 'static,
-    H: Fn(SessionEnrichmentCache, broadcast::Receiver<()>, actions::PendingSessionResumes) -> Fut
+    H: Fn(
+            SessionEnrichmentCache,
+            broadcast::Receiver<()>,
+            actions::PendingSessionResumes,
+            actions::SessionActionLocks,
+        ) -> Fut
         + Clone
         + Send
         + Sync
@@ -221,12 +239,14 @@ async fn forward_tq_events_with_handler<E, H, Fut>(
     let until_done_cache = cache.clone();
     let until_done_session_events = session_store_events.resubscribe();
     let until_done_resume_pending = resume_pending;
+    let until_done_session_action_locks = session_action_locks;
     let _until_done_worker = tokio::spawn(async move {
         while until_done_wakeups.recv().await.is_some() {
             handle_waits.clone()(
                 until_done_cache.clone(),
                 until_done_session_events.resubscribe(),
                 until_done_resume_pending.clone(),
+                until_done_session_action_locks.clone(),
             )
             .await;
         }
@@ -298,14 +318,17 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
     );
 
     let mut listener = listener;
+    let session_action_locks = actions::SessionActionLocks::default();
     loop {
         let (restart_sender, restart_receiver) = watch::channel(false);
         let mut shutdown_receiver = restart_sender.subscribe();
         let relay_sessions_dir = sessions_dir.clone();
+        let server_sessions_dir = sessions_dir.clone();
         let session_store_events =
             SessionStoreWatcher::subscribe_or_closed(session_store_watcher.as_ref());
         let relay_session_store_events = session_store_events.resubscribe();
         let server_read_store = read_store.clone();
+        let server_session_action_locks = session_action_locks.clone();
         let watch_web_server = async move {
             let (relay_shutdown_sender, relay_shutdown_receiver) = watch::channel(false);
             // Relay registrations are shared, so a development process must not reconcile them.
@@ -325,15 +348,17 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
                     SessionStoreWatch {
                         events: session_store_events,
                         available: session_store_watcher_available,
+                        sessions_dir: Some(server_sessions_dir),
                     },
                     output_shutdown_receiver,
                     crate::infra::tq::subscribe_events(),
+                    server_session_action_locks,
                 ),
             )
             .with_graceful_shutdown(async move {
                 tokio::select! {
                     _ = shutdown_receiver.changed() => {}
-                    _ = process_shutdown_signal() => {}
+                    _ = shutdown_signal::process_shutdown_signal() => {}
                 }
                 shutdown_signal_sender.send_replace(true);
             })
@@ -367,6 +392,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
         {
             restart::ServerOutcome::Exited => return Ok(()),
             restart::ServerOutcome::Restart => {
+                crate::shared::run_journal::clear_watch_web_signal_handlers_ready();
                 match restart::exec_replacement(&executable, executable_identity, &restart_args) {
                     Ok(_) => {}
                     Err(error) => {
@@ -382,32 +408,13 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
     }
 }
 
-async fn process_shutdown_signal() {
-    let mut terminate =
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(signal) => signal,
-            Err(error) => {
-                tracing::warn!(%error, "failed to listen for termination signal");
-                return std::future::pending().await;
-            }
-        };
-    tokio::select! {
-        result = tokio::signal::ctrl_c() => {
-            if let Err(error) = result {
-                tracing::warn!(%error, "failed to listen for interrupt signal");
-                std::future::pending().await
-            }
-        }
-        _ = terminate.recv() => {}
-    }
-}
-
 fn app(
     read_store: store::WatchWebReadStore,
     restart_signal: watch::Receiver<bool>,
     session_store_watch: SessionStoreWatch,
     output_shutdown_signal: watch::Receiver<bool>,
     tq_events: Option<TqEventSubscription>,
+    session_action_locks: actions::SessionActionLocks,
 ) -> Router {
     let session_store = read_store.clone();
     let user_marker_store = read_store.clone();
@@ -415,6 +422,7 @@ fn app(
     let peer_out_message_store = read_store.clone();
     let proposal_store = read_store.clone();
     let todo_store = read_store.clone();
+    let pending_cards_store = read_store.clone();
     let permission_request_store = read_store.clone();
     let permission_denied_store = read_store.clone();
     let agent_file_store = read_store.clone();
@@ -444,6 +452,25 @@ fn app(
                 .map(|results| results.into_iter().map(|(_, result)| result).collect())
         })
         .with_todo_loader(move |session_id| todo_store.agent_todos(session_id))
+        .with_pending_descendant_cards_loader(move |session_ids| {
+            let mut cards_by_session: HashMap<String, messages::PendingSessionCards> =
+                HashMap::new();
+            for proposal in pending_cards_store.pending_agent_proposals_for_sessions(session_ids)? {
+                cards_by_session
+                    .entry(proposal.session_id.clone())
+                    .or_default()
+                    .proposals
+                    .push(proposal);
+            }
+            for todo in pending_cards_store.pending_agent_todos_for_sessions(session_ids)? {
+                cards_by_session
+                    .entry(todo.session_id.clone())
+                    .or_default()
+                    .todos
+                    .push(todo);
+            }
+            Ok(cards_by_session)
+        })
         .with_permission_request_data_loader(move |session_id, request_id| {
             permission_request_store.permission_request_data(session_id, request_id)
         })
@@ -462,6 +489,7 @@ fn app(
         session_store_watch,
         output_shutdown_signal,
         tq_events,
+        session_action_locks,
     )
 }
 
@@ -514,15 +542,17 @@ fn app_with_assets_and_loader_and_restart_signal(
         SessionStoreWatch {
             events: tokio::sync::broadcast::channel(1).1,
             available: true,
+            sessions_dir: None,
         },
         watch::channel(false).1,
         None,
+        actions::SessionActionLocks::default(),
     )
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "Keep the router dependencies explicit while adding the optional tq event subscription"
+    reason = "Keep router dependencies explicit for tq events and server-scoped action locks"
 )]
 fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     dist: &'static Dir<'static>,
@@ -534,15 +564,28 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     session_store_watch: SessionStoreWatch,
     output_shutdown_signal: watch::Receiver<bool>,
     tq_events: Option<TqEventSubscription>,
+    session_action_locks: actions::SessionActionLocks,
 ) -> Router {
     let SessionStoreWatch {
         events: session_store_events,
         available: session_store_watcher_available,
+        sessions_dir,
     } = session_store_watch;
     let until_done_session_store_events = session_store_events.resubscribe();
     let enrichment_updates = EnrichmentUpdates::new();
     let resume_pending = actions::PendingSessionResumes::new(enrichment_updates.clone());
     let session_enrichment = SessionEnrichmentCache::new(enrichment_updates.clone());
+    let restart_retries = actions::RestartWhenIdleRetryScheduler::default();
+    if let Some(sessions_dir) = sessions_dir {
+        actions::spawn_restart_when_idle(
+            sessions_dir,
+            session_store_events.resubscribe(),
+            output_shutdown_signal.clone(),
+            resume_pending.clone(),
+            session_action_locks.clone(),
+            restart_retries.clone(),
+        );
+    }
     if let Some(tq_events) = tq_events {
         tokio::spawn(forward_tq_events(
             tq_events,
@@ -550,11 +593,21 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             session_enrichment.clone(),
             until_done_session_store_events,
             resume_pending.clone(),
+            session_action_locks.clone(),
         ));
     }
     let api = Router::new()
-        .merge(actions::router(loaders.clone(), resume_pending))
-        .merge(session_state::router(session_enrichment.clone()))
+        .merge(actions::router_with_restart_dependencies(
+            loaders.clone(),
+            resume_pending,
+            session_action_locks.clone(),
+            restart_retries,
+            Some(output_shutdown_signal.clone()),
+        ))
+        .merge(session_state::router(
+            session_enrichment.clone(),
+            session_action_locks.clone(),
+        ))
         .merge(sessions::router(
             read_store.clone(),
             session_enrichment,
@@ -628,6 +681,7 @@ mod tests {
         watch_web_url,
     };
     use crate::cli::{Cli, Commands};
+
     use crate::commands::agent::AgentCommands;
     use crate::commands::agent::store::WatchWebReadStore;
     use crate::commands::agent::types::{Engine, Session};
@@ -666,7 +720,8 @@ mod tests {
             cache,
             store_event_receiver,
             super::actions::PendingSessionResumes::new(EnrichmentUpdates::new()),
-            move |_, _, _| {
+            super::actions::SessionActionLocks::default(),
+            move |_, _, _, _| {
                 let waits_sender = waits_sender.clone();
                 async move {
                     let _ = waits_sender.send(()).await;
@@ -973,9 +1028,11 @@ mod tests {
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,
                 available: true,
+                sessions_dir: None,
             },
             watch::channel(false).1,
             None,
+            super::actions::SessionActionLocks::default(),
         )
         .oneshot(request(method, uri, host, origin))
         .await
@@ -1081,9 +1138,11 @@ mod tests {
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,
                 available: false,
+                sessions_dir: None,
             },
             shutdown_signal,
             None,
+            super::actions::SessionActionLocks::default(),
         );
         let response = router
             .oneshot(request(
@@ -1286,9 +1345,11 @@ mod tests {
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,
                 available: true,
+                sessions_dir: None,
             },
             watch::channel(false).1,
             None,
+            super::actions::SessionActionLocks::default(),
         )
         .oneshot(
             Request::builder()

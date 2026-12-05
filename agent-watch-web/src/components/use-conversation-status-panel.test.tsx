@@ -757,7 +757,7 @@ it('preserves unsaved review edits when a preview link opens a web UI', async ()
 
   act(() => root?.render(<ReviewLinkHarness />))
   await act(async () => {
-    await page.getByRole('tab', { name: 'Review' }).click()
+    await page.getByRole('tab', { name: 'Review', exact: false }).click()
   })
   await waitForState(
     () => container.querySelector('.review-document-preview-column a') !== null,
@@ -776,7 +776,7 @@ it('preserves unsaved review edits when a preview link opens a web UI', async ()
     await page
       .getByRole('button', { name: 'Exit Canvas editor fullscreen' })
       .click()
-    await page.getByRole('tab', { name: 'Review' }).click()
+    await page.getByRole('tab', { name: 'Review', exact: false }).click()
   })
   await waitForState(
     () =>

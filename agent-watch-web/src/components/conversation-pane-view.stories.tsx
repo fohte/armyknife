@@ -244,6 +244,207 @@ export const ReplyWaitingCardsStayInConversation: Story = {
   },
 }
 
+export const ParentShowsChildProposal: Story = {
+  name: 'The parent shows a pending proposal from its child session',
+  args: {
+    messages: [
+      {
+        type: 'assistant',
+        text: 'The child session is waiting for a decision.',
+      },
+    ],
+    pendingDescendantCards: [
+      {
+        sessionId: 'child-session',
+        sessionTitle: 'Update retry strategy',
+        item: {
+          type: 'proposal',
+          seq: 1,
+          title: 'Choose a retry policy',
+          summary: 'The child session has finished comparing these options.',
+          options: [
+            {
+              label: 'Retry once',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: true,
+            },
+            {
+              label: 'Do not retry',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: false,
+            },
+          ],
+          answer: null,
+          resolved: false,
+          resolution: null,
+          comment: null,
+        },
+      },
+    ],
+  },
+}
+
+export const ParentShowsChildProposalOnPhone: Story = {
+  name: 'The parent shows its child proposal on an iPhone screen',
+  decorators: [iPhoneViewportDecorator],
+  args: { ...ParentShowsChildProposal.args, isMobile: true },
+}
+
+export const ParentShowsChildTodo: Story = {
+  name: 'The parent shows a pending to-do from its child session',
+  args: {
+    messages: [
+      {
+        type: 'assistant',
+        text: 'A child session has a pending task.',
+      },
+    ],
+    pendingDescendantCards: [
+      {
+        sessionId: 'child-session-design',
+        sessionTitle: 'Prepare the service overview',
+        item: {
+          type: 'todo',
+          seq: 2,
+          title: 'Review the service overview',
+          detail: 'Confirm that the overview covers the key workflows.',
+          completed: false,
+          resolution: null,
+          comment: null,
+        },
+      },
+    ],
+  },
+}
+
+export const ParentShowsChildTodoOnPhone: Story = {
+  name: 'The parent shows its child to-do on an iPhone screen',
+  decorators: [iPhoneViewportDecorator],
+  args: { ...ParentShowsChildTodo.args, isMobile: true },
+}
+
+export const ParentShowsCardsFromTwoChildren: Story = {
+  name: 'The parent shows cards from two child sessions',
+  args: {
+    messages: [],
+    pendingDescendantCards: [
+      {
+        sessionId: 'child-session-policy',
+        sessionTitle: 'Choose the retry policy',
+        item: {
+          type: 'proposal',
+          seq: 3,
+          title: 'Select a retry policy',
+          summary: 'The child session compared the available approaches.',
+          options: [
+            {
+              label: 'Retry once',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: true,
+            },
+            {
+              label: 'Do not retry',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: false,
+            },
+          ],
+          answer: null,
+          resolved: false,
+          resolution: null,
+          comment: null,
+        },
+      },
+      {
+        sessionId: 'child-session-docs',
+        sessionTitle: 'Update the operations guide',
+        item: {
+          type: 'todo',
+          seq: 4,
+          title: 'Check the operations guide',
+          detail: 'Verify the recovery steps.',
+          completed: false,
+          resolution: null,
+          comment: null,
+        },
+      },
+    ],
+  },
+}
+
+export const ParentShowsOwnProposalWithChildCard: Story = {
+  name: 'The parent shows its proposal beside a child session card',
+  args: {
+    messages: [
+      {
+        type: 'proposal',
+        seq: 5,
+        title: 'Choose a rollout strategy',
+        summary: 'Select the rollout approach for this session.',
+        options: [
+          {
+            label: 'Stage the rollout',
+            description: null,
+            pros: [],
+            cons: [],
+            recommended: true,
+          },
+          {
+            label: 'Roll out at once',
+            description: null,
+            pros: [],
+            cons: [],
+            recommended: false,
+          },
+        ],
+        answer: null,
+        resolved: false,
+        resolution: null,
+        comment: null,
+      },
+    ],
+    pendingDescendantCards: [
+      {
+        sessionId: 'child-session-validation',
+        sessionTitle: 'Validate the rollout',
+        item: {
+          type: 'proposal',
+          seq: 6,
+          title: 'Choose the validation window',
+          summary: 'The child session is waiting for a validation window.',
+          options: [
+            {
+              label: 'Brief window',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: false,
+            },
+            {
+              label: 'Extended window',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: true,
+            },
+          ],
+          answer: null,
+          resolved: false,
+          resolution: null,
+          comment: null,
+        },
+      },
+    ],
+  },
+}
+
 export const QueuedPromptAppearsAfterConversation: Story = {
   name: 'A queued prompt appears below the delivered conversation',
   args: {

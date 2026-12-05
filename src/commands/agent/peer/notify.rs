@@ -398,7 +398,7 @@ pub(crate) fn notify_with_receiver_pid(
         if initial_session.sweep_signaled {
             anyhow::bail!("Session '{current_session_id}' is being stopped; refusing to notify");
         }
-        let woke_session = initial_session.status == SessionStatus::Paused;
+        let woke_session = session_needs_wake(&initial_session);
         if woke_session {
             wake::wake(&current_session_id)?;
         }
@@ -426,20 +426,24 @@ pub(crate) fn notify_with_receiver_pid(
             from_engine_hint,
             &session,
             |_| Ok(None),
-            |session, content| match session.engine {
-                Engine::Claude => {
-                    receiver_pid = Some(send_to_claude(&session.session_id, content)?);
-                    Ok(Delivery::Sent)
-                }
-                Engine::Codex => send_to_codex(
-                    &session.session_id,
-                    content,
-                    matches!(
-                        session.status,
-                        SessionStatus::Running | SessionStatus::WaitingInput
-                    ),
-                    codex_steer::send_message,
-                ),
+            |session, content| {
+                deliver_with_timestamp(&sessions_dir, session, content, |session, content| {
+                    match session.engine {
+                        Engine::Claude => {
+                            receiver_pid = Some(send_to_claude(&session.session_id, content)?);
+                            Ok(Delivery::Sent)
+                        }
+                        Engine::Codex => send_to_codex(
+                            &session.session_id,
+                            content,
+                            matches!(
+                                session.status,
+                                SessionStatus::Running | SessionStatus::WaitingInput
+                            ),
+                            codex_steer::send_message,
+                        ),
+                    }
+                })
             },
         )?;
         return Ok((delivery, receiver_pid));
@@ -451,6 +455,11 @@ fn resolve_notification_target(sessions_dir: &Path, session_id: &str) -> Result<
     let session = store::load_session_from(sessions_dir, &current_session_id)?
         .ok_or_else(|| session_not_found_error(&current_session_id))?;
     Ok((current_session_id, session))
+}
+
+fn session_needs_wake(session: &Session) -> bool {
+    session.status == SessionStatus::Paused
+        || (session.archived_at.is_some() && session.status != SessionStatus::Ended)
 }
 
 fn ensure_fresh_session(
@@ -495,6 +504,31 @@ fn notify_session(
 
     let content = build_content(message, from, sender_engine(from, from_engine_hint));
     deliver(session, &content)
+}
+
+fn deliver_with_timestamp(
+    sessions_dir: &Path,
+    session: &Session,
+    content: &str,
+    deliver: impl FnOnce(&Session, &str) -> Result<Delivery>,
+) -> Result<Delivery> {
+    let delivery = deliver(session, content)?;
+    if let Err(error) = mark_session_updated_for_delivery(sessions_dir, &session.session_id) {
+        tracing::warn!(
+            event = "agent.peer.notify.timestamp_update_failed",
+            session = %session.session_id,
+            error = %error,
+            "delivered peer message without updating the session timestamp"
+        );
+    }
+    Ok(delivery)
+}
+
+fn mark_session_updated_for_delivery(sessions_dir: &Path, session_id: &str) -> Result<()> {
+    store::update_session_in(sessions_dir, session_id, |session| {
+        session.updated_at = chrono::Utc::now();
+        true
+    })
 }
 
 fn send_to_codex<S>(session_id: &str, content: &str, was_active: bool, steer: S) -> Result<Delivery>
@@ -641,6 +675,66 @@ mod tests {
             model: None,
             effort: None,
         }
+    }
+
+    #[rstest]
+    #[case::success(Ok(Delivery::Sent), Ok(Delivery::Sent), true, true)]
+    #[case::failure(
+        Err("delivery failed"),
+        Err("delivery failed".to_string()),
+        false,
+        false
+    )]
+    fn peer_delivery_updates_the_stopped_session_timestamp_after_success(
+        session_store: TestSessionStore,
+        #[case] delivery: std::result::Result<Delivery, &'static str>,
+        #[case] expected_delivery: std::result::Result<Delivery, String>,
+        #[case] expected_timestamp_updated: bool,
+        #[case] expected_grace_active: bool,
+    ) {
+        let mut session =
+            suggestion_session("fixture-session", SessionStatus::Stopped, Engine::Claude);
+        session.updated_at = Utc::now() - chrono::Duration::seconds(11);
+        let stopped_at = session.updated_at;
+        store::save_session_to(&session_store.sessions_dir, &session).unwrap();
+
+        let _wake_lock =
+            store::lock_session_for_wake(&session_store.sessions_dir, &session.session_id).unwrap();
+        let actual_delivery = notify_session(
+            &session.session_id,
+            "hello",
+            None,
+            None,
+            &session,
+            |_| Ok(None),
+            |session, content| {
+                deliver_with_timestamp(&session_store.sessions_dir, session, content, |_, _| {
+                    match delivery {
+                        Ok(delivery) => Ok(delivery),
+                        Err(error) => Err(anyhow::anyhow!(error)),
+                    }
+                })
+            },
+        )
+        .map_err(|error| error.to_string());
+        let delivered_at =
+            store::load_session_from(&session_store.sessions_dir, &session.session_id)
+                .unwrap()
+                .unwrap()
+                .updated_at;
+
+        assert_eq!(
+            (
+                actual_delivery,
+                delivered_at > stopped_at,
+                Utc::now() - delivered_at < chrono::Duration::seconds(10),
+            ),
+            (
+                expected_delivery,
+                expected_timestamp_updated,
+                expected_grace_active,
+            ),
+        );
     }
 
     fn missing_session_error(
@@ -1273,6 +1367,22 @@ mod tests {
     #[case::ended(SessionStatus::Ended, NotifyReadiness::Refused)]
     fn notify_readiness_cases(#[case] status: SessionStatus, #[case] expected: NotifyReadiness) {
         assert_eq!(notify_readiness(status), expected);
+    }
+
+    #[rstest]
+    #[case::paused(SessionStatus::Paused, false, true)]
+    #[case::archived_stopped(SessionStatus::Stopped, true, true)]
+    #[case::archived_ended(SessionStatus::Ended, true, false)]
+    #[case::running(SessionStatus::Running, false, false)]
+    fn archived_non_ended_sessions_require_waking(
+        #[case] status: SessionStatus,
+        #[case] archived: bool,
+        #[case] expected: bool,
+    ) {
+        let mut session = suggestion_session("fixture-session", status, Engine::Claude);
+        session.archived_at = archived.then(Utc::now);
+
+        assert_eq!(session_needs_wake(&session), expected);
     }
 
     #[rstest]

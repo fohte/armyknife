@@ -10,9 +10,7 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 
 use super::error::CcError;
-#[cfg(test)]
-use super::types::Engine;
-use super::types::{Session, SessionStatus};
+use super::types::{Engine, Session, SessionStatus, TmuxInfo};
 use crate::infra::tmux;
 use crate::shared::cache;
 
@@ -26,12 +24,17 @@ mod usage;
 
 pub(crate) use archive::{ArchiveLogContext, archive_codex_thread_before_delete_with};
 pub(crate) use database::AgentFile;
+pub(crate) use database::IncompleteAgentTodo;
 pub(crate) use database::ProposalResolution;
 pub(crate) use database::ReviewState;
 pub(crate) use database::WatchWebReadStore;
 pub(crate) use database::WithdrawalReason;
 pub(crate) use database::check_unreported_stop;
+pub(crate) use database::open_connection;
+pub(crate) use database::pending_watch_web_restart_when_idle_session_ids as pending_watch_web_restart_when_idle_session_ids_from;
 pub(crate) use database::set_watch_web_compacting;
+pub(crate) use database::set_watch_web_restart_when_idle;
+pub(crate) use database::watch_web_restart_when_idle as watch_web_restart_when_idle_from;
 pub(crate) use database::{
     AgentProposal, PermissionDeniedOperation, PermissionDeniedResolution, PermissionRequestData,
     PermissionRequestDecision, PermissionRequestResolution, PermissionRequestWait,
@@ -81,6 +84,13 @@ pub(crate) fn lock_watch_web_until_done_delivery_from(
     session_id: &str,
 ) -> Result<fs::File> {
     database::lock_watch_web_until_done_delivery(sessions_dir, session_id)
+}
+
+pub(crate) fn lock_watch_web_until_done_task_from(
+    sessions_dir: &Path,
+    task_id: &str,
+) -> Result<fs::File> {
+    database::lock_watch_web_until_done_task(sessions_dir, task_id)
 }
 
 pub(crate) fn mark_watch_web_until_done_delivery_sent_from(
@@ -141,13 +151,6 @@ pub(crate) fn set_watch_web_until_done_needs_action_from(
     database::set_watch_web_until_done_needs_action(sessions_dir, session_id, task_id, needs_action)
 }
 
-pub(crate) fn clear_watch_web_until_done_needs_action_from(
-    sessions_dir: &Path,
-    session_id: &str,
-) -> Result<bool> {
-    database::clear_watch_web_until_done_needs_action(sessions_dir, session_id)
-}
-
 pub(crate) fn finish_watch_web_until_done_from(
     sessions_dir: &Path,
     session_id: &str,
@@ -191,9 +194,10 @@ pub(crate) fn is_session_closed_from(sessions_dir: &Path, session_id: &str) -> R
 /// preventing rapid reordering during concurrent agent execution.
 pub(crate) const SORT_STABILITY_THRESHOLD_SECS: i64 = 30;
 
-/// Retention period for ended sessions before garbage collection.
+/// Minimum retention period for ended sessions before garbage collection.
 /// Ended sessions are kept so that `claude -c` resume can restore
-/// label and ancestor chain, then cleaned up after this period.
+/// label and ancestor chain, then become collectible after this period.
+/// Ancestor rows remain while an uncollectable descendant references them.
 const ENDED_SESSION_RETENTION_DAYS: i64 = 7;
 
 /// Returns the directory for storing Claude Code session data.
@@ -490,28 +494,29 @@ pub(crate) fn update_session_label_if_unchanged_in(
 }
 
 /// Rebinds a session to a restored tmux pane and clears its archive marker.
-/// The archive marker is cleared even when `tmux_info` is unset.
+/// The archive marker is cleared even when `tmux_info` is unchanged.
 ///
 /// tmux-resurrect restarts the tmux server, renumbering every pane_id, so a
 /// stale on-disk pane_id can coincidentally match an unrelated session's new
 /// pane. `resurrect::run_restore` calls this to keep
 /// `evict_paused_sessions_on_pane_takeover` (hook.rs) from mismatching on it.
-pub(crate) fn update_session_tmux_pane_id_in(
+pub(crate) fn update_session_tmux_info_in(
     sessions_dir: &Path,
     session_id: &str,
-    pane_id: &str,
-) -> Result<()> {
+    tmux_info: &TmuxInfo,
+) -> Result<Option<(SessionStatus, DateTime<Utc>, Engine)>> {
+    let mut session_snapshot = None;
     update_session_in(sessions_dir, session_id, |session| {
         let mut changed = session.restore_from_archive();
-        let Some(tmux_info) = session.tmux_info.as_mut() else {
-            return changed;
-        };
-        if tmux_info.pane_id != pane_id {
-            tmux_info.pane_id = pane_id.to_string();
+        if session.tmux_info.as_ref() != Some(tmux_info) {
+            // A restore can change pane IDs; advancing updated_at here would extend paused/ended retention.
+            session.tmux_info = Some(tmux_info.clone());
             changed = true;
         }
+        session_snapshot = Some((session.status, session.updated_at, session.engine));
         changed
-    })
+    })?;
+    Ok(session_snapshot)
 }
 
 /// Archives a Codex thread before deleting its session record.
@@ -896,6 +901,13 @@ pub(crate) fn watch_web_session_states_from(
     database::watch_web_session_states(sessions_dir)
 }
 
+pub(crate) fn watch_web_session_state_from(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<Option<WatchWebSessionState>> {
+    database::watch_web_session_state(sessions_dir, session_id)
+}
+
 pub(crate) fn watch_web_session_start_generation_from(
     sessions_dir: &Path,
     session_id: &str,
@@ -1020,12 +1032,18 @@ pub(crate) fn session_changes_since(
 }
 
 /// Archives stale sessions and removes records whose retention period expired.
+/// Ancestor records remain while an uncollectable descendant references them.
 ///
 /// A session is considered stale if its tmux pane no longer exists.
 /// Sessions without tmux_info are kept (they may be running outside tmux).
 /// Sessions are checked against their recorded server; failed server queries
 /// leave those sessions untouched.
 pub fn cleanup_stale_sessions() -> Result<bool> {
+    let span = tracing::info_span!(
+        "agent.store.cleanup",
+        run_id = %crate::shared::log::short_run_id(),
+    );
+    let _entered = span.enter();
     // `Path::exists()` also returns false on ambiguous errors (e.g. permission
     // denied, a transient mount issue), not just on confirmed deletion. Treat
     // only a confirmed NotFound as "gone" so a live session's file is never
@@ -2599,16 +2617,20 @@ mod tests {
         }
 
         #[rstest]
-        #[case::inheriting_descendant_keeps_enabling_ancestor(
+        #[case::non_vibe_descendant_keeps_all_ancestors(
+            false,
+            false,
+            false,
+            vec!["descendant", "enabling-ancestor", "intermediate-ancestor"]
+        )]
+        #[case::vibe_descendant_keeps_all_ancestors(
             true,
             true,
             false,
-            vec!["descendant", "enabling-ancestor"]
+            vec!["descendant", "enabling-ancestor", "intermediate-ancestor"]
         )]
-        #[case::disabled_ancestor_is_collected(false, true, false, vec!["descendant"])]
-        #[case::descendant_without_inheritance(true, false, false, vec!["descendant"])]
-        #[case::expired_descendant_releases_ancestor(true, true, true, vec![])]
-        fn keeps_expired_vibe_ancestor_while_a_descendant_inherits_from_it(
+        #[case::expired_descendant_releases_ancestors(true, true, true, vec![])]
+        fn keeps_expired_ancestors_of_an_unexpired_descendant(
             temp_session_dir: TempSessionDir,
             #[case] ancestor_vibe_enabled: bool,
             #[case] descendant_launched_with_vibe: bool,
@@ -2965,7 +2987,7 @@ mod tests {
         }
     }
 
-    mod update_session_tmux_pane_id_tests {
+    mod update_session_tmux_info_tests {
         use super::*;
         use crate::commands::agent::types::TmuxInfo;
         use rstest::rstest;
@@ -2989,7 +3011,7 @@ mod tests {
         #[rstest]
         #[case::new_pane_id("%1", "%42")]
         #[case::same_pane_id("%42", "%42")]
-        fn updates_pane_id_and_clears_archive(
+        fn updates_tmux_info_and_clears_archive(
             temp_session_dir: TempSessionDir,
             #[case] existing_pane_id: &str,
             #[case] restored_pane_id: &str,
@@ -3000,12 +3022,13 @@ mod tests {
                 .single()
                 .expect("timestamp should be valid");
             session.archived_at = Some(archived_at);
+            let expected_updated_at = session.updated_at;
             save_session_to(&temp_session_dir.sessions_path, &session).expect("save");
 
-            update_session_tmux_pane_id_in(
+            let session_snapshot = update_session_tmux_info_in(
                 &temp_session_dir.sessions_path,
                 "pane-target",
-                restored_pane_id,
+                &tmux_info(restored_pane_id),
             )
             .expect("update should succeed");
 
@@ -3013,8 +3036,19 @@ mod tests {
                 .expect("load")
                 .expect("session exists");
             assert_eq!(
-                (reloaded.tmux_info, reloaded.archived_at),
                 (
+                    session_snapshot.map(|(status, updated_at, engine)| (
+                        status,
+                        updated_at == expected_updated_at,
+                        engine,
+                    )),
+                    reloaded.updated_at == expected_updated_at,
+                    reloaded.tmux_info,
+                    reloaded.archived_at,
+                ),
+                (
+                    Some((SessionStatus::Running, true, Engine::Claude)),
+                    true,
                     Some(TmuxInfo {
                         session_name: "main".to_string(),
                         window_name: "dev".to_string(),
@@ -3028,28 +3062,56 @@ mod tests {
         }
 
         #[rstest]
-        fn clears_archive_even_when_tmux_info_is_missing(temp_session_dir: TempSessionDir) {
+        fn populates_tmux_info_and_clears_archive_when_missing(temp_session_dir: TempSessionDir) {
             let mut session = make_session(None);
             session.archived_at = Some(
                 Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0)
                     .single()
                     .expect("timestamp should be valid"),
             );
+            let expected_updated_at = session.updated_at;
             save_session_to(&temp_session_dir.sessions_path, &session).expect("save");
 
-            update_session_tmux_pane_id_in(&temp_session_dir.sessions_path, "pane-target", "%42")
-                .expect("update should succeed");
+            let session_snapshot = update_session_tmux_info_in(
+                &temp_session_dir.sessions_path,
+                "pane-target",
+                &tmux_info("%42"),
+            )
+            .expect("update should succeed");
 
             let reloaded = load_session_from(&temp_session_dir.sessions_path, "pane-target")
                 .expect("load")
                 .expect("session exists");
-            assert_eq!((reloaded.tmux_info, reloaded.archived_at), (None, None));
+            assert_eq!(
+                (
+                    session_snapshot.map(|(status, updated_at, engine)| (
+                        status,
+                        updated_at == expected_updated_at,
+                        engine,
+                    )),
+                    reloaded.updated_at == expected_updated_at,
+                    reloaded.tmux_info,
+                    reloaded.archived_at,
+                ),
+                (
+                    Some((SessionStatus::Running, true, Engine::Claude)),
+                    true,
+                    Some(tmux_info("%42")),
+                    None,
+                ),
+            );
         }
 
         #[rstest]
         fn missing_session_record_is_noop(temp_session_dir: TempSessionDir) {
-            update_session_tmux_pane_id_in(&temp_session_dir.sessions_path, "ghost", "%42")
-                .expect("missing session should be ok");
+            let session_snapshot = update_session_tmux_info_in(
+                &temp_session_dir.sessions_path,
+                "ghost",
+                &tmux_info("%42"),
+            )
+            .expect("missing session should be ok");
+
+            assert_eq!(session_snapshot, None);
         }
     }
 

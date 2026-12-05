@@ -65,6 +65,7 @@ export type AppWorkspaceState = {
   workTypeNavLabels: Readonly<Record<string, string>>
   pendingFocusSessionId: string | null
   closeConfirmationSession: Session | undefined
+  closeConfirmationChildren: readonly Session[]
   discardConfirmation: SessionDiscardConfirmationState | undefined
 }
 
@@ -108,7 +109,7 @@ export type AppWorkspaceActions = {
   closeDoneSession: (id: string, keepWorktree?: boolean) => void
   requestCloseSession: (id: string) => void
   cancelCloseConfirmation: () => void
-  confirmCloseSession: (id: string) => void
+  confirmCloseSession: (id: string, closeChildren: boolean) => void
   cancelDiscardConfirmation: () => void
   confirmDiscardChanges: () => void
   onLater: (id: string) => void
@@ -120,6 +121,7 @@ export type AppWorkspaceActions = {
   openWaitPalette: (id: string) => void
   submitWaitForTargets: (targets: readonly string[]) => void
   dispatchSessionOperation: (operation: SessionOperation) => void
+  restartSession: (sessionId: string, mode?: 'immediate' | 'whenIdle') => void
   selectSession: (id: string) => void
   orderedSessions: readonly Session[]
   onBack: () => void

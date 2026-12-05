@@ -76,12 +76,12 @@ function treeNode(
 }
 
 async function waitForState(condition: () => boolean) {
-  await act(async () => {
-    const deadline = Date.now() + 1000
-    while (!condition() && Date.now() < deadline) {
+  const deadline = Date.now() + 1000
+  while (!condition() && Date.now() < deadline) {
+    await act(async () => {
       await new Promise((resolve) => window.setTimeout(resolve, 10))
-    }
-  })
+    })
+  }
 }
 
 function renderInboxPanes(

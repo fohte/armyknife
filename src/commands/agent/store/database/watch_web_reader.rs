@@ -19,6 +19,16 @@ pub(crate) struct WatchWebReadStore {
     usage_connection: ConnectionSlot,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IncompleteAgentTodo {
+    pub(crate) session_id: String,
+    pub(crate) seq: i64,
+    pub(crate) title: String,
+    pub(crate) detail: Option<String>,
+    pub(crate) folded: bool,
+    pub(crate) added_folded: bool,
+}
+
 impl WatchWebReadStore {
     pub(crate) fn open(sessions_dir: &Path) -> Self {
         Self {
@@ -88,10 +98,22 @@ impl WatchWebReadStore {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn unanswered_agent_proposal_bodies(
         &self,
         session_ids: &[String],
     ) -> Result<Vec<(String, String)>> {
+        Ok(self
+            .unanswered_agent_proposals(session_ids)?
+            .into_iter()
+            .map(|(session_id, _seq, body)| (session_id, body))
+            .collect())
+    }
+
+    pub(crate) fn unanswered_agent_proposals(
+        &self,
+        session_ids: &[String],
+    ) -> Result<Vec<(String, i64, String)>> {
         if session_ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -101,22 +123,34 @@ impl WatchWebReadStore {
                 .collect::<Vec<_>>()
                 .join(", ");
             let query = format!(
-                "SELECT session_id, body FROM agent_proposal
+                "SELECT session_id, seq, body FROM agent_proposal
                  WHERE resolved_at IS NULL AND session_id IN ({placeholders})
                  ORDER BY session_id, seq"
             );
             let mut statement = connection.prepare(&query)?;
             let rows = statement.query_map(params_from_iter(session_ids.iter()), |row| {
-                Ok((row.get(0)?, row.get(1)?))
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn incomplete_agent_todo_titles(
         &self,
         session_ids: &[String],
     ) -> Result<Vec<(String, String, bool)>> {
+        Ok(self
+            .incomplete_agent_todos(session_ids)?
+            .into_iter()
+            .map(|todo| (todo.session_id, todo.title, todo.folded))
+            .collect())
+    }
+
+    pub(crate) fn incomplete_agent_todos(
+        &self,
+        session_ids: &[String],
+    ) -> Result<Vec<IncompleteAgentTodo>> {
         if session_ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -126,13 +160,20 @@ impl WatchWebReadStore {
                 .collect::<Vec<_>>()
                 .join(", ");
             let query = format!(
-                "SELECT session_id, title, folded FROM agent_todo
+                "SELECT session_id, seq, title, detail, folded, added_folded FROM agent_todo
                  WHERE completed_at IS NULL AND session_id IN ({placeholders})
                  ORDER BY session_id, seq"
             );
             let mut statement = connection.prepare(&query)?;
             let rows = statement.query_map(params_from_iter(session_ids.iter()), |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                Ok(IncompleteAgentTodo {
+                    session_id: row.get(0)?,
+                    seq: row.get(1)?,
+                    title: row.get(2)?,
+                    detail: row.get(3)?,
+                    folded: row.get(4)?,
+                    added_folded: row.get(5)?,
+                })
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
@@ -183,9 +224,30 @@ impl WatchWebReadStore {
         })
     }
 
+    pub(crate) fn pending_agent_proposals_for_sessions(
+        &self,
+        session_ids: &[String],
+    ) -> Result<Vec<super::AgentProposal>> {
+        self.connection.with(|connection| {
+            super::proposals::pending_agent_proposals_for_sessions_from_connection(
+                connection,
+                session_ids,
+            )
+        })
+    }
+
     pub(crate) fn agent_todos(&self, session_id: &str) -> Result<Vec<super::AgentTodo>> {
         self.connection
             .with(|connection| super::todos::agent_todos_from_connection(connection, session_id))
+    }
+
+    pub(crate) fn pending_agent_todos_for_sessions(
+        &self,
+        session_ids: &[String],
+    ) -> Result<Vec<super::AgentTodo>> {
+        self.connection.with(|connection| {
+            super::todos::pending_agent_todos_for_sessions_from_connection(connection, session_ids)
+        })
     }
 
     pub(crate) fn permission_request_data(

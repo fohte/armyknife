@@ -681,6 +681,19 @@ function jsonResponse(body: unknown, status = 200) {
   })
 }
 
+function mockJsonResponse(body: unknown, status = 200) {
+  const response = new Response(null, {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+  // Keep mocked body reads in the microtask queue instead of Chromium's networking task queue.
+  Object.defineProperties(response, {
+    json: { value: () => Promise.resolve(body) },
+    text: { value: () => Promise.resolve(JSON.stringify(body)) },
+  })
+  return response
+}
+
 const exampleLaunchDirectory = {
   path: '/Users/example/work/service',
   source: 'repo' as const,
@@ -809,6 +822,12 @@ async function waitForComposerActions() {
 
 function flushAsyncState() {
   return new Promise<void>((resolve) => window.setTimeout(resolve, 0))
+}
+
+async function flushAppUpdates() {
+  await act(async () => {
+    await flushAsyncState()
+  })
 }
 
 function changeHistory(direction: 'back' | 'forward') {
@@ -1896,14 +1915,14 @@ it.each([
       if (
         url === `/api/sessions/fixture-session/messages?around=${message.id}`
       ) {
-        return Promise.resolve(jsonResponse(initialResponse))
+        return Promise.resolve(mockJsonResponse(initialResponse))
       }
       if (url === '/api/sessions/fixture-session/messages?limit=100') {
-        return Promise.resolve(jsonResponse(initialResponse))
+        return Promise.resolve(mockJsonResponse(initialResponse))
       }
       if (url === '/api/sessions/fixture-session/actions') {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             message: true,
             answerQuestion: true,
             permission: { approve: true, reject: true },
@@ -1924,11 +1943,7 @@ it.each([
       revision: 1,
       sessions: [session('fixture-session', 'Linked session')],
     })
-    await vi.waitFor(() => {
-      if (window.location.search.includes('message=')) {
-        throw new Error('Linked message has not been consumed')
-      }
-    })
+    await flushAppUpdates()
 
     const target = container.querySelector<HTMLElement>(
       `[data-message-id="${message.id}"]`,
@@ -1988,8 +2003,8 @@ it.each([
     }
     const linkedLookupResponse = () =>
       lookupResult === '404 response'
-        ? jsonResponse({ error: 'message_not_found' }, 404)
-        : jsonResponse({ ...latestConversation, messages: [] })
+        ? mockJsonResponse({ error: 'message_not_found' }, 404)
+        : mockJsonResponse({ ...latestConversation, messages: [] })
     let aroundRequestCount = 0
     const reopenedLookup: {
       resolve: ((response: Response) => void) | null
@@ -2014,11 +2029,11 @@ it.each([
         url ===
           '/api/sessions/fixture-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=fixture-digest'
       ) {
-        return Promise.resolve(jsonResponse(latestConversation))
+        return Promise.resolve(mockJsonResponse(latestConversation))
       }
       if (url === '/api/sessions/fixture-session/actions') {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             message: true,
             answerQuestion: true,
             permission: { approve: true, reject: true },
@@ -2039,11 +2054,7 @@ it.each([
       revision: 1,
       sessions: [session('fixture-session', 'Linked session')],
     })
-    await vi.waitFor(() => {
-      if (window.location.search.includes('message=')) {
-        throw new Error('Unavailable linked message has not been consumed')
-      }
-    })
+    await flushAppUpdates()
 
     const latestTarget = container.querySelector<HTMLElement>(
       `[data-message-id="${latestMessage.id}"]`,
@@ -2097,9 +2108,7 @@ it.each([
     act(() => {
       window.dispatchEvent(new PopStateEvent('popstate'))
     })
-    await vi.waitFor(() => {
-      expect(aroundRequestCount).toBe(2)
-    })
+    await flushAppUpdates()
     const pendingLookupSnapshot = () => ({
       aroundRequestCount,
       notice:
@@ -2120,16 +2129,7 @@ it.each([
     act(() => {
       resolveLookup(linkedLookupResponse())
     })
-    await vi.waitFor(() => {
-      expect(window.location.search).toBe(
-        '?session=fixture-session&screen=conversation',
-      )
-    })
-    await vi.waitFor(() => {
-      expect(
-        container.querySelector('.conversation-link-missing-notice'),
-      ).not.toBeNull()
-    })
+    await flushAppUpdates()
 
     const reopenedSnapshot = () => ({
       aroundRequestCount,
@@ -2193,28 +2193,30 @@ it('clears the missing linked message notice when switching sessions', async () 
       url ===
       '/api/sessions/fixture-first-session/messages?around=fixture-missing-message'
     ) {
-      return Promise.resolve(jsonResponse({ error: 'message_not_found' }, 404))
+      return Promise.resolve(
+        mockJsonResponse({ error: 'message_not_found' }, 404),
+      )
     }
     if (
       url === '/api/sessions/fixture-first-session/messages?limit=100' ||
       url ===
         '/api/sessions/fixture-first-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=first-session-digest'
     ) {
-      return Promise.resolve(jsonResponse(firstConversation))
+      return Promise.resolve(mockJsonResponse(firstConversation))
     }
     if (
       url === '/api/sessions/fixture-second-session/messages?limit=100' ||
       url ===
         '/api/sessions/fixture-second-session/messages?from=0&stableStart=0&stableEnd=1&stableDigest=second-session-digest'
     ) {
-      return Promise.resolve(jsonResponse(secondConversation))
+      return Promise.resolve(mockJsonResponse(secondConversation))
     }
     if (
       url === '/api/sessions/fixture-first-session/actions' ||
       url === '/api/sessions/fixture-second-session/actions'
     ) {
       return Promise.resolve(
-        jsonResponse({
+        mockJsonResponse({
           message: true,
           answerQuestion: true,
           permission: { approve: true, reject: true },
@@ -2232,11 +2234,10 @@ it('clears the missing linked message notice when switching sessions', async () 
     revision: 1,
     sessions: [firstSession, secondSession],
   })
-  await vi.waitFor(() => {
-    if (container.querySelector('.conversation-link-missing-notice') === null) {
-      throw new Error('The missing linked message notice has not appeared')
-    }
-  })
+  await flushAppUpdates()
+  const missingNoticeBeforeSwitch =
+    container.querySelector('.conversation-link-missing-notice')?.textContent ??
+    null
 
   window.history.pushState(
     null,
@@ -2246,20 +2247,10 @@ it('clears the missing linked message notice when switching sessions', async () 
   act(() => {
     window.dispatchEvent(new PopStateEvent('popstate'))
   })
-  await vi.waitFor(() => {
-    if (
-      container.querySelector(
-        `[data-message-id="${secondMessage.id}"] .markdown-message`,
-      ) === null ||
-      container.querySelector('.conversation-link-missing-notice') !== null
-    ) {
-      throw new Error(
-        'The second session has not settled without a stale notice',
-      )
-    }
-  })
+  await flushAppUpdates()
 
   const snapshot = () => ({
+    missingNoticeBeforeSwitch,
     secondSessionMessage:
       container.querySelector(
         `[data-message-id="${secondMessage.id}"] .markdown-message`,
@@ -2270,6 +2261,8 @@ it('clears the missing linked message notice when switching sessions', async () 
     url: window.location.search,
   })
   expect(snapshot()).toEqual({
+    missingNoticeBeforeSwitch:
+      'The linked message is no longer in this sessionShowing the latest messages.',
     secondSessionMessage: 'Message in the second session.',
     missingMessageNotice: null,
     url: '?session=fixture-second-session&screen=conversation',
@@ -2314,8 +2307,8 @@ it('retries a failed message lookup when the same link is opened again', async (
       aroundRequestCount += 1
       return Promise.resolve(
         aroundRequestCount === 1
-          ? jsonResponse({ error: 'Temporary lookup failure.' }, 503)
-          : jsonResponse({
+          ? mockJsonResponse({ error: 'Temporary lookup failure.' }, 503)
+          : mockJsonResponse({
               messages: [linkedMessage],
               backgroundTasks: [],
               start: 0,
@@ -2328,15 +2321,15 @@ it('retries a failed message lookup when the same link is opened again', async (
       )
     }
     if (url.endsWith('/messages?limit=100')) {
-      return Promise.resolve(jsonResponse(latestResponse))
+      return Promise.resolve(mockJsonResponse(latestResponse))
     }
     if (url.includes('stableDigest=fixture-retry-message-digest')) {
       latestPollCount += 1
-      return Promise.resolve(jsonResponse(latestResponse))
+      return Promise.resolve(mockJsonResponse(latestResponse))
     }
     if (url === '/api/sessions/fixture-session/actions') {
       return Promise.resolve(
-        jsonResponse({
+        mockJsonResponse({
           message: true,
           answerQuestion: true,
           permission: { approve: true, reject: true },
@@ -2354,23 +2347,16 @@ it('retries a failed message lookup when the same link is opened again', async (
     revision: 1,
     sessions: [session('fixture-session', 'Linked session')],
   })
-  await vi.waitFor(() => {
-    if (
-      aroundRequestCount !== 1 ||
-      !window.location.search.includes(`message=${linkedMessageId}`)
-    ) {
-      throw new Error('The initial lookup failure has not settled')
-    }
-  })
+  await flushAppUpdates()
+  const urlAfterInitialFailure = window.location.search
 
   publishSessions({
     revision: 2,
     sessions: [session('fixture-session', 'Linked session')],
   })
-  await vi.waitFor(() => {
-    if (latestPollCount === 0) throw new Error('The latest poll has not run')
-  })
+  await flushAppUpdates()
   const aroundRequestCountAfterPoll = aroundRequestCount
+  const latestPollObserved = latestPollCount > 0
   const alertAfterPoll =
     container.querySelector('[role="alert"]')?.textContent ?? null
 
@@ -2378,18 +2364,12 @@ it('retries a failed message lookup when the same link is opened again', async (
   act(() => {
     window.dispatchEvent(new PopStateEvent('popstate'))
   })
-  await vi.waitFor(() => {
-    if (
-      aroundRequestCount !== 2 ||
-      window.location.search.includes('message=') ||
-      container.querySelector(`[data-message-id="${linkedMessageId}"]`) === null
-    ) {
-      throw new Error('Reopening the link has not completed its lookup')
-    }
-  })
+  await flushAppUpdates()
 
   const snapshot = () => ({
+    urlAfterInitialFailure,
     aroundRequestCountAfterPoll,
+    latestPollObserved,
     alertAfterPoll,
     aroundRequestCount,
     linkedMessageVisible:
@@ -2403,7 +2383,9 @@ it('retries a failed message lookup when the same link is opened again', async (
     url: window.location.search,
   })
   expect(snapshot()).toEqual({
+    urlAfterInitialFailure: `?session=fixture-session&message=${linkedMessageId}`,
     aroundRequestCountAfterPoll: 1,
+    latestPollObserved: true,
     alertAfterPoll:
       'Could not open the linked message. Reopen the link to retry.',
     aroundRequestCount: 2,
@@ -2472,7 +2454,7 @@ it.each([{ mobile: false }, { mobile: true }])(
         '/api/sessions/fixture-session/messages?around=fixture-linked-message'
       ) {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             messages: linkedMessages,
             backgroundTasks: [],
             start: 0,
@@ -2487,7 +2469,7 @@ it.each([{ mobile: false }, { mobile: true }])(
       }
       if (url === '/api/sessions/fixture-session/messages?limit=100') {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             messages: tailMessages,
             backgroundTasks: [],
             start: 80,
@@ -2506,7 +2488,7 @@ it.each([{ mobile: false }, { mobile: true }])(
         '/api/sessions/fixture-session/messages?from=41&limit=100&epoch=fixture-epoch'
       ) {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             messages: gapMessages,
             backgroundTasks: [],
             start: 41,
@@ -2522,7 +2504,7 @@ it.each([{ mobile: false }, { mobile: true }])(
         '/api/sessions/fixture-session/messages?olderCursor=fixture-older-cursor&limit=100&epoch=fixture-epoch'
       ) {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             messages: olderMessages,
             backgroundTasks: [],
             start: 0,
@@ -2541,7 +2523,7 @@ it.each([{ mobile: false }, { mobile: true }])(
         url.includes('stableDigest=fixture-latest-digest')
       ) {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             messages: hasPolledNewMessage
               ? [...tailMessages, ...polledMessages]
               : tailMessages,
@@ -2561,7 +2543,7 @@ it.each([{ mobile: false }, { mobile: true }])(
       }
       if (url === '/api/sessions/fixture-session/actions') {
         return Promise.resolve(
-          jsonResponse({
+          mockJsonResponse({
             message: true,
             answerQuestion: true,
             permission: { approve: true, reject: true },
@@ -2579,11 +2561,7 @@ it.each([{ mobile: false }, { mobile: true }])(
       revision: 1,
       sessions: [session('fixture-session', 'Linked session')],
     })
-    await vi.waitFor(() => {
-      if (window.location.search.includes('message=')) {
-        throw new Error('Linked message has not been consumed')
-      }
-    })
+    await flushAppUpdates()
     const target = container.querySelector<HTMLElement>(
       '[data-message-id="fixture-linked-message"]',
     )
@@ -2593,6 +2571,7 @@ it.each([{ mobile: false }, { mobile: true }])(
       gap: container.querySelector('.conversation-message-gap')?.textContent,
       backToLatest: container.querySelector('.conversation-back-to-latest')
         ?.textContent,
+      url: window.location.search,
       mobileScreen:
         container
           .querySelector('.agent-watch-shell')
@@ -2605,15 +2584,13 @@ it.each([{ mobile: false }, { mobile: true }])(
         .querySelector<HTMLButtonElement>('.conversation-load-older')
         ?.click()
     })
-    await vi.waitFor(() => {
-      if (
-        container.querySelector('[data-message-id="fixture-older-0"]') === null
-      ) {
-        throw new Error('The older page has not been loaded')
-      }
-    })
+    await flushAppUpdates()
     const gapAfterLoadingOlderPage =
       container.querySelector('.conversation-message-gap')?.textContent ?? null
+    const olderMessageIdsAfterLoadingPage = Array.from(
+      container.querySelectorAll('[data-message-id^="fixture-older-"]'),
+      (element) => element.getAttribute('data-message-id'),
+    )
 
     const gap = container.querySelector<HTMLElement>(
       '.conversation-message-gap',
@@ -2631,11 +2608,7 @@ it.each([{ mobile: false }, { mobile: true }])(
     act(() => {
       scrollRoot.dispatchEvent(new Event('scroll'))
     })
-    await vi.waitFor(() => {
-      if (container.querySelector('.conversation-message-gap') !== null) {
-        throw new Error('The message gap has not been loaded')
-      }
-    })
+    await flushAppUpdates()
     const loadedGapMessages = Array.from(
       container.querySelectorAll('[data-message-id^="fixture-gap-"]'),
       (element) => element.getAttribute('data-message-id'),
@@ -2646,6 +2619,7 @@ it.each([{ mobile: false }, { mobile: true }])(
       revision: 2,
       sessions: [session('fixture-session', 'Linked session')],
     })
+    await flushAppUpdates()
     const polledState = () => {
       const polledMessageIds = [
         ...Array.from(
@@ -2682,54 +2656,27 @@ it.each([{ mobile: false }, { mobile: true }])(
         ).length,
       }
     }
-    await vi.waitFor(
-      () => {
-        const state = polledState()
-        if (state.newMessage !== latestMessage.text) {
-          const messageRequests = fetcher.mock.calls
-            .map(([input]) => requestUrl(input))
-            .filter((url) => url.includes('/messages?'))
-            .slice(-8)
-          const renderedMessageIds = Array.from(
-            container.querySelectorAll(
-              '.conversation-scroll [data-message-id]',
-            ),
-            (element) => element.getAttribute('data-message-id'),
-          )
-          const conversationError = container.querySelector(
-            '.conversation-pane [role="alert"]',
-          )?.textContent
-          throw new Error(
-            `The linked conversation did not poll the new message: ${JSON.stringify({ messageRequests, renderedMessageIds, conversationError })}`,
-          )
-        }
-        if (state.gap !== null) {
-          throw new Error('The linked conversation lost a loaded message range')
-        }
-        if (state.polledMessageIds.length !== polledMessages.length) {
-          throw new Error('The linked conversation did not load the full tail')
-        }
-      },
-      { timeout: 5_000 },
-    )
     const afterPoll = polledState()
+    const pollDiagnostics = {
+      messageRequests: fetcher.mock.calls
+        .map(([input]) => requestUrl(input))
+        .filter((url) => url.includes('/messages?'))
+        .slice(-8),
+      renderedMessageIds: Array.from(
+        container.querySelectorAll('.conversation-scroll [data-message-id]'),
+        (element) => element.getAttribute('data-message-id'),
+      ),
+      conversationError:
+        container.querySelector('.conversation-pane [role="alert"]')
+          ?.textContent ?? null,
+    }
 
     act(() => {
       container
         .querySelector<HTMLButtonElement>('.conversation-back-to-latest')
         ?.click()
     })
-    await vi.waitFor(() => {
-      if (
-        container.querySelector(
-          '[data-message-id="fixture-linked-message"]',
-        ) !== null ||
-        container.querySelector('[data-message-id="fixture-latest-new"]') ===
-          null
-      ) {
-        throw new Error('The latest conversation has not loaded')
-      }
-    })
+    await flushAppUpdates()
     const latestState = () => ({
       linkedMessageVisible:
         container.querySelector(
@@ -2749,19 +2696,26 @@ it.each([{ mobile: false }, { mobile: true }])(
     const finalState = () => ({
       landed,
       gapAfterLoadingOlderPage,
+      olderMessageIdsAfterLoadingPage,
       loadedGapMessages,
       afterPoll,
       afterBackToLatest,
     })
-    expect(finalState()).toEqual({
+    const actualFinalState = finalState()
+    expect(
+      actualFinalState,
+      `Linked conversation diagnostics: ${JSON.stringify({ state: actualFinalState, ...pollDiagnostics })}`,
+    ).toEqual({
       landed: {
         highlighted: 'true',
         gap: '39 messages not loaded · they load when you scroll here',
         backToLatest: 'Back to latest ↓',
+        url: '?session=fixture-session&screen=conversation',
         mobileScreen: mobile ? 'conversation' : 'inbox',
       },
       gapAfterLoadingOlderPage:
         '39 messages not loaded · they load when you scroll here',
+      olderMessageIdsAfterLoadingPage: olderMessages.map(({ id }) => id),
       loadedGapMessages: gapMessages.map(({ id }) => id),
       afterPoll: {
         gap: null,
@@ -6446,16 +6400,38 @@ it.each([
     renderApp()
     publishSessions({
       revision: 1,
-      sessions: [session(sessionId, 'Session with retained worktree', 'done')],
+      sessions: [
+        session(sessionId, 'Session with retained worktree', 'done'),
+        session(
+          'child-session',
+          'Living child session',
+          'in_progress',
+          8,
+          'sample project',
+          null,
+          [sessionId],
+        ),
+      ],
     })
     act(() => {
-      container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
+      container
+        .querySelector<HTMLButtonElement>('.done-section [data-session-row]')
+        ?.click()
     })
     await act(async () => {
       await flushAsyncState()
     })
     await act(async () => {
       container.querySelector<HTMLButtonElement>('.conversation-close')?.click()
+      await flushAsyncState()
+    })
+    await act(async () => {
+      document
+        .querySelector<HTMLInputElement>('input[name="session-close-children"]')
+        ?.click()
+      document
+        .querySelector<HTMLButtonElement>('.confirm-dialog-confirm')
+        ?.click()
       await flushAsyncState()
     })
     const initialFailure = {
@@ -6465,7 +6441,7 @@ it.each([
     }
     expect(initialFailure).toEqual({
       error: null,
-      toast: `Close failedSession with retained worktree${summary}Close and keep worktreeRetryDetails`,
+      toast: `Close failedSession with retained worktree${summary}Close anywayKeep worktreeDiscard changes…RetryDetails`,
     })
     await act(async () => {
       container
@@ -6485,9 +6461,16 @@ it.each([
     expect(closeRetrySnapshot()).toEqual({
       initialFailure: {
         error: null,
-        toast: `Close failedSession with retained worktree${summary}Close and keep worktreeRetryDetails`,
+        toast: `Close failedSession with retained worktree${summary}Close anywayKeep worktreeDiscard changes…RetryDetails`,
       },
-      closeBodies: [{ keepWorktree: false }, { keepWorktree: true }],
+      closeBodies: [
+        {
+          keepWorktree: false,
+          stopAndClose: true,
+          closeChildren: true,
+        },
+        { keepWorktree: true, stopAndClose: true, closeChildren: true },
+      ],
     })
   },
 )
@@ -6717,13 +6700,27 @@ it('requires a new review when the worktree changes during discard confirmation'
   renderApp()
   publishSessions({
     revision: 1,
-    sessions: [session('session-sample-discard', 'Review sample changes')],
+    sessions: [
+      session('session-sample-discard', 'Review sample changes'),
+      session(
+        'child-session',
+        'Living child session',
+        'in_progress',
+        8,
+        'sample project',
+        null,
+        ['session-sample-discard'],
+      ),
+    ],
   })
   act(() => {
     container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
     dispatchKey(window, 'e')
   })
   await act(async () => {
+    document
+      .querySelector<HTMLInputElement>('input[name="session-close-children"]')
+      ?.click()
     document
       .querySelector<HTMLButtonElement>('.confirm-dialog-confirm')
       ?.click()
@@ -6799,10 +6796,11 @@ it('requires a new review when the worktree changes during discard confirmation'
     conversation: ['Closed session and deleted worktree'],
   })
   expect(closeBodies).toEqual([
-    { keepWorktree: false, stopAndClose: true },
+    { keepWorktree: false, stopAndClose: true, closeChildren: true },
     {
       keepWorktree: false,
       stopAndClose: true,
+      closeChildren: true,
       discard: {
         path: '/worktrees/sample-discard',
         branch: 'feature/sample-discard',
@@ -6813,6 +6811,7 @@ it('requires a new review when the worktree changes during discard confirmation'
     {
       keepWorktree: false,
       stopAndClose: true,
+      closeChildren: true,
       discard: {
         path: '/worktrees/sample-discard',
         branch: 'feature/sample-discard',
@@ -6932,10 +6931,11 @@ it('offers retry and terminal access when a process blocks discard', async () =>
       'Did not delete worktreeReview sample process guardRunning in the worktree: 23456 (sample-server). Stop it, then Retry.RetryOpen in terminal',
     actions: ['Retry', 'Open in terminal'],
     closeBodies: [
-      { keepWorktree: false, stopAndClose: true },
+      { keepWorktree: false, stopAndClose: true, closeChildren: false },
       {
         keepWorktree: false,
         stopAndClose: true,
+        closeChildren: false,
         discard: {
           path: '/worktrees/sample-process-guard',
           branch: 'feature/sample-process-guard',
@@ -7032,8 +7032,8 @@ it('offers a keep-worktree retry after a non-Done session close fails', async ()
         'Close failedAnswer a questionLeft in the worktree: branch not mergedClose anywayKeep worktreeDiscard changes…RetryDetails',
     },
     closeBodies: [
-      { keepWorktree: false, stopAndClose: true },
-      { keepWorktree: true, stopAndClose: true },
+      { keepWorktree: false, stopAndClose: true, closeChildren: false },
+      { keepWorktree: true, stopAndClose: true, closeChildren: false },
     ],
   })
 })
@@ -7067,6 +7067,65 @@ it('closes the selected Done session with E without confirmation', async () => {
   expect(closeUrls).toEqual(['/api/sessions/session-done/close'])
 })
 
+it('asks how to handle living children before closing a Done session', async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockImplementation(mockSessionActionFetch)
+  vi.stubGlobal('fetch', fetchMock)
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('parent-session', 'Finished parent session', 'done'),
+      session(
+        'child-session',
+        'Living child session',
+        'in_progress',
+        8,
+        'sample project',
+        null,
+        ['parent-session'],
+      ),
+    ],
+  })
+
+  act(() => {
+    container
+      .querySelector<HTMLButtonElement>('.done-section [data-session-row]')
+      ?.click()
+    dispatchKey(window, 'e')
+  })
+
+  const confirmation = document.querySelector<HTMLElement>(
+    '.session-close-confirmation',
+  )
+  const keepChildrenChoice = confirmation?.querySelectorAll<HTMLInputElement>(
+    'input[name="session-close-children"]',
+  )[1]
+  await act(async () => {
+    keepChildrenChoice?.click()
+    confirmation
+      ?.querySelector<HTMLButtonElement>('.confirm-dialog-confirm')
+      ?.click()
+    await flushAsyncState()
+  })
+
+  const closeBodies = fetchMock.mock.calls
+    .filter(([request]) => requestUrl(request).endsWith('/close'))
+    .map(([, init]) =>
+      typeof init?.body === 'string'
+        ? (JSON.parse(init.body) as unknown)
+        : null,
+    )
+  expect(closeBodies).toEqual([
+    {
+      keepWorktree: false,
+      stopAndClose: true,
+      closeChildren: false,
+    },
+  ])
+})
+
 it('dismisses non-Done close confirmation from the backdrop', () => {
   const fetchMock = vi
     .fn<typeof fetch>()
@@ -7098,6 +7157,112 @@ it('dismisses non-Done close confirmation from the backdrop', () => {
   })
   expect(snapshot()).toEqual({ confirmationOpen: false, closeRequests: 0 })
 })
+
+it.each([
+  { choiceIndex: 0, closeChildren: true },
+  { choiceIndex: 1, closeChildren: false },
+])(
+  'requires and submits the child close choice $closeChildren',
+  async ({ choiceIndex, closeChildren }) => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementation(mockSessionActionFetch)
+    vi.stubGlobal('fetch', fetchMock)
+    window.history.replaceState(null, '', '/?session=parent-session')
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [
+        session('parent-session', 'Parent session', 'in_progress'),
+        session(
+          'child-session',
+          'Child session',
+          'in_progress',
+          8,
+          'sample project',
+          null,
+          ['parent-session'],
+        ),
+        {
+          ...session(
+            'ended-child-session',
+            'Ended child session',
+            'needs_action',
+            8,
+            'sample project',
+            null,
+            ['parent-session'],
+          ),
+          isEnded: true,
+        },
+        {
+          ...session(
+            'archived-child-session',
+            'Archived child session',
+            'in_progress',
+            8,
+            'sample project',
+            null,
+            ['parent-session'],
+          ),
+          isArchived: true,
+        },
+      ],
+    })
+
+    act(() => {
+      dispatchKey(window, 'e')
+    })
+
+    const dialog = document.querySelector('.session-close-confirmation')
+    if (dialog === null) throw new Error('Expected close confirmation')
+    const confirm = dialog.querySelector<HTMLButtonElement>(
+      '.confirm-dialog-confirm',
+    )
+    if (confirm === null) throw new Error('Expected close confirmation action')
+    const confirmationSnapshot = () => ({
+      children: Array.from(
+        dialog.querySelectorAll(
+          '.session-close-confirmation-children > ul > li',
+        ),
+        (row) => ({
+          title: row.querySelector('strong')?.textContent ?? '',
+          status: row.querySelector('span')?.textContent ?? '',
+        }),
+      ),
+      confirmDisabled: confirm.disabled,
+    })
+    expect(confirmationSnapshot()).toEqual({
+      children: [{ title: 'Child session', status: 'in progress' }],
+      confirmDisabled: true,
+    })
+
+    const choices = dialog.querySelectorAll<HTMLInputElement>(
+      'input[name="session-close-children"]',
+    )
+    const choice = choices.item(choiceIndex)
+    await act(async () => {
+      choice.click()
+      confirm.click()
+      await flushAsyncState()
+    })
+
+    const closeBody = fetchMock.mock.calls
+      .filter(([request]) => requestUrl(request).endsWith('/close'))
+      .map(([, init]) =>
+        typeof init?.body === 'string'
+          ? (JSON.parse(init.body) as unknown)
+          : null,
+      )
+    expect(closeBody).toEqual([
+      {
+        keepWorktree: false,
+        stopAndClose: true,
+        closeChildren,
+      },
+    ])
+  },
+)
 
 it('keeps session shortcuts from acting behind close confirmation', () => {
   const fetchMock = vi
@@ -7282,7 +7447,7 @@ it('confirms closing a non-Done session from the Inbox shortcut', async () => {
           ? (JSON.parse(init.body) as unknown)
           : null,
       ),
-  ).toEqual([{ keepWorktree: false, stopAndClose: true }])
+  ).toEqual([{ keepWorktree: false, stopAndClose: true, closeChildren: false }])
 })
 
 it('cancels closing a non-Done session with Escape', () => {
@@ -7769,10 +7934,24 @@ it('renders candidate metadata and saves selected wait references', async () => 
   })
 })
 
-it('omits matching sessions that share the current tq task', async () => {
+it('omits same-task sessions from search and counts task-wide Later sessions', async () => {
   const fetchMock = vi.fn<typeof fetch>((input) => {
     if (requestUrl(input).includes('/wait-candidates')) {
-      return Promise.resolve(jsonResponse({ related: [], search: [] }))
+      return Promise.resolve(
+        jsonResponse({
+          related: [
+            {
+              kind: 'task',
+              reference: 'fixture-target-task',
+              title: 'Complete a sample dependency',
+              state: 'todo',
+              isResolved: false,
+              number: 43,
+            },
+          ],
+          search: [],
+        }),
+      )
     }
     return mockSessionActionFetch(input)
   })
@@ -7788,7 +7967,13 @@ it('omits matching sessions that share the current tq task', async () => {
     },
   }
   const matchingSession = {
-    ...session('session-matching', 'Review the sample release'),
+    ...session('session-matching', 'Review the sample release', 'in_progress'),
+    task: currentSession.task,
+  }
+  const pausedSession = {
+    ...session('session-paused', 'Finish the sample release', 'done'),
+    isPaused: true,
+    activityStatus: 'stopped' as const,
     task: currentSession.task,
   }
   const unrelatedSession = {
@@ -7800,10 +7985,39 @@ it('omits matching sessions that share the current tq task', async () => {
       priority: null,
     },
   }
+  const endedSession = {
+    ...session('session-ended', 'Ended sample session', 'in_progress'),
+    isEnded: true,
+    task: currentSession.task,
+  }
+  const archivedSession = {
+    ...session('session-archived', 'Archived sample session', 'in_progress'),
+    isArchived: true,
+    task: currentSession.task,
+  }
+  const closedSession = {
+    ...session('session-closed', 'Closed sample session', 'in_progress'),
+    isClosed: true,
+    task: currentSession.task,
+  }
+  const sweepSignaledSession = {
+    ...session('session-sweep-signaled', 'Stopping sample session'),
+    isSweepSignaled: true,
+    task: currentSession.task,
+  }
   renderApp()
   publishSessions({
     revision: 1,
-    sessions: [currentSession, matchingSession, unrelatedSession],
+    sessions: [
+      currentSession,
+      matchingSession,
+      pausedSession,
+      unrelatedSession,
+      endedSession,
+      archivedSession,
+      closedSession,
+      sweepSignaledSession,
+    ],
   })
 
   await act(async () => {
@@ -7841,6 +8055,31 @@ it('omits matching sessions that share the current tq task', async () => {
   expect(snapshot()).toEqual({
     matchingTitles: ['Sample unrelated session'],
   })
+
+  const taskRow = Array.from(
+    container.querySelectorAll<HTMLElement>('.wait-palette-row[role="option"]'),
+  ).find(
+    (row) =>
+      row
+        .getAttribute('aria-label')
+        ?.endsWith('Complete a sample dependency') === true,
+  )
+  if (taskRow === undefined) {
+    throw new Error('The target tq task was not rendered')
+  }
+  await act(async () => {
+    taskRow.click()
+    await flushAsyncState()
+  })
+
+  const summary = Array.from(
+    container.querySelectorAll('.wait-palette-summary p'),
+    (line) => line.textContent,
+  )
+  expect(summary).toEqual([
+    'Waits until tq #43 is closed',
+    'Saved on tq #41, so all 3 of its sessions go to Later.',
+  ])
 })
 
 it('omits resolved work and done sessions from WaitPalette candidates', async () => {

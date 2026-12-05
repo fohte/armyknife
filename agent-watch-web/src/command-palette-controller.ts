@@ -11,6 +11,7 @@ import {
 import { getCommandPaletteShortcut } from '#command-palette-shortcut'
 import { useSessionConversationCache } from '#components/session-conversation-cache'
 import { clearSessionAttachments } from '#components/use-composer-message'
+import { isLivingDirectChildOf } from '#session-child-state'
 import type { HistoryMode, SessionHistoryState } from '#session-history'
 import { createSessionNavigationActions } from '#session-navigation-actions'
 import {
@@ -86,6 +87,24 @@ export function useCommandPaletteController({
     },
     [runOperation, setError],
   )
+  const restartSession = useCallback(
+    async (sessionId: string, mode?: 'immediate' | 'whenIdle') => {
+      const result = await runOperation({
+        type: 'restart',
+        sessionId,
+        ...(mode === undefined ? {} : { mode }),
+      })
+      result.match(
+        () => {
+          setError(null)
+        },
+        (error) => {
+          setError(error.message || 'Could not restart the session.')
+        },
+      )
+    },
+    [runOperation, setError],
+  )
   const closeDoneSessions = useCallback(
     async (sessionsToClose: readonly Session[], keepWorktree = false) => {
       const seenSessionIds = new Set<string>()
@@ -93,6 +112,9 @@ export function useCommandPaletteController({
         if (
           session.category !== 'done' ||
           (session.todoLaterCount ?? 0) > 0 ||
+          sessions.some((candidate) =>
+            isLivingDirectChildOf(candidate, session.id),
+          ) ||
           pendingCloseSessionIds.current.has(session.id) ||
           seenSessionIds.has(session.id)
         ) {
@@ -313,6 +335,7 @@ export function useCommandPaletteController({
     openMessageInInbox,
     openTodaySession,
     focusSession,
+    restartSession,
     pendingFocusSessionId,
     closeDoneSessions,
     toggleToday,

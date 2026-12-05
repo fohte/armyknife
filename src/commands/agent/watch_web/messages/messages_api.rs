@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use anyhow::Result;
 use axum::body::Body;
@@ -10,12 +10,20 @@ use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
+use super::ChatItem;
 use super::conversation::{
     load_conversation_with_initial_tail_window, load_conversation_with_queued_prompts,
     load_conversation_with_queued_prompts_for_range,
 };
+use super::proposals::proposal_chat_item;
 use super::range::MessageRange;
 use super::routes::MessagesRouteState;
+
+type LoadedConversationData = (
+    super::ConversationResponse,
+    Option<crate::commands::agent::vibe::VibeState>,
+    Vec<PendingDescendantCard>,
+);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,10 +90,7 @@ pub(super) async fn get_messages(
     let older_page_limit = range.older_page_limit();
     let require_full_history = range.requires_full_history() || around.is_some();
 
-    match tokio::task::spawn_blocking(move || -> Result<Option<(
-        super::ConversationResponse,
-        Option<crate::commands::agent::vibe::VibeState>,
-    )>> {
+    match tokio::task::spawn_blocking(move || -> Result<Option<LoadedConversationData>> {
         let Some(session) = load_session(&session_id)? else {
             return Ok(None);
         };
@@ -96,12 +101,8 @@ pub(super) async fn get_messages(
                 let identity = repo
                     .as_ref()
                     .map(|(owner, repo)| (owner.as_str(), repo.as_str()));
-                let initial_state = crate::commands::agent::vibe::state_for(
-                    &session,
-                    identity,
-                    &config,
-                    &[],
-                );
+                let initial_state =
+                    crate::commands::agent::vibe::state_for(&session, identity, &config, &[]);
                 if session.vibe_enabled
                     || !session.launched_with_vibe
                     || matches!(
@@ -151,6 +152,7 @@ pub(super) async fn get_messages(
         let Some(mut conversation) = conversation else {
             return Ok(None);
         };
+        let pending_descendant_cards = pending_descendant_cards(&session_id, &loaders);
         for result in (loaders.until_done_results)(&session_id)? {
             insert_until_done_result_event(&mut conversation.messages, &result);
         }
@@ -175,11 +177,11 @@ pub(super) async fn get_messages(
                 })
                 .collect();
         }
-        Ok(Some((conversation, vibe_mode)))
+        Ok(Some((conversation, vibe_mode, pending_descendant_cards)))
     })
     .await
     {
-        Ok(Ok(Some((mut conversation, vibe_mode)))) => {
+        Ok(Ok(Some((mut conversation, vibe_mode, pending_descendant_cards)))) => {
             if let Some(message_id) = around.as_deref() {
                 if !super::around::apply(&mut conversation, message_id) {
                     return super::around::not_found_response();
@@ -190,6 +192,7 @@ pub(super) async fn get_messages(
             match serde_json::to_vec(&ConversationApiResponse {
                 conversation: &conversation,
                 vibe_mode,
+                pending_descendant_cards,
             }) {
                 Ok(body) => (
                     StatusCode::OK,
@@ -213,6 +216,139 @@ pub(super) async fn get_messages(
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct PendingDescendantCard {
+    pub(super) session_id: String,
+    session_title: String,
+    pub(super) item: ChatItem,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) image_sources: BTreeMap<String, Option<String>>,
+}
+
+impl PendingDescendantCard {
+    pub(super) fn new(session_id: String, session_title: String, item: ChatItem) -> Self {
+        Self {
+            session_id,
+            session_title,
+            item,
+            image_sources: BTreeMap::new(),
+        }
+    }
+}
+
+fn pending_descendant_cards(
+    session_id: &str,
+    loaders: &super::RouteLoaders,
+) -> Vec<PendingDescendantCard> {
+    let mut descendants = match loaders.sessions() {
+        Ok(sessions) => sessions,
+        Err(error) => {
+            tracing::warn!(%error, session_id, "failed to list descendant sessions for messages");
+            return Vec::new();
+        }
+    }
+    .into_iter()
+    .filter(|session| {
+        session.session_id != session_id
+            && session
+                .ancestor_session_ids
+                .iter()
+                .any(|ancestor_id| ancestor_id == session_id)
+    })
+    .collect::<Vec<_>>();
+    descendants.sort_by_key(|session| (session.created_at, session.session_id.clone()));
+
+    let descendant_ids = descendants
+        .iter()
+        .map(|session| session.session_id.clone())
+        .collect::<Vec<_>>();
+    let mut batch_cards = match loaders.load_pending_descendant_cards(&descendant_ids) {
+        Ok(cards) => cards,
+        Err(error) => {
+            tracing::warn!(%error, session_id, "failed to batch-load descendant cards");
+            None
+        }
+    };
+
+    let mut cards = Vec::new();
+    for session in descendants {
+        let session_title = super::super::sessions::cached_session_display_name(&session);
+        let session_cards = batch_cards
+            .as_mut()
+            .map(|cards_by_session| {
+                cards_by_session
+                    .remove(&session.session_id)
+                    .unwrap_or_default()
+            })
+            .unwrap_or_else(|| load_descendant_session_cards(&session.session_id, loaders));
+        for proposal in session_cards.proposals {
+            if proposal.resolved_at.is_some() {
+                continue;
+            }
+            match proposal_chat_item(&proposal) {
+                Ok(proposal_card) => cards.push(PendingDescendantCard::new(
+                    session.session_id.clone(),
+                    session_title.clone(),
+                    proposal_card.item,
+                )),
+                Err(error) => tracing::warn!(
+                    %error,
+                    session_id = %session.session_id,
+                    seq = proposal.seq,
+                    "failed to parse descendant proposal card"
+                ),
+            }
+        }
+        for todo in session_cards.todos {
+            if todo.completed_at.is_some() {
+                continue;
+            }
+            cards.push(PendingDescendantCard::new(
+                session.session_id.clone(),
+                session_title.clone(),
+                ChatItem::Todo {
+                    seq: todo.seq,
+                    title: todo.title,
+                    detail: todo.detail,
+                    folded: todo.folded,
+                    added_folded: todo.added_folded,
+                    completed: false,
+                    resolution: None,
+                    session_ended_at: super::session_ended_at(
+                        todo.withdrawal_reason,
+                        todo.completed_at.as_ref(),
+                    ),
+                    comment: todo.comment,
+                },
+            ));
+        }
+    }
+    super::answer_images::attach_descendant_cards(&mut cards);
+    cards
+}
+
+fn load_descendant_session_cards(
+    session_id: &str,
+    loaders: &super::RouteLoaders,
+) -> super::routes::PendingSessionCards {
+    let proposals = match (loaders.proposals)(session_id) {
+        Ok(proposals) => proposals,
+        Err(error) => {
+            tracing::warn!(%error, session_id, "failed to load descendant proposals");
+            Vec::new()
+        }
+    };
+    let todos = match (loaders.todos)(session_id) {
+        Ok(todos) => todos,
+        Err(error) => {
+            tracing::warn!(%error, session_id, "failed to load descendant todos");
+            Vec::new()
+        }
+    };
+    super::routes::PendingSessionCards { proposals, todos }
 }
 
 fn until_done_result_text(
@@ -451,4 +587,6 @@ struct ConversationApiResponse<'a> {
     conversation: &'a super::ConversationResponse,
     #[serde(skip_serializing_if = "Option::is_none")]
     vibe_mode: Option<crate::commands::agent::vibe::VibeState>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pending_descendant_cards: Vec<PendingDescendantCard>,
 }

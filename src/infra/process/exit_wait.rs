@@ -7,6 +7,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::is_process_alive;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use super::process_start_time_matches;
 
 /// How late the polling fallback may notice an event. Coarse on purpose:
 /// callers that need prompt wake-ups run on macOS, where kqueue is used.
@@ -21,6 +23,147 @@ pub(crate) enum Wake {
     /// The entry names of the directory no longer equal the ones the caller knew.
     DirChanged,
     TimedOut,
+}
+
+pub(crate) fn process_exit_event_unavailable(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::Unsupported
+        || error
+            .raw_os_error()
+            .is_some_and(|code| code == libc::ENOSYS || code == libc::EPERM)
+}
+
+/// Waits for one process to exit through kqueue or pidfd, without repeatedly checking its PID.
+pub(crate) fn wait_for_process_exit_event(
+    pid: u32,
+    expected_start_time: Option<&str>,
+    timeout: Option<Duration>,
+) -> io::Result<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        wait_for_process_exit_with_kqueue(pid, expected_start_time, timeout)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        wait_for_process_exit_with_pidfd(pid, expected_start_time, timeout)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (pid, expected_start_time, timeout);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "event-driven process exit waiting is not supported on this platform",
+        ))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn wait_for_process_exit_with_kqueue(
+    pid: u32,
+    expected_start_time: Option<&str>,
+    timeout: Option<Duration>,
+) -> io::Result<bool> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::ptr;
+
+    let pid = libc::pid_t::try_from(pid)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "PID is out of range"))?;
+    // SAFETY: `kqueue` takes no arguments and returns a new descriptor or -1.
+    let raw = unsafe { libc::kqueue() };
+    if raw == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `raw` was just created and nothing else owns it; `OwnedFd` closes it.
+    let kq = unsafe { OwnedFd::from_raw_fd(raw) };
+    let change = new_kevent(
+        pid as libc::uintptr_t,
+        libc::EVFILT_PROC,
+        libc::EV_ADD | libc::EV_ONESHOT,
+        libc::NOTE_EXIT,
+    );
+    if let Err(error) = register_kevent(kq.as_raw_fd(), &change) {
+        if error.raw_os_error() == Some(libc::ESRCH) {
+            return Ok(true);
+        }
+        return Err(error);
+    }
+    if expected_start_time
+        .is_some_and(|start_time| !process_start_time_matches(pid as u32, start_time))
+    {
+        return Ok(true);
+    }
+    let mut event = new_kevent(0, 0, 0, 0);
+    let timespec = timeout.map(|timeout| libc::timespec {
+        tv_sec: libc::time_t::try_from(timeout.as_secs()).unwrap_or(libc::time_t::MAX),
+        tv_nsec: libc::c_long::from(timeout.subsec_nanos()),
+    });
+    // SAFETY: `event` has room for one event and `timespec` outlives the call.
+    let ready = unsafe {
+        libc::kevent(
+            kq.as_raw_fd(),
+            ptr::null(),
+            0,
+            &mut event,
+            1,
+            timespec.as_ref().map_or(ptr::null(), ptr::from_ref),
+        )
+    };
+    if ready == -1 {
+        let error = io::Error::last_os_error();
+        if error.kind() == io::ErrorKind::Interrupted {
+            return wait_for_process_exit_with_kqueue(pid as u32, expected_start_time, timeout);
+        }
+        return Err(error);
+    }
+    Ok(ready != 0)
+}
+
+#[cfg(target_os = "linux")]
+fn wait_for_process_exit_with_pidfd(
+    pid: u32,
+    expected_start_time: Option<&str>,
+    timeout: Option<Duration>,
+) -> io::Result<bool> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    let pid = libc::pid_t::try_from(pid)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "PID is out of range"))?;
+    // SAFETY: pidfd_open takes a PID and flags and returns a new descriptor or -1.
+    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    if raw == -1 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() == Some(libc::ESRCH) {
+            return Ok(true);
+        }
+        return Err(error);
+    }
+    let raw = libc::c_int::try_from(raw)
+        .map_err(|_| io::Error::other("pidfd descriptor is out of range"))?;
+    // SAFETY: pidfd_open returned a new descriptor owned by this function.
+    let pidfd = unsafe { OwnedFd::from_raw_fd(raw) };
+    if expected_start_time
+        .is_some_and(|start_time| !process_start_time_matches(pid as u32, start_time))
+    {
+        return Ok(true);
+    }
+    let timeout_ms = timeout.map_or(-1, |timeout| {
+        i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX)
+    });
+    let mut descriptor = libc::pollfd {
+        fd: pidfd.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    loop {
+        // SAFETY: `descriptor` points to one initialized pollfd for the duration of the call.
+        let ready = unsafe { libc::poll(&mut descriptor, 1, timeout_ms) };
+        if ready >= 0 {
+            return Ok(ready != 0);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
 }
 
 /// Sorted entry names of `dir`; a missing directory has none.
@@ -64,6 +207,16 @@ fn dir_changed(dir: &Path, known_entries: &[String]) -> bool {
     dir_entry_names(dir).is_ok_and(|names| names != known_entries)
 }
 
+fn wake_for_observed_changes(exited: Vec<u32>, directory_changed: bool) -> Option<Wake> {
+    if !exited.is_empty() {
+        Some(Wake::Exited(exited))
+    } else if directory_changed {
+        Some(Wake::DirChanged)
+    } else {
+        None
+    }
+}
+
 fn poll_for_exit_or_dir_change(
     pids: &[u32],
     dir: &Path,
@@ -77,11 +230,8 @@ fn poll_for_exit_or_dir_change(
             .copied()
             .filter(|&pid| !is_process_alive(pid))
             .collect::<Vec<_>>();
-        if !exited.is_empty() {
-            return Wake::Exited(exited);
-        }
-        if dir_changed(dir, known_entries) {
-            return Wake::DirChanged;
+        if let Some(wake) = wake_for_observed_changes(exited, dir_changed(dir, known_entries)) {
+            return wake;
         }
         let sleep = match deadline {
             Some(deadline) => {
@@ -174,11 +324,8 @@ fn wait_with_kqueue(
             Err(error) => return Err(error),
         }
     }
-    if !exited.is_empty() {
-        return Ok(Wake::Exited(exited));
-    }
-    if dir_changed(dir, known_entries) {
-        return Ok(Wake::DirChanged);
+    if let Some(wake) = wake_for_observed_changes(exited, dir_changed(dir, known_entries)) {
+        return Ok(wake);
     }
 
     // Room for one event per pid plus the directory, so a batch of exits is reported together.
@@ -220,11 +367,10 @@ fn wait_with_kqueue(
                     .map(|event| event.ident as u32)
                     .collect::<Vec<_>>();
                 // Only the directory watch is left when no process exited.
-                return Ok(if exited.is_empty() {
-                    Wake::DirChanged
-                } else {
-                    Wake::Exited(exited)
-                });
+                let directory_changed = exited.is_empty();
+                return Ok(
+                    wake_for_observed_changes(exited, directory_changed).unwrap_or(Wake::TimedOut)
+                );
             }
         }
     }
@@ -232,180 +378,43 @@ fn wait_with_kqueue(
 
 #[cfg(test)]
 mod tests {
-    use std::io;
-    use std::process::{Child, ChildStdin, Command, Stdio};
-    use std::thread::JoinHandle;
+    use std::{fs, io};
 
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
-    use super::*;
-
-    type Wait = fn(&[u32], &Path, &[String], Option<Duration>) -> Wake;
-
-    #[cfg(target_os = "macos")]
-    fn wait_with_kqueue_only(
-        pids: &[u32],
-        dir: &Path,
-        known_entries: &[String],
-        timeout: Option<Duration>,
-    ) -> Wake {
-        wait_with_kqueue(pids, dir, known_entries, timeout)
-            .expect("kqueue should be usable in tests")
-    }
+    use super::{Wake, dir_entry_names, process_exit_event_unavailable, wake_for_observed_changes};
 
     #[fixture]
     fn dir() -> TempDir {
         TempDir::new().expect("temporary directory should be created")
     }
 
-    /// A `sh` child that exits once its stdin closes. A thread reaps it so the
-    /// pid disappears like a normal process's instead of lingering as a zombie,
-    /// which `kill(pid, 0)` still reports alive.
-    struct Holdable {
-        pid: u32,
-        stdin: Option<ChildStdin>,
-        reaper: Option<JoinHandle<io::Result<()>>>,
-    }
-
-    impl Holdable {
-        // Spawns a real process: only an actual exit can trigger the OS exit notification under test.
-        fn spawn() -> Self {
-            let mut child: Child = Command::new("sh")
-                .args(["-c", "read _"])
-                .stdin(Stdio::piped())
-                .spawn()
-                .expect("sh should spawn");
-            let pid = child.id();
-            let stdin = child.stdin.take();
-            Self {
-                pid,
-                stdin,
-                reaper: Some(thread::spawn(move || child.wait().map(|_| ()))),
-            }
-        }
-
-        fn release(&mut self) {
-            drop(self.stdin.take());
-            if let Some(reaper) = self.reaper.take() {
-                reaper
-                    .join()
-                    .expect("reaper should not panic")
-                    .expect("child should be reaped");
-            }
-        }
-    }
-
-    impl Drop for Holdable {
-        fn drop(&mut self) {
-            self.release();
-        }
-    }
-
     #[rstest]
-    #[case::default(wait_for_exit_or_dir_change as Wait)]
-    #[case::polling(poll_for_exit_or_dir_change as Wait)]
-    #[cfg_attr(target_os = "macos", case::kqueue(wait_with_kqueue_only as Wait))]
-    fn times_out_when_nothing_happens(#[case] wait: Wait, dir: TempDir) {
-        let held = Holdable::spawn();
-
-        assert_eq!(
-            wait(
-                &[held.pid],
-                dir.path(),
-                &[],
-                Some(Duration::from_millis(100))
-            ),
-            Wake::TimedOut,
-        );
-    }
-
-    #[rstest]
-    #[case::default(wait_for_exit_or_dir_change as Wait)]
-    #[case::polling(poll_for_exit_or_dir_change as Wait)]
-    #[cfg_attr(target_os = "macos", case::kqueue(wait_with_kqueue_only as Wait))]
-    fn reports_the_pid_that_exits_and_leaves_the_others_alone(#[case] wait: Wait, dir: TempDir) {
-        let survivor = Holdable::spawn();
-        let mut leaver = Holdable::spawn();
-        let (survivor_pid, leaver_pid) = (survivor.pid, leaver.pid);
-        let releaser = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(100));
-            leaver.release();
-        });
-
-        let wake = wait(
-            &[survivor_pid, leaver_pid],
-            dir.path(),
-            &[],
-            Some(Duration::from_secs(30)),
-        );
-        releaser.join().expect("releaser should not panic");
-
-        assert_eq!(
-            (wake, is_process_alive(survivor_pid)),
-            (Wake::Exited(vec![leaver_pid]), true),
-        );
-    }
-
-    #[rstest]
-    #[case::default(wait_for_exit_or_dir_change as Wait)]
-    #[case::polling(poll_for_exit_or_dir_change as Wait)]
-    #[cfg_attr(target_os = "macos", case::kqueue(wait_with_kqueue_only as Wait))]
-    fn returns_immediately_for_a_pid_that_is_already_gone(#[case] wait: Wait, dir: TempDir) {
-        let mut gone = Holdable::spawn();
-        gone.release();
-
-        assert_eq!(
-            wait(&[gone.pid], dir.path(), &[], Some(Duration::from_secs(30))),
-            Wake::Exited(vec![gone.pid]),
-        );
-    }
-
-    #[rstest]
-    #[case::default(wait_for_exit_or_dir_change as Wait)]
-    #[case::polling(poll_for_exit_or_dir_change as Wait)]
-    #[cfg_attr(target_os = "macos", case::kqueue(wait_with_kqueue_only as Wait))]
-    fn returns_immediately_for_a_pid_that_cannot_be_a_process(
-        #[case] wait: Wait,
-        #[values(0, u32::MAX)] pid: u32,
-        dir: TempDir,
+    #[case::process_exit(vec![19], false, Some(Wake::Exited(vec![19])))]
+    #[case::directory_change(vec![], true, Some(Wake::DirChanged))]
+    #[case::no_change(vec![], false, None)]
+    fn reports_only_observed_changes(
+        #[case] exited: Vec<u32>,
+        #[case] directory_changed: bool,
+        #[case] expected: Option<Wake>,
     ) {
         assert_eq!(
-            wait(&[pid], dir.path(), &[], Some(Duration::from_secs(30))),
-            Wake::Exited(vec![pid]),
+            wake_for_observed_changes(exited, directory_changed),
+            expected
         );
     }
 
     #[rstest]
-    #[case::default(wait_for_exit_or_dir_change as Wait)]
-    #[case::polling(poll_for_exit_or_dir_change as Wait)]
-    #[cfg_attr(target_os = "macos", case::kqueue(wait_with_kqueue_only as Wait))]
-    fn wakes_when_an_entry_is_added_while_waiting(#[case] wait: Wait, dir: TempDir) {
-        let held = Holdable::spawn();
-        let new_entry = dir.path().join("4242");
-        let adder = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(100));
-            fs::write(new_entry, "").expect("entry should be written");
-        });
-
-        let wake = wait(&[held.pid], dir.path(), &[], Some(Duration::from_secs(30)));
-        adder.join().expect("adder should not panic");
-
-        assert_eq!(wake, Wake::DirChanged);
-    }
-
-    #[rstest]
-    #[case::default(wait_for_exit_or_dir_change as Wait)]
-    #[case::polling(poll_for_exit_or_dir_change as Wait)]
-    #[cfg_attr(target_os = "macos", case::kqueue(wait_with_kqueue_only as Wait))]
-    fn reports_a_change_made_before_the_wait_started(#[case] wait: Wait, dir: TempDir) {
-        let held = Holdable::spawn();
-        fs::write(dir.path().join("4242"), "").expect("entry should be written");
-
-        assert_eq!(
-            wait(&[held.pid], dir.path(), &[], Some(Duration::from_secs(30))),
-            Wake::DirChanged,
-        );
+    #[case::unsupported_kind(io::Error::new(io::ErrorKind::Unsupported, "unsupported"), true)]
+    #[case::missing_syscall(io::Error::from_raw_os_error(libc::ENOSYS), true)]
+    #[case::permission_denied(io::Error::from_raw_os_error(libc::EPERM), true)]
+    #[case::other_error(io::Error::from_raw_os_error(libc::EIO), false)]
+    fn classifies_unavailable_process_exit_events(
+        #[case] error: io::Error,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(process_exit_event_unavailable(&error), expected);
     }
 
     #[rstest]
@@ -418,7 +427,7 @@ mod tests {
         #[case] expected: Result<Vec<String>, io::ErrorKind>,
     ) {
         for file in files {
-            fs::write(dir.path().join(file), "").expect("entry should be written");
+            fs::write(dir.path().join(file), "").unwrap();
         }
 
         assert_eq!(

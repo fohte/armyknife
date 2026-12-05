@@ -545,22 +545,22 @@ it.each([
   [
     'question',
     'Question',
-    'lucide lucide-message-circle-question-mark session-row-kind-icon session-row-kind-icon--question',
+    'lucide lucide-message-circle-question-mark lucide-message-circle-question session-row-kind-icon session-row-kind-icon--question',
   ],
   [
     'error',
     'Error',
-    'lucide lucide-triangle-alert session-row-kind-icon session-row-kind-icon--error',
+    'lucide lucide-triangle-exclamation-point lucide-alert-triangle lucide-triangle-alert session-row-kind-icon session-row-kind-icon--error',
   ],
   [
     'stopped',
     'Stopped',
-    'lucide lucide-circle-pause session-row-kind-icon session-row-kind-icon--stopped',
+    'lucide lucide-circle-pause lucide-pause-circle session-row-kind-icon session-row-kind-icon--stopped',
   ],
   [
     'unknown',
     'SampleKind',
-    'lucide lucide-circle-question-mark session-row-kind-icon session-row-kind-icon--samplekind',
+    'lucide lucide-circle-question-mark lucide-help-circle lucide-circle-help session-row-kind-icon session-row-kind-icon--samplekind',
   ],
 ] as const)('uses the %s kind icon', (_name, kind, expectedClass) => {
   renderRow('compact', { ...session, kind })

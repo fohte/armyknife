@@ -8,10 +8,7 @@ import {
   SessionRow,
   type SessionRowData,
 } from '#components/session-row'
-import type {
-  WaitCandidate,
-  WaitCandidateKind,
-} from '#components/wait-palette-types'
+import type { WaitCandidate } from '#components/wait-palette-types'
 
 export function waitCandidateDomId(candidateId: string) {
   return `wait-candidate-${encodeURIComponent(candidateId)}`
@@ -72,7 +69,7 @@ function sessionRowData(candidate: WaitCandidate): SessionRowData {
   }
 }
 
-function CandidateKindIcon({ kind }: { kind: WaitCandidateKind }) {
+function CandidateKindIcon({ kind }: { kind: WaitCandidate['kind'] }) {
   switch (kind) {
     case 'task':
       return (

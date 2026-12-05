@@ -45,6 +45,7 @@ type ConversationTimelineProps = {
   sessionTitle: string
   start: number
   trailingActions?: ReactNode
+  trailingMessages?: readonly ReactNode[]
 }
 
 export function ConversationTimeline({
@@ -73,6 +74,7 @@ export function ConversationTimeline({
   sessionTitle,
   start,
   trailingActions,
+  trailingMessages = [],
 }: ConversationTimelineProps) {
   const gapRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
@@ -278,6 +280,7 @@ export function ConversationTimeline({
         {elements}
       </MarkdownCommandContextProvider>
       {trailingActions}
+      {trailingMessages}
     </div>
   )
 }

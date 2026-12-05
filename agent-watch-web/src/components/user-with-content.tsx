@@ -14,7 +14,7 @@ type UserMessage = Extract<
   { type: 'user' | 'queued_user' | 'user_with_content' }
 >
 
-export type UndeliveredMessageState =
+type UndeliveredMessageState =
   'no' | 'resend' | 'resumeResend' | 'resending' | 'grouped'
 
 export type UndeliveredMessageProps = {

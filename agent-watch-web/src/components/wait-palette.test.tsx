@@ -69,6 +69,7 @@ function renderPalette(
         sessionTitle="Prepare an imaginary announcement"
         sessionCategory="in_progress"
         sessionTask={task}
+        linkedSessionCount={2}
         candidates={[pullRequest, issue]}
         relatedCandidates={[task, session]}
         recentCandidates={[]}
@@ -98,6 +99,7 @@ function InteractivePalette({
       }
       onActiveCandidateChange={setActiveCandidateId}
       onToggleCandidate={onToggleCandidate}
+      linkedSessionCount={2}
       query={query}
       recentCandidates={[]}
       relatedCandidates={[task, session]}
@@ -113,6 +115,7 @@ function TaskPrefixPalette() {
     <WaitPalette
       sessionTitle="Prepare an imaginary announcement"
       sessionTask={task}
+      linkedSessionCount={2}
       candidates={[task, pullRequest, issue, session]}
       query={query}
       onQueryChange={setQuery}
@@ -137,6 +140,7 @@ function SelectablePalette() {
     <WaitPalette
       sessionTitle="Prepare an imaginary announcement"
       sessionTask={task}
+      linkedSessionCount={2}
       candidates={[pullRequest, issue]}
       onToggleCandidate={toggleCandidate}
       relatedCandidates={[task, session]}
@@ -440,12 +444,34 @@ it('shows the selected conditions and the tq task receiving the blockers', () =>
   expect(snapshot()).toEqual({
     summary: [
       'Waits until PR #821 is merged and tq #713 is closed',
-      'Saved as blockers on tq #713.',
+      'Saved on tq #713, so both of its sessions go to Later.',
     ],
     label: 'Wait for 2⌘ ↵',
     disabled: false,
   })
 })
+
+it.each([
+  {
+    linkedSessionCount: 1,
+    expectedLine: 'Saved on tq #713, so its session goes to Later.',
+  },
+  {
+    linkedSessionCount: 3,
+    expectedLine: 'Saved on tq #713, so all 3 of its sessions go to Later.',
+  },
+])(
+  'describes $linkedSessionCount linked sessions in the Later summary',
+  ({ linkedSessionCount, expectedLine }) => {
+    renderPalette({ linkedSessionCount, selectedCandidates: [task] })
+
+    const summary = Array.from(
+      container.querySelectorAll('.wait-palette-summary p'),
+      (line) => line.textContent,
+    )
+    expect(summary).toEqual(['Waits until tq #713 is closed', expectedLine])
+  },
+)
 
 it('describes a selected session by its linked task', () => {
   renderPalette({ selectedCandidates: [session] })
@@ -457,7 +483,28 @@ it('describes a selected session by its linked task', () => {
     )
   expect(snapshot()).toEqual([
     'Waits until tq #713 is closed',
-    'Saved as blockers on tq #713.',
+    'Saved on tq #713, so both of its sessions go to Later.',
+  ])
+})
+
+it('explains task-wide Later when the task has no number', () => {
+  renderPalette({
+    sessionTask: {
+      id: 'task-imaginary-plan',
+      kind: 'task',
+      title: 'Outline a fictional feature',
+    },
+    selectedCandidates: [pullRequest],
+  })
+
+  expect(
+    Array.from(
+      container.querySelectorAll('.wait-palette-summary p'),
+      (line) => line.textContent,
+    ),
+  ).toEqual([
+    'Waits until PR #821 is merged',
+    'Saved on its tq task, so both of its sessions go to Later.',
   ])
 })
 
@@ -472,7 +519,10 @@ it('summarizes the same blocker reference only once', () => {
     waitLabel: container.querySelector('.wait-palette-wait')?.textContent,
   })
   expect(snapshot()).toEqual({
-    summary: ['Waits until tq #713 is closed', 'Saved as blockers on tq #713.'],
+    summary: [
+      'Waits until tq #713 is closed',
+      'Saved on tq #713, so both of its sessions go to Later.',
+    ],
     waitLabel: 'Wait for 2⌘ ↵',
   })
 })
@@ -835,7 +885,7 @@ it.each([false, true])(
       chips: ['› Later until done…', 'Prepare an imaginary announcement'],
       heading: 'This session has no tq task',
       description:
-        'What it waits for is saved as blockers on its tq task. Link a tq task to this session first.',
+        'What it waits for is saved on its tq task, so every session of that task waits with it. Create or link a task first.',
       cancelCount: isMobile ? 1 : 0,
     })
   },

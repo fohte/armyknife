@@ -25,6 +25,9 @@ pub use checklist::{TqChecklist, TqChecklistItem, TqGithubLink};
 
 const PROJECT_LIST_ARGS: &[&str] = &["project", "list", "--context", "all", "--status", "all"];
 const SESSION_ARCHIVE_ARGS: &[&str] = &["session", "archive"];
+const TASK_CREATE_ARGS: &[&str] = &["task", "create"];
+const ARMYKNIFE_TASK_AUTHOR: &str = "armyknife";
+const ALERT_TASK_TEMPLATE: &str = "メイン";
 
 /// Claude Code's provider identifier in tq's agent-session schema. Always
 /// this literal value for sessions armyknife manages.
@@ -304,12 +307,36 @@ impl TqClient {
 
         Ok(())
     }
+
+    /// Creates a personal task for an automatic rollback alert.
+    pub fn create_alert_task(&self, title: &str, description: &str) -> Result<()> {
+        let args = build_alert_task_args(title, description);
+        run_tq_command(&args)?;
+        Ok(())
+    }
 }
 
 fn build_session_archive_args(session_id: &str) -> Vec<String> {
     let mut args: Vec<String> = SESSION_ARCHIVE_ARGS.iter().map(|s| s.to_string()).collect();
     args.push(CLAUDE_CODE_PROVIDER.to_string());
     args.push(session_id.to_string());
+    args
+}
+
+fn build_alert_task_args(title: &str, description: &str) -> Vec<String> {
+    let mut args = vec!["--author".to_owned(), ARMYKNIFE_TASK_AUTHOR.to_owned()];
+    args.extend(TASK_CREATE_ARGS.iter().map(|arg| arg.to_string()));
+    args.extend([
+        title.to_owned(),
+        "--template".to_owned(),
+        ALERT_TASK_TEMPLATE.to_owned(),
+        "--context".to_owned(),
+        "personal".to_owned(),
+        "--labels".to_owned(),
+        "alert/armyknife,dev/armyknife".to_owned(),
+        "--description".to_owned(),
+        description.to_owned(),
+    ]);
     args
 }
 
@@ -384,6 +411,28 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[test]
+    fn builds_a_work_alert_task_command() {
+        assert_eq!(
+            build_alert_task_args("Rollback alert", "A release failed"),
+            vec![
+                "--author",
+                "armyknife",
+                "task",
+                "create",
+                "Rollback alert",
+                "--template",
+                "メイン",
+                "--context",
+                "personal",
+                "--labels",
+                "alert/armyknife,dev/armyknife",
+                "--description",
+                "A release failed",
+            ],
+        );
+    }
 
     #[test]
     fn parses_sessions_with_and_without_linked_tasks() {

@@ -16,6 +16,8 @@ impl SessionEnrichmentCache {
         sessions: &[Session],
         task_metadata: &SessionTaskMetadata,
     ) -> HashMap<String, Vec<SessionPullRequestInfo>> {
+        self.invalidate_changed_session_pr_branches(sessions).await;
+
         let task_queries = linked_task_pr_queries(sessions, task_metadata);
         let number_queries = number_pr_queries(sessions, &task_queries);
         let query_keys = pull_request_keys(sessions, &number_queries);
@@ -71,7 +73,7 @@ impl SessionEnrichmentCache {
                     prune: prune_pull_request_results,
                     can_refresh: pull_request_can_refresh,
                     fetched_keys: std::sync::Arc::new(|_, refresh_keys, _| refresh_keys.clone()),
-                    on_discarded_result: std::sync::Arc::new(|_| {}),
+                    on_discarded_result: std::sync::Arc::new(|_, _| {}),
                 },
             )
             .await;

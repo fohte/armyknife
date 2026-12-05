@@ -94,10 +94,18 @@ function isSession(value: unknown): value is Session {
   return (
     typeof value['id'] === 'string' &&
     (value['isEnded'] === undefined || typeof value['isEnded'] === 'boolean') &&
+    (value['isArchived'] === undefined ||
+      typeof value['isArchived'] === 'boolean') &&
+    (value['isClosed'] === undefined ||
+      typeof value['isClosed'] === 'boolean') &&
+    (value['isSweepSignaled'] === undefined ||
+      typeof value['isSweepSignaled'] === 'boolean') &&
     (value['launchId'] === undefined ||
       value['launchId'] === null ||
       typeof value['launchId'] === 'string') &&
     typeof value['isPaused'] === 'boolean' &&
+    (value['restartWhenIdle'] === undefined ||
+      typeof value['restartWhenIdle'] === 'boolean') &&
     (value['activityStatus'] === undefined ||
       value['activityStatus'] === 'working' ||
       value['activityStatus'] === 'waiting' ||
@@ -116,6 +124,8 @@ function isSession(value: unknown): value is Session {
       (typeof value['reviewDocumentCount'] === 'number' &&
         Number.isInteger(value['reviewDocumentCount']) &&
         value['reviewDocumentCount'] >= 0)) &&
+    (value['pendingCardRevision'] === undefined ||
+      typeof value['pendingCardRevision'] === 'string') &&
     (value['untilDone'] === undefined || isUntilDone(value['untilDone'])) &&
     (value['untilDoneResult'] === undefined ||
       isUntilDoneResult(value['untilDoneResult'])) &&

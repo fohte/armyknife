@@ -22,6 +22,17 @@ pub struct Cli {
     pub command: Commands,
 }
 
+#[derive(clap::Args, Clone, PartialEq, Eq)]
+pub struct UpdateArgs {
+    /// Switch to a kept or published version instead of the latest release.
+    #[arg(long)]
+    pub to: Option<String>,
+
+    /// Skip the self-check for an explicit `--to` target.
+    #[arg(long)]
+    pub force: bool,
+}
+
 #[derive(Subcommand, Clone, PartialEq, Eq)]
 pub enum Commands {
     /// AI-related tools
@@ -50,7 +61,11 @@ pub enum Commands {
     Doctor(DoctorArgs),
 
     /// Update to the latest version
-    Update,
+    Update(UpdateArgs),
+
+    /// Run the detached update guard from the previous kept version.
+    #[command(name = "update-guard", hide = true)]
+    UpdateGuard,
 
     /// Generate shell completion scripts
     Completions {
