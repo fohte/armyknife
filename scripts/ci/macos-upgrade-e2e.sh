@@ -84,8 +84,13 @@ wait_for_latest_release_asset() {
 
 restore_build_binary() {
   # Later checks must run the build after an update replaces the install path.
-  cp "$new_binary" "$installed_binary"
-  chmod +x "$installed_binary"
+  # Replacing the executed file by rename keeps macOS's cached code signature valid.
+  local replacement
+
+  replacement=$(mktemp "$install_dir/a.XXXXXX")
+  cp "$new_binary" "$replacement"
+  chmod +x "$replacement"
+  mv -f "$replacement" "$installed_binary"
 }
 
 assert_binary_version() {
