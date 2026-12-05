@@ -428,6 +428,7 @@ mod tests {
     use super::*;
     use crate::commands::agent::test_support::{agent_card_state, session_end_cards};
     use crate::commands::agent::types::{SessionStatus, TmuxInfo};
+    use crate::shared::testing::capture_json_events;
     use chrono::Utc;
     use rstest::{fixture, rstest};
     use sha2::Digest;
@@ -536,6 +537,90 @@ mod tests {
             model: None,
             effort: None,
         }
+    }
+
+    #[rstest]
+    #[case::pane_missing(false, true, "pane_missing")]
+    #[case::cwd_missing(true, false, "cwd_missing")]
+    #[case::pane_and_cwd_missing(false, false, "pane_missing_and_cwd_missing")]
+    fn cleanup_logs_the_reason_for_archiving_a_stale_session(
+        test_session_dir: TestSessionDir,
+        #[case] pane_is_alive: bool,
+        #[case] cwd_exists: bool,
+        #[case] expected_reason: &str,
+    ) {
+        let now = Utc
+            .with_ymd_and_hms(2026, 1, 10, 0, 0, 0)
+            .single()
+            .expect("timestamp should be valid");
+        let session = make_session("stale-session", Engine::Claude);
+        super::super::save_session_to(&test_session_dir.sessions_dir, &session)
+            .expect("session save should succeed");
+
+        let (changed, events) = capture_json_events(tracing::Level::INFO, || {
+            cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup(
+                &test_session_dir.sessions_dir,
+                None,
+                |_| Some(pane_is_alive),
+                |_| cwd_exists,
+                now,
+                |_| Ok(()),
+                |_, _| Ok(()),
+            )
+            .expect("stale session cleanup should succeed")
+        });
+
+        assert_eq!(
+            (changed, events),
+            (
+                true,
+                vec![serde_json::json!({
+                    "event": "agent.store.cleanup.session_archived",
+                    "session": "stale-session",
+                    "reason": expected_reason,
+                })],
+            ),
+        );
+    }
+
+    #[rstest]
+    fn cleanup_logs_retention_expiration_when_deleting_an_expired_session(
+        test_session_dir: TestSessionDir,
+    ) {
+        let now = Utc
+            .with_ymd_and_hms(2026, 1, 10, 0, 0, 0)
+            .single()
+            .expect("timestamp should be valid");
+        let mut session = make_session("expired-session", Engine::Claude);
+        session.status = SessionStatus::Ended;
+        session.updated_at = now - TimeDelta::days(8);
+        super::super::save_session_to(&test_session_dir.sessions_dir, &session)
+            .expect("session save should succeed");
+
+        let (changed, events) = capture_json_events(tracing::Level::INFO, || {
+            cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup(
+                &test_session_dir.sessions_dir,
+                None,
+                |_| Some(true),
+                |_| true,
+                now,
+                |_| Ok(()),
+                |_, _| Ok(()),
+            )
+            .expect("session cleanup should succeed")
+        });
+
+        assert_eq!(
+            (changed, events),
+            (
+                true,
+                vec![serde_json::json!({
+                    "event": "agent.store.cleanup.session_deleted",
+                    "session": "expired-session",
+                    "reason": "retention_expired",
+                })],
+            ),
+        );
     }
 
     #[rstest]
