@@ -209,6 +209,18 @@ fn run_restore(args: &RestoreArgs) -> Result<()> {
     restore::run_restore(args)
 }
 
+/// Builds the resume command used when restarting an existing session.
+pub(in crate::commands::agent) fn resume_command_for(
+    pane_session: &RestoredPaneSession,
+    engine: Engine,
+    pane_has_agent: bool,
+) -> Option<String> {
+    if pane_has_agent {
+        return None;
+    }
+    Some(build_resume_command(pane_session, engine))
+}
+
 pub(in crate::commands::agent) fn resume_command_for_session(session: &Session) -> String {
     let pane_session = RestoredPaneSession {
         session_id: session.session_id.clone(),

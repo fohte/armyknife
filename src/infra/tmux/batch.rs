@@ -110,7 +110,7 @@ pub fn list_all_panes() -> Result<Vec<PaneInfoWithPid>> {
 
 /// Parses a line from the `list_all_panes` format string.
 fn parse_pane_with_pid_line(line: &str) -> Option<PaneInfoWithPid> {
-    let mut parts = line.split('\t');
+    let mut parts = line.splitn(7, '\t');
     Some(PaneInfoWithPid {
         session_name: parts.next()?.to_string(),
         window_name: parts.next()?.to_string(),
@@ -151,6 +151,18 @@ mod tests {
             pane_id: "%3".to_string(),
             pane_pid: 99999,
             pane_current_path: "/fixture/repo".to_string(),
+        })
+    )]
+    #[case::path_with_tab(
+        "main\teditor\t0\t1\t%5\t12345\t/fixture/work tree\tcopy",
+        Some(PaneInfoWithPid {
+            session_name: "main".to_string(),
+            window_name: "editor".to_string(),
+            window_index: 0,
+            pane_index: 1,
+            pane_id: "%5".to_string(),
+            pane_pid: 12345,
+            pane_current_path: "/fixture/work tree\tcopy".to_string(),
         })
     )]
     #[case::missing_current_path("main\twindow\t0\t1\t%5\t12345", None)]
