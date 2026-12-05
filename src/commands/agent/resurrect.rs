@@ -64,7 +64,7 @@ pub fn run(cmd: &ResurrectCommands) -> Result<()> {
 /// Format: session_name:window_index.pane_index<TAB>session_id<TAB>ancestor_session_ids<TAB>engine<TAB>launched_with_vibe<TAB>work_type
 /// `work_type` is JSON-encoded to preserve tabs and newlines in the TSV row.
 /// This format uses pane position (session:window.pane) rather than pane_id
-/// because pane_id changes after tmux-resurrect restore. `ancestor_session_ids`,
+/// because pane_id changes after tmux-resurrect restore.
 /// Session metadata comes from the store when available, with the previous
 /// state file as a fallback because a tmux server restart can wipe the store
 /// before restore gets a chance to run.
@@ -93,7 +93,7 @@ fn run_save(_args: &SaveArgs) -> Result<()> {
         return Ok(());
     }
 
-    let previous_sessions: HashMap<_, _> = read_previous_state_file(&state_file)?
+    let previous_sessions: HashMap<_, _> = load_previous_sessions(&state_file)
         .into_values()
         .map(|session| (session.session_id.clone(), session))
         .collect();
@@ -125,6 +125,20 @@ fn run_save(_args: &SaveArgs) -> Result<()> {
     );
 
     write_state_file(&state_file, &pane_sessions)
+}
+
+fn load_previous_sessions(state_file: &Path) -> HashMap<String, RestoredPaneSession> {
+    match read_previous_state_file(state_file) {
+        Ok(sessions) => sessions,
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.resurrect.save.previous_state_load_failed",
+                path = %state_file.display(),
+                %error,
+            );
+            HashMap::new()
+        }
+    }
 }
 
 fn load_session_metadata(
@@ -482,15 +496,14 @@ mod tests {
     }
 
     #[rstest]
-    fn session_metadata_uses_previous_state_after_store_read_error(
+    #[case::store_read_error(Err(anyhow::anyhow!("store unavailable")))]
+    #[case::missing_store_row(Ok(None))]
+    fn session_metadata_uses_previous_state_when_store_values_are_unavailable(
+        #[case] loaded: Result<Option<Session>>,
         previous_session_metadata: HashMap<String, RestoredPaneSession>,
     ) {
         assert_eq!(
-            session_metadata_from_load(
-                "session-id",
-                Err(anyhow::anyhow!("store unavailable")),
-                &previous_session_metadata,
-            ),
+            session_metadata_from_load("session-id", loaded, &previous_session_metadata,),
             previous_session_metadata["session-id"].clone(),
         );
     }
@@ -535,16 +548,6 @@ mod tests {
         );
     }
 
-    #[rstest]
-    fn session_metadata_uses_previous_state_when_the_store_row_is_missing(
-        previous_session_metadata: HashMap<String, RestoredPaneSession>,
-    ) {
-        assert_eq!(
-            session_metadata_from_load("session-id", Ok(None), &previous_session_metadata),
-            previous_session_metadata["session-id"].clone(),
-        );
-    }
-
     #[test]
     fn session_metadata_defaults_when_store_row_and_previous_state_are_missing() {
         assert_eq!(
@@ -557,6 +560,15 @@ mod tests {
                 work_type: None,
             },
         );
+    }
+
+    #[test]
+    fn invalid_utf8_previous_state_does_not_block_saving() {
+        let temp_dir = TempDir::new().expect("temp dir");
+        let state_file = temp_dir.path().join("state.txt");
+        std::fs::write(&state_file, [0xff]).expect("write invalid UTF-8 state");
+
+        assert_eq!(load_previous_sessions(&state_file), HashMap::new());
     }
 
     fn restored_pane_session(

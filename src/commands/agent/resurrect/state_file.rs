@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::super::types::Engine;
 use crate::shared::cache;
@@ -212,7 +212,7 @@ pub(super) fn read_state_file(
 
 /// Reads the previous state file, treating a file that has not been created yet as empty.
 pub(super) fn read_previous_state_file(
-    state_file: &PathBuf,
+    state_file: &Path,
 ) -> Result<HashMap<String, RestoredPaneSession>> {
     let file = match fs::File::open(state_file) {
         Ok(file) => file,
