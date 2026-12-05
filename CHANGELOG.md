@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1111](https://github.com/fohte/armyknife/compare/v0.1.1110...v0.1.1111) (2026-12-05)
+
+
+### Dependencies
+
+* update lucide-react to v1 ([#2704](https://github.com/fohte/armyknife/issues/2704)) ([bf7468b](https://github.com/fohte/armyknife/commit/bf7468b0dcaff26ba94629eef461678bef468daa))
+
 ## [0.1.1110](https://github.com/fohte/armyknife/compare/v0.1.1109...v0.1.1110) (2026-12-05)
 
 
