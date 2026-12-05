@@ -111,6 +111,7 @@ fn respawn_pane_with_tmux(
         ancestor_session_ids: new_session.ancestor_session_ids.clone(),
         engine: Some(new_session.engine),
         launched_with_vibe: new_session.launched_with_vibe,
+        work_type: new_session.work_type.clone(),
     };
     let command = resume_command_for(&pane_session, new_session.engine, false)
         .context("could not build the session resume command")?;
@@ -605,6 +606,7 @@ mod tests {
             ancestor_session_ids: new_session.ancestor_session_ids.clone(),
             engine: Some(new_session.engine),
             launched_with_vibe: new_session.launched_with_vibe,
+            work_type: new_session.work_type.clone(),
         };
         let expected_command =
             resume_command_for(&pane_session, new_session.engine, false).unwrap();

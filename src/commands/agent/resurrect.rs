@@ -23,8 +23,8 @@ use crate::shared::log::short_run_id;
 
 mod state_file;
 use state_file::{
-    RestoredPaneSession, SavedPaneSession, format_engine, format_pane_position, read_state_file,
-    state_file_path, write_state_file,
+    RestoredPaneSession, SavedPaneSession, format_engine, format_pane_position,
+    read_previous_state_file, read_state_file, state_file_path, write_state_file,
 };
 
 pub(in crate::commands::agent) use state_file::RestoredPaneSession as PaneResumeSession;
@@ -61,12 +61,13 @@ pub fn run(cmd: &ResurrectCommands) -> Result<()> {
 
 /// Saves all pane session IDs to the state file.
 ///
-/// Format: session_name:window_index.pane_index<TAB>session_id<TAB>ancestor_session_ids<TAB>engine<TAB>launched_with_vibe
+/// Format: session_name:window_index.pane_index<TAB>session_id<TAB>ancestor_session_ids<TAB>engine<TAB>launched_with_vibe<TAB>work_type
+/// `work_type` is JSON-encoded to preserve tabs and newlines in the TSV row.
 /// This format uses pane position (session:window.pane) rather than pane_id
-/// because pane_id changes after tmux-resurrect restore. `ancestor_session_ids`,
-/// `engine`, and `launched_with_vibe` are read from the store JSON now, at save time, because a tmux server
-/// restart can wipe that JSON (see `store::cleanup_stale_sessions`) before
-/// restore gets a chance to run.
+/// because pane_id changes after tmux-resurrect restore.
+/// Session metadata comes from the store when available, with the previous
+/// state file as a fallback because a tmux server restart can wipe the store
+/// before restore gets a chance to run.
 fn run_save(_args: &SaveArgs) -> Result<()> {
     let run_id = short_run_id();
     let span = tracing::info_span!("agent.resurrect.save", run_id = %run_id);
@@ -92,22 +93,27 @@ fn run_save(_args: &SaveArgs) -> Result<()> {
         return Ok(());
     }
 
+    let previous_sessions: HashMap<_, _> = load_previous_sessions(&state_file)
+        .into_values()
+        .map(|session| (session.session_id.clone(), session))
+        .collect();
+
     // Convert panes to the format expected by write_state_file
     let pane_sessions: Vec<_> = panes
         .into_iter()
         .filter_map(|pane| {
             pane.option_value.map(|session_id| {
-                let ancestor_session_ids = load_ancestor_session_ids(&sessions_dir, &session_id);
-                let engine = load_engine(&sessions_dir, &session_id);
-                let launched_with_vibe = load_launched_with_vibe(&sessions_dir, &session_id);
+                let metadata =
+                    load_session_metadata(&sessions_dir, &session_id, &previous_sessions);
                 SavedPaneSession {
                     session_name: pane.session_name,
                     window_index: pane.window_index,
                     pane_index: pane.pane_index,
                     session_id,
-                    ancestor_session_ids,
-                    engine,
-                    launched_with_vibe,
+                    ancestor_session_ids: metadata.ancestor_session_ids,
+                    engine: metadata.engine.unwrap_or(Engine::Claude),
+                    launched_with_vibe: metadata.launched_with_vibe,
+                    work_type: metadata.work_type,
                 }
             })
         })
@@ -121,60 +127,93 @@ fn run_save(_args: &SaveArgs) -> Result<()> {
     write_state_file(&state_file, &pane_sessions)
 }
 
-/// Reads `engine` for `session_id` from the store, defaulting to
-/// `Engine::Claude` (matching `Session::engine`'s own default) when the
-/// session record is missing or fails to load.
-fn load_engine(sessions_dir: &Path, session_id: &str) -> Engine {
-    load_session_field(
-        sessions_dir,
-        session_id,
-        "agent.resurrect.save.engine_load_failed",
-        |s| s.engine,
-    )
-}
-
-/// Reads `ancestor_session_ids` for `session_id` from the store, treating a
-/// missing session record the same as one with no ancestors. A read failure
-/// (e.g. writer contention during a session update) is logged rather than
-/// folded into the same empty result, since silently returning an empty list
-/// here would reproduce the exact ancestor-loss bug this module exists to
-/// prevent, just via a different trigger than the one save is guarding
-/// against.
-fn load_ancestor_session_ids(sessions_dir: &Path, session_id: &str) -> Vec<String> {
-    load_session_field(
-        sessions_dir,
-        session_id,
-        "agent.resurrect.save.ancestor_load_failed",
-        |s| s.ancestor_session_ids,
-    )
-}
-
-/// Reads whether `session_id` was marked to inherit vibe from the store.
-fn load_launched_with_vibe(sessions_dir: &Path, session_id: &str) -> bool {
-    load_session_field(
-        sessions_dir,
-        session_id,
-        "agent.resurrect.save.vibe_launch_load_failed",
-        |s| s.launched_with_vibe,
-    )
-}
-
-/// Shared "read one field off the stored session, defaulting on a missing
-/// file, or on a read error (logged as `log_event`)" pattern behind
-/// `load_engine`, `load_ancestor_session_ids`, and `load_launched_with_vibe`.
-fn load_session_field<T: Default>(
-    sessions_dir: &Path,
-    session_id: &str,
-    log_event: &'static str,
-    field: impl FnOnce(Session) -> T,
-) -> T {
-    match store::load_session_from(sessions_dir, session_id) {
-        Ok(session) => session.map(field).unwrap_or_default(),
+fn load_previous_sessions(state_file: &Path) -> HashMap<String, RestoredPaneSession> {
+    match read_previous_state_file(state_file) {
+        Ok(sessions) => sessions,
         Err(error) => {
-            tracing::warn!(event = log_event, session_id = %session_id, %error);
-            T::default()
+            tracing::warn!(
+                event = "agent.resurrect.save.previous_state_load_failed",
+                path = %state_file.display(),
+                %error,
+            );
+            HashMap::new()
         }
     }
+}
+
+fn load_session_metadata(
+    sessions_dir: &Path,
+    session_id: &str,
+    previous_sessions: &HashMap<String, RestoredPaneSession>,
+) -> RestoredPaneSession {
+    let loaded = store::load_session_from(sessions_dir, session_id);
+    session_metadata_from_load(session_id, loaded, previous_sessions)
+}
+
+fn session_metadata_from_load(
+    session_id: &str,
+    loaded: Result<Option<Session>>,
+    previous_sessions: &HashMap<String, RestoredPaneSession>,
+) -> RestoredPaneSession {
+    match loaded {
+        Ok(Some(session)) => RestoredPaneSession {
+            session_id: session_id.to_string(),
+            ancestor_session_ids: session.ancestor_session_ids,
+            engine: Some(session.engine),
+            launched_with_vibe: session.launched_with_vibe,
+            work_type: session.work_type,
+        },
+        Ok(None) => previous_sessions
+            .get(session_id)
+            .cloned()
+            .unwrap_or_else(|| default_session_metadata(session_id)),
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.resurrect.save.session_load_failed",
+                session = %session_id,
+                %error,
+            );
+            previous_sessions
+                .get(session_id)
+                .cloned()
+                .unwrap_or_else(|| default_session_metadata(session_id))
+        }
+    }
+}
+
+fn default_session_metadata(session_id: &str) -> RestoredPaneSession {
+    RestoredPaneSession {
+        session_id: session_id.to_string(),
+        ancestor_session_ids: Vec::new(),
+        engine: Some(Engine::Claude),
+        launched_with_vibe: false,
+        work_type: None,
+    }
+}
+
+fn load_engine(sessions_dir: &Path, session_id: &str) -> Engine {
+    match store::load_session_from(sessions_dir, session_id) {
+        Ok(Some(session)) => session.engine,
+        Ok(None) => Engine::Claude,
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.resurrect.save.engine_load_failed",
+                session_id = %session_id,
+                %error,
+            );
+            Engine::Claude
+        }
+    }
+}
+
+#[cfg(test)]
+fn load_ancestor_session_ids(sessions_dir: &Path, session_id: &str) -> Vec<String> {
+    load_session_metadata(sessions_dir, session_id, &HashMap::new()).ancestor_session_ids
+}
+
+#[cfg(test)]
+fn load_launched_with_vibe(sessions_dir: &Path, session_id: &str) -> bool {
+    load_session_metadata(sessions_dir, session_id, &HashMap::new()).launched_with_vibe
 }
 
 /// Restores pane session IDs from the state file.
@@ -333,6 +372,7 @@ fn resolve_replaced_pane_session(
         current_pane_session.ancestor_session_ids = session.ancestor_session_ids;
         current_pane_session.engine = Some(session.engine);
         current_pane_session.launched_with_vibe = session.launched_with_vibe;
+        current_pane_session.work_type = session.work_type;
     }
     Ok(current_pane_session)
 }
@@ -406,6 +446,7 @@ pub(in crate::commands::agent) fn resume_command_for_session(session: &Session) 
         ancestor_session_ids: session.ancestor_session_ids.clone(),
         engine: Some(session.engine),
         launched_with_vibe: session.launched_with_vibe,
+        work_type: session.work_type.clone(),
     };
     build_resume_command(&pane_session, session.engine)
 }
@@ -438,9 +479,97 @@ mod tests {
     use super::*;
     use crate::commands::agent::store;
     use crate::commands::agent::types::{Engine, Session, SessionStatus};
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
     use std::path::PathBuf;
     use tempfile::TempDir;
+
+    #[fixture]
+    fn previous_session_metadata() -> HashMap<String, RestoredPaneSession> {
+        let previous = RestoredPaneSession {
+            session_id: "session-id".to_string(),
+            ancestor_session_ids: vec!["root-id".to_string()],
+            engine: Some(Engine::Codex),
+            launched_with_vibe: true,
+            work_type: Some("debugging".to_string()),
+        };
+        HashMap::from([("session-id".to_string(), previous)])
+    }
+
+    #[rstest]
+    #[case::store_read_error(Err(anyhow::anyhow!("store unavailable")))]
+    #[case::missing_store_row(Ok(None))]
+    fn session_metadata_uses_previous_state_when_store_values_are_unavailable(
+        #[case] loaded: Result<Option<Session>>,
+        previous_session_metadata: HashMap<String, RestoredPaneSession>,
+    ) {
+        assert_eq!(
+            session_metadata_from_load("session-id", loaded, &previous_session_metadata),
+            previous_session_metadata["session-id"].clone(),
+        );
+    }
+
+    #[test]
+    fn session_metadata_uses_store_values_when_the_row_exists() {
+        let mut session: Session = serde_json::from_value(serde_json::json!({
+            "session_id": "session-id",
+            "cwd": "/fixture/worktree",
+            "transcript_path": null,
+            "tmux_info": null,
+            "status": "running",
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "last_message": null,
+        }))
+        .unwrap();
+        session.ancestor_session_ids = vec!["db-root".to_string()];
+        session.engine = Engine::Codex;
+        session.launched_with_vibe = true;
+        session.work_type = Some("db-work-type".to_string());
+        let previous_sessions = HashMap::from([(
+            "session-id".to_string(),
+            RestoredPaneSession {
+                session_id: "session-id".to_string(),
+                ancestor_session_ids: vec!["old-root".to_string()],
+                engine: Some(Engine::Claude),
+                launched_with_vibe: false,
+                work_type: Some("old-work-type".to_string()),
+            },
+        )]);
+
+        assert_eq!(
+            session_metadata_from_load("session-id", Ok(Some(session)), &previous_sessions),
+            RestoredPaneSession {
+                session_id: "session-id".to_string(),
+                ancestor_session_ids: vec!["db-root".to_string()],
+                engine: Some(Engine::Codex),
+                launched_with_vibe: true,
+                work_type: Some("db-work-type".to_string()),
+            },
+        );
+    }
+
+    #[test]
+    fn session_metadata_defaults_when_store_row_and_previous_state_are_missing() {
+        assert_eq!(
+            session_metadata_from_load("session-id", Ok(None), &HashMap::new()),
+            RestoredPaneSession {
+                session_id: "session-id".to_string(),
+                ancestor_session_ids: Vec::new(),
+                engine: Some(Engine::Claude),
+                launched_with_vibe: false,
+                work_type: None,
+            },
+        );
+    }
+
+    #[test]
+    fn invalid_utf8_previous_state_does_not_block_saving() {
+        let temp_dir = TempDir::new().expect("temp dir");
+        let state_file = temp_dir.path().join("state.txt");
+        std::fs::write(&state_file, [0xff]).expect("write invalid UTF-8 state");
+
+        assert_eq!(load_previous_sessions(&state_file), HashMap::new());
+    }
 
     fn restored_pane_session(
         session_id: &str,
@@ -455,6 +584,7 @@ mod tests {
                 .collect(),
             engine: None,
             launched_with_vibe,
+            work_type: None,
         }
     }
 
@@ -493,6 +623,7 @@ mod tests {
                 ancestor_session_ids: vec!["fixture-root".to_string()],
                 engine: Some(Engine::Codex),
                 launched_with_vibe: true,
+                work_type: None,
             },
         );
     }
