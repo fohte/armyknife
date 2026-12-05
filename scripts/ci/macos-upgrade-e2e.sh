@@ -88,9 +88,18 @@ restore_build_binary() {
   local replacement
 
   replacement=$(mktemp "$install_dir/a.XXXXXX")
-  cp "$new_binary" "$replacement"
-  chmod +x "$replacement"
-  mv -f "$replacement" "$installed_binary"
+  if ! cp "$new_binary" "$replacement" || ! chmod +x "$replacement"; then
+    rm "$replacement"
+    return 1
+  fi
+  if ! mv -f "$replacement" "$installed_binary"; then
+    rm "$replacement"
+    return 1
+  fi
+  if ! cmp -s "$installed_binary" "$new_binary"; then
+    echo "Restored installed binary does not match the build binary" >&2
+    return 1
+  fi
 }
 
 assert_binary_version() {
