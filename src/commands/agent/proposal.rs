@@ -332,7 +332,7 @@ mod tests {
             std::io::Cursor::new(
                 r#"{"title":"Pick a format","summary":"Need a decision","options":[{"label":"Compact","description":"A small format","pros":["Fast"],"cons":["Less detail"],"recommended":true},{"label":"Readable"}]}"#,
             ),
-            || Ok(agent_config.clone()),
+            move || Ok(agent_config),
             |recipient, message| {
                 sent = Some((recipient.to_string(), message.to_string()));
                 Ok(())
@@ -415,7 +415,7 @@ mod tests {
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(VALID_PROPOSAL_INPUT),
-            || Ok(agent_config.clone()),
+            move || Ok(agent_config),
             |recipient, message| {
                 sent.push((recipient.to_string(), message.to_string()));
                 Ok(())
@@ -459,7 +459,7 @@ mod tests {
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(VALID_PROPOSAL_INPUT),
-            || Ok(agent_config.clone()),
+            move || Ok(agent_config),
             |recipient, message| {
                 sent.push((recipient.to_string(), message.to_string()));
                 Ok(())
@@ -859,7 +859,7 @@ mod tests {
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(input),
-            || Ok(agent_config.clone()),
+            move || Ok(agent_config),
             |recipient, message| {
                 sent.push((recipient.to_string(), message.to_string()));
                 Ok(())

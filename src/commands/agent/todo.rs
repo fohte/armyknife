@@ -3,7 +3,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::error::CcError;
 use super::{delegated_request_notification, store};
@@ -55,7 +55,7 @@ pub struct WithdrawArgs {
     comment: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TodoBody {
     pub(crate) title: String,
@@ -308,7 +308,7 @@ mod tests {
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(r#"{"title":"Check the page","detail":"Use a phone."}"#),
-            || Ok(agent_config.clone()),
+            move || Ok(agent_config),
             |recipient, message| {
                 sent = Some((recipient.to_string(), message.to_string()));
                 Ok(())
@@ -369,7 +369,7 @@ mod tests {
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(r#"{"title":"Check the page","detail":"Use a phone."}"#),
-            || Ok(agent_config.clone()),
+            move || Ok(agent_config),
             |recipient, message| {
                 sent.push((recipient.to_string(), message.to_string()));
                 Ok(())
@@ -412,7 +412,7 @@ mod tests {
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(r#"{"title":"Check the page"}"#),
-            || Ok(agent_config.clone()),
+            move || Ok(agent_config),
             |recipient, message| {
                 sent.push((recipient.to_string(), message.to_string()));
                 Ok(())
@@ -682,7 +682,7 @@ mod tests {
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(input),
-            || Ok(agent_config.clone()),
+            move || Ok(agent_config),
             |recipient, message| {
                 sent.push((recipient.to_string(), message.to_string()));
                 Ok(())

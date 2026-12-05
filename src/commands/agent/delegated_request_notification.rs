@@ -235,7 +235,7 @@ mod tests {
         let (session, agent_config) =
             load_routing_context(sessions_dir.path(), "child-session", || {
                 config_loaded = true;
-                Ok(expected.clone())
+                Ok(config(Some("{session_id}: {request}")))
             });
 
         assert_eq!(
