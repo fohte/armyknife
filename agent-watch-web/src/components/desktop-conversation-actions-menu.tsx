@@ -36,7 +36,9 @@ export function DesktopConversationActionsMenu({
             {onLater === undefined ? null : (
               <Menu.Item
                 className="conversation-actions-menu-item"
-                onClick={onLater}
+                onClick={() => {
+                  onLater()
+                }}
               >
                 <Clock3 aria-hidden="true" size={15} />
                 <span>Later</span>

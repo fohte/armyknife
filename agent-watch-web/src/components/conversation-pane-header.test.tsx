@@ -606,6 +606,7 @@ it('shows restart actions in the mobile menu and disables a pending idle restart
       canRestart: true,
       restartWhenIdlePending: true,
       mobileActionsMenuOpen: true,
+      onRestartSession: vi.fn(),
       onClose: vi.fn(),
     },
   )
@@ -638,6 +639,7 @@ it('disables a pending idle restart in the desktop menu', async () => {
     {
       canRestart: true,
       restartWhenIdlePending: true,
+      onRestartSession: vi.fn(),
       onClose: vi.fn(),
     },
   )
@@ -726,9 +728,7 @@ it('requests an idle restart from the desktop actions menu', async () => {
 
   await clickDesktopActionMenuItem('Restart when idle')
 
-  expect(onRestartSession.mock.calls).toEqual([
-    [['fixture-session', 'whenIdle']],
-  ])
+  expect(onRestartSession.mock.calls).toEqual([['fixture-session', 'whenIdle']])
 })
 
 it('requests an idle restart from the mobile actions menu', async () => {
@@ -745,9 +745,7 @@ it('requests an idle restart from the mobile actions menu', async () => {
 
   await clickMobileActionMenuItem('Restart when idle')
 
-  expect(onRestartSession.mock.calls).toEqual([
-    [['fixture-session', 'whenIdle']],
-  ])
+  expect(onRestartSession.mock.calls).toEqual([['fixture-session', 'whenIdle']])
 })
 
 it('confirms an immediate restart from the mobile actions menu', async () => {
@@ -776,7 +774,7 @@ it('confirms an immediate restart from the mobile actions menu', async () => {
     await new Promise((resolve) => window.setTimeout(resolve, 0))
   })
 
-  expect(onRestartSession.mock.calls).toEqual([[['fixture-session']]])
+  expect(onRestartSession.mock.calls).toEqual([['fixture-session', undefined]])
 })
 
 it('confirms an immediate restart from the desktop actions menu', async () => {
@@ -803,7 +801,7 @@ it('confirms an immediate restart from the desktop actions menu', async () => {
     await new Promise((resolve) => window.setTimeout(resolve, 0))
   })
 
-  expect(onRestartSession.mock.calls).toEqual([[['fixture-session']]])
+  expect(onRestartSession.mock.calls).toEqual([['fixture-session', undefined]])
 })
 
 it('shows restart actions for a restartable Done session on desktop', async () => {
