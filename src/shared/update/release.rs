@@ -238,7 +238,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::{
-        download_release_from_builder, is_release_assets_pending,
+        RELEASE_TARGETS, download_release_from_builder, is_release_assets_pending,
         latest_release_version_from_builder, release_asset_retry_interval,
         resolve_github_token_with, suppress_auto_update_error, update_with_retry,
     };
