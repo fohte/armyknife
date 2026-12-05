@@ -79,26 +79,27 @@ fn quote_tmux_config_token(token: &str) -> String {
     format!("\"{escaped}\"")
 }
 
-/// Information about a tmux pane's position together with its pane_id and
-/// the PID of the process running in it.
+/// Information needed to restore a session record for a tmux pane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaneInfoWithPid {
     pub session_name: String,
+    pub window_name: String,
     pub window_index: u32,
     pub pane_index: u32,
     pub pane_id: String,
     pub pane_pid: u32,
+    pub pane_current_path: String,
 }
 
-/// Lists every currently existing pane's position, pane_id, and pane_pid in
-/// one `list-panes -a` call, for resolving many panes by position (e.g.
-/// restoring tmux-resurrect state) without forking a `tmux` client per pane.
+/// Lists every currently existing pane's position, identity, cwd, and process
+/// id in one `list-panes -a` call, for restoring state without per-pane tmux
+/// client forks.
 pub fn list_all_panes() -> Result<Vec<PaneInfoWithPid>> {
     let output = run_tmux_output(&[
         "list-panes",
         "-a",
         "-F",
-        "#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_id}\t#{pane_pid}",
+        "#{session_name}\t#{window_name}\t#{window_index}\t#{pane_index}\t#{pane_id}\t#{pane_pid}\t#{pane_current_path}",
     ])?;
 
     Ok(output
@@ -107,16 +108,17 @@ pub fn list_all_panes() -> Result<Vec<PaneInfoWithPid>> {
         .collect())
 }
 
-/// Parses a single line from tmux list-panes output with pane_pid.
-/// Format: "#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_id}\t#{pane_pid}"
+/// Parses a line from the `list_all_panes` format string.
 fn parse_pane_with_pid_line(line: &str) -> Option<PaneInfoWithPid> {
     let mut parts = line.split('\t');
     Some(PaneInfoWithPid {
         session_name: parts.next()?.to_string(),
+        window_name: parts.next()?.to_string(),
         window_index: parts.next()?.parse().ok()?,
         pane_index: parts.next()?.parse().ok()?,
         pane_id: parts.next()?.to_string(),
         pane_pid: parts.next()?.parse().ok()?,
+        pane_current_path: parts.next()?.to_string(),
     })
 }
 
@@ -128,30 +130,34 @@ mod tests {
 
     #[rstest]
     #[case::standard_line(
-        "main\t0\t1\t%5\t12345",
+        "main\teditor\t0\t1\t%5\t12345\t/fixture/worktree",
         Some(PaneInfoWithPid {
             session_name: "main".to_string(),
+            window_name: "editor".to_string(),
             window_index: 0,
             pane_index: 1,
             pane_id: "%5".to_string(),
             pane_pid: 12345,
+            pane_current_path: "/fixture/worktree".to_string(),
         })
     )]
     #[case::session_with_slash(
-        "fohte/repo\t1\t2\t%3\t99999",
+        "fohte/repo\twindow\t1\t2\t%3\t99999\t/fixture/repo",
         Some(PaneInfoWithPid {
             session_name: "fohte/repo".to_string(),
+            window_name: "window".to_string(),
             window_index: 1,
             pane_index: 2,
             pane_id: "%3".to_string(),
             pane_pid: 99999,
+            pane_current_path: "/fixture/repo".to_string(),
         })
     )]
-    #[case::missing_pid_field("main\t0\t1\t%5", None)]
+    #[case::missing_current_path("main\twindow\t0\t1\t%5\t12345", None)]
     #[case::insufficient_parts("main\t0\t1", None)]
     #[case::empty_line("", None)]
-    #[case::invalid_pid("main\t0\t1\t%5\tabc", None)]
-    #[case::invalid_window_index("main\tabc\t1\t%5\t12345", None)]
+    #[case::invalid_pid("main\twindow\t0\t1\t%5\tabc\t/fixture/worktree", None)]
+    #[case::invalid_window_index("main\twindow\tabc\t1\t%5\t12345\t/fixture/worktree", None)]
     fn test_parse_pane_with_pid_line(
         #[case] line: &str,
         #[case] expected: Option<PaneInfoWithPid>,
