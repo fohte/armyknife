@@ -30,6 +30,17 @@ type UseAppSessionProjectionOptions = {
   setError: Dispatch<SetStateAction<string | null>>
 }
 
+function groupIdsFromSignature(signature: string) {
+  const parsed: unknown = JSON.parse(signature)
+  const groupIds = new Set<string>()
+  if (!Array.isArray(parsed)) return groupIds
+
+  for (const groupId of parsed) {
+    if (typeof groupId === 'string') groupIds.add(groupId)
+  }
+  return groupIds
+}
+
 export function useAppSessionProjection({
   optimisticSessions,
   elapsedStartedAtForSession,
@@ -98,22 +109,24 @@ export function useAppSessionProjection({
       ),
     [inboxSessions],
   )
+  const currentLaterGroupIdSignature = JSON.stringify(
+    Array.from(currentLaterGroupIds).sort(),
+  )
   useEffect(() => {
+    const availableGroupIds = groupIdsFromSignature(
+      currentLaterGroupIdSignature,
+    )
     setCollapsedLaterGroupIds((current) => {
       if (
-        Array.from(current).every((groupId) =>
-          currentLaterGroupIds.has(groupId),
-        )
+        Array.from(current).every((groupId) => availableGroupIds.has(groupId))
       ) {
         return current
       }
       return new Set(
-        Array.from(current).filter((groupId) =>
-          currentLaterGroupIds.has(groupId),
-        ),
+        Array.from(current).filter((groupId) => availableGroupIds.has(groupId)),
       )
     })
-  }, [currentLaterGroupIds])
+  }, [currentLaterGroupIdSignature])
   const orderedSessions = useMemo(
     () => [
       ...inboxSessions.filter((session) => session.category === 'needs_action'),

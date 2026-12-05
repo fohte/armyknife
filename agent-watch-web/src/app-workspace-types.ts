@@ -15,7 +15,7 @@ import type { SessionDiscardConfirmationState } from '#use-session-close'
 import type { PendingLaunchView } from '#use-session-launch'
 import type { WaitPaletteState } from '#use-wait-palette'
 
-export type AppWorkspaceState = {
+type AppWorkspaceState = {
   isMobile: boolean
   view: 'inbox' | 'board'
   selectedId: string | null
@@ -69,7 +69,7 @@ export type AppWorkspaceState = {
   discardConfirmation: SessionDiscardConfirmationState | undefined
 }
 
-export type AppWorkspaceActions = {
+type AppWorkspaceActions = {
   setInboxFilterQuery: Dispatch<SetStateAction<string>>
   setInboxSort: (sort: InboxSort) => void
   setShowAllInProgress: Dispatch<SetStateAction<boolean>>

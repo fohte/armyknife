@@ -7,7 +7,7 @@ export type LaterGroupData = {
   sessions: Session[]
 }
 
-export function laterGroupId(target: UntilDoneTarget) {
+function laterGroupId(target: UntilDoneTarget) {
   return target.id
 }
 
