@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use clap::Args;
 use uuid::Uuid;
 
-use super::super::{store, types::SessionStatus};
+use super::super::{bg_tasks, store, types::SessionStatus};
 use super::output;
 mod protocol;
 use crate::infra::process;
@@ -95,21 +95,76 @@ pub fn run(args: &AutoArgs) -> Result<i32> {
     if !stdin_is_pipe() {
         return run_foreground(&args.command);
     }
-    let output = match TaskOutput::create() {
-        Ok(output) => output,
-        Err(error) => {
-            tracing::warn!(event = "agent.bg_auto.output_setup_failed", error = %error);
-            return run_foreground(&args.command);
-        }
-    };
-    run_with_worker(
-        &session_id,
+    run_with_pending_log_guard(
         &args.command,
-        output,
-        launch_worker,
-        run_foreground,
-        (&mut io::stdout(), &mut io::stderr()),
+        bg_tasks::pending_tasks(&session_id),
+        &mut io::stdout(),
+        || {
+            let output = match TaskOutput::create() {
+                Ok(output) => output,
+                Err(error) => {
+                    tracing::warn!(event = "agent.bg_auto.output_setup_failed", error = %error);
+                    return run_foreground(&args.command);
+                }
+            };
+            run_with_worker(
+                &session_id,
+                &args.command,
+                output,
+                launch_worker,
+                run_foreground,
+                (&mut io::stdout(), &mut io::stderr()),
+            )
+        },
     )
+}
+
+fn run_with_pending_log_guard(
+    shell_command: &str,
+    pending_tasks: Result<Vec<bg_tasks::PendingTask>>,
+    stdout: &mut dyn Write,
+    run_command: impl FnOnce() -> Result<i32>,
+) -> Result<i32> {
+    match pending_tasks {
+        Ok(tasks) => {
+            if let Some(task) = pending_log_task(shell_command, &tasks) {
+                let notice = format!(
+                    "Skipped command: background task {} is still running. End this turn and wait for `<background-task-complete>`; read its log after the completion notification.\n",
+                    task.id
+                );
+                write_output(stdout, notice.as_bytes())?;
+                return Ok(0);
+            }
+        }
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.bg_auto.pending_tasks_lookup_failed",
+                error = %format!("{error:#}"),
+            );
+        }
+    }
+    run_command()
+}
+
+fn pending_log_task<'a>(
+    shell_command: &str,
+    pending_tasks: &'a [bg_tasks::PendingTask],
+) -> Option<&'a bg_tasks::PendingTask> {
+    pending_tasks.iter().find(|task| {
+        let stdout_path = task.stdout_path.to_string_lossy();
+        if shell_command.contains(stdout_path.as_ref()) {
+            return true;
+        }
+        if task
+            .stdout_path
+            .extension()
+            .is_some_and(|extension| extension == "stdout")
+        {
+            let stderr_path = task.stdout_path.with_extension("stderr");
+            return shell_command.contains(stderr_path.to_string_lossy().as_ref());
+        }
+        false
+    })
 }
 
 fn active_session_id() -> Result<Option<String>> {
@@ -403,6 +458,8 @@ mod tests {
     use std::io::Cursor;
     use std::sync::{Arc, Mutex};
 
+    use rstest::rstest;
+
     #[derive(Clone, Default)]
     struct SharedWriter(Arc<Mutex<Vec<u8>>>);
 
@@ -458,6 +515,87 @@ mod tests {
             task_id,
             log_path: PathBuf::from("/fixture/combined.log"),
         }
+    }
+
+    fn pending_task(stdout_path: &str) -> bg_tasks::PendingTask {
+        bg_tasks::PendingTask {
+            id: "fixture-task".to_owned(),
+            description: "Fixture task".to_owned(),
+            command: None,
+            started_at: chrono::Utc::now(),
+            elapsed_seconds: 0,
+            stdout_path: PathBuf::from(stdout_path),
+        }
+    }
+
+    #[rstest]
+    #[case::auto_log(
+        "/fixture/armyknife-agent-bg-fixture/fixture.log",
+        "cat '/fixture/armyknife-agent-bg-fixture/fixture.log'"
+    )]
+    #[case::run_stdout(
+        "/fixture/armyknife-agent-bg-fixture/fixture.stdout",
+        "cat '/fixture/armyknife-agent-bg-fixture/fixture.stdout'"
+    )]
+    #[case::run_stderr(
+        "/fixture/armyknife-agent-bg-fixture/fixture.stdout",
+        "cat '/fixture/armyknife-agent-bg-fixture/fixture.stderr'"
+    )]
+    fn skips_commands_that_read_logs_of_pending_tasks(
+        #[case] stdout_path: &str,
+        #[case] shell_command: &str,
+    ) {
+        let task = pending_task(stdout_path);
+        let mut stdout = Vec::new();
+        let command_called = std::cell::Cell::new(false);
+        let exit_code =
+            run_with_pending_log_guard(shell_command, Ok(vec![task]), &mut stdout, || {
+                command_called.set(true);
+                Ok(17)
+            })
+            .expect("pending log reads are skipped successfully");
+
+        assert_eq!(
+            (
+                exit_code,
+                stdout,
+                command_called.get(),
+            ),
+            (
+                0,
+                b"Skipped command: background task fixture-task is still running. End this turn and wait for `<background-task-complete>`; read its log after the completion notification.\n".to_vec(),
+                false,
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::unrelated_log(false)]
+    #[case::registry_lookup_failed(true)]
+    fn runs_commands_when_no_pending_log_match_is_known(#[case] lookup_failed: bool) {
+        let task = pending_task("/fixture/armyknife-agent-bg-fixture/fixture.log");
+        let pending_tasks = if lookup_failed {
+            Err(anyhow::anyhow!("fixture registry error"))
+        } else {
+            Ok(vec![task])
+        };
+        let mut stdout = Vec::new();
+        let command_called = std::cell::Cell::new(false);
+        let exit_code = run_with_pending_log_guard(
+            "cat /fixture/other-task.log",
+            pending_tasks,
+            &mut stdout,
+            || {
+                command_called.set(true);
+                Ok(29)
+            },
+        )
+        .expect("unmatched commands run successfully");
+
+        assert_eq!(
+            (exit_code, stdout, command_called.get()),
+            (29, Vec::new(), true)
+        );
     }
 
     #[test]
