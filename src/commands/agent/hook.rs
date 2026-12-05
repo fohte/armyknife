@@ -772,7 +772,9 @@ fn process_hook_event_impl_with_env_and_parent_notification(
         }
 
         if let Some(pane_info) = pane_info.as_ref() {
-            bind_session_to_pane(sessions_dir, pane_info, &input.session_id, side_effects);
+            pane_binding::with_session_wake_lock(sessions_dir, &input.session_id, || {
+                bind_session_to_pane(sessions_dir, pane_info, &input.session_id, side_effects)
+            })?;
         }
     }
 
@@ -787,7 +789,9 @@ fn process_hook_event_impl_with_env_and_parent_notification(
         && session_needs_pane_binding(sessions_dir, &input.session_id)?
         && let Some(pane_info) = pane_info.as_ref()
     {
-        bind_session_to_pane(sessions_dir, pane_info, &input.session_id, side_effects);
+        pane_binding::with_session_wake_lock(sessions_dir, &input.session_id, || {
+            bind_session_to_pane(sessions_dir, pane_info, &input.session_id, side_effects)
+        })?;
     }
 
     let tmux_info = tmux_info_from_pane(pane_info.as_ref(), side_effects)?;

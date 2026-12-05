@@ -10,6 +10,8 @@
 
 use std::path::Path;
 
+use anyhow::Result;
+
 use crate::commands::agent::pane::process::{
     has_parent_agent_process, pane_has_live_agent_process,
 };
@@ -19,6 +21,16 @@ use crate::commands::agent::types::{
 };
 use crate::infra::process::ProcessSnapshot;
 use crate::infra::tmux::{self, PaneInfo, PaneInfoWithOption};
+
+/// Serialize pane ownership updates with retention cleanup's fresh ownership check.
+pub(super) fn with_session_wake_lock<T>(
+    sessions_dir: &Path,
+    session_id: &str,
+    operation: impl FnOnce() -> T,
+) -> Result<T> {
+    let _wake_lock = store::lock_session_for_wake(sessions_dir, session_id)?;
+    Ok(operation())
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Resolution {
@@ -166,10 +178,14 @@ fn unique_live_pane_for_session<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{ParentAgentResolution, Resolution, resolve_with, unique_live_pane_for_session};
+    use super::{
+        ParentAgentResolution, Resolution, resolve_with, unique_live_pane_for_session,
+        with_session_wake_lock,
+    };
     use crate::commands::agent::types::Engine;
     use crate::infra::tmux::{PaneInfo, PaneInfoWithOption};
     use rstest::{fixture, rstest};
+    use std::path::Path;
 
     #[fixture]
     fn panes_with_session_options() -> Vec<PaneInfoWithOption> {
@@ -188,6 +204,35 @@ mod tests {
             pane_id: pane_id.to_string(),
             option_value: Some(option_value.to_string()),
         }
+    }
+
+    #[test]
+    fn pane_binding_operation_holds_the_session_wake_lock() {
+        let temp_dir = tempfile::TempDir::new().expect("session directory should be created");
+        let session_id = "fixture-session";
+
+        let lock_exists_during_operation =
+            with_session_wake_lock(temp_dir.path(), session_id, || {
+                wake_lock_exists(temp_dir.path(), session_id)
+            })
+            .expect("wake lock should be acquired");
+        let lock_exists_after_operation = wake_lock_exists(temp_dir.path(), session_id);
+
+        assert_eq!(
+            (lock_exists_during_operation, lock_exists_after_operation),
+            (true, false),
+        );
+    }
+
+    fn wake_lock_exists(sessions_dir: &Path, session_id: &str) -> bool {
+        crate::commands::agent::store::open_connection(sessions_dir)
+            .expect("database should open")
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM session_store_meta WHERE key = ?1)",
+                [format!("wake-lock:{session_id}")],
+                |row| row.get(0),
+            )
+            .expect("wake lock should be queried")
     }
 
     fn pane_info() -> PaneInfo {

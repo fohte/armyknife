@@ -139,13 +139,6 @@ where
     if !is_collectable(candidate, context, PaneQuery::Fresh) {
         return false;
     }
-    let candidate_snapshot = match super::serialize_session(candidate) {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            warn_cleanup_entry_failure(session_id, "snapshot_before_collection", &error);
-            return false;
-        }
-    };
 
     // Keep todo state stable so an incomplete todo cannot keep a session after its thread is archived.
     let _todo_resolution_lock = match super::lock_agent_todo_resolution(dir, session_id) {
@@ -160,6 +153,23 @@ where
     else {
         return false;
     };
+    if current.engine == Engine::Codex {
+        match session_lock.has_incomplete_todos() {
+            Ok(true) => return false,
+            Ok(false) => {}
+            Err(error) => {
+                warn_cleanup_entry_failure(session_id, "check_incomplete_todos", &error);
+                return false;
+            }
+        }
+    }
+    let candidate_snapshot = match super::serialize_session(candidate) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            warn_cleanup_entry_failure(session_id, "snapshot_before_collection", &error);
+            return false;
+        }
+    };
     let snapshot = match super::serialize_session(&current) {
         Ok(snapshot) => snapshot,
         Err(error) => {
@@ -172,14 +182,6 @@ where
     }
 
     let session_lock = if current.engine == Engine::Codex {
-        match session_lock.has_incomplete_todos() {
-            Ok(true) => return false,
-            Ok(false) => {}
-            Err(error) => {
-                warn_cleanup_entry_failure(session_id, "check_incomplete_todos", &error);
-                return false;
-            }
-        }
         drop(session_lock);
         archive_codex_thread_before_delete_with(
             &current,
@@ -465,13 +467,22 @@ mod tests {
         pane_state: &impl SessionPaneState,
         now: chrono::DateTime<Utc>,
     ) -> (bool, Vec<String>) {
+        cleanup_and_stored_session_ids_with_archive(sessions_dir, pane_state, now, |_| Ok(()))
+    }
+
+    fn cleanup_and_stored_session_ids_with_archive(
+        sessions_dir: &Path,
+        pane_state: &impl SessionPaneState,
+        now: chrono::DateTime<Utc>,
+        archive_codex_thread: impl FnMut(&str) -> anyhow::Result<()>,
+    ) -> (bool, Vec<String>) {
         let changed = cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup(
             sessions_dir,
             None,
             pane_state,
             |_| true,
             now,
-            |_| Ok(()),
+            archive_codex_thread,
             |_, _| Ok(()),
         )
         .expect("session cleanup should succeed");
@@ -641,6 +652,43 @@ mod tests {
         assert_eq!(
             (changed, session_ids),
             (false, vec![ancestor.session_id, descendant.session_id],),
+        );
+    }
+
+    #[rstest]
+    fn expired_paused_codex_holds_wake_lock_during_archival(test_session_dir: TestSessionDir) {
+        let now = Utc::now();
+        let mut session = make_session("expired-codex-session", Engine::Codex);
+        session.status = SessionStatus::Paused;
+        session.updated_at = now - TimeDelta::days(super::super::ENDED_SESSION_RETENTION_DAYS + 1);
+        super::super::save_session_to(&test_session_dir.sessions_dir, &session)
+            .expect("expired Codex session should save");
+        let pane_state = TestPaneState::new(Some(false), Some(false), Some(false));
+        let archive_holds_wake_lock = Cell::new(false);
+
+        let (changed, session_ids) = cleanup_and_stored_session_ids_with_archive(
+            &test_session_dir.sessions_dir,
+            &pane_state,
+            now,
+            |session_id| {
+                let connection =
+                    super::super::database::open_connection(&test_session_dir.sessions_dir)
+                        .expect("database should open");
+                let lock_exists = connection
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM session_store_meta WHERE key = ?1)",
+                        [format!("wake-lock:{session_id}")],
+                        |row| row.get::<_, bool>(0),
+                    )
+                    .expect("wake lock should be queried");
+                archive_holds_wake_lock.set(lock_exists);
+                Ok(())
+            },
+        );
+
+        assert_eq!(
+            (changed, session_ids, archive_holds_wake_lock.get()),
+            (true, Vec::<String>::new(), true),
         );
     }
 
