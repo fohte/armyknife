@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1115](https://github.com/fohte/armyknife/compare/v0.1.1114...v0.1.1115) (2026-12-05)
+
+
+### Features
+
+* **agent:** forward delegated questions to the parent ([#2711](https://github.com/fohte/armyknife/issues/2711)) ([756b811](https://github.com/fohte/armyknife/commit/756b811760c3a65b63a07ecf0902c4fde513fe7e))
+
 ## [0.1.1114](https://github.com/fohte/armyknife/compare/v0.1.1113...v0.1.1114) (2026-12-05)
 
 
