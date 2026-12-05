@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1123](https://github.com/fohte/armyknife/compare/v0.1.1122...v0.1.1123) (2026-12-05)
+
+
+### Features
+
+* **agent-watch-web:** notify on wait outcomes ([#2734](https://github.com/fohte/armyknife/issues/2734)) ([445e076](https://github.com/fohte/armyknife/commit/445e0767b1cb38044e00a935efc609ab48451456))
+
 ## [0.1.1122](https://github.com/fohte/armyknife/compare/v0.1.1121...v0.1.1122) (2026-12-05)
 
 
