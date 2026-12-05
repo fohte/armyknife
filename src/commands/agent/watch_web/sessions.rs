@@ -207,6 +207,10 @@ struct SessionView {
     is_ended: Option<bool>,
     #[serde(skip_serializing_if = "is_false")]
     is_archived: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    is_closed: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    is_sweep_signaled: bool,
     activity_status: SessionActivityStatus,
     waiting_reason: Option<String>,
     waiting_for_background_tasks: bool,
@@ -239,6 +243,8 @@ struct SessionView {
     waiting_for_blocker_count: Option<usize>,
     is_today: bool,
     is_compacting: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    restart_when_idle: bool,
     #[serde(skip_serializing_if = "is_zero")]
     todo_later_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -815,6 +821,8 @@ async fn list_sessions<S: SessionSource>(
                 is_paused: session.status == SessionStatus::Paused,
                 is_ended: (session.status == SessionStatus::Ended).then_some(true),
                 is_archived: session.archived_at.is_some(),
+                is_closed: snapshot.closed_session_ids.contains(&session.session_id),
+                is_sweep_signaled: session.sweep_signaled,
                 activity_status: if matches!(
                     display_status,
                     DisplayStatus::Running | DisplayStatus::Background
@@ -876,6 +884,7 @@ async fn list_sessions<S: SessionSource>(
                 waiting_for_blocker_count,
                 is_today: state.is_some_and(|state| state.is_today),
                 is_compacting: state.is_some_and(|state| state.is_compacting),
+                restart_when_idle: state.is_some_and(|state| state.restart_when_idle),
                 todo_later_count: snapshot
                     .folded_todo_summaries
                     .get(&session.session_id)
@@ -1572,6 +1581,7 @@ mod tests {
                 until_done_targets: None,
                 is_today: true,
                 is_compacting: false,
+                restart_when_idle: false,
                 primary_task_id: None,
             }],
             title_by_id: HashMap::from([
@@ -1642,6 +1652,7 @@ mod tests {
                                 title: "example pull request".to_string(),
                                 state: PrState::Open,
                                 url: "https://example.com/pull/42".to_string(),
+                                merged_at: None,
                             },
                             ci_state: PrCiState::Failed,
                             head_sha: Some("fixture-head".to_string()),
@@ -1657,6 +1668,7 @@ mod tests {
                                 title: "submitted pull request".to_string(),
                                 state: PrState::Open,
                                 url: "https://example.com/pull/43".to_string(),
+                                merged_at: None,
                             },
                             ci_state: PrCiState::Successful,
                             head_sha: Some("submitted-head".to_string()),
@@ -2223,6 +2235,37 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
+    async fn sessions_feed_exposes_pending_restart_when_idle(mut source: TestSessionSource) {
+        source.sessions[0].status = SessionStatus::Running;
+        source.web_states[0].later_until = None;
+        source.web_states[0].restart_when_idle = true;
+        let mut expected = expected_response(
+            "in_progress",
+            None,
+            true,
+            ExpectedSessionDetails {
+                kind: None,
+                category_when_not_later: "in_progress",
+                is_paused: false,
+                unread: false,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+        expected["sessions"][0]["restartWhenIdle"] = serde_json::json!(true);
+
+        assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
+    }
+
+    #[rstest]
+    #[tokio::test]
     async fn codex_background_run_uses_shared_display_status_in_the_sessions_feed(
         mut source: TestSessionSource,
     ) {
@@ -2377,6 +2420,7 @@ mod tests {
                         title: "Ship an imaginary release".to_string(),
                         state: PrState::Open,
                         url: "https://github.com/fictional-team/paper-boat/pull/82".to_string(),
+                        merged_at: None,
                     },
                     ci_state: PrCiState::InProgress,
                     head_sha: None,
@@ -2914,6 +2958,8 @@ mod tests {
         waiting_reason: Option<&'a str>,
         kind: Option<&'a str>,
         is_paused: bool,
+        is_closed: bool,
+        is_sweep_signaled: bool,
     }
 
     struct ExpectedSessionResponse<'a> {
@@ -4559,6 +4605,7 @@ mod tests {
             source.sessions[0].agent_status = Some(AgentStatus {
                 kind: status_kind.to_string(),
                 note: "The synthetic task is complete.".to_string(),
+                set_at: None,
             });
             source
                 .agent_statuses
@@ -4604,6 +4651,7 @@ mod tests {
         source.sessions[0].agent_status = Some(AgentStatus {
             kind: "external_wait".to_string(),
             note: "waiting for an external build".to_string(),
+            set_at: None,
         });
         source.agent_statuses.insert(
             "external_wait".to_string(),
@@ -4650,6 +4698,8 @@ mod tests {
         waiting_reason: Some("waiting for an external build"),
         kind: None,
         is_paused: true,
+        is_closed: false,
+        is_sweep_signaled: false,
     })]
     #[case::user(AgentStatusInboxCase {
         session_status: SessionStatus::Paused,
@@ -4660,6 +4710,8 @@ mod tests {
         waiting_reason: None,
         kind: Some("Stopped"),
         is_paused: true,
+        is_closed: false,
+        is_sweep_signaled: false,
     })]
     #[case::done(AgentStatusInboxCase {
         session_status: SessionStatus::Paused,
@@ -4670,6 +4722,8 @@ mod tests {
         waiting_reason: None,
         kind: None,
         is_paused: true,
+        is_closed: false,
+        is_sweep_signaled: false,
     })]
     #[case::without_status(AgentStatusInboxCase {
         session_status: SessionStatus::Paused,
@@ -4680,6 +4734,8 @@ mod tests {
         waiting_reason: None,
         kind: None,
         is_paused: true,
+        is_closed: false,
+        is_sweep_signaled: false,
     })]
     #[case::ended_user_status(AgentStatusInboxCase {
         session_status: SessionStatus::Ended,
@@ -4690,18 +4746,39 @@ mod tests {
         waiting_reason: None,
         kind: None,
         is_paused: false,
+        is_closed: false,
+        is_sweep_signaled: false,
+    })]
+    #[case::closed_and_sweep_signaled(AgentStatusInboxCase {
+        session_status: SessionStatus::Paused,
+        state: None,
+        status_kind: None,
+        category: "done",
+        activity_status: "stopped",
+        waiting_reason: None,
+        kind: None,
+        is_paused: true,
+        is_closed: true,
+        is_sweep_signaled: true,
     })]
     #[tokio::test]
-    async fn paused_and_ended_sessions_use_agent_status_for_inbox_category_and_waiting_reason(
+    async fn sessions_feed_exposes_wait_eligibility_for_paused_sessions(
         mut source: TestSessionSource,
         #[case] case: AgentStatusInboxCase<'static>,
     ) {
         source.sessions[0].status = case.session_status;
+        source.sessions[0].sweep_signaled = case.is_sweep_signaled;
         source.web_states[0].later_until = None;
+        if case.is_closed {
+            source
+                .closed_session_ids
+                .insert("child-session".to_string());
+        }
         if let Some(status_kind) = case.status_kind {
             source.sessions[0].agent_status = Some(AgentStatus {
                 kind: status_kind.to_string(),
                 note: "waiting for an external build".to_string(),
+                set_at: None,
             });
             source.agent_statuses.insert(
                 status_kind.to_string(),
@@ -4738,6 +4815,12 @@ mod tests {
         if case.session_status == SessionStatus::Ended {
             expected["sessions"][0]["isEnded"] = serde_json::json!(true);
         }
+        if case.is_closed {
+            expected["sessions"][0]["isClosed"] = serde_json::json!(true);
+        }
+        if case.is_sweep_signaled {
+            expected["sessions"][0]["isSweepSignaled"] = serde_json::json!(true);
+        }
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -4755,6 +4838,7 @@ mod tests {
         source.sessions[0].agent_status = Some(AgentStatus {
             kind: "external_wait".to_string(),
             note: "Review the retry policy changes".to_string(),
+            set_at: None,
         });
         source.agent_statuses.insert(
             "external_wait".to_string(),

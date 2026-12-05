@@ -94,10 +94,18 @@ function isSession(value: unknown): value is Session {
   return (
     typeof value['id'] === 'string' &&
     (value['isEnded'] === undefined || typeof value['isEnded'] === 'boolean') &&
+    (value['isArchived'] === undefined ||
+      typeof value['isArchived'] === 'boolean') &&
+    (value['isClosed'] === undefined ||
+      typeof value['isClosed'] === 'boolean') &&
+    (value['isSweepSignaled'] === undefined ||
+      typeof value['isSweepSignaled'] === 'boolean') &&
     (value['launchId'] === undefined ||
       value['launchId'] === null ||
       typeof value['launchId'] === 'string') &&
     typeof value['isPaused'] === 'boolean' &&
+    (value['restartWhenIdle'] === undefined ||
+      typeof value['restartWhenIdle'] === 'boolean') &&
     (value['activityStatus'] === undefined ||
       value['activityStatus'] === 'working' ||
       value['activityStatus'] === 'waiting' ||

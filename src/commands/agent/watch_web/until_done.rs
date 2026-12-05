@@ -12,8 +12,9 @@ use crate::infra::tq::{TqChangeEvent, TqChangeResource, TqEvent};
 
 mod group_updates;
 mod resolution;
+pub(super) use resolution::sessions_for_task;
 pub(super) use resolution::target_views;
-use resolution::{failure_reason, sessions_for_task, wait_resolution};
+use resolution::{failure_reason, wait_resolution};
 
 pub(super) const CONTINUE_MESSAGE: &str = "The blockers are done. Continue with the task.";
 
@@ -477,6 +478,10 @@ mod tests {
     impl ActionRuntime for TestRuntime {
         fn include_pending_status(&self, _session: &mut Session) {}
 
+        fn codex_thread_is_idle(&self, _session_id: &str) -> bool {
+            true
+        }
+
         fn resume_session(&self, session: &Session) -> anyhow::Result<Option<String>> {
             self.calls.lock().unwrap().push("resume");
             if self.resume_fails {
@@ -529,6 +534,18 @@ mod tests {
             _mode: crate::commands::agent::watch_web::rewind::RewindMode,
         ) -> anyhow::Result<String> {
             Ok("sample-message".to_owned())
+        }
+
+        fn restart_session(&self, _sessions_dir: &Path, _session: &Session) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn restart_session_when_idle(
+            &self,
+            _sessions_dir: &Path,
+            _session: &Session,
+        ) -> anyhow::Result<bool> {
+            Ok(false)
         }
 
         fn pane_current_command(&self, _tmux_info: &TmuxInfo) -> Option<String> {

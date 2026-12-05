@@ -196,6 +196,7 @@ function AppContent() {
     openMessageInInbox,
     openTodaySession,
     focusSession,
+    restartSession,
     pendingFocusSessionId,
     closeDoneSessions,
     toggleToday,
@@ -481,6 +482,9 @@ function AppContent() {
           openWaitPalette,
           submitWaitForTargets,
           dispatchSessionOperation,
+          restartSession: (sessionId, mode) => {
+            void restartSession(sessionId, mode)
+          },
           selectSession,
           orderedSessions,
           onBack: backToInbox,

@@ -6,6 +6,12 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use super::{increment_revision, open_connection};
 
+mod restart_when_idle;
+pub(crate) use restart_when_idle::{
+    pending_watch_web_restart_when_idle_session_ids, set_watch_web_restart_when_idle,
+    watch_web_restart_when_idle,
+};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WatchWebSessionState {
     pub(crate) session_id: String,
@@ -17,6 +23,7 @@ pub(crate) struct WatchWebSessionState {
     pub(crate) until_done_targets: Option<Vec<String>>,
     pub(crate) is_today: bool,
     pub(crate) is_compacting: bool,
+    pub(crate) restart_when_idle: bool,
     pub(crate) primary_task_id: Option<String>,
 }
 
@@ -30,12 +37,81 @@ pub(in crate::commands::agent::store) fn watch_web_session_states(
     watch_web_session_states_from_connection(&connection)
 }
 
+pub(in crate::commands::agent::store) fn watch_web_session_state(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<Option<WatchWebSessionState>> {
+    super::validate_session_id(session_id)?;
+    if !sessions_dir.exists() {
+        return Ok(None);
+    }
+    let connection = open_connection(sessions_dir)?;
+    let state = connection
+        .query_row(
+            "SELECT session_id, later_until, activity_snapshot, until_activity, is_today, is_compacting,
+                    primary_task_id, blocker_later_disabled, until_done_task_id, until_done_targets,
+                    restart_when_idle
+             FROM watch_web_session_state WHERE session_id = ?1",
+            [session_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, bool>(3)?,
+                    row.get::<_, bool>(4)?,
+                    row.get::<_, Option<bool>>(5)?.unwrap_or(false),
+                    row.get::<_, Option<String>>(6)?,
+                    row.get::<_, bool>(7)?,
+                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, Option<String>>(9)?,
+                    row.get::<_, bool>(10)?,
+                ))
+            },
+        )
+        .optional()?;
+    state
+        .map(
+            |(
+                session_id,
+                later_until,
+                activity_snapshot,
+                until_activity,
+                is_today,
+                is_compacting,
+                primary_task_id,
+                blocker_later_disabled,
+                until_done_task_id,
+                until_done_targets,
+                restart_when_idle,
+            )| {
+                Ok(WatchWebSessionState {
+                    session_id,
+                    later_until: parse_timestamp(later_until)?,
+                    activity_snapshot: parse_timestamp(activity_snapshot)?,
+                    until_activity,
+                    blocker_later_disabled,
+                    until_done_task_id,
+                    until_done_targets: until_done_targets
+                        .map(|targets| serde_json::from_str(&targets))
+                        .transpose()?,
+                    is_today,
+                    is_compacting,
+                    restart_when_idle,
+                    primary_task_id,
+                })
+            },
+        )
+        .transpose()
+}
+
 pub(super) fn watch_web_session_states_from_connection(
     connection: &Connection,
 ) -> Result<Vec<WatchWebSessionState>> {
     let mut statement = connection.prepare(
         "SELECT session_id, later_until, activity_snapshot, until_activity, is_today, is_compacting,
-                primary_task_id, blocker_later_disabled, until_done_task_id, until_done_targets
+                primary_task_id, blocker_later_disabled, until_done_task_id, until_done_targets,
+                restart_when_idle
          FROM watch_web_session_state",
     )?;
     let rows = statement.query_map([], |row| {
@@ -52,6 +128,7 @@ pub(super) fn watch_web_session_states_from_connection(
             row.get::<_, bool>(7)?,
             row.get::<_, Option<String>>(8)?,
             row.get::<_, Option<String>>(9)?,
+            row.get::<_, bool>(10)?,
         ))
     })?;
     rows.map(|row| {
@@ -66,6 +143,7 @@ pub(super) fn watch_web_session_states_from_connection(
             blocker_later_disabled,
             until_done_task_id,
             until_done_targets,
+            restart_when_idle,
         ) = row?;
         Ok(WatchWebSessionState {
             session_id,
@@ -79,6 +157,7 @@ pub(super) fn watch_web_session_states_from_connection(
                 .transpose()?,
             is_today,
             is_compacting,
+            restart_when_idle,
             primary_task_id,
         })
     })
@@ -546,6 +625,33 @@ mod tests {
     }
 
     #[rstest]
+    fn watch_web_session_state_returns_saved_restart_when_idle(
+        saved_session_dir: TempDir,
+        session: crate::commands::agent::types::Session,
+    ) {
+        set_watch_web_restart_when_idle(saved_session_dir.path(), &session.session_id, true)
+            .expect("restart-when-idle state should save");
+
+        assert_eq!(
+            watch_web_session_state(saved_session_dir.path(), &session.session_id)
+                .expect("state should load"),
+            Some(WatchWebSessionState {
+                session_id: session.session_id,
+                later_until: None,
+                activity_snapshot: None,
+                until_activity: false,
+                blocker_later_disabled: false,
+                until_done_task_id: None,
+                until_done_targets: None,
+                is_today: false,
+                is_compacting: false,
+                restart_when_idle: true,
+                primary_task_id: None,
+            }),
+        );
+    }
+
+    #[rstest]
     fn updating_later_state_and_revision_is_atomic(
         saved_session_dir: TempDir,
         session: crate::commands::agent::types::Session,
@@ -581,6 +687,7 @@ mod tests {
                     until_done_targets: None,
                     is_today: false,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
             ),
@@ -652,6 +759,7 @@ mod tests {
                     until_done_targets: None,
                     is_today: false,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: None,
                 }],
             ),
@@ -732,6 +840,7 @@ mod tests {
                 until_done_targets: None,
                 is_today: false,
                 is_compacting: false,
+                restart_when_idle: false,
                 primary_task_id: None,
             }],
         );
@@ -777,6 +886,7 @@ mod tests {
                 until_done_targets: Some(new_targets),
                 is_today: false,
                 is_compacting: false,
+                restart_when_idle: false,
                 primary_task_id: None,
             }],
         );

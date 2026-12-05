@@ -567,6 +567,7 @@ mod tests {
                 title: "Example delegated work".to_string(),
                 state,
                 url: "https://github.com/example-org/example-project/pull/7".to_string(),
+                merged_at: None,
             },
             ci_state,
             head_sha: None,
@@ -581,6 +582,7 @@ mod tests {
         selected.agent_status = Some(AgentStatus {
             kind: "external_wait".to_string(),
             note: "waiting for delegated work".to_string(),
+            set_at: None,
         });
         let delegate = delegated_session();
         let mut agent_config = AgentConfig::default();
@@ -739,6 +741,7 @@ mod tests {
         selected.agent_status = Some(AgentStatus {
             kind: "external_wait".to_string(),
             note: "waiting for delegated work".to_string(),
+            set_at: None,
         });
         let peer = session("peer");
         let delegated = delegated_session();
@@ -1004,6 +1007,7 @@ mod tests {
         selected.agent_status = Some(AgentStatus {
             kind: "needs_review".to_string(),
             note: "review the example plan".to_string(),
+            set_at: None,
         });
         let mut config = AgentConfig::default();
         config.statuses.insert(

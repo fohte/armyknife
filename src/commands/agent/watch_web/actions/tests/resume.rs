@@ -243,6 +243,7 @@ async fn actions_endpoint_uses_the_successor_status_for_a_replaced_id(
                 "interrupt": true,
                 "openInTerminal": true,
                 "rewind": false,
+                "restart": true,
             },
             "calls": [],
         }),
@@ -453,6 +454,7 @@ async fn actions_report_stuck_resume_after_twenty_seconds_and_clear_it_when_star
                     "interrupt": true,
                     "openInTerminal": true,
                     "rewind": false,
+                    "restart": true,
                 },
                 "calls": [{
                     "kind": "resume",
@@ -837,6 +839,7 @@ async fn codex_resume_keeps_startup_status_while_marked_stopped(action_context: 
                     "interrupt": false,
                     "openInTerminal": true,
                     "rewind": true,
+                    "restart": true,
                 },
                 "calls": [{
                     "kind": "resume",
@@ -909,6 +912,7 @@ async fn startup_status_uses_the_session_start_marker(
             "interrupt": false,
             "openInTerminal": true,
             "rewind": true,
+            "restart": true,
         }),
         None => json!({
             "message": true,
@@ -917,6 +921,7 @@ async fn startup_status_uses_the_session_start_marker(
             "interrupt": false,
             "openInTerminal": true,
             "rewind": true,
+            "restart": true,
         }),
     };
 

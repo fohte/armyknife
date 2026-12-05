@@ -115,6 +115,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     startup: actions?.startup,
     startupAt: actions?.startupAt,
     isEnded,
+    restartWhenIdle: session.restartWhenIdle === true,
     isResuming,
     endedAt: session.updatedAt,
     canResume: actions?.resume !== false,

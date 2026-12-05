@@ -33,7 +33,10 @@ pub(crate) use database::WatchWebReadStore;
 pub(crate) use database::WithdrawalReason;
 pub(crate) use database::check_unreported_stop;
 pub(crate) use database::open_connection;
+pub(crate) use database::pending_watch_web_restart_when_idle_session_ids as pending_watch_web_restart_when_idle_session_ids_from;
 pub(crate) use database::set_watch_web_compacting;
+pub(crate) use database::set_watch_web_restart_when_idle;
+pub(crate) use database::watch_web_restart_when_idle as watch_web_restart_when_idle_from;
 pub(crate) use database::{
     AgentProposal, PermissionDeniedOperation, PermissionDeniedResolution, PermissionRequestData,
     PermissionRequestDecision, PermissionRequestResolution, PermissionRequestWait,
@@ -83,6 +86,13 @@ pub(crate) fn lock_watch_web_until_done_delivery_from(
     session_id: &str,
 ) -> Result<fs::File> {
     database::lock_watch_web_until_done_delivery(sessions_dir, session_id)
+}
+
+pub(crate) fn lock_watch_web_until_done_task_from(
+    sessions_dir: &Path,
+    task_id: &str,
+) -> Result<fs::File> {
+    database::lock_watch_web_until_done_task(sessions_dir, task_id)
 }
 
 pub(crate) fn mark_watch_web_until_done_delivery_sent_from(
@@ -141,13 +151,6 @@ pub(crate) fn set_watch_web_until_done_needs_action_from(
     needs_action: bool,
 ) -> Result<bool> {
     database::set_watch_web_until_done_needs_action(sessions_dir, session_id, task_id, needs_action)
-}
-
-pub(crate) fn clear_watch_web_until_done_needs_action_from(
-    sessions_dir: &Path,
-    session_id: &str,
-) -> Result<bool> {
-    database::clear_watch_web_until_done_needs_action(sessions_dir, session_id)
 }
 
 pub(crate) fn finish_watch_web_until_done_from(
@@ -899,6 +902,13 @@ pub(crate) fn watch_web_session_states_from(
     sessions_dir: &Path,
 ) -> Result<Vec<WatchWebSessionState>> {
     database::watch_web_session_states(sessions_dir)
+}
+
+pub(crate) fn watch_web_session_state_from(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<Option<WatchWebSessionState>> {
+    database::watch_web_session_state(sessions_dir, session_id)
 }
 
 pub(crate) fn watch_web_session_start_generation_from(

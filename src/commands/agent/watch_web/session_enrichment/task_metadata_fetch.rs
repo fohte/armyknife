@@ -17,6 +17,7 @@ pub(super) struct TqRefreshPlan {
     pub(super) refresh_all: bool,
     pub(super) refresh_session_links: bool,
     pub(super) refresh_projects: bool,
+    pub(super) restrict_task_ids: bool,
     pub(super) refresh_requested_session_links: bool,
     pub(super) session_ids: HashSet<String>,
     pub(super) task_ids: HashSet<String>,
@@ -64,6 +65,7 @@ impl TqRefreshPlan {
         self.refresh_all |= other.refresh_all;
         self.refresh_session_links |= other.refresh_session_links;
         self.refresh_projects |= other.refresh_projects;
+        self.restrict_task_ids &= other.restrict_task_ids;
         self.refresh_requested_session_links |= other.refresh_requested_session_links;
         self.session_ids.extend(other.session_ids);
         self.task_ids.extend(other.task_ids);
@@ -146,6 +148,23 @@ pub(super) async fn fetch_task_metadata<C: TaskMetadataClient>(
             .flatten()
             .map(|task| task.task_id.clone())
             .collect::<HashSet<_>>()
+    } else if refresh_plan.restrict_task_ids {
+        let linked_task_ids = session_ids_to_refresh
+            .iter()
+            .filter_map(|session_id| links.get(session_id))
+            .filter(|tasks| {
+                tasks
+                    .iter()
+                    .any(|task| refresh_plan.task_ids.contains(&task.task_id))
+            })
+            .flatten()
+            .map(|task| task.task_id.clone());
+        refresh_plan
+            .task_ids
+            .iter()
+            .cloned()
+            .chain(linked_task_ids)
+            .collect()
     } else {
         refresh_plan
             .task_ids
@@ -426,9 +445,13 @@ mod tests {
     }
 
     fn linked_task(id: &str) -> SessionTask {
+        linked_task_with_number(id, 1)
+    }
+
+    fn linked_task_with_number(id: &str, task_number: u32) -> SessionTask {
         SessionTask {
             task_id: id.to_string(),
-            task_number: 1,
+            task_number,
             task_title: format!("Task {id}"),
             parent_task_id: None,
             is_closed: false,
@@ -461,6 +484,7 @@ mod tests {
             refresh_all: false,
             refresh_session_links: true,
             refresh_projects: false,
+            restrict_task_ids: false,
             refresh_requested_session_links: false,
             session_ids: ids(&["session-existing"]),
             task_ids: ids(&["task-existing"]),
@@ -469,6 +493,7 @@ mod tests {
             refresh_all: true,
             refresh_session_links: false,
             refresh_projects: true,
+            restrict_task_ids: false,
             refresh_requested_session_links: true,
             session_ids: ids(&["session-pending"]),
             task_ids: ids(&["task-pending"]),
@@ -486,6 +511,7 @@ mod tests {
                 refresh_all: true,
                 refresh_session_links: true,
                 refresh_projects: true,
+                restrict_task_ids: false,
                 refresh_requested_session_links: true,
                 session_ids: ids(&["session-existing", "session-pending"]),
                 task_ids: ids(&["task-existing", "task-pending"]),
@@ -678,6 +704,71 @@ mod tests {
                 vec![ids(&["session-a", "session-new"])],
                 vec![ids(&["task-event", "task-new"])],
                 0,
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn restricted_refresh_fetches_priorities_for_requested_and_co_linked_tasks() {
+        let mut unrelated_task = task_summary("task-unrelated", None);
+        unrelated_task.priority = Some(1);
+        let mut target_task = task_summary("task-target", None);
+        target_task.priority = Some(2);
+        let client = RecordingClient {
+            session_tasks: vec![
+                session_tasks("session-a", &["task-target", "task-unrelated"]),
+                session_tasks("session-b", &["task-target"]),
+                session_tasks("session-c", &["task-not-linked-to-target"]),
+            ],
+            tasks: vec![unrelated_task, target_task],
+            ..RecordingClient::default()
+        };
+
+        let actual = fetch_task_metadata(
+            &client,
+            ids(&["session-a", "session-b", "session-c"]),
+            SessionTaskMetadata::default(),
+            TqRefreshPlan {
+                refresh_session_links: true,
+                restrict_task_ids: true,
+                task_ids: ids(&["task-target"]),
+                ..TqRefreshPlan::default()
+            },
+        )
+        .await
+        .expect("restricted metadata fetch succeeds");
+
+        assert_eq!(
+            (
+                actual.links,
+                client
+                    .session_calls
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                client
+                    .task_calls
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+            ),
+            (
+                HashMap::from([
+                    (
+                        "session-a".to_owned(),
+                        vec![
+                            linked_task_with_number("task-unrelated", 2),
+                            linked_task("task-target"),
+                        ],
+                    ),
+                    ("session-b".to_owned(), vec![linked_task("task-target")]),
+                    (
+                        "session-c".to_owned(),
+                        vec![linked_task("task-not-linked-to-target")],
+                    ),
+                ]),
+                vec![ids(&["session-a", "session-b", "session-c"])],
+                vec![ids(&["task-target", "task-unrelated"])],
             ),
         );
     }

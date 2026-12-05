@@ -21,9 +21,11 @@ mod rewind;
 mod security;
 mod session_enrichment;
 mod session_id;
+mod session_restart;
 mod session_state;
 mod session_store_watcher;
 mod sessions;
+mod shutdown_signal;
 mod stale_session_cleanup;
 mod until_done;
 mod usage;
@@ -155,6 +157,7 @@ pub(super) struct EnrichmentUpdates {
 struct SessionStoreWatch {
     events: tokio::sync::broadcast::Receiver<()>,
     available: bool,
+    sessions_dir: Option<std::path::PathBuf>,
 }
 
 trait TqEventReceiver: Send {
@@ -320,6 +323,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
         let (restart_sender, restart_receiver) = watch::channel(false);
         let mut shutdown_receiver = restart_sender.subscribe();
         let relay_sessions_dir = sessions_dir.clone();
+        let server_sessions_dir = sessions_dir.clone();
         let session_store_events =
             SessionStoreWatcher::subscribe_or_closed(session_store_watcher.as_ref());
         let relay_session_store_events = session_store_events.resubscribe();
@@ -344,6 +348,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
                     SessionStoreWatch {
                         events: session_store_events,
                         available: session_store_watcher_available,
+                        sessions_dir: Some(server_sessions_dir),
                     },
                     output_shutdown_receiver,
                     crate::infra::tq::subscribe_events(),
@@ -353,7 +358,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
             .with_graceful_shutdown(async move {
                 tokio::select! {
                     _ = shutdown_receiver.changed() => {}
-                    _ = process_shutdown_signal() => {}
+                    _ = shutdown_signal::process_shutdown_signal() => {}
                 }
                 shutdown_signal_sender.send_replace(true);
             })
@@ -387,6 +392,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
         {
             restart::ServerOutcome::Exited => return Ok(()),
             restart::ServerOutcome::Restart => {
+                crate::shared::run_journal::clear_watch_web_signal_handlers_ready();
                 match restart::exec_replacement(&executable, executable_identity, &restart_args) {
                     Ok(_) => {}
                     Err(error) => {
@@ -399,26 +405,6 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
                 listener = bind_listener(address.port()).await?.0;
             }
         }
-    }
-}
-
-async fn process_shutdown_signal() {
-    let mut terminate =
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(signal) => signal,
-            Err(error) => {
-                tracing::warn!(%error, "failed to listen for termination signal");
-                return std::future::pending().await;
-            }
-        };
-    tokio::select! {
-        result = tokio::signal::ctrl_c() => {
-            if let Err(error) = result {
-                tracing::warn!(%error, "failed to listen for interrupt signal");
-                std::future::pending().await
-            }
-        }
-        _ = terminate.recv() => {}
     }
 }
 
@@ -556,6 +542,7 @@ fn app_with_assets_and_loader_and_restart_signal(
         SessionStoreWatch {
             events: tokio::sync::broadcast::channel(1).1,
             available: true,
+            sessions_dir: None,
         },
         watch::channel(false).1,
         None,
@@ -582,11 +569,23 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     let SessionStoreWatch {
         events: session_store_events,
         available: session_store_watcher_available,
+        sessions_dir,
     } = session_store_watch;
     let until_done_session_store_events = session_store_events.resubscribe();
     let enrichment_updates = EnrichmentUpdates::new();
     let resume_pending = actions::PendingSessionResumes::new(enrichment_updates.clone());
     let session_enrichment = SessionEnrichmentCache::new(enrichment_updates.clone());
+    let restart_retries = actions::RestartWhenIdleRetryScheduler::default();
+    if let Some(sessions_dir) = sessions_dir {
+        actions::spawn_restart_when_idle(
+            sessions_dir,
+            session_store_events.resubscribe(),
+            output_shutdown_signal.clone(),
+            resume_pending.clone(),
+            session_action_locks.clone(),
+            restart_retries.clone(),
+        );
+    }
     if let Some(tq_events) = tq_events {
         tokio::spawn(forward_tq_events(
             tq_events,
@@ -598,10 +597,12 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
         ));
     }
     let api = Router::new()
-        .merge(actions::router(
+        .merge(actions::router_with_restart_dependencies(
             loaders.clone(),
             resume_pending,
             session_action_locks.clone(),
+            restart_retries,
+            Some(output_shutdown_signal.clone()),
         ))
         .merge(session_state::router(
             session_enrichment.clone(),
@@ -680,6 +681,7 @@ mod tests {
         watch_web_url,
     };
     use crate::cli::{Cli, Commands};
+
     use crate::commands::agent::AgentCommands;
     use crate::commands::agent::store::WatchWebReadStore;
     use crate::commands::agent::types::{Engine, Session};
@@ -1026,6 +1028,7 @@ mod tests {
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,
                 available: true,
+                sessions_dir: None,
             },
             watch::channel(false).1,
             None,
@@ -1135,6 +1138,7 @@ mod tests {
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,
                 available: false,
+                sessions_dir: None,
             },
             shutdown_signal,
             None,
@@ -1341,6 +1345,7 @@ mod tests {
             SessionStoreWatch {
                 events: tokio::sync::broadcast::channel(1).1,
                 available: true,
+                sessions_dir: None,
             },
             watch::channel(false).1,
             None,

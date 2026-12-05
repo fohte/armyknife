@@ -72,7 +72,10 @@ export type Session = {
   category: SessionCategory
   isEnded?: boolean
   isArchived?: boolean
+  isClosed?: boolean
+  isSweepSignaled?: boolean
   isPaused: boolean
+  restartWhenIdle?: boolean
   activityStatus?: 'working' | 'waiting' | 'stopped'
   waitingReason?: string | null
   waitingForBackgroundTasks?: boolean
@@ -387,6 +390,7 @@ export type SessionActions = {
   startup?: 'pending' | 'stuck'
   startupAt?: string
   resumeDisabledReason?: 'noTmux' | 'workingDirectoryMissing'
+  restart?: boolean
   permission?: { approve: boolean; reject: boolean }
   interrupt: boolean
   openInTerminal: boolean

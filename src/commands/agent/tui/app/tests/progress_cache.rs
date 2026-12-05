@@ -271,6 +271,7 @@ fn fetched_delegate(session: Session) -> FetchedDelegate {
                 title: "Placeholder change".to_string(),
                 state: PrState::Open,
                 url: "https://example.test/pull/7".to_string(),
+                merged_at: None,
             },
             ci_state: PrCiState::InProgress,
             head_sha: None,

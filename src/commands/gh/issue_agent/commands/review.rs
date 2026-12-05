@@ -263,6 +263,7 @@ pub fn run(args: &ReviewArgs) -> anyhow::Result<()> {
         ))?;
 
     let Some(review) = review else {
+        crate::shared::run_journal::finish_exit_code(exit_code::ALREADY_OPEN);
         std::process::exit(exit_code::ALREADY_OPEN);
     };
 
@@ -272,6 +273,7 @@ pub fn run(args: &ReviewArgs) -> anyhow::Result<()> {
     let approval = crate::shared::human_in_the_loop::ApprovalManager::new(&path);
     if !review_was_approved(approval.exists(), review.action_result.as_ref()) {
         eprintln!("Review not approved.");
+        crate::shared::run_journal::finish_exit_code(exit_code::NOT_APPROVED);
         std::process::exit(exit_code::NOT_APPROVED);
     }
 
