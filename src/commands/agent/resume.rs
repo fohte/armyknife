@@ -28,11 +28,11 @@ pub struct ResumeArgs {
     /// current tmux pane's `@armyknife-last-agent-session-id` user option.
     pub session_id: Option<String>,
 
-    /// Comma-separated ancestor session IDs (root to immediate parent) to restore.
-    /// `a agent resurrect restore` passes this because a respawned pane otherwise
-    /// carries no ancestor information. Codex records it before resuming because
-    /// a shared daemon cannot inherit this process's environment; Claude and an
-    /// embedded Codex process also receive it via `ARMYKNIFE_ANCESTOR_SESSION_IDS`.
+    /// Comma-separated ancestor session IDs (root to immediate parent) to restore
+    /// when the caller has them but the session row does not. Codex records them
+    /// before resuming because a shared daemon cannot inherit this process's
+    /// environment; Claude and an embedded Codex process also receive them via
+    /// `ARMYKNIFE_ANCESTOR_SESSION_IDS`.
     #[arg(long)]
     pub ancestor_session_ids: Option<String>,
 
