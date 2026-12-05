@@ -84,8 +84,22 @@ wait_for_latest_release_asset() {
 
 restore_build_binary() {
   # Later checks must run the build after an update replaces the install path.
-  cp "$new_binary" "$installed_binary"
-  chmod +x "$installed_binary"
+  # Renaming a new inode avoids reusing the vnode whose cached signature no longer matches its contents.
+  local replacement
+
+  replacement=$(mktemp "$install_dir/a.XXXXXX")
+  if ! cp "$new_binary" "$replacement" || ! chmod +x "$replacement"; then
+    rm "$replacement"
+    return 1
+  fi
+  if ! mv -f "$replacement" "$installed_binary"; then
+    rm "$replacement"
+    return 1
+  fi
+  if ! cmp -s "$installed_binary" "$new_binary"; then
+    echo "Restored installed binary does not match the build binary" >&2
+    return 1
+  fi
 }
 
 assert_binary_version() {
