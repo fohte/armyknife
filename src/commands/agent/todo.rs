@@ -143,7 +143,11 @@ fn add() -> Result<()> {
         .own_session_id()
         .ok_or(CcError::SelfSessionUnknown)?;
     let sessions_dir = store::sessions_dir()?;
-    let agent_config = crate::shared::config::load_config()?.agent;
+    let agent_config = delegated_request_notification::load_agent_config_for_session(
+        &sessions_dir,
+        &session_id,
+        || crate::shared::config::load_config().map(|config| config.agent),
+    );
     let stdin = std::io::stdin();
     match add_or_forward(
         &sessions_dir,
@@ -185,11 +189,6 @@ fn add_or_forward(
     )
 }
 
-fn record_todo(sessions_dir: &Path, session_id: &str, mut input: impl Read) -> Result<i64> {
-    let body = read_todo_body(&mut input)?;
-    save_todo(sessions_dir, session_id, &body)
-}
-
 fn save_todo(sessions_dir: &Path, session_id: &str, body: &TodoBody) -> Result<i64> {
     store::add_agent_todo_in(
         sessions_dir,
@@ -222,7 +221,7 @@ mod tests {
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
-    use super::{TodoCommands, add_or_forward, edit_todo, record_todo, withdraw_todo};
+    use super::{TodoCommands, add_or_forward, edit_todo, withdraw_todo};
     use crate::commands::agent::store::{self, TodoResolution};
 
     #[derive(Parser)]
@@ -277,17 +276,19 @@ mod tests {
     #[rstest]
     fn records_a_todo_with_optional_detail(sessions_dir: TempDir) {
         create_session(sessions_dir.path());
-        let seq = record_todo(
+        let actual = add_or_forward(
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(r#"{"title":"Check the page","detail":"Use a phone."}"#),
+            &crate::shared::config::AgentConfig::default(),
+            |_, _| Ok(()),
         )
         .expect("valid todo should save");
 
         assert_eq!(
-            (seq, stored_todos(sessions_dir.path())),
+            (actual, stored_todos(sessions_dir.path())),
             (
-                1,
+                crate::commands::agent::delegated_request_notification::RequestOutcome::Recorded(1),
                 vec![(
                     "Check the page".to_string(),
                     Some("Use a phone.".to_string()),
@@ -347,24 +348,45 @@ mod tests {
     }
 
     #[rstest]
-    fn records_a_todo_when_delegated_request_routing_is_unconfigured(sessions_dir: TempDir) {
-        create_session(sessions_dir.path());
-        let mut sent = None;
+    #[rstest]
+    #[case::template_unset(None, &["parent-session"], Some("paused"))]
+    #[case::no_parent(Some("{session_id}: {request}"), &[], None)]
+    #[case::parent_missing(Some("{session_id}: {request}"), &["missing-parent"], None)]
+    #[case::parent_ended(Some("{session_id}: {request}"), &["parent-session"], Some("ended"))]
+    fn records_a_todo_when_forwarding_is_unavailable(
+        sessions_dir: TempDir,
+        #[case] template: Option<&str>,
+        #[case] ancestors: &[&str],
+        #[case] parent_status: Option<&str>,
+    ) {
+        crate::commands::agent::test_support::save_child_with_parent_state(
+            sessions_dir.path(),
+            "session-a",
+            crate::commands::agent::types::ChildLaunchPermission::Deny,
+            ancestors,
+            parent_status,
+        )
+        .expect("child and optional parent sessions should save");
+        let agent_config = crate::shared::config::AgentConfig {
+            delegated_request_notification: template.map(str::to_string),
+            ..Default::default()
+        };
+        let mut sent = Vec::new();
 
         let actual = add_or_forward(
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(r#"{"title":"Check the page","detail":"Use a phone."}"#),
-            &crate::shared::config::AgentConfig::default(),
+            &agent_config,
             |recipient, message| {
-                sent = Some((recipient.to_string(), message.to_string()));
+                sent.push((recipient.to_string(), message.to_string()));
                 Ok(())
             },
         )
-        .expect("todo should be saved when routing is unconfigured");
+        .expect("todo should be saved when forwarding is unavailable");
 
         assert_eq!(
-            (actual, stored_todos(sessions_dir.path()), sent,),
+            (actual, stored_todos(sessions_dir.path()), sent),
             (
                 crate::commands::agent::delegated_request_notification::RequestOutcome::Recorded(1),
                 vec![(
@@ -373,7 +395,45 @@ mod tests {
                     false,
                     false,
                 )],
-                None,
+                Vec::new(),
+            ),
+        );
+    }
+
+    #[rstest]
+    fn records_a_todo_when_child_launch_is_allowed_even_with_a_parent(sessions_dir: TempDir) {
+        crate::commands::agent::test_support::save_child_with_parent_state(
+            sessions_dir.path(),
+            "session-a",
+            crate::commands::agent::types::ChildLaunchPermission::Allow,
+            &["parent-session"],
+            Some("paused"),
+        )
+        .expect("parent and child sessions should save");
+        let agent_config = crate::shared::config::AgentConfig {
+            delegated_request_notification: Some("{session_id}: {request}".to_string()),
+            ..Default::default()
+        };
+        let mut sent = Vec::new();
+
+        let actual = add_or_forward(
+            sessions_dir.path(),
+            "session-a",
+            std::io::Cursor::new(r#"{"title":"Check the page"}"#),
+            &agent_config,
+            |recipient, message| {
+                sent.push((recipient.to_string(), message.to_string()));
+                Ok(())
+            },
+        )
+        .expect("non-delegated todo should be recorded");
+
+        assert_eq!(
+            (actual, stored_todos(sessions_dir.path()), sent),
+            (
+                crate::commands::agent::delegated_request_notification::RequestOutcome::Recorded(1),
+                vec![("Check the page".to_string(), None, false, false)],
+                Vec::new(),
             ),
         );
     }
@@ -387,8 +447,14 @@ mod tests {
         #[case] folded: bool,
     ) {
         create_session(sessions_dir.path());
-        record_todo(sessions_dir.path(), "session-a", std::io::Cursor::new(body))
-            .expect("valid todo should save");
+        add_or_forward(
+            sessions_dir.path(),
+            "session-a",
+            std::io::Cursor::new(body),
+            &crate::shared::config::AgentConfig::default(),
+            |_, _| Ok(()),
+        )
+        .expect("valid todo should save");
 
         assert_eq!(
             stored_todos(sessions_dir.path()),
@@ -609,16 +675,32 @@ mod tests {
         #[case] input: &str,
         #[case] expected_error: &str,
     ) {
-        let result = record_todo(
+        crate::commands::agent::test_support::save_paused_parent_and_delegated_child(
+            sessions_dir.path(),
+            "session-a",
+        )
+        .expect("delegated sessions should save");
+        let agent_config = crate::shared::config::AgentConfig {
+            delegated_request_notification: Some("{session_id}: {request}".to_string()),
+            ..Default::default()
+        };
+        let mut sent = Vec::new();
+
+        let result = add_or_forward(
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(input),
+            &agent_config,
+            |recipient, message| {
+                sent.push((recipient.to_string(), message.to_string()));
+                Ok(())
+            },
         );
         let error = result.err().map(|error| format!("{error:#}"));
 
         assert_eq!(
-            (error, stored_todos(sessions_dir.path())),
-            (Some(expected_error.to_string()), Vec::new())
+            (error, stored_todos(sessions_dir.path()), sent),
+            (Some(expected_error.to_string()), Vec::new(), Vec::new())
         );
     }
 }

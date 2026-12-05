@@ -8,6 +8,43 @@ use crate::commands::agent::types::{ChildLaunchPermission, SessionStatus};
 use crate::shared::config::AgentConfig;
 use crate::shared::sanitize::strip_angle_brackets;
 
+pub(super) fn load_agent_config_for_session(
+    sessions_dir: &Path,
+    session_id: &str,
+    load_config: impl FnOnce() -> Result<AgentConfig>,
+) -> AgentConfig {
+    let is_delegated_child = match store::load_session_from(sessions_dir, session_id) {
+        Ok(Some(session)) => {
+            session.child_launch == ChildLaunchPermission::Deny
+                && !session.ancestor_session_ids.is_empty()
+        }
+        Ok(None) => false,
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.delegated_request_notification.session_lookup_failed",
+                session = %session_id,
+                error = %format!("{error:#}"),
+            );
+            false
+        }
+    };
+    if !is_delegated_child {
+        return AgentConfig::default();
+    }
+
+    match load_config() {
+        Ok(agent_config) => agent_config,
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.delegated_request_notification.config_load_failed",
+                session = %session_id,
+                error = %format!("{error:#}"),
+            );
+            AgentConfig::default()
+        }
+    }
+}
+
 pub(super) fn notify_if_delegated_request(
     sessions_dir: &Path,
     session_id: &str,
@@ -94,7 +131,7 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::notify_if_delegated_request;
+    use super::{load_agent_config_for_session, notify_if_delegated_request};
     use crate::commands::agent::store;
     use crate::shared::config::AgentConfig;
 
@@ -122,6 +159,35 @@ mod tests {
             delegated_request_notification: template.map(str::to_string),
             ..AgentConfig::default()
         }
+    }
+
+    #[rstest]
+    fn does_not_load_config_for_a_non_delegated_session(sessions_dir: TempDir) {
+        save_session(sessions_dir.path(), "session-a", "running", &[]);
+        let mut config_loaded = false;
+
+        let actual = load_agent_config_for_session(sessions_dir.path(), "session-a", || {
+            config_loaded = true;
+            anyhow::bail!("invalid config")
+        });
+
+        assert_eq!((actual, config_loaded), (AgentConfig::default(), false));
+    }
+
+    #[rstest]
+    fn uses_default_config_when_loading_a_delegated_session_config_fails(sessions_dir: TempDir) {
+        save_session(
+            sessions_dir.path(),
+            "child-session",
+            "running",
+            &["parent-session"],
+        );
+
+        let actual = load_agent_config_for_session(sessions_dir.path(), "child-session", || {
+            anyhow::bail!("invalid config")
+        });
+
+        assert_eq!(actual, AgentConfig::default());
     }
 
     #[rstest]
