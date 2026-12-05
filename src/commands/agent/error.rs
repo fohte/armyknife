@@ -86,7 +86,6 @@ impl CcError {
 
 #[cfg(test)]
 mod tests {
-    use anyhow::Context;
     use rstest::rstest;
 
     use super::{CcError, is_caller_target_error};
