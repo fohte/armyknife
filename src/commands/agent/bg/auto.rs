@@ -379,7 +379,7 @@ fn write_chunks(
     Ok(())
 }
 
-fn write_output(writer: &mut impl Write, bytes: &[u8]) -> Result<()> {
+fn write_output(writer: &mut dyn Write, bytes: &[u8]) -> Result<()> {
     writer.write_all(bytes)?;
     writer.flush()?;
     Ok(())
