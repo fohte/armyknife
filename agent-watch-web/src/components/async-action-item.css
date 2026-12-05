@@ -42,9 +42,8 @@
 .async-action-heading {
   display: flex;
   min-width: 0;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0 8px;
+  flex-direction: column;
+  gap: 2px;
 }
 .async-action-item-content strong {
   color: var(--aw-text-primary);
@@ -73,6 +72,14 @@
   color: var(--aw-text-secondary);
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+.async-action-session--until-done {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  color: #a1a1aa;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .async-action-command {
   color: var(--aw-text-secondary);

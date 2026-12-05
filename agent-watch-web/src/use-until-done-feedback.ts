@@ -6,7 +6,12 @@ import type {
   StartAsyncActionOptions,
   UntilDoneActionRecord,
 } from '#async-action-feedback'
-import type { Session, UntilDoneResult, UntilDoneTarget } from '#types'
+import type { Session, UntilDoneResult } from '#types'
+import {
+  shouldShowUntilDoneResultPreview,
+  untilDoneTargetAction,
+  untilDoneTargetReference,
+} from '#until-done-presentation'
 
 type UseUntilDoneFeedbackOptions = {
   startAsyncAction: (options: StartAsyncActionOptions) => number
@@ -43,6 +48,13 @@ export function useUntilDoneFeedback({
 
         const previous = seenResults.current.get(session.id)
         if (previous !== undefined && occurredAt <= previous) continue
+        const receivedBeforePageOpen = occurredAt <= pageOpenedAt.current
+        if (
+          receivedBeforePageOpen &&
+          !shouldShowUntilDoneResultPreview(result, session, Date.now())
+        ) {
+          continue
+        }
         seenResults.current.set(session.id, occurredAt)
 
         const untilDoneTarget = describeUntilDoneTargets(result)
@@ -64,7 +76,7 @@ export function useUntilDoneFeedback({
           },
         }
 
-        if (occurredAt <= pageOpenedAt.current) {
+        if (receivedBeforePageOpen) {
           activityRecords.push(record)
           continue
         }
@@ -115,14 +127,7 @@ function describeUntilDoneTargets(result: UntilDoneResult): string {
   const descriptions = relevantTargets.map((target) => {
     const reference = untilDoneTargetReference(target)
     if (result.outcome === 'failed') return reference
-
-    const completedAs =
-      target.kind === 'github_pull_request'
-        ? 'was merged'
-        : target.kind === 'github_issue'
-          ? 'was closed'
-          : 'was completed'
-    return `${reference} ${completedAs}`
+    return `${reference} ${untilDoneTargetAction(target)}`
   })
 
   if (descriptions.length === 0) return 'the waited work'
@@ -131,20 +136,4 @@ function describeUntilDoneTargets(result: UntilDoneResult): string {
   return last === undefined
     ? 'the waited work'
     : `${descriptions.slice(0, -1).join(', ')} and ${last}`
-}
-
-function untilDoneTargetReference(target: UntilDoneTarget): string {
-  const number = /(?:pull|issues)\/(\d+)\/?$/u.exec(target.reference)?.[1]
-  if (target.kind === 'github_pull_request') {
-    return number === undefined
-      ? target.title || target.reference
-      : `PR #${number}`
-  }
-  if (target.kind === 'github_issue') {
-    return number === undefined
-      ? target.title || target.reference
-      : `Issue #${number}`
-  }
-
-  return target.title || target.reference
 }

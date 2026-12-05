@@ -27,19 +27,21 @@ export function AsyncActionItemUntilDone({
     <>
       <div className="async-action-heading">
         <strong>{title}</strong>
-        {form === 'row' && onOpenSession !== undefined ? (
-          <button
-            aria-label={`Open session: ${action.sessionTitle}`}
-            className="async-action-session-link"
-            type="button"
-            onClick={onOpenSession}
-          >
-            {action.sessionTitle}
-          </button>
-        ) : (
-          <span className="async-action-session">{action.sessionTitle}</span>
-        )}
       </div>
+      {form === 'row' && onOpenSession !== undefined ? (
+        <button
+          aria-label={`Open session: ${action.sessionTitle}`}
+          className="async-action-session-link async-action-session--until-done"
+          type="button"
+          onClick={onOpenSession}
+        >
+          {action.sessionTitle}
+        </button>
+      ) : (
+        <span className="async-action-session async-action-session--until-done">
+          {action.sessionTitle}
+        </span>
+      )}
       {action.message !== undefined ? <span>{action.message}</span> : null}
       {action.error !== undefined ? (
         <span className="async-action-error async-action-error--until-done">

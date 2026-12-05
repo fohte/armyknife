@@ -33,7 +33,7 @@ export function untilDoneTargetHref(target: UntilDoneTarget) {
   return `https://tq.fohte.net/tasks/${encodeURIComponent(target.id)}`
 }
 
-function untilDoneTargetAction(target: UntilDoneTarget) {
+export function untilDoneTargetAction(target: UntilDoneTarget) {
   switch (`${target.kind}:${target.state}`) {
     case 'github_pull_request:resolved':
       return 'was merged'

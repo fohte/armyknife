@@ -1,21 +1,18 @@
-import { err, ok, type Result } from 'neverthrow'
 import type { ReactNode } from 'react'
-import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { createCloseActionHandlers } from '#async-action-close-handlers'
 import {
   AsyncActionFeedbackContext,
-  type AsyncActionFeedbackValue,
   type AsyncActionRetryUpdate,
 } from '#async-action-feedback-context'
+import { useRecordUntilDoneActions } from '#async-action-feedback-record-until-done'
 import {
   type AsyncAction,
   type AsyncActionOutcome,
   isAsyncActionRunningStatus,
-  type RecordUntilDoneActionsOptions,
   runningStatusFor,
   type StartAsyncActionOptions,
-  type UntilDoneActionRecord,
 } from '#async-action-model'
 import {
   shiftActionTimelineIndices as rebaseActionTimelineIndices,
@@ -23,6 +20,10 @@ import {
 } from '#async-action-timeline'
 import { AsyncActionFeedbackHost } from '#components/async-action-feedback-host'
 
+export {
+  useAsyncActionStarter,
+  useOptionalAsyncActionFeedback,
+} from '#async-action-feedback-hooks'
 export type {
   AsyncAction,
   AsyncActionOutcome,
@@ -255,48 +256,15 @@ export function AsyncActionFeedbackProvider({
     [removeActionResources, runAction],
   )
 
-  const recordUntilDoneActions = useCallback(
-    (
-      records: readonly UntilDoneActionRecord[],
-      options?: RecordUntilDoneActionsOptions,
-    ) => {
-      if (records.length === 0) return
-      const recordedActions = records.map((record): AsyncAction => {
-        const id = nextId.current++
-        openSessionHandlers.current.set(id, record.onOpenSession)
-        return {
-          id,
-          kind: record.kind,
-          sessionId: record.sessionId,
-          sessionTitle: record.sessionTitle,
-          ...(record.untilDoneTarget === undefined
-            ? {}
-            : { untilDoneTarget: record.untilDoneTarget }),
-          status: record.status,
-          createdAt: record.createdAt,
-          completedAt: record.createdAt,
-          ...(record.error === undefined ? {} : { error: record.error }),
-        }
-      })
-      setActions((current) => [...recordedActions, ...current])
-      if (options?.showToast !== true) return
-
-      const resumedActionIds = recordedActions
-        .filter((action) => action.status === 'untilDoneResumed')
-        .map((action) => action.id)
-      setToastIds((current) => [
-        ...recordedActions.map((action) => action.id),
-        ...current,
-      ])
-      for (const id of resumedActionIds) {
-        const timer = setTimeout(() => {
-          dismissToast(id)
-        }, AUTO_DISMISS_MS)
-        timers.current.set(id, timer)
-      }
-    },
-    [dismissToast],
-  )
+  const recordUntilDoneActions = useRecordUntilDoneActions({
+    autoDismissMs: AUTO_DISMISS_MS,
+    dismissToast,
+    nextId,
+    openSessionHandlers: openSessionHandlers.current,
+    setActions,
+    setToastIds,
+    timers: timers.current,
+  })
 
   const retry = useCallback(
     (id: number) => {
@@ -513,31 +481,4 @@ export function AsyncActionFeedbackProvider({
       />
     </AsyncActionFeedbackContext.Provider>
   )
-}
-
-function useAsyncActionFeedback(): Result<AsyncActionFeedbackValue, Error> {
-  const context = useContext(AsyncActionFeedbackContext)
-  return context === null
-    ? err(
-        new Error(
-          'useAsyncActionFeedback must be used inside AsyncActionFeedbackProvider',
-        ),
-      )
-    : ok(context)
-}
-
-export function useAsyncActionStarter(onProviderError: (error: Error) => void) {
-  const feedback = useAsyncActionFeedback()
-  return feedback.match(
-    ({ start }) => start,
-    (error) => (options: StartAsyncActionOptions) => {
-      onProviderError(error)
-      void options.run()
-      return -1
-    },
-  )
-}
-
-export function useOptionalAsyncActionFeedback() {
-  return useContext(AsyncActionFeedbackContext)
 }

@@ -256,12 +256,12 @@ it.each([
     target: {
       id: 'task-uuid-2',
       kind: 'tq_task',
-      reference: 'task-uuid-2',
+      reference: '#42',
       title: 'Example task',
       url: null,
       state: 'resolved',
     } satisfies UntilDoneTarget,
-    expected: 'Resumed · Example task was completed',
+    expected: 'Resumed · tq #42 was completed',
   },
 ])(
   '$name uses the awaited target in the toast heading',
@@ -316,6 +316,29 @@ it('keeps an older result in Activity when its session first arrives later', asy
   )
   const actual = `${String(container.querySelectorAll('.async-action-toast-stack .async-action-item').length)}\n${item?.querySelector('strong')?.textContent ?? ''}`
   expect(actual).toBe('0\nResumed · PR #42 was merged')
+})
+
+it('does not record an old failed result after its session is handled', async () => {
+  await render(true, [
+    {
+      ...session(
+        result(
+          'failed',
+          new Date(Date.now() - 60_000).toISOString(),
+          'The example request was closed without merging.',
+        ),
+      ),
+      category: 'done',
+      untilDoneNeedsAction: false,
+    },
+  ])
+  await act(async () => {
+    container.querySelector('button')?.click()
+    await Promise.resolve()
+  })
+
+  const actual = `${String(container.querySelectorAll('.async-action-toast-stack .async-action-item').length)}\n${String(container.querySelectorAll('.async-action-activity-list .async-action-item').length)}`
+  expect(actual).toBe('0\n0')
 })
 
 it('opens the failed result in Activity from its Details action', async () => {
