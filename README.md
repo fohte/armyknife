@@ -35,13 +35,15 @@ armyknife reads every `*.yaml` and `*.yml` file directly under `~/.config/armykn
 
 Mapping keys are merged recursively; sequences and scalars are replaced wholesale by later files. All fields are optional and fall back to sensible defaults. If no config files exist and no `ARMYKNIFE_*` environment variable overrides are set (see [Environment variable overrides](#environment-variable-overrides)), armyknife runs entirely on defaults.
 
-Unknown configuration keys are ignored. `a config get` reports their paths in a warning on stderr. Put worktree settings under `agent.worktree`, pause settings under `agent.auto_pause`, compaction settings under `agent.auto_compact`, background task reminders under `agent.bg_task_reminder`, merge notification text under `agent.merge_notification`, unreported delegate Stop notifications under `agent.unreported_stop_notification`, failed delegate turn notifications under `agent.failed_stop_notification`, status names and states under `agent.statuses`, and Stop hook instructions under `agent.stop_hook_instruction`.
+Unknown configuration keys are ignored. `a config get` reports their paths in a warning on stderr. Put worktree settings under `agent.worktree`, pause settings under `agent.auto_pause`, compaction settings under `agent.auto_compact`, background task reminders under `agent.bg_task_reminder`, merge notification text under `agent.merge_notification`, delegated todo and proposal requests under `agent.delegated_request_notification`, unreported delegate Stop notifications under `agent.unreported_stop_notification`, failed delegate turn notifications under `agent.failed_stop_notification`, status names and states under `agent.statuses`, and Stop hook instructions under `agent.stop_hook_instruction`.
 
 `agent.merge_notification` is an optional template sent to the delegator after a delegated PR merges. Use `{branch}` and `{pr_url}` where the branch name and PR URL should appear. When the key is omitted, no merge notification is sent.
 
 `agent.unreported_stop_notification` is an optional template sent to the direct parent when a delegate session stops without sending it a peer message newer than both the previous completed Stop check and the latest delivered message from its direct parent. Use `{session_id}` and `{last_message}` where the delegate session ID and final assistant message should appear. Stops held by the Stop hook or with background work pending are checked later. When the key is omitted, no notification is sent.
 
 `agent.failed_stop_notification` is an optional template sent to the direct parent when a delegated turn fails. It applies to Claude Code `StopFailure` hooks and failed Codex turns detected by sweep. Use `{session_id}` and `{error}` where the delegate session ID and error message should appear. When the key is omitted, no notification is sent.
+
+`agent.delegated_request_notification` is an optional template sent to the direct parent when a delegated session adds a todo or proposal. Use `{session_id}` for the delegate session ID and `{request}` for JSON containing the request type and all todo or proposal fields. If forwarding is unavailable, including when the key is omitted or the parent has ended, the request is recorded for the user instead.
 
 `agent.statuses` maps user-defined names to `user`, `waiting`, or `done` states. `user` status names appear as red labels on TASKS rows and in tmux's next action; `waiting` and `done` status names mark TASKS rows without signaling a user action. `a agent status set` accepts only names from this map. A stored name missing from the current map is treated as `user` so it remains visible.
 
@@ -75,6 +77,12 @@ agent:
     Session: {session_id}
     Error: {error}
     </failed-stop>
+  # Sent to the direct parent when a delegate adds a todo or proposal; omitted means record it for the user.
+  delegated_request_notification: |
+    <delegated-request>
+    Session: {session_id}
+    Request: {request}
+    </delegated-request>
   statuses: # user-defined status names mapped to display behavior
     finished_work: { state: done }
     waiting_for_build: { state: waiting }
@@ -669,7 +677,7 @@ Only provider metadata attribution is performed. Git command permissions, aliase
 
 Run `a agent status set` from a tracked Claude Code or Codex session. Claude Code gets `ARMYKNIFE_SESSION_ID` from the registered `session-start` hook; when it is unavailable, the command falls back to `CLAUDE_CODE_SESSION_ID` and then `CODEX_SESSION_ID`. When `CODEX_THREAD_ID` differs from `CODEX_SESSION_ID`, the command succeeds without saving a status because Codex subagent threads share the root session record. The one-line note is cleared on the next `UserPromptSubmit` or the first main-thread activity hook after `Stop`; `Stop`, `SessionEnd`, notifications, and `SessionStart(resume)` keep it. A set status appears as `agent_status` in `a agent peer` JSON output.
 
-Run `a agent proposal add` from a tracked Claude Code or Codex session and pipe a JSON object to stdin. It resolves the calling session using `ARMYKNIFE_SESSION_ID`, then `CLAUDE_CODE_SESSION_ID`, then `CODEX_SESSION_ID`. The required fields are `title` and `options`; each option requires `label`. Optional fields are `summary`, `description`, `pros`, `cons`, and `recommended`. Include 2 to 9 options and mark at most one as recommended. The command prints `Recorded proposal <seq>` after saving the validated proposal.
+Run `a agent proposal add` from a tracked Claude Code or Codex session and pipe a JSON object to stdin. It resolves the calling session using `ARMYKNIFE_SESSION_ID`, then `CLAUDE_CODE_SESSION_ID`, then `CODEX_SESSION_ID`. The required fields are `title` and `options`; each option requires `label`. Optional fields are `summary`, `description`, `pros`, `cons`, and `recommended`. Include 2 to 9 options and mark at most one as recommended. When `agent.delegated_request_notification` is configured and the direct parent can receive the request, a delegated session forwards it instead of saving a proposal and prints instructions to wait for the parent, then end the turn. If forwarding is unavailable, the proposal is saved and the command prints `Recorded proposal <seq>`.
 
 Sequence numbers start at 1 and increment for each proposal in a session.
 
@@ -701,7 +709,7 @@ $ cat proposal.json | a agent proposal edit 1
 Edited proposal 1
 ```
 
-Run `a agent todo add` from a tracked Claude Code or Codex session and pipe a JSON object to stdin. The required field is `title`; `detail` and `folded` are optional. Set `folded` to `true` when the user needs to check the task later; it starts folded and watch-web marks it as added folded. A todo stays in the watch-web conversation after it is completed, rejected, or withdrawn, with its final state and title. Withdrawn cards show no detail or optional withdrawal comment. A todo withdrawn because the session ended also shows when it ended. Use a proposal when the user should choose from options. The command prints `Recorded todo <seq>` after saving the todo. The user can complete or reject a todo in watch-web; an agent can withdraw a pending todo from its own session with `a agent todo withdraw <seq> [--comment <reason>]`. Withdrawal does not send a message to the session.
+Run `a agent todo add` from a tracked Claude Code or Codex session and pipe a JSON object to stdin. The required field is `title`; `detail` and `folded` are optional. Set `folded` to `true` when the user needs to check the task later; it starts folded and watch-web marks it as added folded. A todo stays in the watch-web conversation after it is completed, rejected, or withdrawn, with its final state and title. Withdrawn cards show no detail or optional withdrawal comment. A todo withdrawn because the session ended also shows when it ended. Use a proposal when the user should choose from options. When `agent.delegated_request_notification` is configured and the direct parent can receive the request, a delegated session forwards it instead of saving a todo and prints instructions to wait for the parent, then end the turn. If forwarding is unavailable, the todo is saved and the command prints `Recorded todo <seq>`. The user can complete or reject a todo in watch-web; an agent can withdraw a pending todo from its own session with `a agent todo withdraw <seq> [--comment <reason>]`. Withdrawal does not send a message to the session.
 
 Run `a agent todo edit <seq>` from the session that recorded a todo to replace its contents before it is completed, rejected, or withdrawn. Pipe the same JSON shape used by `a agent todo add`; the todo keeps its sequence number and position in the watch-web conversation.
 

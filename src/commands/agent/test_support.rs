@@ -22,6 +22,49 @@ pub(super) type AgentCardState = (
     )>,
 );
 
+pub(super) fn save_paused_parent_and_delegated_child(
+    sessions_dir: &std::path::Path,
+    child_session_id: &str,
+) -> anyhow::Result<()> {
+    save_child_with_parent_state(
+        sessions_dir,
+        child_session_id,
+        super::types::ChildLaunchPermission::Deny,
+        &["parent-session"],
+        Some("paused"),
+    )
+}
+
+pub(super) fn save_child_with_parent_state(
+    sessions_dir: &std::path::Path,
+    child_session_id: &str,
+    child_launch: super::types::ChildLaunchPermission,
+    ancestors: &[&str],
+    parent_status: Option<&str>,
+) -> anyhow::Result<()> {
+    if let Some(status) = parent_status {
+        let parent = serde_json::from_value(serde_json::json!({
+            "session_id": "parent-session",
+            "cwd": "/tmp/fixture-parent",
+            "status": status,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+        }))?;
+        super::store::save_session_to(sessions_dir, &parent)?;
+    }
+    let child = serde_json::from_value(serde_json::json!({
+        "session_id": child_session_id,
+        "cwd": "/tmp/fixture-worktree",
+        "status": "running",
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+        "child_launch": child_launch,
+        "ancestor_session_ids": ancestors,
+    }))?;
+    super::store::save_session_to(sessions_dir, &child)?;
+    Ok(())
+}
+
 pub(super) fn agent_card_state(
     sessions_dir: &std::path::Path,
     session_id: &str,

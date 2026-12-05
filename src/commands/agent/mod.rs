@@ -20,6 +20,7 @@ mod codex_subagent_stop;
 mod compact_transcript_slim;
 mod crit;
 mod current;
+mod delegated_request_notification;
 mod display;
 mod error;
 mod failed_stop_notification;
