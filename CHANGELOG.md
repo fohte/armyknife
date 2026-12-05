@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1113](https://github.com/fohte/armyknife/compare/v0.1.1112...v0.1.1113) (2026-12-05)
+
+
+### Dependencies
+
+* update self_update to v1 ([#2707](https://github.com/fohte/armyknife/issues/2707)) ([b2752e2](https://github.com/fohte/armyknife/commit/b2752e23aa044dec35d8c332b8a8e577fcdb25d9))
+
 ## [0.1.1112](https://github.com/fohte/armyknife/compare/v0.1.1111...v0.1.1112) (2026-12-05)
 
 
