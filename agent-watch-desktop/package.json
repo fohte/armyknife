@@ -19,7 +19,7 @@
     "electron": "45.5.0",
     "electron-builder": "26.18.0",
     "neverthrow": "8.2.0",
-    "tsup": "8.5.1",
+    "tsup": "9.0.0",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   }
