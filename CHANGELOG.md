@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1124](https://github.com/fohte/armyknife/compare/v0.1.1123...v0.1.1124) (2026-12-05)
+
+
+### Features
+
+* **agent/bg:** hand off commands after 8 seconds ([#2732](https://github.com/fohte/armyknife/issues/2732)) ([ce3c60c](https://github.com/fohte/armyknife/commit/ce3c60ca6fed6881f3cb0bb51797c52143f108c2))
+
 ## [0.1.1123](https://github.com/fohte/armyknife/compare/v0.1.1122...v0.1.1123) (2026-12-05)
 
 
