@@ -21,9 +21,9 @@ import type { Session } from '#types'
 
 type UseInboxSortOptions = {
   orderedSessions: readonly Session[]
+  navigationSessions: readonly Session[]
   navigableSessions: readonly Session[]
   navigableRows: readonly SessionNavigationRow[]
-  navigationAnchorRows: readonly SessionNavigationRow[]
   selectedId: string | null
   setShowAllInProgress: Dispatch<SetStateAction<boolean>>
   setShowAllWaiting: Dispatch<SetStateAction<boolean>>
@@ -31,24 +31,17 @@ type UseInboxSortOptions = {
 
 export function useInboxSort({
   orderedSessions,
+  navigationSessions,
   navigableSessions,
   navigableRows,
-  navigationAnchorRows,
   selectedId,
   setShowAllInProgress,
   setShowAllWaiting,
 }: UseInboxSortOptions) {
   const [sortState, setSortState] = useState(readInboxSort)
   const orderNavigationRows = useCallback(
-    (rows: readonly SessionNavigationRow[]) => {
-      const sessionsById = new Map<string, Session>()
-      for (const { session } of rows) {
-        sessionsById.set(session.id, session)
-      }
-      const sorted = sortInboxSessionsByCategory(
-        Array.from(sessionsById.values()),
-        sortState.sort,
-      )
+    (sessions: readonly Session[]) => {
+      const sorted = sortInboxSessionsByCategory(sessions, sortState.sort)
       const later = laterSessionRowsForDisplay(
         sorted.filter((session) => session.category === 'later'),
       )
@@ -89,8 +82,8 @@ export function useInboxSort({
     [sortState.sort],
   )
   const sortedNavigationAnchorRows = useMemo(
-    () => orderNavigationRows(navigationAnchorRows),
-    [navigationAnchorRows, orderNavigationRows],
+    () => orderNavigationRows(navigationSessions),
+    [navigationSessions, orderNavigationRows],
   )
   const navigableRowKeys = useMemo(
     () => new Set(navigableRows.map(sessionNavigationRowKey)),

@@ -75,51 +75,6 @@ export function getLaterPresetShortcut(key: string): LaterPreset | null {
   )
 }
 
-export function moveSelection(
-  sessions: readonly Session[],
-  selectedId: string | null,
-  key: 'j' | 'k',
-  navigationAnchorSessions: readonly Session[] = sessions,
-): string | null {
-  if (sessions.length === 0) {
-    return null
-  }
-
-  const currentIndex = sessions.findIndex(
-    (session) => session.id === selectedId,
-  )
-  if (currentIndex < 0) {
-    const anchorIndex = navigationAnchorSessions.findIndex(
-      (session) => session.id === selectedId,
-    )
-    if (anchorIndex < 0) return sessions[0]?.id ?? null
-
-    const visibleSessionIds = new Set(sessions.map((session) => session.id))
-    const adjacentSession =
-      key === 'j'
-        ? navigationAnchorSessions
-            .slice(anchorIndex + 1)
-            .find((session) => visibleSessionIds.has(session.id))
-        : navigationAnchorSessions
-            .slice(0, anchorIndex)
-            .reverse()
-            .find((session) => visibleSessionIds.has(session.id))
-    if (adjacentSession !== undefined) return adjacentSession.id
-
-    return key === 'j'
-      ? (sessions[sessions.length - 1]?.id ?? null)
-      : (sessions[0]?.id ?? null)
-  }
-
-  const offset = key === 'j' ? 1 : -1
-  const nextIndex = Math.max(
-    0,
-    Math.min(sessions.length - 1, currentIndex + offset),
-  )
-
-  return sessions[nextIndex]?.id ?? null
-}
-
 export function sessionNavigationRowKey(row: SessionNavigationRow) {
   return JSON.stringify([row.session.id, row.groupId])
 }

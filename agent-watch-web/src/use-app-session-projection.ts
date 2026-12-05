@@ -215,9 +215,9 @@ export function useAppSessionProjection({
   ).length
   const inboxSort = useInboxSort({
     orderedSessions,
+    navigationSessions: filteredOrderedSessions,
     navigableSessions,
     navigableRows,
-    navigationAnchorRows,
     selectedId,
     setShowAllInProgress,
     setShowAllWaiting,
