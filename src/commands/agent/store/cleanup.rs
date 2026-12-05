@@ -9,28 +9,6 @@ use crate::commands::agent::types::{Engine, Session, SessionStatus};
 use super::archive::{ArchiveLogContext, archive_codex_thread_before_delete_with};
 use super::pane_liveness::SessionPaneState;
 
-#[cfg(test)]
-pub(super) fn cleanup_stale_sessions_in_with_archive_at<G, A>(
-    dir: &Path,
-    pane_state: &impl SessionPaneState,
-    cwd_exists: G,
-    now: DateTime<Utc>,
-    archive_codex_thread: A,
-) -> Result<bool>
-where
-    G: Fn(&Path) -> bool,
-    A: FnMut(&str) -> anyhow::Result<()>,
-{
-    cleanup_stale_sessions_in_with_archive_at_storage(
-        dir,
-        None,
-        pane_state,
-        cwd_exists,
-        now,
-        archive_codex_thread,
-    )
-}
-
 pub(super) fn cleanup_stale_sessions_in_with_archive_at_storage<G, A>(
     dir: &Path,
     storage_root: Option<&Path>,
@@ -798,8 +776,9 @@ mod tests {
         session_end_cards().add_to(&sessions_dir, session_id);
 
         let pane_state = TestPaneState::new(Some(pane_is_alive), Some(false), Some(false));
-        cleanup_stale_sessions_in_with_archive_at(
+        cleanup_stale_sessions_in_with_archive_at_storage(
             &sessions_dir,
+            None,
             &pane_state,
             |_| cwd_exists,
             now,

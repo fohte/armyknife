@@ -120,8 +120,9 @@ where
     A: FnMut(&str) -> anyhow::Result<()>,
 {
     let pane_state = AliveOnlyPaneState(is_pane_alive);
-    super::cleanup::cleanup_stale_sessions_in_with_archive_at(
+    super::cleanup::cleanup_stale_sessions_in_with_archive_at_storage(
         dir,
+        None,
         &pane_state,
         cwd_exists,
         now,
