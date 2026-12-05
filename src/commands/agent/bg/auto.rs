@@ -584,7 +584,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_command_keeps_output_received_during_the_drain_grace() {
+    fn auto_command_waits_for_the_worker_result_after_finish() {
         let sent = SharedWriter::default();
         let (finish_signal, finish_started) = mpsc::sync_channel(1);
         let (message_sender, messages) = mpsc::sync_channel(4);
@@ -602,19 +602,15 @@ mod tests {
             finish_started
                 .recv()
                 .expect("wrapper sends the finish command");
-            thread::sleep(Duration::from_millis(10));
-            delayed_sender
-                .send(WorkerMessage::Chunk {
-                    stream: Stream::Stdout,
-                    bytes: b"late output".to_vec(),
-                })
-                .expect("late output message is queued");
-            delayed_sender
-                .send(WorkerMessage::ForegroundResult {
-                    code: 41,
-                    output_incomplete: false,
-                })
-                .expect("foreground result is queued");
+            thread::sleep(Duration::from_millis(75));
+            let _ = delayed_sender.send(WorkerMessage::Chunk {
+                stream: Stream::Stdout,
+                bytes: b"late output".to_vec(),
+            });
+            let _ = delayed_sender.send(WorkerMessage::ForegroundResult {
+                code: 41,
+                output_incomplete: false,
+            });
         });
         let control = FinishSignalWriter {
             output: sent.clone(),
@@ -631,11 +627,11 @@ mod tests {
                     messages,
                 })
             },
-            Duration::from_secs(1),
+            POST_EXIT_OUTPUT_GRACE,
             |_| Ok(99),
             (&mut stdout, &mut stderr),
         )
-        .expect("wrapper returns the output received during its grace");
+        .expect("wrapper waits for the worker result after finish");
         delayed_output
             .join()
             .expect("delayed worker output finishes");
