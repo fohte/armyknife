@@ -35,6 +35,7 @@ type AppWorkspaceState = {
   isMobile: boolean
   view: 'inbox' | 'board'
   selectedId: string | null
+  selectedGroupId: string | null
   messageId: string | null
   linkedMessageRequestId: number
   selectedSession: Session | undefined
@@ -88,6 +89,12 @@ type AppWorkspaceActions = {
   setShowAllInProgress: Dispatch<SetStateAction<boolean>>
   setShowAllWaiting: Dispatch<SetStateAction<boolean>>
   setLaterExpanded: Dispatch<SetStateAction<boolean>>
+  setSelectedInboxRow: (
+    row: {
+      sessionId: string
+      groupId: string | null
+    } | null,
+  ) => void
   toggleLaterGroup: (groupId: string) => void
   setInProgressExpanded: Dispatch<SetStateAction<boolean>>
   setWaitingExpanded: Dispatch<SetStateAction<boolean>>
@@ -162,6 +169,7 @@ export function AppWorkspace({
   const mainFocusRef = useRef<HTMLElement>(null)
   const onSelectInboxSession = useAppWorkspaceSessionCallbacks({
     newSessionMode: state.newSessionMode,
+    setSelectedInboxRow: actions.setSelectedInboxRow,
     switchFromNewSessionToSession: actions.switchFromNewSessionToSession,
     openConversation: actions.openConversation,
   })
@@ -186,6 +194,7 @@ export function AppWorkspace({
     sortStorageAvailable: state.inboxSortStorageAvailable,
     onSortChange: actions.setInboxSort,
     selectedId: state.selectedId,
+    selectedGroupId: state.selectedGroupId,
     sessions: state.inboxSessions,
     filterQuery: state.inboxFilterQuery,
     onFilterQueryChange: actions.setInboxFilterQuery,

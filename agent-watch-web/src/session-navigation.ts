@@ -2,6 +2,11 @@ import type { Session } from '#types'
 
 export type SessionView = 'inbox' | 'board'
 
+export type SessionNavigationRow = {
+  session: Session
+  groupId: string | null
+}
+
 export type SessionShortcutAction =
   | { type: 'move'; key: 'j' | 'k' }
   | { type: 'view'; view: SessionView }
@@ -113,4 +118,54 @@ export function moveSelection(
   )
 
   return sessions[nextIndex]?.id ?? null
+}
+
+function navigationRowKey(row: SessionNavigationRow) {
+  return JSON.stringify([row.session.id, row.groupId])
+}
+
+export function moveSessionNavigationRow(
+  rows: readonly SessionNavigationRow[],
+  selectedId: string | null,
+  selectedGroupId: string | null,
+  key: 'j' | 'k',
+  navigationAnchorRows: readonly SessionNavigationRow[] = rows,
+): SessionNavigationRow | null {
+  if (rows.length === 0) return null
+
+  const currentIndex = rows.findIndex(
+    (row) => row.session.id === selectedId && row.groupId === selectedGroupId,
+  )
+  if (currentIndex >= 0) {
+    const offset = key === 'j' ? 1 : -1
+    const nextIndex = Math.max(
+      0,
+      Math.min(rows.length - 1, currentIndex + offset),
+    )
+    return rows[nextIndex] ?? null
+  }
+
+  const anchorIndex = navigationAnchorRows.findIndex(
+    (row) => row.session.id === selectedId && row.groupId === selectedGroupId,
+  )
+  const fallbackAnchorIndex =
+    anchorIndex >= 0
+      ? anchorIndex
+      : navigationAnchorRows.findIndex((row) => row.session.id === selectedId)
+  if (fallbackAnchorIndex < 0) return rows[0] ?? null
+
+  const offset = key === 'j' ? 1 : -1
+  const visibleRowKeys = new Set(rows.map(navigationRowKey))
+  const adjacentRow =
+    offset > 0
+      ? navigationAnchorRows
+          .slice(fallbackAnchorIndex + 1)
+          .find((anchorRow) => visibleRowKeys.has(navigationRowKey(anchorRow)))
+      : navigationAnchorRows
+          .slice(0, fallbackAnchorIndex)
+          .reverse()
+          .find((anchorRow) => visibleRowKeys.has(navigationRowKey(anchorRow)))
+  if (adjacentRow !== undefined) return adjacentRow
+
+  return offset > 0 ? (rows[rows.length - 1] ?? null) : (rows[0] ?? null)
 }

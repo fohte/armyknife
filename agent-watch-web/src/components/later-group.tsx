@@ -1,7 +1,7 @@
 import '#components/later-group.css'
 
 import { ChevronDown, CircleDot, GitPullRequest } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useId } from 'react'
 
 type LaterGroupTarget = {
   kind: 'pr' | 'task' | 'issue'
@@ -48,6 +48,7 @@ export function LaterGroup({
   children,
 }: LaterGroupProps) {
   const label = `Waiting for ${target.reference}`
+  const sessionsId = useId()
 
   return (
     <section
@@ -60,8 +61,9 @@ export function LaterGroup({
         <button
           type="button"
           className="later-group-toggle"
-          aria-label={`${open ? 'Fold' : 'Unfold'} this group`}
+          aria-label={`${open ? 'Fold' : 'Unfold'} ${target.reference}`}
           aria-expanded={open}
+          aria-controls={sessionsId}
           onClick={() => {
             onToggle()
           }}
@@ -82,15 +84,13 @@ export function LaterGroup({
             <span className="later-group-state">{target.state}</span>
           </div>
         </div>
-        <div
-          className="later-group-counts"
-          role="group"
-          aria-label="Session count"
-        >
+        <div className="later-group-counts">
           <span className="later-group-session-count">{sessionCount}</span>
         </div>
       </header>
-      {open ? <ul className="later-group-sessions">{children}</ul> : null}
+      <ul id={sessionsId} className="later-group-sessions" hidden={!open}>
+        {open ? children : null}
+      </ul>
     </section>
   )
 }

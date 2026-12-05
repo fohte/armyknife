@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from 'react'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { buildBoardProjects, buildWorkTypeNavGroups } from '#board-model'
 import {
@@ -7,7 +7,10 @@ import {
   formatInboxFilterQuery,
   parseInboxFilterQuery,
 } from '#inbox-filter'
-import { laterSessionGroupIds } from '#inbox-later-groups'
+import {
+  laterSessionGroupIds,
+  laterSessionRowsForDisplay,
+} from '#inbox-later-groups'
 import type { SessionHistoryState } from '#session-history'
 import type { Session } from '#types'
 import { useInboxSort } from '#use-inbox-sort'
@@ -86,6 +89,31 @@ export function useAppSessionProjection({
     () => projectedSessions.filter((session) => session.isEnded !== true),
     [projectedSessions],
   )
+  const currentLaterGroupIds = useMemo(
+    () =>
+      new Set(
+        inboxSessions
+          .filter((session) => session.category === 'later')
+          .flatMap(laterSessionGroupIds),
+      ),
+    [inboxSessions],
+  )
+  useEffect(() => {
+    setCollapsedLaterGroupIds((current) => {
+      if (
+        Array.from(current).every((groupId) =>
+          currentLaterGroupIds.has(groupId),
+        )
+      ) {
+        return current
+      }
+      return new Set(
+        Array.from(current).filter((groupId) =>
+          currentLaterGroupIds.has(groupId),
+        ),
+      )
+    })
+  }, [currentLaterGroupIds])
   const orderedSessions = useMemo(
     () => [
       ...inboxSessions.filter((session) => session.category === 'needs_action'),
@@ -103,6 +131,29 @@ export function useAppSessionProjection({
   const filteredOrderedSessions = useMemo(
     () => filterInboxSessions(orderedSessions, inboxFilters),
     [inboxFilters, orderedSessions],
+  )
+  const navigationAnchorRows = useMemo(
+    () => [
+      ...filteredOrderedSessions
+        .filter((session) => session.category !== 'later')
+        .map((session) => ({ session, groupId: null })),
+      ...laterSessionRowsForDisplay(
+        filteredOrderedSessions.filter(
+          (session) => session.category === 'later',
+        ),
+      ),
+    ],
+    [filteredOrderedSessions],
+  )
+  const navigableRows = useMemo(
+    () =>
+      navigationAnchorRows.filter(
+        ({ session, groupId }) =>
+          session.category !== 'later' ||
+          (laterExpanded &&
+            (groupId === null || !collapsedLaterGroupIds.has(groupId))),
+      ),
+    [collapsedLaterGroupIds, laterExpanded, navigationAnchorRows],
   )
   const normalizedInboxFilterQuery = formatInboxFilterQuery(inboxFilters)
   const savedViews = useSavedInboxViews(
@@ -143,7 +194,8 @@ export function useAppSessionProjection({
   const inboxSort = useInboxSort({
     orderedSessions,
     navigableSessions,
-    filteredOrderedSessions,
+    navigableRows,
+    navigationAnchorRows,
     selectedId,
     setShowAllInProgress,
     setShowAllWaiting,

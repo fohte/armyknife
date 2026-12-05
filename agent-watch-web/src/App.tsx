@@ -65,6 +65,10 @@ function AppContent() {
     setDoneExpanded,
   } = useMobileLayout()
   const [sessions, setSessions] = useState<Session[]>([])
+  const [selectedInboxRow, setSelectedInboxRow] = useState<{
+    sessionId: string
+    groupId: string | null
+  } | null>(null)
   const [sessionElapsedStore] = useState(createSessionElapsedStore)
   const {
     pendingOperations,
@@ -257,6 +261,16 @@ function AppContent() {
   const selectedSession = sessionsWithElapsedTime.find(
     (session) => session.id === selectedId,
   )
+  const selectedRowGroupId =
+    selectedInboxRow?.sessionId === selectedId ? selectedInboxRow.groupId : null
+  const selectedGroupId =
+    inboxSort.navigationRows.find(
+      (row) =>
+        row.session.id === selectedId && row.groupId === selectedRowGroupId,
+    )?.groupId ??
+    inboxSort.navigationRows.find((row) => row.session.id === selectedId)
+      ?.groupId ??
+    null
   const selectInboxSavedView = useCallback(
     (id: string) => {
       const query = savedViews.selectView(id)
@@ -331,12 +345,15 @@ function AppContent() {
   useAppSessionNavigationEffects({
     isMobile,
     navigableSessions: inboxSort.navigableSessions,
-    navigationAnchorSessions: inboxSort.navigationAnchorSessions,
+    navigationRows: inboxSort.navigationRows,
+    navigationAnchorRows: inboxSort.navigationAnchorRows,
     sort: inboxSort.sort,
     inboxFilterQuery,
     inProgressExpanded,
     mobileConversationOpen,
     selectedId,
+    selectedGroupId,
+    setSelectedInboxRow,
     showAllInProgress,
     showAllWaiting,
     view,
@@ -381,6 +398,7 @@ function AppContent() {
           isMobile,
           view,
           selectedId,
+          selectedGroupId,
           messageId,
           linkedMessageRequestId,
           selectedSession,
@@ -451,6 +469,7 @@ function AppContent() {
           toggleToday,
           selectInboxSavedView,
           selectSavedViewFromNavigation,
+          setSelectedInboxRow,
           openSessionFromNavigation,
           openMessageFromNavigation,
           openMobilePalette,

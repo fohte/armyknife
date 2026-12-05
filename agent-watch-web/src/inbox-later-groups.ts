@@ -1,3 +1,4 @@
+import type { SessionNavigationRow } from '#session-navigation'
 import type { Session, UntilDoneTarget } from '#types'
 
 export type LaterGroupData = {
@@ -61,6 +62,18 @@ export function orderLaterSessionsForDisplay(sessions: readonly Session[]) {
     }),
   )
   return [...groupedSessions, ...regularLater]
+}
+
+export function laterSessionRowsForDisplay(
+  sessions: readonly Session[],
+): SessionNavigationRow[] {
+  const { groups, regularLater } = separateLaterSessions(sessions)
+  return [
+    ...groups.flatMap((group) =>
+      group.sessions.map((session) => ({ session, groupId: group.id })),
+    ),
+    ...regularLater.map((session) => ({ session, groupId: null })),
+  ]
 }
 
 export function laterSessionGroupIds(session: Session) {

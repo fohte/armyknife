@@ -337,6 +337,29 @@ it('hides a resumed wait result after five minutes while the row remains open', 
   })
 })
 
+it('shows a resumed wait result with a future timestamp inside the window', () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2030-05-02T10:00:00.000Z'))
+  renderRow('full', {
+    ...session,
+    untilDoneResult: {
+      ...failedUntilDoneResult,
+      outcome: 'resumed',
+      occurredAt: '2030-05-02T10:01:00.000Z',
+      targets: failedUntilDoneResult.targets.map((target) => ({
+        ...target,
+        state: 'resolved',
+      })),
+    },
+  })
+
+  expect(untilDonePreviewSnapshot()).toEqual({
+    preview: '✓ PR #19 was merged · resumed',
+    outcome: 'resumed',
+    previewOutcome: 'resumed',
+  })
+})
+
 it.each([
   {
     name: 'compact list rows retain horizontal padding',

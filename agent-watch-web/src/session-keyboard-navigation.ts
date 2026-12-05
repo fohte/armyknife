@@ -5,7 +5,8 @@ import {
   getLaterPresetShortcut,
   getSessionShortcutAction,
   type LaterPreset,
-  moveSelection,
+  moveSessionNavigationRow,
+  type SessionNavigationRow,
   type SessionView,
 } from '#session-navigation'
 import type { Session } from '#types'
@@ -19,9 +20,17 @@ type SessionKeyboardNavigationOptions = {
   submitLater: (sessionId: string, preset: LaterPreset) => void
   openWaitPalette: (sessionId: string) => void
   navigableSessions: readonly Session[]
-  navigationAnchorSessions: readonly Session[]
+  navigationRows: readonly SessionNavigationRow[]
+  navigationAnchorRows: readonly SessionNavigationRow[]
   openLater: (sessionId: string) => void
   selectedId: string | null
+  selectedGroupId: string | null
+  setSelectedInboxRow: (
+    row: {
+      sessionId: string
+      groupId: string | null
+    } | null,
+  ) => void
   view: SessionView
   navigate: (
     update: (current: SessionHistoryState) => SessionHistoryState,
@@ -42,9 +51,12 @@ export function useSessionKeyboardNavigation({
   submitLater,
   openWaitPalette,
   navigableSessions,
-  navigationAnchorSessions,
+  navigationRows,
+  navigationAnchorRows,
   openLater,
   selectedId,
+  selectedGroupId,
+  setSelectedInboxRow,
   view,
   navigate,
   toggleInbox,
@@ -119,15 +131,25 @@ export function useSessionKeyboardNavigation({
         navigate((current) => ({ ...current, view: action.view }))
       } else if (action?.type === 'move' && view === 'inbox') {
         event.preventDefault()
+        const selectedRow = moveSessionNavigationRow(
+          navigationRows,
+          selectedId,
+          selectedGroupId,
+          action.key,
+          navigationAnchorRows,
+        )
+        if (selectedRow === null) {
+          setSelectedInboxRow(null)
+        } else {
+          setSelectedInboxRow({
+            sessionId: selectedRow.session.id,
+            groupId: selectedRow.groupId,
+          })
+        }
         navigate(
           (current) => ({
             ...current,
-            selectedId: moveSelection(
-              navigableSessions,
-              current.selectedId,
-              action.key,
-              navigationAnchorSessions,
-            ),
+            selectedId: selectedRow?.session.id ?? null,
           }),
           'replace',
         )
@@ -165,11 +187,14 @@ export function useSessionKeyboardNavigation({
     laterSessionId,
     laterSubmissionInFlight,
     navigate,
-    navigationAnchorSessions,
+    navigationRows,
+    navigationAnchorRows,
     navigableSessions,
     openLater,
     openWaitPalette,
     selectedId,
+    selectedGroupId,
+    setSelectedInboxRow,
     submitLater,
     toggleInbox,
     toggleStatusPanel,

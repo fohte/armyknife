@@ -80,10 +80,9 @@ export function shouldShowUntilDoneResultPreview(
   }
 
   const occurredAtMs = Date.parse(result.occurredAt)
-  const elapsedMs = nowMs - occurredAtMs
+  const elapsedMs = Math.max(0, nowMs - occurredAtMs)
   return (
     Number.isFinite(occurredAtMs) &&
-    elapsedMs >= 0 &&
     elapsedMs < RESUMED_RESULT_PREVIEW_DURATION_MS
   )
 }

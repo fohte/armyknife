@@ -8,13 +8,11 @@ import { InboxFilterBar } from '#components/inbox-filter-bar'
 import { InboxSortControl } from '#components/inbox-sort-control'
 import { InboxViewDialogLayers } from '#components/inbox-view-dialog-layers'
 import { MobileNavigationActions } from '#components/mobile-navigation-actions'
-import { MobileTodoLaterCount } from '#components/mobile-todo-later-count'
 import { filterInboxSessions, parseInboxFilterQuery } from '#inbox-filter'
-import { InboxLaterContent } from '#inbox-later-content'
-import { renderInboxSessionSection } from '#inbox-session-section'
 import { type InboxSort, sortInboxSessions } from '#inbox-sort'
 import { sumTodoLaterCount } from '#inbox-todo-later-count'
-import { formatMobileConnectionTime, nextReturnLabel } from '#inbox-view-utils'
+import { renderInboxViewSessionSections } from '#inbox-view-session-sections'
+import { formatMobileConnectionTime } from '#inbox-view-utils'
 import type { SavedInboxView } from '#saved-inbox-views'
 import type { Session } from '#types'
 import { useInboxFilterShortcut } from '#use-inbox-filter-shortcut'
@@ -27,6 +25,7 @@ type InboxViewProps = {
   onSortChange?: (sort: InboxSort) => void
   sessions: readonly Session[]
   selectedId: string | null
+  selectedGroupId?: string | null
   loaded: boolean
   error: string | null
   connectionError: string | null
@@ -35,7 +34,7 @@ type InboxViewProps = {
   onShowMore: () => void
   showAllWaiting: boolean
   onShowMoreWaiting: () => void
-  onSelect: (id: string) => void
+  onSelect: (id: string, groupId?: string | null) => void
   onLater?: (id: string) => void
   onCloseSession?: (id: string) => void
   laterExpanded: boolean
@@ -81,6 +80,7 @@ export function InboxView({
   onSortChange = () => undefined,
   sessions,
   selectedId,
+  selectedGroupId = null,
   loaded,
   error,
   connectionError,
@@ -327,199 +327,48 @@ export function InboxView({
           </Button>
         ))}
       </div>
-      <div className="inbox-scroll-area">
-        {error !== null ? (
-          <div className="load-message is-error" role="status">
-            <p>{error}</p>
-          </div>
-        ) : null}
-        {!loaded && error === null ? (
-          <p className="load-message" role="status">
-            Loading sessions…
-          </p>
-        ) : null}
-        {loaded && sessions.length === 0 ? (
-          <p className="load-message">No sessions to show.</p>
-        ) : null}
-        {loaded && sessions.length > 0 && filteredSessions.length === 0 ? (
-          <p className="load-message">No sessions match these filters.</p>
-        ) : null}
-        {renderInboxSessionSection({
-          title: 'Needs action',
-          className: 'needs-action-section',
-          sessions: needsAction,
-          selectedId,
-          onSelect,
-          isMobile,
-          onLater,
-          onCloseSession,
-          onOpenActions: setActionSheetSession,
-          groupByProject: inboxSort === 'project',
-        })}
-        <Button
-          type="button"
-          variant="plain"
-          className="later-collapsed-row cursor-pointer"
-          aria-expanded={laterExpanded}
-          onClick={onToggleLater}
-        >
-          <span>◷ Later</span>
-          <span className="later-section-count">{later.length}</span>
-          {isMobile ? (
-            <MobileTodoLaterCount count={laterTodoLaterCount} />
-          ) : null}
-          {later.length > 0 || isMobile ? (
-            <span className="later-next-return">
-              {later.length > 0 ? nextReturnLabel(later) : 'Next activity'}
-              {isMobile ? (
-                <>
-                  {' '}
-                  <span className="mobile-collapse-chevron" aria-hidden="true">
-                    {laterExpanded ? '⌄' : '›'}
-                  </span>
-                </>
-              ) : (
-                ` ${laterExpanded ? '▾' : '▸'}`
-              )}
-            </span>
-          ) : null}
-        </Button>
-        {laterExpanded && later.length > 0 ? (
-          <InboxLaterContent
-            sessions={later}
-            selectedId={selectedId}
-            onSelect={onSelect}
-            isMobile={isMobile}
-            groupByProject={inboxSort === 'project'}
-            collapsedGroupIds={collapsedLaterGroupIds}
-            onToggleGroup={onToggleLaterGroup}
-            onLater={onLater}
-            onCloseSession={onCloseSession}
-            onOpenActions={setActionSheetSession}
-          />
-        ) : null}
-        {isMobile && waiting.length > 0 ? (
-          <Button
-            type="button"
-            variant="plain"
-            className="mobile-collapse-row mobile-waiting-row cursor-pointer"
-            aria-expanded={waitingExpanded}
-            onClick={onToggleWaiting}
-          >
-            <span>Waiting</span>
-            <span className="mobile-collapse-count">{waiting.length}</span>
-            <span className="mobile-collapse-chevron" aria-hidden="true">
-              {waitingExpanded ? '⌄' : '›'}
-            </span>
-          </Button>
-        ) : null}
-        {waiting.length > 0
-          ? renderInboxSessionSection({
-              title: 'Waiting',
-              className: 'waiting-section',
-              sessions: visibleWaiting,
-              count: waiting.length,
-              selectedId,
-              onSelect,
-              isMobile,
-              onLater,
-              onCloseSession,
-              onOpenActions: setActionSheetSession,
-            })
-          : null}
-        {hiddenWaitingCount > 0 && !isMobile ? (
-          <Button
-            className="show-more-button cursor-pointer"
-            type="button"
-            variant="plain"
-            aria-expanded={showAllWaiting}
-            onClick={onShowMoreWaiting}
-          >
-            {hiddenWaitingCount} more ▸
-          </Button>
-        ) : null}
-        <Button
-          type="button"
-          variant="plain"
-          className="mobile-collapse-row mobile-in-progress-row cursor-pointer"
-          aria-expanded={inProgressExpanded}
-          onClick={onToggleInProgress}
-        >
-          <span>In progress</span>
-          <span className="mobile-collapse-count">{inProgress.length}</span>
-          <MobileTodoLaterCount count={todoLaterCount} />
-          <span className="mobile-collapse-chevron" aria-hidden="true">
-            {inProgressExpanded ? '⌄' : '›'}
-          </span>
-        </Button>
-        {renderInboxSessionSection({
-          title: 'In progress',
-          className: 'in-progress-section',
-          sessions: visibleInProgress,
-          count: inProgress.length,
-          selectedId,
-          onSelect,
-          isMobile,
-          onLater,
-          onCloseSession,
-          onOpenActions: setActionSheetSession,
-          groupByProject: inboxSort === 'project',
-        })}
-        {hiddenInProgressCount > 0 && !isMobile ? (
-          <Button
-            className="show-more-button cursor-pointer"
-            type="button"
-            variant="plain"
-            aria-expanded={showAllInProgress}
-            onClick={onShowMore}
-          >
-            {hiddenInProgressCount} more ▸
-          </Button>
-        ) : null}
-        <div className="mobile-collapse-row mobile-done-row">
-          <Button
-            type="button"
-            variant="plain"
-            className="mobile-done-toggle cursor-pointer"
-            aria-expanded={doneExpanded}
-            onClick={onToggleDone}
-          >
-            <span>Done</span>
-            <span className="mobile-collapse-count">{done.length}</span>
-            <MobileTodoLaterCount count={doneTodoLaterCount} />
-            <span className="mobile-collapse-chevron" aria-hidden="true">
-              {doneExpanded ? '⌄' : '›'}
-            </span>
-          </Button>
-          <Button
-            type="button"
-            variant="plain"
-            className="mobile-close-all cursor-pointer"
-            disabled={allDone.length === 0}
-            onClick={() => {
-              onCloseDone(allDone)
-            }}
-          >
-            Close all
-          </Button>
-        </div>
-        {renderInboxSessionSection({
-          title: 'Done',
-          className: 'done-section',
-          sessions: isMobile && !doneExpanded ? [] : done,
-          selectedId,
-          onSelect,
-          isMobile,
-          onLater,
-          onCloseSession,
-          onOpenActions: setActionSheetSession,
-          onCloseAll: () => {
-            onCloseDone(allDone)
-          },
-          closeAllDisabled: allDone.length === 0,
-          groupByProject: inboxSort === 'project',
-        })}
-      </div>
+      {renderInboxViewSessionSections({
+        error,
+        loaded,
+        sessionCount: sessions.length,
+        filteredSessionCount: filteredSessions.length,
+        needsAction,
+        later,
+        laterExpanded,
+        laterTodoLaterCount,
+        onToggleLater,
+        collapsedLaterGroupIds,
+        onToggleLaterGroup,
+        waiting,
+        waitingExpanded,
+        visibleWaiting,
+        hiddenWaitingCount,
+        showAllWaiting,
+        onToggleWaiting,
+        onShowMoreWaiting,
+        inProgress,
+        inProgressExpanded,
+        visibleInProgress,
+        hiddenInProgressCount,
+        showAllInProgress,
+        onToggleInProgress,
+        onShowMore,
+        todoLaterCount,
+        done,
+        doneExpanded,
+        doneTodoLaterCount,
+        allDone,
+        onToggleDone,
+        onCloseDone,
+        selectedId,
+        selectedGroupId,
+        onSelect,
+        isMobile,
+        onLater,
+        onCloseSession,
+        onOpenActions: setActionSheetSession,
+        groupByProject: inboxSort === 'project',
+      })}
       <footer className="inbox-footer" aria-label="Keyboard shortcuts">
         <span>
           <kbd>c</kbd> New session

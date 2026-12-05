@@ -51,6 +51,7 @@ function laterGroupTarget(
 export function InboxLaterContent({
   sessions,
   selectedId,
+  selectedGroupId,
   onSelect,
   isMobile,
   groupByProject,
@@ -62,7 +63,8 @@ export function InboxLaterContent({
 }: {
   sessions: readonly Session[]
   selectedId: string | null
-  onSelect: (id: string) => void
+  selectedGroupId: string | null
+  onSelect: (id: string, groupId?: string | null) => void
   isMobile: boolean
   groupByProject: boolean
   collapsedGroupIds: ReadonlySet<string>
@@ -72,6 +74,20 @@ export function InboxLaterContent({
   onOpenActions?: ((session: Session) => void) | undefined
 }) {
   const { groups, regularLater } = separateLaterSessions(sessions)
+  const selectedGroupIdForRows =
+    selectedId === null
+      ? null
+      : (groups.find(
+          (group) =>
+            group.id === selectedGroupId &&
+            group.sessions.some((session) => session.id === selectedId),
+        )?.id ??
+        groups.find(
+          (group) =>
+            !collapsedGroupIds.has(group.id) &&
+            group.sessions.some((session) => session.id === selectedId),
+        )?.id ??
+        null)
   const referenceCounts = new Map<string, number>()
   for (const group of groups) {
     const reference = untilDoneTargetReference(group.target)
@@ -87,6 +103,8 @@ export function InboxLaterContent({
               key={session.id}
               session={session}
               selectedId={selectedId}
+              selectedGroupId={selectedGroupIdForRows}
+              rowGroupId={group.id}
               onSelect={onSelect}
               isMobile={isMobile}
               onLater={onLater}

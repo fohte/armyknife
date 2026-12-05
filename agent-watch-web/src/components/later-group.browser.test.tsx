@@ -54,14 +54,24 @@ it('requests a fold when the group toggle is clicked', async () => {
 
   const snapshot = () => ({
     callbackCalls: onToggle.mock.calls,
+    toggleLabel: toggle.getAttribute('aria-label'),
     expanded: toggle.getAttribute('aria-expanded'),
+    controlsTargetMatches:
+      toggle.getAttribute('aria-controls') ===
+      container.querySelector('.later-group-sessions')?.id,
     sessionRows: container.querySelectorAll('.later-group-sessions > li')
       .length,
+    countRole: container
+      .querySelector('.later-group-counts')
+      ?.getAttribute('role'),
   })
   expect(snapshot()).toEqual({
     callbackCalls: [[]],
+    toggleLabel: 'Fold PR #731',
     expanded: 'true',
+    controlsTargetMatches: true,
     sessionRows: 1,
+    countRole: null,
   })
 })
 
