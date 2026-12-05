@@ -107,7 +107,6 @@ pub fn run(args: &AutoArgs) -> Result<i32> {
         &args.command,
         output,
         launch_worker,
-        POST_EXIT_OUTPUT_GRACE,
         run_foreground,
         (&mut io::stdout(), &mut io::stderr()),
     )
@@ -184,7 +183,6 @@ pub(super) fn run_with_worker(
     shell_command: &str,
     output: TaskOutput,
     launch: impl FnOnce(&str, &str, &TaskOutput) -> Result<WorkerConnection>,
-    post_exit_output_grace: Duration,
     mut run_foreground: impl FnMut(&str) -> Result<i32>,
     outputs: (&mut dyn Write, &mut dyn Write),
 ) -> Result<i32> {
@@ -200,7 +198,6 @@ pub(super) fn run_with_worker(
     let mut chunks = Vec::new();
     let mut handoff_sent = false;
     let mut finish_sent = false;
-    let mut finish_started_at = None;
     let mut exit_elapsed = None;
     let mut exit_code = None;
     let mut started = None;
@@ -220,28 +217,15 @@ pub(super) fn run_with_worker(
             }
         }
 
-        let timeout = if handoff_sent {
+        let timeout = if handoff_sent || finish_sent {
             None
-        } else if finish_sent {
-            finish_started_at
-                .map(|started: Instant| post_exit_output_grace.saturating_sub(started.elapsed()))
         } else {
             started.map(|started: Instant| FOREGROUND_WINDOW.saturating_sub(started.elapsed()))
         };
         let message = match timeout {
             Some(timeout) => match worker.messages.recv_timeout(timeout) {
                 Ok(message) => Some(message),
-                Err(RecvTimeoutError::Timeout) => {
-                    if finish_started_at.is_some()
-                        && let Some(code) = exit_code
-                    {
-                        write_chunks(&chunks, stdout, stderr)?;
-                        write_output(stderr, INCOMPLETE_OUTPUT_NOTICE)?;
-                        output.discard();
-                        return Ok(code);
-                    }
-                    continue;
-                }
+                Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => None,
             },
             None => worker.messages.recv().ok(),
@@ -291,7 +275,6 @@ pub(super) fn run_with_worker(
                 if elapsed <= FOREGROUND_WINDOW && !finish_sent && !handoff_sent {
                     send_worker_command(&mut worker.control, WorkerCommand::Finish)?;
                     finish_sent = true;
-                    finish_started_at = Some(Instant::now());
                 } else if elapsed > FOREGROUND_WINDOW && !handoff_sent {
                     send_worker_command(&mut worker.control, WorkerCommand::Handoff)?;
                     handoff_sent = true;
@@ -314,7 +297,6 @@ pub(super) fn run_with_worker(
                 );
                 send_worker_command(&mut worker.control, WorkerCommand::Finish)?;
                 finish_sent = true;
-                finish_started_at = Some(Instant::now());
             }
             WorkerMessage::ForegroundResult {
                 code,
@@ -511,7 +493,6 @@ mod tests {
                     control,
                 ))
             },
-            POST_EXIT_OUTPUT_GRACE,
             |_| Ok(99),
             (&mut stdout, &mut stderr),
         )
@@ -534,17 +515,16 @@ mod tests {
     }
 
     #[test]
-    fn auto_command_returns_after_the_output_grace_when_a_descendant_keeps_pipes_open() {
+    fn auto_command_uses_the_worker_result_when_a_descendant_keeps_pipes_open() {
         let sent = SharedWriter::default();
         let control = sent.clone();
-        let mut sender_guard = None;
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         let code = run_with_worker(
             "fixture-session",
             "fixture command",
             task_output(),
             |_, _, _| {
-                let (sender, receiver) = mpsc::sync_channel(2);
+                let (sender, receiver) = mpsc::sync_channel(3);
                 sender
                     .send(WorkerMessage::Started)
                     .expect("worker start message is queued");
@@ -554,18 +534,21 @@ mod tests {
                         elapsed: Duration::from_secs(2),
                     })
                     .expect("worker exit message is queued");
-                sender_guard = Some(sender);
+                sender
+                    .send(WorkerMessage::ForegroundResult {
+                        code: 31,
+                        output_incomplete: true,
+                    })
+                    .expect("worker result is queued");
                 Ok(WorkerConnection {
                     control: Box::new(control),
                     messages: receiver,
                 })
             },
-            Duration::ZERO,
             |_| Ok(99),
             (&mut stdout, &mut stderr),
         )
-        .expect("wrapper returns when output pipes stay open");
-        drop(sender_guard);
+        .expect("wrapper returns when the worker finishes draining output");
 
         assert_eq!(
             (
@@ -627,7 +610,6 @@ mod tests {
                     messages,
                 })
             },
-            POST_EXIT_OUTPUT_GRACE,
             |_| Ok(99),
             (&mut stdout, &mut stderr),
         )
@@ -673,7 +655,6 @@ mod tests {
                     control,
                 ))
             },
-            POST_EXIT_OUTPUT_GRACE,
             |_| Ok(99),
             (&mut stdout, &mut stderr),
         )
@@ -712,7 +693,6 @@ mod tests {
                     messages: receiver,
                 })
             },
-            POST_EXIT_OUTPUT_GRACE,
             |command| {
                 fallback_commands.push(command.to_owned());
                 Ok(29)
@@ -758,7 +738,6 @@ mod tests {
                     control,
                 ))
             },
-            POST_EXIT_OUTPUT_GRACE,
             |command| {
                 fallback_commands.push(command.to_owned());
                 Ok(37)
