@@ -503,7 +503,7 @@ mod tests {
         previous_session_metadata: HashMap<String, RestoredPaneSession>,
     ) {
         assert_eq!(
-            session_metadata_from_load("session-id", loaded, &previous_session_metadata,),
+            session_metadata_from_load("session-id", loaded, &previous_session_metadata),
             previous_session_metadata["session-id"].clone(),
         );
     }
