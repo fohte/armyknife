@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1122](https://github.com/fohte/armyknife/compare/v0.1.1121...v0.1.1122) (2026-12-05)
+
+
+### Features
+
+* **agent-watch-web:** group Later by dependency ([#2731](https://github.com/fohte/armyknife/issues/2731)) ([402edbc](https://github.com/fohte/armyknife/commit/402edbca364a157804a7993c816fade3e4fc4e62))
+
 ## [0.1.1121](https://github.com/fohte/armyknife/compare/v0.1.1120...v0.1.1121) (2026-12-05)
 
 
