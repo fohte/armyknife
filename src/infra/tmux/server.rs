@@ -173,7 +173,7 @@ pub(crate) fn list_all_pane_process_info_for_socket(
         .map_err(|error| TmuxError::Internal(error.to_string()))
 }
 
-fn is_stopped_server(error: &TmuxError) -> bool {
+pub(crate) fn is_stopped_server(error: &TmuxError) -> bool {
     matches!(
         error,
         TmuxError::CommandFailed(command_error)

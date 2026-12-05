@@ -1078,20 +1078,9 @@ fn pane_query_result_for_cleanup(
     result: tmux::Result<Vec<tmux::PaneProcessInfo>>,
 ) -> tmux::Result<Vec<tmux::PaneProcessInfo>> {
     match result {
-        Err(error) if is_stopped_tmux_server(&error) => Ok(Vec::new()),
+        Err(error) if tmux::is_stopped_server(&error) => Ok(Vec::new()),
         result => result,
     }
-}
-
-fn is_stopped_tmux_server(error: &tmux::TmuxError) -> bool {
-    matches!(
-        error,
-        tmux::TmuxError::CommandFailed(command_error)
-            if command_error
-                .stderr
-                .as_deref()
-                .is_some_and(|stderr| stderr.trim_start().starts_with("no server running on "))
-    )
 }
 
 #[cfg(test)]
@@ -1193,23 +1182,24 @@ mod tests {
     use std::fs::OpenOptions;
     use tempfile::TempDir;
 
-    #[test]
-    fn stopped_tmux_server_is_empty_only_for_cleanup_pane_queries() {
-        let result = pane_query_result_for_cleanup(Err(tmux::TmuxError::CommandFailed(
-            tmux::CommandFailedError {
-                command: "tmux".to_string(),
-                args: vec!["list-panes".to_string()],
-                message: "command exited with non-zero status".to_string(),
-                stderr: Some("no server running on /fixture/tmux.sock".to_string()),
-            },
-        )));
+    #[rstest]
+    #[case::server_stopped(Some("no server running on /fixture/tmux.sock"), Ok(0))]
+    #[case::other_command_error(Some("permission denied"), Err(true))]
+    fn cleanup_only_treats_a_stopped_server_as_an_empty_pane_list(
+        #[case] stderr: Option<&str>,
+        #[case] expected: std::result::Result<usize, bool>,
+    ) {
+        let error = tmux::TmuxError::CommandFailed(tmux::CommandFailedError {
+            command: "tmux".to_string(),
+            args: vec!["list-panes".to_string()],
+            message: "command exited with non-zero status".to_string(),
+            stderr: stderr.map(str::to_owned),
+        });
+        let actual = pane_query_result_for_cleanup(Err(error))
+            .map(|panes| panes.len())
+            .map_err(|error| matches!(error, tmux::TmuxError::CommandFailed(_)));
 
-        assert_eq!(
-            result
-                .map(|panes| panes.len())
-                .map_err(|error| error.to_string()),
-            Ok(0)
-        );
+        assert_eq!(actual, expected);
     }
 
     struct TempSessionDir {
