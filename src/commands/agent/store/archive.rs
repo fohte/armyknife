@@ -535,57 +535,62 @@ mod tests {
         }
     }
 
+    #[derive(Debug)]
+    struct CleanupLogCase {
+        session_id: &'static str,
+        status: SessionStatus,
+        pane_is_alive: bool,
+        cwd_exists: bool,
+        retention_expired: bool,
+        expected_event: &'static str,
+        expected_reason: &'static str,
+    }
+
     #[rstest]
-    #[case::pane_missing(
-        "stale-session",
-        SessionStatus::Stopped,
-        false,
-        true,
-        false,
-        "agent.store.cleanup.session_archived",
-        "pane_missing"
-    )]
-    #[case::cwd_missing(
-        "stale-session",
-        SessionStatus::Stopped,
-        true,
-        false,
-        false,
-        "agent.store.cleanup.session_archived",
-        "cwd_missing"
-    )]
-    #[case::pane_and_cwd_missing(
-        "stale-session",
-        SessionStatus::Stopped,
-        false,
-        false,
-        false,
-        "agent.store.cleanup.session_archived",
-        "pane_missing_and_cwd_missing"
-    )]
-    #[case::retention_expired(
-        "expired-session",
-        SessionStatus::Ended,
-        true,
-        true,
-        true,
-        "agent.store.cleanup.session_deleted",
-        "retention_expired"
-    )]
+    #[case::pane_missing(CleanupLogCase {
+        session_id: "stale-session",
+        status: SessionStatus::Stopped,
+        pane_is_alive: false,
+        cwd_exists: true,
+        retention_expired: false,
+        expected_event: "agent.store.cleanup.session_archived",
+        expected_reason: "pane_missing",
+    })]
+    #[case::cwd_missing(CleanupLogCase {
+        session_id: "stale-session",
+        status: SessionStatus::Stopped,
+        pane_is_alive: true,
+        cwd_exists: false,
+        retention_expired: false,
+        expected_event: "agent.store.cleanup.session_archived",
+        expected_reason: "cwd_missing",
+    })]
+    #[case::pane_and_cwd_missing(CleanupLogCase {
+        session_id: "stale-session",
+        status: SessionStatus::Stopped,
+        pane_is_alive: false,
+        cwd_exists: false,
+        retention_expired: false,
+        expected_event: "agent.store.cleanup.session_archived",
+        expected_reason: "pane_missing_and_cwd_missing",
+    })]
+    #[case::retention_expired(CleanupLogCase {
+        session_id: "expired-session",
+        status: SessionStatus::Ended,
+        pane_is_alive: true,
+        cwd_exists: true,
+        retention_expired: true,
+        expected_event: "agent.store.cleanup.session_deleted",
+        expected_reason: "retention_expired",
+    })]
     fn cleanup_logs_session_action_and_reason(
         test_session_dir: TestSessionDir,
-        #[case] session_id: &str,
-        #[case] status: SessionStatus,
-        #[case] pane_is_alive: bool,
-        #[case] cwd_exists: bool,
-        #[case] retention_expired: bool,
-        #[case] expected_event: &str,
-        #[case] expected_reason: &str,
+        #[case] case: CleanupLogCase,
     ) {
         let now = Utc::now();
-        let mut session = make_session(session_id, Engine::Claude);
-        session.status = status;
-        session.updated_at = if retention_expired {
+        let mut session = make_session(case.session_id, Engine::Claude);
+        session.status = case.status;
+        session.updated_at = if case.retention_expired {
             now - TimeDelta::days(super::super::ENDED_SESSION_RETENTION_DAYS + 1)
         } else {
             now
@@ -597,8 +602,8 @@ mod tests {
             cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup(
                 &test_session_dir.sessions_dir,
                 None,
-                |_| Some(pane_is_alive),
-                |_| cwd_exists,
+                |_| Some(case.pane_is_alive),
+                |_| case.cwd_exists,
                 now,
                 |_| Ok(()),
                 |_, _| Ok(()),
@@ -611,9 +616,9 @@ mod tests {
             (
                 true,
                 vec![serde_json::json!({
-                    "event": expected_event,
-                    "session": session_id,
-                    "reason": expected_reason,
+                    "event": case.expected_event,
+                    "session": case.session_id,
+                    "reason": case.expected_reason,
                 })],
             ),
         );
