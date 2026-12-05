@@ -134,7 +134,7 @@ fn spawn_waiter(
         let elapsed = started.elapsed();
         let code = status
             .as_ref()
-            .map(|status| exit_code(status.clone()))
+            .map(|status| exit_code(*status))
             .unwrap_or(1);
         *exit_state
             .lock()
@@ -268,25 +268,25 @@ fn supervise(
                     }
                 };
                 status = Some(code);
-                if !handed_off && !finish_requested {
-                    if let Err(error) =
+                if !handed_off
+                    && !finish_requested
+                    && let Err(error) =
                         write_worker_message(protocol, &WorkerMessage::Exited { code, elapsed })
-                    {
-                        tracing::info!(
-                            event = "agent.bg_auto.parent_disconnected",
-                            session = %args.session,
-                            task = %args.task_id,
-                            error = %error,
-                        );
-                        accept_handoff(
-                            args,
-                            command_pid,
-                            log_available,
-                            &mut handed_off,
-                            &mut log_incomplete,
-                            protocol,
-                        );
-                    }
+                {
+                    tracing::info!(
+                        event = "agent.bg_auto.parent_disconnected",
+                        session = %args.session,
+                        task = %args.task_id,
+                        error = %error,
+                    );
+                    accept_handoff(
+                        args,
+                        command_pid,
+                        log_available,
+                        &mut handed_off,
+                        &mut log_incomplete,
+                        protocol,
+                    );
                 }
             }
             Event::Control(Ok(1)) if !handed_off && !finish_requested => {

@@ -294,14 +294,9 @@ fn spawn_protocol_reader(
     sender: SyncSender<WorkerMessage>,
 ) {
     drop(thread::spawn(move || {
-        loop {
-            match read_worker_message(&mut reader) {
-                Ok(message) => {
-                    if sender.send(message).is_err() {
-                        break;
-                    }
-                }
-                Err(_) => break,
+        while let Ok(message) = read_worker_message(&mut reader) {
+            if sender.send(message).is_err() {
+                break;
             }
         }
     }));
@@ -333,7 +328,8 @@ pub(super) fn write_worker_message(
         WorkerMessage::Exited { code, elapsed } => {
             writer.write_all(&[2])?;
             writer.write_all(&code.to_le_bytes())?;
-            writer.write_all(&elapsed.as_nanos().min(u64::MAX as u128).to_le_bytes())?;
+            let elapsed_nanos = elapsed.as_nanos().min(u64::MAX as u128) as u64;
+            writer.write_all(&elapsed_nanos.to_le_bytes())?;
         }
         WorkerMessage::HandoffAccepted { command_pid } => {
             writer.write_all(&[3])?;
