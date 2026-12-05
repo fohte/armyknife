@@ -50,6 +50,7 @@ pub enum JournalEvent {
 pub enum JournalResult {
     Ok,
     Error,
+    CallerError,
     Panic,
     Usage,
     Exit,
@@ -152,12 +153,17 @@ pub fn finish_success() {
 
 /// Records an error command exit if a release run was started.
 pub fn finish_error(error: &Error) {
-    finish_with_error(error, 1);
+    finish_with_error(error, 1, JournalResult::Error);
 }
 
 /// Preserves a dedicated process exit code alongside its error details.
 pub fn finish_error_with_exit_code(error: &Error, code: i32) {
-    finish_with_error(error, code);
+    finish_with_error(error, code, JournalResult::Error);
+}
+
+/// Records an error caused by a caller-supplied target that is unavailable.
+pub fn finish_caller_error(error: &Error) {
+    finish_with_error(error, 1, JournalResult::CallerError);
 }
 
 /// Records a panic command exit if a release run was started.
@@ -208,11 +214,11 @@ pub fn finish_graceful_signal(signal: i32) {
     finish_signal_with_state(active_run, signal, true);
 }
 
-fn finish_with_error(error: &Error, exit_code: i32) {
+fn finish_with_error(error: &Error, exit_code: i32, result: JournalResult) {
     let Some(active_run) = ACTIVE_RUN.get() else {
         return;
     };
-    finish_error_with_state(active_run, error, exit_code);
+    finish_error_result_with_state(active_run, error, exit_code, result);
 }
 
 fn finish_with_active(
@@ -239,9 +245,18 @@ fn finish_panic_with_state(active_run: &Mutex<Option<RunMetadata>>, message: &st
 }
 
 fn finish_error_with_state(active_run: &Mutex<Option<RunMetadata>>, error: &Error, exit_code: i32) {
+    finish_error_result_with_state(active_run, error, exit_code, JournalResult::Error);
+}
+
+fn finish_error_result_with_state(
+    active_run: &Mutex<Option<RunMetadata>>,
+    error: &Error,
+    exit_code: i32,
+    result: JournalResult,
+) {
     finish_with_state(
         active_run,
-        JournalResult::Error,
+        result,
         Some(error.to_string()),
         is_network_error(error),
         exit_code,
@@ -414,10 +429,10 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        PANIC_EXIT_CODE, RunMetadata, error_fingerprint, finish_error_with_state,
-        finish_exit_code_with_active, finish_panic_with_state, finish_signal_with_state,
-        finish_usage_with_active, is_network_error, record_exec_handoff_with_state,
-        start_with_config,
+        PANIC_EXIT_CODE, RunMetadata, error_fingerprint, finish_error_result_with_state,
+        finish_error_with_state, finish_exit_code_with_active, finish_panic_with_state,
+        finish_signal_with_state, finish_usage_with_active, is_network_error,
+        record_exec_handoff_with_state, start_with_config,
     };
 
     #[fixture]
@@ -549,6 +564,51 @@ mod tests {
                     "result": "error",
                     "exit_code": 1,
                     "error_fingerprint": "request failed <number> at <path>",
+                    "is_network_error": false,
+                    "signal": null,
+                    "process_start_time": "<process-start-time>",
+                }),
+            ],
+        );
+    }
+
+    #[rstest]
+    fn records_caller_errors_with_a_distinct_result(started_run: StartedRun) {
+        let error = anyhow::anyhow!("Session not found: fixture");
+        finish_error_result_with_state(
+            &started_run.active_run,
+            &error,
+            1,
+            super::JournalResult::CallerError,
+        );
+
+        assert_eq!(
+            journal_entries(&started_run.state_dir),
+            vec![
+                json!({
+                    "schema_version": 1,
+                    "event": "start",
+                    "pid": 0,
+                    "version": "<version>",
+                    "command": "sample inspect",
+                    "timestamp_ms": 0,
+                    "result": null,
+                    "exit_code": null,
+                    "error_fingerprint": null,
+                    "is_network_error": null,
+                    "signal": null,
+                    "process_start_time": "<process-start-time>",
+                }),
+                json!({
+                    "schema_version": 1,
+                    "event": "finish",
+                    "pid": 0,
+                    "version": "<version>",
+                    "command": "sample inspect",
+                    "timestamp_ms": 0,
+                    "result": "caller_error",
+                    "exit_code": 1,
+                    "error_fingerprint": "Session not found: fixture",
                     "is_network_error": false,
                     "signal": null,
                     "process_start_time": "<process-start-time>",

@@ -23,6 +23,7 @@ mod current;
 mod delegated_request_notification;
 mod display;
 mod error;
+pub use error::is_caller_target_error;
 mod failed_stop_notification;
 mod file;
 mod file_attachment_support;
