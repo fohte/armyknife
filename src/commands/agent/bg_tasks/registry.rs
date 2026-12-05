@@ -70,7 +70,7 @@ pub(crate) fn register(
     Ok(())
 }
 
-pub(super) fn register_if_active_in(
+fn register_if_active_in(
     tasks_root: &Path,
     session_id: &str,
     task_id: &str,
@@ -174,7 +174,7 @@ fn update_record(
     })
 }
 
-pub(super) fn write_record(marker: &Path, record: &TaskRecord) -> Result<()> {
+fn write_record(marker: &Path, record: &TaskRecord) -> Result<()> {
     bg_storage::write_atomic(marker, |file| {
         serde_json::to_writer(&mut *file, record)?;
         file.write_all(b"\n")?;

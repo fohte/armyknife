@@ -328,7 +328,7 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::super::registry::{TaskRecord, marker_path, register_if_active_in, write_record};
+    use super::super::registry::marker_path;
     use super::{PendingTask, pending_marker_sessions_in, pending_tasks_in, try_pending_task_in};
     use crate::shared::hex;
     #[test]
@@ -463,34 +463,34 @@ mod tests {
     }
 
     #[test]
-    #[test]
-    fn pending_task_listing_returns_registered_task_details() {
+    fn pending_task_listing_returns_marker_details() {
         let tasks_root = TempDir::new().expect("task registry directory should be created");
         let session_id = "fixture-session";
-        let task_id = uuid::Uuid::new_v4().to_string();
-        let stdout_path = PathBuf::from("/fixture/background.stdout");
-        register_if_active_in(
-            tasks_root.path(),
-            session_id,
-            &task_id,
-            "Run synthetic task",
-            &["synthetic-command".to_owned(), "--flag".to_owned()],
-            &stdout_path,
-            || Ok(false),
-        )
-        .expect("background task should be registered");
-
-        let marker = marker_path(tasks_root.path(), session_id, &task_id)
-            .expect("task marker path should be valid");
-        let mut record: TaskRecord = serde_json::from_slice(
-            &std::fs::read(&marker).expect("task marker should be readable"),
-        )
-        .expect("task marker should deserialize");
+        let task_id = "00000000-0000-4000-8000-000000000001";
+        let stdout_path = PathBuf::from(format!(
+            "/fixture/armyknife-agent-bg-{task_id}/{task_id}.stdout"
+        ));
         let expected_started_at = DateTime::parse_from_rfc3339("2026-01-02T03:04:05Z")
             .expect("fixture timestamp should parse")
             .with_timezone(&Utc);
-        record.started_at = Some(expected_started_at);
-        write_record(&marker, &record).expect("task marker should update");
+        let marker = marker_path(tasks_root.path(), session_id, task_id)
+            .expect("task marker path should be valid");
+        fs::create_dir_all(marker.parent().expect("marker should have a parent"))
+            .expect("session task directory should be created");
+        fs::write(
+            &marker,
+            serde_json::to_vec(&json!({
+                "parent_pid": null,
+                "worker_pid": null,
+                "command_pid": null,
+                "stdout_path": stdout_path.clone(),
+                "description": "Run synthetic task",
+                "command": ["synthetic-command", "--flag"],
+                "started_at": expected_started_at.clone(),
+            }))
+            .expect("task marker should serialize"),
+        )
+        .expect("task marker should be written");
 
         let (mut tasks, stale_cleared) =
             pending_tasks_in(tasks_root.path(), session_id).expect("pending tasks should be read");
@@ -502,7 +502,7 @@ mod tests {
             (tasks, stale_cleared),
             (
                 vec![PendingTask {
-                    id: task_id.clone(),
+                    id: task_id.to_owned(),
                     description: "Run synthetic task".to_owned(),
                     command: Some(vec!["synthetic-command".to_owned(), "--flag".to_owned(),]),
                     started_at: expected_started_at,
@@ -514,7 +514,6 @@ mod tests {
         );
     }
 
-    #[test]
     #[test]
     fn pending_task_listing_reads_legacy_task_markers() {
         let tasks_root = TempDir::new().expect("task registry directory should be created");
