@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -97,12 +97,9 @@ pub(super) fn run_restore(_args: &RestoreArgs) -> Result<()> {
 
     let mut commands = Vec::new();
     let mut pause_candidates = Vec::new();
+    let mut assigned_session_ids = HashSet::new();
     let mut queued_count = 0;
     for (pane_position, saved_pane_session) in &pane_sessions {
-        let Some(pane_info) = panes_by_position.get(pane_position) else {
-            tracing::warn!(event = "agent.resurrect.restore.pane_skipped", pane_position = %pane_position);
-            continue;
-        };
         let pane_session = match resolve_replaced_pane_session(&sessions_dir, saved_pane_session) {
             Ok(pane_session) => pane_session,
             Err(error) => {
@@ -114,14 +111,52 @@ pub(super) fn run_restore(_args: &RestoreArgs) -> Result<()> {
                 saved_pane_session.clone()
             }
         };
-        let tmux_info = tmux_info_from_pane(pane_info, socket_path.as_deref());
+        let was_assigned = assigned_session_ids.contains(&pane_session.session_id);
+        let pane_info = match pane_info_for_restore(
+            &sessions_dir,
+            pane_position,
+            &pane_session.session_id,
+            &panes_by_position,
+            &mut assigned_session_ids,
+            tmux::create_restore_window,
+        ) {
+            Ok(Some(pane_info)) => pane_info,
+            Ok(None) if was_assigned => {
+                tracing::warn!(
+                    event = "agent.resurrect.restore.pane_skipped",
+                    pane_position = %pane_position,
+                    session_id = %pane_session.session_id,
+                    reason = "session already assigned",
+                );
+                continue;
+            }
+            Ok(None) => {
+                tracing::warn!(
+                    event = "agent.resurrect.restore.pane_skipped",
+                    pane_position = %pane_position,
+                    session_id = %pane_session.session_id,
+                    reason = "session record missing",
+                );
+                continue;
+            }
+            Err(error) => {
+                tracing::warn!(
+                    event = "agent.resurrect.restore.pane_skipped",
+                    pane_position = %pane_position,
+                    session_id = %pane_session.session_id,
+                    %error,
+                );
+                continue;
+            }
+        };
+        let tmux_info = tmux_info_from_pane(&pane_info, socket_path.as_deref());
 
         // Update the pane identity before the batched option write so hooks see
         // the restored pane id even when they run immediately afterward.
         let plan = prepare_restored_pane(
             &sessions_dir,
             &pane_session,
-            pane_info,
+            &pane_info,
             &tmux_info,
             store::update_session_tmux_info_in(&sessions_dir, &pane_session.session_id, &tmux_info),
         );
@@ -206,6 +241,46 @@ fn restore_pane_commands(pane_id: &str, session_id: &str) -> Vec<Vec<String>> {
         TMUX_SESSION_OPTION,
         Some(session_id),
     )]
+}
+
+fn pane_info_for_restore(
+    sessions_dir: &Path,
+    pane_position: &str,
+    session_id: &str,
+    panes_by_position: &HashMap<String, PaneInfoWithPid>,
+    assigned_session_ids: &mut HashSet<String>,
+    create_window: impl FnOnce(&str, &Path, &str) -> crate::infra::tmux::Result<PaneInfoWithPid>,
+) -> Result<Option<PaneInfoWithPid>> {
+    if let Some(pane_info) = panes_by_position.get(pane_position) {
+        assigned_session_ids.insert(session_id.to_string());
+        return Ok(Some(pane_info.clone()));
+    }
+    if assigned_session_ids.contains(session_id) {
+        return Ok(None);
+    }
+
+    let Some(session) = store::load_session_from(sessions_dir, session_id)? else {
+        return Ok(None);
+    };
+    let Some(tmux_session_name) = tmux_session_name_from_position(pane_position) else {
+        anyhow::bail!("invalid saved pane position `{pane_position}`");
+    };
+    let window_name = format!("restore-{session_id}");
+    let pane_info = create_window(tmux_session_name, &session.cwd, &window_name)?;
+    assigned_session_ids.insert(session_id.to_string());
+    Ok(Some(pane_info))
+}
+
+fn tmux_session_name_from_position(pane_position: &str) -> Option<&str> {
+    let (session_name, indexes) = pane_position.rsplit_once(':')?;
+    let (window_index, pane_index) = indexes.split_once('.')?;
+    if session_name.is_empty()
+        || window_index.parse::<u32>().is_err()
+        || pane_index.parse::<u32>().is_err()
+    {
+        return None;
+    }
+    Some(session_name)
 }
 
 fn prepare_restored_pane(
@@ -477,6 +552,83 @@ mod tests {
     #[fixture]
     fn restored_tmux_info(restored_pane_info: PaneInfoWithPid) -> TmuxInfo {
         tmux_info_from_pane(&restored_pane_info, Some("/fixture/tmux.sock"))
+    }
+
+    #[rstest]
+    fn creates_only_one_fallback_window_for_a_session(
+        sessions_dir: TempDir,
+        stored_session: Session,
+        restored_pane_info: PaneInfoWithPid,
+    ) {
+        store::save_session_to(sessions_dir.path(), &stored_session).expect("session should save");
+        let panes_by_position = HashMap::new();
+        let mut assigned_session_ids = HashSet::new();
+        let mut create_calls = Vec::new();
+
+        let first = pane_info_for_restore(
+            sessions_dir.path(),
+            "fixture-session-name:2.0",
+            "fixture-session",
+            &panes_by_position,
+            &mut assigned_session_ids,
+            |session_name, cwd, window_name| {
+                create_calls.push((
+                    session_name.to_string(),
+                    cwd.to_path_buf(),
+                    window_name.to_string(),
+                ));
+                Ok(restored_pane_info.clone())
+            },
+        )
+        .expect("first fallback window should be created");
+        let second = pane_info_for_restore(
+            sessions_dir.path(),
+            "fixture-session-name:3.0",
+            "fixture-session",
+            &panes_by_position,
+            &mut assigned_session_ids,
+            |_, _, _| {
+                create_calls.push((
+                    "unexpected".to_string(),
+                    PathBuf::new(),
+                    "unexpected".to_string(),
+                ));
+                Ok(restored_pane_info.clone())
+            },
+        )
+        .expect("already assigned session should be skipped");
+
+        assert_eq!(
+            (first, second, create_calls),
+            (
+                Some(restored_pane_info),
+                None,
+                vec![(
+                    "fixture-session-name".to_string(),
+                    PathBuf::from("/fixture/worktree"),
+                    "restore-fixture-session".to_string(),
+                )],
+            ),
+        );
+    }
+
+    #[rstest]
+    fn skips_fallback_window_creation_when_the_session_record_is_missing(sessions_dir: TempDir) {
+        let mut create_calls = 0;
+        let actual = pane_info_for_restore(
+            sessions_dir.path(),
+            "fixture-session-name:2.0",
+            "missing-session",
+            &HashMap::new(),
+            &mut HashSet::new(),
+            |_, _, _| {
+                create_calls += 1;
+                Err(crate::infra::tmux::TmuxError::NotInTmux)
+            },
+        )
+        .expect("missing session row should be skipped");
+
+        assert_eq!((actual, create_calls), (None, 0));
     }
 
     fn normalized_session(session: &Session) -> serde_json::Value {

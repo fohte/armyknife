@@ -4,7 +4,9 @@
 //! alone, so issuing one command per pane doesn't scale to real
 //! tmux-resurrect pane counts (dozens to ~100).
 
+use std::ffi::OsString;
 use std::io::Write;
+use std::path::Path;
 
 use super::{Result, TmuxError, run_tmux, run_tmux_output};
 
@@ -108,6 +110,40 @@ pub fn list_all_panes() -> Result<Vec<PaneInfoWithPid>> {
         .collect())
 }
 
+/// Creates a detached window and returns the pane created in it.
+pub fn create_restore_window(
+    session_name: &str,
+    cwd: &Path,
+    window_name: &str,
+) -> Result<PaneInfoWithPid> {
+    let output = run_tmux_output(&restore_window_args(session_name, cwd, window_name))?;
+    parse_pane_with_pid_line(&output).ok_or_else(|| {
+        TmuxError::Internal(format!(
+            "tmux returned invalid pane information after creating restore window `{window_name}`"
+        ))
+    })
+}
+
+fn restore_window_args(session_name: &str, cwd: &Path, window_name: &str) -> Vec<OsString> {
+    let mut args: Vec<OsString> = [
+        "new-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{session_name}\t#{window_name}\t#{window_index}\t#{pane_index}\t#{pane_id}\t#{pane_pid}\t#{pane_current_path}",
+        "-t",
+        session_name,
+        "-c",
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .collect();
+    args.push(cwd.as_os_str().to_owned());
+    args.push(OsString::from("-n"));
+    args.push(OsString::from(window_name));
+    args
+}
+
 /// Parses a line from the `list_all_panes` format string.
 fn parse_pane_with_pid_line(line: &str) -> Option<PaneInfoWithPid> {
     let mut parts = line.splitn(7, '\t');
@@ -124,9 +160,38 @@ fn parse_pane_with_pid_line(line: &str) -> Option<PaneInfoWithPid> {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
+    use std::path::Path;
+
     use rstest::rstest;
 
     use super::*;
+
+    #[test]
+    fn creates_a_detached_window_in_the_saved_session_and_directory() {
+        assert_eq!(
+            restore_window_args(
+                "fixture-session",
+                Path::new("/fixture/work tree"),
+                "restore-fixture"
+            ),
+            vec![
+                OsString::from("new-window"),
+                OsString::from("-d"),
+                OsString::from("-P"),
+                OsString::from("-F"),
+                OsString::from(
+                    "#{session_name}\t#{window_name}\t#{window_index}\t#{pane_index}\t#{pane_id}\t#{pane_pid}\t#{pane_current_path}"
+                ),
+                OsString::from("-t"),
+                OsString::from("fixture-session"),
+                OsString::from("-c"),
+                OsString::from("/fixture/work tree"),
+                OsString::from("-n"),
+                OsString::from("restore-fixture"),
+            ],
+        );
+    }
 
     #[rstest]
     #[case::standard_line(
