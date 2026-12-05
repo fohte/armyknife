@@ -164,16 +164,11 @@ fn add() -> Result<()> {
         .own_session_id()
         .ok_or(CcError::SelfSessionUnknown)?;
     let sessions_dir = store::sessions_dir()?;
-    let agent_config = delegated_request_notification::load_agent_config_for_session(
-        &sessions_dir,
-        &session_id,
-        || crate::shared::config::load_config().map(|config| config.agent),
-    );
     match add_or_forward(
         &sessions_dir,
         &session_id,
         std::io::stdin().lock(),
-        &agent_config,
+        || crate::shared::config::load_config().map(|config| config.agent),
         |recipient, message| {
             super::peer::notify::notify(recipient, message, Some(&session_id), None).map(|_| ())
         },
@@ -194,16 +189,18 @@ fn add_or_forward(
     sessions_dir: &Path,
     session_id: &str,
     input: impl Read,
-    agent_config: &crate::shared::config::AgentConfig,
+    load_config: impl FnOnce() -> Result<crate::shared::config::AgentConfig>,
     notify: impl FnMut(&str, &str) -> Result<()>,
 ) -> Result<delegated_request_notification::RequestOutcome<i64>> {
     let body = read_proposal_body(input)?;
+    let (session, agent_config) =
+        delegated_request_notification::load_routing_context(sessions_dir, session_id, load_config);
     delegated_request_notification::notify_or_record(
         sessions_dir,
-        session_id,
+        session.as_ref(),
         "proposal",
         &body,
-        agent_config,
+        &agent_config,
         notify,
         || save_proposal(sessions_dir, session_id, &body),
     )
@@ -335,7 +332,7 @@ mod tests {
             std::io::Cursor::new(
                 r#"{"title":"Pick a format","summary":"Need a decision","options":[{"label":"Compact","description":"A small format","pros":["Fast"],"cons":["Less detail"],"recommended":true},{"label":"Readable"}]}"#,
             ),
-            &agent_config,
+            || Ok(agent_config.clone()),
             |recipient, message| {
                 sent = Some((recipient.to_string(), message.to_string()));
                 Ok(())
@@ -418,7 +415,7 @@ mod tests {
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(VALID_PROPOSAL_INPUT),
-            &agent_config,
+            || Ok(agent_config.clone()),
             |recipient, message| {
                 sent.push((recipient.to_string(), message.to_string()));
                 Ok(())
@@ -462,7 +459,7 @@ mod tests {
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(VALID_PROPOSAL_INPUT),
-            &agent_config,
+            || Ok(agent_config.clone()),
             |recipient, message| {
                 sent.push((recipient.to_string(), message.to_string()));
                 Ok(())
@@ -501,7 +498,7 @@ mod tests {
                     &sessions_dir,
                     session_id,
                     std::io::Cursor::new(VALID_PROPOSAL_INPUT),
-                    &crate::shared::config::AgentConfig::default(),
+                    || Ok(crate::shared::config::AgentConfig::default()),
                     |_, _| Ok(()),
                 )?;
                 Ok(())
@@ -778,7 +775,7 @@ mod tests {
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(input),
-            &crate::shared::config::AgentConfig::default(),
+            || Ok(crate::shared::config::AgentConfig::default()),
             |_, _| Ok(()),
         )
         .expect("valid proposal should save");
@@ -862,7 +859,7 @@ mod tests {
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(input),
-            &agent_config,
+            || Ok(agent_config.clone()),
             |recipient, message| {
                 sent.push((recipient.to_string(), message.to_string()));
                 Ok(())

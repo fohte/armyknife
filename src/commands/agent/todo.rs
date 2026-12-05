@@ -143,17 +143,12 @@ fn add() -> Result<()> {
         .own_session_id()
         .ok_or(CcError::SelfSessionUnknown)?;
     let sessions_dir = store::sessions_dir()?;
-    let agent_config = delegated_request_notification::load_agent_config_for_session(
-        &sessions_dir,
-        &session_id,
-        || crate::shared::config::load_config().map(|config| config.agent),
-    );
     let stdin = std::io::stdin();
     match add_or_forward(
         &sessions_dir,
         &session_id,
         stdin.lock(),
-        &agent_config,
+        || crate::shared::config::load_config().map(|config| config.agent),
         |recipient, message| {
             super::peer::notify::notify(recipient, message, Some(&session_id), None).map(|_| ())
         },
@@ -174,16 +169,18 @@ fn add_or_forward(
     sessions_dir: &Path,
     session_id: &str,
     input: impl Read,
-    agent_config: &crate::shared::config::AgentConfig,
+    load_config: impl FnOnce() -> Result<crate::shared::config::AgentConfig>,
     notify: impl FnMut(&str, &str) -> Result<()>,
 ) -> Result<delegated_request_notification::RequestOutcome<i64>> {
     let body = read_todo_body(input)?;
+    let (session, agent_config) =
+        delegated_request_notification::load_routing_context(sessions_dir, session_id, load_config);
     delegated_request_notification::notify_or_record(
         sessions_dir,
-        session_id,
+        session.as_ref(),
         "todo",
         &body,
-        agent_config,
+        &agent_config,
         notify,
         || save_todo(sessions_dir, session_id, &body),
     )
@@ -255,22 +252,17 @@ mod tests {
     }
 
     fn create_session(sessions_dir: &Path) {
-        crate::commands::agent::store::session_store_revision_from(sessions_dir)
-            .expect("session store should initialize");
-        let connection = rusqlite::Connection::open(sessions_dir.join("sessions.db"))
-            .expect("session database should open");
-        connection
-            .execute(
-                "INSERT INTO sessions (session_id, data, rev) VALUES (?1, '{}', 0)",
-                ["session-a"],
-            )
-            .expect("session row should be stored");
-        connection
-            .execute(
-                "INSERT INTO sessions (session_id, data, rev) VALUES (?1, '{}', 0)",
-                ["session-b"],
-            )
-            .expect("other session row should be stored");
+        for session_id in ["session-a", "session-b"] {
+            let session = serde_json::from_value(serde_json::json!({
+                "session_id": session_id,
+                "cwd": "/tmp/fixture-worktree",
+                "status": "running",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+            }))
+            .expect("test session should deserialize");
+            store::save_session_to(sessions_dir, &session).expect("test session should save");
+        }
     }
 
     #[rstest]
@@ -280,7 +272,7 @@ mod tests {
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(r#"{"title":"Check the page","detail":"Use a phone."}"#),
-            &crate::shared::config::AgentConfig::default(),
+            || Ok(crate::shared::config::AgentConfig::default()),
             |_, _| Ok(()),
         )
         .expect("valid todo should save");
@@ -316,7 +308,7 @@ mod tests {
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(r#"{"title":"Check the page","detail":"Use a phone."}"#),
-            &agent_config,
+            || Ok(agent_config.clone()),
             |recipient, message| {
                 sent = Some((recipient.to_string(), message.to_string()));
                 Ok(())
@@ -377,7 +369,7 @@ mod tests {
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(r#"{"title":"Check the page","detail":"Use a phone."}"#),
-            &agent_config,
+            || Ok(agent_config.clone()),
             |recipient, message| {
                 sent.push((recipient.to_string(), message.to_string()));
                 Ok(())
@@ -420,7 +412,7 @@ mod tests {
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(r#"{"title":"Check the page"}"#),
-            &agent_config,
+            || Ok(agent_config.clone()),
             |recipient, message| {
                 sent.push((recipient.to_string(), message.to_string()));
                 Ok(())
@@ -451,7 +443,7 @@ mod tests {
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(body),
-            &crate::shared::config::AgentConfig::default(),
+            || Ok(crate::shared::config::AgentConfig::default()),
             |_, _| Ok(()),
         )
         .expect("valid todo should save");
@@ -690,7 +682,7 @@ mod tests {
             sessions_dir.path(),
             "session-a",
             std::io::Cursor::new(input),
-            &agent_config,
+            || Ok(agent_config.clone()),
             |recipient, message| {
                 sent.push((recipient.to_string(), message.to_string()));
                 Ok(())

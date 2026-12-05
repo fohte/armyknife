@@ -4,40 +4,48 @@ use anyhow::Result;
 use serde::Serialize;
 
 use super::store;
-use crate::commands::agent::types::{ChildLaunchPermission, SessionStatus};
+use crate::commands::agent::types::{ChildLaunchPermission, Session, SessionStatus};
 use crate::shared::config::AgentConfig;
 use crate::shared::sanitize::strip_angle_brackets;
 
-pub(super) fn load_agent_config_for_session(
+pub(super) fn load_routing_context(
     sessions_dir: &Path,
     session_id: &str,
     load_config: impl FnOnce() -> Result<AgentConfig>,
-) -> AgentConfig {
-    let is_delegated_child = match store::load_session_from(sessions_dir, session_id) {
-        Ok(Some(session)) => {
-            session.child_launch == ChildLaunchPermission::Deny
-                && !session.ancestor_session_ids.is_empty()
-        }
-        Ok(None) => false,
+) -> (Option<Session>, AgentConfig) {
+    let session = match store::load_session_from(sessions_dir, session_id) {
+        Ok(session) => session,
         Err(error) => {
             tracing::warn!(
                 event = "agent.delegated_request_notification.session_lookup_failed",
                 session = %session_id,
                 error = %format!("{error:#}"),
             );
-            false
+            None
         }
     };
-    if !is_delegated_child {
+    let agent_config = load_agent_config_for_session(session.as_ref(), load_config);
+    (session, agent_config)
+}
+
+fn load_agent_config_for_session(
+    session: Option<&Session>,
+    load_config: impl FnOnce() -> Result<AgentConfig>,
+) -> AgentConfig {
+    let Some(session) = session else {
+        return AgentConfig::default();
+    };
+    if session.child_launch != ChildLaunchPermission::Deny
+        || session.ancestor_session_ids.is_empty()
+    {
         return AgentConfig::default();
     }
-
     match load_config() {
         Ok(agent_config) => agent_config,
         Err(error) => {
             tracing::warn!(
                 event = "agent.delegated_request_notification.config_load_failed",
-                session = %session_id,
+                session = %session.session_id,
                 error = %format!("{error:#}"),
             );
             AgentConfig::default()
@@ -47,7 +55,7 @@ pub(super) fn load_agent_config_for_session(
 
 pub(super) fn notify_if_delegated_request(
     sessions_dir: &Path,
-    session_id: &str,
+    session: Option<&Session>,
     request_type: &str,
     request: &impl Serialize,
     agent_config: &AgentConfig,
@@ -56,7 +64,7 @@ pub(super) fn notify_if_delegated_request(
     let Some(template) = agent_config.delegated_request_notification.as_deref() else {
         return Ok(false);
     };
-    let Some(session) = store::load_session_from(sessions_dir, session_id)? else {
+    let Some(session) = session else {
         return Ok(false);
     };
     if session.child_launch != ChildLaunchPermission::Deny {
@@ -79,14 +87,15 @@ pub(super) fn notify_if_delegated_request(
     // Keep the JSON value intact while preventing it from closing the template's envelope.
     let request = request.replace('<', "\\u003c").replace('>', "\\u003e");
     let message = template
-        .replace("{session_id}", &strip_angle_brackets(session_id))
+        .replace("{session_id}", &strip_angle_brackets(&session.session_id))
         .replace("{request}", &strip_angle_brackets(&request));
+    // A confirmed send is needed to decide whether to record a local fallback.
     match notify(parent_session_id, &message) {
         Ok(()) => Ok(true),
         Err(error) => {
             tracing::warn!(
                 event = "agent.delegated_request_notification.delivery_failed",
-                session = %session_id,
+                session = %session.session_id,
                 parent_session = %parent_session_id,
                 error = %format!("{error:#}"),
             );
@@ -103,7 +112,7 @@ pub(super) enum RequestOutcome<T> {
 
 pub(super) fn notify_or_record<T>(
     sessions_dir: &Path,
-    session_id: &str,
+    session: Option<&Session>,
     request_type: &str,
     request: &impl Serialize,
     agent_config: &AgentConfig,
@@ -112,7 +121,7 @@ pub(super) fn notify_or_record<T>(
 ) -> Result<RequestOutcome<T>> {
     if notify_if_delegated_request(
         sessions_dir,
-        session_id,
+        session,
         request_type,
         request,
         agent_config,
@@ -131,7 +140,7 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::{load_agent_config_for_session, notify_if_delegated_request};
+    use super::{load_routing_context, notify_if_delegated_request};
     use crate::commands::agent::store;
     use crate::shared::config::AgentConfig;
 
@@ -166,12 +175,20 @@ mod tests {
         save_session(sessions_dir.path(), "session-a", "running", &[]);
         let mut config_loaded = false;
 
-        let actual = load_agent_config_for_session(sessions_dir.path(), "session-a", || {
-            config_loaded = true;
-            anyhow::bail!("invalid config")
-        });
+        let (session, agent_config) =
+            load_routing_context(sessions_dir.path(), "session-a", || {
+                config_loaded = true;
+                anyhow::bail!("invalid config")
+            });
 
-        assert_eq!((actual, config_loaded), (AgentConfig::default(), false));
+        assert_eq!(
+            (
+                session.map(|session| session.session_id),
+                agent_config,
+                config_loaded,
+            ),
+            (Some("session-a".to_string()), AgentConfig::default(), false),
+        );
     }
 
     #[rstest]
@@ -183,11 +200,52 @@ mod tests {
             &["parent-session"],
         );
 
-        let actual = load_agent_config_for_session(sessions_dir.path(), "child-session", || {
-            anyhow::bail!("invalid config")
-        });
+        let mut config_loaded = false;
+        let (session, agent_config) =
+            load_routing_context(sessions_dir.path(), "child-session", || {
+                config_loaded = true;
+                anyhow::bail!("invalid config")
+            });
 
-        assert_eq!(actual, AgentConfig::default());
+        assert_eq!(
+            (
+                session.map(|session| session.session_id),
+                agent_config,
+                config_loaded,
+            ),
+            (
+                Some("child-session".to_string()),
+                AgentConfig::default(),
+                true,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn loads_config_for_a_delegated_session(sessions_dir: TempDir) {
+        save_session(
+            sessions_dir.path(),
+            "child-session",
+            "running",
+            &["parent-session"],
+        );
+        let expected = config(Some("{session_id}: {request}"));
+        let mut config_loaded = false;
+
+        let (session, agent_config) =
+            load_routing_context(sessions_dir.path(), "child-session", || {
+                config_loaded = true;
+                Ok(expected.clone())
+            });
+
+        assert_eq!(
+            (
+                session.map(|session| session.session_id),
+                agent_config,
+                config_loaded,
+            ),
+            (Some("child-session".to_string()), expected, true,),
+        );
     }
 
     #[rstest]
@@ -199,11 +257,13 @@ mod tests {
             "running",
             &["parent-session"],
         );
+        let child = store::load_session_from(sessions_dir.path(), "child-session")
+            .expect("child session should load");
         let mut sent = None;
 
         let notified = notify_if_delegated_request(
             sessions_dir.path(),
-            "child-session",
+            child.as_ref(),
             "proposal",
             &json!({
                 "title": "Pick a format",
@@ -258,11 +318,13 @@ mod tests {
             child_status,
             ancestors,
         );
+        let child = store::load_session_from(sessions_dir.path(), "child-session")
+            .expect("child session should load");
         let mut messages = Vec::new();
 
         let actual = notify_if_delegated_request(
             sessions_dir.path(),
-            "child-session",
+            child.as_ref(),
             "todo",
             &json!({"title": "Check the layout"}),
             &config(template),
@@ -298,10 +360,12 @@ mod tests {
             "running",
             &["parent-session"],
         );
+        let child = store::load_session_from(sessions_dir.path(), "child-session")
+            .expect("child session should load");
 
         let actual = super::notify_or_record(
             sessions_dir.path(),
-            "child-session",
+            child.as_ref(),
             "todo",
             &json!({"title": "Check the layout"}),
             &config(Some("{request}")),
