@@ -2614,16 +2614,20 @@ mod tests {
         }
 
         #[rstest]
-        #[case::inheriting_descendant_keeps_enabling_ancestor(
+        #[case::non_vibe_descendant_keeps_all_ancestors(
+            false,
+            false,
+            false,
+            vec!["descendant", "enabling-ancestor", "intermediate-ancestor"]
+        )]
+        #[case::vibe_descendant_keeps_all_ancestors(
             true,
             true,
             false,
-            vec!["descendant", "enabling-ancestor"]
+            vec!["descendant", "enabling-ancestor", "intermediate-ancestor"]
         )]
-        #[case::disabled_ancestor_is_collected(false, true, false, vec!["descendant"])]
-        #[case::descendant_without_inheritance(true, false, false, vec!["descendant"])]
-        #[case::expired_descendant_releases_ancestor(true, true, true, vec![])]
-        fn keeps_expired_vibe_ancestor_while_a_descendant_inherits_from_it(
+        #[case::expired_descendant_releases_ancestors(true, true, true, vec![])]
+        fn keeps_expired_ancestors_of_an_unexpired_descendant(
             temp_session_dir: TempSessionDir,
             #[case] ancestor_vibe_enabled: bool,
             #[case] descendant_launched_with_vibe: bool,

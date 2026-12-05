@@ -151,16 +151,14 @@ where
 
     let retention = TimeDelta::days(super::ENDED_SESSION_RETENTION_DAYS);
     let sessions = super::database::all_sessions(dir)?;
-    let vibe_inheritance_ancestors = vibe_inheritance_ancestors(&sessions, now, retention);
+    let uncollectable_session_ancestors =
+        uncollectable_session_ancestors(&sessions, now, retention);
     let mut changed_any = false;
 
     for session in &sessions {
         let session_id = session.session_id.as_str();
         if is_collectable(session, now, retention) {
-            // Descendants resolve inherited vibe mode by reading this record.
-            let keeps_vibe_inheritance =
-                session.vibe_enabled && vibe_inheritance_ancestors.contains(session_id);
-            if !keeps_vibe_inheritance {
+            if !uncollectable_session_ancestors.contains(session_id) {
                 changed_any |= collect_expired_session(
                     dir,
                     storage_root,
@@ -192,14 +190,14 @@ where
     Ok(changed_any)
 }
 
-fn vibe_inheritance_ancestors(
+fn uncollectable_session_ancestors(
     sessions: &[Session],
     now: DateTime<Utc>,
     retention: TimeDelta,
 ) -> HashSet<&str> {
     sessions
         .iter()
-        .filter(|session| session.launched_with_vibe && !is_collectable(session, now, retention))
+        .filter(|session| !is_collectable(session, now, retention))
         .flat_map(|session| session.ancestor_session_ids.iter().map(String::as_str))
         .collect()
 }
@@ -291,6 +289,14 @@ where
     {
         warn_cleanup_entry_failure(session_id, "delete_attachment_files", &error);
     }
+    if removed {
+        tracing::info!(
+            target: "armyknife::commands::agent::store",
+            event = "agent.store.session.deleted",
+            session = %session_id,
+            reason = "retention_expired",
+        );
+    }
     if removed && let Err(error) = stop_expired_crit_daemons(&current, dir) {
         warn_cleanup_entry_failure(session_id, "stop_expired_crit_daemons", &error);
     }
@@ -334,11 +340,23 @@ where
         return false;
     }
 
+    let reason = match (stale_pane, still_orphaned) {
+        (true, true) => "pane_missing_and_cwd_missing",
+        (true, false) => "pane_missing",
+        (false, true) => "cwd_missing",
+        (false, false) => return false,
+    };
     current.archived_at = Some(now);
     if let Err(error) = session_lock.save(&current) {
         warn_cleanup_entry_failure(session_id, "save_archive_state", &error);
         return false;
     }
+    tracing::info!(
+        target: "armyknife::commands::agent::store",
+        event = "agent.store.session.archived",
+        session = %session_id,
+        reason,
+    );
     if let Err(error) = super::database::clear_watch_web_until_done_wait(dir, session_id) {
         warn_cleanup_entry_failure(session_id, "clear_until_done_wait", &error);
     }
