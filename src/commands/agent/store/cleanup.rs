@@ -455,11 +455,13 @@ mod tests {
     }
 
     fn stored_session_ids(sessions_dir: &Path) -> Vec<String> {
-        super::super::database::all_sessions(sessions_dir)
+        let mut session_ids = super::super::database::all_sessions(sessions_dir)
             .expect("sessions should load")
             .into_iter()
             .map(|session| session.session_id)
-            .collect()
+            .collect::<Vec<_>>();
+        session_ids.sort();
+        session_ids
     }
 
     #[fixture]
