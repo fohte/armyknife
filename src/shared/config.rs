@@ -2383,9 +2383,11 @@ mod tests {
             schema_value["$defs"]["AgentConfig"]["properties"]["delegated_request_notification"],
             serde_json::json!({
                 "description": indoc! {"
-                    Message template sent to the delegator when a delegate requests a user todo or proposal.
-                    Supports `{session_id}` and `{request}`. If forwarding is unavailable,
-                    the request is recorded for the user."},
+                    Message template sent to the delegator when a delegate adds a todo or proposal,
+                    or calls Claude Code's `AskUserQuestion` or Codex's `request_user_input_async`.
+                    Supports `{session_id}` and `{request}`. Forwarded questions are denied with
+                    instructions to wait for the parent's response, then end the turn. If forwarding
+                    is unavailable, questions proceed normally; todos and proposals are recorded for the user."},
                 "type": ["string", "null"],
                 "default": null,
             })

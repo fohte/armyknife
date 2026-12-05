@@ -176,8 +176,8 @@ pub fn run(args: &HookArgs) -> Result<()> {
                 false
             }
         };
-        if forwarded {
-            return delegated_question::write_deny_response(io::stdout().lock());
+        if delegated_question::write_deny_if_forwarded(forwarded, io::stdout().lock())? {
+            return Ok(());
         }
     }
     if event == HookEvent::SessionStart {
@@ -890,7 +890,9 @@ fn process_hook_event_impl_with_env_and_parent_notification(
     }
     let was_waiting_for_input = session.status == SessionStatus::WaitingInput;
     let had_pending_permission_requests = session.has_pending_permission_requests();
-    let was_asking_user = session.is_current_tool_named("AskUserQuestion");
+    let was_asking_user = session.is_current_tool_named("AskUserQuestion")
+        || (input.engine == Engine::Codex
+            && session.is_current_tool_named("request_user_input_async"));
 
     let work_type_config =
         (may_contain_work_type || session.work_type.is_some()).then(config::load_config_or_default);
@@ -5989,6 +5991,7 @@ mod tests {
         IncompleteTodo,
         PermissionPrompt,
         AskUserQuestion,
+        CodexQuestion,
         StopHookActive,
         Paused,
     }
@@ -6005,6 +6008,7 @@ mod tests {
     #[case::incomplete_todo(StopReason::IncompleteTodo, true, false)]
     #[case::permission_prompt(StopReason::PermissionPrompt, false, false)]
     #[case::ask_user_question(StopReason::AskUserQuestion, false, false)]
+    #[case::codex_question(StopReason::CodexQuestion, true, false)]
     #[case::stop_hook_active(StopReason::StopHookActive, false, false)]
     #[case::paused(StopReason::Paused, false, false)]
     fn stop_blocking_requires_an_instruction_and_an_unknown_reason(
@@ -6039,8 +6043,11 @@ mod tests {
                 "last_assistant_message": "Example response.",
             }),
         };
-        let input: HookInput =
+        let mut input: HookInput =
             serde_json::from_value(payload).expect("stop payload should deserialize");
+        if matches!(reason, StopReason::CodexQuestion) {
+            input.engine = Engine::Codex;
+        }
 
         save_test_session(sessions_dir, "test-123", |session| match reason {
             StopReason::Unknown
@@ -6058,6 +6065,11 @@ mod tests {
             StopReason::AskUserQuestion => {
                 session.current_tool = Some("AskUserQuestion".to_string());
                 session.current_tool_name = Some("AskUserQuestion".to_string());
+            }
+            StopReason::CodexQuestion => {
+                session.engine = Engine::Codex;
+                session.current_tool = Some("request_user_input_async".to_string());
+                session.current_tool_name = Some("request_user_input_async".to_string());
             }
             StopReason::Paused => session.status = SessionStatus::Paused,
             StopReason::UnansweredProposal | StopReason::IncompleteTodo => {}

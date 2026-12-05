@@ -64,6 +64,14 @@ pub(super) fn write_deny_response(mut writer: impl Write) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn write_deny_if_forwarded(forwarded: bool, writer: impl Write) -> Result<bool> {
+    if !forwarded {
+        return Ok(false);
+    }
+    write_deny_response(writer)?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -72,7 +80,7 @@ mod tests {
     use serde_json::{Value, json};
     use tempfile::TempDir;
 
-    use super::{is_question_tool, notify_if_question_forwarded, write_deny_response};
+    use super::{is_question_tool, notify_if_question_forwarded, write_deny_if_forwarded};
     use crate::commands::agent::store;
     use crate::commands::agent::types::{Engine, HookEvent};
     use crate::shared::config::AgentConfig;
@@ -179,8 +187,16 @@ mod tests {
         )
         .expect("the delegated question should be routed");
 
+        let mut output = Vec::new();
+        let denied = write_deny_if_forwarded(forwarded, &mut output)
+            .expect("a forwarded question should write a deny response");
         assert_eq!(
-            (forwarded, sent),
+            (
+                forwarded,
+                sent,
+                denied,
+                serde_json::from_slice::<Value>(&output).expect("deny response should be JSON"),
+            ),
             (
                 true,
                 vec![(
@@ -190,20 +206,15 @@ mod tests {
                         "type": "question",
                     }),
                 )],
+                true,
+                json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": "The question was forwarded to the parent. Wait for the parent's response, then end this turn.",
+                    },
+                }),
             ),
-        );
-
-        let mut output = Vec::new();
-        write_deny_response(&mut output).expect("deny response should serialize");
-        assert_eq!(
-            serde_json::from_slice::<Value>(&output).expect("deny response should be JSON"),
-            json!({
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": "The question was forwarded to the parent. Wait for the parent's response, then end this turn.",
-                },
-            }),
         );
     }
 
@@ -243,7 +254,14 @@ mod tests {
         )
         .expect("unavailable forwarding should leave the hook unblocked");
 
-        assert_eq!(forwarded, false);
+        let mut output = Vec::new();
+        let denied = write_deny_if_forwarded(forwarded, &mut output)
+            .expect("an unavailable question should continue without a response");
+
+        assert_eq!(
+            (forwarded, denied, output),
+            (false, false, Vec::<u8>::new())
+        );
     }
 
     #[rstest]
@@ -267,6 +285,13 @@ mod tests {
         )
         .expect("a main session should continue normally");
 
-        assert_eq!((forwarded, sent), (false, false));
+        let mut output = Vec::new();
+        let denied = write_deny_if_forwarded(forwarded, &mut output)
+            .expect("a main session should continue without a response");
+
+        assert_eq!(
+            (forwarded, sent, denied, output),
+            (false, false, false, Vec::<u8>::new())
+        );
     }
 }
