@@ -275,7 +275,7 @@ it('shows a failed wait preview only while its Needs action marker is set', () =
   })
 })
 
-it('keeps the live or Crit preview ahead of an active failed wait result', () => {
+it('shows an active failed wait result ahead of live and Crit previews', () => {
   renderRow('full', {
     ...session,
     preview: 'A new response is ready to review.',
@@ -284,9 +284,9 @@ it('keeps the live or Crit preview ahead of an active failed wait result', () =>
   })
 
   expect(untilDonePreviewSnapshot()).toEqual({
-    preview: 'A new response is ready to review.',
+    preview: '! PR #19 was closed without merging · Wait failed',
     outcome: 'failed',
-    previewOutcome: null,
+    previewOutcome: 'failed',
   })
 
   renderRow('full', {
@@ -299,9 +299,9 @@ it('keeps the live or Crit preview ahead of an active failed wait result', () =>
   })
 
   expect(untilDonePreviewSnapshot()).toEqual({
-    preview: 'The design review needs a response.',
+    preview: '! PR #19 was closed without merging · Wait failed',
     outcome: 'failed',
-    previewOutcome: null,
+    previewOutcome: 'failed',
   })
 })
 
@@ -310,7 +310,6 @@ it('hides a resumed wait result after five minutes while the row remains open', 
   vi.setSystemTime(new Date('2030-05-02T10:04:59.000Z'))
   renderRow('full', {
     ...session,
-    preview: null,
     untilDoneResult: {
       ...failedUntilDoneResult,
       outcome: 'resumed',
@@ -332,7 +331,7 @@ it('hides a resumed wait result after five minutes while the row remains open', 
   })
 
   expect(untilDonePreviewSnapshot()).toEqual({
-    preview: null,
+    preview: 'Should retries stop after three attempts?',
     outcome: null,
     previewOutcome: null,
   })

@@ -34,10 +34,19 @@ export function useInboxSort({
     (sessions: readonly Session[]) => {
       const sorted = sortInboxSessionsByCategory(sessions, sortState.sort)
       const later = sorted.filter((session) => session.category === 'later')
-      return [
-        ...sorted.filter((session) => session.category !== 'later'),
-        ...orderLaterSessionsForDisplay(later),
-      ]
+      const ordered: Session[] = []
+      let laterInserted = false
+      for (const session of sorted) {
+        if (session.category === 'later') {
+          if (!laterInserted) {
+            ordered.push(...orderLaterSessionsForDisplay(later))
+            laterInserted = true
+          }
+          continue
+        }
+        ordered.push(session)
+      }
+      return ordered
     },
     [sortState.sort],
   )

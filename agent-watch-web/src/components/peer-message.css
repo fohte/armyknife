@@ -148,6 +148,7 @@
 
 .chat-event time {
   flex: 0 0 auto;
+  font-size: 10px;
 }
 
 .chat-event-separator {
@@ -174,6 +175,10 @@
 .chat-event[data-until-done='true'] .chat-event-text {
   min-width: 0;
   flex: 0 1 auto;
+}
+
+.chat-event[data-until-done='true'] time {
+  font-size: inherit;
 }
 
 .chat-event[data-until-done='true'][data-failed='true'] {

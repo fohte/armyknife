@@ -5,52 +5,15 @@ import { LaterGroup } from '#components/later-group'
 import { SessionRow } from '#components/session-row'
 import type { Session } from '#types'
 
-type LaterGroupItem = ComponentProps<typeof LaterGroup>['items'][number]
+type LaterGroupTarget = ComponentProps<typeof LaterGroup>['target']
 
-const waitingItems: LaterGroupItem[] = [
-  {
-    id: 'https://example.test/sample/repo/pull/731',
-    kind: 'pr',
-    href: 'https://example.test/sample/repo/pull/731',
-    reference: 'PR #731',
-    title: 'Improve upload retry handling',
-    state: 'Waiting',
-    status: 'waiting',
-  },
-]
-
-const mixedItems: LaterGroupItem[] = [
-  {
-    id: 'fixture-task-712',
-    kind: 'task',
-    href: 'https://example.test/tasks/sample-task',
-    reference: 'tq #712',
-    title: 'Set a retry limit',
-    state: 'Waiting',
-    status: 'waiting',
-  },
-  {
-    id: 'https://example.test/sample/repo/issues/684',
-    kind: 'issue',
-    href: 'https://example.test/sample/repo/issues/684',
-    reference: 'issue #684',
-    title: 'Duplicate delivery',
-    state: 'Done',
-    status: 'done',
-  },
-]
-
-const failedItems: LaterGroupItem[] = [
-  {
-    id: 'https://example.test/sample/repo/pull/733',
-    kind: 'pr',
-    href: 'https://example.test/sample/repo/pull/733',
-    reference: 'PR #733',
-    title: 'Fix duplicate uploads',
-    state: 'Failed',
-    status: 'failed',
-  },
-]
+const waitingTarget: LaterGroupTarget = {
+  kind: 'pr',
+  href: 'https://example.test/sample/repo/pull/731',
+  reference: 'PR #731',
+  title: 'Improve upload retry handling',
+  state: 'Waiting',
+}
 
 function sessionRow(
   id: string,
@@ -126,7 +89,7 @@ const phoneViewport = (Story: ComponentType) => (
 const meta = {
   component: LaterGroup,
   args: {
-    items: waitingItems,
+    target: waitingTarget,
     sessionCount: '2 sessions',
     open: true,
     onToggle: () => undefined,
@@ -154,27 +117,6 @@ export const InboxListWaiting: Story = {
   ],
 }
 
-export const DesktopSomeWaitsAreDone: Story = {
-  name: 'The desktop group shows one waiting target, one done target, and one left',
-  args: {
-    items: mixedItems,
-    sessionCount: '1 session',
-    leftCount: '1 left',
-    children: sessionRows(false),
-  },
-  decorators: [desktopViewport],
-}
-
-export const DesktopWaitFailed: Story = {
-  name: 'The desktop group marks a failed pull request',
-  args: {
-    items: failedItems,
-    sessionCount: '2 sessions',
-    children: sessionRows(false),
-  },
-  decorators: [desktopViewport],
-}
-
 export const DesktopGroupIsFolded: Story = {
   name: 'The folded desktop group keeps its wait summary visible',
   args: { open: false, children: null },
@@ -185,29 +127,6 @@ export const IPhoneWaiting: Story = {
   name: 'The iPhone wraps the waiting pull request state below its link',
   args: {
     size: 'phone',
-    children: sessionRows(true),
-  },
-  decorators: [phoneViewport],
-}
-
-export const IPhoneSomeWaitsAreDone: Story = {
-  name: 'The iPhone shows one waiting target, one done target, and one left',
-  args: {
-    size: 'phone',
-    items: mixedItems,
-    sessionCount: '1 session',
-    leftCount: '1 left',
-    children: sessionRows(true),
-  },
-  decorators: [phoneViewport],
-}
-
-export const IPhoneWaitFailed: Story = {
-  name: 'The iPhone marks a failed pull request',
-  args: {
-    size: 'phone',
-    items: failedItems,
-    sessionCount: '2 sessions',
     children: sessionRows(true),
   },
   decorators: [phoneViewport],

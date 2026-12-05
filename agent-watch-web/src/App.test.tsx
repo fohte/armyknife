@@ -9,7 +9,7 @@ import { formatMessageTime } from '#components/message-time'
 import { NEW_SESSION_DRAFT_STORAGE_KEY } from '#new-session-draft'
 import { readSavedInboxViews } from '#saved-inbox-views'
 import { useSessionHistory } from '#session-history'
-import type { Session, SessionsResponse } from '#types'
+import type { Session, SessionsResponse, UntilDoneTarget } from '#types'
 
 const capturedFeed = vi.hoisted(() => ({
   onSessions: null as
@@ -9258,6 +9258,9 @@ it('keeps j and k on visible sessions when a wait group is folded', () => {
       session('session-timed-later', 'Timed Later session', 'later'),
       waitingSession('session-group-first', 'First grouped session'),
       waitingSession('session-group-second', 'Second grouped session'),
+      session('session-waiting', 'Waiting session', 'waiting'),
+      session('session-in-progress', 'In-progress session', 'in_progress'),
+      session('session-done', 'Done session', 'done'),
     ],
   })
   clickButton('.later-collapsed-row')
@@ -9294,6 +9297,13 @@ it('keeps j and k on visible sessions when a wait group is folded', () => {
     dispatchKey(window, 'j')
   })
   const afterFoldForward = readSelectedTitle()
+  const afterFoldSequence = [afterFoldForward]
+  for (let index = 0; index < 3; index += 1) {
+    act(() => {
+      dispatchKey(window, 'j')
+    })
+    afterFoldSequence.push(readSelectedTitle())
+  }
 
   const snapshot = () => ({
     needsAction,
@@ -9301,7 +9311,7 @@ it('keeps j and k on visible sessions when a wait group is folded', () => {
     selectedBeforeFold,
     selectedAfterFold,
     afterFoldBackward,
-    afterFoldForward,
+    afterFoldSequence,
     visibleTitles: Array.from(
       container.querySelectorAll(
         '.later-group .session-title, .later-session-list .session-title',
@@ -9319,8 +9329,98 @@ it('keeps j and k on visible sessions when a wait group is folded', () => {
     selectedBeforeFold: 'Second grouped session',
     selectedAfterFold: null,
     afterFoldBackward: 'Needs action session',
-    afterFoldForward: 'Timed Later session',
+    afterFoldSequence: [
+      'Timed Later session',
+      'Waiting session',
+      'In-progress session',
+      'Done session',
+    ],
     visibleTitles: ['Timed Later session'],
+  })
+})
+
+it('navigates a multi-target session once while any of its groups is open', () => {
+  const pullRequest = {
+    id: 'https://example.test/fixture-org/repo/pull/25',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/fixture-org/repo/pull/25',
+    title: 'Update the retry policy',
+    url: 'https://example.test/fixture-org/repo/pull/25',
+    state: 'waiting',
+  } as const
+  const issue = {
+    id: 'https://example.test/fixture-org/repo/issues/26',
+    kind: 'github_issue',
+    reference: 'https://example.test/fixture-org/repo/issues/26',
+    title: 'Document delivery behavior',
+    url: 'https://example.test/fixture-org/repo/issues/26',
+    state: 'waiting',
+  } as const
+  const waitingSession = (
+    id: string,
+    title: string,
+    targets: UntilDoneTarget[],
+  ): Session => ({
+    ...session(id, title, 'later'),
+    untilDone: { waiting: true, targets },
+  })
+
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-needs-action', 'Needs action session'),
+      waitingSession('session-pull-request-only', 'Pull request session', [
+        pullRequest,
+      ]),
+      waitingSession('session-two-targets', 'Multi-target session', [
+        pullRequest,
+        issue,
+      ]),
+      session('session-timed-later', 'Timed Later session', 'later'),
+    ],
+  })
+  clickButton('.later-collapsed-row')
+  clickButton('.later-group-toggle')
+  clickButton('[data-session-row].category-needs_action')
+
+  act(() => {
+    dispatchKey(window, 'j')
+  })
+  const first = readSelectedTitle()
+  act(() => {
+    dispatchKey(window, 'j')
+  })
+  const second = readSelectedTitle()
+
+  const snapshot = () => ({
+    first,
+    second,
+    groups: Array.from(container.querySelectorAll('.later-group'), (group) => ({
+      label: group.getAttribute('aria-label'),
+      open: group.getAttribute('data-open'),
+      sessions: Array.from(
+        group.querySelectorAll('.session-title'),
+        (title) => title.textContent,
+      ),
+    })),
+  })
+
+  expect(snapshot()).toEqual({
+    first: 'Multi-target session',
+    second: 'Timed Later session',
+    groups: [
+      {
+        label: 'Waiting for PR #25',
+        open: 'false',
+        sessions: [],
+      },
+      {
+        label: 'Waiting for issue #26',
+        open: 'true',
+        sessions: ['Multi-target session'],
+      },
+    ],
   })
 })
 

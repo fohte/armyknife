@@ -3,6 +3,7 @@ import '#index.css'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { userEvent } from 'vitest/browser'
 
 import { InboxView } from '#components/inbox-view'
 import type { Session, UntilDoneTarget } from '#types'
@@ -146,5 +147,102 @@ it('insets the iPhone Later group without horizontal overflow at 390 pixels', ()
     inset: 12,
     widthMatchesTwelvePixelInsets: true,
     overflowsHorizontally: false,
+  })
+})
+
+it('uses the regular selected and hover backgrounds for failed wait rows', async () => {
+  const failedSession: Session = {
+    id: 'fixture-failed-session',
+    category: 'needs_action',
+    isPaused: false,
+    kind: 'Question',
+    title: 'Resolve the fictional pull request failure',
+    preview: 'Continue after the checks finish.',
+    elapsedSeconds: 60,
+    unread: false,
+    task: null,
+    repo: 'fixture-org/repo',
+    project: 'fixture project',
+    parent: null,
+    ancestorSessionIds: [],
+    pullRequest: null,
+    untilDoneNeedsAction: true,
+    untilDoneResult: {
+      outcome: 'failed',
+      taskId: 'fixture-wait-task',
+      targets: [
+        {
+          id: 'https://example.test/fixture-org/repo/pull/734',
+          kind: 'github_pull_request',
+          reference: 'https://example.test/fixture-org/repo/pull/734',
+          title: 'Update the fictional retry policy',
+          url: 'https://example.test/fixture-org/repo/pull/734',
+          state: 'failed',
+        },
+      ],
+      occurredAt: '2026-06-01T12:00:00Z',
+      reason: 'The fictional pull request was closed.',
+    },
+  }
+  const regularSession: Session = {
+    ...failedSession,
+    id: 'fixture-regular-session',
+    title: 'Review the fictional retry policy',
+    untilDoneNeedsAction: false,
+  }
+  const renderRows = (selectedId: string | null) => {
+    act(() => {
+      root?.render(
+        <InboxView
+          {...baseInboxProps}
+          sessions={[failedSession, regularSession]}
+          selectedId={selectedId}
+        />,
+      )
+    })
+  }
+  const rowForTitle = (title: string) => {
+    const row = Array.from(
+      container.querySelectorAll<HTMLElement>(
+        '.needs-action-section [data-session-row]',
+      ),
+    ).find(
+      (candidate) =>
+        candidate.querySelector('.session-title')?.textContent === title,
+    )
+    if (row === undefined) throw new Error(`The ${title} row was not rendered`)
+    return row
+  }
+
+  renderRows(failedSession.id)
+  const selectedFailedBackground = getComputedStyle(
+    rowForTitle(failedSession.title),
+  ).backgroundColor
+  renderRows(regularSession.id)
+  const selectedRegularBackground = getComputedStyle(
+    rowForTitle(regularSession.title),
+  ).backgroundColor
+
+  renderRows(null)
+  const failedRow = rowForTitle(failedSession.title)
+  await act(async () => {
+    await userEvent.hover(failedRow)
+  })
+  const hoveredFailedBackground = getComputedStyle(failedRow).backgroundColor
+  const regularRow = rowForTitle(regularSession.title)
+  await act(async () => {
+    await userEvent.hover(regularRow)
+  })
+  const hoveredRegularBackground = getComputedStyle(regularRow).backgroundColor
+
+  const snapshot = () => ({
+    selectedBackgroundsMatch:
+      selectedFailedBackground === selectedRegularBackground,
+    hoverBackgroundsMatch: hoveredFailedBackground === hoveredRegularBackground,
+  })
+
+  expect(snapshot()).toEqual({
+    selectedBackgroundsMatch: true,
+    hoverBackgroundsMatch: true,
   })
 })

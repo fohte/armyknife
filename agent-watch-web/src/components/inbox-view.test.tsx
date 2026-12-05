@@ -459,7 +459,6 @@ it('shows wait groups before timed Later sessions', () => {
         (item) => ({
           reference: item.querySelector('.later-group-reference')?.textContent,
           state: item.querySelector('.later-group-state')?.textContent,
-          status: item.getAttribute('data-status'),
           href: item.querySelector('.later-group-link')?.getAttribute('href'),
         }),
       ),
@@ -467,7 +466,6 @@ it('shows wait groups before timed Later sessions', () => {
         group.querySelectorAll('.session-title'),
         (title) => title.textContent,
       ),
-      leftCount: group.querySelector('.later-group-left-count')?.textContent,
       sessionCount: group.querySelector('.later-group-session-count')
         ?.textContent,
     })),
@@ -487,29 +485,75 @@ it('shows wait groups before timed Later sessions', () => {
   expect(snapshot()).toEqual({
     groups: [
       {
-        label: 'Waiting for PR #6817 and tq #6818',
+        label: 'Waiting for tq #6818',
         targets: [
-          {
-            reference: 'PR #6817',
-            state: 'Done',
-            status: 'done',
-            href: 'https://example.test/org/service/pull/6817',
-          },
           {
             reference: 'tq #6818',
             state: 'Waiting',
-            status: 'waiting',
             href: 'https://tq.fohte.net/tasks/fixture-task-6818',
           },
         ],
         sessionTitles: ['Continue after the check', 'Add retry coverage'],
-        leftCount: '1 left',
         sessionCount: '2 sessions',
       },
     ],
     laterContentOrder: ['wait-group', 'timed-later'],
     timedLaterTitles: ['Check the next window'],
   })
+})
+
+it('shows a multi-target session in each target-specific Later group', () => {
+  const pullRequest: UntilDoneTarget = {
+    id: 'https://example.test/fixture-org/service/pull/68',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/fixture-org/service/pull/68',
+    title: 'Update the retry policy',
+    url: 'https://example.test/fixture-org/service/pull/68',
+    state: 'waiting',
+  }
+  const issue: UntilDoneTarget = {
+    id: 'https://example.test/fixture-org/service/issues/42',
+    kind: 'github_issue',
+    reference: 'https://example.test/fixture-org/service/issues/42',
+    title: 'Document delivery behavior',
+    url: 'https://example.test/fixture-org/service/issues/42',
+    state: 'waiting',
+  }
+  renderInbox({
+    sessions: [
+      laterSessionWithWait('sample-pr-wait', 'Review the retry policy', [
+        pullRequest,
+      ]),
+      laterSessionWithWait(
+        'sample-pr-and-issue-wait',
+        'Review and document the change',
+        [pullRequest, issue],
+      ),
+    ],
+  })
+
+  const snapshot = () =>
+    Array.from(container.querySelectorAll('.later-group'), (group) => ({
+      label: group.getAttribute('aria-label'),
+      state: group.querySelector('.later-group-state')?.textContent,
+      sessions: Array.from(
+        group.querySelectorAll('.session-title'),
+        (title) => title.textContent,
+      ),
+    }))
+
+  expect(snapshot()).toEqual([
+    {
+      label: 'Waiting for PR #68',
+      state: 'Waiting',
+      sessions: ['Review the retry policy', 'Review and document the change'],
+    },
+    {
+      label: 'Waiting for issue #42',
+      state: 'Waiting',
+      sessions: ['Review and document the change'],
+    },
+  ])
 })
 
 it('disambiguates same-number pull requests from different repositories', () => {
@@ -538,19 +582,24 @@ it('disambiguates same-number pull requests from different repositories', () => 
     ],
   })
 
-  const group = container.querySelector('.later-group')
   const snapshot = () => ({
-    label: group?.getAttribute('aria-label'),
-    references: Array.from(
-      container.querySelectorAll('.later-group-reference'),
-      (reference) => reference.textContent,
-    ),
+    groups: Array.from(container.querySelectorAll('.later-group'), (group) => ({
+      label: group.getAttribute('aria-label'),
+      reference: group.querySelector('.later-group-reference')?.textContent,
+    })),
   })
 
   expect(snapshot()).toEqual({
-    label:
-      'Waiting for PR #12 (fixture-org/alpha) and PR #12 (fixture-org/beta)',
-    references: ['PR #12 (fixture-org/alpha)', 'PR #12 (fixture-org/beta)'],
+    groups: [
+      {
+        label: 'Waiting for PR #12 (fixture-org/alpha)',
+        reference: 'PR #12 (fixture-org/alpha)',
+      },
+      {
+        label: 'Waiting for PR #12 (fixture-org/beta)',
+        reference: 'PR #12 (fixture-org/beta)',
+      },
+    ],
   })
 })
 

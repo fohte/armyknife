@@ -219,17 +219,11 @@ export const SessionRow = memo(function SessionRow({
       ? session.waitingReason
       : null
   const livePreview =
-    critReviewReason ?? waitingReasonPreview ?? session.preview
-  const showsUntilDonePreview =
-    (livePreview === null || livePreview.length === 0) &&
-    untilDonePreview !== null
-  const rowPreview = [
-    livePreview === null || livePreview.length === 0
-      ? untilDonePreview
-      : livePreview,
-    todoLaterPreview,
-  ]
-    .filter((part) => part !== null && part.length > 0)
+    critReviewReason ?? waitingReasonPreview ?? session.preview ?? null
+  const primaryPreview = untilDonePreview ?? livePreview
+  const showsUntilDonePreview = untilDonePreview !== null
+  const rowPreview = [primaryPreview, todoLaterPreview]
+    .filter((part): part is string => part !== null && part.length > 0)
     .join(' · ')
   const showPreview =
     density === 'full' || (session.category === 'waiting' && showWaitingReason)

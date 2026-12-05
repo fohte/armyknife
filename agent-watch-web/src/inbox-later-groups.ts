@@ -2,14 +2,12 @@ import type { Session, UntilDoneTarget } from '#types'
 
 export type LaterGroupData = {
   id: string
-  targets: readonly UntilDoneTarget[]
+  target: UntilDoneTarget
   sessions: Session[]
 }
 
-export function laterGroupId(targets: readonly UntilDoneTarget[]) {
-  return JSON.stringify(
-    targets.map((target) => `${target.kind}:${target.id}`).sort(),
-  )
+export function laterGroupId(target: UntilDoneTarget) {
+  return target.id
 }
 
 export function separateLaterSessions(sessions: readonly Session[]) {
@@ -18,19 +16,25 @@ export function separateLaterSessions(sessions: readonly Session[]) {
 
   for (const session of sessions) {
     const wait = session.untilDone
-    if (wait?.waiting !== true || wait.targets.length === 0) {
+    const waitingTargets =
+      wait?.waiting === true
+        ? wait.targets.filter((target) => target.state === 'waiting')
+        : []
+    if (waitingTargets.length === 0) {
       regularLater.push(session)
       continue
     }
 
-    const id = laterGroupId(wait.targets)
-    const group = groups.get(id) ?? {
-      id,
-      targets: wait.targets,
-      sessions: [],
+    for (const target of waitingTargets) {
+      const id = laterGroupId(target)
+      const group = groups.get(id) ?? {
+        id,
+        target,
+        sessions: [],
+      }
+      group.sessions.push(session)
+      groups.set(id, group)
     }
-    group.sessions.push(session)
-    groups.set(id, group)
   }
 
   return { groups: Array.from(groups.values()), regularLater }
@@ -38,12 +42,22 @@ export function separateLaterSessions(sessions: readonly Session[]) {
 
 export function orderLaterSessionsForDisplay(sessions: readonly Session[]) {
   const { groups, regularLater } = separateLaterSessions(sessions)
-  return [...groups.flatMap((group) => group.sessions), ...regularLater]
+  const seenSessionIds = new Set<string>()
+  const groupedSessions = groups.flatMap((group) =>
+    group.sessions.filter((session) => {
+      if (seenSessionIds.has(session.id)) return false
+      seenSessionIds.add(session.id)
+      return true
+    }),
+  )
+  return [...groupedSessions, ...regularLater]
 }
 
-export function laterSessionGroupId(session: Session) {
+export function laterSessionGroupIds(session: Session) {
   const wait = session.untilDone
   return wait?.waiting === true && wait.targets.length > 0
-    ? laterGroupId(wait.targets)
-    : null
+    ? wait.targets
+        .filter((target) => target.state === 'waiting')
+        .map(laterGroupId)
+    : []
 }

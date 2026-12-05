@@ -110,25 +110,6 @@
   content: '· ';
 }
 
-.later-group-item[data-status='done'] .later-group-item-icon {
-  color: var(--aw-color-success);
-}
-
-.later-group-item[data-status='done'] .later-group-link {
-  color: var(--aw-text-muted);
-  font-weight: 400;
-}
-
-.later-group-item[data-status='done'] .later-group-state {
-  color: var(--aw-text-secondary);
-}
-
-.later-group-item[data-status='failed'] .later-group-item-icon,
-.later-group-item[data-status='failed'] .later-group-link,
-.later-group-item[data-status='failed'] .later-group-state {
-  color: var(--aw-color-error);
-}
-
 .later-group-counts {
   display: flex;
   flex-direction: column;
@@ -136,11 +117,6 @@
   gap: 2px;
   font-size: 12px;
   white-space: nowrap;
-}
-
-.later-group-left-count {
-  color: var(--aw-text-body);
-  font-family: var(--font-mono);
 }
 
 .later-group-session-count {

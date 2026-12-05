@@ -9,10 +9,9 @@ import {
   untilDoneTargetHref,
   untilDoneTargetReference,
   untilDoneTargetRepository,
-  untilDoneTargetStateLabel,
 } from '#until-done-presentation'
 
-type LaterGroupItem = ComponentProps<typeof LaterGroup>['items'][number]
+type LaterGroupTarget = ComponentProps<typeof LaterGroup>['target']
 
 function sessionsByProject(sessions: readonly Session[]) {
   const projects = new Map<string, Session[]>()
@@ -24,43 +23,29 @@ function sessionsByProject(sessions: readonly Session[]) {
   return Array.from(projects)
 }
 
-function laterGroupItems(
-  targets: readonly UntilDoneTarget[],
-): LaterGroupItem[] {
-  const references = targets.map(untilDoneTargetReference)
-  const referenceCounts = new Map<string, number>()
-  for (const reference of references) {
-    referenceCounts.set(reference, (referenceCounts.get(reference) ?? 0) + 1)
+function laterGroupTarget(
+  target: UntilDoneTarget,
+  referenceCount: number,
+): LaterGroupTarget {
+  const reference = untilDoneTargetReference(target)
+  const repository = untilDoneTargetRepository(target)
+  const disambiguatedReference =
+    referenceCount > 1 && repository !== null
+      ? `${reference} (${repository})`
+      : reference
+
+  return {
+    kind:
+      target.kind === 'github_pull_request'
+        ? 'pr'
+        : target.kind === 'github_issue'
+          ? 'issue'
+          : 'task',
+    href: untilDoneTargetHref(target),
+    reference: disambiguatedReference,
+    title: target.title,
+    state: 'Waiting',
   }
-
-  return targets.map((target, index) => {
-    const reference = references[index] ?? untilDoneTargetReference(target)
-    const repository = untilDoneTargetRepository(target)
-    const disambiguatedReference =
-      (referenceCounts.get(reference) ?? 0) > 1 && repository !== null
-        ? `${reference} (${repository})`
-        : reference
-
-    return {
-      id: target.id,
-      kind:
-        target.kind === 'github_pull_request'
-          ? 'pr'
-          : target.kind === 'github_issue'
-            ? 'issue'
-            : 'task',
-      href: untilDoneTargetHref(target),
-      reference: disambiguatedReference,
-      title: target.title,
-      state: untilDoneTargetStateLabel(target),
-      status:
-        target.state === 'resolved'
-          ? 'done'
-          : target.state === 'failed'
-            ? 'failed'
-            : 'waiting',
-    }
-  })
 }
 
 export function InboxLaterContent({
@@ -87,20 +72,15 @@ export function InboxLaterContent({
   onOpenActions?: ((session: Session) => void) | undefined
 }) {
   const { groups, regularLater } = separateLaterSessions(sessions)
+  const referenceCounts = new Map<string, number>()
+  for (const group of groups) {
+    const reference = untilDoneTargetReference(group.target)
+    referenceCounts.set(reference, (referenceCounts.get(reference) ?? 0) + 1)
+  }
 
   return (
     <>
       {groups.map((group) => {
-        const waitingCount = group.targets.filter(
-          (target) => target.state === 'waiting',
-        ).length
-        const hasFinishedTarget = group.targets.some(
-          (target) => target.state !== 'waiting',
-        )
-        const leftCount =
-          hasFinishedTarget && waitingCount > 0
-            ? `${String(waitingCount)} left`
-            : undefined
         const renderSessionItems = (sessions: readonly Session[]) =>
           sessions.map((session) => (
             <InboxSessionListItem
@@ -118,9 +98,11 @@ export function InboxLaterContent({
         return (
           <LaterGroup
             key={group.id}
-            items={laterGroupItems(group.targets)}
+            target={laterGroupTarget(
+              group.target,
+              referenceCounts.get(untilDoneTargetReference(group.target)) ?? 1,
+            )}
             sessionCount={`${String(group.sessions.length)} session${group.sessions.length === 1 ? '' : 's'}`}
-            {...(leftCount === undefined ? {} : { leftCount })}
             open={!collapsedGroupIds.has(group.id)}
             size={isMobile ? 'phone' : 'desktop'}
             onToggle={() => {

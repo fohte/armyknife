@@ -613,43 +613,34 @@ export const IPhoneLaterGroupsShowTheirWaitingTargets: Story = {
   decorators: [iPhoneViewportDecorator],
 }
 
-const partlyResolvedLaterSession = sampleSession(
-  'fixture-partly-resolved-later-session',
+const multiTargetLaterSession = sampleSession(
+  'fixture-multi-target-later-session',
   'later',
-  'Continue after the remaining check',
+  'Review upload retries across both targets',
   {
     untilDone: {
       waiting: true,
       taskId: 'fixture-wait-6819',
-      targets: [
-        {
-          ...waitingPullRequest,
-          state: 'resolved',
-        },
-        {
-          ...waitingTask,
-          state: 'waiting',
-        },
-      ],
+      targets: [waitingPullRequest, waitingTask],
     },
   },
 )
 
-export const LaterGroupShowsOneCompletedTarget: Story = {
-  name: 'The desktop Later group marks one target done and one still waiting',
+export const MultiTargetSessionAppearsInEachDesktopGroup: Story = {
+  name: 'The desktop Later section places a session in each target group',
   args: {
-    sessions: [partlyResolvedLaterSession],
+    sessions: [multiTargetLaterSession],
     selectedId: null,
     laterExpanded: true,
     todaySessions: [],
   },
 }
 
-export const IPhoneLaterGroupShowsOneCompletedTarget: Story = {
-  name: 'The iPhone Later group shows one completed target and one left',
+export const MultiTargetSessionAppearsInEachIPhoneGroup: Story = {
+  name: 'The iPhone Later section places a session in each target group',
   args: {
     isMobile: true,
-    sessions: [partlyResolvedLaterSession],
+    sessions: [multiTargetLaterSession],
     selectedId: null,
     laterExpanded: true,
     todaySessions: [],

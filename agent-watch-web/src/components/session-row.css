@@ -149,6 +149,17 @@
   background: var(--tint-red);
 }
 
+.inbox-view
+  .session-row:has(
+    .session-row-content[data-until-done-outcome='failed']
+  ).is-selected,
+.inbox-view
+  .session-row:has(.session-row-content[data-until-done-outcome='failed']):not(
+    :disabled
+  ):hover {
+  background: var(--aw-bg-pressed);
+}
+
 .session-row-content .session-preview[data-until-done-outcome='failed'] {
   color: var(--aw-color-error);
 }

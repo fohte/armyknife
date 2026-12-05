@@ -28,17 +28,13 @@ it('requests a fold when the group toggle is clicked', async () => {
   act(() => {
     root?.render(
       <LaterGroup
-        items={[
-          {
-            id: 'https://example.test/fixture-org/repo/pull/731',
-            kind: 'pr',
-            href: 'https://example.test/repo/pull/731',
-            reference: 'PR #731',
-            title: 'Improve upload retries',
-            state: 'Waiting',
-            status: 'waiting',
-          },
-        ]}
+        target={{
+          kind: 'pr',
+          href: 'https://example.test/repo/pull/731',
+          reference: 'PR #731',
+          title: 'Improve upload retries',
+          state: 'Waiting',
+        }}
         sessionCount="1 session"
         open
         onToggle={onToggle}
@@ -66,5 +62,41 @@ it('requests a fold when the group toggle is clicked', async () => {
     callbackCalls: [[]],
     expanded: 'true',
     sessionRows: 1,
+  })
+})
+
+it('shows one waiting target in the phone group header', () => {
+  container.style.width = '422px'
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <LaterGroup
+        target={{
+          kind: 'pr',
+          href: 'https://example.test/fixture-org/repo/pull/732',
+          reference: 'PR #732',
+          title: 'Improve fictional upload retries',
+          state: 'Waiting',
+        }}
+        sessionCount="1 session"
+        open
+        onToggle={() => undefined}
+        size="phone"
+      >
+        <li>Review the fictional retry policy</li>
+      </LaterGroup>,
+    )
+  })
+
+  const snapshot = () => ({
+    itemCount: container.querySelectorAll('.later-group-item').length,
+    label: container.querySelector('.later-group')?.getAttribute('aria-label'),
+    state: container.querySelector('.later-group-state')?.textContent,
+  })
+
+  expect(snapshot()).toEqual({
+    itemCount: 1,
+    label: 'Waiting for PR #732',
+    state: 'Waiting',
   })
 })

@@ -7,7 +7,7 @@ import {
   formatInboxFilterQuery,
   parseInboxFilterQuery,
 } from '#inbox-filter'
-import { laterSessionGroupId } from '#inbox-later-groups'
+import { laterSessionGroupIds } from '#inbox-later-groups'
 import type { SessionHistoryState } from '#session-history'
 import type { Session } from '#types'
 import { useInboxSort } from '#use-inbox-sort'
@@ -116,8 +116,11 @@ export function useAppSessionProjection({
       filteredOrderedSessions.filter((session) => {
         if (session.category !== 'later') return true
         if (!laterExpanded) return false
-        const groupId = laterSessionGroupId(session)
-        return groupId === null || !collapsedLaterGroupIds.has(groupId)
+        const groupIds = laterSessionGroupIds(session)
+        return (
+          groupIds.length === 0 ||
+          groupIds.some((groupId) => !collapsedLaterGroupIds.has(groupId))
+        )
       }),
     [collapsedLaterGroupIds, filteredOrderedSessions, laterExpanded],
   )
