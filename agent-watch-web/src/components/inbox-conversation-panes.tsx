@@ -124,7 +124,7 @@ export function InboxConversationPanes({
   onBack,
   onLater,
   onCloseSession,
-  onRestartSession = () => undefined,
+  onRestartSession,
   onOptimisticSessionOperation,
   onSelectSession,
   onSelectMessage,
@@ -386,7 +386,7 @@ export function InboxConversationPanes({
         onLater={() => {
           onLater(selectedSession.id)
         }}
-        onRestartSession={onRestartSession}
+        {...(onRestartSession === undefined ? {} : { onRestartSession })}
         onClose={() => {
           sessionConversationCache?.clearCachedConversation(selectedSession.id)
           onCloseSession(selectedSession.id)

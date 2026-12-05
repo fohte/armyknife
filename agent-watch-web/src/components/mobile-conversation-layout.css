@@ -211,8 +211,7 @@
 }
 
 .mobile-conversation-actions-menu-item.mobile-conversation-actions-menu-restart {
-  margin-top: 6px;
-  border-top: 6px solid var(--aw-bg-app);
+  border-top: 6px solid var(--aw-bg-surface);
 }
 
 .mobile-conversation-actions-menu-close {

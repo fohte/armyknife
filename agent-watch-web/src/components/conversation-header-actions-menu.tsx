@@ -46,13 +46,10 @@ export function ConversationHeaderActionsMenu({
   onRestartSession,
 }: ConversationHeaderActionsMenuProps) {
   const [restartConfirmationOpen, setRestartConfirmationOpen] = useState(false)
-  const [restartError, setRestartError] = useState<string | null>(null)
   const canRestart = restartAvailable && onRestartSession !== undefined
 
   async function restart(mode?: 'immediate' | 'whenIdle') {
-    setRestartError(null)
-    const message = await onRestartSession?.(sessionId, mode)
-    setRestartError(typeof message === 'string' ? message : null)
+    await onRestartSession?.(sessionId, mode)
   }
 
   const menu = isMobile ? (
@@ -63,6 +60,7 @@ export function ConversationHeaderActionsMenu({
       isStarred={isStarred}
       canRestart={canRestart}
       restartWhenIdlePending={restartWhenIdlePending}
+      suppressFocusRestore={restartConfirmationOpen}
       open={open}
       onLater={onLater}
       onClose={onClose}
@@ -80,6 +78,7 @@ export function ConversationHeaderActionsMenu({
     <DesktopConversationActionsMenu
       canRestart={canRestart}
       restartWhenIdlePending={restartWhenIdlePending}
+      suppressFocusRestore={restartConfirmationOpen}
       open={open}
       onLater={onLater}
       onClose={onClose}
@@ -95,11 +94,6 @@ export function ConversationHeaderActionsMenu({
   return (
     <div className="conversation-header-actions-menu">
       {menu}
-      {restartError === null ? null : (
-        <p className="conversation-restart-error" role="alert">
-          {restartError}
-        </p>
-      )}
       {restartConfirmationOpen ? (
         <RestartSessionConfirmation
           mobile={isMobile}

@@ -24,6 +24,7 @@ type MobileConversationActionsMenuProps = {
   isStarred: boolean
   canRestart?: boolean
   restartWhenIdlePending?: boolean
+  suppressFocusRestore?: boolean | undefined
   open?: boolean | undefined
   onLater?: (() => void) | undefined
   onClose?: (() => void) | undefined
@@ -41,6 +42,7 @@ export function MobileConversationActionsMenu({
   isStarred,
   canRestart = false,
   restartWhenIdlePending = false,
+  suppressFocusRestore = false,
   open,
   onLater,
   onClose,
@@ -76,6 +78,7 @@ export function MobileConversationActionsMenu({
             <Menu.Popup
               className="mobile-conversation-actions-menu"
               aria-label="Session actions"
+              finalFocus={suppressFocusRestore ? false : undefined}
             >
               {vibeMode === undefined || onOpenVibe === undefined ? null : (
                 <Menu.Item

@@ -1,3 +1,5 @@
+import '#components/restart-session-confirmation.css'
+
 import { ConfirmDialog } from '#components/confirm-dialog'
 
 type RestartSessionConfirmationProps = {
@@ -16,7 +18,7 @@ export function RestartSessionConfirmation({
   return (
     <ConfirmDialog
       title="Restart this session?"
-      description={`Restarting “${sessionTitle}” stops the current turn, background tasks, and subagents. The same conversation will resume in the same pane.`}
+      description="Restarting now stops the current turn, background tasks, and subagents, then resumes the same conversation in the same pane. Restart when idle waits for them to finish instead."
       confirmLabel="Restart session"
       confirmVariant="default"
       mobile={mobile}
@@ -24,6 +26,11 @@ export function RestartSessionConfirmation({
       className="restart-session-confirmation"
       onCancel={onCancel}
       onConfirm={onConfirm}
-    />
+    >
+      <div className="restart-session-confirmation-session">
+        <span>Session</span>
+        <strong title={sessionTitle}>{sessionTitle}</strong>
+      </div>
+    </ConfirmDialog>
   )
 }

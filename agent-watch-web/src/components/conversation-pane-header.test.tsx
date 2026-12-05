@@ -3,6 +3,7 @@ import '#index.css'
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { userEvent } from 'vitest/browser'
 
 import { AsyncActionFeedbackProvider } from '#async-action-feedback'
 import { ConversationPaneHeader } from '#components/conversation-pane-header'
@@ -748,7 +749,7 @@ it('requests an idle restart from the mobile actions menu', async () => {
   expect(onRestartSession.mock.calls).toEqual([['fixture-session', 'whenIdle']])
 })
 
-it('confirms an immediate restart from the mobile actions menu', async () => {
+it('keeps focus on the mobile confirmation and restarts on Enter', async () => {
   const onRestartSession = vi.fn()
   renderHeader(
     true,
@@ -766,18 +767,27 @@ it('confirms an immediate restart from the mobile actions menu', async () => {
       '.restart-session-confirmation .confirm-dialog-confirm',
     ),
   )
-  expect(confirmButton.className).toBe(
-    'confirm-dialog-confirm confirm-dialog-confirm--default',
-  )
+  const confirmFocusedAfterMenuSelection =
+    document.activeElement === confirmButton
   await act(async () => {
-    confirmButton.click()
+    await userEvent.keyboard('{Enter}')
     await new Promise((resolve) => window.setTimeout(resolve, 0))
   })
 
-  expect(onRestartSession.mock.calls).toEqual([['fixture-session', undefined]])
+  const snapshot = () => ({
+    confirmButtonClass: confirmButton.className,
+    confirmFocusedAfterMenuSelection,
+    restartCalls: onRestartSession.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    confirmButtonClass:
+      'confirm-dialog-confirm confirm-dialog-confirm--default',
+    confirmFocusedAfterMenuSelection: true,
+    restartCalls: [['fixture-session', undefined]],
+  })
 })
 
-it('confirms an immediate restart from the desktop actions menu', async () => {
+it('keeps focus on the desktop confirmation and restarts on Enter', async () => {
   const onRestartSession = vi.fn()
   renderHeader(
     false,
@@ -796,12 +806,21 @@ it('confirms an immediate restart from the desktop actions menu', async () => {
       '.restart-session-confirmation .confirm-dialog-confirm',
     ),
   )
+  const confirmFocusedAfterMenuSelection =
+    document.activeElement === confirmButton
   await act(async () => {
-    confirmButton.click()
+    await userEvent.keyboard('{Enter}')
     await new Promise((resolve) => window.setTimeout(resolve, 0))
   })
 
-  expect(onRestartSession.mock.calls).toEqual([['fixture-session', undefined]])
+  const snapshot = () => ({
+    confirmFocusedAfterMenuSelection,
+    restartCalls: onRestartSession.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    confirmFocusedAfterMenuSelection: true,
+    restartCalls: [['fixture-session', undefined]],
+  })
 })
 
 it('shows restart actions for a restartable Done session on desktop', async () => {
@@ -836,36 +855,6 @@ it('shows restart actions for a restartable Done session on desktop', async () =
     menuItems: ['Restart session…', 'Restart when idle'],
     closeButton: 'Close',
   })
-})
-
-it('shows restart failures in the active conversation', async () => {
-  const onRestartSession = vi
-    .fn()
-    .mockResolvedValue('Could not restart this session.')
-  renderHeader(
-    true,
-    vi.fn(() => Promise.resolve(true)),
-    session,
-    {
-      canRestart: true,
-      onRestartSession,
-    },
-  )
-
-  await clickMobileActionMenuItem('Restart session…')
-  const confirmButton = requireElement(
-    document.body.querySelector<HTMLButtonElement>(
-      '.restart-session-confirmation .confirm-dialog-confirm',
-    ),
-  )
-  await act(async () => {
-    confirmButton.click()
-    await new Promise((resolve) => window.setTimeout(resolve, 0))
-  })
-
-  const snapshot = () =>
-    document.body.querySelector('[role="alert"]')?.textContent
-  expect(snapshot()).toBe('Could not restart this session.')
 })
 
 it('runs Later from the mobile actions menu', async () => {

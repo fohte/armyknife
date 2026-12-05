@@ -4,6 +4,7 @@ import { Clock3, Ellipsis, Hourglass, RotateCcw, X } from 'lucide-react'
 type DesktopConversationActionsMenuProps = {
   canRestart?: boolean
   restartWhenIdlePending?: boolean
+  suppressFocusRestore?: boolean | undefined
   open?: boolean | undefined
   onClose?: (() => void) | undefined
   onLater?: (() => void) | undefined
@@ -14,6 +15,7 @@ type DesktopConversationActionsMenuProps = {
 export function DesktopConversationActionsMenu({
   canRestart = false,
   restartWhenIdlePending = false,
+  suppressFocusRestore = false,
   open,
   onClose,
   onLater,
@@ -32,7 +34,10 @@ export function DesktopConversationActionsMenu({
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner side="bottom" align="end" sideOffset={6}>
-          <Menu.Popup className="conversation-actions-menu">
+          <Menu.Popup
+            className="conversation-actions-menu"
+            finalFocus={suppressFocusRestore ? false : undefined}
+          >
             {onLater === undefined ? null : (
               <Menu.Item
                 className="conversation-actions-menu-item"
