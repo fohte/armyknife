@@ -47,7 +47,7 @@ lazy-regex = "=3.6.2"
 libc = "=0.2.191"
 memchr = "=2.8.3"
 regex = "=1.13.2"
-signal-hook = "=0.3.18"
+signal-hook = "=0.4.6"
 rusqlite = { version = "=0.43.0", features = ["backup", "bundled"] }
 zstd = "=0.14.5"
 rusqlite_migration = "=2.9.0"
