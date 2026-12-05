@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1110](https://github.com/fohte/armyknife/compare/v0.1.1109...v0.1.1110) (2026-12-05)
+
+
+### Bug Fixes
+
+* **release:** publish only tested release commits ([#2700](https://github.com/fohte/armyknife/issues/2700)) ([af9bf34](https://github.com/fohte/armyknife/commit/af9bf341320e6085365430c2384a4fa08d633a7e))
+
 ## [0.1.1109](https://github.com/fohte/armyknife/compare/v0.1.1108...v0.1.1109) (2026-12-05)
 
 
