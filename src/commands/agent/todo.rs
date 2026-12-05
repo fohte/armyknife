@@ -6,7 +6,7 @@ use clap::{Args, Subcommand};
 use serde::Deserialize;
 
 use super::error::CcError;
-use super::{delegated_request_notification, parent_notification, store};
+use super::{delegated_request_notification, store};
 use crate::shared::env_var::EnvVars;
 
 #[derive(Subcommand, Clone, PartialEq, Eq)]
@@ -25,6 +25,8 @@ Read a JSON object from stdin with a required title and optional detail and fold
 }
 
 Set folded to true when the user needs to check the task later. It starts folded and is marked as added folded in watch-web.
+
+When `agent.delegated_request_notification` is configured and this session has an available parent, a delegated session forwards the request. Otherwise, it is recorded. After forwarding, wait for the parent to respond, then end this turn.
 
 In watch-web, todo card `detail` and `comment` text can embed local PNG, JPEG, GIF, or WebP images using `![](<absolute path>)`."#
     )]
@@ -148,10 +150,14 @@ fn add() -> Result<()> {
         &session_id,
         stdin.lock(),
         &agent_config,
-        |recipient, message| parent_notification::spawn(&session_id, recipient, message),
+        |recipient, message| {
+            super::peer::notify::notify(recipient, message, Some(&session_id), None).map(|_| ())
+        },
     )? {
-        AddOutcome::Recorded(seq) => println!("Recorded todo {seq}"),
-        AddOutcome::Forwarded => {
+        delegated_request_notification::RequestOutcome::Recorded(seq) => {
+            println!("Recorded todo {seq}")
+        }
+        delegated_request_notification::RequestOutcome::Forwarded => {
             println!(
                 "Forwarded the request to the parent. Wait for the parent's response, then end this turn."
             );
@@ -160,35 +166,23 @@ fn add() -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum AddOutcome {
-    Recorded(i64),
-    Forwarded,
-}
-
 fn add_or_forward(
     sessions_dir: &Path,
     session_id: &str,
     input: impl Read,
     agent_config: &crate::shared::config::AgentConfig,
-    notify: impl FnMut(&str, &str),
-) -> Result<AddOutcome> {
+    notify: impl FnMut(&str, &str) -> Result<()>,
+) -> Result<delegated_request_notification::RequestOutcome<i64>> {
     let body = read_todo_body(input)?;
-    if delegated_request_notification::notify_if_delegated_request(
+    delegated_request_notification::notify_or_record(
         sessions_dir,
         session_id,
         "todo",
         &body,
         agent_config,
         notify,
-    )? {
-        return Ok(AddOutcome::Forwarded);
-    }
-    Ok(AddOutcome::Recorded(save_todo(
-        sessions_dir,
-        session_id,
-        &body,
-    )?))
+        || save_todo(sessions_dir, session_id, &body),
+    )
 }
 
 fn record_todo(sessions_dir: &Path, session_id: &str, mut input: impl Read) -> Result<i64> {
@@ -224,10 +218,11 @@ mod tests {
     use std::path::Path;
 
     use clap::Parser;
+    use indoc::indoc;
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
-    use super::{AddOutcome, TodoCommands, add_or_forward, edit_todo, record_todo, withdraw_todo};
+    use super::{TodoCommands, add_or_forward, edit_todo, record_todo, withdraw_todo};
     use crate::commands::agent::store::{self, TodoResolution};
 
     #[derive(Parser)]
@@ -314,7 +309,7 @@ mod tests {
             delegated_request_notification: Some("{session_id}: {request}".to_string()),
             ..Default::default()
         };
-        let mut notified = false;
+        let mut sent = None;
 
         let actual = add_or_forward(
             sessions_dir.path(),
@@ -322,16 +317,64 @@ mod tests {
             std::io::Cursor::new(r#"{"title":"Check the page","detail":"Use a phone."}"#),
             &agent_config,
             |recipient, message| {
-                notified = recipient == "parent-session"
-                    && message.starts_with("session-a: ")
-                    && message.contains("Check the page");
+                sent = Some((recipient.to_string(), message.to_string()));
+                Ok(())
             },
         )
         .expect("delegated todo should be forwarded");
 
+        let expected_message = indoc! {r#"
+            {
+              "request": {
+                "detail": "Use a phone.",
+                "folded": false,
+                "title": "Check the page"
+              },
+              "type": "todo"
+            }
+        "#};
         assert_eq!(
-            (actual, stored_todos(sessions_dir.path()), notified),
-            (AddOutcome::Forwarded, vec![], true),
+            (actual, stored_todos(sessions_dir.path()), sent),
+            (
+                crate::commands::agent::delegated_request_notification::RequestOutcome::Forwarded,
+                vec![],
+                Some((
+                    "parent-session".to_string(),
+                    format!("session-a: {}", expected_message.trim()),
+                )),
+            ),
+        );
+    }
+
+    #[rstest]
+    fn records_a_todo_when_delegated_request_routing_is_unconfigured(sessions_dir: TempDir) {
+        create_session(sessions_dir.path());
+        let mut sent = None;
+
+        let actual = add_or_forward(
+            sessions_dir.path(),
+            "session-a",
+            std::io::Cursor::new(r#"{"title":"Check the page","detail":"Use a phone."}"#),
+            &crate::shared::config::AgentConfig::default(),
+            |recipient, message| {
+                sent = Some((recipient.to_string(), message.to_string()));
+                Ok(())
+            },
+        )
+        .expect("todo should be saved when routing is unconfigured");
+
+        assert_eq!(
+            (actual, stored_todos(sessions_dir.path()), sent,),
+            (
+                crate::commands::agent::delegated_request_notification::RequestOutcome::Recorded(1),
+                vec![(
+                    "Check the page".to_string(),
+                    Some("Use a phone.".to_string()),
+                    false,
+                    false,
+                )],
+                None,
+            ),
         );
     }
 

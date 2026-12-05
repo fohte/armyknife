@@ -14,7 +14,7 @@ pub(super) fn notify_if_delegated_request(
     request_type: &str,
     request: &impl Serialize,
     agent_config: &AgentConfig,
-    mut notify: impl FnMut(&str, &str),
+    mut notify: impl FnMut(&str, &str) -> Result<()>,
 ) -> Result<bool> {
     let Some(template) = agent_config.delegated_request_notification.as_deref() else {
         return Ok(false);
@@ -39,11 +39,51 @@ pub(super) fn notify_if_delegated_request(
         "type": request_type,
         "request": request,
     }))?;
+    // Keep the JSON value intact while preventing it from closing the template's envelope.
+    let request = request.replace('<', "\\u003c").replace('>', "\\u003e");
     let message = template
         .replace("{session_id}", &strip_angle_brackets(session_id))
         .replace("{request}", &strip_angle_brackets(&request));
-    notify(parent_session_id, &message);
-    Ok(true)
+    match notify(parent_session_id, &message) {
+        Ok(()) => Ok(true),
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.delegated_request_notification.delivery_failed",
+                session = %session_id,
+                parent_session = %parent_session_id,
+                error = %format!("{error:#}"),
+            );
+            Ok(false)
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum RequestOutcome<T> {
+    Recorded(T),
+    Forwarded,
+}
+
+pub(super) fn notify_or_record<T>(
+    sessions_dir: &Path,
+    session_id: &str,
+    request_type: &str,
+    request: &impl Serialize,
+    agent_config: &AgentConfig,
+    notify: impl FnMut(&str, &str) -> Result<()>,
+    record: impl FnOnce() -> Result<T>,
+) -> Result<RequestOutcome<T>> {
+    if notify_if_delegated_request(
+        sessions_dir,
+        session_id,
+        request_type,
+        request,
+        agent_config,
+        notify,
+    )? {
+        return Ok(RequestOutcome::Forwarded);
+    }
+    Ok(RequestOutcome::Recorded(record()?))
 }
 
 #[cfg(test)]
@@ -110,7 +150,10 @@ mod tests {
                 }],
             }),
             &config(Some("Delegate {session_id}: {request}")),
-            |recipient, message| sent = Some((recipient.to_string(), message.to_string())),
+            |recipient, message| {
+                sent = Some((recipient.to_string(), message.to_string()));
+                Ok(())
+            },
         )
         .expect("request should be delivered");
 
@@ -120,7 +163,7 @@ mod tests {
                 true,
                 Some((
                     "parent-session".to_string(),
-                    "Delegate child-session: {\n  \"request\": {\n    \"options\": [\n      {\n        \"cons\": [],\n        \"description\": \"A small format\",\n        \"label\": \"Compact\",\n        \"pros\": [\n          \"Fast\"\n        ],\n        \"recommended\": true\n      }\n    ],\n    \"title\": \"Pick a format\"\n  },\n  \"type\": \"proposal\"\n}".to_string(),
+                    "Delegate child-session: {\n  \"request\": {\n    \"options\": [\n      {\n        \"cons\": [],\n        \"description\": \"A \\u003csmall\\u003e format\",\n        \"label\": \"Compact\",\n        \"pros\": [\n          \"Fast\"\n        ],\n        \"recommended\": true\n      }\n    ],\n    \"title\": \"Pick a format\"\n  },\n  \"type\": \"proposal\"\n}".to_string(),
                 )),
             ),
         );
@@ -157,7 +200,10 @@ mod tests {
             "todo",
             &json!({"title": "Check the layout"}),
             &config(template),
-            |recipient, message| messages.push((recipient.to_string(), message.to_string())),
+            |recipient, message| {
+                messages.push((recipient.to_string(), message.to_string()));
+                Ok(())
+            },
         )
         .expect("request routing should succeed");
 
@@ -175,5 +221,29 @@ mod tests {
                 },
             ),
         );
+    }
+
+    #[rstest]
+    fn records_the_request_when_delivery_fails(sessions_dir: TempDir) {
+        save_session(sessions_dir.path(), "parent-session", "running", &[]);
+        save_session(
+            sessions_dir.path(),
+            "child-session",
+            "running",
+            &["parent-session"],
+        );
+
+        let actual = super::notify_or_record(
+            sessions_dir.path(),
+            "child-session",
+            "todo",
+            &json!({"title": "Check the layout"}),
+            &config(Some("{request}")),
+            |_, _| anyhow::bail!("parent ended during delivery"),
+            || Ok("saved locally"),
+        )
+        .expect("request should be recorded after delivery fails");
+
+        assert_eq!(actual, super::RequestOutcome::Recorded("saved locally"));
     }
 }

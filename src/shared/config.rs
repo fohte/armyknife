@@ -2384,7 +2384,7 @@ mod tests {
             serde_json::json!({
                 "description": indoc! {"
                     Message template sent to the delegator when a delegate requests a user todo or proposal.
-                    Supports `{session_id}` and `{request}`. When unset, the request is recorded for the user."},
+                    Supports `{session_id}` and `{request}`. If forwarding is unavailable, the request is recorded for the user."},
                 "type": ["string", "null"],
                 "default": null,
             })
