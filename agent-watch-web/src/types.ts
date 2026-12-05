@@ -113,6 +113,7 @@ export type Session = {
   pendingCardRevision?: string
   untilDone?: UntilDone
   untilDoneResult?: UntilDoneResult
+  untilDoneNeedsAction?: boolean
 }
 
 export type SessionTreeNode = {

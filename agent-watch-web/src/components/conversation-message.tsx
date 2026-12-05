@@ -34,8 +34,56 @@ import type {
   SessionActions,
   SessionLinkTarget,
 } from '#types'
+import {
+  untilDoneTargetHref,
+  untilDoneTargetReference,
+} from '#until-done-presentation'
 
 const EMPTY_IMAGE_SOURCES: Readonly<Record<string, string | null>> = {}
+
+function untilDoneEventText(message: Extract<ChatItem, { type: 'event' }>) {
+  const result = message.untilDoneResult
+  if (result === undefined) return message.text
+
+  const parts: ReactNode[] = []
+  let cursor = 0
+  for (const [index, target] of result.targets.entries()) {
+    if (target.state === 'waiting' || target.title.length === 0) continue
+    const start = message.text.indexOf(target.title, cursor)
+    if (start < 0) continue
+    if (start > cursor) {
+      parts.push(
+        <span key={`text-${String(index)}`}>
+          {message.text.slice(cursor, start)}
+        </span>,
+      )
+    }
+    parts.push(
+      <a
+        className="chat-event-target"
+        href={untilDoneTargetHref(target)}
+        key={`target-${target.id}-${String(index)}`}
+        title={target.reference}
+      >
+        <span
+          className={
+            target.kind === 'github_pull_request'
+              ? 'chat-event-pr-reference'
+              : undefined
+          }
+        >
+          {untilDoneTargetReference(target)}
+        </span>{' '}
+        {target.title}
+      </a>,
+    )
+    cursor = start + target.title.length
+  }
+  if (cursor < message.text.length) {
+    parts.push(<span key="text-end">{message.text.slice(cursor)}</span>)
+  }
+  return parts.length > 0 ? parts : message.text
+}
 
 export type ConversationMessageRowProps = {
   actions: SessionActions | null
@@ -146,9 +194,12 @@ export function renderConversationMessage({
         className="chat-event"
         data-failed={message.failed ? 'true' : undefined}
         data-kind={message.kind}
+        data-until-done={
+          message.untilDoneResult === undefined ? undefined : 'true'
+        }
         title={message.text}
       >
-        <span className="chat-event-text">{message.text}</span>
+        <span className="chat-event-text">{untilDoneEventText(message)}</span>
         {time !== null && (
           <>
             <span aria-hidden="true" className="chat-event-separator">

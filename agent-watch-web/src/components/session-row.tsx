@@ -15,6 +15,7 @@ import { memo } from 'react'
 import { BranchLabel, RepositoryLabel } from '#components/repository-label'
 import { useSessionElapsedStartedAt } from '#components/session-elapsed-context'
 import { VibeIndicator } from '#components/vibe-indicator'
+import { getPageClockTime } from '#page-clock'
 import { sessionKindIcon } from '#session-kind-label'
 import {
   sessionRowStatusClassName,
@@ -22,7 +23,12 @@ import {
 } from '#session-row-status'
 import { formatLinkedTaskCount } from '#session-task-count'
 import type { Session, SessionTask } from '#types'
+import {
+  shouldShowUntilDoneResultPreview,
+  untilDoneResultPreview,
+} from '#until-done-presentation'
 import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
+import { usePageClockTime } from '#use-page-clock-time'
 
 export type SessionRowData = Pick<
   Session,
@@ -47,6 +53,8 @@ export type SessionRowData = Pick<
       | 'vibeMode'
       | 'isWaitingForCritReview'
       | 'waitingReason'
+      | 'untilDoneResult'
+      | 'untilDoneNeedsAction'
       | 'todoLaterCount'
       | 'todoLaterTitle'
     >
@@ -181,6 +189,31 @@ export const SessionRow = memo(function SessionRow({
     (session.waitingReason?.trim().length ?? 0) > 0
       ? session.waitingReason
       : null
+  const untilDoneResult = session.untilDoneResult
+  const resumedUntilDoneResult =
+    untilDoneResult?.outcome === 'resumed' ? untilDoneResult : null
+  const pageClockSnapshotMs = getPageClockTime()
+  const tracksResumedUntilDoneResult =
+    resumedUntilDoneResult !== null &&
+    shouldShowUntilDoneResultPreview(
+      resumedUntilDoneResult,
+      session,
+      pageClockSnapshotMs,
+    )
+  const nowMs = usePageClockTime(1_000, 0, tracksResumedUntilDoneResult)
+  const untilDoneResultNowMs = tracksResumedUntilDoneResult
+    ? nowMs
+    : pageClockSnapshotMs
+  const untilDonePreview =
+    untilDoneResult !== undefined &&
+    shouldShowUntilDoneResultPreview(
+      untilDoneResult,
+      session,
+      untilDoneResultNowMs,
+    )
+      ? untilDoneResultPreview(untilDoneResult)
+      : null
+  const showUntilDoneResult = untilDonePreview !== null
   const todoLaterPreview =
     (session.todoLaterCount ?? 0) > 0 && !isMobile
       ? ['To-do · later', session.todoLaterTitle]
@@ -189,16 +222,16 @@ export const SessionRow = memo(function SessionRow({
           )
           .join(' · ')
       : null
-  const rowPreview = [
-    critReviewReason ??
-      (session.category === 'waiting' &&
-      (density === 'full' || showWaitingReason)
-        ? session.waitingReason
-        : null) ??
-      session.preview,
-    todoLaterPreview,
-  ]
-    .filter((part) => part !== null && part.length > 0)
+  const waitingReasonPreview =
+    session.category === 'waiting' && (density === 'full' || showWaitingReason)
+      ? session.waitingReason
+      : null
+  const livePreview =
+    critReviewReason ?? waitingReasonPreview ?? session.preview ?? null
+  const primaryPreview = untilDonePreview ?? livePreview
+  const showsUntilDonePreview = untilDonePreview !== null
+  const rowPreview = [primaryPreview, todoLaterPreview]
+    .filter((part): part is string => part !== null && part.length > 0)
     .join(' · ')
   const showPreview =
     density === 'full' || (session.category === 'waiting' && showWaitingReason)
@@ -212,6 +245,9 @@ export const SessionRow = memo(function SessionRow({
     <div
       className={`session-row-content density-${density}${isMobile ? ' is-mobile' : ''}${showStatus ? '' : ' without-status'}`}
       data-session-row-content=""
+      data-until-done-outcome={
+        showUntilDoneResult ? session.untilDoneResult?.outcome : undefined
+      }
     >
       {showStatus ? (
         <span
@@ -248,7 +284,16 @@ export const SessionRow = memo(function SessionRow({
           ) : null}
         </span>
         {showPreview && rowPreview.length > 0 ? (
-          <span className="session-preview">{rowPreview}</span>
+          <span
+            className="session-preview"
+            data-until-done-outcome={
+              showsUntilDonePreview
+                ? session.untilDoneResult?.outcome
+                : undefined
+            }
+          >
+            {rowPreview}
+          </span>
         ) : null}
         {showMetaLine ? (
           <span className="session-meta-line">

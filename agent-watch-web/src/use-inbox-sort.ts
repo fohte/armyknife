@@ -2,6 +2,10 @@ import type { Dispatch, SetStateAction } from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import {
+  laterSessionRowsForDisplay,
+  orderLaterSessionsForDisplay,
+} from '#inbox-later-groups'
+import {
   type InboxSort,
   isSelectedSessionBeyondVisibleInProgress,
   isSelectedSessionBeyondVisibleWaiting,
@@ -9,11 +13,17 @@ import {
   sortInboxSessionsByCategory,
   writeInboxSort,
 } from '#inbox-sort'
+import {
+  type SessionNavigationRow,
+  sessionNavigationRowKey,
+} from '#session-navigation'
 import type { Session } from '#types'
 
 type UseInboxSortOptions = {
   orderedSessions: readonly Session[]
+  navigationSessions: readonly Session[]
   navigableSessions: readonly Session[]
+  navigableRows: readonly SessionNavigationRow[]
   selectedId: string | null
   setShowAllInProgress: Dispatch<SetStateAction<boolean>>
   setShowAllWaiting: Dispatch<SetStateAction<boolean>>
@@ -21,15 +31,74 @@ type UseInboxSortOptions = {
 
 export function useInboxSort({
   orderedSessions,
+  navigationSessions,
   navigableSessions,
+  navigableRows,
   selectedId,
   setShowAllInProgress,
   setShowAllWaiting,
 }: UseInboxSortOptions) {
   const [sortState, setSortState] = useState(readInboxSort)
+  const orderNavigationRows = useCallback(
+    (sessions: readonly Session[]) => {
+      const sorted = sortInboxSessionsByCategory(sessions, sortState.sort)
+      const later = laterSessionRowsForDisplay(
+        sorted.filter((session) => session.category === 'later'),
+      )
+      const ordered: SessionNavigationRow[] = []
+      let laterInserted = false
+      for (const session of sorted) {
+        if (session.category === 'later') {
+          if (!laterInserted) {
+            ordered.push(...later)
+            laterInserted = true
+          }
+          continue
+        }
+        ordered.push({ session, groupId: null })
+      }
+      return ordered
+    },
+    [sortState.sort],
+  )
+  const orderSessionsForNavigation = useCallback(
+    (sessions: readonly Session[]) => {
+      const sorted = sortInboxSessionsByCategory(sessions, sortState.sort)
+      const later = sorted.filter((session) => session.category === 'later')
+      const ordered: Session[] = []
+      let laterInserted = false
+      for (const session of sorted) {
+        if (session.category === 'later') {
+          if (!laterInserted) {
+            ordered.push(...orderLaterSessionsForDisplay(later))
+            laterInserted = true
+          }
+          continue
+        }
+        ordered.push(session)
+      }
+      return ordered
+    },
+    [sortState.sort],
+  )
+  const sortedNavigationAnchorRows = useMemo(
+    () => orderNavigationRows(navigationSessions),
+    [navigationSessions, orderNavigationRows],
+  )
+  const navigableRowKeys = useMemo(
+    () => new Set(navigableRows.map(sessionNavigationRowKey)),
+    [navigableRows],
+  )
+  const sortedNavigableRows = useMemo(
+    () =>
+      sortedNavigationAnchorRows.filter((row) =>
+        navigableRowKeys.has(sessionNavigationRowKey(row)),
+      ),
+    [navigableRowKeys, sortedNavigationAnchorRows],
+  )
   const sortedNavigableSessions = useMemo(
-    () => sortInboxSessionsByCategory(navigableSessions, sortState.sort),
-    [navigableSessions, sortState.sort],
+    () => orderSessionsForNavigation(navigableSessions),
+    [navigableSessions, orderSessionsForNavigation],
   )
   const setSort = useCallback((sort: InboxSort) => {
     const storageAvailable = writeInboxSort(undefined, sort)
@@ -67,6 +136,8 @@ export function useInboxSort({
     sort: sortState.sort,
     storageAvailable: sortState.storageAvailable,
     navigableSessions: sortedNavigableSessions,
+    navigationRows: sortedNavigableRows,
+    navigationAnchorRows: sortedNavigationAnchorRows,
     setSort,
   }
 }

@@ -9,7 +9,7 @@ import { formatMessageTime } from '#components/message-time'
 import { NEW_SESSION_DRAFT_STORAGE_KEY } from '#new-session-draft'
 import { readSavedInboxViews } from '#saved-inbox-views'
 import { useSessionHistory } from '#session-history'
-import type { Session, SessionsResponse } from '#types'
+import type { Session, SessionsResponse, UntilDoneTarget } from '#types'
 
 const capturedFeed = vi.hoisted(() => ({
   onSessions: null as
@@ -9474,6 +9474,608 @@ it('skips collapsed Later sessions during keyboard navigation', () => {
     defaultPrevented: true,
     laterRowsVisible: false,
   })
+})
+
+it('keeps j and k on visible sessions when a wait group is folded', () => {
+  const target = {
+    id: 'https://example.test/fixture-org/repo/pull/24',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/fixture-org/repo/pull/24',
+    title: 'Update the retry policy',
+    url: 'https://example.test/fixture-org/repo/pull/24',
+    state: 'waiting',
+  } as const
+  const waitingSession = (id: string, title: string): Session => ({
+    ...session(id, title, 'later'),
+    untilDone: { waiting: true, targets: [target] },
+  })
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-needs-action', 'Needs action session'),
+      session('session-timed-later', 'Timed Later session', 'later'),
+      waitingSession('session-group-first', 'First grouped session'),
+      waitingSession('session-group-second', 'Second grouped session'),
+      session('session-waiting', 'Waiting session', 'waiting'),
+      session('session-in-progress', 'In-progress session', 'in_progress'),
+      session('session-done', 'Done session', 'done'),
+    ],
+  })
+  clickButton('.later-collapsed-row')
+  clickButton('[data-session-row].category-needs_action')
+  const needsAction = readSelectedTitle()
+
+  const selectedTitles = () => {
+    act(() => {
+      dispatchKey(window, 'j')
+    })
+    const first = readSelectedTitle()
+    act(() => {
+      dispatchKey(window, 'j')
+    })
+    const second = readSelectedTitle()
+    act(() => {
+      dispatchKey(window, 'j')
+    })
+    const timed = readSelectedTitle()
+    return [first, second, timed]
+  }
+  const beforeFold = selectedTitles()
+  act(() => {
+    dispatchKey(window, 'k')
+  })
+  const selectedBeforeFold = readSelectedTitle()
+  clickButton('.later-group-toggle')
+  const selectedAfterFold = readSelectedTitle()
+  act(() => {
+    dispatchKey(window, 'k')
+  })
+  const afterFoldBackward = readSelectedTitle()
+  act(() => {
+    dispatchKey(window, 'j')
+  })
+  const afterFoldForward = readSelectedTitle()
+  const afterFoldSequence = [afterFoldForward]
+  for (let index = 0; index < 3; index += 1) {
+    act(() => {
+      dispatchKey(window, 'j')
+    })
+    afterFoldSequence.push(readSelectedTitle())
+  }
+
+  const snapshot = () => ({
+    needsAction,
+    beforeFold,
+    selectedBeforeFold,
+    selectedAfterFold,
+    afterFoldBackward,
+    afterFoldSequence,
+    visibleTitles: Array.from(
+      container.querySelectorAll(
+        '.later-group .session-title, .later-session-list .session-title',
+      ),
+      (title) => title.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    needsAction: 'Needs action session',
+    beforeFold: [
+      'First grouped session',
+      'Second grouped session',
+      'Timed Later session',
+    ],
+    selectedBeforeFold: 'Second grouped session',
+    selectedAfterFold: null,
+    afterFoldBackward: 'Needs action session',
+    afterFoldSequence: [
+      'Timed Later session',
+      'Waiting session',
+      'In-progress session',
+      'Done session',
+    ],
+    visibleTitles: ['Timed Later session'],
+  })
+})
+
+it('navigates a multi-target session once while any of its groups is open', () => {
+  const pullRequest = {
+    id: 'https://example.test/fixture-org/repo/pull/25',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/fixture-org/repo/pull/25',
+    title: 'Update the retry policy',
+    url: 'https://example.test/fixture-org/repo/pull/25',
+    state: 'waiting',
+  } as const
+  const issue = {
+    id: 'https://example.test/fixture-org/repo/issues/26',
+    kind: 'github_issue',
+    reference: 'https://example.test/fixture-org/repo/issues/26',
+    title: 'Document delivery behavior',
+    url: 'https://example.test/fixture-org/repo/issues/26',
+    state: 'waiting',
+  } as const
+  const waitingSession = (
+    id: string,
+    title: string,
+    targets: UntilDoneTarget[],
+  ): Session => ({
+    ...session(id, title, 'later'),
+    untilDone: { waiting: true, targets },
+  })
+
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-needs-action', 'Needs action session'),
+      waitingSession('session-pull-request-only', 'Pull request session', [
+        pullRequest,
+      ]),
+      waitingSession('session-two-targets', 'Multi-target session', [
+        pullRequest,
+        issue,
+      ]),
+      session('session-timed-later', 'Timed Later session', 'later'),
+    ],
+  })
+  clickButton('.later-collapsed-row')
+  clickButton('.later-group-toggle')
+  clickButton('[data-session-row].category-needs_action')
+
+  act(() => {
+    dispatchKey(window, 'j')
+  })
+  const first = readSelectedTitle()
+  act(() => {
+    dispatchKey(window, 'j')
+  })
+  const second = readSelectedTitle()
+
+  const snapshot = () => ({
+    first,
+    second,
+    groups: Array.from(container.querySelectorAll('.later-group'), (group) => ({
+      label: group.getAttribute('aria-label'),
+      open: group.getAttribute('data-open'),
+      sessions: Array.from(
+        group.querySelectorAll('.session-title'),
+        (title) => title.textContent,
+      ),
+    })),
+  })
+
+  expect(snapshot()).toEqual({
+    first: 'Multi-target session',
+    second: 'Timed Later session',
+    groups: [
+      {
+        label: 'Waiting for PR #25',
+        open: 'false',
+        sessions: [],
+      },
+      {
+        label: 'Waiting for issue #26',
+        open: 'true',
+        sessions: ['Multi-target session'],
+      },
+    ],
+  })
+})
+
+it('skips a mixed-state wait when its only waiting group is folded', () => {
+  const targets: UntilDoneTarget[] = [
+    {
+      id: 'https://example.test/fixture-org/repo/pull/27',
+      kind: 'github_pull_request',
+      reference: 'https://example.test/fixture-org/repo/pull/27',
+      title: 'Update the fictional retry policy',
+      url: 'https://example.test/fixture-org/repo/pull/27',
+      state: 'resolved',
+    },
+    {
+      id: 'https://example.test/fixture-org/repo/issues/28',
+      kind: 'github_issue',
+      reference: 'https://example.test/fixture-org/repo/issues/28',
+      title: 'Document the fictional behavior',
+      url: 'https://example.test/fixture-org/repo/issues/28',
+      state: 'waiting',
+    },
+  ]
+  const mixedWaitSession: Session = {
+    ...session('session-mixed-wait', 'Mixed-state wait session', 'later'),
+    untilDone: { waiting: true, targets },
+  }
+
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-needs-action', 'Needs action session'),
+      mixedWaitSession,
+      session('session-in-progress', 'In-progress session', 'in_progress'),
+    ],
+  })
+  clickButton('.later-collapsed-row')
+  clickButton('.later-group-toggle')
+  clickButton('[data-session-row].category-needs_action')
+
+  act(() => {
+    dispatchKey(window, 'j')
+  })
+
+  const snapshot = () => ({
+    selectedTitle: readSelectedTitle(),
+    group: Array.from(container.querySelectorAll('.later-group'), (group) => ({
+      label: group.getAttribute('aria-label'),
+      open: group.getAttribute('data-open'),
+      sessionTitles: Array.from(
+        group.querySelectorAll('.session-title'),
+        (title) => title.textContent,
+      ),
+    })),
+  })
+
+  expect(snapshot()).toEqual({
+    selectedTitle: 'In-progress session',
+    group: [
+      {
+        label: 'Waiting for issue #28',
+        open: 'false',
+        sessionTitles: [],
+      },
+    ],
+  })
+})
+
+it('navigates duplicate Later rows by group and keeps the selected occurrence', () => {
+  const pullRequest: UntilDoneTarget = {
+    id: 'https://example.test/fixture-org/repo/pull/31',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/fixture-org/repo/pull/31',
+    title: 'Update the fictional retry policy',
+    url: 'https://example.test/fixture-org/repo/pull/31',
+    state: 'waiting',
+  }
+  const issue: UntilDoneTarget = {
+    id: 'https://example.test/fixture-org/repo/issues/32',
+    kind: 'github_issue',
+    reference: 'https://example.test/fixture-org/repo/issues/32',
+    title: 'Document the fictional retry policy',
+    url: 'https://example.test/fixture-org/repo/issues/32',
+    state: 'waiting',
+  }
+  const waitingSession = (
+    id: string,
+    title: string,
+    targets: UntilDoneTarget[],
+  ): Session => ({
+    ...session(id, title, 'later'),
+    untilDone: { waiting: true, targets },
+  })
+
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-needs-action', 'Needs action session'),
+      waitingSession('session-multi-target', 'Multi-target session', [
+        pullRequest,
+        issue,
+      ]),
+      waitingSession('session-pull-request', 'Pull request session', [
+        pullRequest,
+      ]),
+      waitingSession('session-issue', 'Issue session', [issue]),
+    ],
+  })
+  clickButton('.later-collapsed-row')
+  clickButton('[data-session-row].category-needs_action')
+
+  const selectedOccurrence = () => {
+    const selectedRow = container.querySelector<HTMLButtonElement>(
+      '[data-session-row][aria-current="true"]',
+    )
+    return {
+      title: selectedRow?.querySelector('.session-title')?.textContent ?? null,
+      group:
+        selectedRow?.closest('.later-group')?.getAttribute('aria-label') ??
+        null,
+      selectedRowCount: container.querySelectorAll(
+        '[data-session-row][aria-current="true"]',
+      ).length,
+    }
+  }
+  const sequence: ReturnType<typeof selectedOccurrence>[] = []
+  for (let index = 0; index < 4; index += 1) {
+    act(() => {
+      dispatchKey(window, 'j')
+    })
+    sequence.push(selectedOccurrence())
+  }
+
+  const issueGroup = container.querySelector<HTMLElement>(
+    '.later-group[aria-label="Waiting for issue #32"]',
+  )
+  const multiTargetRow = Array.from(
+    issueGroup?.querySelectorAll<HTMLButtonElement>('[data-session-row]') ?? [],
+  ).find(
+    (row) =>
+      row.querySelector('.session-title')?.textContent ===
+      'Multi-target session',
+  )
+  if (multiTargetRow === undefined) {
+    throw new Error('The duplicate session row in the issue group is missing')
+  }
+  act(() => {
+    multiTargetRow.click()
+  })
+  const clickedOccurrence = selectedOccurrence()
+  act(() => {
+    dispatchKey(window, 'j')
+  })
+  const afterClickedRow = selectedOccurrence()
+  act(() => {
+    dispatchKey(window, 'k')
+  })
+  const afterBackward = selectedOccurrence()
+
+  const snapshot = () => ({
+    sequence,
+    clickedOccurrence,
+    afterClickedRow,
+    afterBackward,
+  })
+  expect(snapshot()).toEqual({
+    sequence: [
+      {
+        title: 'Multi-target session',
+        group: 'Waiting for PR #31',
+        selectedRowCount: 1,
+      },
+      {
+        title: 'Pull request session',
+        group: 'Waiting for PR #31',
+        selectedRowCount: 1,
+      },
+      {
+        title: 'Multi-target session',
+        group: 'Waiting for issue #32',
+        selectedRowCount: 1,
+      },
+      {
+        title: 'Issue session',
+        group: 'Waiting for issue #32',
+        selectedRowCount: 1,
+      },
+    ],
+    clickedOccurrence: {
+      title: 'Multi-target session',
+      group: 'Waiting for issue #32',
+      selectedRowCount: 1,
+    },
+    afterClickedRow: {
+      title: 'Issue session',
+      group: 'Waiting for issue #32',
+      selectedRowCount: 1,
+    },
+    afterBackward: {
+      title: 'Multi-target session',
+      group: 'Waiting for issue #32',
+      selectedRowCount: 1,
+    },
+  })
+})
+
+it('scrolls the chosen Later occurrence when duplicate rows have the same session id', () => {
+  const pullRequest: UntilDoneTarget = {
+    id: 'https://example.test/fixture-org/repo/pull/34',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/fixture-org/repo/pull/34',
+    title: 'Update the fictional retry policy',
+    url: 'https://example.test/fixture-org/repo/pull/34',
+    state: 'waiting',
+  }
+  const issue: UntilDoneTarget = {
+    id: 'https://example.test/fixture-org/repo/issues/35',
+    kind: 'github_issue',
+    reference: 'https://example.test/fixture-org/repo/issues/35',
+    title: 'Document the fictional retry policy',
+    url: 'https://example.test/fixture-org/repo/issues/35',
+    state: 'waiting',
+  }
+  const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      {
+        ...session('session-duplicate-row', 'Duplicate row session', 'later'),
+        untilDone: { waiting: true, targets: [pullRequest, issue] },
+      },
+    ],
+  })
+  clickButton('.later-collapsed-row')
+  const pullRequestRow = container.querySelector<HTMLButtonElement>(
+    '.later-group[aria-label="Waiting for PR #34"] [data-session-row]',
+  )
+  if (pullRequestRow === null) {
+    throw new Error('The pull request group row is missing')
+  }
+  act(() => {
+    pullRequestRow.click()
+  })
+  scrollIntoView.mockClear()
+  act(() => {
+    dispatchKey(window, 'j')
+  })
+
+  const snapshot = () => ({
+    selectedGroup:
+      container
+        .querySelector('[data-session-row][aria-current="true"]')
+        ?.closest('.later-group')
+        ?.getAttribute('aria-label') ?? null,
+    scrollTargets: scrollIntoView.mock.contexts.map((target) =>
+      target instanceof HTMLElement
+        ? (target.closest('.later-group')?.getAttribute('aria-label') ?? null)
+        : null,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    selectedGroup: 'Waiting for issue #35',
+    scrollTargets: ['Waiting for issue #35'],
+  })
+})
+
+it('keeps a folded duplicate row as the keyboard anchor', () => {
+  const targetA: UntilDoneTarget = {
+    id: 'https://example.test/fixture-org/repo/pull/41',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/fixture-org/repo/pull/41',
+    title: 'Update the fictional retry policy',
+    url: 'https://example.test/fixture-org/repo/pull/41',
+    state: 'waiting',
+  }
+  const targetB: UntilDoneTarget = {
+    id: 'https://example.test/fixture-org/repo/pull/42',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/fixture-org/repo/pull/42',
+    title: 'Document the fictional retry policy',
+    url: 'https://example.test/fixture-org/repo/pull/42',
+    state: 'waiting',
+  }
+  const targetC: UntilDoneTarget = {
+    id: 'https://example.test/fixture-org/repo/pull/43',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/fixture-org/repo/pull/43',
+    title: 'Review the fictional retry policy',
+    url: 'https://example.test/fixture-org/repo/pull/43',
+    state: 'waiting',
+  }
+  const targetD: UntilDoneTarget = {
+    id: 'https://example.test/fixture-org/repo/pull/44',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/fixture-org/repo/pull/44',
+    title: 'Publish the fictional retry policy',
+    url: 'https://example.test/fixture-org/repo/pull/44',
+    state: 'waiting',
+  }
+  const waitingSession = (
+    id: string,
+    title: string,
+    waitTargets: UntilDoneTarget[],
+  ): Session => ({
+    ...session(id, title, 'later'),
+    untilDone: { waiting: true, targets: waitTargets },
+  })
+
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      waitingSession('session-group-a', 'Group A session', [targetA]),
+      waitingSession('session-group-c', 'Group C session', [targetC]),
+      waitingSession('session-duplicate-anchor', 'Duplicate anchor session', [
+        targetA,
+        targetB,
+      ]),
+      waitingSession('session-group-d', 'Group D session', [targetD]),
+    ],
+  })
+  clickButton('.later-collapsed-row')
+  clickButton(
+    '.later-group[aria-label="Waiting for PR #42"] [data-session-row]',
+  )
+  clickButton(
+    '.later-group[aria-label="Waiting for PR #41"] .later-group-toggle',
+  )
+  clickButton(
+    '.later-group[aria-label="Waiting for PR #42"] .later-group-toggle',
+  )
+
+  act(() => {
+    dispatchKey(window, 'j')
+  })
+
+  const snapshot = () => {
+    const selectedRow = container.querySelector<HTMLButtonElement>(
+      '[data-session-row][aria-current="true"]',
+    )
+    return {
+      title: selectedRow?.querySelector('.session-title')?.textContent ?? null,
+      group:
+        selectedRow?.closest('.later-group')?.getAttribute('aria-label') ??
+        null,
+      selectedRowCount: container.querySelectorAll(
+        '[data-session-row][aria-current="true"]',
+      ).length,
+    }
+  }
+  expect(snapshot()).toEqual({
+    title: 'Group D session',
+    group: 'Waiting for PR #44',
+    selectedRowCount: 1,
+  })
+})
+
+it('clears a folded Later group after its last session resumes', () => {
+  const target: UntilDoneTarget = {
+    id: 'https://example.test/fixture-org/repo/pull/33',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/fixture-org/repo/pull/33',
+    title: 'Update the fictional retry policy',
+    url: 'https://example.test/fixture-org/repo/pull/33',
+    state: 'waiting',
+  }
+  const waitingSession: Session = {
+    ...session('session-waiting-for-target', 'Waiting for target', 'later'),
+    untilDone: { waiting: true, targets: [target] },
+  }
+
+  renderApp()
+  publishSessions({ revision: 1, sessions: [waitingSession] })
+  clickButton('.later-collapsed-row')
+  clickButton('.later-group-toggle')
+  publishSessions({
+    revision: 2,
+    sessions: [
+      {
+        ...session(
+          'session-waiting-for-target',
+          'Resumed session',
+          'in_progress',
+        ),
+        untilDone: { waiting: false, targets: [] },
+      },
+    ],
+  })
+  publishSessions({
+    revision: 3,
+    sessions: [
+      {
+        ...session('session-new-waiter', 'New waiter', 'later'),
+        untilDone: { waiting: true, targets: [target] },
+      },
+    ],
+  })
+
+  const snapshot = () =>
+    Array.from(container.querySelectorAll('.later-group'), (group) => ({
+      label: group.getAttribute('aria-label'),
+      open: group.getAttribute('data-open'),
+      sessions: Array.from(
+        group.querySelectorAll('.session-title'),
+        (title) => title.textContent,
+      ),
+    }))
+  expect(snapshot()).toEqual([
+    {
+      label: 'Waiting for PR #33',
+      open: 'true',
+      sessions: ['New waiter'],
+    },
+  ])
 })
 
 it('closes Later when its target session disappears', async () => {

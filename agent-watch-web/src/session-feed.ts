@@ -129,6 +129,8 @@ function isSession(value: unknown): value is Session {
     (value['untilDone'] === undefined || isUntilDone(value['untilDone'])) &&
     (value['untilDoneResult'] === undefined ||
       isUntilDoneResult(value['untilDoneResult'])) &&
+    (value['untilDoneNeedsAction'] === undefined ||
+      typeof value['untilDoneNeedsAction'] === 'boolean') &&
     (value['workType'] === undefined ||
       value['workType'] === null ||
       typeof value['workType'] === 'string') &&

@@ -235,6 +235,8 @@ struct SessionView {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     web_uis: Vec<WebUiRegistration>,
     later_until: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "is_false")]
+    until_done_needs_action: bool,
     #[serde(flatten)]
     until_done: SessionUntilDoneView,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -875,6 +877,7 @@ async fn list_sessions<S: SessionSource>(
                 is_waiting_for_crit_review,
                 web_uis,
                 later_until: state.and_then(|state| state.later_until),
+                until_done_needs_action: until_done_state.needs_action,
                 until_done: SessionUntilDoneView::new(
                     state,
                     &task_metadata.blockers,
@@ -1921,6 +1924,7 @@ mod tests {
         );
         expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
         expected["sessions"][0]["unread"] = serde_json::json!(false);
+        expected["sessions"][0]["untilDoneNeedsAction"] = serde_json::json!(true);
         expected["sessions"][0]["untilDoneResult"] = serde_json::json!({
             "outcome": "failed",
             "taskId": "task-id",

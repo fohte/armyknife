@@ -16,6 +16,8 @@ import type { Session } from '#types'
 export const InboxSessionListItem = memo(function InboxSessionListItem({
   session,
   selectedId,
+  selectedGroupId = null,
+  rowGroupId = null,
   onSelect,
   isMobile,
   onLater,
@@ -26,7 +28,9 @@ export const InboxSessionListItem = memo(function InboxSessionListItem({
 }: {
   session: Session
   selectedId: string | null
-  onSelect: (id: string) => void
+  selectedGroupId?: string | null
+  rowGroupId?: string | null
+  onSelect: (id: string, groupId?: string | null) => void
   isMobile: boolean
   onLater?: ((id: string) => void) | undefined
   onCloseSession?: ((id: string) => void) | undefined
@@ -34,6 +38,7 @@ export const InboxSessionListItem = memo(function InboxSessionListItem({
   defaultSwiped?: boolean
   defaultDragOffset?: number
 }) {
+  const selected = session.id === selectedId && rowGroupId === selectedGroupId
   const showLaterAction = onLater !== undefined
   const showCloseAction =
     onCloseSession !== undefined && session.category !== 'done'
@@ -209,7 +214,7 @@ export const InboxSessionListItem = memo(function InboxSessionListItem({
       <Button
         type="button"
         variant="plain"
-        className={`session-row cursor-pointer category-${session.category}${session.id === selectedId ? ' is-selected' : ''}`}
+        className={`session-row cursor-pointer category-${session.category}${selected ? ' is-selected' : ''}`}
         data-session-row=""
         onContextMenu={(event) => {
           if (!canShowActions || onOpenActions === undefined) return
@@ -234,13 +239,13 @@ export const InboxSessionListItem = memo(function InboxSessionListItem({
             ? { transform: `translateX(${String(dragOffset)}px)` }
             : undefined
         }
-        aria-current={session.id === selectedId ? 'true' : undefined}
+        aria-current={selected ? 'true' : undefined}
         onClick={() => {
           if (suppressClick.current) {
             suppressClick.current = false
             return
           }
-          onSelect(session.id)
+          onSelect(session.id, rowGroupId)
         }}
       >
         <SessionRow session={session} density="full" isMobile={isMobile} />
