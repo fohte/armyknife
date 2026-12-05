@@ -1,8 +1,7 @@
-use std::fs::File;
 use std::io::{self, Read, Write};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::process::{Child, ExitStatus, Stdio};
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Stdio};
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -10,37 +9,17 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use indoc::formatdoc;
 
+mod supervisor;
+
 use super::super::{bg_tasks, window_status};
-use super::auto::{AutoWorkerArgs, Stream, WorkerMessage, write_worker_message};
+use super::auto::{
+    AutoWorkerArgs, POST_EXIT_OUTPUT_GRACE, Stream, WorkerMessage, write_worker_message,
+};
 use super::{auto, output, worker};
 use crate::commands::agent::bg::undelivered;
 use crate::commands::agent::peer::notify;
 use crate::shared::{command, sanitize::strip_angle_brackets};
-
-const FOREGROUND_OUTPUT_DRAIN_WINDOW: Duration = Duration::from_millis(50);
-
-enum Event {
-    Chunk {
-        stream: Stream,
-        bytes: Vec<u8>,
-    },
-    Eof,
-    ReadError {
-        stream: Stream,
-        message: String,
-    },
-    Exited {
-        status: std::io::Result<ExitStatus>,
-        elapsed: Duration,
-        exited_at: Instant,
-    },
-    Control(std::io::Result<u8>),
-}
-
-trait WorkerEffects {
-    fn register_task(&mut self, args: &AutoWorkerArgs, command_pid: u32) -> Result<()>;
-    fn complete_task(&mut self, args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]);
-}
+use supervisor::{Event, WorkerEffects};
 
 struct ProductionEffects;
 
@@ -71,6 +50,10 @@ pub fn run(args: &AutoWorkerArgs) -> Result<()> {
         }
     };
     let log_available = log.is_some();
+    let mut protocol = io::stdout().lock();
+    // A disconnect before this acknowledgement must mean that no shell was spawned.
+    write_worker_message(&mut protocol, &WorkerMessage::Started)
+        .context("failed to report auto worker startup")?;
     let mut command = command::new("/bin/sh");
     command
         .arg("-c")
@@ -79,7 +62,23 @@ pub fn run(args: &AutoWorkerArgs) -> Result<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
-    let mut child = command.spawn().context("failed to start shell command")?;
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            let message = error.to_string();
+            if let Err(protocol_error) =
+                write_worker_message(&mut protocol, &WorkerMessage::StartFailed(message))
+            {
+                tracing::warn!(
+                    event = "agent.bg_auto.start_failure_report_failed",
+                    session = %args.session,
+                    task = %args.task_id,
+                    error = %protocol_error,
+                );
+            }
+            return Err(error).context("failed to start shell command");
+        }
+    };
     let command_pid = child.id();
     let stdout = child
         .stdout
@@ -97,15 +96,15 @@ pub fn run(args: &AutoWorkerArgs) -> Result<()> {
     spawn_control_reader(sender);
     let mut effects = ProductionEffects;
 
-    supervise(
+    supervisor::run(
         args,
         command_pid,
         receiver,
         log,
         log_available,
         exit_state,
-        &mut io::stdout().lock(),
-        FOREGROUND_OUTPUT_DRAIN_WINDOW,
+        &mut protocol,
+        POST_EXIT_OUTPUT_GRACE,
         &mut effects,
     )
 }
@@ -160,7 +159,7 @@ fn spawn_waiter(
         let elapsed = started.elapsed();
         let code = status
             .as_ref()
-            .map(|status| exit_code(*status))
+            .map(|status| supervisor::exit_code(*status))
             .unwrap_or(1);
         *exit_state
             .lock()
@@ -191,238 +190,6 @@ fn spawn_control_reader(sender: SyncSender<Event>) {
             }
         }
     }));
-}
-
-fn supervise(
-    args: &AutoWorkerArgs,
-    command_pid: u32,
-    receiver: Receiver<Event>,
-    mut log: Option<File>,
-    log_available: bool,
-    exit_state: Arc<Mutex<Option<(i32, Duration)>>>,
-    protocol: &mut impl Write,
-    output_drain_window: Duration,
-    effects: &mut impl WorkerEffects,
-) -> Result<()> {
-    let mut status = None;
-    let mut eof_count = 0;
-    let mut handed_off = false;
-    let mut finish_requested = false;
-    let mut exited_at = None;
-    let mut log_incomplete = Vec::new();
-    if let Err(error) = write_worker_message(protocol, &WorkerMessage::Started) {
-        tracing::info!(
-            event = "agent.bg_auto.parent_disconnected",
-            session = %args.session,
-            task = %args.task_id,
-            error = %error,
-        );
-    }
-
-    loop {
-        let event = if (finish_requested || handed_off)
-            && let Some(exited_at) = exited_at
-        {
-            match receiver.recv_timeout(output_drain_window.saturating_sub(exited_at.elapsed())) {
-                Ok(event) => event,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if let Some(code) = status {
-                        if handed_off {
-                            log_incomplete
-                                .push("output pipes remained open after command exit".to_owned());
-                            effects.complete_task(args, code, &log_incomplete);
-                        } else {
-                            let _ = write_worker_message(
-                                protocol,
-                                &WorkerMessage::ForegroundResult(code),
-                            );
-                        }
-                        return Ok(());
-                    }
-                    continue;
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    anyhow::bail!("background command event stream closed");
-                }
-            }
-        } else {
-            receiver
-                .recv()
-                .context("background command event stream closed")?
-        };
-        match event {
-            Event::Chunk { stream, bytes } => {
-                if let Some(log) = log.as_mut()
-                    && let Err(error) = log.write_all(&bytes)
-                {
-                    log_incomplete.push("log write failed".to_owned());
-                    tracing::warn!(
-                        event = "agent.bg_auto.log_write_failed",
-                        session = %args.session,
-                        task = %args.task_id,
-                        error = %error,
-                    );
-                }
-                if !handed_off
-                    && let Err(error) =
-                        write_worker_message(protocol, &WorkerMessage::Chunk { stream, bytes })
-                {
-                    tracing::info!(
-                        event = "agent.bg_auto.parent_disconnected",
-                        session = %args.session,
-                        task = %args.task_id,
-                        error = %error,
-                    );
-                }
-            }
-            Event::Eof => eof_count += 1,
-            Event::ReadError { stream, message } => {
-                let label = stream_name(stream);
-                log_incomplete.push(format!("{label} read failed"));
-                tracing::warn!(
-                    event = "agent.bg_auto.pipe_read_failed",
-                    session = %args.session,
-                    task = %args.task_id,
-                    stream = label,
-                    error = %message,
-                );
-                if !handed_off {
-                    let _ = write_worker_message(
-                        protocol,
-                        &WorkerMessage::ReadError { stream, message },
-                    );
-                }
-            }
-            Event::Exited {
-                status: child_status,
-                elapsed,
-                exited_at: command_exited_at,
-            } => {
-                let code = match child_status {
-                    Ok(status) => exit_code(status),
-                    Err(error) => {
-                        tracing::warn!(
-                            event = "agent.bg_auto.wait_failed",
-                            session = %args.session,
-                            task = %args.task_id,
-                            error = %error,
-                        );
-                        log_incomplete.push("exit status unavailable".to_owned());
-                        1
-                    }
-                };
-                status = Some(code);
-                exited_at = Some(command_exited_at);
-                if !handed_off
-                    && !finish_requested
-                    && let Err(error) =
-                        write_worker_message(protocol, &WorkerMessage::Exited { code, elapsed })
-                {
-                    tracing::info!(
-                        event = "agent.bg_auto.parent_disconnected",
-                        session = %args.session,
-                        task = %args.task_id,
-                        error = %error,
-                    );
-                }
-            }
-            Event::Control(Ok(1)) if !handed_off && !finish_requested => {
-                let completed_early = exit_state
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .is_some_and(|(_, elapsed)| elapsed <= auto::FOREGROUND_WINDOW);
-                if completed_early {
-                    let _ = write_worker_message(
-                        protocol,
-                        &WorkerMessage::HandoffRejected(
-                            "command finished before the handoff deadline".to_owned(),
-                        ),
-                    );
-                } else {
-                    accept_handoff(
-                        args,
-                        command_pid,
-                        log_available,
-                        &mut handed_off,
-                        &mut log_incomplete,
-                        effects,
-                        protocol,
-                    );
-                }
-            }
-            Event::Control(Ok(2)) if !handed_off => finish_requested = true,
-            Event::Control(Err(_)) if !handed_off && !finish_requested => {
-                accept_handoff(
-                    args,
-                    command_pid,
-                    log_available,
-                    &mut handed_off,
-                    &mut log_incomplete,
-                    effects,
-                    protocol,
-                );
-            }
-            Event::Control(Err(_)) => {}
-            Event::Control(Ok(_)) => {
-                anyhow::bail!("unknown command from auto wrapper");
-            }
-        }
-
-        if let Some(code) = status {
-            let output_drained = eof_count >= 2;
-            let drain_window_elapsed =
-                exited_at.is_some_and(|exited_at| exited_at.elapsed() >= output_drain_window);
-            if handed_off && (output_drained || drain_window_elapsed) {
-                if !output_drained {
-                    log_incomplete.push("output pipes remained open after command exit".to_owned());
-                }
-                effects.complete_task(args, code, &log_incomplete);
-                return Ok(());
-            }
-            if !handed_off && finish_requested && (output_drained || drain_window_elapsed) {
-                let _ = write_worker_message(protocol, &WorkerMessage::ForegroundResult(code));
-                return Ok(());
-            }
-        }
-    }
-}
-
-fn accept_handoff(
-    args: &AutoWorkerArgs,
-    command_pid: u32,
-    log_available: bool,
-    handed_off: &mut bool,
-    log_incomplete: &mut Vec<String>,
-    effects: &mut impl WorkerEffects,
-    protocol: &mut impl Write,
-) {
-    if !log_available {
-        log_incomplete.push("combined log unavailable".to_owned());
-        let _ = write_worker_message(
-            protocol,
-            &WorkerMessage::HandoffRejected("combined log unavailable".to_owned()),
-        );
-        return;
-    }
-    match effects.register_task(args, command_pid) {
-        Ok(()) => {
-            *handed_off = true;
-            let _ = write_worker_message(protocol, &WorkerMessage::HandoffAccepted { command_pid });
-        }
-        Err(error) => {
-            log_incomplete.push("background registration failed".to_owned());
-            tracing::warn!(
-                event = "agent.bg_auto.register_failed",
-                session = %args.session,
-                task = %args.task_id,
-                error = %format!("{error:#}"),
-            );
-            let _ = write_worker_message(
-                protocol,
-                &WorkerMessage::HandoffRejected(format!("{error:#}")),
-            );
-        }
-    }
 }
 
 fn register_task(args: &AutoWorkerArgs, command_pid: u32) -> Result<()> {
@@ -488,337 +255,5 @@ fn notify_completion(args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]
             task = %args.task_id,
             error = %format!("{error:#}"),
         ),
-    }
-}
-
-fn stream_name(stream: Stream) -> &'static str {
-    match stream {
-        Stream::Stdout => "stdout",
-        Stream::Stderr => "stderr",
-    }
-}
-
-fn exit_code(status: ExitStatus) -> i32 {
-    status
-        .code()
-        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
-}
-
-#[cfg(test)]
-mod tests {
-    use std::path::PathBuf;
-    use std::sync::mpsc::Sender;
-
-    use rstest::{fixture, rstest};
-
-    use super::*;
-
-    #[derive(Debug, Default, PartialEq, Eq)]
-    struct RecordingEffects {
-        registered_tasks: Vec<(String, u32)>,
-        completed_tasks: Vec<(String, i32, Vec<String>)>,
-    }
-
-    impl WorkerEffects for RecordingEffects {
-        fn register_task(&mut self, args: &AutoWorkerArgs, command_pid: u32) -> Result<()> {
-            self.registered_tasks
-                .push((args.session.clone(), command_pid));
-            Ok(())
-        }
-
-        fn complete_task(&mut self, args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]) {
-            self.completed_tasks
-                .push((args.session.clone(), code, log_incomplete.to_vec()));
-        }
-    }
-
-    #[fixture]
-    fn worker_args() -> AutoWorkerArgs {
-        AutoWorkerArgs {
-            session: "fixture-session".to_owned(),
-            task_id: "fixture-task".to_owned(),
-            log_file: PathBuf::from("/fixture/combined.log"),
-            command: "fixture command".to_owned(),
-        }
-    }
-
-    #[fixture]
-    fn recording_effects() -> RecordingEffects {
-        RecordingEffects::default()
-    }
-
-    #[fixture]
-    fn log_file() -> File {
-        tempfile::tempfile().expect("temporary log file is available")
-    }
-
-    fn event_queue(events: impl IntoIterator<Item = Event>) -> (Receiver<Event>, Sender<Event>) {
-        let (sender, receiver) = mpsc::channel();
-        for event in events {
-            sender.send(event).expect("event receiver is available");
-        }
-        (receiver, sender)
-    }
-
-    fn run_supervise(
-        args: &AutoWorkerArgs,
-        events: impl IntoIterator<Item = Event>,
-        completed_early: Option<(i32, Duration)>,
-        log: Option<File>,
-        log_available: bool,
-        output_drain_window: Duration,
-        effects: &mut RecordingEffects,
-    ) -> Vec<u8> {
-        let (receiver, _sender) = event_queue(events);
-        let mut protocol = Vec::new();
-        supervise(
-            args,
-            42,
-            receiver,
-            log,
-            log_available,
-            Arc::new(Mutex::new(completed_early)),
-            &mut protocol,
-            output_drain_window,
-            effects,
-        )
-        .expect("worker supervision succeeds");
-        protocol
-    }
-
-    fn exit_event(code: i32, elapsed: Duration) -> Event {
-        Event::Exited {
-            status: Ok(ExitStatus::from_raw(code << 8)),
-            elapsed,
-            exited_at: Instant::now(),
-        }
-    }
-
-    fn encoded_messages(messages: &[WorkerMessage]) -> Vec<u8> {
-        let mut protocol = Vec::new();
-        for message in messages {
-            write_worker_message(&mut protocol, message).expect("worker message encodes");
-        }
-        protocol
-    }
-
-    #[rstest]
-    fn rejects_handoff_when_the_command_finished_early(
-        worker_args: AutoWorkerArgs,
-        mut recording_effects: RecordingEffects,
-    ) {
-        let protocol = run_supervise(
-            &worker_args,
-            [
-                Event::Control(Ok(1)),
-                Event::Control(Ok(2)),
-                exit_event(0, Duration::from_secs(1)),
-                Event::Eof,
-                Event::Eof,
-            ],
-            Some((0, Duration::from_secs(1))),
-            None,
-            false,
-            FOREGROUND_OUTPUT_DRAIN_WINDOW,
-            &mut recording_effects,
-        );
-
-        assert_eq!(
-            (protocol, recording_effects),
-            (
-                encoded_messages(&[
-                    WorkerMessage::Started,
-                    WorkerMessage::HandoffRejected(
-                        "command finished before the handoff deadline".to_owned(),
-                    ),
-                    WorkerMessage::ForegroundResult(0),
-                ]),
-                RecordingEffects::default(),
-            ),
-        );
-    }
-
-    #[rstest]
-    fn hands_off_when_the_parent_disconnects(
-        worker_args: AutoWorkerArgs,
-        log_file: File,
-        mut recording_effects: RecordingEffects,
-    ) {
-        let protocol = run_supervise(
-            &worker_args,
-            [
-                Event::Control(Err(io::Error::from(io::ErrorKind::BrokenPipe))),
-                exit_event(0, Duration::from_secs(9)),
-                Event::Eof,
-                Event::Eof,
-            ],
-            None,
-            Some(log_file),
-            true,
-            FOREGROUND_OUTPUT_DRAIN_WINDOW,
-            &mut recording_effects,
-        );
-
-        assert_eq!(
-            (protocol, recording_effects),
-            (
-                encoded_messages(&[
-                    WorkerMessage::Started,
-                    WorkerMessage::HandoffAccepted { command_pid: 42 },
-                ]),
-                RecordingEffects {
-                    registered_tasks: vec![("fixture-session".to_owned(), 42)],
-                    completed_tasks: vec![("fixture-session".to_owned(), 0, Vec::new())],
-                },
-            ),
-        );
-    }
-
-    #[rstest]
-    fn returns_the_foreground_result_after_finish(
-        worker_args: AutoWorkerArgs,
-        mut recording_effects: RecordingEffects,
-    ) {
-        let protocol = run_supervise(
-            &worker_args,
-            [
-                Event::Control(Ok(2)),
-                exit_event(13, Duration::from_secs(2)),
-                Event::Chunk {
-                    stream: Stream::Stdout,
-                    bytes: b"trailing bytes".to_vec(),
-                },
-                Event::Eof,
-                Event::Eof,
-            ],
-            None,
-            None,
-            false,
-            FOREGROUND_OUTPUT_DRAIN_WINDOW,
-            &mut recording_effects,
-        );
-
-        assert_eq!(
-            (protocol, recording_effects),
-            (
-                encoded_messages(&[
-                    WorkerMessage::Started,
-                    WorkerMessage::Chunk {
-                        stream: Stream::Stdout,
-                        bytes: b"trailing bytes".to_vec(),
-                    },
-                    WorkerMessage::ForegroundResult(13),
-                ]),
-                RecordingEffects::default(),
-            ),
-        );
-    }
-
-    #[rstest]
-    fn disconnect_after_finish_does_not_register_a_background_task(
-        worker_args: AutoWorkerArgs,
-        mut recording_effects: RecordingEffects,
-    ) {
-        let protocol = run_supervise(
-            &worker_args,
-            [
-                Event::Control(Ok(2)),
-                Event::Control(Err(io::Error::from(io::ErrorKind::BrokenPipe))),
-                exit_event(0, Duration::from_secs(2)),
-            ],
-            None,
-            None,
-            false,
-            Duration::ZERO,
-            &mut recording_effects,
-        );
-
-        assert_eq!(
-            (protocol, recording_effects),
-            (
-                encoded_messages(&[WorkerMessage::Started, WorkerMessage::ForegroundResult(0),]),
-                RecordingEffects::default(),
-            ),
-        );
-    }
-
-    #[rstest]
-    fn completes_a_handed_off_task_after_the_output_drain_window(
-        worker_args: AutoWorkerArgs,
-        log_file: File,
-        mut recording_effects: RecordingEffects,
-    ) {
-        let protocol = run_supervise(
-            &worker_args,
-            [
-                Event::Control(Err(io::Error::from(io::ErrorKind::BrokenPipe))),
-                exit_event(23, Duration::from_secs(9)),
-            ],
-            None,
-            Some(log_file),
-            true,
-            Duration::ZERO,
-            &mut recording_effects,
-        );
-
-        assert_eq!(
-            (protocol, recording_effects),
-            (
-                encoded_messages(&[
-                    WorkerMessage::Started,
-                    WorkerMessage::HandoffAccepted { command_pid: 42 },
-                ]),
-                RecordingEffects {
-                    registered_tasks: vec![("fixture-session".to_owned(), 42)],
-                    completed_tasks: vec![(
-                        "fixture-session".to_owned(),
-                        23,
-                        vec!["output pipes remained open after command exit".to_owned()],
-                    )],
-                },
-            ),
-        );
-    }
-
-    #[rstest]
-    fn returns_after_the_output_drain_window_without_pipe_eof(
-        worker_args: AutoWorkerArgs,
-        mut recording_effects: RecordingEffects,
-    ) {
-        let protocol = run_supervise(
-            &worker_args,
-            [
-                exit_event(17, Duration::from_secs(2)),
-                Event::Chunk {
-                    stream: Stream::Stdout,
-                    bytes: b"last bytes".to_vec(),
-                },
-                Event::Control(Ok(2)),
-            ],
-            None,
-            None,
-            false,
-            Duration::ZERO,
-            &mut recording_effects,
-        );
-
-        assert_eq!(
-            (protocol, recording_effects),
-            (
-                encoded_messages(&[
-                    WorkerMessage::Started,
-                    WorkerMessage::Exited {
-                        code: 17,
-                        elapsed: Duration::from_secs(2),
-                    },
-                    WorkerMessage::Chunk {
-                        stream: Stream::Stdout,
-                        bytes: b"last bytes".to_vec(),
-                    },
-                    WorkerMessage::ForegroundResult(17),
-                ]),
-                RecordingEffects::default(),
-            ),
-        );
     }
 }
