@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-#[cfg(test)]
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs;
@@ -12,7 +11,7 @@ use chrono::{DateTime, Utc};
 use super::error::CcError;
 #[cfg(test)]
 use super::types::Engine;
-use super::types::{Session, SessionStatus};
+use super::types::{Session, SessionStatus, TMUX_SESSION_OPTION, TMUX_SESSION_OPTION_LEGACY};
 use crate::infra::tmux;
 use crate::shared::cache;
 
@@ -1059,6 +1058,13 @@ pub fn cleanup_stale_sessions() -> Result<bool> {
     cleanup_stale_sessions_by_socket_with_storage(
         &sessions_dir()?,
         tmux::list_all_pane_ids_for_socket,
+        |socket_path| {
+            tmux::list_all_pane_process_info_for_socket(
+                socket_path,
+                TMUX_SESSION_OPTION,
+                TMUX_SESSION_OPTION_LEGACY,
+            )
+        },
         cwd_exists,
         storage_root.as_deref(),
     )
@@ -1070,21 +1076,38 @@ where
     F: FnMut(Option<&str>) -> tmux::Result<HashSet<String>>,
     G: Fn(&Path) -> bool,
 {
-    cleanup_stale_sessions_by_socket_with_storage(dir, list_panes, cwd_exists, None)
+    cleanup_stale_sessions_by_socket_with_storage(
+        dir,
+        list_panes,
+        |_| {
+            Err(tmux::TmuxError::Internal(
+                "pane process lookup is unavailable in this test helper".to_string(),
+            ))
+        },
+        cwd_exists,
+        None,
+    )
 }
 
-fn cleanup_stale_sessions_by_socket_with_storage<F, G>(
+fn cleanup_stale_sessions_by_socket_with_storage<F, P, G>(
     dir: &Path,
     list_panes: F,
+    list_pane_process_info: P,
     cwd_exists: G,
     storage_root: Option<&Path>,
 ) -> Result<bool>
 where
     F: FnMut(Option<&str>) -> tmux::Result<HashSet<String>>,
+    P: FnMut(Option<&str>) -> tmux::Result<Vec<tmux::PaneProcessInfo>>,
     G: Fn(&Path) -> bool,
 {
     let cache = RefCell::new(tmux::PaneLiveness::default());
     let list_panes = RefCell::new(list_panes);
+    let pane_session_cache = RefCell::new(HashMap::<
+        Option<String>,
+        Option<HashMap<String, Option<String>>>,
+    >::new());
+    let list_pane_process_info = RefCell::new(list_pane_process_info);
     let is_pane_alive = |info: &super::types::TmuxInfo| {
         cache
             .borrow_mut()
@@ -1095,12 +1118,39 @@ where
             .borrow()
             .is_alive(info.socket_path.as_deref(), &info.pane_id)
     };
-    cleanup_stale_sessions_in_with_archive_and_storage(
+    let is_pane_session = |info: &super::types::TmuxInfo, session_id: &str| {
+        let socket_path = info.socket_path.clone();
+        if !pane_session_cache.borrow().contains_key(&socket_path) {
+            let panes = (list_pane_process_info.borrow_mut())(socket_path.as_deref())
+                .map(|panes| {
+                    panes
+                        .into_iter()
+                        .map(|pane| (pane.pane_id, pane.session_id))
+                        .collect()
+                })
+                .ok();
+            pane_session_cache
+                .borrow_mut()
+                .insert(socket_path.clone(), panes);
+        }
+        pane_session_cache
+            .borrow()
+            .get(&socket_path)
+            .and_then(Option::as_ref)
+            .map(|panes| {
+                panes
+                    .get(&info.pane_id)
+                    .is_some_and(|pane_session_id| pane_session_id.as_deref() == Some(session_id))
+            })
+    };
+    archive::cleanup_stale_sessions_in_with_archive_at_storage_and_pane_session(
         dir,
-        is_pane_alive,
-        cwd_exists,
-        crate::commands::agent::codex_steer::archive_thread,
         storage_root,
+        is_pane_alive,
+        is_pane_session,
+        cwd_exists,
+        Utc::now(),
+        crate::commands::agent::codex_steer::archive_thread,
     )
 }
 
@@ -2802,6 +2852,92 @@ mod tests {
                         (Some("/tmp/armyknife-test/unavailable".to_string()), 1),
                     ]),
                 ),
+            );
+        }
+
+        #[derive(Debug)]
+        struct PausedPaneOwnershipCase {
+            pane_is_listed: bool,
+            query_succeeds: bool,
+            pane_session_id: Option<&'static str>,
+            expected_removed: bool,
+        }
+
+        #[rstest]
+        #[case::same_session_pane(PausedPaneOwnershipCase {
+            pane_is_listed: true,
+            query_succeeds: true,
+            pane_session_id: Some("paused-session"),
+            expected_removed: false,
+        })]
+        #[case::reused_pane_id(PausedPaneOwnershipCase {
+            pane_is_listed: true,
+            query_succeeds: true,
+            pane_session_id: Some("different-session"),
+            expected_removed: true,
+        })]
+        #[case::pane_missing(PausedPaneOwnershipCase {
+            pane_is_listed: false,
+            query_succeeds: true,
+            pane_session_id: None,
+            expected_removed: true,
+        })]
+        #[case::tmux_query_unavailable(PausedPaneOwnershipCase {
+            pane_is_listed: true,
+            query_succeeds: false,
+            pane_session_id: None,
+            expected_removed: false,
+        })]
+        fn cleanup_uses_pane_session_option_before_collecting_expired_paused_sessions(
+            temp_session_dir: TempSessionDir,
+            #[case] case: PausedPaneOwnershipCase,
+        ) {
+            let session_id = "paused-session";
+            let mut session = create_test_session(session_id);
+            session.status = SessionStatus::Paused;
+            session.updated_at = Utc::now() - TimeDelta::days(ENDED_SESSION_RETENTION_DAYS + 1);
+            session.tmux_info = Some(TmuxInfo {
+                session_name: "fixture-session".to_string(),
+                window_name: "fixture-window".to_string(),
+                window_index: 0,
+                pane_id: "%99".to_string(),
+                socket_path: None,
+            });
+            let path = session_record_in(&temp_session_dir.sessions_path, session_id)
+                .expect("session path should be valid");
+            save_session_to(&temp_session_dir.sessions_path, &session)
+                .expect("session should save");
+
+            let (changed, is_stored) = {
+                let changed = cleanup_stale_sessions_by_socket_with_storage(
+                    &temp_session_dir.sessions_path,
+                    |_| Ok(HashSet::from(["%99".to_string()])),
+                    |_| {
+                        if !case.query_succeeds {
+                            return Err(tmux::TmuxError::Internal(
+                                "fixture server unavailable".to_string(),
+                            ));
+                        }
+                        Ok(if case.pane_is_listed {
+                            vec![tmux::PaneProcessInfo {
+                                pane_id: "%99".to_string(),
+                                pane_pid: 1,
+                                session_id: case.pane_session_id.map(str::to_owned),
+                            }]
+                        } else {
+                            Vec::new()
+                        })
+                    },
+                    mock_cwd_always_exists,
+                    None,
+                )
+                .expect("cleanup should tolerate a server query failure");
+                (changed, path.is_stored())
+            };
+
+            assert_eq!(
+                (changed, is_stored),
+                (case.expected_removed, !case.expected_removed)
             );
         }
     }

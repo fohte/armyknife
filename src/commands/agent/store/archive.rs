@@ -119,10 +119,37 @@ where
     G: Fn(&Path) -> bool,
     A: FnMut(&str) -> anyhow::Result<()>,
 {
+    cleanup_stale_sessions_in_with_archive_at_storage_and_pane_session(
+        dir,
+        storage_root,
+        is_pane_alive,
+        |_| Some(false),
+        cwd_exists,
+        now,
+        archive_codex_thread,
+    )
+}
+
+pub(super) fn cleanup_stale_sessions_in_with_archive_at_storage_and_pane_session<F, P, G, A>(
+    dir: &Path,
+    storage_root: Option<&Path>,
+    is_pane_alive: F,
+    is_pane_session: P,
+    cwd_exists: G,
+    now: DateTime<Utc>,
+    archive_codex_thread: A,
+) -> Result<bool>
+where
+    F: Fn(&TmuxInfo) -> Option<bool>,
+    P: Fn(&TmuxInfo, &str) -> Option<bool>,
+    G: Fn(&Path) -> bool,
+    A: FnMut(&str) -> anyhow::Result<()>,
+{
     cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup(
         dir,
         storage_root,
         is_pane_alive,
+        is_pane_session,
         cwd_exists,
         now,
         archive_codex_thread,
@@ -130,10 +157,11 @@ where
     )
 }
 
-fn cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup<F, G, A, C>(
+fn cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup<F, P, G, A, C>(
     dir: &Path,
     storage_root: Option<&Path>,
     is_pane_alive: F,
+    is_pane_session: P,
     cwd_exists: G,
     now: DateTime<Utc>,
     mut archive_codex_thread: A,
@@ -141,6 +169,7 @@ fn cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup<F, G, A, C
 ) -> Result<bool>
 where
     F: Fn(&TmuxInfo) -> Option<bool>,
+    P: Fn(&TmuxInfo, &str) -> Option<bool>,
     G: Fn(&Path) -> bool,
     A: FnMut(&str) -> anyhow::Result<()>,
     C: FnMut(&Session, &Path) -> anyhow::Result<()>,
@@ -153,9 +182,9 @@ where
     let sessions = super::database::all_sessions(dir)?;
     let uncollectable_session_ancestors = if sessions
         .iter()
-        .any(|session| is_collectable(session, now, retention))
+        .any(|session| is_collectable(session, now, retention, &is_pane_session))
     {
-        uncollectable_session_ancestors(&sessions, now, retention)
+        uncollectable_session_ancestors(&sessions, now, retention, &is_pane_session)
     } else {
         HashSet::new()
     };
@@ -163,7 +192,7 @@ where
 
     for session in &sessions {
         let session_id = session.session_id.as_str();
-        if is_collectable(session, now, retention) {
+        if is_collectable(session, now, retention, &is_pane_session) {
             if !uncollectable_session_ancestors.contains(session_id) {
                 changed_any |= collect_expired_session(
                     dir,
@@ -171,6 +200,7 @@ where
                     session_id,
                     now,
                     retention,
+                    &is_pane_session,
                     &mut archive_codex_thread,
                     &mut stop_expired_crit_daemons,
                 );
@@ -178,12 +208,16 @@ where
             continue;
         }
 
-        let stale_pane = session.status != SessionStatus::Ended
+        let preserve_paused_pane = paused_pane_is_owned_or_unknown(session, &is_pane_session);
+        let stale_pane = !preserve_paused_pane
+            && session.status != SessionStatus::Ended
             && session
                 .tmux_info
                 .as_ref()
                 .is_some_and(|info| is_pane_alive(info) == Some(false));
-        let orphaned = session.status != SessionStatus::Ended && !cwd_exists(&session.cwd);
+        let orphaned = !preserve_paused_pane
+            && session.status != SessionStatus::Ended
+            && !cwd_exists(&session.cwd);
 
         if (stale_pane || orphaned)
             && archive_stale_session(dir, session_id, session, stale_pane, now, &cwd_exists)
@@ -200,10 +234,11 @@ fn uncollectable_session_ancestors(
     sessions: &[Session],
     now: DateTime<Utc>,
     retention: TimeDelta,
+    is_pane_session: &impl Fn(&TmuxInfo, &str) -> Option<bool>,
 ) -> HashSet<&str> {
     sessions
         .iter()
-        .filter(|session| !is_collectable(session, now, retention))
+        .filter(|session| !is_collectable(session, now, retention, is_pane_session))
         .flat_map(|session| session.ancestor_session_ids.iter().map(String::as_str))
         .collect()
 }
@@ -214,6 +249,7 @@ fn collect_expired_session<A, C>(
     session_id: &str,
     now: DateTime<Utc>,
     retention: TimeDelta,
+    is_pane_session: &impl Fn(&TmuxInfo, &str) -> Option<bool>,
     archive_codex_thread: &mut A,
     stop_expired_crit_daemons: &mut C,
 ) -> bool
@@ -234,7 +270,7 @@ where
     else {
         return false;
     };
-    if !is_collectable(&current, now, retention) {
+    if !is_collectable(&current, now, retention, is_pane_session) {
         return false;
     }
 
@@ -272,7 +308,9 @@ where
                 return false;
             }
         };
-        if current_snapshot != snapshot || !is_collectable(&current, now, retention) {
+        if current_snapshot != snapshot
+            || !is_collectable(&current, now, retention, is_pane_session)
+        {
             return false;
         }
         session_lock
@@ -399,12 +437,37 @@ fn warn_cleanup_entry_failure(session_id: &str, operation: &str, error: &impl st
     );
 }
 
-fn is_collectable(session: &Session, now: DateTime<Utc>, retention: TimeDelta) -> bool {
-    if session.archived_at.is_some() {
+fn is_collectable(
+    session: &Session,
+    now: DateTime<Utc>,
+    retention: TimeDelta,
+    is_pane_session: &impl Fn(&TmuxInfo, &str) -> Option<bool>,
+) -> bool {
+    if paused_pane_is_owned_or_unknown(session, is_pane_session) {
+        false
+    } else if session.archived_at.is_some() {
         is_expired_archive(session, now, retention)
-    } else {
+    } else if session.status == SessionStatus::Ended {
         is_expired_ended(session, now, retention)
+    } else if session.status == SessionStatus::Paused && now - session.updated_at > retention {
+        session
+            .tmux_info
+            .as_ref()
+            .is_none_or(|info| is_pane_session(info, &session.session_id) == Some(false))
+    } else {
+        false
     }
+}
+
+fn paused_pane_is_owned_or_unknown(
+    session: &Session,
+    is_pane_session: &impl Fn(&TmuxInfo, &str) -> Option<bool>,
+) -> bool {
+    session.status == SessionStatus::Paused
+        && session
+            .tmux_info
+            .as_ref()
+            .is_some_and(|info| is_pane_session(info, &session.session_id) != Some(false))
 }
 
 fn is_expired_archive(session: &Session, now: DateTime<Utc>, retention: TimeDelta) -> bool {
@@ -415,8 +478,7 @@ fn is_expired_archive(session: &Session, now: DateTime<Utc>, retention: TimeDelt
 }
 
 fn is_expired_ended(session: &Session, now: DateTime<Utc>, retention: TimeDelta) -> bool {
-    matches!(session.status, SessionStatus::Ended | SessionStatus::Paused)
-        && now - session.updated_at > retention
+    session.status == SessionStatus::Ended && now - session.updated_at > retention
 }
 
 #[cfg(test)]
@@ -603,6 +665,7 @@ mod tests {
                 &test_session_dir.sessions_dir,
                 None,
                 |_| Some(case.pane_is_alive),
+                |_, _| Some(false),
                 |_| case.cwd_exists,
                 now,
                 |_| Ok(()),
@@ -622,6 +685,159 @@ mod tests {
                 })],
             ),
         );
+    }
+
+    #[rstest]
+    #[case::pane_belongs_to_session(Some(true), false)]
+    #[case::pane_is_missing_or_reused(Some(false), true)]
+    #[case::tmux_state_is_unknown(None, false)]
+    fn expired_paused_session_is_collected_only_without_its_pane(
+        test_session_dir: TestSessionDir,
+        #[case] pane_belongs_to_session: Option<bool>,
+        #[case] expected_removed: bool,
+    ) {
+        let now = Utc::now();
+        let session_id = "paused-session";
+        let mut session = make_session(session_id, Engine::Claude);
+        session.status = SessionStatus::Paused;
+        session.updated_at = now - TimeDelta::days(super::super::ENDED_SESSION_RETENTION_DAYS + 1);
+        super::super::save_session_to(&test_session_dir.sessions_dir, &session)
+            .expect("session save should succeed");
+
+        let changed = cleanup_stale_sessions_in_with_archive_at_storage_and_pane_session(
+            &test_session_dir.sessions_dir,
+            None,
+            |_| Some(true),
+            |_, _| pane_belongs_to_session,
+            |_| true,
+            now,
+            |_| Ok(()),
+        )
+        .expect("session cleanup should succeed");
+
+        let session_ids = super::super::database::all_sessions(&test_session_dir.sessions_dir)
+            .expect("sessions should load")
+            .into_iter()
+            .map(|session| session.session_id)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            (changed, session_ids),
+            (
+                expected_removed,
+                if expected_removed {
+                    Vec::new()
+                } else {
+                    vec![session_id.to_string()]
+                },
+            ),
+        );
+    }
+
+    #[rstest]
+    fn expired_ancestor_remains_while_paused_descendant_has_its_pane(
+        test_session_dir: TestSessionDir,
+    ) {
+        let now = Utc::now();
+        let mut ancestor = make_session("expired-ancestor", Engine::Claude);
+        ancestor.status = SessionStatus::Ended;
+        ancestor.updated_at = now - TimeDelta::days(super::super::ENDED_SESSION_RETENTION_DAYS + 1);
+        super::super::save_session_to(&test_session_dir.sessions_dir, &ancestor)
+            .expect("ancestor should save");
+
+        let mut descendant = make_session("paused-descendant", Engine::Claude);
+        descendant.status = SessionStatus::Paused;
+        descendant.updated_at =
+            now - TimeDelta::days(super::super::ENDED_SESSION_RETENTION_DAYS + 1);
+        descendant.ancestor_session_ids = vec![ancestor.session_id.clone()];
+        super::super::save_session_to(&test_session_dir.sessions_dir, &descendant)
+            .expect("descendant should save");
+
+        let changed = cleanup_stale_sessions_in_with_archive_at_storage_and_pane_session(
+            &test_session_dir.sessions_dir,
+            None,
+            |_| Some(true),
+            |_, session_id| Some(session_id == descendant.session_id.as_str()),
+            |_| true,
+            now,
+            |_| Ok(()),
+        )
+        .expect("session cleanup should succeed");
+        let session_ids = super::super::database::all_sessions(&test_session_dir.sessions_dir)
+            .expect("sessions should load")
+            .into_iter()
+            .map(|session| session.session_id)
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            (changed, session_ids),
+            (false, vec![ancestor.session_id, descendant.session_id],),
+        );
+    }
+
+    #[rstest]
+    fn expired_ended_session_is_collected_even_when_its_pane_matches(
+        test_session_dir: TestSessionDir,
+    ) {
+        let now = Utc::now();
+        let session_id = "ended-session";
+        let mut session = make_session(session_id, Engine::Claude);
+        session.status = SessionStatus::Ended;
+        session.updated_at = now - TimeDelta::days(super::super::ENDED_SESSION_RETENTION_DAYS + 1);
+        super::super::save_session_to(&test_session_dir.sessions_dir, &session)
+            .expect("session save should succeed");
+
+        let changed = cleanup_stale_sessions_in_with_archive_at_storage_and_pane_session(
+            &test_session_dir.sessions_dir,
+            None,
+            |_| Some(true),
+            |_, _| Some(true),
+            |_| true,
+            now,
+            |_| Ok(()),
+        )
+        .expect("session cleanup should succeed");
+        let session_ids = super::super::database::all_sessions(&test_session_dir.sessions_dir)
+            .expect("sessions should load")
+            .into_iter()
+            .map(|session| session.session_id)
+            .collect::<Vec<_>>();
+
+        assert_eq!((changed, session_ids), (true, Vec::<String>::new()));
+    }
+
+    #[rstest]
+    #[case::pane_matches(Some(true), Some(true))]
+    #[case::pane_query_failed(None, Some(false))]
+    fn paused_pane_prevents_archiving_for_a_missing_working_directory(
+        test_session_dir: TestSessionDir,
+        #[case] pane_belongs_to_session: Option<bool>,
+        #[case] pane_is_alive: Option<bool>,
+    ) {
+        let now = Utc::now();
+        let session_id = "paused-session";
+        let mut session = make_session(session_id, Engine::Claude);
+        session.status = SessionStatus::Paused;
+        session.updated_at = now;
+        super::super::save_session_to(&test_session_dir.sessions_dir, &session)
+            .expect("session save should succeed");
+
+        let changed = cleanup_stale_sessions_in_with_archive_at_storage_and_pane_session(
+            &test_session_dir.sessions_dir,
+            None,
+            |_| pane_is_alive,
+            |_, _| pane_belongs_to_session,
+            |_| false,
+            now,
+            |_| Ok(()),
+        )
+        .expect("session cleanup should succeed");
+        let archived_at =
+            super::super::load_session_from(&test_session_dir.sessions_dir, session_id)
+                .expect("session lookup should succeed")
+                .expect("session should remain stored")
+                .archived_at;
+
+        assert_eq!((changed, archived_at), (false, None));
     }
 
     #[rstest]
@@ -843,6 +1059,7 @@ mod tests {
                 &test_session_dir.sessions_dir,
                 None,
                 |_| None,
+                |_, _| Some(false),
                 |_| true,
                 now,
                 &mut archive_codex_thread,

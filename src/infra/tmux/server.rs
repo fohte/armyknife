@@ -172,7 +172,25 @@ pub(crate) fn list_all_pane_process_info_for_socket(
     legacy_option: &str,
 ) -> Result<Vec<PaneProcessInfo>> {
     let format = format!("#{{pane_id}}\t#{{pane_pid}}\t#{{{option}}}\t#{{{legacy_option}}}");
-    let output = run_tmux_output_for_socket(socket_path, &["list-panes", "-a", "-F", &format])?;
+    pane_process_info_from_query(run_tmux_output_for_socket(
+        socket_path,
+        &["list-panes", "-a", "-F", &format],
+    ))
+}
+
+fn pane_process_info_from_query(query: Result<String>) -> Result<Vec<PaneProcessInfo>> {
+    let output = match query {
+        Ok(output) => output,
+        Err(TmuxError::CommandFailed(error))
+            if error
+                .stderr
+                .as_deref()
+                .is_some_and(|stderr| stderr.trim_start().starts_with("no server running on ")) =>
+        {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(error),
+    };
     output
         .lines()
         .map(parse_pane_process_info_line)
@@ -518,6 +536,21 @@ mod tests {
         assert_eq!(
             pane_ids_from_query(query, socket_path).expect("there are no live panes"),
             HashSet::new(),
+        );
+    }
+
+    #[rstest]
+    #[case::stopped_server(Err(TmuxError::CommandFailed(CommandFailedError {
+        command: "tmux".to_string(),
+        args: vec!["list-panes".to_string()],
+        message: "command exited with non-zero status".to_string(),
+        stderr: Some("no server running on /fixture/tmux.sock".to_string()),
+    })))]
+    #[case::empty_listing(Ok(String::new()))]
+    fn pane_process_info_treats_a_stopped_server_as_no_panes(#[case] query: Result<String>) {
+        assert_eq!(
+            pane_process_info_from_query(query).expect("stopped server should have no panes"),
+            Vec::new(),
         );
     }
 
