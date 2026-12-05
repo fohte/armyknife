@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1118](https://github.com/fohte/armyknife/compare/v0.1.1117...v0.1.1118) (2026-12-05)
+
+
+### Bug Fixes
+
+* **agent:** prevent automatic resumes on restore ([#2721](https://github.com/fohte/armyknife/issues/2721)) ([ae03731](https://github.com/fohte/armyknife/commit/ae037319b2242b52f1d3464039d93103425a97a8))
+
 ## [0.1.1117](https://github.com/fohte/armyknife/compare/v0.1.1116...v0.1.1117) (2026-12-05)
 
 
