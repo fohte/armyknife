@@ -153,32 +153,15 @@ pub fn run(args: &HookArgs) -> Result<()> {
         .as_ref()
         .map(|tool_input| tool_input.raw.clone());
     let result = process_hook_event(event, input)?;
-    if event == HookEvent::PreToolUse {
-        let forwarded = match delegated_question::notify_if_question_forwarded(
-            event,
-            args.engine,
-            &session_id,
-            tool_name.as_deref(),
-            tool_input.as_ref(),
-            &store::sessions_dir()?,
-            || config::load_config().map(|config| config.agent),
-            |recipient, message| {
-                super::peer::notify::notify(recipient, message, Some(&session_id), None).map(|_| ())
-            },
-        ) {
-            Ok(forwarded) => forwarded,
-            Err(error) => {
-                tracing::warn!(
-                    event = "agent.delegated_question.routing_failed",
-                    session = %session_id,
-                    error = %format!("{error:#}"),
-                );
-                false
-            }
-        };
-        if delegated_question::write_deny_if_forwarded(forwarded, io::stdout().lock())? {
-            return Ok(());
-        }
+    if delegated_question::handle_pre_tool_use(
+        event,
+        args.engine,
+        &session_id,
+        tool_name.as_deref(),
+        tool_input.as_ref(),
+        io::stdout().lock(),
+    ) {
+        return Ok(());
     }
     if event == HookEvent::SessionStart {
         tmux_cleanup_hooks::configure_for_session_start(&session_id);

@@ -5,9 +5,10 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 use super::super::delegated_request_notification;
+use super::super::peer::notify;
 use super::super::store;
 use super::super::types::{Engine, HookEvent};
-use crate::shared::config::AgentConfig;
+use crate::shared::config::{self, AgentConfig};
 
 const FORWARDED_REASON: &str =
     "The question was forwarded to the parent. Wait for the parent's response, then end this turn.";
@@ -41,6 +42,85 @@ pub(super) fn notify_if_question_forwarded(
     )
 }
 
+pub(super) fn handle_pre_tool_use(
+    event: HookEvent,
+    engine: Engine,
+    session_id: &str,
+    tool_name: Option<&str>,
+    tool_input: Option<&Value>,
+    output: impl Write,
+) -> bool {
+    if !is_question_tool(event, engine, tool_name) || tool_input.is_none() {
+        return false;
+    }
+    let sessions_dir = match store::sessions_dir() {
+        Ok(sessions_dir) => sessions_dir,
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.delegated_question.session_directory_failed",
+                session = %session_id,
+                error = %format!("{error:#}"),
+            );
+            return false;
+        }
+    };
+    handle_pre_tool_use_with(
+        event,
+        engine,
+        session_id,
+        tool_name,
+        tool_input,
+        &sessions_dir,
+        || config::load_config().map(|config| config.agent),
+        |recipient, message| notify::notify(recipient, message, Some(session_id), None).map(|_| ()),
+        output,
+    )
+}
+
+fn handle_pre_tool_use_with(
+    event: HookEvent,
+    engine: Engine,
+    session_id: &str,
+    tool_name: Option<&str>,
+    tool_input: Option<&Value>,
+    sessions_dir: &Path,
+    load_config: impl FnOnce() -> Result<AgentConfig>,
+    send: impl FnMut(&str, &str) -> Result<()>,
+    output: impl Write,
+) -> bool {
+    let forwarded = match notify_if_question_forwarded(
+        event,
+        engine,
+        session_id,
+        tool_name,
+        tool_input,
+        sessions_dir,
+        load_config,
+        send,
+    ) {
+        Ok(forwarded) => forwarded,
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.delegated_question.routing_failed",
+                session = %session_id,
+                error = %format!("{error:#}"),
+            );
+            false
+        }
+    };
+    if !forwarded {
+        return false;
+    }
+    if let Err(error) = write_deny_response(output) {
+        tracing::warn!(
+            event = "agent.delegated_question.deny_response_failed",
+            session = %session_id,
+            error = %format!("{error:#}"),
+        );
+    }
+    true
+}
+
 fn is_question_tool(event: HookEvent, engine: Engine, tool_name: Option<&str>) -> bool {
     event == HookEvent::PreToolUse
         && matches!(
@@ -64,14 +144,6 @@ pub(super) fn write_deny_response(mut writer: impl Write) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn write_deny_if_forwarded(forwarded: bool, writer: impl Write) -> Result<bool> {
-    if !forwarded {
-        return Ok(false);
-    }
-    write_deny_response(writer)?;
-    Ok(true)
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -80,7 +152,7 @@ mod tests {
     use serde_json::{Value, json};
     use tempfile::TempDir;
 
-    use super::{is_question_tool, notify_if_question_forwarded, write_deny_if_forwarded};
+    use super::{handle_pre_tool_use_with, is_question_tool};
     use crate::commands::agent::store;
     use crate::commands::agent::types::{Engine, HookEvent};
     use crate::shared::config::AgentConfig;
@@ -169,7 +241,8 @@ mod tests {
         );
         let mut sent = Vec::new();
 
-        let forwarded = notify_if_question_forwarded(
+        let mut output = Vec::new();
+        let forwarded = handle_pre_tool_use_with(
             HookEvent::PreToolUse,
             engine,
             "child-session",
@@ -184,17 +257,13 @@ mod tests {
                 ));
                 Ok(())
             },
-        )
-        .expect("the delegated question should be routed");
+            &mut output,
+        );
 
-        let mut output = Vec::new();
-        let denied = write_deny_if_forwarded(forwarded, &mut output)
-            .expect("a forwarded question should write a deny response");
         assert_eq!(
             (
                 forwarded,
                 sent,
-                denied,
                 serde_json::from_slice::<Value>(&output).expect("deny response should be JSON"),
             ),
             (
@@ -206,7 +275,6 @@ mod tests {
                         "type": "question",
                     }),
                 )],
-                true,
                 json!({
                     "hookSpecificOutput": {
                         "hookEventName": "PreToolUse",
@@ -236,7 +304,8 @@ mod tests {
             &["parent-session"],
         );
 
-        let forwarded = notify_if_question_forwarded(
+        let mut output = Vec::new();
+        let forwarded = handle_pre_tool_use_with(
             HookEvent::PreToolUse,
             Engine::Claude,
             "child-session",
@@ -251,16 +320,46 @@ mod tests {
                     anyhow::bail!("parent delivery failed")
                 }
             },
-        )
-        .expect("unavailable forwarding should leave the hook unblocked");
+            &mut output,
+        );
 
+        assert_eq!((forwarded, output), (false, Vec::<u8>::new()));
+    }
+
+    #[rstest]
+    #[case::other_tool(HookEvent::PreToolUse, Engine::Claude, Some("Bash"))]
+    #[case::other_event(HookEvent::PostToolUse, Engine::Claude, Some("AskUserQuestion"))]
+    fn continues_without_deny_for_non_question_tool_hooks(
+        sessions_dir: TempDir,
+        #[case] event: HookEvent,
+        #[case] engine: Engine,
+        #[case] tool_name: Option<&str>,
+    ) {
+        let mut config_loaded = false;
+        let mut sent = false;
         let mut output = Vec::new();
-        let denied = write_deny_if_forwarded(forwarded, &mut output)
-            .expect("an unavailable question should continue without a response");
+
+        let handled = handle_pre_tool_use_with(
+            event,
+            engine,
+            "child-session",
+            tool_name,
+            Some(&json!({ "questions": [{ "question": "Continue?" }] })),
+            sessions_dir.path(),
+            || {
+                config_loaded = true;
+                Ok(config(Some("{request}")))
+            },
+            |_, _| {
+                sent = true;
+                Ok(())
+            },
+            &mut output,
+        );
 
         assert_eq!(
-            (forwarded, denied, output),
-            (false, false, Vec::<u8>::new())
+            (handled, config_loaded, sent, output),
+            (false, false, false, Vec::<u8>::new()),
         );
     }
 
@@ -270,7 +369,8 @@ mod tests {
         save_session(sessions_dir.path(), "main-session", "running", &[]);
         let mut sent = false;
 
-        let forwarded = notify_if_question_forwarded(
+        let mut output = Vec::new();
+        let forwarded = handle_pre_tool_use_with(
             HookEvent::PreToolUse,
             Engine::Claude,
             "main-session",
@@ -282,16 +382,50 @@ mod tests {
                 sent = true;
                 Ok(())
             },
-        )
-        .expect("a main session should continue normally");
-
-        let mut output = Vec::new();
-        let denied = write_deny_if_forwarded(forwarded, &mut output)
-            .expect("a main session should continue without a response");
-
-        assert_eq!(
-            (forwarded, sent, denied, output),
-            (false, false, false, Vec::<u8>::new())
+            &mut output,
         );
+
+        assert_eq!((forwarded, sent, output), (false, false, Vec::<u8>::new()));
+    }
+
+    #[rstest]
+    fn keeps_the_hook_handled_when_deny_output_fails(sessions_dir: TempDir) {
+        save_session(sessions_dir.path(), "parent-session", "paused", &[]);
+        save_session(
+            sessions_dir.path(),
+            "child-session",
+            "running",
+            &["parent-session"],
+        );
+        let mut sent = false;
+
+        let handled = handle_pre_tool_use_with(
+            HookEvent::PreToolUse,
+            Engine::Claude,
+            "child-session",
+            Some("AskUserQuestion"),
+            Some(&json!({ "questions": [{ "question": "Continue?" }] })),
+            sessions_dir.path(),
+            || Ok(config(Some("{request}"))),
+            |_, _| {
+                sent = true;
+                Ok(())
+            },
+            FailingWriter,
+        );
+
+        assert_eq!((handled, sent), (true, true));
+    }
+
+    struct FailingWriter;
+
+    impl std::io::Write for FailingWriter {
+        fn write(&mut self, _buffer: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("fixture writer failed"))
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::Error::other("fixture writer failed"))
+        }
     }
 }
