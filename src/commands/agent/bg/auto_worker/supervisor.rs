@@ -47,7 +47,7 @@ pub(super) fn run(
     let mut eof_count = 0;
     let mut handed_off = false;
     let mut finish_requested = false;
-    let mut exited_at = None;
+    let mut exited_at: Option<Instant> = None;
     let mut log_incomplete = Vec::new();
     loop {
         let event = if (finish_requested || handed_off)

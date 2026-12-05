@@ -2,13 +2,13 @@ use std::io::{self, Read, Write};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Stream {
+pub enum Stream {
     Stdout,
     Stderr,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum WorkerMessage {
+pub enum WorkerMessage {
     Started,
     StartFailed(String),
     Chunk { stream: Stream, bytes: Vec<u8> },
@@ -19,10 +19,7 @@ pub(super) enum WorkerMessage {
     ReadError { stream: Stream, message: String },
 }
 
-pub(super) fn write_worker_message(
-    writer: &mut impl Write,
-    message: &WorkerMessage,
-) -> io::Result<()> {
+pub fn write_worker_message(writer: &mut impl Write, message: &WorkerMessage) -> io::Result<()> {
     match message {
         WorkerMessage::Started => writer.write_all(&[7])?,
         WorkerMessage::StartFailed(message) => {
