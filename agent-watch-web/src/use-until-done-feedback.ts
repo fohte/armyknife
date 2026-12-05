@@ -24,12 +24,24 @@ type UseUntilDoneFeedbackOptions = {
   openSession: (sessionId: string) => void
 }
 
+type SeenUntilDoneResult = {
+  timestamp: string
+  occurredAt: number
+}
+
+type SkippedUntilDoneResult = {
+  timestamp: string
+  category: Session['category']
+  untilDoneNeedsAction: Session['untilDoneNeedsAction']
+}
+
 export function useUntilDoneFeedback({
   startAsyncAction,
   recordUntilDoneActions,
   openSession,
 }: UseUntilDoneFeedbackOptions) {
-  const seenResults = useRef(new Map<string, number>())
+  const seenResults = useRef(new Map<string, SeenUntilDoneResult>())
+  const skippedResults = useRef(new Map<string, SkippedUntilDoneResult>())
   const pageOpenedAt = useRef(Date.now())
   const openSessionRef = useRef(openSession)
   openSessionRef.current = openSession
@@ -43,19 +55,47 @@ export function useUntilDoneFeedback({
         const result = session.untilDoneResult
         if (result === undefined) continue
 
+        const previous = seenResults.current.get(session.id)
+        if (previous?.timestamp === result.occurredAt) continue
+        const skipped = skippedResults.current.get(session.id)
+        if (
+          result.outcome === 'failed' &&
+          skipped?.timestamp === result.occurredAt &&
+          skipped.category === session.category &&
+          skipped.untilDoneNeedsAction === session.untilDoneNeedsAction
+        ) {
+          continue
+        }
+
         const occurredAt = Date.parse(result.occurredAt)
         if (Number.isNaN(occurredAt)) continue
 
-        const previous = seenResults.current.get(session.id)
-        if (previous !== undefined && occurredAt <= previous) continue
+        if (previous !== undefined && occurredAt <= previous.occurredAt)
+          continue
         const receivedBeforePageOpen = occurredAt <= pageOpenedAt.current
         if (
           receivedBeforePageOpen &&
           !shouldShowUntilDoneResultPreview(result, session, Date.now())
         ) {
+          if (result.outcome === 'resumed') {
+            seenResults.current.set(session.id, {
+              timestamp: result.occurredAt,
+              occurredAt,
+            })
+          } else {
+            skippedResults.current.set(session.id, {
+              timestamp: result.occurredAt,
+              category: session.category,
+              untilDoneNeedsAction: session.untilDoneNeedsAction,
+            })
+          }
           continue
         }
-        seenResults.current.set(session.id, occurredAt)
+        seenResults.current.set(session.id, {
+          timestamp: result.occurredAt,
+          occurredAt,
+        })
+        skippedResults.current.delete(session.id)
 
         const untilDoneTarget = describeUntilDoneTargets(result)
         const record: UntilDoneActionRecord = {

@@ -341,6 +341,44 @@ it('does not record an old failed result after its session is handled', async ()
   expect(actual).toBe('0\n0')
 })
 
+it('does not record an expired resumed result at load', async () => {
+  await render(true, [
+    session(
+      result('resumed', new Date(Date.now() - 10 * 60_000).toISOString()),
+    ),
+  ])
+  await act(async () => {
+    container.querySelector('button')?.click()
+    await Promise.resolve()
+  })
+
+  const actual = `${String(container.querySelectorAll('.async-action-toast-stack .async-action-item').length)}\n${String(container.querySelectorAll('.async-action-activity-list .async-action-item').length)}`
+  expect(actual).toBe('0\n0')
+})
+
+it('records an old failed result when the session still needs action', async () => {
+  await render(true, [
+    {
+      ...session(
+        result(
+          'failed',
+          new Date(Date.now() - 60_000).toISOString(),
+          'The example request was closed without merging.',
+        ),
+      ),
+      category: 'needs_action',
+      untilDoneNeedsAction: true,
+    },
+  ])
+  await act(async () => {
+    container.querySelector('button')?.click()
+    await Promise.resolve()
+  })
+
+  const actual = `${String(container.querySelectorAll('.async-action-toast-stack .async-action-item').length)}\n${String(container.querySelectorAll('.async-action-activity-list .async-action-item').length)}`
+  expect(actual).toBe('0\n1')
+})
+
 it('opens the failed result in Activity from its Details action', async () => {
   await render(true, [session()])
   await render(true, [
