@@ -10,16 +10,26 @@ export function laterGroupId(target: UntilDoneTarget) {
   return target.id
 }
 
+function waitingTargetsForSession(session: Session) {
+  const wait = session.untilDone
+  if (wait?.waiting !== true) return []
+
+  const seenTargetIds = new Set<string>()
+  const targets: UntilDoneTarget[] = []
+  for (const target of wait.targets) {
+    if (target.state !== 'waiting' || seenTargetIds.has(target.id)) continue
+    seenTargetIds.add(target.id)
+    targets.push(target)
+  }
+  return targets
+}
+
 export function separateLaterSessions(sessions: readonly Session[]) {
   const groups = new Map<string, LaterGroupData>()
   const regularLater: Session[] = []
 
   for (const session of sessions) {
-    const wait = session.untilDone
-    const waitingTargets =
-      wait?.waiting === true
-        ? wait.targets.filter((target) => target.state === 'waiting')
-        : []
+    const waitingTargets = waitingTargetsForSession(session)
     if (waitingTargets.length === 0) {
       regularLater.push(session)
       continue
@@ -54,10 +64,5 @@ export function orderLaterSessionsForDisplay(sessions: readonly Session[]) {
 }
 
 export function laterSessionGroupIds(session: Session) {
-  const wait = session.untilDone
-  return wait?.waiting === true && wait.targets.length > 0
-    ? wait.targets
-        .filter((target) => target.state === 'waiting')
-        .map(laterGroupId)
-    : []
+  return waitingTargetsForSession(session).map(laterGroupId)
 }

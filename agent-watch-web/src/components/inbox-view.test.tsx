@@ -556,6 +556,54 @@ it('shows a multi-target session in each target-specific Later group', () => {
   ])
 })
 
+it('counts aliases of the same waiting target once in its Later group', () => {
+  const taskByNumber: UntilDoneTarget = {
+    id: 'fixture-task-42',
+    kind: 'tq_task',
+    reference: '42',
+    title: 'Set a retry limit',
+    url: null,
+    state: 'waiting',
+  }
+  const taskById: UntilDoneTarget = {
+    ...taskByNumber,
+    reference: '00000000-0000-4000-8000-000000000042',
+  }
+  renderInbox({
+    sessions: [
+      laterSessionWithWait(
+        'sample-aliased-task-wait',
+        'Review the retry limit',
+        [taskByNumber, taskById],
+      ),
+    ],
+  })
+
+  const snapshot = () =>
+    Array.from(container.querySelectorAll('.later-group'), (group) => ({
+      label: group.getAttribute('aria-label'),
+      targetCount: group.querySelectorAll('.later-group-item').length,
+      targetReference: group.querySelector('.later-group-reference')
+        ?.textContent,
+      sessionTitles: Array.from(
+        group.querySelectorAll('.session-title'),
+        (title) => title.textContent,
+      ),
+      sessionCount: group.querySelector('.later-group-session-count')
+        ?.textContent,
+    }))
+
+  expect(snapshot()).toEqual([
+    {
+      label: 'Waiting for tq #42',
+      targetCount: 1,
+      targetReference: 'tq #42',
+      sessionTitles: ['Review the retry limit'],
+      sessionCount: '1 session',
+    },
+  ])
+})
+
 it('disambiguates same-number pull requests from different repositories', () => {
   const firstPullRequest: UntilDoneTarget = {
     id: 'https://example.test/fixture-org/alpha/pull/12',

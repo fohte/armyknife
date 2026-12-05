@@ -9424,6 +9424,71 @@ it('navigates a multi-target session once while any of its groups is open', () =
   })
 })
 
+it('skips a mixed-state wait when its only waiting group is folded', () => {
+  const targets: UntilDoneTarget[] = [
+    {
+      id: 'https://example.test/fixture-org/repo/pull/27',
+      kind: 'github_pull_request',
+      reference: 'https://example.test/fixture-org/repo/pull/27',
+      title: 'Update the fictional retry policy',
+      url: 'https://example.test/fixture-org/repo/pull/27',
+      state: 'resolved',
+    },
+    {
+      id: 'https://example.test/fixture-org/repo/issues/28',
+      kind: 'github_issue',
+      reference: 'https://example.test/fixture-org/repo/issues/28',
+      title: 'Document the fictional behavior',
+      url: 'https://example.test/fixture-org/repo/issues/28',
+      state: 'waiting',
+    },
+  ]
+  const mixedWaitSession: Session = {
+    ...session('session-mixed-wait', 'Mixed-state wait session', 'later'),
+    untilDone: { waiting: true, targets },
+  }
+
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-needs-action', 'Needs action session'),
+      mixedWaitSession,
+      session('session-in-progress', 'In-progress session', 'in_progress'),
+    ],
+  })
+  clickButton('.later-collapsed-row')
+  clickButton('.later-group-toggle')
+  clickButton('[data-session-row].category-needs_action')
+
+  act(() => {
+    dispatchKey(window, 'j')
+  })
+
+  const snapshot = () => ({
+    selectedTitle: readSelectedTitle(),
+    group: Array.from(container.querySelectorAll('.later-group'), (group) => ({
+      label: group.getAttribute('aria-label'),
+      open: group.getAttribute('data-open'),
+      sessionTitles: Array.from(
+        group.querySelectorAll('.session-title'),
+        (title) => title.textContent,
+      ),
+    })),
+  })
+
+  expect(snapshot()).toEqual({
+    selectedTitle: 'In-progress session',
+    group: [
+      {
+        label: 'Waiting for issue #28',
+        open: 'false',
+        sessionTitles: [],
+      },
+    ],
+  })
+})
+
 it('closes Later when its target session disappears', async () => {
   const fetchMock = vi
     .fn<typeof fetch>()

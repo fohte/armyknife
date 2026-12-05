@@ -33,19 +33,6 @@ export function untilDoneTargetHref(target: UntilDoneTarget) {
   return `https://tq.fohte.net/tasks/${encodeURIComponent(target.id)}`
 }
 
-export function untilDoneTargetStateLabel(
-  target: UntilDoneTarget,
-): 'Waiting' | 'Done' | 'Failed' {
-  switch (target.state) {
-    case 'waiting':
-      return 'Waiting'
-    case 'resolved':
-      return 'Done'
-    case 'failed':
-      return 'Failed'
-  }
-}
-
 function untilDoneTargetAction(target: UntilDoneTarget) {
   switch (`${target.kind}:${target.state}`) {
     case 'github_pull_request:resolved':
