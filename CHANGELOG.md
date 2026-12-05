@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1112](https://github.com/fohte/armyknife/compare/v0.1.1111...v0.1.1112) (2026-12-05)
+
+
+### Features
+
+* **agent:** route delegated requests to parent ([#2705](https://github.com/fohte/armyknife/issues/2705)) ([b1405a4](https://github.com/fohte/armyknife/commit/b1405a48d0dcba64aa60f346af2798b58bcd1aba))
+
 ## [0.1.1111](https://github.com/fohte/armyknife/compare/v0.1.1110...v0.1.1111) (2026-12-05)
 
 
