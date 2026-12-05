@@ -184,12 +184,21 @@ jobs:
             RELEASE_TAG="v$RELEASE_VERSION"
             TAG_REFS=$(gh api \
               "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG")
-            EXISTING_TAG_SHA=$(echo "$TAG_REFS" | jq -r \
+            EXISTING_TAG_OBJECT=$(echo "$TAG_REFS" | jq -c \
               --arg ref "refs/tags/$RELEASE_TAG" \
-              '[.[] | select(.ref == $ref) | .object.sha] | first // empty')
-            if [[ -n "$EXISTING_TAG_SHA" ]]; then
-              if [[ "$EXISTING_TAG_SHA" != "$RELEASE_SHA" ]]; then
-                echo "::error::Tag $RELEASE_TAG already points to $EXISTING_TAG_SHA instead of failed release commit $RELEASE_SHA"
+              '[.[] | select(.ref == $ref) | .object] | first // empty')
+            if [[ -n "$EXISTING_TAG_OBJECT" ]]; then
+              EXISTING_TAG_TYPE=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.type')
+              EXISTING_TAG_SHA=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.sha')
+              while [[ "$EXISTING_TAG_TYPE" == "tag" ]]; do
+                EXISTING_TAG_OBJECT=$(gh api \
+                  "repos/$GITHUB_REPOSITORY/git/tags/$EXISTING_TAG_SHA")
+                EXISTING_TAG_TYPE=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.object.type')
+                EXISTING_TAG_SHA=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.object.sha')
+              done
+
+              if [[ "$EXISTING_TAG_TYPE" != "commit" || "$EXISTING_TAG_SHA" != "$RELEASE_SHA" ]]; then
+                echo "::error::Tag $RELEASE_TAG resolves to $EXISTING_TAG_TYPE $EXISTING_TAG_SHA instead of failed release commit $RELEASE_SHA"
                 exit 1
               fi
               echo "Tag $RELEASE_TAG already points to failed release commit $RELEASE_SHA"
