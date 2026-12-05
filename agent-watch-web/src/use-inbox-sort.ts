@@ -13,7 +13,10 @@ import {
   sortInboxSessionsByCategory,
   writeInboxSort,
 } from '#inbox-sort'
-import type { SessionNavigationRow } from '#session-navigation'
+import {
+  type SessionNavigationRow,
+  sessionNavigationRowKey,
+} from '#session-navigation'
 import type { Session } from '#types'
 
 type UseInboxSortOptions = {
@@ -39,9 +42,6 @@ export function useInboxSort({
   const orderNavigationRows = useCallback(
     (rows: readonly SessionNavigationRow[]) => {
       const sessionsById = new Map<string, Session>()
-      const rowKeys = new Set(
-        rows.map((row) => JSON.stringify([row.session.id, row.groupId])),
-      )
       for (const { session } of rows) {
         sessionsById.set(session.id, session)
       }
@@ -51,8 +51,6 @@ export function useInboxSort({
       )
       const later = laterSessionRowsForDisplay(
         sorted.filter((session) => session.category === 'later'),
-      ).filter((row) =>
-        rowKeys.has(JSON.stringify([row.session.id, row.groupId])),
       )
       const ordered: SessionNavigationRow[] = []
       let laterInserted = false
@@ -90,13 +88,20 @@ export function useInboxSort({
     },
     [sortState.sort],
   )
-  const sortedNavigableRows = useMemo(
-    () => orderNavigationRows(navigableRows),
-    [navigableRows, orderNavigationRows],
-  )
   const sortedNavigationAnchorRows = useMemo(
     () => orderNavigationRows(navigationAnchorRows),
     [navigationAnchorRows, orderNavigationRows],
+  )
+  const navigableRowKeys = useMemo(
+    () => new Set(navigableRows.map(sessionNavigationRowKey)),
+    [navigableRows],
+  )
+  const sortedNavigableRows = useMemo(
+    () =>
+      sortedNavigationAnchorRows.filter((row) =>
+        navigableRowKeys.has(sessionNavigationRowKey(row)),
+      ),
+    [navigableRowKeys, sortedNavigationAnchorRows],
   )
   const sortedNavigableSessions = useMemo(
     () => orderSessionsForNavigation(navigableSessions),

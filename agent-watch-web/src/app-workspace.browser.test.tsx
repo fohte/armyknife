@@ -110,6 +110,7 @@ function WorkspaceProbe({
     view: 'inbox',
     selectedId: null,
     selectedGroupId: null,
+    selectedVisibleGroupId: null,
     messageId: null,
     linkedMessageRequestId: 0,
     selectedSession: undefined,

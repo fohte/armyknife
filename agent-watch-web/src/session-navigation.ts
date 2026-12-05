@@ -120,7 +120,7 @@ export function moveSelection(
   return sessions[nextIndex]?.id ?? null
 }
 
-function navigationRowKey(row: SessionNavigationRow) {
+export function sessionNavigationRowKey(row: SessionNavigationRow) {
   return JSON.stringify([row.session.id, row.groupId])
 }
 
@@ -155,16 +155,20 @@ export function moveSessionNavigationRow(
   if (fallbackAnchorIndex < 0) return rows[0] ?? null
 
   const offset = key === 'j' ? 1 : -1
-  const visibleRowKeys = new Set(rows.map(navigationRowKey))
+  const visibleRowKeys = new Set(rows.map(sessionNavigationRowKey))
   const adjacentRow =
     offset > 0
       ? navigationAnchorRows
           .slice(fallbackAnchorIndex + 1)
-          .find((anchorRow) => visibleRowKeys.has(navigationRowKey(anchorRow)))
+          .find((anchorRow) =>
+            visibleRowKeys.has(sessionNavigationRowKey(anchorRow)),
+          )
       : navigationAnchorRows
           .slice(0, fallbackAnchorIndex)
           .reverse()
-          .find((anchorRow) => visibleRowKeys.has(navigationRowKey(anchorRow)))
+          .find((anchorRow) =>
+            visibleRowKeys.has(sessionNavigationRowKey(anchorRow)),
+          )
   if (adjacentRow !== undefined) return adjacentRow
 
   return offset > 0 ? (rows[rows.length - 1] ?? null) : (rows[0] ?? null)

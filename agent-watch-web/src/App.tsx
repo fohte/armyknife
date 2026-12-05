@@ -20,6 +20,8 @@ import { useMobileLayout, useSessionMobileNavigation } from '#mobile-layout'
 import { useSessionHistory } from '#session-history'
 import { SessionOperationProvider } from '#session-operation-context'
 import type { Session } from '#types'
+import { useAppInboxRowSelection } from '#use-app-inbox-row-selection'
+import { useAppSavedViewNavigation } from '#use-app-saved-view-navigation'
 import { useAppSessionClose } from '#use-app-session-close'
 import { useAppSessionFeed } from '#use-app-session-feed'
 import { useAppSessionNavigationEffects } from '#use-app-session-navigation-effects'
@@ -65,10 +67,6 @@ function AppContent() {
     setDoneExpanded,
   } = useMobileLayout()
   const [sessions, setSessions] = useState<Session[]>([])
-  const [selectedInboxRow, setSelectedInboxRow] = useState<{
-    sessionId: string
-    groupId: string | null
-  } | null>(null)
   const [sessionElapsedStore] = useState(createSessionElapsedStore)
   const {
     pendingOperations,
@@ -254,36 +252,19 @@ function AppContent() {
     onUsageError,
     notifyReviewDocumentsChanged,
   })
-
   const laterSession = sessionsWithElapsedTime.find(
     (session) => session.id === laterSessionId,
   )
-  const selectedSession = sessionsWithElapsedTime.find(
-    (session) => session.id === selectedId,
-  )
-  const selectedRowGroupId =
-    selectedInboxRow?.sessionId === selectedId ? selectedInboxRow.groupId : null
-  const selectedGroupId =
-    inboxSort.navigationRows.find(
-      (row) =>
-        row.session.id === selectedId && row.groupId === selectedRowGroupId,
-    )?.groupId ??
-    inboxSort.navigationRows.find((row) => row.session.id === selectedId)
-      ?.groupId ??
-    null
-  const selectInboxSavedView = useCallback(
-    (id: string) => {
-      const query = savedViews.selectView(id)
-      if (query === null) return
-      setInboxFilterQuery(query)
-      navigate((current) => ({
-        ...current,
-        view: 'inbox',
-        conversationOpen: isMobile ? false : current.conversationOpen,
-      }))
-    },
-    [isMobile, navigate, savedViews.selectView],
-  )
+  const {
+    selectedSession,
+    selectedGroupId,
+    selectedVisibleGroupId,
+    setSelectedInboxRow,
+  } = useAppInboxRowSelection({
+    sessions: sessionsWithElapsedTime,
+    selectedId,
+    navigationRows: inboxSort.navigationRows,
+  })
   const { showConversation: showMobileConversation } =
     useSessionMobileNavigation({
       isMobile,
@@ -297,6 +278,14 @@ function AppContent() {
   const closeMobileNav = useCallback(() => {
     setMobileNavOpen(false)
   }, [])
+  const { selectInboxSavedView, selectSavedViewFromNavigation } =
+    useAppSavedViewNavigation({
+      closeMobileNav,
+      isMobile,
+      navigate,
+      savedViews,
+      setInboxFilterQuery,
+    })
   useEffect(() => {
     if (!isMobile || showMobileConversation) closeMobileNav()
   }, [closeMobileNav, isMobile, showMobileConversation])
@@ -384,13 +373,6 @@ function AppContent() {
     sessions: sessionsWithElapsedTime,
     openSessionInInbox: openSessionFromNavigation,
   })
-  const selectSavedViewFromNavigation = useCallback(
-    (id: string) => {
-      closeMobileNav()
-      selectInboxSavedView(id)
-    },
-    [closeMobileNav, selectInboxSavedView],
-  )
   return (
     <SessionElapsedStoreProvider store={sessionElapsedStore}>
       <AppWorkspace
@@ -399,6 +381,7 @@ function AppContent() {
           view,
           selectedId,
           selectedGroupId,
+          selectedVisibleGroupId,
           messageId,
           linkedMessageRequestId,
           selectedSession,

@@ -1,10 +1,8 @@
-import { type Dispatch, type SetStateAction, useRef } from 'react'
+import { useRef } from 'react'
 
 import { AppWorkspaceLaterOverlays } from '#app-workspace-later-overlays'
 import { AppWorkspaceSessionConfirmations } from '#app-workspace-session-confirmations'
-import type { BoardProject, WorkTypeNavGroup } from '#board-model'
-import type { PaletteItem } from '#command-palette-model'
-import type { CommandPaletteShortcut } from '#command-palette-shortcut'
+import type { AppWorkspaceProps } from '#app-workspace-types'
 import { AgentWatchNav } from '#components/agent-watch-nav'
 import { BoardView } from '#components/board-view'
 import { CommandPalette } from '#components/command-palette'
@@ -14,148 +12,10 @@ import { NewSessionForm } from '#components/new-session-form'
 import { NewSessionPicker } from '#components/new-session-picker'
 import { ResizableColumns } from '#components/resizable-columns'
 import { UpdateNotice } from '#components/update-notice'
-import type { InboxSort } from '#inbox-sort'
-import type { LaunchSessionRequest } from '#new-session-api'
-import type { useSessionHistory } from '#session-history'
-import type { LaterPreset, LaterPresetTimes } from '#session-navigation'
-import type { SessionOperation } from '#session-operations'
-import type { Session } from '#types'
 import { useAppWorkspaceSessionCallbacks } from '#use-app-workspace-session-callbacks'
-import type { useNewSession } from '#use-new-session'
-import type { useSavedInboxViews } from '#use-saved-inbox-views'
-import type { SessionDiscardConfirmationState } from '#use-session-close'
-import type { PendingLaunchView } from '#use-session-launch'
-import type { WaitPaletteState } from '#use-wait-palette'
 
 function reloadPage() {
   window.location.reload()
-}
-
-type AppWorkspaceState = {
-  isMobile: boolean
-  view: 'inbox' | 'board'
-  selectedId: string | null
-  selectedGroupId: string | null
-  messageId: string | null
-  linkedMessageRequestId: number
-  selectedSession: Session | undefined
-  showMobileConversation: boolean
-  newSessionMode: 'form' | 'palette' | null
-  mobileNavOpen: boolean
-  inboxCollapsed: boolean
-  sessions: readonly Session[]
-  inboxSessions: readonly Session[]
-  todaySessions: readonly Session[]
-  sessionRefreshRevisions: ReadonlyMap<string, number>
-  sessionsReceivedAt: number
-  loaded: boolean
-  error: string | null
-  inboxFilterQuery: string
-  inboxSort: InboxSort
-  inboxSortStorageAvailable: boolean
-  showAllInProgress: boolean
-  showAllWaiting: boolean
-  laterExpanded: boolean
-  collapsedLaterGroupIds: ReadonlySet<string>
-  inProgressExpanded: boolean
-  waitingExpanded: boolean
-  doneExpanded: boolean
-  statusPanelOpen: boolean
-  pendingLaunch: PendingLaunchView | null
-  projects: readonly BoardProject[]
-  focusedProjectName: string | null
-  hideQuietProjects: boolean
-  workTypeNavGroups: readonly WorkTypeNavGroup[]
-  needsActionCount: number
-  composerFocusRequest: { sessionId: string; requestId: number } | null
-  laterSession: Session | undefined
-  waitPaletteOpen: boolean
-  waitPalette: WaitPaletteState
-  waitPaletteSubmissionError: string | null
-  laterTimes: LaterPresetTimes | null
-  laterTimesError: boolean
-  laterMutationPending: boolean
-  commandPaletteOpen: boolean
-  recentSessionIds: readonly string[]
-  workTypeNavLabels: Readonly<Record<string, string>>
-  pendingFocusSessionId: string | null
-  closeConfirmationSession: Session | undefined
-  discardConfirmation: SessionDiscardConfirmationState | undefined
-}
-
-type AppWorkspaceActions = {
-  setInboxFilterQuery: Dispatch<SetStateAction<string>>
-  setInboxSort: (sort: InboxSort) => void
-  setShowAllInProgress: Dispatch<SetStateAction<boolean>>
-  setShowAllWaiting: Dispatch<SetStateAction<boolean>>
-  setLaterExpanded: Dispatch<SetStateAction<boolean>>
-  setSelectedInboxRow: (
-    row: {
-      sessionId: string
-      groupId: string | null
-    } | null,
-  ) => void
-  toggleLaterGroup: (groupId: string) => void
-  setInProgressExpanded: Dispatch<SetStateAction<boolean>>
-  setWaitingExpanded: Dispatch<SetStateAction<boolean>>
-  setDoneExpanded: Dispatch<SetStateAction<boolean>>
-  setMobileNavOpen: Dispatch<SetStateAction<boolean>>
-  setStatusPanelOpen: Dispatch<SetStateAction<boolean>>
-  onStart: (request: LaunchSessionRequest) => void
-  setHideQuietProjects: Dispatch<SetStateAction<boolean>>
-  setCommandPaletteOpen: Dispatch<SetStateAction<boolean>>
-  setFocusedProjectName: Dispatch<SetStateAction<string | null>>
-  toggleInbox: () => void
-  toggleStatusPanel: () => void
-  toggleToday: (id: string, isToday: boolean) => void
-  selectInboxSavedView: (id: string) => void
-  selectSavedViewFromNavigation: (id: string) => void
-  openSessionFromNavigation: (id: string) => void
-  openMessageFromNavigation: (sessionId: string, messageId: string) => void
-  openMobilePalette: () => void
-  openNewSession: (mode: 'form' | 'palette') => void
-  closeNewSession: () => void
-  switchFromNewSessionToSession: (id: string, openConversation: boolean) => void
-  openConversation: (id: string) => void
-  openTodaySession: (id: string) => void
-  openSessionInInbox: (id: string) => void
-  closeDoneSessions: (sessions: readonly Session[]) => void
-  closeDoneSession: (id: string, keepWorktree?: boolean) => void
-  requestCloseSession: (id: string) => void
-  cancelCloseConfirmation: () => void
-  confirmCloseSession: (id: string) => void
-  cancelDiscardConfirmation: () => void
-  confirmDiscardChanges: () => void
-  onLater: (id: string) => void
-  closeLater: () => void
-  closeWaitPalette: () => void
-  laterSubmissionInFlight: { current: boolean }
-  submitLater: (id: string, preset: LaterPreset) => void
-  submitBackNow: (id: string) => void
-  openWaitPalette: (id: string) => void
-  submitWaitForTargets: (targets: readonly string[]) => void
-  dispatchSessionOperation: (operation: SessionOperation) => void
-  selectSession: (id: string) => void
-  orderedSessions: readonly Session[]
-  onBack: () => void
-  onComposerFocusRequestHandled: (requestId: number) => void
-  focusSession: (id: string) => unknown
-  runPaletteCommand: (
-    command: Extract<PaletteItem, { type: 'command' }>,
-  ) => unknown
-  navigate: ReturnType<typeof useSessionHistory>['navigate']
-  clearLinkedMessage: () => void
-  closeMobileNav: () => void
-  dismissUpdateNotice: (version: string) => void
-}
-
-type AppWorkspaceProps = {
-  state: AppWorkspaceState
-  actions: AppWorkspaceActions
-  updateNoticeVersion: string | null
-  savedViews: ReturnType<typeof useSavedInboxViews>
-  newSession: ReturnType<typeof useNewSession>
-  paletteShortcut: CommandPaletteShortcut
 }
 
 export function AppWorkspace({
@@ -194,7 +54,7 @@ export function AppWorkspace({
     sortStorageAvailable: state.inboxSortStorageAvailable,
     onSortChange: actions.setInboxSort,
     selectedId: state.selectedId,
-    selectedGroupId: state.selectedGroupId,
+    selectedGroupId: state.selectedVisibleGroupId,
     sessions: state.inboxSessions,
     filterQuery: state.inboxFilterQuery,
     onFilterQueryChange: actions.setInboxFilterQuery,
