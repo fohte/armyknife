@@ -74,7 +74,7 @@
     "eslint-plugin-storybook": "10.6.7",
     "eslint-plugin-tailwindcss": "4.4.0",
     "knip": "6.49.0",
-    "msw": "2.15.0",
+    "msw": "3.0.8",
     "msw-storybook-addon": "3.0.3",
     "playwright": "1.65.1",
     "prettier": "3.10.1",
