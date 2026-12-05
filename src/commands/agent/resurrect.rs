@@ -244,7 +244,7 @@ fn build_resume_command(pane_session: &RestoredPaneSession, engine: Engine) -> S
 mod tests {
     use super::*;
     use crate::commands::agent::store;
-    use crate::commands::agent::types::{Engine, Session, SessionStatus};
+    use crate::commands::agent::types::{Engine, Session};
     use rstest::{fixture, rstest};
     use std::path::PathBuf;
     use tempfile::TempDir;

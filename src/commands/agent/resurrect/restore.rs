@@ -254,7 +254,7 @@ fn pause_candidates_if_idle(
     candidates: Vec<PauseCandidate>,
     has_live_agent: Option<&mut dyn FnMut(u32, Engine) -> bool>,
 ) -> Vec<PauseWarning> {
-    let mut candidates_by_session = HashMap::new();
+    let mut candidates_by_session: HashMap<String, PauseCandidate> = HashMap::new();
     for mut candidate in candidates {
         match candidates_by_session.entry(candidate.session_id.clone()) {
             std::collections::hash_map::Entry::Occupied(mut entry) => {
