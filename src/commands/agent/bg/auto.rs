@@ -18,6 +18,7 @@ use crate::infra::process;
 use crate::shared::{command, env_var::EnvVars};
 
 pub(super) const FOREGROUND_WINDOW: Duration = Duration::from_secs(8);
+const POST_EXIT_OUTPUT_GRACE: Duration = Duration::from_millis(50);
 pub(super) const MESSAGE_QUEUE_CAPACITY: usize = 32;
 
 #[derive(Args, Clone, PartialEq, Eq)]
@@ -118,6 +119,8 @@ pub fn run(args: &AutoArgs) -> Result<i32> {
         &args.command,
         output,
         launch_worker,
+        POST_EXIT_OUTPUT_GRACE,
+        run_foreground,
         &mut io::stdout(),
         &mut io::stderr(),
     )
@@ -194,6 +197,8 @@ fn run_with_worker(
     shell_command: &str,
     output: TaskOutput,
     launch: impl FnOnce(&str, &str, &TaskOutput) -> Result<WorkerConnection>,
+    post_exit_output_grace: Duration,
+    mut run_foreground: impl FnMut(&str) -> Result<i32>,
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> Result<i32> {
@@ -208,7 +213,9 @@ fn run_with_worker(
     let mut chunks = Vec::new();
     let mut handoff_sent = false;
     let mut finish_sent = false;
+    let mut finish_started_at = None;
     let mut exit_elapsed = None;
+    let mut exit_code = None;
     let mut started = None;
     loop {
         if !handoff_sent
@@ -226,32 +233,61 @@ fn run_with_worker(
             }
         }
 
-        let timeout = if handoff_sent || finish_sent {
+        let timeout = if handoff_sent {
             None
+        } else if finish_sent {
+            finish_started_at
+                .map(|started: Instant| post_exit_output_grace.saturating_sub(started.elapsed()))
         } else {
             started.map(|started: Instant| FOREGROUND_WINDOW.saturating_sub(started.elapsed()))
         };
         let message = match timeout {
             Some(timeout) => match worker.messages.recv_timeout(timeout) {
                 Ok(message) => Some(message),
-                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Timeout) => {
+                    if finish_started_at.is_some()
+                        && let Some(code) = exit_code
+                    {
+                        write_chunks(&chunks, stdout, stderr)?;
+                        output.discard();
+                        return Ok(code);
+                    }
+                    continue;
+                }
                 Err(RecvTimeoutError::Disconnected) => None,
             },
             None => worker.messages.recv().ok(),
         };
         let Some(message) = message else {
+            if started.is_none() {
+                tracing::warn!(
+                    event = "agent.bg_auto.worker_stopped_before_started",
+                    session = %session_id,
+                );
+                drop(worker.control);
+                output.discard();
+                return run_foreground(shell_command);
+            }
             output.discard();
             anyhow::bail!("detached background worker stopped before reporting its result");
         };
 
         match message {
-            WorkerMessage::Started => started = Some(Instant::now()),
-            WorkerMessage::Chunk { stream, bytes } => chunks.push((stream, bytes)),
+            WorkerMessage::Started => {
+                started.get_or_insert_with(Instant::now);
+            }
+            WorkerMessage::Chunk { stream, bytes } => {
+                started.get_or_insert_with(Instant::now);
+                chunks.push((stream, bytes));
+            }
             WorkerMessage::Exited { code, elapsed } => {
+                started.get_or_insert_with(Instant::now);
                 exit_elapsed = Some(elapsed);
+                exit_code = Some(code);
                 if elapsed <= FOREGROUND_WINDOW && !finish_sent && !handoff_sent {
                     send_worker_command(&mut worker.control, WorkerCommand::Finish)?;
                     finish_sent = true;
+                    finish_started_at = Some(Instant::now());
                 } else if elapsed > FOREGROUND_WINDOW && !handoff_sent {
                     send_worker_command(&mut worker.control, WorkerCommand::Handoff)?;
                     handoff_sent = true;
@@ -266,6 +302,7 @@ fn run_with_worker(
                 return Ok(0);
             }
             WorkerMessage::HandoffRejected(reason) => {
+                started.get_or_insert_with(Instant::now);
                 tracing::warn!(
                     event = "agent.bg_auto.handoff_rejected",
                     session = %session_id,
@@ -281,6 +318,7 @@ fn run_with_worker(
                 return Ok(code);
             }
             WorkerMessage::ReadError { stream, message } => {
+                started.get_or_insert_with(Instant::now);
                 let label = stream_name(stream);
                 let notice = format!("Failed to read command {label}: {message}\n");
                 write_output(stderr, notice.as_bytes())?;
@@ -565,6 +603,8 @@ mod tests {
                     control,
                 ))
             },
+            POST_EXIT_OUTPUT_GRACE,
+            |_| Ok(99),
             &mut stdout,
             &mut stderr,
         )
@@ -583,6 +623,51 @@ mod tests {
                 b"fixture warning".to_vec(),
                 vec![2]
             ),
+        );
+    }
+
+    #[test]
+    fn auto_command_returns_after_the_output_grace_when_a_descendant_keeps_pipes_open() {
+        let sent = SharedWriter::default();
+        let control = sent.clone();
+        let mut sender_guard = None;
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let code = run_with_worker(
+            "fixture-session",
+            "fixture command",
+            task_output(),
+            |_, _, _| {
+                let (sender, receiver) = mpsc::sync_channel(2);
+                sender
+                    .send(WorkerMessage::Started)
+                    .expect("worker start message is queued");
+                sender
+                    .send(WorkerMessage::Exited {
+                        code: 31,
+                        elapsed: Duration::from_secs(2),
+                    })
+                    .expect("worker exit message is queued");
+                sender_guard = Some(sender);
+                Ok(WorkerConnection {
+                    control: Box::new(control),
+                    messages: receiver,
+                })
+            },
+            Duration::ZERO,
+            |_| Ok(99),
+            &mut stdout,
+            &mut stderr,
+        )
+        .expect("wrapper returns when output pipes stay open");
+
+        assert_eq!(
+            (
+                code,
+                stdout,
+                stderr,
+                sent.0.lock().expect("writer mutex is available").clone(),
+            ),
+            (31, Vec::new(), Vec::new(), vec![2]),
         );
     }
 
@@ -612,6 +697,8 @@ mod tests {
                     control,
                 ))
             },
+            POST_EXIT_OUTPUT_GRACE,
+            |_| Ok(99),
             &mut stdout,
             &mut stderr,
         )
@@ -629,6 +716,51 @@ mod tests {
                 b"partial output".to_vec(),
                 b"Command is still running (PID 42). If nothing else needs attention, end this turn and wait for `<background-task-complete>`; do not poll or reread the log. If it is a server or another command meant to keep running, continue your work. Stop it with `kill -TERM -42`. Log: /fixture/combined.log\n".to_vec(),
                 vec![1],
+            ),
+        );
+    }
+
+    #[test]
+    fn auto_command_runs_foreground_when_worker_exits_before_starting() {
+        let sent = SharedWriter::default();
+        let control = sent.clone();
+        let mut fallback_commands = Vec::new();
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let code = run_with_worker(
+            "fixture-session",
+            "fixture command",
+            task_output(),
+            move |_, _, _| {
+                let (_sender, receiver) = mpsc::sync_channel(1);
+                Ok(WorkerConnection {
+                    control: Box::new(control),
+                    messages: receiver,
+                })
+            },
+            POST_EXIT_OUTPUT_GRACE,
+            |command| {
+                fallback_commands.push(command.to_owned());
+                Ok(29)
+            },
+            &mut stdout,
+            &mut stderr,
+        )
+        .expect("command runs in the foreground after worker startup failure");
+
+        assert_eq!(
+            (
+                code,
+                stdout,
+                stderr,
+                fallback_commands,
+                sent.0.lock().expect("writer mutex is available").clone(),
+            ),
+            (
+                29,
+                Vec::new(),
+                Vec::new(),
+                vec!["fixture command".to_owned()],
+                Vec::new(),
             ),
         );
     }
