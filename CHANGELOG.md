@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1117](https://github.com/fohte/armyknife/compare/v0.1.1116...v0.1.1117) (2026-12-05)
+
+
+### Bug Fixes
+
+* **agent:** keep ancestors of unexpired sessions ([#2719](https://github.com/fohte/armyknife/issues/2719)) ([c922acd](https://github.com/fohte/armyknife/commit/c922acd228030c65e500992837e01d4a310af983))
+
 ## [0.1.1116](https://github.com/fohte/armyknife/compare/v0.1.1115...v0.1.1116) (2026-12-05)
 
 
