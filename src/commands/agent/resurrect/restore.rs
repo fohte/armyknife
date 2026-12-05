@@ -1,3 +1,5 @@
+mod pane_recovery;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -15,6 +17,7 @@ use super::state_file::{
 use crate::infra::process::ProcessSnapshot;
 use crate::infra::tmux::{self, PaneInfoWithPid};
 use crate::shared::log::short_run_id;
+use pane_recovery::prepare_restored_panes;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PauseCandidate {
@@ -84,44 +87,74 @@ pub(super) fn run_restore(_args: &RestoreArgs) -> Result<()> {
             None
         }
     };
-    let panes_by_position: HashMap<String, PaneInfoWithPid> = tmux::list_all_panes()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|pane| {
-            (
-                format_pane_position(&pane.session_name, pane.window_index, pane.pane_index),
-                pane,
-            )
+    let (panes_by_position, pane_listing_succeeded): (HashMap<String, PaneInfoWithPid>, bool) =
+        match tmux::list_all_panes() {
+            Ok(panes) => (
+                panes
+                    .into_iter()
+                    .map(|pane| {
+                        (
+                            format_pane_position(
+                                &pane.session_name,
+                                pane.window_index,
+                                pane.pane_index,
+                            ),
+                            pane,
+                        )
+                    })
+                    .collect(),
+                true,
+            ),
+            Err(error) => {
+                tracing::warn!(
+                    event = "agent.resurrect.restore.pane_listing_failed",
+                    %error,
+                );
+                (HashMap::new(), false)
+            }
+        };
+
+    let resolved_pane_sessions: HashMap<String, RestoredPaneSession> = pane_sessions
+        .iter()
+        .map(|(pane_position, saved_pane_session)| {
+            let pane_session =
+                match resolve_replaced_pane_session(&sessions_dir, saved_pane_session) {
+                    Ok(pane_session) => pane_session,
+                    Err(error) => {
+                        tracing::warn!(
+                            event = "agent.resurrect.restore.replacement_resolution_failed",
+                            session_id = %saved_pane_session.session_id,
+                            %error,
+                        );
+                        saved_pane_session.clone()
+                    }
+                };
+            (pane_position.clone(), pane_session)
         })
         .collect();
 
     let mut commands = Vec::new();
     let mut pause_candidates = Vec::new();
     let mut queued_count = 0;
-    for (pane_position, saved_pane_session) in &pane_sessions {
-        let Some(pane_info) = panes_by_position.get(pane_position) else {
-            tracing::warn!(event = "agent.resurrect.restore.pane_skipped", pane_position = %pane_position);
-            continue;
-        };
-        let pane_session = match resolve_replaced_pane_session(&sessions_dir, saved_pane_session) {
-            Ok(pane_session) => pane_session,
-            Err(error) => {
-                tracing::warn!(
-                    event = "agent.resurrect.restore.replacement_resolution_failed",
-                    session_id = %saved_pane_session.session_id,
-                    %error,
-                );
-                saved_pane_session.clone()
-            }
-        };
-        let tmux_info = tmux_info_from_pane(pane_info, socket_path.as_deref());
+    let restored_panes = prepare_restored_panes(
+        &sessions_dir,
+        &resolved_pane_sessions,
+        &panes_by_position,
+        pane_listing_succeeded,
+        tmux::create_restore_window,
+    );
+    for restored_pane in restored_panes {
+        let pane_position = restored_pane.pane_position;
+        let pane_session = restored_pane.pane_session;
+        let pane_info = restored_pane.pane_info;
+        let tmux_info = tmux_info_from_pane(&pane_info, socket_path.as_deref());
 
         // Update the pane identity before the batched option write so hooks see
         // the restored pane id even when they run immediately afterward.
         let plan = prepare_restored_pane(
             &sessions_dir,
             &pane_session,
-            pane_info,
+            &pane_info,
             &tmux_info,
             store::update_session_tmux_info_in(&sessions_dir, &pane_session.session_id, &tmux_info),
         );
