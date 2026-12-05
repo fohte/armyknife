@@ -45,7 +45,7 @@ pub(super) fn run_with_pending_log_guard(
 }
 
 fn pending_log_task_ids(shell_command: &str) -> Vec<String> {
-    let mut task_ids = Vec::new();
+    let mut task_ids: Vec<String> = Vec::new();
     for (prefix_index, _) in shell_command.match_indices(super::output::OUTPUT_DIR_PREFIX) {
         let id_start = prefix_index + super::output::OUTPUT_DIR_PREFIX.len();
         let Some(candidate) = shell_command.get(id_start..) else {

@@ -145,7 +145,7 @@ fn is_sensitive_header(argument: &str) -> bool {
 mod tests {
     use rstest::rstest;
 
-    use super::{REDACTED_CREDENTIAL, redact_command_arguments};
+    use super::REDACTED_CREDENTIAL;
     #[rstest]
     #[case::separate_token_value(
         &["a", "--token", "fixture-secret", "review"],
