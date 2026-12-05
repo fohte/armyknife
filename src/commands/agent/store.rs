@@ -196,9 +196,10 @@ pub(crate) fn is_session_closed_from(sessions_dir: &Path, session_id: &str) -> R
 /// preventing rapid reordering during concurrent agent execution.
 pub(crate) const SORT_STABILITY_THRESHOLD_SECS: i64 = 30;
 
-/// Retention period for ended sessions before garbage collection.
+/// Minimum retention period for ended sessions before garbage collection.
 /// Ended sessions are kept so that `claude -c` resume can restore
-/// label and ancestor chain, then cleaned up after this period.
+/// label and ancestor chain, then become collectible after this period.
+/// Ancestor rows remain while an uncollectable descendant references them.
 const ENDED_SESSION_RETENTION_DAYS: i64 = 7;
 
 /// Returns the directory for storing Claude Code session data.
@@ -1035,12 +1036,18 @@ pub(crate) fn session_changes_since(
 }
 
 /// Archives stale sessions and removes records whose retention period expired.
+/// Ancestor records remain while an uncollectable descendant references them.
 ///
 /// A session is considered stale if its tmux pane no longer exists.
 /// Sessions without tmux_info are kept (they may be running outside tmux).
 /// Sessions are checked against their recorded server; failed server queries
 /// leave those sessions untouched.
 pub fn cleanup_stale_sessions() -> Result<bool> {
+    let span = tracing::info_span!(
+        "agent.store.cleanup",
+        run_id = %crate::shared::log::short_run_id(),
+    );
+    let _entered = span.enter();
     // `Path::exists()` also returns false on ambiguous errors (e.g. permission
     // denied, a transient mount issue), not just on confirmed deletion. Treat
     // only a confirmed NotFound as "gone" so a live session's file is never

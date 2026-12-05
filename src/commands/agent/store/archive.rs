@@ -151,8 +151,14 @@ where
 
     let retention = TimeDelta::days(super::ENDED_SESSION_RETENTION_DAYS);
     let sessions = super::database::all_sessions(dir)?;
-    let uncollectable_session_ancestors =
-        uncollectable_session_ancestors(&sessions, now, retention);
+    let uncollectable_session_ancestors = if sessions
+        .iter()
+        .any(|session| is_collectable(session, now, retention))
+    {
+        uncollectable_session_ancestors(&sessions, now, retention)
+    } else {
+        HashSet::new()
+    };
     let mut changed_any = false;
 
     for session in &sessions {
@@ -292,7 +298,7 @@ where
     if removed {
         tracing::info!(
             target: "armyknife::commands::agent::store",
-            event = "agent.store.session.deleted",
+            event = "agent.store.cleanup.session_deleted",
             session = %session_id,
             reason = "retention_expired",
         );
@@ -353,7 +359,7 @@ where
     }
     tracing::info!(
         target: "armyknife::commands::agent::store",
-        event = "agent.store.session.archived",
+        event = "agent.store.cleanup.session_archived",
         session = %session_id,
         reason,
     );
