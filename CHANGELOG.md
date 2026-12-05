@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1109](https://github.com/fohte/armyknife/compare/v0.1.1108...v0.1.1109) (2026-12-05)
+
+
+### Dependencies
+
+* update rust crate signal-hook to v0.4.6 ([#2694](https://github.com/fohte/armyknife/issues/2694)) ([c395505](https://github.com/fohte/armyknife/commit/c395505ff95d81f634e7f6c034ab8440d3d12ef8))
+
 ## [0.1.1108](https://github.com/fohte/armyknife/compare/v0.1.1107...v0.1.1108) (2026-12-05)
 
 
