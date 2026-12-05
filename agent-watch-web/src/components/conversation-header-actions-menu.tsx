@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import { DesktopConversationActionsMenu } from '#components/desktop-conversation-actions-menu'
 import { MobileConversationActionsMenu } from '#components/mobile-conversation-actions-menu'
@@ -24,6 +24,7 @@ type ConversationHeaderActionsMenuProps = {
     | ((
         sessionId: string,
         mode?: 'immediate' | 'whenIdle',
+        reportErrorGlobally?: boolean,
       ) => undefined | Promise<string | null>)
     | undefined
 }
@@ -46,10 +47,21 @@ export function ConversationHeaderActionsMenu({
   onRestartSession,
 }: ConversationHeaderActionsMenuProps) {
   const [restartConfirmationOpen, setRestartConfirmationOpen] = useState(false)
+  const [restartError, setRestartError] = useState<string | null>(null)
+  const menuTriggerRef = useRef<HTMLButtonElement>(null)
+  const restoreMenuFocusOnCancel = useRef(false)
   const canRestart = restartAvailable && onRestartSession !== undefined
 
+  useLayoutEffect(() => {
+    if (restartConfirmationOpen || !restoreMenuFocusOnCancel.current) return
+    restoreMenuFocusOnCancel.current = false
+    menuTriggerRef.current?.focus()
+  }, [restartConfirmationOpen])
+
   async function restart(mode?: 'immediate' | 'whenIdle') {
-    await onRestartSession?.(sessionId, mode)
+    setRestartError(null)
+    const message = await onRestartSession?.(sessionId, mode, false)
+    setRestartError(typeof message === 'string' ? message : null)
   }
 
   const menu = isMobile ? (
@@ -61,6 +73,7 @@ export function ConversationHeaderActionsMenu({
       canRestart={canRestart}
       restartWhenIdlePending={restartWhenIdlePending}
       suppressFocusRestore={restartConfirmationOpen}
+      triggerRef={menuTriggerRef}
       open={open}
       onLater={onLater}
       onClose={onClose}
@@ -79,6 +92,7 @@ export function ConversationHeaderActionsMenu({
       canRestart={canRestart}
       restartWhenIdlePending={restartWhenIdlePending}
       suppressFocusRestore={restartConfirmationOpen}
+      triggerRef={menuTriggerRef}
       open={open}
       onLater={onLater}
       onClose={onClose}
@@ -94,11 +108,17 @@ export function ConversationHeaderActionsMenu({
   return (
     <div className="conversation-header-actions-menu">
       {menu}
+      {restartError === null ? null : (
+        <p className="conversation-restart-error" role="alert">
+          {restartError}
+        </p>
+      )}
       {restartConfirmationOpen ? (
         <RestartSessionConfirmation
           mobile={isMobile}
           sessionTitle={sessionTitle}
           onCancel={() => {
+            restoreMenuFocusOnCancel.current = true
             setRestartConfirmationOpen(false)
           }}
           onConfirm={() => {

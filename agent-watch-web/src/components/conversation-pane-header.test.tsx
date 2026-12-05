@@ -729,7 +729,9 @@ it('requests an idle restart from the desktop actions menu', async () => {
 
   await clickDesktopActionMenuItem('Restart when idle')
 
-  expect(onRestartSession.mock.calls).toEqual([['fixture-session', 'whenIdle']])
+  expect(onRestartSession.mock.calls).toEqual([
+    ['fixture-session', 'whenIdle', false],
+  ])
 })
 
 it('requests an idle restart from the mobile actions menu', async () => {
@@ -746,7 +748,9 @@ it('requests an idle restart from the mobile actions menu', async () => {
 
   await clickMobileActionMenuItem('Restart when idle')
 
-  expect(onRestartSession.mock.calls).toEqual([['fixture-session', 'whenIdle']])
+  expect(onRestartSession.mock.calls).toEqual([
+    ['fixture-session', 'whenIdle', false],
+  ])
 })
 
 it('keeps focus on the mobile confirmation and restarts on Enter', async () => {
@@ -783,7 +787,7 @@ it('keeps focus on the mobile confirmation and restarts on Enter', async () => {
     confirmButtonClass:
       'confirm-dialog-confirm confirm-dialog-confirm--default',
     confirmFocusedAfterMenuSelection: true,
-    restartCalls: [['fixture-session', undefined]],
+    restartCalls: [['fixture-session', undefined, false]],
   })
 })
 
@@ -819,7 +823,94 @@ it('keeps focus on the desktop confirmation and restarts on Enter', async () => 
   })
   expect(snapshot()).toEqual({
     confirmFocusedAfterMenuSelection: true,
-    restartCalls: [['fixture-session', undefined]],
+    restartCalls: [['fixture-session', undefined, false]],
+  })
+})
+
+it.each([
+  { name: 'mobile', isMobile: true },
+  { name: 'desktop', isMobile: false },
+])(
+  'returns focus to the $name menu when canceling restart confirmation',
+  async ({ isMobile }) => {
+    renderHeader(
+      isMobile,
+      vi.fn(() => Promise.resolve(true)),
+      session,
+      {
+        canRestart: true,
+        onRestartSession: vi.fn(),
+        ...(isMobile ? {} : { onClose: vi.fn() }),
+      },
+    )
+
+    if (isMobile) {
+      await clickMobileActionMenuItem('Restart session…')
+    } else {
+      await clickDesktopActionMenuItem('Restart session…')
+    }
+    const trigger = requireElement(
+      container.querySelector<HTMLButtonElement>(
+        isMobile
+          ? 'button[aria-label="More actions"]'
+          : 'button[aria-label="More session actions"]',
+      ),
+    )
+    await act(async () => {
+      await userEvent.click(
+        requireElement(
+          document.body.querySelector<HTMLButtonElement>(
+            '.restart-session-confirmation button:not(.confirm-dialog-confirm)',
+          ),
+        ),
+      )
+    })
+
+    const snapshot = () => ({
+      confirmationVisible:
+        document.body.querySelector('.restart-session-confirmation') !== null,
+      menuTriggerFocused: document.activeElement === trigger,
+    })
+    expect(snapshot()).toEqual({
+      confirmationVisible: false,
+      menuTriggerFocused: true,
+    })
+  },
+)
+
+it('shows a mobile restart failure in the conversation', async () => {
+  const onRestartSession = vi
+    .fn()
+    .mockResolvedValue('Could not restart this session.')
+  renderHeader(
+    true,
+    vi.fn(() => Promise.resolve(true)),
+    session,
+    {
+      canRestart: true,
+      onRestartSession,
+    },
+  )
+
+  await clickMobileActionMenuItem('Restart session…')
+  await act(async () => {
+    await userEvent.click(
+      requireElement(
+        document.body.querySelector<HTMLButtonElement>(
+          '.restart-session-confirmation .confirm-dialog-confirm',
+        ),
+      ),
+    )
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+  })
+
+  const snapshot = () => ({
+    restartCalls: onRestartSession.mock.calls,
+    restartError: document.body.querySelector('[role="alert"]')?.textContent,
+  })
+  expect(snapshot()).toEqual({
+    restartCalls: [['fixture-session', undefined, false]],
+    restartError: 'Could not restart this session.',
   })
 })
 

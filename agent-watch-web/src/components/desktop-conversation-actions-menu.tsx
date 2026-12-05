@@ -1,10 +1,12 @@
 import { Menu } from '@base-ui/react/menu'
 import { Clock3, Ellipsis, Hourglass, RotateCcw, X } from 'lucide-react'
+import type { Ref } from 'react'
 
 type DesktopConversationActionsMenuProps = {
   canRestart?: boolean
   restartWhenIdlePending?: boolean
   suppressFocusRestore?: boolean | undefined
+  triggerRef?: Ref<HTMLButtonElement> | undefined
   open?: boolean | undefined
   onClose?: (() => void) | undefined
   onLater?: (() => void) | undefined
@@ -16,6 +18,7 @@ export function DesktopConversationActionsMenu({
   canRestart = false,
   restartWhenIdlePending = false,
   suppressFocusRestore = false,
+  triggerRef,
   open,
   onClose,
   onLater,
@@ -25,6 +28,7 @@ export function DesktopConversationActionsMenu({
   return (
     <Menu.Root open={open}>
       <Menu.Trigger
+        ref={triggerRef}
         aria-label="More session actions"
         className="conversation-more cursor-pointer"
         title="More session actions"

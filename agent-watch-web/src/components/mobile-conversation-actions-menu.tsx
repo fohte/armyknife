@@ -10,7 +10,7 @@ import {
   Star,
   X,
 } from 'lucide-react'
-import { useState } from 'react'
+import { type Ref, useState } from 'react'
 
 import { useCopySessionId } from '#components/use-copy-session-id'
 import { VibeIndicator } from '#components/vibe-indicator'
@@ -25,6 +25,7 @@ type MobileConversationActionsMenuProps = {
   canRestart?: boolean
   restartWhenIdlePending?: boolean
   suppressFocusRestore?: boolean | undefined
+  triggerRef?: Ref<HTMLButtonElement> | undefined
   open?: boolean | undefined
   onLater?: (() => void) | undefined
   onClose?: (() => void) | undefined
@@ -43,6 +44,7 @@ export function MobileConversationActionsMenu({
   canRestart = false,
   restartWhenIdlePending = false,
   suppressFocusRestore = false,
+  triggerRef,
   open,
   onLater,
   onClose,
@@ -66,6 +68,7 @@ export function MobileConversationActionsMenu({
         }}
       >
         <Menu.Trigger
+          ref={triggerRef}
           className="mobile-conversation-more cursor-pointer"
           type="button"
           aria-label="More actions"

@@ -88,7 +88,11 @@ export function useCommandPaletteController({
     [runOperation, setError],
   )
   const restartSession = useCallback(
-    async (sessionId: string, mode?: 'immediate' | 'whenIdle') => {
+    async (
+      sessionId: string,
+      mode?: 'immediate' | 'whenIdle',
+      reportErrorGlobally = true,
+    ) => {
       const result = await runOperation({
         type: 'restart',
         sessionId,
@@ -101,7 +105,7 @@ export function useCommandPaletteController({
         },
         (error) => {
           const message = error.message || 'Could not restart the session.'
-          setError(message)
+          setError(reportErrorGlobally ? message : null)
           return message
         },
       )

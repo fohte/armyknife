@@ -130,6 +130,7 @@ type AppWorkspaceActions = {
   restartSession: (
     sessionId: string,
     mode?: 'immediate' | 'whenIdle',
+    reportErrorGlobally?: boolean,
   ) => Promise<string | null>
   selectSession: (id: string) => void
   orderedSessions: readonly Session[]
