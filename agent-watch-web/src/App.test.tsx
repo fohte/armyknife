@@ -400,11 +400,12 @@ it('keeps a stale result in Activity when the iPhone opens with a hidden tab', (
     revision: 1,
     sessions: [
       {
-        ...session('session-a', 'Review the example rollout', 'later'),
+        ...session('session-a', 'Review the example rollout', 'needs_action'),
         untilDoneResult: untilDoneResult(
           'failed',
           new Date(Date.now() - 60_000).toISOString(),
         ),
+        untilDoneNeedsAction: true,
       },
     ],
   })

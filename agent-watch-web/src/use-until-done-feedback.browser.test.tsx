@@ -249,7 +249,7 @@ it.each([
       url: 'https://github.com/example-org/example-service/issues/43',
       state: 'resolved',
     } satisfies UntilDoneTarget,
-    expected: 'Resumed · Issue #43 was closed',
+    expected: 'Resumed · issue #43 was closed',
   },
   {
     name: 'TQ task target',
