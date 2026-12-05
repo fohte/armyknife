@@ -508,6 +508,7 @@ pub(crate) fn update_session_tmux_info_in(
     update_session_in(sessions_dir, session_id, |session| {
         let mut changed = session.restore_from_archive();
         if session.tmux_info.as_ref() != Some(tmux_info) {
+            // A restore can change pane IDs; advancing updated_at here would extend paused/ended retention.
             session.tmux_info = Some(tmux_info.clone());
             changed = true;
         }

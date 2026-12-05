@@ -629,35 +629,37 @@ mod tests {
     }
 
     #[rstest]
-    fn plans_pause_check_for_a_nonterminal_session(
+    #[case::running(SessionStatus::Running, Some(SessionStatus::Running))]
+    #[case::paused(SessionStatus::Paused, None)]
+    #[case::ended(SessionStatus::Ended, None)]
+    fn plans_pause_check_only_for_nonterminal_statuses(
         sessions_dir: TempDir,
         stored_session: Session,
         restored_pane_session: RestoredPaneSession,
         restored_pane_info: PaneInfoWithPid,
         restored_tmux_info: TmuxInfo,
+        #[case] status: SessionStatus,
+        #[case] expected_candidate_status: Option<SessionStatus>,
     ) {
         let plan = prepare_restored_pane(
             sessions_dir.path(),
             &restored_pane_session,
             &restored_pane_info,
             &restored_tmux_info,
-            Ok(Some((
-                SessionStatus::Running,
-                stored_session.updated_at,
-                Engine::Codex,
-            ))),
+            Ok(Some((status, stored_session.updated_at, Engine::Codex))),
         );
 
+        let pause_candidate = expected_candidate_status.map(|status| PauseCandidate {
+            session_id: "fixture-session".to_string(),
+            pane_targets: vec![(321, Engine::Codex)],
+            status,
+            updated_at: stored_session.updated_at,
+        });
         assert_eq!(
             plan,
             PaneRestorePlan {
                 commands: restore_pane_commands("%9", "fixture-session"),
-                pause_candidate: Some(PauseCandidate {
-                    session_id: "fixture-session".to_string(),
-                    pane_targets: vec![(321, Engine::Codex)],
-                    status: SessionStatus::Running,
-                    updated_at: stored_session.updated_at,
-                }),
+                pause_candidate,
                 warnings: Vec::new(),
             },
         );
