@@ -93,7 +93,25 @@ pub(super) fn download_release(
     show_download_progress: bool,
     show_output: bool,
 ) -> Result<self_update::VersionStatus> {
-    let (mut builder, is_authenticated) = base_update_builder_with_authentication(current_version);
+    let (builder, is_authenticated) = base_update_builder_with_authentication(current_version);
+    download_release_from_builder(
+        builder,
+        version,
+        candidate,
+        show_download_progress,
+        show_output,
+        is_authenticated,
+    )
+}
+
+fn download_release_from_builder(
+    mut builder: self_update::backends::github::UpdateBuilder,
+    version: &str,
+    candidate: &std::path::Path,
+    show_download_progress: bool,
+    show_output: bool,
+    is_authenticated: bool,
+) -> Result<self_update::VersionStatus> {
     let tag = format!("v{}", super::versions::validate_version(version)?);
     builder
         .release_tag(&tag)
@@ -274,6 +292,64 @@ mod tests {
                     "/repos/sample-owner/sample-repo/releases/latest".to_string(),
                     None,
                 )],
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn downloads_the_requested_release_tag() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/sample-owner/sample-repo/releases/tags/v9.8.6"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "tag_name": "v9.8.6",
+                "created_at": "2026-01-01T00:00:00Z",
+                "assets": [],
+            })))
+            .mount(&server)
+            .await;
+
+        let mut builder = self_update::backends::github::Update::configure();
+        builder
+            .repo_owner("sample-owner")
+            .repo_name("sample-repo")
+            .bin_name("sample-binary")
+            .current_version("9.8.5")
+            .api_base_url(&server.uri());
+        let temp_dir = tempfile::tempdir().expect("temporary directory should be created");
+        let candidate = temp_dir.path().join("candidate");
+        let requested_candidate = candidate.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            download_release_from_builder(
+                builder,
+                "9.8.6",
+                &requested_candidate,
+                false,
+                false,
+                false,
+            )
+        })
+        .await
+        .expect("release download request should complete");
+        let requests = server
+            .received_requests()
+            .await
+            .expect("the request should be captured");
+        let actual_paths = requests
+            .iter()
+            .map(|request| request.url.path().to_owned())
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            (
+                result
+                    .as_ref()
+                    .is_err_and(|error| is_release_assets_pending(error)),
+                actual_paths,
+            ),
+            (
+                true,
+                vec!["/repos/sample-owner/sample-repo/releases/tags/v9.8.6".to_string()],
             ),
         );
     }
