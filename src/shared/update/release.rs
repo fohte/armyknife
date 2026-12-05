@@ -238,10 +238,17 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::{
-        is_release_assets_pending, latest_release_version_from_builder,
-        release_asset_retry_interval, resolve_github_token_with, suppress_auto_update_error,
-        update_with_retry,
+        download_release_from_builder, is_release_assets_pending,
+        latest_release_version_from_builder, release_asset_retry_interval,
+        resolve_github_token_with, suppress_auto_update_error, update_with_retry,
     };
+
+    #[derive(Clone, Copy)]
+    enum PendingErrorCase {
+        MissingTargetAsset,
+        NoMatchingRelease,
+        RateLimited,
+    }
 
     #[tokio::test]
     async fn resolves_latest_release_with_one_request_to_latest_endpoint() {
@@ -391,17 +398,22 @@ mod tests {
     }
 
     #[rstest]
-    #[case::missing_target_asset(true)]
-    #[case::no_matching_release(false)]
-    fn detects_pending_asset_error(#[case] has_target: bool) {
-        let error = if has_target {
-            self_update::errors::Error::no_release_found_for_target(self_update::get_target())
-        } else {
-            self_update::errors::Error::no_release_found()
+    #[case::missing_target_asset(PendingErrorCase::MissingTargetAsset, true)]
+    #[case::no_matching_release(PendingErrorCase::NoMatchingRelease, false)]
+    #[case::rate_limited(PendingErrorCase::RateLimited, false)]
+    fn detects_pending_asset_error(#[case] error_case: PendingErrorCase, #[case] expected: bool) {
+        let error = match error_case {
+            PendingErrorCase::MissingTargetAsset => {
+                self_update::errors::Error::no_release_found_for_target(self_update::get_target())
+            }
+            PendingErrorCase::NoMatchingRelease => self_update::errors::Error::no_release_found(),
+            PendingErrorCase::RateLimited => {
+                self_update::errors::Error::http_status_error(429, "https://example.com/releases")
+            }
         };
         assert_eq!(
             is_release_assets_pending(&anyhow::Error::new(error)),
-            has_target,
+            expected,
         );
     }
 
