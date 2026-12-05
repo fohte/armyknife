@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1108](https://github.com/fohte/armyknife/compare/v0.1.1107...v0.1.1108) (2026-12-05)
+
+
+### Dependencies
+
+* update rust crate rstest to v0.29.0 ([#2631](https://github.com/fohte/armyknife/issues/2631)) ([e383453](https://github.com/fohte/armyknife/commit/e3834536f69e69275ca22de17745afe610ea448b))
+* update rust to v1.100.1 ([#2689](https://github.com/fohte/armyknife/issues/2689)) ([b33bc7f](https://github.com/fohte/armyknife/commit/b33bc7ffab2971dda3f64b888ad818637d08c87e))
+
 ## [0.1.1107](https://github.com/fohte/armyknife/compare/v0.1.1106...v0.1.1107) (2026-12-04)
 
 
