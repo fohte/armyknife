@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, OpenOptions, TryLockError};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -429,11 +429,34 @@ pub(crate) fn pending_tasks(session_id: &str) -> Result<Vec<PendingTask>> {
     Ok(tasks)
 }
 
+pub(crate) fn try_pending_tasks(session_id: &str) -> Result<Option<Vec<PendingTask>>> {
+    let tasks_root = tasks_dir()?;
+    let Some((tasks, stale_cleared)) = try_pending_tasks_in(&tasks_root, session_id)? else {
+        return Ok(None);
+    };
+    if stale_cleared {
+        store::touch_session(session_id)?;
+    }
+    Ok(Some(tasks))
+}
+
 fn pending_tasks_in(tasks_root: &Path, session_id: &str) -> Result<(Vec<PendingTask>, bool)> {
     if !tasks_root.exists() {
         return Ok((Vec::new(), false));
     }
     with_registry_lock(tasks_root, || {
+        pending_tasks_locked_in(tasks_root, session_id)
+    })
+}
+
+fn try_pending_tasks_in(
+    tasks_root: &Path,
+    session_id: &str,
+) -> Result<Option<(Vec<PendingTask>, bool)>> {
+    if !tasks_root.exists() {
+        return Ok(Some((Vec::new(), false)));
+    }
+    with_registry_lock_if_available(tasks_root, || {
         pending_tasks_locked_in(tasks_root, session_id)
     })
 }
@@ -627,6 +650,29 @@ fn clear_in(tasks_root: &Path, session_id: &str, task_id: &str) -> Result<()> {
 }
 
 fn with_registry_lock<T>(tasks_root: &Path, operation: impl FnOnce() -> Result<T>) -> Result<T> {
+    let lock_file = open_registry_lock_file(tasks_root)?;
+    let lock_path = tasks_root.join(".lock");
+    lock_file
+        .lock()
+        .with_context(|| format!("failed to lock task registry: {}", lock_path.display()))?;
+    operation()
+}
+
+fn with_registry_lock_if_available<T>(
+    tasks_root: &Path,
+    operation: impl FnOnce() -> Result<T>,
+) -> Result<Option<T>> {
+    let lock_file = open_registry_lock_file(tasks_root)?;
+    let lock_path = tasks_root.join(".lock");
+    match lock_file.try_lock() {
+        Ok(()) => operation().map(Some),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error)
+            .with_context(|| format!("failed to try-lock task registry: {}", lock_path.display())),
+    }
+}
+
+fn open_registry_lock_file(tasks_root: &Path) -> Result<std::fs::File> {
     bg_storage::create_dir_secure(tasks_root).with_context(|| {
         format!(
             "failed to create background task registry: {}",
@@ -641,15 +687,13 @@ fn with_registry_lock<T>(tasks_root: &Path, operation: impl FnOnce() -> Result<T
         .mode(0o600)
         .open(&lock_path)
         .with_context(|| format!("failed to open task registry lock: {}", lock_path.display()))?;
-    lock_file
-        .lock()
-        .with_context(|| format!("failed to lock task registry: {}", lock_path.display()))?;
-    operation()
+    Ok(lock_file)
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
+    use std::fs::OpenOptions;
 
     use std::path::PathBuf;
 
@@ -660,9 +704,27 @@ mod tests {
 
     use super::{
         PendingTask, REDACTED_CREDENTIAL, marker_path, pending_marker_sessions_in,
-        pending_tasks_in, register_if_active_in,
+        pending_tasks_in, register_if_active_in, with_registry_lock_if_available,
     };
     use crate::shared::hex;
+
+    #[test]
+    fn pending_task_scan_skips_a_busy_registry_lock() {
+        let tasks_root = TempDir::new().expect("task registry directory should be created");
+        let lock_file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(tasks_root.path().join(".lock"))
+            .expect("registry lock file should be opened");
+        lock_file
+            .lock()
+            .expect("registry lock should be acquired for the test");
+
+        let result = with_registry_lock_if_available(tasks_root.path(), || Ok(()));
+
+        assert_eq!(result.map_err(|error| error.to_string()), Ok(None));
+    }
 
     #[test]
     fn registration_rechecks_session_status_before_writing_marker() {
