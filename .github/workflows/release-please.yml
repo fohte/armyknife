@@ -171,6 +171,35 @@ jobs:
               continue
             fi
 
+            # Preserve the failed version as a changelog boundary without publishing it as a release.
+            MANIFEST_CONTENT=$(gh api \
+              "repos/$GITHUB_REPOSITORY/contents/.release-please-manifest.json?ref=$RELEASE_SHA" \
+              --jq .content)
+            RELEASE_VERSION=$(echo "$MANIFEST_CONTENT" | base64 --decode | jq -r '."."')
+            if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Invalid release version '$RELEASE_VERSION' in manifest at $RELEASE_SHA"
+              exit 1
+            fi
+
+            RELEASE_TAG="v$RELEASE_VERSION"
+            TAG_REFS=$(gh api \
+              "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG")
+            EXISTING_TAG_SHA=$(echo "$TAG_REFS" | jq -r \
+              --arg ref "refs/tags/$RELEASE_TAG" \
+              '[.[] | select(.ref == $ref) | .object.sha] | first // empty')
+            if [[ -n "$EXISTING_TAG_SHA" ]]; then
+              if [[ "$EXISTING_TAG_SHA" != "$RELEASE_SHA" ]]; then
+                echo "::error::Tag $RELEASE_TAG already points to $EXISTING_TAG_SHA instead of failed release commit $RELEASE_SHA"
+                exit 1
+              fi
+              echo "Tag $RELEASE_TAG already points to failed release commit $RELEASE_SHA"
+            else
+              gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
+                -f "ref=refs/tags/$RELEASE_TAG" \
+                -f "sha=$RELEASE_SHA" >/dev/null
+              echo "Created tag $RELEASE_TAG on failed release commit $RELEASE_SHA without creating a GitHub release"
+            fi
+
             gh pr edit "$PR_NUMBER" \
               --repo "$GITHUB_REPOSITORY" \
               --remove-label "autorelease: pending"
