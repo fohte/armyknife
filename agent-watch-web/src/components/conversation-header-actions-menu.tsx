@@ -12,18 +12,20 @@ type ConversationHeaderActionsMenuProps = {
   isDone: boolean
   isStarred: boolean
   vibeMode?: VibeMode | undefined
-  open?: boolean
+  open?: boolean | undefined
   restartAvailable: boolean
   restartWhenIdlePending: boolean
-  onLater?: () => void
-  onClose?: () => void
-  onToggleStarred?: (isStarred: boolean) => void
+  onLater?: (() => void) | undefined
+  onClose?: (() => void) | undefined
+  onToggleStarred?: ((isStarred: boolean) => void) | undefined
   onEditTitle: () => void
-  onOpenVibe?: () => void
-  onRestartSession?: (
-    sessionId: string,
-    mode?: 'immediate' | 'whenIdle',
-  ) => undefined | Promise<string | null>
+  onOpenVibe?: (() => void) | undefined
+  onRestartSession?:
+    | ((
+        sessionId: string,
+        mode?: 'immediate' | 'whenIdle',
+      ) => undefined | Promise<string | null>)
+    | undefined
 }
 
 export function ConversationHeaderActionsMenu({

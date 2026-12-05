@@ -4,9 +4,9 @@ import { Clock3, Ellipsis, Hourglass, RotateCcw, X } from 'lucide-react'
 type DesktopConversationActionsMenuProps = {
   canRestart?: boolean
   restartWhenIdlePending?: boolean
-  open?: boolean
-  onClose?: () => void
-  onLater?: () => void
+  open?: boolean | undefined
+  onClose?: (() => void) | undefined
+  onLater?: (() => void) | undefined
   onRestart?: () => void
   onRestartWhenIdle?: () => void
 }

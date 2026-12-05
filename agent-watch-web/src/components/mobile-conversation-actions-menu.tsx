@@ -24,12 +24,12 @@ type MobileConversationActionsMenuProps = {
   isStarred: boolean
   canRestart?: boolean
   restartWhenIdlePending?: boolean
-  open?: boolean
-  onLater?: () => void
-  onClose?: () => void
-  onToggleStarred?: (isStarred: boolean) => void
+  open?: boolean | undefined
+  onLater?: (() => void) | undefined
+  onClose?: (() => void) | undefined
+  onToggleStarred?: ((isStarred: boolean) => void) | undefined
   onEditTitle: () => void
-  onOpenVibe?: () => void
+  onOpenVibe?: (() => void) | undefined
   onRestart?: () => void
   onRestartWhenIdle?: () => void
 }
