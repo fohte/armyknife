@@ -52,7 +52,7 @@
     "tailwind-merge": "3.7.1"
   },
   "devDependencies": {
-    "@commitlint/cli": "21.2.4",
+    "@commitlint/cli": "21.3.0",
     "@fohte/eslint-config": "0.5.3",
     "@fohte/storybook-addon": "0.2.3",
     "@ninoseki/eslint-plugin-neverthrow": "0.4.0",
