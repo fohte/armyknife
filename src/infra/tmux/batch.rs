@@ -125,6 +125,7 @@ pub fn create_restore_window(
 }
 
 fn restore_window_args(session_name: &str, cwd: &Path, window_name: &str) -> Vec<OsString> {
+    let session_target = format!("={session_name}:");
     let mut args: Vec<OsString> = [
         "new-window",
         "-d",
@@ -132,7 +133,7 @@ fn restore_window_args(session_name: &str, cwd: &Path, window_name: &str) -> Vec
         "-F",
         "#{session_name}\t#{window_name}\t#{window_index}\t#{pane_index}\t#{pane_id}\t#{pane_pid}\t#{pane_current_path}",
         "-t",
-        session_name,
+        session_target.as_str(),
         "-c",
     ]
     .into_iter()
@@ -184,7 +185,7 @@ mod tests {
                     "#{session_name}\t#{window_name}\t#{window_index}\t#{pane_index}\t#{pane_id}\t#{pane_pid}\t#{pane_current_path}"
                 ),
                 OsString::from("-t"),
-                OsString::from("fixture-session"),
+                OsString::from("=fixture-session:"),
                 OsString::from("-c"),
                 OsString::from("/fixture/work tree"),
                 OsString::from("-n"),

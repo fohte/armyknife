@@ -83,6 +83,16 @@ pub(super) fn prepare_restored_panes(
                 continue;
             }
         };
+        if !session.cwd.is_dir() {
+            tracing::warn!(
+                event = "agent.resurrect.restore.pane_skipped",
+                pane_position = %pane_position,
+                session_id = %pane_session.session_id,
+                cwd = %session.cwd.display(),
+                reason = "working directory missing",
+            );
+            continue;
+        }
         let Some(tmux_session_name) = tmux_session_name_from_position(pane_position) else {
             tracing::warn!(
                 event = "agent.resurrect.restore.pane_skipped",
@@ -232,10 +242,11 @@ mod tests {
     #[rstest]
     fn creates_one_fallback_window_from_the_saved_session_and_working_directory(
         sessions_dir: TempDir,
-        stored_session: Session,
+        mut stored_session: Session,
         restored_pane_session: RestoredPaneSession,
         pane_info: PaneInfoWithPid,
     ) {
+        stored_session.cwd = sessions_dir.path().to_path_buf();
         store::save_session_to(sessions_dir.path(), &stored_session).expect("session should save");
         let pane_sessions = HashMap::from([
             (
@@ -274,7 +285,7 @@ mod tests {
                 }],
                 vec![(
                     "fixture-session-name".to_string(),
-                    PathBuf::from("/fixture/worktree"),
+                    sessions_dir.path().to_path_buf(),
                     "restore-fixture-session".to_string(),
                 )],
             ),
@@ -308,10 +319,21 @@ mod tests {
     }
 
     #[rstest]
-    fn skips_fallback_window_creation_when_the_session_record_is_missing(
+    #[case::session_record_missing(false, 0)]
+    #[case::tmux_window_creation_failed(true, 1)]
+    fn skips_fallback_window_when_prerequisites_are_missing_or_creation_fails(
         sessions_dir: TempDir,
+        stored_session: Session,
         restored_pane_session: RestoredPaneSession,
+        #[case] session_record_exists: bool,
+        #[case] expected_create_calls: usize,
     ) {
+        if session_record_exists {
+            let mut stored_session = stored_session;
+            stored_session.cwd = sessions_dir.path().to_path_buf();
+            store::save_session_to(sessions_dir.path(), &stored_session)
+                .expect("session should save");
+        }
         let mut create_calls = 0;
         let actual = prepare_restored_panes(
             sessions_dir.path(),
@@ -327,15 +349,16 @@ mod tests {
             },
         );
 
-        assert_eq!((actual, create_calls), (Vec::new(), 0));
+        assert_eq!((actual, create_calls), (Vec::new(), expected_create_calls));
     }
 
     #[rstest]
-    fn skips_the_session_when_tmux_cannot_create_a_fallback_window(
+    fn skips_fallback_window_when_the_saved_working_directory_is_missing(
         sessions_dir: TempDir,
-        stored_session: Session,
+        mut stored_session: Session,
         restored_pane_session: RestoredPaneSession,
     ) {
+        stored_session.cwd = sessions_dir.path().join("missing-working-directory");
         store::save_session_to(sessions_dir.path(), &stored_session).expect("session should save");
         let mut create_calls = 0;
         let actual = prepare_restored_panes(
@@ -352,6 +375,6 @@ mod tests {
             },
         );
 
-        assert_eq!((actual, create_calls), (Vec::new(), 1));
+        assert_eq!((actual, create_calls), (Vec::new(), 0));
     }
 }
