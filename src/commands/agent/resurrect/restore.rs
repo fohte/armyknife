@@ -630,6 +630,9 @@ mod tests {
 
     #[rstest]
     #[case::running(SessionStatus::Running, Some(SessionStatus::Running))]
+    #[case::waiting_input(SessionStatus::WaitingInput, Some(SessionStatus::WaitingInput))]
+    #[case::stopped(SessionStatus::Stopped, Some(SessionStatus::Stopped))]
+    #[case::failed(SessionStatus::Failed, Some(SessionStatus::Failed))]
     #[case::paused(SessionStatus::Paused, None)]
     #[case::ended(SessionStatus::Ended, None)]
     fn plans_pause_check_only_for_nonterminal_statuses(
