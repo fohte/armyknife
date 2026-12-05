@@ -281,7 +281,7 @@ mod tests {
             .repo_name("sample-repo")
             .bin_name("sample-binary")
             .current_version("9.8.6")
-            .api_base_url(&server.uri());
+            .api_base_url(server.uri());
         let version =
             tokio::task::spawn_blocking(move || latest_release_version_from_builder(builder))
                 .await
@@ -334,7 +334,7 @@ mod tests {
             .repo_name("sample-repo")
             .bin_name("sample-binary")
             .current_version("9.8.5")
-            .api_base_url(&server.uri());
+            .api_base_url(server.uri());
         let temp_dir = tempfile::tempdir().expect("temporary directory should be created");
         let candidate = temp_dir.path().join("candidate");
         let requested_candidate = candidate.clone();
@@ -361,9 +361,7 @@ mod tests {
 
         assert_eq!(
             (
-                result
-                    .as_ref()
-                    .is_err_and(|error| is_release_assets_pending(error)),
+                result.as_ref().is_err_and(is_release_assets_pending),
                 actual_paths,
             ),
             (
