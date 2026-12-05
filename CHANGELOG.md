@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1119](https://github.com/fohte/armyknife/compare/v0.1.1118...v0.1.1119) (2026-12-05)
+
+
+### Bug Fixes
+
+* **agent/resurrect:** create fallback window ([#2723](https://github.com/fohte/armyknife/issues/2723)) ([c645ecb](https://github.com/fohte/armyknife/commit/c645ecbcf90eb387b13472412ffbbe59127e9ee9))
+
 ## [0.1.1118](https://github.com/fohte/armyknife/compare/v0.1.1117...v0.1.1118) (2026-12-05)
 
 
