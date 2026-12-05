@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1125](https://github.com/fohte/armyknife/compare/v0.1.1124...v0.1.1125) (2026-12-05)
+
+
+### Features
+
+* **agent/bg:** include output tails in notices ([#2737](https://github.com/fohte/armyknife/issues/2737)) ([ed686dc](https://github.com/fohte/armyknife/commit/ed686dc3a18b477a148dc75bc9f077c9264df888))
+
 ## [0.1.1124](https://github.com/fohte/armyknife/compare/v0.1.1123...v0.1.1124) (2026-12-05)
 
 
