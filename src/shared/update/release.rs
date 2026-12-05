@@ -238,7 +238,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::{
-        RELEASE_TARGETS, download_release_from_builder, is_release_assets_pending,
+        download_release_from_builder, is_release_assets_pending,
         latest_release_version_from_builder, release_asset_retry_interval,
         resolve_github_token_with, suppress_auto_update_error, update_with_retry,
     };
@@ -248,6 +248,18 @@ mod tests {
         MissingTargetAsset,
         NoMatchingRelease,
         RateLimited,
+    }
+
+    fn pending_error(case: PendingErrorCase) -> self_update::errors::Error {
+        match case {
+            PendingErrorCase::MissingTargetAsset => {
+                self_update::errors::Error::no_release_found_for_target(self_update::get_target())
+            }
+            PendingErrorCase::NoMatchingRelease => self_update::errors::Error::no_release_found(),
+            PendingErrorCase::RateLimited => {
+                self_update::errors::Error::http_status_error(429, "https://example.com/releases")
+            }
+        }
     }
 
     #[tokio::test]
@@ -402,35 +414,28 @@ mod tests {
     #[case::no_matching_release(PendingErrorCase::NoMatchingRelease, false)]
     #[case::rate_limited(PendingErrorCase::RateLimited, false)]
     fn detects_pending_asset_error(#[case] error_case: PendingErrorCase, #[case] expected: bool) {
-        let error = match error_case {
-            PendingErrorCase::MissingTargetAsset => {
-                self_update::errors::Error::no_release_found_for_target(self_update::get_target())
-            }
-            PendingErrorCase::NoMatchingRelease => self_update::errors::Error::no_release_found(),
-            PendingErrorCase::RateLimited => {
-                self_update::errors::Error::http_status_error(429, "https://example.com/releases")
-            }
-        };
         assert_eq!(
-            is_release_assets_pending(&anyhow::Error::new(error)),
+            is_release_assets_pending(&anyhow::Error::new(pending_error(error_case))),
             expected,
         );
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+    ))]
     #[rstest]
-    #[case::pending_asset(true)]
-    #[case::other_release_error(false)]
-    fn suppresses_only_pending_assets_for_auto_updates(#[case] pending_asset: bool) {
-        let error = if pending_asset {
-            self_update::errors::Error::no_release_found_for_target(self_update::get_target())
-        } else {
-            self_update::errors::Error::no_release_found()
-        };
-        let error = anyhow::Error::new(error);
+    #[case::pending_asset(PendingErrorCase::MissingTargetAsset, true)]
+    #[case::no_matching_release(PendingErrorCase::NoMatchingRelease, false)]
+    #[case::rate_limited(PendingErrorCase::RateLimited, false)]
+    fn suppresses_only_pending_assets_for_auto_updates(
+        #[case] error_case: PendingErrorCase,
+        #[case] expected: bool,
+    ) {
+        let error = anyhow::Error::new(pending_error(error_case));
         let actual =
             suppress_auto_update_error::<()>(Err(error)).is_ok_and(|result| result.is_none());
-        let expected = pending_asset && RELEASE_TARGETS.contains(&self_update::get_target());
         assert_eq!(actual, expected);
     }
 
