@@ -9786,7 +9786,7 @@ it('navigates duplicate Later rows by group and keeps the selected occurrence', 
       ).length,
     }
   }
-  const sequence = []
+  const sequence: ReturnType<typeof selectedOccurrence>[] = []
   for (let index = 0; index < 4; index += 1) {
     act(() => {
       dispatchKey(window, 'j')
