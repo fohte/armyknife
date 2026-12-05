@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1120](https://github.com/fohte/armyknife/compare/v0.1.1119...v0.1.1120) (2026-12-05)
+
+
+### Bug Fixes
+
+* **agent:** retain paused sessions with panes ([#2725](https://github.com/fohte/armyknife/issues/2725)) ([c1c511d](https://github.com/fohte/armyknife/commit/c1c511d1465827da41b00e170f809faed7e34480))
+
 ## [0.1.1119](https://github.com/fohte/armyknife/compare/v0.1.1118...v0.1.1119) (2026-12-05)
 
 
