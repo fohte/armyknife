@@ -129,7 +129,7 @@ fn record_worker_pid_then_run<T>(
 /// Sends the message, or saves it for a later retry. This worker holds the only
 /// copy until one of them works, so it keeps retrying through outages that block
 /// both, such as a full disk.
-fn send_or_save_completion(
+pub(super) fn send_or_save_completion(
     session_id: &str,
     task_id: &str,
     message: &str,

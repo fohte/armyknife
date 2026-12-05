@@ -249,6 +249,34 @@ where
         .map(|child| child.id())
 }
 
+/// Spawns a detached process with a bidirectional stdin/stdout pipe for a
+/// short-lived caller to hand off control while the child keeps running.
+pub fn spawn_detached_with_piped_stdio<P, I, S>(program: P, args: I) -> io::Result<Child>
+where
+    P: AsRef<OsStr>,
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let mut command = command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+
+    // SAFETY: setsid only changes the child process's session membership.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+
+    command.spawn()
+}
+
 fn detached_command<P, I, S>(
     program: P,
     args: I,

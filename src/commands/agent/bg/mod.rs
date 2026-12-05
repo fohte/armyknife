@@ -1,3 +1,5 @@
+mod auto;
+mod auto_worker;
 mod output;
 mod redelivery;
 mod reminder;
@@ -12,6 +14,8 @@ use anyhow::Result;
 use clap::Subcommand;
 use uuid::Uuid;
 
+pub use auto::AutoArgs;
+pub use auto::AutoWorkerArgs;
 pub use redelivery::RedeliverDetachedArgs;
 pub use reminder_hook::ReminderHookArgs;
 pub use run::RunArgs;
@@ -25,6 +29,13 @@ pub(crate) fn stdout_path(task_id: &str) -> std::path::PathBuf {
 pub enum BgCommands {
     /// Run a command in the background and notify this session when it finishes
     Run(RunArgs),
+
+    /// Run a shell command in the foreground unless it takes longer than eight seconds
+    Auto(AutoArgs),
+
+    /// Internal: run a shell command detached until the caller chooses how to finish
+    #[command(name = "auto-worker", hide = true)]
+    AutoWorker(AutoWorkerArgs),
 
     /// Internal: wait for a background command and report its result
     #[command(name = "run-detached", hide = true)]
@@ -43,6 +54,11 @@ pub fn run(command: &BgCommands) -> Result<Option<i32>> {
     match command {
         BgCommands::Run(args) => {
             run::run(args)?;
+            Ok(None)
+        }
+        BgCommands::Auto(args) => Ok(Some(auto::run(args)?)),
+        BgCommands::AutoWorker(args) => {
+            auto_worker::run(args)?;
             Ok(None)
         }
         BgCommands::RunDetached(args) => {
