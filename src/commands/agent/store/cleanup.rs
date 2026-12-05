@@ -9,7 +9,8 @@ use crate::commands::agent::types::{Engine, Session, SessionStatus};
 use super::archive::{ArchiveLogContext, archive_codex_thread_before_delete_with};
 use super::pane_liveness::SessionPaneState;
 
-pub(super) fn cleanup_stale_sessions_in_with_archive_at<F, G, A>(
+#[cfg(test)]
+pub(super) fn cleanup_stale_sessions_in_with_archive_at<G, A>(
     dir: &Path,
     pane_state: &impl SessionPaneState,
     cwd_exists: G,
@@ -415,14 +416,18 @@ mod tests {
         session: Session,
     }
 
-    struct TestPaneState<A, P, R> {
-        is_alive: A,
-        belongs_to_session: P,
-        recheck_belongs_to_session: R,
+    struct TestPaneState {
+        is_alive: Option<bool>,
+        belongs_to_session: Option<bool>,
+        recheck_belongs_to_session: Option<bool>,
     }
 
-    impl<A, P, R> TestPaneState<A, P, R> {
-        fn new(is_alive: A, belongs_to_session: P, recheck_belongs_to_session: R) -> Self {
+    impl TestPaneState {
+        fn new(
+            is_alive: Option<bool>,
+            belongs_to_session: Option<bool>,
+            recheck_belongs_to_session: Option<bool>,
+        ) -> Self {
             Self {
                 is_alive,
                 belongs_to_session,
@@ -431,22 +436,17 @@ mod tests {
         }
     }
 
-    impl<A, P, R> SessionPaneState for TestPaneState<A, P, R>
-    where
-        A: Fn(&TmuxInfo) -> Option<bool>,
-        P: Fn(&TmuxInfo, &str) -> Option<bool>,
-        R: Fn(&TmuxInfo, &str) -> Option<bool>,
-    {
-        fn is_alive(&self, info: &TmuxInfo) -> Option<bool> {
-            (self.is_alive)(info)
+    impl SessionPaneState for TestPaneState {
+        fn is_alive(&self, _info: &TmuxInfo) -> Option<bool> {
+            self.is_alive
         }
 
-        fn belongs_to_session(&self, info: &TmuxInfo, session_id: &str) -> Option<bool> {
-            (self.belongs_to_session)(info, session_id)
+        fn belongs_to_session(&self, _info: &TmuxInfo, _session_id: &str) -> Option<bool> {
+            self.belongs_to_session
         }
 
-        fn recheck_belongs_to_session(&self, info: &TmuxInfo, session_id: &str) -> Option<bool> {
-            (self.recheck_belongs_to_session)(info, session_id)
+        fn recheck_belongs_to_session(&self, _info: &TmuxInfo, _session_id: &str) -> Option<bool> {
+            self.recheck_belongs_to_session
         }
     }
 
@@ -626,11 +626,7 @@ mod tests {
         super::super::save_session_to(&test_session_dir.sessions_dir, &session)
             .expect("session save should succeed");
 
-        let pane_state = TestPaneState::new(
-            |_| Some(case.pane_is_alive),
-            |_, _| Some(false),
-            |_, _| Some(false),
-        );
+        let pane_state = TestPaneState::new(Some(case.pane_is_alive), Some(false), Some(false));
         let (changed, events) = capture_json_events(tracing::Level::INFO, || {
             cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup(
                 &test_session_dir.sessions_dir,
@@ -669,9 +665,9 @@ mod tests {
         #[case] expected_removed: bool,
     ) {
         let pane_state = TestPaneState::new(
-            move |_| pane_is_alive,
-            move |_, _| pane_belongs_to_session,
-            move |_, _| pane_belongs_to_session,
+            pane_is_alive,
+            pane_belongs_to_session,
+            pane_belongs_to_session,
         );
         let changed = cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup(
             &expired_paused_session.test_session_dir.sessions_dir,
@@ -701,7 +697,7 @@ mod tests {
     fn fresh_pane_ownership_recheck_preserves_a_session_resumed_during_cleanup(
         expired_paused_session: ExpiredPausedSession,
     ) {
-        let pane_state = TestPaneState::new(|_| Some(false), |_, _| Some(false), |_, _| Some(true));
+        let pane_state = TestPaneState::new(Some(false), Some(false), Some(true));
         let changed = cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup(
             &expired_paused_session.test_session_dir.sessions_dir,
             None,
@@ -735,12 +731,7 @@ mod tests {
         descendant.ancestor_session_ids = vec![ancestor.session_id.clone()];
         super::super::save_session_to(sessions_dir, &descendant).expect("descendant should save");
 
-        let descendant_id = descendant.session_id.clone();
-        let pane_state = TestPaneState::new(
-            |_| Some(true),
-            move |_, session_id| Some(session_id == descendant_id.as_str()),
-            move |_, session_id| Some(session_id == "paused-descendant"),
-        );
+        let pane_state = TestPaneState::new(Some(true), Some(true), Some(true));
         let changed = cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup(
             sessions_dir,
             None,
@@ -771,7 +762,7 @@ mod tests {
         super::super::save_session_to(&test_session_dir.sessions_dir, &session)
             .expect("session save should succeed");
 
-        let pane_state = TestPaneState::new(|_| Some(true), |_, _| Some(true), |_, _| Some(true));
+        let pane_state = TestPaneState::new(Some(true), Some(true), Some(true));
         let changed = cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup(
             &test_session_dir.sessions_dir,
             None,
@@ -806,11 +797,7 @@ mod tests {
             .expect("session save should succeed");
         session_end_cards().add_to(&sessions_dir, session_id);
 
-        let pane_state = TestPaneState::new(
-            |_| Some(pane_is_alive),
-            |_, _| Some(false),
-            |_, _| Some(false),
-        );
+        let pane_state = TestPaneState::new(Some(pane_is_alive), Some(false), Some(false));
         cleanup_stale_sessions_in_with_archive_at(
             &sessions_dir,
             &pane_state,
@@ -937,7 +924,7 @@ mod tests {
                 .push(session.session_id.clone());
             Ok(())
         };
-        let pane_state = TestPaneState::new(|_| None, |_, _| Some(false), |_, _| Some(false));
+        let pane_state = TestPaneState::new(None, Some(false), Some(false));
         let mut cleanup = || {
             cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup(
                 &test_session_dir.sessions_dir,

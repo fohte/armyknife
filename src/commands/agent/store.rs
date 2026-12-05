@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 
 use super::error::CcError;
 #[cfg(test)]
-use super::types::{Engine, TmuxInfo};
+use super::types::Engine;
 use super::types::{Session, SessionStatus, TMUX_SESSION_OPTION, TMUX_SESSION_OPTION_LEGACY};
 use crate::infra::tmux;
 use crate::shared::cache;
