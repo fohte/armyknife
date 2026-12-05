@@ -3,12 +3,13 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { DesktopConversationActionsMenu } from '#components/desktop-conversation-actions-menu'
 import { MobileConversationActionsMenu } from '#components/mobile-conversation-actions-menu'
 import { RestartSessionConfirmation } from '#components/restart-session-confirmation'
+import type { SessionRowStatusData } from '#session-row-status'
 import type { VibeMode } from '#types'
 
 type ConversationHeaderActionsMenuProps = {
   isMobile: boolean
   sessionId: string
-  sessionTitle: string
+  session: SessionRowStatusData & { title: string }
   isDone: boolean
   isStarred: boolean
   vibeMode?: VibeMode | undefined
@@ -32,7 +33,7 @@ type ConversationHeaderActionsMenuProps = {
 export function ConversationHeaderActionsMenu({
   isMobile,
   sessionId,
-  sessionTitle,
+  session,
   isDone,
   isStarred,
   vibeMode,
@@ -116,7 +117,7 @@ export function ConversationHeaderActionsMenu({
       {restartConfirmationOpen ? (
         <RestartSessionConfirmation
           mobile={isMobile}
-          sessionTitle={sessionTitle}
+          session={session}
           onCancel={() => {
             restoreMenuFocusOnCancel.current = true
             setRestartConfirmationOpen(false)

@@ -7,7 +7,11 @@ const meta = {
   args: {
     isMobile: false,
     sessionId: 'fixture-session',
-    sessionTitle: 'Update the setup guide',
+    session: {
+      category: 'in_progress',
+      kind: null,
+      title: 'Update the setup guide',
+    },
     isDone: false,
     isStarred: false,
     open: true,

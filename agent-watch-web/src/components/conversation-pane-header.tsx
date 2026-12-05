@@ -302,7 +302,7 @@ export function ConversationPaneHeader({
             <ConversationHeaderActionsMenu
               isMobile
               sessionId={session.id}
-              sessionTitle={session.title}
+              session={session}
               vibeMode={vibeMode}
               isDone={session.category === 'done'}
               isStarred={isToday}
@@ -409,7 +409,7 @@ export function ConversationPaneHeader({
                     <ConversationHeaderActionsMenu
                       isMobile={false}
                       sessionId={session.id}
-                      sessionTitle={session.title}
+                      session={session}
                       isDone={session.category === 'done'}
                       isStarred={isToday}
                       restartAvailable={canRestart}
