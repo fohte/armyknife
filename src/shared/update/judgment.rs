@@ -135,10 +135,7 @@ pub fn judge_rollback(
                             FailureReason::NewError,
                             entry.error_fingerprint.clone(),
                         ),
-                        JournalResult::CallerError
-                        | JournalResult::Usage
-                        | JournalResult::Exit
-                        | JournalResult::Signal => {}
+                        JournalResult::Usage | JournalResult::Exit | JournalResult::Signal => {}
                     }
                 }
             },
@@ -827,7 +824,7 @@ mod tests {
     }
 
     #[rstest]
-    fn caller_errors_do_not_count_or_reset(journal: Vec<RunJournalEntry>) {
+    fn caller_target_usage_results_do_not_count_or_reset(journal: Vec<RunJournalEntry>) {
         let mut entries = journal;
         entries.extend([
             entry(
@@ -845,7 +842,7 @@ mod tests {
                 "9.8.7",
                 "fixture inspect",
                 2,
-                Some(JournalResult::CallerError),
+                Some(JournalResult::Usage),
                 Some("caller target missing"),
                 Some(false),
                 2,
@@ -855,7 +852,7 @@ mod tests {
                 "9.8.7",
                 "fixture inspect",
                 3,
-                Some(JournalResult::CallerError),
+                Some(JournalResult::Usage),
                 Some("caller target ended"),
                 Some(false),
                 3,
@@ -865,7 +862,7 @@ mod tests {
                 "9.8.7",
                 "fixture inspect",
                 4,
-                Some(JournalResult::CallerError),
+                Some(JournalResult::Usage),
                 Some("caller target missing"),
                 Some(false),
                 4,

@@ -50,7 +50,6 @@ pub enum JournalEvent {
 pub enum JournalResult {
     Ok,
     Error,
-    CallerError,
     Panic,
     Usage,
     Exit,
@@ -161,7 +160,7 @@ pub fn finish_error_with_exit_code(error: &Error, code: i32) {
     finish_with_error(error, code, JournalResult::Error);
 }
 
-/// Records an error caused by a caller-supplied target that is unavailable.
+/// Records caller-target errors as usage results so older guards can read them.
 pub fn finish_caller_error(error: &Error) {
     let Some(active_run) = ACTIVE_RUN.get() else {
         return;
@@ -247,16 +246,12 @@ fn finish_panic_with_state(active_run: &Mutex<Option<RunMetadata>>, message: &st
     );
 }
 
-fn finish_error_with_state(active_run: &Mutex<Option<RunMetadata>>, error: &Error, exit_code: i32) {
-    finish_error_result_with_state(active_run, error, exit_code, JournalResult::Error);
-}
-
 fn finish_caller_error_with_state(
     active_run: &Mutex<Option<RunMetadata>>,
     error: &Error,
     exit_code: i32,
 ) {
-    finish_error_result_with_state(active_run, error, exit_code, JournalResult::CallerError);
+    finish_error_result_with_state(active_run, error, exit_code, JournalResult::Usage);
 }
 
 fn finish_error_result_with_state(
@@ -440,10 +435,11 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        PANIC_EXIT_CODE, RunMetadata, error_fingerprint, finish_caller_error_with_state,
-        finish_error_with_state, finish_exit_code_with_active, finish_panic_with_state,
-        finish_signal_with_state, finish_usage_with_active, is_network_error,
-        record_exec_handoff_with_state, start_with_config,
+        JournalResult, PANIC_EXIT_CODE, RunMetadata, error_fingerprint,
+        finish_caller_error_with_state, finish_error_result_with_state,
+        finish_exit_code_with_active, finish_panic_with_state, finish_signal_with_state,
+        finish_usage_with_active, is_network_error, record_exec_handoff_with_state,
+        start_with_config,
     };
 
     #[fixture]
@@ -544,7 +540,7 @@ mod tests {
     #[rstest]
     fn appends_start_and_finish_as_jsonl_entries(started_run: StartedRun) {
         let error = anyhow::anyhow!("request failed 404 at /example/cache");
-        finish_error_with_state(&started_run.active_run, &error, 1);
+        finish_error_result_with_state(&started_run.active_run, &error, 1, JournalResult::Error);
 
         let actual = journal_entries(&started_run.state_dir);
 
@@ -584,7 +580,7 @@ mod tests {
     }
 
     #[rstest]
-    fn records_caller_errors_with_a_distinct_result(started_run: StartedRun) {
+    fn records_caller_errors_as_usage_with_error_details(started_run: StartedRun) {
         let error = anyhow::anyhow!("Session not found: fixture");
         finish_caller_error_with_state(&started_run.active_run, &error, 1);
 
@@ -612,7 +608,7 @@ mod tests {
                     "version": "<version>",
                     "command": "sample inspect",
                     "timestamp_ms": 0,
-                    "result": "caller_error",
+                    "result": "usage",
                     "exit_code": 1,
                     "error_fingerprint": "Session not found: fixture",
                     "is_network_error": false,
@@ -627,7 +623,7 @@ mod tests {
     fn records_ansi_heavy_errors_with_a_bounded_fingerprint(started_run: StartedRun) {
         let message = format!("failure {}", "\u{1b}[m".repeat(800));
         let error = anyhow::anyhow!(message);
-        finish_error_with_state(&started_run.active_run, &error, 1);
+        finish_error_result_with_state(&started_run.active_run, &error, 1, JournalResult::Error);
 
         assert_eq!(
             journal_entries(&started_run.state_dir),
@@ -758,7 +754,7 @@ mod tests {
         start_with_config(&active_run, "sample exec", true, Some(state_dir.clone()));
         record_exec_handoff_with_state(&active_run);
         let error = anyhow::anyhow!("exec failed for /example/tool");
-        finish_error_with_state(&active_run, &error, 1);
+        finish_error_result_with_state(&active_run, &error, 1, JournalResult::Error);
 
         assert_eq!(
             journal_entries(&state_dir),

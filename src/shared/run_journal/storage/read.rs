@@ -227,6 +227,33 @@ mod tests {
     }
 
     #[rstest]
+    fn reads_usage_results_with_error_details(tempdir: TempDir) {
+        let path = tempdir.path().join("run-journal.jsonl");
+        let contents = indoc! {r#"
+            {"schema_version":1,"event":"finish","pid":42,"version":"9.8.7","command":"fixture inspect","timestamp_ms":123,"result":"usage","exit_code":1,"error_fingerprint":"caller target missing","is_network_error":false,"signal":null}
+        "#};
+        fs::write(&path, contents).expect("usage result should be written");
+
+        assert_eq!(
+            read_entries(&path, "9.8.7").expect("usage result should be readable"),
+            vec![RunJournalEntry {
+                schema_version: 1,
+                event: JournalEvent::Finish,
+                pid: 42,
+                version: "9.8.7".to_owned(),
+                command: "fixture inspect".to_owned(),
+                timestamp_ms: 123,
+                result: Some(JournalResult::Usage),
+                exit_code: Some(1),
+                error_fingerprint: Some("caller target missing".to_owned()),
+                is_network_error: Some(false),
+                signal: None,
+                process_start_time: None,
+            }],
+        );
+    }
+
+    #[rstest]
     fn reads_journals_larger_than_the_writer_rotation_limit(tempdir: TempDir) {
         let path = tempdir.path().join("run-journal.jsonl");
         let history_row = br#"{"schema_version":1,"event":"finish","pid":42,"version":"9.8.6","command":"fixture command","timestamp_ms":123,"result":"error","exit_code":1,"error_fingerprint":"synthetic failure","is_network_error":false,"signal":null}"#;
