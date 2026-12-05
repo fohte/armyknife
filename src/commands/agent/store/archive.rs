@@ -151,16 +151,20 @@ where
 
     let retention = TimeDelta::days(super::ENDED_SESSION_RETENTION_DAYS);
     let sessions = super::database::all_sessions(dir)?;
-    let vibe_inheritance_ancestors = vibe_inheritance_ancestors(&sessions, now, retention);
+    let uncollectable_session_ancestors = if sessions
+        .iter()
+        .any(|session| is_collectable(session, now, retention))
+    {
+        uncollectable_session_ancestors(&sessions, now, retention)
+    } else {
+        HashSet::new()
+    };
     let mut changed_any = false;
 
     for session in &sessions {
         let session_id = session.session_id.as_str();
         if is_collectable(session, now, retention) {
-            // Descendants resolve inherited vibe mode by reading this record.
-            let keeps_vibe_inheritance =
-                session.vibe_enabled && vibe_inheritance_ancestors.contains(session_id);
-            if !keeps_vibe_inheritance {
+            if !uncollectable_session_ancestors.contains(session_id) {
                 changed_any |= collect_expired_session(
                     dir,
                     storage_root,
@@ -192,14 +196,14 @@ where
     Ok(changed_any)
 }
 
-fn vibe_inheritance_ancestors(
+fn uncollectable_session_ancestors(
     sessions: &[Session],
     now: DateTime<Utc>,
     retention: TimeDelta,
 ) -> HashSet<&str> {
     sessions
         .iter()
-        .filter(|session| session.launched_with_vibe && !is_collectable(session, now, retention))
+        .filter(|session| !is_collectable(session, now, retention))
         .flat_map(|session| session.ancestor_session_ids.iter().map(String::as_str))
         .collect()
 }
@@ -291,6 +295,14 @@ where
     {
         warn_cleanup_entry_failure(session_id, "delete_attachment_files", &error);
     }
+    if removed {
+        tracing::info!(
+            target: "armyknife::commands::agent::store",
+            event = "agent.store.cleanup.session_deleted",
+            session = %session_id,
+            reason = "retention_expired",
+        );
+    }
     if removed && let Err(error) = stop_expired_crit_daemons(&current, dir) {
         warn_cleanup_entry_failure(session_id, "stop_expired_crit_daemons", &error);
     }
@@ -330,15 +342,23 @@ where
     }
 
     let still_orphaned = current.status != SessionStatus::Ended && !cwd_exists(&current.cwd);
-    if !still_orphaned && !stale_pane {
-        return false;
-    }
-
+    let reason = match (stale_pane, still_orphaned) {
+        (true, true) => "pane_missing_and_cwd_missing",
+        (true, false) => "pane_missing",
+        (false, true) => "cwd_missing",
+        (false, false) => return false,
+    };
     current.archived_at = Some(now);
     if let Err(error) = session_lock.save(&current) {
         warn_cleanup_entry_failure(session_id, "save_archive_state", &error);
         return false;
     }
+    tracing::info!(
+        target: "armyknife::commands::agent::store",
+        event = "agent.store.cleanup.session_archived",
+        session = %session_id,
+        reason,
+    );
     if let Err(error) = super::database::clear_watch_web_until_done_wait(dir, session_id) {
         warn_cleanup_entry_failure(session_id, "clear_until_done_wait", &error);
     }
@@ -404,6 +424,7 @@ mod tests {
     use super::*;
     use crate::commands::agent::test_support::{agent_card_state, session_end_cards};
     use crate::commands::agent::types::{SessionStatus, TmuxInfo};
+    use crate::shared::testing::capture_json_events;
     use chrono::Utc;
     use rstest::{fixture, rstest};
     use sha2::Digest;
@@ -512,6 +533,95 @@ mod tests {
             model: None,
             effort: None,
         }
+    }
+
+    #[derive(Debug)]
+    struct CleanupLogCase {
+        session_id: &'static str,
+        status: SessionStatus,
+        pane_is_alive: bool,
+        cwd_exists: bool,
+        retention_expired: bool,
+        expected_event: &'static str,
+        expected_reason: &'static str,
+    }
+
+    #[rstest]
+    #[case::pane_missing(CleanupLogCase {
+        session_id: "stale-session",
+        status: SessionStatus::Stopped,
+        pane_is_alive: false,
+        cwd_exists: true,
+        retention_expired: false,
+        expected_event: "agent.store.cleanup.session_archived",
+        expected_reason: "pane_missing",
+    })]
+    #[case::cwd_missing(CleanupLogCase {
+        session_id: "stale-session",
+        status: SessionStatus::Stopped,
+        pane_is_alive: true,
+        cwd_exists: false,
+        retention_expired: false,
+        expected_event: "agent.store.cleanup.session_archived",
+        expected_reason: "cwd_missing",
+    })]
+    #[case::pane_and_cwd_missing(CleanupLogCase {
+        session_id: "stale-session",
+        status: SessionStatus::Stopped,
+        pane_is_alive: false,
+        cwd_exists: false,
+        retention_expired: false,
+        expected_event: "agent.store.cleanup.session_archived",
+        expected_reason: "pane_missing_and_cwd_missing",
+    })]
+    #[case::retention_expired(CleanupLogCase {
+        session_id: "expired-session",
+        status: SessionStatus::Ended,
+        pane_is_alive: true,
+        cwd_exists: true,
+        retention_expired: true,
+        expected_event: "agent.store.cleanup.session_deleted",
+        expected_reason: "retention_expired",
+    })]
+    fn cleanup_logs_session_action_and_reason(
+        test_session_dir: TestSessionDir,
+        #[case] case: CleanupLogCase,
+    ) {
+        let now = Utc::now();
+        let mut session = make_session(case.session_id, Engine::Claude);
+        session.status = case.status;
+        session.updated_at = if case.retention_expired {
+            now - TimeDelta::days(super::super::ENDED_SESSION_RETENTION_DAYS + 1)
+        } else {
+            now
+        };
+        super::super::save_session_to(&test_session_dir.sessions_dir, &session)
+            .expect("session save should succeed");
+
+        let (changed, events) = capture_json_events(tracing::Level::INFO, || {
+            cleanup_stale_sessions_in_with_archive_at_storage_and_crit_cleanup(
+                &test_session_dir.sessions_dir,
+                None,
+                |_| Some(case.pane_is_alive),
+                |_| case.cwd_exists,
+                now,
+                |_| Ok(()),
+                |_, _| Ok(()),
+            )
+            .expect("session cleanup should succeed")
+        });
+
+        assert_eq!(
+            (changed, events),
+            (
+                true,
+                vec![serde_json::json!({
+                    "event": case.expected_event,
+                    "session": case.session_id,
+                    "reason": case.expected_reason,
+                })],
+            ),
+        );
     }
 
     #[rstest]
