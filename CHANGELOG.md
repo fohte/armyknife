@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1116](https://github.com/fohte/armyknife/compare/v0.1.1115...v0.1.1116) (2026-12-05)
+
+
+### Bug Fixes
+
+* **agent:** reuse prior metadata on lookup failure ([#2715](https://github.com/fohte/armyknife/issues/2715)) ([be2e629](https://github.com/fohte/armyknife/commit/be2e629b338abca34cca93a0594f5f0cf7a65897))
+
 ## [0.1.1115](https://github.com/fohte/armyknife/compare/v0.1.1114...v0.1.1115) (2026-12-05)
 
 
