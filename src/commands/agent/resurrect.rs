@@ -180,21 +180,6 @@ fn default_session_metadata(session_id: &str) -> RestoredPaneSession {
     }
 }
 
-fn load_engine(sessions_dir: &Path, session_id: &str) -> Engine {
-    match store::load_session_from(sessions_dir, session_id) {
-        Ok(Some(session)) => session.engine,
-        Ok(None) => Engine::Claude,
-        Err(error) => {
-            tracing::warn!(
-                event = "agent.resurrect.save.engine_load_failed",
-                session_id = %session_id,
-                %error,
-            );
-            Engine::Claude
-        }
-    }
-}
-
 #[cfg(test)]
 fn load_ancestor_session_ids(sessions_dir: &Path, session_id: &str) -> Vec<String> {
     load_session_metadata(sessions_dir, session_id, &HashMap::new()).ancestor_session_ids
@@ -369,46 +354,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn resurrect_resolves_a_replaced_session_to_its_current_successor() {
-        let directory = TempDir::new().unwrap();
-        let mut previous: Session = serde_json::from_value(serde_json::json!({
-            "session_id": "fixture-previous",
-            "cwd": "/fixture/worktree",
-            "transcript_path": null,
-            "tmux_info": null,
-            "status": "ended",
-            "created_at": "2026-01-01T00:00:00Z",
-            "updated_at": "2026-01-01T00:00:00Z",
-            "last_message": null,
-        }))
-        .unwrap();
-        previous.ancestor_session_ids = vec!["fixture-root".to_string()];
-        let mut replacement = previous.clone();
-        replacement.session_id = "fixture-current".to_string();
-        replacement.status = SessionStatus::Stopped;
-        replacement.engine = Engine::Codex;
-        replacement.launched_with_vibe = true;
-        store::save_rewind_sessions(directory.path(), &previous, &replacement).unwrap();
-
-        let actual = resolve_replaced_pane_session(
-            directory.path(),
-            &restored_pane_session("fixture-previous", &["stale-root"], false),
-        )
-        .unwrap();
-
-        assert_eq!(
-            actual,
-            RestoredPaneSession {
-                session_id: "fixture-current".to_string(),
-                ancestor_session_ids: vec!["fixture-root".to_string()],
-                engine: Some(Engine::Codex),
-                launched_with_vibe: true,
-                work_type: None,
-            },
-        );
-    }
-
     mod load_ancestor_session_ids_tests {
         use std::collections::BTreeSet;
 
@@ -501,76 +446,53 @@ mod tests {
         }
     }
 
-    mod load_engine_tests {
-        use std::collections::BTreeSet;
-
-        use chrono::Utc;
-
-        use super::*;
-        use crate::commands::agent::types::{Engine, Session, SessionStatus};
-
-        fn session_with_engine(id: &str, engine: Engine) -> Session {
-            Session {
-                launch_id: None,
-                archived_at: None,
-                pr_context: None,
-                created_pr_urls: Vec::new(),
-                session_id: id.to_string(),
-                work_type: None,
-                work_type_pinned: false,
-                vibe_enabled: false,
-                launched_with_vibe: false,
-                child_launch: Default::default(),
-                crit_urls: Vec::new(),
-                crit_not_waiting_urls: Default::default(),
-                web_uis: Vec::new(),
-                pending_human_review_ids: Default::default(),
-                cwd: PathBuf::from("/tmp/test"),
-                transcript_path: None,
-                tty: None,
-                tmux_info: None,
-                status: SessionStatus::Running,
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
-                last_prompted_at: None,
-                last_message: None,
-                current_tool: None,
-                current_tool_name: None,
-                label: None,
-                ancestor_session_ids: Vec::new(),
-                pending_bg_task_ids: BTreeSet::new(),
-                pending_agent_task_ids: BTreeSet::new(),
-                pending_permission_agent_ids: BTreeSet::new(),
-                pending_permission_request_ids: Default::default(),
-                read_at: None,
-                sweep_signaled: false,
-                stop_blocked_by_armyknife: false,
-                agent_status: None,
-                agent_status_clear_pending: false,
-                engine,
-                model: None,
-                effort: None,
-            }
-        }
-
-        #[test]
-        fn returns_the_engine_recorded_on_the_session() {
-            let sessions_dir = TempDir::new().expect("temp dir");
-            let session = session_with_engine("sess-1", Engine::Codex);
-            store::save_session_to(sessions_dir.path(), &session).expect("save session");
-
-            assert_eq!(load_engine(sessions_dir.path(), "sess-1"), Engine::Codex);
-        }
-
-        #[test]
-        fn defaults_to_claude_for_missing_session() {
-            let sessions_dir = TempDir::new().expect("temp dir");
-
-            assert_eq!(
-                load_engine(sessions_dir.path(), "no-such-session"),
-                Engine::Claude
-            );
-        }
+    #[rstest]
+    #[case::pane_has_agent(
+        restored_pane_session("fixture-session", &[], false),
+        Engine::Claude,
+        true,
+        None
+    )]
+    #[case::pane_is_free_without_ancestors(
+        restored_pane_session("fixture-session", &[], false),
+        Engine::Claude,
+        false,
+        Some("a agent resume fixture-session --engine claude".to_string())
+    )]
+    #[case::pane_is_free_with_ancestors(
+        restored_pane_session("fixture-session", &["fixture-root", "fixture-parent"], false),
+        Engine::Claude,
+        false,
+        Some("a agent resume fixture-session --engine claude --ancestor-session-ids 'fixture-root,fixture-parent'".to_string())
+    )]
+    #[case::pane_is_free_for_codex(
+        restored_pane_session("fixture-session", &[], false),
+        Engine::Codex,
+        false,
+        Some("a agent resume fixture-session --engine codex".to_string())
+    )]
+    #[case::quotes_shell_metacharacters(
+        restored_pane_session("fixture session; echo sentinel", &[], false),
+        Engine::Claude,
+        false,
+        Some("a agent resume 'fixture session; echo sentinel' --engine claude".to_string())
+    )]
+    #[case::pane_is_free_for_vibe_session(
+        restored_pane_session("fixture-session", &[], true),
+        Engine::Claude,
+        false,
+        Some("a agent resume fixture-session --engine claude --launched-with-vibe".to_string())
+    )]
+    fn resume_command_for_cases(
+        #[case] pane_session: RestoredPaneSession,
+        #[case] engine: Engine,
+        #[case] pane_has_agent: bool,
+        #[case] expected: Option<String>,
+    ) {
+        assert_eq!(
+            resume_command_for(&pane_session, engine, pane_has_agent),
+            expected
+        );
     }
 
     mod resume_command_for_session_tests {

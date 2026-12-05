@@ -511,9 +511,6 @@ pub(crate) fn update_session_tmux_info_in(
             session.tmux_info = Some(tmux_info.clone());
             changed = true;
         }
-        if changed {
-            session.updated_at = Utc::now();
-        }
         session_snapshot = Some((session.status, session.updated_at, session.engine));
         changed
     })?;
@@ -3013,6 +3010,7 @@ mod tests {
                 .single()
                 .expect("timestamp should be valid");
             session.archived_at = Some(archived_at);
+            let expected_updated_at = session.updated_at;
             save_session_to(&temp_session_dir.sessions_path, &session).expect("save");
 
             let session_snapshot = update_session_tmux_info_in(
@@ -3029,14 +3027,16 @@ mod tests {
                 (
                     session_snapshot.map(|(status, updated_at, engine)| (
                         status,
-                        updated_at == reloaded.updated_at,
+                        updated_at == expected_updated_at,
                         engine,
                     )),
+                    reloaded.updated_at == expected_updated_at,
                     reloaded.tmux_info,
                     reloaded.archived_at,
                 ),
                 (
                     Some((SessionStatus::Running, true, Engine::Claude)),
+                    true,
                     Some(TmuxInfo {
                         session_name: "main".to_string(),
                         window_name: "dev".to_string(),
@@ -3057,6 +3057,7 @@ mod tests {
                     .single()
                     .expect("timestamp should be valid"),
             );
+            let expected_updated_at = session.updated_at;
             save_session_to(&temp_session_dir.sessions_path, &session).expect("save");
 
             let session_snapshot = update_session_tmux_info_in(
@@ -3073,14 +3074,16 @@ mod tests {
                 (
                     session_snapshot.map(|(status, updated_at, engine)| (
                         status,
-                        updated_at == reloaded.updated_at,
+                        updated_at == expected_updated_at,
                         engine,
                     )),
+                    reloaded.updated_at == expected_updated_at,
                     reloaded.tmux_info,
                     reloaded.archived_at,
                 ),
                 (
                     Some((SessionStatus::Running, true, Engine::Claude)),
+                    true,
                     Some(tmux_info("%42")),
                     None,
                 ),

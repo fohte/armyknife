@@ -16,23 +16,32 @@ use crate::infra::process::ProcessSnapshot;
 use crate::infra::tmux::{self, PaneInfoWithPid};
 use crate::shared::log::short_run_id;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RestoreSessionStatus {
-    Missing,
-    Known {
-        status: SessionStatus,
-        updated_at: chrono::DateTime<Utc>,
-        engine: Engine,
-    },
-    Unavailable,
-}
-
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct PauseCandidate {
     session_id: String,
     pane_pid: u32,
     status: SessionStatus,
     updated_at: chrono::DateTime<Utc>,
     engine: Engine,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RestoreWarning {
+    SessionUpdateFailed(String),
+    SessionRecordRestoreFailed(String),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct PaneRestorePlan {
+    commands: Vec<Vec<String>>,
+    pause_candidate: Option<PauseCandidate>,
+    warnings: Vec<RestoreWarning>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum PauseWarning {
+    ProcessSnapshotUnavailable(Vec<String>),
+    SessionPauseFailed { session_id: String, error: String },
 }
 
 /// Restores pane session IDs from the state file without starting agents.
@@ -106,88 +115,65 @@ pub(super) fn run_restore(_args: &RestoreArgs) -> Result<()> {
                 saved_pane_session.clone()
             }
         };
-        let pane_id = &pane_info.pane_id;
         let tmux_info = tmux_info_from_pane(pane_info, socket_path.as_deref());
 
         // Update the pane identity before the batched option write so hooks see
         // the restored pane id even when they run immediately afterward.
-        let session_status = match store::update_session_tmux_info_in(
+        let plan = prepare_restored_pane(
             &sessions_dir,
-            &pane_session.session_id,
+            &pane_session,
+            pane_info,
             &tmux_info,
-        ) {
-            Ok(Some((status, updated_at, engine))) => RestoreSessionStatus::Known {
-                status,
-                updated_at,
-                engine,
-            },
-            Ok(None) => RestoreSessionStatus::Missing,
-            Err(error) => {
-                tracing::warn!(
+            store::update_session_tmux_info_in(&sessions_dir, &pane_session.session_id, &tmux_info),
+        );
+        for warning in plan.warnings {
+            match warning {
+                RestoreWarning::SessionUpdateFailed(error) => tracing::warn!(
                     event = "agent.resurrect.restore.pane_id_update_failed",
                     session_id = %pane_session.session_id,
-                    %error,
-                );
-                RestoreSessionStatus::Unavailable
+                    error = %error,
+                ),
+                RestoreWarning::SessionRecordRestoreFailed(error) => tracing::warn!(
+                    event = "agent.resurrect.restore.session_record_restore_failed",
+                    session_id = %pane_session.session_id,
+                    error = %error,
+                ),
             }
-        };
-
-        match session_status {
-            RestoreSessionStatus::Known {
-                status,
-                updated_at,
-                engine,
-            } => {
-                if !matches!(status, SessionStatus::Paused | SessionStatus::Ended) {
-                    pause_candidates.push(PauseCandidate {
-                        session_id: pane_session.session_id.clone(),
-                        pane_pid: pane_info.pane_pid,
-                        status,
-                        updated_at,
-                        engine,
-                    });
-                }
-            }
-            RestoreSessionStatus::Missing => {
-                if let Err(error) =
-                    restore_missing_session(&sessions_dir, &pane_session, pane_info, &tmux_info)
-                {
-                    tracing::warn!(
-                        event = "agent.resurrect.restore.session_record_restore_failed",
-                        session_id = %pane_session.session_id,
-                        %error,
-                    );
-                }
-            }
-            RestoreSessionStatus::Unavailable => {}
+        }
+        if let Some(candidate) = plan.pause_candidate {
+            pause_candidates.push(candidate);
         }
 
-        commands.extend(restore_pane_commands(pane_id, &pane_session.session_id));
+        commands.extend(plan.commands);
         queued_count += 1;
         tracing::info!(event = "agent.resurrect.restore.pane_queued", pane_position = %pane_position);
     }
 
-    if !pause_candidates.is_empty() {
-        let snapshot = ProcessSnapshot::capture();
-        for candidate in pause_candidates {
-            let pane_has_live_agent = pane::process::pane_has_live_agent_process(
-                candidate.pane_pid,
-                candidate.engine,
-                snapshot.as_ref(),
-            );
-            if let Err(error) = pause_session_if_unchanged(
-                &sessions_dir,
-                &candidate.session_id,
-                candidate.status,
-                candidate.updated_at,
-                pane_has_live_agent,
-            ) {
-                tracing::warn!(
-                    event = "agent.resurrect.restore.pause_failed",
-                    session_id = %candidate.session_id,
-                    %error,
-                );
-            }
+    let snapshot = if pause_candidates.is_empty() {
+        None
+    } else {
+        ProcessSnapshot::capture()
+    };
+    let pause_warnings = if let Some(snapshot) = snapshot.as_ref() {
+        let mut has_live_agent = |pane_pid, engine| {
+            pane::process::pane_has_live_agent_process(pane_pid, engine, Some(snapshot))
+        };
+        pause_candidates_if_idle(&sessions_dir, pause_candidates, Some(&mut has_live_agent))
+    } else {
+        pause_candidates_if_idle(&sessions_dir, pause_candidates, None)
+    };
+    for warning in pause_warnings {
+        match warning {
+            PauseWarning::ProcessSnapshotUnavailable(session_ids) => tracing::warn!(
+                event = "agent.resurrect.restore.process_snapshot_unavailable",
+                candidate_count = session_ids.len(),
+                ?session_ids,
+            ),
+            PauseWarning::SessionPauseFailed { session_id, error } => tracing::warn!(
+                event = "agent.resurrect.restore.pause_failed",
+                %session_id,
+                error = %error,
+            ),
         }
     }
 
@@ -221,6 +207,86 @@ fn restore_pane_commands(pane_id: &str, session_id: &str) -> Vec<Vec<String>> {
         TMUX_SESSION_OPTION,
         Some(session_id),
     )]
+}
+
+fn prepare_restored_pane(
+    sessions_dir: &Path,
+    pane_session: &RestoredPaneSession,
+    pane_info: &PaneInfoWithPid,
+    tmux_info: &TmuxInfo,
+    session_update: Result<Option<(SessionStatus, chrono::DateTime<Utc>, Engine)>>,
+) -> PaneRestorePlan {
+    let mut plan = PaneRestorePlan {
+        commands: restore_pane_commands(&pane_info.pane_id, &pane_session.session_id),
+        pause_candidate: None,
+        warnings: Vec::new(),
+    };
+
+    match session_update {
+        Ok(Some((status, updated_at, engine))) => {
+            if !matches!(status, SessionStatus::Paused | SessionStatus::Ended) {
+                plan.pause_candidate = Some(PauseCandidate {
+                    session_id: pane_session.session_id.clone(),
+                    pane_pid: pane_info.pane_pid,
+                    status,
+                    updated_at,
+                    engine,
+                });
+            }
+        }
+        Ok(None) => {
+            if let Err(error) =
+                restore_missing_session(sessions_dir, pane_session, pane_info, tmux_info)
+            {
+                plan.warnings
+                    .push(RestoreWarning::SessionRecordRestoreFailed(
+                        error.to_string(),
+                    ));
+            }
+        }
+        Err(error) => plan
+            .warnings
+            .push(RestoreWarning::SessionUpdateFailed(error.to_string())),
+    }
+    plan
+}
+
+fn pause_candidates_if_idle(
+    sessions_dir: &Path,
+    candidates: Vec<PauseCandidate>,
+    has_live_agent: Option<&mut dyn FnMut(u32, Engine) -> bool>,
+) -> Vec<PauseWarning> {
+    let Some(has_live_agent) = has_live_agent else {
+        return if candidates.is_empty() {
+            Vec::new()
+        } else {
+            vec![PauseWarning::ProcessSnapshotUnavailable(
+                candidates
+                    .into_iter()
+                    .map(|candidate| candidate.session_id)
+                    .collect(),
+            )]
+        };
+    };
+
+    candidates
+        .into_iter()
+        .filter_map(|candidate| {
+            let pane_has_live_agent = has_live_agent(candidate.pane_pid, candidate.engine);
+            pause_session_if_unchanged(
+                sessions_dir,
+                &candidate.session_id,
+                candidate.status,
+                candidate.updated_at,
+                pane_has_live_agent,
+            )
+            .err()
+            .map(|error| PauseWarning::SessionPauseFailed {
+                session_id: candidate.session_id,
+                error: error.to_string(),
+            })
+        })
+        .collect()
 }
 
 fn pause_session_if_unchanged(
@@ -370,6 +436,88 @@ mod tests {
         .expect("session should deserialize")
     }
 
+    #[fixture]
+    fn restored_pane_session() -> RestoredPaneSession {
+        RestoredPaneSession {
+            session_id: "fixture-session".to_string(),
+            ancestor_session_ids: vec!["fixture-root".to_string()],
+            engine: Some(Engine::Codex),
+            launched_with_vibe: true,
+            work_type: Some("fixture-work-type".to_string()),
+        }
+    }
+
+    #[fixture]
+    fn restored_pane_info() -> PaneInfoWithPid {
+        PaneInfoWithPid {
+            session_name: "fixture-session-name".to_string(),
+            window_name: "fixture-window".to_string(),
+            window_index: 2,
+            pane_index: 0,
+            pane_id: "%9".to_string(),
+            pane_pid: 321,
+            pane_current_path: "/fixture/worktree".to_string(),
+        }
+    }
+
+    #[fixture]
+    fn restored_tmux_info(restored_pane_info: PaneInfoWithPid) -> TmuxInfo {
+        tmux_info_from_pane(&restored_pane_info, Some("/fixture/tmux.sock"))
+    }
+
+    fn normalized_session(session: &Session) -> serde_json::Value {
+        let mut value = serde_json::to_value(session).expect("session should serialize");
+        value["created_at"] = serde_json::json!("normalized-time");
+        value["updated_at"] = serde_json::json!("normalized-time");
+        value
+    }
+
+    #[rstest]
+    fn resolves_a_replaced_session_to_its_current_successor(sessions_dir: TempDir) {
+        let mut previous: Session = serde_json::from_value(serde_json::json!({
+            "session_id": "fixture-previous",
+            "cwd": "/fixture/worktree",
+            "transcript_path": null,
+            "tmux_info": null,
+            "status": "ended",
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "last_message": null,
+        }))
+        .expect("previous session should deserialize");
+        previous.ancestor_session_ids = vec!["fixture-root".to_string()];
+        let mut replacement = previous.clone();
+        replacement.session_id = "fixture-current".to_string();
+        replacement.status = SessionStatus::Stopped;
+        replacement.engine = Engine::Codex;
+        replacement.launched_with_vibe = true;
+        store::save_rewind_sessions(sessions_dir.path(), &previous, &replacement)
+            .expect("replacement should save");
+
+        let actual = resolve_replaced_pane_session(
+            sessions_dir.path(),
+            &RestoredPaneSession {
+                session_id: "fixture-previous".to_string(),
+                ancestor_session_ids: vec!["stale-root".to_string()],
+                engine: None,
+                launched_with_vibe: false,
+                work_type: None,
+            },
+        )
+        .expect("replacement should resolve");
+
+        assert_eq!(
+            actual,
+            RestoredPaneSession {
+                session_id: "fixture-current".to_string(),
+                ancestor_session_ids: vec!["fixture-root".to_string()],
+                engine: Some(Engine::Codex),
+                launched_with_vibe: true,
+                work_type: None,
+            },
+        );
+    }
+
     #[test]
     fn restores_only_the_pane_session_option() {
         assert_eq!(
@@ -386,27 +534,27 @@ mod tests {
     }
 
     #[rstest]
-    fn recreates_a_paused_session_from_saved_and_tmux_metadata(sessions_dir: TempDir) {
-        let pane_session = RestoredPaneSession {
-            session_id: "fixture-session".to_string(),
-            ancestor_session_ids: vec!["fixture-root".to_string()],
-            engine: Some(Engine::Codex),
-            launched_with_vibe: true,
-            work_type: Some("fixture-work-type".to_string()),
-        };
-        let pane_info = PaneInfoWithPid {
-            session_name: "fixture-session-name".to_string(),
-            window_name: "fixture-window".to_string(),
-            window_index: 2,
-            pane_index: 0,
-            pane_id: "%9".to_string(),
-            pane_pid: 321,
-            pane_current_path: "/fixture/worktree".to_string(),
-        };
-        let tmux_info = tmux_info_from_pane(&pane_info, Some("/fixture/tmux.sock"));
-
-        restore_missing_session(sessions_dir.path(), &pane_session, &pane_info, &tmux_info)
-            .expect("session should be restored");
+    fn recreates_a_paused_session_from_saved_and_tmux_metadata(
+        sessions_dir: TempDir,
+        restored_pane_session: RestoredPaneSession,
+        restored_pane_info: PaneInfoWithPid,
+        restored_tmux_info: TmuxInfo,
+    ) {
+        let plan = prepare_restored_pane(
+            sessions_dir.path(),
+            &restored_pane_session,
+            &restored_pane_info,
+            &restored_tmux_info,
+            Ok(None),
+        );
+        assert_eq!(
+            plan,
+            PaneRestorePlan {
+                commands: restore_pane_commands("%9", "fixture-session"),
+                pause_candidate: None,
+                warnings: Vec::new(),
+            },
+        );
         let actual = store::load_session_from(sessions_dir.path(), "fixture-session")
             .expect("session should load")
             .expect("session should exist");
@@ -423,13 +571,7 @@ mod tests {
             cwd: PathBuf::from("/fixture/worktree"),
             transcript_path: None,
             tty: None,
-            tmux_info: Some(TmuxInfo {
-                session_name: "fixture-session-name".to_string(),
-                window_name: "fixture-window".to_string(),
-                window_index: 2,
-                pane_id: "%9".to_string(),
-                socket_path: Some("/fixture/tmux.sock".to_string()),
-            }),
+            tmux_info: Some(restored_tmux_info),
             status: SessionStatus::Paused,
             agent_status: None,
             agent_status_clear_pending: false,
@@ -458,14 +600,95 @@ mod tests {
             effort: None,
         };
 
-        let mut actual = serde_json::to_value(actual).expect("actual session should serialize");
-        let mut expected =
-            serde_json::to_value(expected).expect("expected session should serialize");
-        actual["created_at"] = serde_json::json!("normalized-time");
-        actual["updated_at"] = serde_json::json!("normalized-time");
-        expected["created_at"] = serde_json::json!("normalized-time");
-        expected["updated_at"] = serde_json::json!("normalized-time");
-        assert_eq!(actual, expected);
+        assert_eq!(normalized_session(&actual), normalized_session(&expected),);
+    }
+
+    #[rstest]
+    fn plans_pause_check_for_a_nonterminal_session(
+        sessions_dir: TempDir,
+        stored_session: Session,
+        restored_pane_session: RestoredPaneSession,
+        restored_pane_info: PaneInfoWithPid,
+        restored_tmux_info: TmuxInfo,
+    ) {
+        let plan = prepare_restored_pane(
+            sessions_dir.path(),
+            &restored_pane_session,
+            &restored_pane_info,
+            &restored_tmux_info,
+            Ok(Some((
+                SessionStatus::Running,
+                stored_session.updated_at,
+                Engine::Codex,
+            ))),
+        );
+
+        assert_eq!(
+            plan,
+            PaneRestorePlan {
+                commands: restore_pane_commands("%9", "fixture-session"),
+                pause_candidate: Some(PauseCandidate {
+                    session_id: "fixture-session".to_string(),
+                    pane_pid: 321,
+                    status: SessionStatus::Running,
+                    updated_at: stored_session.updated_at,
+                    engine: Engine::Codex,
+                }),
+                warnings: Vec::new(),
+            },
+        );
+    }
+
+    #[rstest]
+    fn only_restores_pane_option_and_warns_when_store_update_fails(
+        sessions_dir: TempDir,
+        restored_pane_session: RestoredPaneSession,
+        restored_pane_info: PaneInfoWithPid,
+        restored_tmux_info: TmuxInfo,
+    ) {
+        let plan = prepare_restored_pane(
+            sessions_dir.path(),
+            &restored_pane_session,
+            &restored_pane_info,
+            &restored_tmux_info,
+            Err(anyhow::anyhow!("fixture store error")),
+        );
+
+        assert_eq!(
+            plan,
+            PaneRestorePlan {
+                commands: restore_pane_commands("%9", "fixture-session"),
+                pause_candidate: None,
+                warnings: vec![RestoreWarning::SessionUpdateFailed(
+                    "fixture store error".to_string(),
+                )],
+            },
+        );
+    }
+
+    #[rstest]
+    fn reports_unavailable_process_snapshot_for_pause_candidates(
+        sessions_dir: TempDir,
+        stored_session: Session,
+    ) {
+        let warnings = pause_candidates_if_idle(
+            sessions_dir.path(),
+            vec![PauseCandidate {
+                session_id: stored_session.session_id.clone(),
+                pane_pid: 321,
+                status: SessionStatus::Running,
+                updated_at: stored_session.updated_at,
+                engine: Engine::Claude,
+            }],
+            None,
+        );
+
+        assert_eq!(
+            warnings,
+            vec![PauseWarning::ProcessSnapshotUnavailable(vec![
+                "fixture-session".to_string(),
+            ])],
+        );
     }
 
     #[rstest]
@@ -486,25 +709,27 @@ mod tests {
         stored_session.status = initial_status;
         store::save_session_to(sessions_dir.path(), &stored_session).expect("session should save");
 
-        pause_session_if_unchanged(
+        let mut has_live_agent = |_: u32, _| pane_has_live_agent;
+        let warnings = pause_candidates_if_idle(
             sessions_dir.path(),
-            "fixture-session",
-            initial_status,
-            stored_session.updated_at,
-            pane_has_live_agent,
-        )
-        .expect("session should pause");
+            vec![PauseCandidate {
+                session_id: "fixture-session".to_string(),
+                pane_pid: 321,
+                status: initial_status,
+                updated_at: stored_session.updated_at,
+                engine: Engine::Claude,
+            }],
+            Some(&mut has_live_agent),
+        );
         let actual = store::load_session_from(sessions_dir.path(), "fixture-session")
             .expect("session should load")
             .expect("session should exist");
         let mut expected = stored_session;
         expected.status = expected_status;
-        let mut actual = serde_json::to_value(actual).expect("actual session should serialize");
-        let mut expected =
-            serde_json::to_value(expected).expect("expected session should serialize");
-        actual["updated_at"] = serde_json::json!("normalized-time");
-        expected["updated_at"] = serde_json::json!("normalized-time");
-        assert_eq!(actual, expected);
+        assert_eq!(
+            (warnings, normalized_session(&actual)),
+            (Vec::new(), normalized_session(&expected)),
+        );
     }
 
     #[rstest]
@@ -536,37 +761,9 @@ mod tests {
         let mut expected = stored_session;
         expected.status = SessionStatus::WaitingInput;
         expected.updated_at += chrono::Duration::seconds(1);
-        assert_eq!(actual, expected);
-    }
-
-    #[rstest]
-    fn fills_tmux_info_for_an_existing_session_without_it(
-        sessions_dir: TempDir,
-        stored_session: Session,
-    ) {
-        store::save_session_to(sessions_dir.path(), &stored_session).expect("session should save");
-        let tmux_info = TmuxInfo {
-            session_name: "fixture-session-name".to_string(),
-            window_name: "fixture-window".to_string(),
-            window_index: 2,
-            pane_id: "%9".to_string(),
-            socket_path: Some("/fixture/tmux.sock".to_string()),
-        };
-
-        store::update_session_tmux_info_in(sessions_dir.path(), "fixture-session", &tmux_info)
-            .expect("tmux info should update");
-        let actual = store::load_session_from(sessions_dir.path(), "fixture-session")
-            .expect("session should load")
-            .expect("session should exist");
-        let mut expected = stored_session;
-        expected.tmux_info = Some(tmux_info);
-        expected.updated_at = actual.updated_at;
-
-        let mut actual = serde_json::to_value(actual).expect("actual session should serialize");
-        let mut expected =
-            serde_json::to_value(expected).expect("expected session should serialize");
-        actual["updated_at"] = serde_json::json!("normalized-time");
-        expected["updated_at"] = serde_json::json!("normalized-time");
-        assert_eq!(actual, expected);
+        assert_eq!(
+            serde_json::to_value(actual).expect("actual session should serialize"),
+            serde_json::to_value(expected).expect("expected session should serialize"),
+        );
     }
 }
