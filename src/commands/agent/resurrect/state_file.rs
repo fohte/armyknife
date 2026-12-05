@@ -24,6 +24,7 @@ pub(super) struct SavedPaneSession {
     pub(super) ancestor_session_ids: Vec<String>,
     pub(super) engine: Engine,
     pub(super) launched_with_vibe: bool,
+    pub(super) work_type: Option<String>,
 }
 
 /// Session metadata restored by pane position from the state file.
@@ -33,6 +34,7 @@ pub(in crate::commands::agent) struct RestoredPaneSession {
     pub(in crate::commands::agent) ancestor_session_ids: Vec<String>,
     pub(in crate::commands::agent) engine: Option<Engine>,
     pub(in crate::commands::agent) launched_with_vibe: bool,
+    pub(in crate::commands::agent) work_type: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -42,6 +44,7 @@ struct ParsedStateLine<'a> {
     ancestor_session_ids: Vec<String>,
     engine: Option<Engine>,
     launched_with_vibe: bool,
+    work_type: Option<String>,
 }
 /// Returns the path to the resurrect state file.
 pub(super) fn state_file_path() -> Result<PathBuf> {
@@ -54,7 +57,7 @@ pub(super) fn state_file_path() -> Result<PathBuf> {
 }
 
 /// Parses a state file line into its pane metadata.
-/// The ancestor, engine, and vibe columns are optional for backwards compatibility.
+/// Columns after the session ID are optional for backwards compatibility.
 fn parse_state_line(line: &str) -> Option<ParsedStateLine<'_>> {
     if line.is_empty() {
         return None;
@@ -66,6 +69,7 @@ fn parse_state_line(line: &str) -> Option<ParsedStateLine<'_>> {
             ancestor_session_ids: Vec::new(),
             engine: None,
             launched_with_vibe: false,
+            work_type: None,
         }),
         [pane_position, session_id, ancestor_ids] => Some(ParsedStateLine {
             pane_position,
@@ -73,6 +77,7 @@ fn parse_state_line(line: &str) -> Option<ParsedStateLine<'_>> {
             ancestor_session_ids: parse_ancestor_ids(ancestor_ids),
             engine: None,
             launched_with_vibe: false,
+            work_type: None,
         }),
         [pane_position, session_id, ancestor_ids, engine] => Some(ParsedStateLine {
             pane_position,
@@ -80,6 +85,7 @@ fn parse_state_line(line: &str) -> Option<ParsedStateLine<'_>> {
             ancestor_session_ids: parse_ancestor_ids(ancestor_ids),
             engine: Some(Engine::from_str(engine, false).ok()?),
             launched_with_vibe: false,
+            work_type: None,
         }),
         [
             pane_position,
@@ -96,6 +102,30 @@ fn parse_state_line(line: &str) -> Option<ParsedStateLine<'_>> {
                 "1" | "true" => true,
                 "0" | "false" => false,
                 _ => return None,
+            },
+            work_type: None,
+        }),
+        [
+            pane_position,
+            session_id,
+            ancestor_ids,
+            engine,
+            launched_with_vibe,
+            work_type,
+        ] => Some(ParsedStateLine {
+            pane_position,
+            session_id,
+            ancestor_session_ids: parse_ancestor_ids(ancestor_ids),
+            engine: Some(Engine::from_str(engine, false).ok()?),
+            launched_with_vibe: match *launched_with_vibe {
+                "1" | "true" => true,
+                "0" | "false" => false,
+                _ => return None,
+            },
+            work_type: if work_type.is_empty() {
+                None
+            } else {
+                Some(work_type.to_string())
             },
         }),
         _ => None,
@@ -149,7 +179,7 @@ pub(super) fn write_state_file(
         );
         writeln!(
             file,
-            "{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}",
             pane_position,
             pane_session.session_id,
             pane_session.ancestor_session_ids.join(","),
@@ -159,6 +189,7 @@ pub(super) fn write_state_file(
             } else {
                 "0"
             },
+            pane_session.work_type.as_deref().unwrap_or_default(),
         )?;
     }
 
@@ -172,6 +203,25 @@ pub(super) fn read_state_file(
 ) -> Result<HashMap<String, RestoredPaneSession>> {
     let file = fs::File::open(state_file)
         .with_context(|| format!("Failed to open state file: {}", state_file.display()))?;
+    read_state_file_from(file)
+}
+
+/// Reads the previous state file, treating a file that has not been created yet as empty.
+pub(super) fn read_previous_state_file(
+    state_file: &PathBuf,
+) -> Result<HashMap<String, RestoredPaneSession>> {
+    let file = match fs::File::open(state_file) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(HashMap::new()),
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("Failed to open state file: {}", state_file.display()));
+        }
+    };
+    read_state_file_from(file)
+}
+
+fn read_state_file_from(file: fs::File) -> Result<HashMap<String, RestoredPaneSession>> {
     let reader = BufReader::new(file);
 
     let mut pane_sessions = HashMap::new();
@@ -185,6 +235,7 @@ pub(super) fn read_state_file(
                     ancestor_session_ids: parsed.ancestor_session_ids,
                     engine: parsed.engine,
                     launched_with_vibe: parsed.launched_with_vibe,
+                    work_type: parsed.work_type,
                 },
             );
         }
@@ -214,6 +265,7 @@ mod tests {
             ancestor_session_ids: Vec::new(),
             engine: None,
             launched_with_vibe: false,
+            work_type: None,
         })
     )]
     #[case::valid_uuid(
@@ -224,6 +276,7 @@ mod tests {
             ancestor_session_ids: Vec::new(),
             engine: None,
             launched_with_vibe: false,
+            work_type: None,
         })
     )]
     #[case::session_with_slash(
@@ -234,6 +287,7 @@ mod tests {
             ancestor_session_ids: Vec::new(),
             engine: None,
             launched_with_vibe: false,
+            work_type: None,
         })
     )]
     #[case::with_ancestors(
@@ -244,6 +298,7 @@ mod tests {
             ancestor_session_ids: vec!["root-1".to_string(), "parent-1".to_string()],
             engine: None,
             launched_with_vibe: false,
+            work_type: None,
         })
     )]
     #[case::with_empty_ancestors_field(
@@ -254,6 +309,7 @@ mod tests {
             ancestor_session_ids: Vec::new(),
             engine: None,
             launched_with_vibe: false,
+            work_type: None,
         })
     )]
     #[case::with_codex_engine(
@@ -264,6 +320,7 @@ mod tests {
             ancestor_session_ids: vec!["root-1".to_string()],
             engine: Some(Engine::Codex),
             launched_with_vibe: false,
+            work_type: None,
         })
     )]
     #[case::with_vibe_launch(
@@ -274,6 +331,29 @@ mod tests {
             ancestor_session_ids: vec!["root-1".to_string()],
             engine: Some(Engine::Claude),
             launched_with_vibe: true,
+            work_type: None,
+        })
+    )]
+    #[case::with_work_type(
+        "main:0.1\tabc-123\troot-1\tclaude\t0\tdebugging",
+        Some(ParsedStateLine {
+            pane_position: "main:0.1",
+            session_id: "abc-123",
+            ancestor_session_ids: vec!["root-1".to_string()],
+            engine: Some(Engine::Claude),
+            launched_with_vibe: false,
+            work_type: Some("debugging".to_string()),
+        })
+    )]
+    #[case::empty_work_type(
+        "main:0.1\tabc-123\troot-1\tclaude\t0\t",
+        Some(ParsedStateLine {
+            pane_position: "main:0.1",
+            session_id: "abc-123",
+            ancestor_session_ids: vec!["root-1".to_string()],
+            engine: Some(Engine::Claude),
+            launched_with_vibe: false,
+            work_type: None,
         })
     )]
     #[case::missing_tab("main:0.1abc-123", None)]
@@ -314,6 +394,7 @@ mod tests {
                 ancestor_session_ids: Vec::new(),
                 engine: Engine::Claude,
                 launched_with_vibe: false,
+                work_type: Some("debugging".to_string()),
             },
             SavedPaneSession {
                 session_name: "work".to_string(),
@@ -323,6 +404,7 @@ mod tests {
                 ancestor_session_ids: vec!["root-1".to_string(), "parent-1".to_string()],
                 engine: Engine::Codex,
                 launched_with_vibe: true,
+                work_type: None,
             },
             SavedPaneSession {
                 session_name: "fohte/repo".to_string(),
@@ -332,6 +414,7 @@ mod tests {
                 ancestor_session_ids: Vec::new(),
                 engine: Engine::Claude,
                 launched_with_vibe: false,
+                work_type: None,
             },
         ];
 
@@ -349,6 +432,7 @@ mod tests {
                         ancestor_session_ids: Vec::new(),
                         engine: Some(Engine::Claude),
                         launched_with_vibe: false,
+                        work_type: Some("debugging".to_string()),
                     }
                 ),
                 (
@@ -358,6 +442,7 @@ mod tests {
                         ancestor_session_ids: vec!["root-1".to_string(), "parent-1".to_string()],
                         engine: Some(Engine::Codex),
                         launched_with_vibe: true,
+                        work_type: None,
                     }
                 ),
                 (
@@ -367,6 +452,7 @@ mod tests {
                         ancestor_session_ids: Vec::new(),
                         engine: Some(Engine::Claude),
                         launched_with_vibe: false,
+                        work_type: None,
                     }
                 ),
             ])
@@ -386,6 +472,7 @@ mod tests {
             ancestor_session_ids: Vec::new(),
             engine: Engine::Claude,
             launched_with_vibe: false,
+            work_type: None,
         }];
 
         write_state_file(&state_file, &pane_sessions).expect("should write state file");
@@ -398,6 +485,7 @@ mod tests {
                     ancestor_session_ids: Vec::new(),
                     engine: Some(Engine::Claude),
                     launched_with_vibe: false,
+                    work_type: None,
                 },
             )])
         );
@@ -434,6 +522,7 @@ mod tests {
                         ancestor_session_ids: Vec::new(),
                         engine: None,
                         launched_with_vibe: false,
+                        work_type: None,
                     }
                 ),
                 (
@@ -443,6 +532,7 @@ mod tests {
                         ancestor_session_ids: vec!["root-1".to_string()],
                         engine: None,
                         launched_with_vibe: false,
+                        work_type: None,
                     }
                 ),
                 (
@@ -452,6 +542,7 @@ mod tests {
                         ancestor_session_ids: vec!["root-2".to_string()],
                         engine: Some(Engine::Codex),
                         launched_with_vibe: false,
+                        work_type: None,
                     }
                 ),
             ])
@@ -468,5 +559,16 @@ mod tests {
         let sessions = read_state_file(&state_file).expect("should read state file");
 
         assert_eq!(sessions, HashMap::new());
+    }
+
+    #[test]
+    fn read_previous_state_file_returns_empty_map_when_file_is_missing() {
+        let temp_dir = TempDir::new().expect("should create temp dir");
+        let state_file = temp_dir.path().join("missing.txt");
+
+        assert_eq!(
+            read_previous_state_file(&state_file).expect("should read missing state file"),
+            HashMap::new(),
+        );
     }
 }
