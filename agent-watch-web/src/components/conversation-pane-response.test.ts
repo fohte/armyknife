@@ -109,6 +109,30 @@ it.each([
     expected: true,
   },
   {
+    name: 'accepts the restart capability',
+    actions: {
+      message: true,
+      answerQuestion: false,
+      interrupt: false,
+      openInTerminal: true,
+      rewind: false,
+      restart: true,
+    },
+    expected: true,
+  },
+  {
+    name: 'rejects a non-boolean restart capability',
+    actions: {
+      message: true,
+      answerQuestion: false,
+      interrupt: false,
+      openInTerminal: true,
+      rewind: false,
+      restart: 'available',
+    },
+    expected: false,
+  },
+  {
     name: 'accepts legacy actions without startup details',
     actions: {
       message: true,

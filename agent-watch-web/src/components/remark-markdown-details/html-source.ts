@@ -7,8 +7,8 @@ export type MarkdownSource = {
   lineAtOffset: Uint32Array
   lineStarts: number[]
 }
-export type HtmlLexeme = { at: number; value: string }
-export type MarkdownCodeRange = {
+type HtmlLexeme = { at: number; value: string }
+type MarkdownCodeRange = {
   end: number
   start: number
   type: 'code' | 'inlineCode'
@@ -50,7 +50,7 @@ function sourceLine(markdown: MarkdownSource, line: number) {
   return { end, start, value: markdown.source.slice(start, end) }
 }
 
-export function createHtmlSourceGroup(
+function createHtmlSourceGroup(
   node: MarkdownNode,
   markdown: MarkdownSource,
 ): HtmlSourceGroup {

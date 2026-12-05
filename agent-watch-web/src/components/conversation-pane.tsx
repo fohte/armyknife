@@ -66,6 +66,10 @@ type ConversationPaneProps = {
   mobileNavOpen?: boolean
   onLater?: () => void
   onClose?: () => void
+  onRestartSession?: (
+    sessionId: string,
+    mode?: 'immediate' | 'whenIdle',
+  ) => undefined | Promise<string | null>
   onOptimisticSessionOperation?: (operation: SessionOperation) => void
   isToday?: boolean
   onToggleToday?: (isToday: boolean) => void
@@ -99,6 +103,7 @@ export function ConversationPane({
   mobileNavOpen = false,
   onLater = () => undefined,
   onClose,
+  onRestartSession,
   onOptimisticSessionOperation,
   isToday = false,
   onToggleToday = () => undefined,
@@ -359,6 +364,12 @@ export function ConversationPane({
       sessions={sessions}
       sessionLinkTargets={sessionLinkTargets}
       messages={messages}
+      {...(displayedConversation.pendingDescendantCards === undefined
+        ? {}
+        : {
+            pendingDescendantCards:
+              displayedConversation.pendingDescendantCards,
+          })}
       newerMessages={newerMessages}
       newerMessageImageSources={newerMessageImageSources}
       newerStart={newerStart}
@@ -433,6 +444,7 @@ export function ConversationPane({
       {...(onOpenNavigation === undefined ? {} : { onOpenNavigation })}
       onLater={onLater}
       {...(onClose === undefined ? {} : { onClose })}
+      {...(onRestartSession === undefined ? {} : { onRestartSession })}
       isToday={isToday}
       onToggleToday={onToggleToday}
     />

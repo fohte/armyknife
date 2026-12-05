@@ -1522,6 +1522,7 @@ mod tests {
                     title: "Existing pull request".to_string(),
                     state: PrState::Open,
                     url: format!("https://github.com/{owner}/{repo}/pull/{number}"),
+                    merged_at: None,
                 }))
         }
 

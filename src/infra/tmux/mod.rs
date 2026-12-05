@@ -17,7 +17,7 @@ use indoc::writedoc;
 use thiserror::Error;
 
 pub(crate) use batch::pane_option_command;
-pub use batch::{PaneInfoWithPid, list_all_panes, run_batch};
+pub use batch::{PaneInfoWithPid, create_restore_window, list_all_panes, run_batch};
 pub(crate) use command::{run_tmux_output, run_tmux_output_untrimmed};
 pub(crate) use crit_pane::{
     CritPaneSpec, close_crit_pane, find_crit_panes_for_parent, find_crit_panes_for_port,
@@ -31,7 +31,8 @@ pub(crate) use floating_pane::{FloatingPaneSpec, open_floating_pane};
 pub(crate) use format::escape_format_value;
 pub(crate) use pane_info::get_pane_info_and_pid_by_pid;
 pub use pane_info::{get_pane_info_by_pane_id, get_pane_info_by_pid, get_window_pane_pids};
-pub(crate) use server::{PaneLiveness, capture_pane_for_socket_result};
+pub(crate) use server::{PaneLiveness, capture_pane_for_socket_result, is_stopped_server};
+pub(crate) use server::{PaneProcessInfo, list_all_pane_process_info_for_socket};
 pub use server::{
     capture_pane_for_socket, capture_pane_with_escapes_for_socket, current_socket_path,
     focus_pane_for_socket, get_pane_current_command_for_socket, get_pane_option_for_socket,

@@ -47,6 +47,9 @@ mod tests {
             priority_order,
         });
         SessionView {
+            is_archived: false,
+            is_closed: false,
+            is_sweep_signaled: false,
             row: super::super::SessionRowView {
                 id: id.to_string(),
                 engine: Engine::Claude,
@@ -90,6 +93,7 @@ mod tests {
             is_waiting_for_crit_review: false,
             web_uis: Vec::new(),
             later_until: None,
+            until_done_needs_action: false,
             until_done: super::super::until_done::SessionUntilDoneView::new(
                 None,
                 &std::collections::HashMap::new(),
@@ -97,8 +101,10 @@ mod tests {
             ),
             is_today: false,
             is_compacting: false,
+            restart_when_idle: false,
             todo_later_count: 0,
             todo_later_title: None,
+            pending_card_revision: None,
             review_document_id: None,
             review_document_count: 0,
             rev: 0,

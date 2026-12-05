@@ -15,9 +15,11 @@ use crate::infra::tmux;
 use crate::shared::command::{self, find_command_path};
 use crate::shared::env_var::EnvVars;
 
+mod restarted_session;
 mod resume_command;
 mod session_metadata;
 
+pub(crate) use restarted_session::respawn_restarted_session;
 use resume_command::{build_resume_command, build_resume_command_for_session};
 
 #[derive(Args, Clone, PartialEq, Eq)]
@@ -26,11 +28,11 @@ pub struct ResumeArgs {
     /// current tmux pane's `@armyknife-last-agent-session-id` user option.
     pub session_id: Option<String>,
 
-    /// Comma-separated ancestor session IDs (root to immediate parent) to restore.
-    /// `a agent resurrect restore` passes this because a respawned pane otherwise
-    /// carries no ancestor information. Codex records it before resuming because
-    /// a shared daemon cannot inherit this process's environment; Claude and an
-    /// embedded Codex process also receive it via `ARMYKNIFE_ANCESTOR_SESSION_IDS`.
+    /// Comma-separated ancestor session IDs (root to immediate parent) to restore
+    /// when the caller has them but the session row does not. Codex records them
+    /// before resuming because a shared daemon cannot inherit this process's
+    /// environment; Claude and an embedded Codex process also receive them via
+    /// `ARMYKNIFE_ANCESTOR_SESSION_IDS`.
     #[arg(long)]
     pub ancestor_session_ids: Option<String>,
 
@@ -102,6 +104,7 @@ pub fn run(args: &ResumeArgs) -> Result<()> {
         session_metadata::mark_vibe_launch_if_session_exists(&store::sessions_dir()?, &session_id)?;
     }
     let env_vars = resume_environment_variables(ancestor_session_ids, args.launched_with_vibe);
+    crate::shared::run_journal::record_exec_handoff();
     let err = process::exec_replace_with_env(&binary_path, resume_args, &env_vars);
 
     bail!("Failed to exec {}: {}", binary_name, err)
@@ -378,6 +381,8 @@ pub(crate) enum RespawnError {
     NotPaused,
     #[error("Pane is running `{0}`, cannot resume")]
     PaneBusy(String),
+    #[error("Pane is no longer bound to this session")]
+    PaneSessionMismatch,
     #[error("Cannot read pane state")]
     PaneStateUnreadable,
     #[error("Failed to build resume command")]

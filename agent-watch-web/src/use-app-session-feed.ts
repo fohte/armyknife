@@ -14,7 +14,10 @@ import { useUntilDoneFeedback } from '#use-until-done-feedback'
 type UseAppSessionFeedOptions = {
   sessionElapsedStore: SessionElapsedStore
   recordSessionSnapshot: (sessions: readonly Session[]) => void
-  recordSessionChanges: (sessionIds: readonly string[]) => void
+  recordSessionChanges: (
+    sessionIds: readonly string[],
+    sessions: readonly Session[],
+  ) => void
   setWorkTypeNavLabels: Dispatch<SetStateAction<Record<string, string>>>
   setSessions: Dispatch<SetStateAction<Session[]>>
   setSessionsReceivedAt: Dispatch<SetStateAction<number>>
@@ -76,7 +79,7 @@ export function useAppSessionFeed({
                 session.category === 'done',
             ),
           )
-          recordSessionChanges(changedSessionIds)
+          recordSessionChanges(changedSessionIds, changedSessions)
           setSessionsReceivedAt(receivedAt)
           setLoaded(true)
         },

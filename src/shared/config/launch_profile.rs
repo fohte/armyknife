@@ -39,8 +39,8 @@ impl AgentProfileTypeEngine {
         }
     }]))
 )]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct AgentProfileTypeConfig {
     /// Coding agent CLI configured for this type.
     pub engine: AgentProfileTypeEngine,
@@ -93,8 +93,8 @@ impl AgentConfig {
 
 /// Per-engine defaults selected by an `agent.launch_profiles` entry.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct AgentLaunchEngineConfig {
     /// Model passed to the selected engine when `--model` is omitted.
     #[serde(default)]
@@ -107,8 +107,8 @@ pub struct AgentLaunchEngineConfig {
 
 /// Launch defaults for one `--kind` value.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct AgentLaunchProfileConfig {
     /// Engine selected when `a agent new --engine` is omitted.
     #[serde(default)]
@@ -468,12 +468,6 @@ mod tests {
     "})]
     #[case::unknown_engine(indoc! {"
         engine: unknown
-    "})]
-    #[case::unknown_field(indoc! {"
-        engine: codex
-        model: model-ember
-        reasoning_effort: high
-        extra: true
     "})]
     fn rejects_invalid_profile_type_settings(#[case] yaml: &str) {
         let result = serde_yaml::from_str::<AgentProfileTypeConfig>(yaml)

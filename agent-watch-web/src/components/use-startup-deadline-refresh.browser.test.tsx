@@ -27,6 +27,7 @@ function DeadlineHarness({ refresh }: { refresh: () => Promise<boolean> }) {
       startupAt="2026-01-01T00:00:10.000Z"
       startKind="resumed"
       isEnded={false}
+      onCancelRestart={() => undefined}
       isResuming={false}
       canResume
       isMobile={false}

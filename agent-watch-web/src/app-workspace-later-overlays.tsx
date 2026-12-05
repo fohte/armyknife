@@ -95,6 +95,7 @@ export function AppWorkspaceLaterOverlays({
       recentCandidates={waitPalette.recentCandidates}
       relatedCandidates={waitPalette.relatedCandidates}
       selectedCandidates={waitPalette.selectedCandidates}
+      linkedSessionCount={waitPalette.linkedSessionCount}
       sessionCategory={waitPalette.sessionCategory}
       sessionTask={waitPalette.sessionTask}
       sessionTitle={waitPalette.sessionTitle}

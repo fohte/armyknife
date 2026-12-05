@@ -13,4 +13,7 @@ pub use client::{
     TqTaskBlocker, TqTaskDetails, TqTaskSearchResult, TqTaskStatus, TqTaskSummary,
 };
 pub use error::{Result, TqError};
-pub use events::{TqChangeEvent, TqChangeResource, TqEvent, TqEventSubscription, subscribe_events};
+pub use events::{
+    TqChangeEvent, TqChangeResource, TqEvent, TqEventSubscription, TqProviderSessionId,
+    TqSessionProvider, subscribe_events,
+};

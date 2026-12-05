@@ -94,9 +94,8 @@ fn open_stored_file(
 }
 
 pub(crate) fn storage_root() -> Result<PathBuf> {
-    let path = crate::shared::dirs::state_dir()
+    let path = crate::shared::dirs::armyknife_state_dir()
         .context("user state directory is unavailable")?
-        .join("armyknife")
         .join("agent-watch-files");
     Ok(path)
 }

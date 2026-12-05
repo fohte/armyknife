@@ -165,6 +165,17 @@ const requests: {
     body: { keepWorktree: false },
   },
   {
+    name: 'keep child sessions running while closing a parent',
+    operation: {
+      type: 'close',
+      sessionId: 'test-session',
+      keepWorktree: false,
+      closeChildren: false,
+    },
+    path: 'close',
+    body: { keepWorktree: false, closeChildren: false },
+  },
+  {
     name: 'discard a confirmed worktree snapshot while closing a session',
     operation: {
       type: 'close',
@@ -199,6 +210,26 @@ const requests: {
     name: 'resume session',
     operation: { type: 'resume', sessionId: 'test-session' },
     path: 'resume',
+  },
+  {
+    name: 'restart session',
+    operation: { type: 'restart', sessionId: 'test-session' },
+    path: 'restart',
+  },
+  {
+    name: 'restart session when idle',
+    operation: {
+      type: 'restart',
+      sessionId: 'test-session',
+      mode: 'whenIdle',
+    },
+    path: 'restart',
+    body: { mode: 'whenIdle' },
+  },
+  {
+    name: 'cancel a pending restart',
+    operation: { type: 'restart_cancel', sessionId: 'test-session' },
+    path: 'restart/cancel',
   },
   {
     name: 'retry a stuck session resume',
@@ -672,6 +703,19 @@ const operationFactories: [
   ],
   ['terminal focus', 'focus', {}, { type: 'focus', sessionId: session.id }],
   ['resume', 'resume', {}, { type: 'resume', sessionId: session.id }],
+  ['restart', 'restart', {}, { type: 'restart', sessionId: session.id }],
+  [
+    'restart when idle',
+    'restart',
+    { mode: 'whenIdle' },
+    { type: 'restart', sessionId: session.id, mode: 'whenIdle' },
+  ],
+  [
+    'cancel restart',
+    'restart/cancel',
+    {},
+    { type: 'restart_cancel', sessionId: session.id },
+  ],
   [
     'retry resume',
     'resume/retry',

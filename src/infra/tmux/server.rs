@@ -110,14 +110,7 @@ fn pane_ids_from_query(
 ) -> Result<HashSet<String>> {
     let output = match output {
         Ok(output) => output,
-        Err(TmuxError::CommandFailed(error))
-            if error
-                .stderr
-                .as_deref()
-                .is_some_and(|stderr| stderr.trim_start().starts_with("no server running on ")) =>
-        {
-            return Ok(HashSet::new());
-        }
+        Err(error) if is_stopped_server(&error) => return Ok(HashSet::new()),
         Err(error) => return Err(error),
     };
     match parse_pane_ids(&output) {
@@ -155,6 +148,88 @@ pub fn get_pane_pid_for_socket(socket_path: Option<&str>, pane_id: &str) -> Resu
         PanePidParseError::InvalidPid => TmuxError::Internal(format!(
             "tmux returned an invalid process ID for pane `{pane_id}`"
         )),
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PaneProcessInfo {
+    pub pane_id: String,
+    pub pane_pid: u32,
+    pub session_id: Option<String>,
+}
+
+/// Lists pane IDs, foreground process IDs, and agent-session options in one query.
+pub(crate) fn list_all_pane_process_info_for_socket(
+    socket_path: Option<&str>,
+    option: &str,
+    legacy_option: &str,
+) -> Result<Vec<PaneProcessInfo>> {
+    let format = format!("#{{pane_id}}\t#{{pane_pid}}\t#{{{option}}}\t#{{{legacy_option}}}");
+    let output = run_tmux_output_for_socket(socket_path, &["list-panes", "-a", "-F", &format])?;
+    output
+        .lines()
+        .map(parse_pane_process_info_line)
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|error| TmuxError::Internal(error.to_string()))
+}
+
+pub(crate) fn is_stopped_server(error: &TmuxError) -> bool {
+    matches!(
+        error,
+        TmuxError::CommandFailed(command_error)
+            if command_error
+                .stderr
+                .as_deref()
+                .is_some_and(|stderr| stderr.trim_start().starts_with("no server running on "))
+    )
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum PaneProcessInfoParseError {
+    MissingPaneId,
+    InvalidPaneId,
+    MissingPid,
+    InvalidPid,
+}
+
+impl std::fmt::Display for PaneProcessInfoParseError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingPaneId => formatter.write_str("tmux returned a pane without an ID"),
+            Self::InvalidPaneId => formatter.write_str("tmux returned an invalid pane ID"),
+            Self::MissingPid => formatter.write_str("tmux returned a pane without a process ID"),
+            Self::InvalidPid => formatter.write_str("tmux returned an invalid process ID"),
+        }
+    }
+}
+
+fn parse_pane_process_info_line(
+    line: &str,
+) -> std::result::Result<PaneProcessInfo, PaneProcessInfoParseError> {
+    let mut fields = line.split('\t');
+    let pane_id = fields
+        .next()
+        .ok_or(PaneProcessInfoParseError::MissingPaneId)?
+        .to_owned();
+    if !pane_id.starts_with('%') {
+        return Err(PaneProcessInfoParseError::InvalidPaneId);
+    }
+    let pane_pid = fields
+        .next()
+        .filter(|pid| !pid.is_empty())
+        .ok_or(PaneProcessInfoParseError::MissingPid)?
+        .parse()
+        .map_err(|_| PaneProcessInfoParseError::InvalidPid)?;
+    let current_session_id = fields.next().unwrap_or_default();
+    let legacy_session_id = fields.next().unwrap_or_default();
+    Ok(PaneProcessInfo {
+        pane_id,
+        pane_pid,
+        session_id: if current_session_id.is_empty() {
+            (!legacy_session_id.is_empty()).then(|| legacy_session_id.to_owned())
+        } else {
+            Some(current_session_id.to_owned())
+        },
     })
 }
 
@@ -639,5 +714,54 @@ mod tests {
         #[case] expected: std::result::Result<Option<u32>, PanePidParseError>,
     ) {
         assert_eq!(parse_pane_pid_output(output, pane_id), expected);
+    }
+
+    #[rstest]
+    #[case::current_session_option(
+        "%47\t7101\tsession-cedar\t",
+        Ok(PaneProcessInfo {
+            pane_id: "%47".to_owned(),
+            pane_pid: 7101,
+            session_id: Some("session-cedar".to_owned()),
+        }),
+    )]
+    #[case::legacy_session_option(
+        "%47\t7101\t\tsession-cedar",
+        Ok(PaneProcessInfo {
+            pane_id: "%47".to_owned(),
+            pane_pid: 7101,
+            session_id: Some("session-cedar".to_owned()),
+        }),
+    )]
+    #[case::current_option_precedes_legacy(
+        "%47\t7101\tsession-cedar\tsession-maple",
+        Ok(PaneProcessInfo {
+            pane_id: "%47".to_owned(),
+            pane_pid: 7101,
+            session_id: Some("session-cedar".to_owned()),
+        }),
+    )]
+    #[case::missing_session_option(
+        "%47\t7101\t\t",
+        Ok(PaneProcessInfo {
+            pane_id: "%47".to_owned(),
+            pane_pid: 7101,
+            session_id: None,
+        }),
+    )]
+    #[case::invalid_pane_id(
+        "pane\t7101\tsession-cedar\t",
+        Err(PaneProcessInfoParseError::InvalidPaneId)
+    )]
+    #[case::invalid_pid(
+        "%47\tbad\tsession-cedar\t",
+        Err(PaneProcessInfoParseError::InvalidPid)
+    )]
+    #[case::missing_pid("%47\t", Err(PaneProcessInfoParseError::MissingPid))]
+    fn parses_pane_process_info(
+        #[case] line: &str,
+        #[case] expected: std::result::Result<PaneProcessInfo, PaneProcessInfoParseError>,
+    ) {
+        assert_eq!(parse_pane_process_info_line(line), expected);
     }
 }

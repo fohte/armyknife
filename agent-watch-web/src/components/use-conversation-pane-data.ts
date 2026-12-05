@@ -376,6 +376,10 @@ export function useConversationPaneData({
 
   const refreshForOperation = useCallback(
     async (operation: SessionOperation) => {
+      if (operation.sessionId !== sessionId) {
+        await refresh()
+        return
+      }
       if (
         operation.type === 'message' &&
         operation.sessionId === sessionId &&
@@ -393,7 +397,7 @@ export function useConversationPaneData({
         confirm(operation)
       }
     },
-    [confirm, refresh],
+    [confirm, refresh, sessionId],
   )
 
   useEffect(() => {

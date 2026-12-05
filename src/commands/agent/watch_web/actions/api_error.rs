@@ -71,6 +71,13 @@ impl ApiError {
 
     pub(super) fn close(error: anyhow::Error) -> Self {
         if error
+            .downcast_ref::<crate::commands::agent::close::CloseChildrenChoiceRequired>()
+            .is_some()
+        {
+            return Self::bad_request(error.to_string());
+        }
+
+        if error
             .downcast_ref::<crate::commands::agent::SessionLifecyclePersistenceError>()
             .is_some()
         {
@@ -160,6 +167,22 @@ impl IntoResponse for ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_missing_children_choice_is_a_bad_request() {
+        let error = ApiError::close(anyhow::Error::new(
+            crate::commands::agent::close::CloseChildrenChoiceRequired,
+        ));
+
+        assert_eq!(
+            (error.status, error.message, error.code),
+            (
+                StatusCode::BAD_REQUEST,
+                "Choose whether to close these sessions with `--children close` or leave them running with `--children keep`".to_string(),
+                None,
+            ),
+        );
+    }
 
     #[test]
     fn close_lifecycle_persistence_errors_are_internal_server_errors() {

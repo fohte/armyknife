@@ -39,6 +39,8 @@ pub(super) type CurrentPeerPidLoader = Arc<dyn Fn(&str) -> Option<u32> + Send + 
 pub(super) type ProcessLivenessLoader = Arc<dyn Fn(u32) -> bool + Send + Sync>;
 pub(super) type ProposalLoader = Arc<dyn Fn(&str) -> Result<Vec<AgentProposal>> + Send + Sync>;
 pub(super) type TodoLoader = Arc<dyn Fn(&str) -> Result<Vec<AgentTodo>> + Send + Sync>;
+type PendingDescendantCardsLoader =
+    Arc<dyn Fn(&[String]) -> Result<HashMap<String, PendingSessionCards>> + Send + Sync>;
 pub(super) type PermissionRequestDataLoader =
     Arc<dyn Fn(&str, &str) -> Result<Option<PermissionRequestData>> + Send + Sync>;
 pub(super) type PermissionDeniedLoader =
@@ -58,6 +60,12 @@ type SkillListingCache = Arc<Mutex<HashMap<String, CachedSkillListing>>>;
 struct CachedSkillListing {
     fingerprint: String,
     listing: Option<Vec<super::SkillSuggestion>>,
+}
+
+#[derive(Default)]
+pub(in crate::commands::agent::watch_web) struct PendingSessionCards {
+    pub(in crate::commands::agent::watch_web) proposals: Vec<AgentProposal>,
+    pub(in crate::commands::agent::watch_web) todos: Vec<AgentTodo>,
 }
 
 #[derive(Deserialize)]
@@ -81,6 +89,7 @@ pub(in crate::commands::agent::watch_web) struct RouteLoaders {
     pub(super) mark_queued_prompts_resolved: QueuedPromptUpdater,
     pub(super) proposals: ProposalLoader,
     pub(super) todos: TodoLoader,
+    pending_descendant_cards: Option<PendingDescendantCardsLoader>,
     pub(super) permission_request_data: PermissionRequestDataLoader,
     pub(super) permission_denials: PermissionDeniedLoader,
     pub(super) agent_files: AgentFileLoader,
@@ -141,6 +150,7 @@ impl RouteLoaders {
             mark_queued_prompts_resolved: Arc::new(mark_queued_prompts_resolved),
             proposals: Arc::new(load_proposals),
             todos: Arc::new(|_| Ok(Vec::new())),
+            pending_descendant_cards: None,
             permission_request_data: Arc::new(|_, _| Ok(None)),
             permission_denials: Arc::new(|_| Ok(Vec::new())),
             agent_files: Arc::new(|_| Ok(Vec::new())),
@@ -178,6 +188,17 @@ impl RouteLoaders {
         load_todos: impl Fn(&str) -> Result<Vec<AgentTodo>> + Send + Sync + 'static,
     ) -> Self {
         self.todos = Arc::new(load_todos);
+        self
+    }
+
+    pub(in crate::commands::agent::watch_web) fn with_pending_descendant_cards_loader(
+        mut self,
+        load_cards: impl Fn(&[String]) -> Result<HashMap<String, PendingSessionCards>>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.pending_descendant_cards = Some(Arc::new(load_cards));
         self
     }
 
@@ -261,6 +282,16 @@ impl RouteLoaders {
 
     pub(super) fn sessions(&self) -> Result<Vec<Session>> {
         (self.session_list)()
+    }
+
+    pub(super) fn load_pending_descendant_cards(
+        &self,
+        session_ids: &[String],
+    ) -> Result<Option<HashMap<String, PendingSessionCards>>> {
+        self.pending_descendant_cards
+            .as_ref()
+            .map(|loader| loader(session_ids))
+            .transpose()
     }
 
     pub(super) fn cached_skill_listing(

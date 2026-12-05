@@ -4,17 +4,26 @@ import { useEffect, useRef } from 'react'
 import type { InboxSort } from '#inbox-sort'
 import type { SessionHistoryState } from '#session-history'
 import { useSessionKeyboardNavigation } from '#session-keyboard-navigation'
-import type { LaterPreset } from '#session-navigation'
+import type { LaterPreset, SessionNavigationRow } from '#session-navigation'
 import type { Session } from '#types'
 
 type UseAppSessionNavigationEffectsOptions = {
   isMobile: boolean
   navigableSessions: readonly Session[]
+  navigationRows: readonly SessionNavigationRow[]
+  navigationAnchorRows: readonly SessionNavigationRow[]
   sort: InboxSort
   inboxFilterQuery: string
   inProgressExpanded: boolean
   mobileConversationOpen: boolean
   selectedId: string | null
+  selectedGroupId: string | null
+  setSelectedInboxRow: (
+    row: {
+      sessionId: string
+      groupId: string | null
+    } | null,
+  ) => void
   showAllInProgress: boolean
   showAllWaiting: boolean
   view: SessionHistoryState['view']
@@ -43,11 +52,15 @@ type UseAppSessionNavigationEffectsOptions = {
 export function useAppSessionNavigationEffects({
   isMobile,
   navigableSessions,
+  navigationRows,
+  navigationAnchorRows,
   sort,
   inboxFilterQuery,
   inProgressExpanded,
   mobileConversationOpen,
   selectedId,
+  selectedGroupId,
+  setSelectedInboxRow,
   showAllInProgress,
   showAllWaiting,
   view,
@@ -71,11 +84,13 @@ export function useAppSessionNavigationEffects({
 }: UseAppSessionNavigationEffectsOptions) {
   const lastScrollContext = useRef<{
     selectedId: string | null
+    selectedGroupId: string | null
     sort: InboxSort
     filterQuery: string
     rowVisible: boolean
   }>({
     selectedId: null,
+    selectedGroupId: null,
     sort,
     filterQuery: inboxFilterQuery,
     rowVisible: false,
@@ -94,6 +109,7 @@ export function useAppSessionNavigationEffects({
     if (view !== 'inbox' || selectedId === null) {
       lastScrollContext.current = {
         selectedId: null,
+        selectedGroupId: null,
         sort,
         filterQuery: inboxFilterQuery,
         rowVisible: false,
@@ -106,6 +122,8 @@ export function useAppSessionNavigationEffects({
     )
     const previousContext = lastScrollContext.current
     const selectionChanged = previousContext.selectedId !== selectedId
+    const occurrenceChanged =
+      previousContext.selectedGroupId !== selectedGroupId
     const inboxQueryChanged =
       previousContext.sort !== sort ||
       previousContext.filterQuery !== inboxFilterQuery
@@ -113,23 +131,30 @@ export function useAppSessionNavigationEffects({
 
     if (
       selectedRow !== null &&
-      (selectionChanged || inboxQueryChanged || becameVisible)
+      (selectionChanged ||
+        occurrenceChanged ||
+        inboxQueryChanged ||
+        becameVisible)
     ) {
       selectedRow.scrollIntoView({ block: 'nearest' })
     }
     lastScrollContext.current = {
       selectedId,
+      selectedGroupId,
       sort,
       filterQuery: inboxFilterQuery,
       rowVisible: selectedRow !== null,
     }
   }, [
     navigableSessions,
+    navigationRows,
+    navigationAnchorRows,
     sort,
     inboxFilterQuery,
     inProgressExpanded,
     mobileConversationOpen,
     selectedId,
+    selectedGroupId,
     showAllInProgress,
     showAllWaiting,
     view,
@@ -151,8 +176,12 @@ export function useAppSessionNavigationEffects({
     submitLater,
     openWaitPalette,
     navigableSessions,
+    navigationRows,
+    navigationAnchorRows,
     openLater,
     selectedId,
+    selectedGroupId,
+    setSelectedInboxRow,
     view,
     navigate,
     toggleInbox,

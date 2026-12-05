@@ -34,8 +34,56 @@ import type {
   SessionActions,
   SessionLinkTarget,
 } from '#types'
+import {
+  untilDoneTargetHref,
+  untilDoneTargetReference,
+} from '#until-done-presentation'
 
 const EMPTY_IMAGE_SOURCES: Readonly<Record<string, string | null>> = {}
+
+function untilDoneEventText(message: Extract<ChatItem, { type: 'event' }>) {
+  const result = message.untilDoneResult
+  if (result === undefined) return message.text
+
+  const parts: ReactNode[] = []
+  let cursor = 0
+  for (const [index, target] of result.targets.entries()) {
+    if (target.state === 'waiting' || target.title.length === 0) continue
+    const start = message.text.indexOf(target.title, cursor)
+    if (start < 0) continue
+    if (start > cursor) {
+      parts.push(
+        <span key={`text-${String(index)}`}>
+          {message.text.slice(cursor, start)}
+        </span>,
+      )
+    }
+    parts.push(
+      <a
+        className="chat-event-target"
+        href={untilDoneTargetHref(target)}
+        key={`target-${target.id}-${String(index)}`}
+        title={target.reference}
+      >
+        <span
+          className={
+            target.kind === 'github_pull_request'
+              ? 'chat-event-pr-reference'
+              : undefined
+          }
+        >
+          {untilDoneTargetReference(target)}
+        </span>{' '}
+        {target.title}
+      </a>,
+    )
+    cursor = start + target.title.length
+  }
+  if (cursor < message.text.length) {
+    parts.push(<span key="text-end">{message.text.slice(cursor)}</span>)
+  }
+  return parts.length > 0 ? parts : message.text
+}
 
 export type ConversationMessageRowProps = {
   actions: SessionActions | null
@@ -49,6 +97,7 @@ export type ConversationMessageRowProps = {
     action: string,
     payload?: Record<string, unknown>,
     permissionIdentity?: PermissionRequestIdentity,
+    targetSessionId?: string,
   ) => Promise<boolean>
   onCommandExecuted?: CommandOutputRefresh
   onCommandStarted?: CommandOutputStart
@@ -145,9 +194,12 @@ export function renderConversationMessage({
         className="chat-event"
         data-failed={message.failed ? 'true' : undefined}
         data-kind={message.kind}
+        data-until-done={
+          message.untilDoneResult === undefined ? undefined : 'true'
+        }
         title={message.text}
       >
-        <span className="chat-event-text">{message.text}</span>
+        <span className="chat-event-text">{untilDoneEventText(message)}</span>
         {time !== null && (
           <>
             <span aria-hidden="true" className="chat-event-separator">
@@ -265,12 +317,19 @@ export function renderConversationMessage({
     )
   }
   if (message.type === 'proposal') {
-    return (
+    const cardSessionId = message.sourceSession?.id ?? sessionId
+    const card = (
       <ProposalCard
-        {...(sessionId === undefined ? {} : { sessionId })}
+        {...(cardSessionId === undefined ? {} : { sessionId: cardSessionId })}
         seq={message.seq}
         title={message.title}
         summary={message.summary}
+        {...(message.sourceSession === undefined
+          ? {}
+          : {
+              sourceSession: message.sourceSession,
+              onSelectSession,
+            })}
         options={message.options}
         answer={message.answer}
         resolved={message.resolved}
@@ -282,25 +341,39 @@ export function renderConversationMessage({
         {...(imageSources === undefined ? {} : { imageSources })}
         isMobile={isMobile}
         onAnswer={(answer, attachments) =>
-          onAction(`proposals/${String(message.seq)}/answer`, {
-            choice: answer.choice,
-            comment: answer.comment,
-            expectedBody: {
-              title: message.title,
-              summary: message.summary,
-              options: message.options,
+          onAction(
+            `proposals/${String(message.seq)}/answer`,
+            {
+              choice: answer.choice,
+              comment: answer.comment,
+              expectedBody: {
+                title: message.title,
+                summary: message.summary,
+                options: message.options,
+              },
+              ...(attachments === undefined ? {} : { attachments }),
             },
-            ...(attachments === undefined ? {} : { attachments }),
-          })
+            undefined,
+            message.sourceSession?.id,
+          )
         }
       />
     )
+    return card
   }
   if (message.type === 'todo') {
-    return (
+    const cardSessionId = message.sourceSession?.id ?? sessionId
+    const card = (
       <TodoCard
         seq={message.seq}
-        {...(sessionId === undefined ? {} : { sessionId })}
+        {...(cardSessionId === undefined ? {} : { sessionId: cardSessionId })}
+        isMobile={isMobile}
+        {...(message.sourceSession === undefined
+          ? {}
+          : {
+              sourceSession: message.sourceSession,
+              onSelectSession,
+            })}
         title={message.title}
         detail={message.detail}
         {...(imageSources === undefined ? {} : { imageSources })}
@@ -313,19 +386,30 @@ export function renderConversationMessage({
         {...(now === undefined ? {} : { now })}
         defaultComment={message.comment ?? ''}
         onResolve={(resolution, comment, attachments) =>
-          onAction(`todos/${String(message.seq)}/resolve`, {
-            resolution,
-            comment,
-            expectedTitle: message.title,
-            expectedDetail: message.detail,
-            ...(attachments === undefined ? {} : { attachments }),
-          })
+          onAction(
+            `todos/${String(message.seq)}/resolve`,
+            {
+              resolution,
+              comment,
+              expectedTitle: message.title,
+              expectedDetail: message.detail,
+              ...(attachments === undefined ? {} : { attachments }),
+            },
+            undefined,
+            message.sourceSession?.id,
+          )
         }
         onFold={(folded) =>
-          onAction(`todos/${String(message.seq)}/fold`, { folded })
+          onAction(
+            `todos/${String(message.seq)}/fold`,
+            { folded },
+            undefined,
+            message.sourceSession?.id,
+          )
         }
       />
     )
+    return card
   }
   if (message.type === 'permission_denied') {
     const identity = { requestId: `permission-denied-${String(message.seq)}` }

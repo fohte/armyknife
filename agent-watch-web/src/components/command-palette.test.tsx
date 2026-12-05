@@ -14,6 +14,20 @@ import type { Session } from '#types'
 let container: HTMLDivElement
 let root: Root | null = null
 
+function actionsResponse(restart: boolean) {
+  return new Response(
+    JSON.stringify({
+      message: true,
+      answerQuestion: false,
+      interrupt: false,
+      openInTerminal: true,
+      rewind: false,
+      restart,
+    }),
+    { headers: { 'content-type': 'application/json' } },
+  )
+}
+
 const session: Session = {
   id: 'session-alerts',
   category: 'needs_action',
@@ -49,6 +63,7 @@ function renderPalette(
         recentSessionIds={[]}
         onClose={() => undefined}
         onCloseSession={() => undefined}
+        onRestartSession={() => undefined}
         onOpenSession={() => undefined}
         onOpenSessionBeside={() => undefined}
         onLater={() => undefined}
@@ -102,6 +117,10 @@ const openBesideModifier = getCommandPaletteModifierLabel(
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() => Promise.resolve(actionsResponse(false))),
+  )
   container = document.createElement('div')
   document.body.append(container)
 })
@@ -311,7 +330,7 @@ it.each([
         ?.querySelector('.session-row-status')
         ?.getAttribute('aria-label'),
       hasKindIcon: item?.querySelector('.session-row-kind-icon') !== null,
-      hasWorkingDot: item?.querySelector('.session-row-working-dot') !== null,
+      hasWorkingDot: item?.querySelector('.session-row-status-mark') !== null,
       age: item?.querySelector('.session-age')?.textContent,
       title: item?.querySelector('.session-title')?.textContent,
     })
@@ -789,6 +808,80 @@ it('requests closing the highlighted session from its actions submenu', async ()
   )
 
   expect(onCloseSession.mock.calls).toEqual([['session-alerts']])
+})
+
+it('uses the server restart capability and confirms the restart with Enter', async () => {
+  const fetchMock = vi.fn<typeof fetch>(() =>
+    Promise.resolve(actionsResponse(true)),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  const onClose = vi.fn()
+  const onRestartSession =
+    vi.fn<
+      NonNullable<ComponentProps<typeof CommandPalette>['onRestartSession']>
+    >()
+  renderPalette({
+    initialActionItemId: session.id,
+    onClose,
+    onRestartSession,
+  })
+
+  await vi.waitFor(() => {
+    const restartAction = Array.from(
+      container.querySelectorAll('[role="menuitem"]'),
+    ).find((item) => item.textContent === 'Restart session')
+    if (restartAction === undefined) {
+      throw new Error('Restart action was not rendered from the capability')
+    }
+  })
+  await pressKeys(
+    '{ArrowDown}',
+    '{ArrowDown}',
+    '{ArrowDown}',
+    '{ArrowDown}',
+    '{ArrowDown}',
+    '{ArrowDown}',
+    '{Enter}',
+  )
+  const confirmButton = document.body.querySelector<HTMLButtonElement>(
+    '.confirm-dialog-confirm',
+  )
+  if (confirmButton === null) {
+    throw new Error('Restart confirmation was not rendered')
+  }
+  expect(document.activeElement).toBe(confirmButton)
+  await pressKeys('{Enter}')
+
+  expect(onRestartSession.mock.calls).toEqual([
+    [{ type: 'restart', sessionId: session.id }],
+  ])
+  expect(onClose.mock.calls).toEqual([[]])
+})
+
+it('requests a restart when idle without opening a confirmation', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() => Promise.resolve(actionsResponse(true))),
+  )
+  const onRestartSession =
+    vi.fn<
+      NonNullable<ComponentProps<typeof CommandPalette>['onRestartSession']>
+    >()
+  renderPalette({ initialActionItemId: session.id, onRestartSession })
+  await openActionsMenu()
+
+  const restartWhenIdle = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+  ).find((item) => item.textContent === 'Restart when idle')
+  if (restartWhenIdle === undefined) {
+    throw new Error('Restart when idle action was not rendered')
+  }
+  await userEvent.click(restartWhenIdle)
+
+  expect(onRestartSession.mock.calls).toEqual([
+    [{ type: 'restart', sessionId: session.id, mode: 'whenIdle' }],
+  ])
+  expect(container.querySelector('.restart-session-confirmation')).toBeNull()
 })
 
 it('opens the highlighted session beside from the actions submenu', async () => {

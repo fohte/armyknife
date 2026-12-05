@@ -9,7 +9,6 @@ use serde_json::json;
 use tokio::time::{Duration, advance};
 use tower::ServiceExt;
 
-use super::super::messages::lock_session_action;
 use super::{
     ActionContext, action_context, normalized_queued_prompts, post, response_snapshot,
     response_snapshot_with_startup_at, session,
@@ -72,10 +71,18 @@ async fn send_message_records_the_receiving_pid(action_context: ActionContext) {
 
 #[rstest]
 #[tokio::test]
-async fn send_message_clears_until_done_needs_action_after_delivery(action_context: ActionContext) {
+async fn send_message_clears_until_done_wait_after_delivery(action_context: ActionContext) {
     let session = session("sample-session");
     action_context.save_session(&session);
     let sessions_dir = action_context.temp_dir.path().join("sessions");
+    store::set_watch_web_later_after_until_done_in(
+        &sessions_dir,
+        "sample-session",
+        "sample-task-id",
+        &["sample-target".to_owned()],
+        session.updated_at,
+    )
+    .unwrap();
     store::set_watch_web_until_done_needs_action_from(
         &sessions_dir,
         "sample-session",
@@ -92,6 +99,16 @@ async fn send_message_clears_until_done_needs_action_after_delivery(action_conte
         ))
         .await
         .unwrap();
+    let cleared_wait = store::watch_web_session_state_from(&sessions_dir, "sample-session")
+        .unwrap()
+        .map(|state| {
+            (
+                state.later_until,
+                state.activity_snapshot,
+                state.until_done_task_id,
+                state.until_done_targets,
+            )
+        });
 
     assert_eq!(
         (
@@ -101,8 +118,9 @@ async fn send_message_clears_until_done_needs_action_after_delivery(action_conte
                 &["sample-session".to_owned()],
             )
             .unwrap(),
+            cleared_wait,
         ),
-        (StatusCode::OK, Vec::new()),
+        (StatusCode::OK, Vec::new(), Some((None, None, None, None))),
     );
 }
 
@@ -250,6 +268,7 @@ async fn send_message_tracks_startup_only_for_paused_sessions(
                         "interrupt": false,
                         "openInTerminal": true,
                         "rewind": true,
+                        "restart": true,
                     },
                     "calls": message_call.clone(),
                 }),
@@ -277,6 +296,7 @@ async fn send_message_tracks_startup_only_for_paused_sessions(
                     "interrupt": false,
                     "openInTerminal": true,
                     "rewind": true,
+                    "restart": true,
                 },
                 "calls": message_call.clone(),
             })],
@@ -297,6 +317,7 @@ async fn send_message_tracks_startup_only_for_paused_sessions(
                     "interrupt": true,
                     "openInTerminal": true,
                     "rewind": false,
+                    "restart": true,
                 },
                 "calls": message_call.clone(),
             })],
@@ -321,6 +342,7 @@ async fn send_message_tracks_startup_only_for_paused_sessions(
                     "interrupt": false,
                     "openInTerminal": true,
                     "rewind": false,
+                    "restart": true,
                 },
                 "calls": message_call.clone(),
             })],
@@ -399,6 +421,7 @@ async fn send_message_does_not_mark_startup_when_queue_persistence_fails(
                     "interrupt": false,
                     "openInTerminal": true,
                     "rewind": true,
+                    "restart": true,
                 },
                 "calls": [],
             }),
@@ -633,7 +656,11 @@ async fn send_message_rechecks_the_session_after_waiting_for_a_rewind_action(
     action_context: ActionContext,
 ) {
     action_context.save_session(&session("sample-session"));
-    let action_guard = lock_session_action("sample-session").await;
+    let action_lock = action_context
+        .session_action_locks
+        .get_or_create("sample-session".to_owned())
+        .await;
+    let action_guard = action_lock.clone().lock_owned().await;
     let router = action_context.router();
     let request = tokio::spawn(async move {
         router
@@ -644,15 +671,23 @@ async fn send_message_rechecks_the_session_after_waiting_for_a_rewind_action(
             .await
             .unwrap()
     });
-    tokio::task::yield_now().await;
+    let result = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        while std::sync::Arc::strong_count(&action_lock) < 3 {
+            tokio::task::yield_now().await;
+        }
 
-    let mut session = action_context.load_session("sample-session");
-    session.sweep_signaled = true;
-    action_context.save_session(&session);
-    drop(action_guard);
+        let mut session = action_context.load_session("sample-session");
+        session.sweep_signaled = true;
+        action_context.save_session(&session);
+        drop(action_guard);
+
+        response_snapshot(request.await.unwrap(), &action_context).await
+    })
+    .await
+    .expect("the session action lock waiter should complete within the test timeout");
 
     assert_eq!(
-        response_snapshot(request.await.unwrap(), &action_context).await,
+        result,
         json!({
             "status": StatusCode::CONFLICT.as_u16(),
             "body": { "error": "session is being stopped" },

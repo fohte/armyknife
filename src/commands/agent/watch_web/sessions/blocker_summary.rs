@@ -228,6 +228,7 @@ mod tests {
             until_done_targets: Some(vec!["target-a".to_string()]),
             is_today: false,
             is_compacting: false,
+            restart_when_idle: false,
             primary_task_id: None,
         };
         let state_b = WatchWebSessionState {

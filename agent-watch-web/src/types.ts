@@ -71,7 +71,11 @@ export type Session = {
   workType?: string | null
   category: SessionCategory
   isEnded?: boolean
+  isArchived?: boolean
+  isClosed?: boolean
+  isSweepSignaled?: boolean
   isPaused: boolean
+  restartWhenIdle?: boolean
   activityStatus?: 'working' | 'waiting' | 'stopped'
   waitingReason?: string | null
   waitingForBackgroundTasks?: boolean
@@ -106,8 +110,10 @@ export type Session = {
   isToday?: boolean
   todoLaterCount?: number
   todoLaterTitle?: string | null
+  pendingCardRevision?: string
   untilDone?: UntilDone
   untilDoneResult?: UntilDoneResult
+  untilDoneNeedsAction?: boolean
 }
 
 export type SessionTreeNode = {
@@ -249,6 +255,7 @@ export type ChatItem =
       resolution: 'withdrawn' | null
       sessionEndedAt?: string
       comment: string | null
+      sourceSession?: { id: string; title: string }
     }
   | {
       type: 'todo'
@@ -261,6 +268,7 @@ export type ChatItem =
       resolution: 'completed' | 'rejected' | 'withdrawn' | null
       sessionEndedAt?: string
       comment: string | null
+      sourceSession?: { id: string; title: string }
     }
   | {
       type: 'permission'
@@ -344,6 +352,7 @@ export type SkillSuggestion = {
 
 export type ConversationResponse = {
   messages: ChatItem[]
+  pendingDescendantCards?: PendingDescendantCard[]
   messageImageSources?: Record<string, Record<string, string | null>>
   confirmedQueuedPromptIds?: string[]
   backgroundTasks: BackgroundTask[]
@@ -362,6 +371,13 @@ export type ConversationResponse = {
   activeQuestionIndex: number | null
 }
 
+export type PendingDescendantCard = {
+  sessionId: string
+  sessionTitle: string
+  item: Extract<ChatItem, { type: 'proposal' | 'todo' }>
+  imageSources?: Record<string, string | null>
+}
+
 export type VibeMode =
   | { mode: 'enabled' }
   | { mode: 'inherited'; ancestorSessionId: string }
@@ -375,6 +391,7 @@ export type SessionActions = {
   startup?: 'pending' | 'stuck'
   startupAt?: string
   resumeDisabledReason?: 'noTmux' | 'workingDirectoryMissing'
+  restart?: boolean
   permission?: { approve: boolean; reject: boolean }
   interrupt: boolean
   openInTerminal: boolean

@@ -21,13 +21,11 @@ pub(super) fn probe_codex_thread(thread_id: &str) -> Result<bool> {
 pub(super) fn prepare_session_without_tmux_info<'a, R: CloseRuntime>(
     session: &'a Session,
     force: bool,
-    stop_and_close: bool,
     runtime: &R,
 ) -> Result<Option<SessionClosePlan<'a>>> {
     let unknown_draft_timeout = runtime.unknown_draft_timeout();
-    let orphaned_codex_session = !force
-        && !stop_and_close
-        && is_orphaned_codex_session(session, unknown_draft_timeout, runtime);
+    let orphaned_codex_session =
+        !force && is_orphaned_codex_session(session, unknown_draft_timeout, runtime);
     if orphaned_codex_session {
         safety::ensure_session_is_idle(session, SessionStatus::Ended)?;
         return Ok(Some(SessionClosePlan {
@@ -38,7 +36,7 @@ pub(super) fn prepare_session_without_tmux_info<'a, R: CloseRuntime>(
         }));
     }
 
-    let draft_inspection = if !force && !stop_and_close && session.status != SessionStatus::Paused {
+    let draft_inspection = if !force && session.status != SessionStatus::Paused {
         safety::validate_session_without_tmux_info(session, unknown_draft_timeout)?
     } else {
         DraftInspection::NotChecked

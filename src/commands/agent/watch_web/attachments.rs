@@ -200,9 +200,8 @@ pub(super) fn save(
         .lock()
         .map_err(|_| anyhow::anyhow!("file attachment storage lock is poisoned"))?;
     let directory = directory.unwrap_or(
-        crate::shared::dirs::state_dir()
+        crate::shared::dirs::armyknife_state_dir()
             .context("user state directory is unavailable")?
-            .join("armyknife")
             .join("agent-watch-images"),
     );
     create_private_directory(&directory)?;

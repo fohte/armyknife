@@ -9,6 +9,8 @@ let container: HTMLDivElement
 let root: Root | null = null
 const projectedByTime = new Map<number, readonly Session[]>()
 const setError = () => undefined
+const setShowAllInProgress = () => undefined
+const setShowAllWaiting = () => undefined
 const elapsedStartedAtForSession = () => null
 const workTypeNavLabels = {}
 
@@ -56,6 +58,9 @@ function ProjectionProbe({ nowMs }: { nowMs: number }) {
     nowMs,
     inboxFilterQuery: '',
     laterExpanded: true,
+    selectedId: null,
+    setShowAllInProgress,
+    setShowAllWaiting,
     workTypeNavLabels,
     view: 'board',
     setError,

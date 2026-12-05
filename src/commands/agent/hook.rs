@@ -18,6 +18,9 @@ use super::compact_transcript_slim::{
     maybe_schedule_transcript_slim, process_skipped_hook_compact_slim,
 };
 use super::error::CcError;
+use super::failed_stop_notification;
+#[cfg(not(test))]
+use super::parent_notification;
 use super::session_init;
 use super::session_status;
 use super::store;
@@ -25,8 +28,6 @@ use super::types::{
     ChildLaunchPermission, Engine, HookEvent, HookInput, MAIN_THREAD_AGENT_KEY, Session,
     SessionPrContext, SessionStatus, TmuxInfo,
 };
-#[cfg(not(test))]
-use super::unreported_stop_notification;
 use crate::infra::notification::{Notification, NotificationAction};
 use crate::infra::tmux;
 use crate::shared::cache;
@@ -37,11 +38,14 @@ use crate::shared::env_var::{EnvVars, parse_ancestor_session_ids};
 use crate::shared::log::short_run_id;
 
 mod background_tasks;
+mod delegated_question;
 mod pane_binding;
 pub(super) mod permission_notification;
 mod permission_request;
 mod permission_retry;
 mod prompt_skill;
+mod self_check;
+pub(crate) use self_check::process as process_self_check;
 mod session_env;
 mod session_lifecycle;
 mod session_metadata;
@@ -149,6 +153,16 @@ pub fn run(args: &HookArgs) -> Result<()> {
         .as_ref()
         .map(|tool_input| tool_input.raw.clone());
     let result = process_hook_event(event, input)?;
+    if delegated_question::handle_pre_tool_use(
+        event,
+        args.engine,
+        &session_id,
+        tool_name.as_deref(),
+        tool_input.as_ref(),
+        io::stdout().lock(),
+    ) {
+        return Ok(());
+    }
     if event == HookEvent::SessionStart {
         tmux_cleanup_hooks::configure_for_session_start(&session_id);
     }
@@ -493,42 +507,56 @@ fn process_hook_event_impl_with_env(
     #[cfg(not(test))]
     let session_id = input.session_id.clone();
 
-    process_hook_event_impl_with_env_and_unreported_stop(
+    process_hook_event_impl_with_env_and_parent_notification(
         event,
         input,
         sessions_dir,
         side_effects,
         stop_hook_instruction,
         env,
-        move |session, input, sessions_dir| {
+        move |event, session, input, sessions_dir| {
             #[cfg(test)]
             let agent_config = AgentConfig::default();
             #[cfg(not(test))]
             let agent_config = config::load_config_or_default().agent;
-            unreported_stop::notify_if_unreported(
-                session,
-                input,
-                sessions_dir,
-                &agent_config,
-                |recipient, message| {
-                    #[cfg(test)]
-                    let _ = (recipient, message);
-                    #[cfg(not(test))]
-                    unreported_stop_notification::spawn(&session_id, recipient, message);
-                },
-            )
+            let mut send = |recipient: &str, message: &str| {
+                #[cfg(test)]
+                let _ = (recipient, message);
+                #[cfg(not(test))]
+                parent_notification::spawn(&session_id, recipient, message);
+            };
+            if event == HookEvent::StopFailure {
+                let error = failed_stop_notification::error_from_hook_input(input);
+                failed_stop_notification::notify_if_failed(
+                    session,
+                    input.agent_id.as_deref(),
+                    &error,
+                    sessions_dir,
+                    &agent_config,
+                    &mut send,
+                );
+                Ok(())
+            } else {
+                unreported_stop::notify_if_unreported(
+                    session,
+                    input,
+                    sessions_dir,
+                    &agent_config,
+                    send,
+                )
+            }
         },
     )
 }
 
-fn process_hook_event_impl_with_env_and_unreported_stop(
+fn process_hook_event_impl_with_env_and_parent_notification(
     event: HookEvent,
     input: HookInput,
     sessions_dir: &Path,
     side_effects: &SideEffects,
     stop_hook_instruction: Option<&str>,
     env: EnvVars,
-    mut notify_unreported_stop: impl FnMut(&Session, &HookInput, &Path) -> Result<()>,
+    mut notify_parent: impl FnMut(HookEvent, &Session, &HookInput, &Path) -> Result<()>,
 ) -> Result<ProcessResult> {
     session_env::refresh(input.engine, &input.session_id);
 
@@ -673,6 +701,11 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
             )?;
             let session_lock = initialized.lock;
             if let Some(mut existing_session) = initialized.existing_session {
+                let pending_tasks_cleared = session_start::clear_pending_tasks_for_new_process(
+                    &mut existing_session,
+                    input.engine,
+                    input.source.as_deref(),
+                );
                 let transcript_path = transcript_path::for_hook(
                     input.engine,
                     input.agent_id.as_deref(),
@@ -688,7 +721,7 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
                 let metadata_changed = metadata_update
                     .apply(&mut existing_session.model, &mut existing_session.effort);
                 ensure_watch_web_user_marker(&session_lock, event, input.engine)?;
-                if metadata_changed {
+                if metadata_changed || pending_tasks_cleared {
                     existing_session.updated_at = Utc::now();
                     session_lock.save(&existing_session)?;
                 }
@@ -840,13 +873,22 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
     }
     let was_waiting_for_input = session.status == SessionStatus::WaitingInput;
     let had_pending_permission_requests = session.has_pending_permission_requests();
-    let was_asking_user = session.is_current_tool_named("AskUserQuestion");
+    let was_asking_user = session.is_current_tool_named("AskUserQuestion")
+        || (input.engine == Engine::Codex
+            && session.is_current_tool_named("request_user_input_async"));
 
     let work_type_config =
         (may_contain_work_type || session.work_type.is_some()).then(config::load_config_or_default);
 
     // Update session fields
     session.updated_at = now;
+    if event == HookEvent::SessionStart {
+        session_start::clear_pending_tasks_for_new_process(
+            &mut session,
+            input.engine,
+            input.source.as_deref(),
+        );
+    }
 
     // Any hook event other than SessionEnd means the process is still
     // responding, so a pending sweep signal (see `Session::sweep_signaled`)
@@ -1288,15 +1330,19 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
         }
     }
 
-    if unreported_stop::can_check_stop(event, stop_block_reason.is_some()) {
-        if let Err(error) = notify_unreported_stop(&session, &input, sessions_dir) {
+    if unreported_stop::can_check_stop(event, stop_block_reason.is_some())
+        || event == HookEvent::StopFailure
+    {
+        if let Err(error) = notify_parent(event, &session, &input, sessions_dir) {
             tracing::warn!(
-                event = "agent.hook.unreported_stop.failed",
+                event = "agent.hook.parent_notification.failed",
                 session = %session.session_id,
                 error = %error,
             );
         }
-        title_generation::maybe_generate(&session, sessions_dir, side_effects);
+        if event == HookEvent::Stop {
+            title_generation::maybe_generate(&session, sessions_dir, side_effects);
+        }
     }
 
     // On Stop events, spawn a detached schedule worker that will SIGTERM +
@@ -5277,6 +5323,96 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case::claude_startup_clears_persisted_tasks(Engine::Claude, "startup", &[], &[])]
+    #[case::claude_resume_clears_persisted_tasks(Engine::Claude, "resume", &[], &[])]
+    #[case::claude_compact_preserves_live_tasks(
+        Engine::Claude,
+        "compact",
+        &["bg-1"],
+        &["agent-task-1"],
+    )]
+    #[case::codex_resume_preserves_pending_tasks(
+        Engine::Codex,
+        "resume",
+        &["bg-1"],
+        &["agent-task-1"],
+    )]
+    fn session_start_handles_pending_tasks_for_process_source(
+        #[case] engine: Engine,
+        #[case] source: &str,
+        #[case] expected_pending_bg_task_ids: &[&str],
+        #[case] expected_pending_agent_task_ids: &[&str],
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        let sessions_dir = temp_dir.path();
+
+        let mut existing = create_test_session(None);
+        existing.pending_bg_task_ids.insert("bg-1".to_string());
+        existing
+            .pending_bg_task_ids
+            .insert(crate::commands::agent::types::BG_RUN_PENDING_TASK_MARKER.to_string());
+        existing
+            .pending_agent_task_ids
+            .insert("agent-task-1".to_string());
+        store::save_session_to(sessions_dir, &existing).expect("save");
+
+        let mut input = create_test_input_with_source(None, Some(source));
+        input.engine = engine;
+        process_hook_event_impl(
+            HookEvent::SessionStart,
+            input,
+            sessions_dir,
+            &SideEffects::none(),
+        )
+        .expect("session start should succeed");
+
+        let reloaded = store::load_session_from(sessions_dir, &existing.session_id)
+            .expect("load")
+            .expect("session exists");
+        assert_eq!(
+            (
+                reloaded.pending_bg_task_ids,
+                reloaded.pending_agent_task_ids,
+            ),
+            (
+                set_of(expected_pending_bg_task_ids),
+                set_of(expected_pending_agent_task_ids),
+            ),
+        );
+    }
+
+    #[test]
+    fn clearing_claude_tasks_preserves_detached_bg_run_marker() {
+        let mut session = create_test_session(None);
+        session.pending_bg_task_ids.insert("bg-1".to_string());
+        session
+            .pending_bg_task_ids
+            .insert(crate::commands::agent::types::BG_RUN_PENDING_TASK_MARKER.to_string());
+        session
+            .pending_agent_task_ids
+            .insert("agent-task-1".to_string());
+
+        let cleared = session_start::clear_pending_tasks_for_new_process(
+            &mut session,
+            Engine::Claude,
+            Some("resume"),
+        );
+
+        assert_eq!(
+            (
+                cleared,
+                session.pending_bg_task_ids,
+                session.pending_agent_task_ids,
+            ),
+            (
+                true,
+                set_of(&[crate::commands::agent::types::BG_RUN_PENDING_TASK_MARKER]),
+                BTreeSet::new(),
+            ),
+        );
+    }
+
     #[test]
     fn post_tool_use_registers_background_bash_task() {
         let temp_dir = tempfile::TempDir::new().expect("temp dir");
@@ -5682,6 +5818,7 @@ mod tests {
             existing.agent_status = Some(super::super::types::AgentStatus {
                 kind: "work_finished".to_string(),
                 note: "task complete".to_string(),
+                set_at: None,
             });
         }
         store::save_session_to(sessions_dir, &existing).expect("save");
@@ -5837,6 +5974,7 @@ mod tests {
         IncompleteTodo,
         PermissionPrompt,
         AskUserQuestion,
+        CodexQuestion,
         StopHookActive,
         Paused,
     }
@@ -5853,6 +5991,7 @@ mod tests {
     #[case::incomplete_todo(StopReason::IncompleteTodo, true, false)]
     #[case::permission_prompt(StopReason::PermissionPrompt, false, false)]
     #[case::ask_user_question(StopReason::AskUserQuestion, false, false)]
+    #[case::codex_question(StopReason::CodexQuestion, true, false)]
     #[case::stop_hook_active(StopReason::StopHookActive, false, false)]
     #[case::paused(StopReason::Paused, false, false)]
     fn stop_blocking_requires_an_instruction_and_an_unknown_reason(
@@ -5887,8 +6026,11 @@ mod tests {
                 "last_assistant_message": "Example response.",
             }),
         };
-        let input: HookInput =
+        let mut input: HookInput =
             serde_json::from_value(payload).expect("stop payload should deserialize");
+        if matches!(reason, StopReason::CodexQuestion) {
+            input.engine = Engine::Codex;
+        }
 
         save_test_session(sessions_dir, "test-123", |session| match reason {
             StopReason::Unknown
@@ -5899,12 +6041,18 @@ mod tests {
                 session.agent_status = Some(AgentStatus {
                     kind: "work_finished".to_string(),
                     note: "Example completion.".to_string(),
+                    set_at: None,
                 });
             }
             StopReason::PermissionPrompt => session.status = SessionStatus::WaitingInput,
             StopReason::AskUserQuestion => {
                 session.current_tool = Some("AskUserQuestion".to_string());
                 session.current_tool_name = Some("AskUserQuestion".to_string());
+            }
+            StopReason::CodexQuestion => {
+                session.engine = Engine::Codex;
+                session.current_tool = Some("request_user_input_async".to_string());
+                session.current_tool_name = Some("request_user_input_async".to_string());
             }
             StopReason::Paused => session.status = SessionStatus::Paused,
             StopReason::UnansweredProposal | StopReason::IncompleteTodo => {}
@@ -6136,6 +6284,7 @@ mod tests {
             session.agent_status = Some(AgentStatus {
                 kind: "work_finished".to_string(),
                 note: "Example completion.".to_string(),
+                set_at: None,
             });
             true
         })
@@ -7565,6 +7714,7 @@ mod tests {
             existing.agent_status = Some(AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             });
             store::save_session_to(temp_dir.path(), &existing).expect("session should save");
             let mut input = create_test_input(None);
@@ -7630,6 +7780,7 @@ mod tests {
             let expected = AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected.clone());
@@ -7729,6 +7880,7 @@ mod tests {
             let expected_status = AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected_status.clone());
@@ -7777,6 +7929,7 @@ mod tests {
             let expected_status = AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected_status.clone());
@@ -7830,6 +7983,7 @@ mod tests {
             let expected_status = AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected_status.clone());

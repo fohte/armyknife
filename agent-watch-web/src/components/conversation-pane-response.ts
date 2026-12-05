@@ -8,6 +8,7 @@ import type {
   ChatItem,
   ConversationResponse,
   JsonValue,
+  PendingDescendantCard,
   SessionActions,
   SkillSuggestion,
   ToolGroupItem,
@@ -387,6 +388,23 @@ function isSkillSuggestion(value: unknown): value is SkillSuggestion {
   )
 }
 
+function isPendingDescendantCard(
+  value: unknown,
+): value is PendingDescendantCard {
+  return (
+    isRecord(value) &&
+    typeof value['sessionId'] === 'string' &&
+    typeof value['sessionTitle'] === 'string' &&
+    isChatItem(value['item']) &&
+    (value['item'].type === 'proposal' || value['item'].type === 'todo') &&
+    (value['imageSources'] === undefined ||
+      (isRecord(value['imageSources']) &&
+        Object.values(value['imageSources']).every(
+          (source) => source === null || typeof source === 'string',
+        )))
+  )
+}
+
 export function isConversationResponse(
   value: unknown,
 ): value is ConversationResponse {
@@ -399,6 +417,9 @@ export function isConversationResponse(
     isRecord(value) &&
     Array.isArray(value['messages']) &&
     value['messages'].every(isChatItem) &&
+    (value['pendingDescendantCards'] === undefined ||
+      (Array.isArray(value['pendingDescendantCards']) &&
+        value['pendingDescendantCards'].every(isPendingDescendantCard))) &&
     (value['messageImageSources'] === undefined ||
       isMessageImageSources(value['messageImageSources'])) &&
     (value['confirmedQueuedPromptIds'] === undefined ||
@@ -459,6 +480,7 @@ export function isSessionActions(value: unknown): value is SessionActions {
       value['startup'] === 'stuck') &&
     (value['startupAt'] === undefined ||
       typeof value['startupAt'] === 'string') &&
+    (value['restart'] === undefined || typeof value['restart'] === 'boolean') &&
     typeof value['interrupt'] === 'boolean' &&
     typeof value['openInTerminal'] === 'boolean' &&
     typeof value['rewind'] === 'boolean' &&

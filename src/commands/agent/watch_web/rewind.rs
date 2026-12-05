@@ -1,7 +1,6 @@
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use chrono::Utc;
@@ -11,8 +10,6 @@ use super::super::resurrect::{PaneResumeSession, resume_command_for};
 use super::super::store;
 use super::super::types::{Engine, Session, SessionStatus};
 use crate::commands::agent::codex_steer;
-use crate::commands::agent::signal::{LibcSignalSender, SignalSender};
-use crate::infra::process::ProcessSnapshot;
 use crate::infra::tmux;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
@@ -44,32 +41,7 @@ pub(super) struct LiveHost;
 
 impl Host for LiveHost {
     fn stop_agent(&self, session: &Session) -> Result<()> {
-        let Some(tmux_info) = session.tmux_info.as_ref() else {
-            bail!("session has no tmux pane");
-        };
-        let pane_pid =
-            tmux::get_pane_pid_for_socket(tmux_info.socket_path.as_deref(), &tmux_info.pane_id)?
-                .context("session pane is no longer available")?;
-        let snapshot = ProcessSnapshot::capture().context("could not inspect running processes")?;
-        let Some(agent_pid) = snapshot.find_self_or_descendant_by_command(
-            pane_pid,
-            session.engine.process_name(),
-            64,
-        ) else {
-            return Ok(());
-        };
-        if let Err(error) = LibcSignalSender.send(agent_pid, libc::SIGTERM)
-            && error.raw_os_error() != Some(libc::ESRCH)
-        {
-            return Err(error)
-                .with_context(|| format!("could not stop {:?} process", session.engine));
-        }
-        ensure!(
-            crate::infra::process::wait_for_process_exit(agent_pid, Duration::from_secs(5)),
-            "{:?} process did not exit after SIGTERM",
-            session.engine
-        );
-        Ok(())
+        crate::commands::agent::stop::stop_agent(session, false).map(|_| ())
     }
 
     fn rewind_claude_files(&self, session: &Session, message_id: &str) -> Result<()> {
@@ -139,6 +111,7 @@ fn respawn_pane_with_tmux(
         ancestor_session_ids: new_session.ancestor_session_ids.clone(),
         engine: Some(new_session.engine),
         launched_with_vibe: new_session.launched_with_vibe,
+        work_type: new_session.work_type.clone(),
     };
     let command = resume_command_for(&pane_session, new_session.engine, false)
         .context("could not build the session resume command")?;
@@ -633,6 +606,7 @@ mod tests {
             ancestor_session_ids: new_session.ancestor_session_ids.clone(),
             engine: Some(new_session.engine),
             launched_with_vibe: new_session.launched_with_vibe,
+            work_type: new_session.work_type.clone(),
         };
         let expected_command =
             resume_command_for(&pane_session, new_session.engine, false).unwrap();

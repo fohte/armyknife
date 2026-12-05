@@ -2,11 +2,20 @@ import { useSyncExternalStore } from 'react'
 
 import { getPageClockTime, subscribeToPageClock } from '#page-clock'
 
-export function usePageClockTime(precisionMs = 1_000, startedAt = 0) {
+const subscribeWithoutClock = () => () => undefined
+const getZero = () => 0
+
+export function usePageClockTime(
+  precisionMs = 1_000,
+  startedAt = 0,
+  active = true,
+) {
   useSyncExternalStore(
-    subscribeToPageClock,
-    () => Math.floor((getPageClockTime() - startedAt) / precisionMs),
-    () => 0,
+    active ? subscribeToPageClock : subscribeWithoutClock,
+    active
+      ? () => Math.floor((getPageClockTime() - startedAt) / precisionMs)
+      : getZero,
+    getZero,
   )
-  return getPageClockTime()
+  return active ? getPageClockTime() : 0
 }

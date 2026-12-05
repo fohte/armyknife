@@ -84,6 +84,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     mobileNavOpen = false,
     onLater,
     onClose,
+    onRestartSession,
     isToday = false,
     onToggleToday,
     composerFocusRequestId = null,
@@ -115,6 +116,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     startup: actions?.startup,
     startupAt: actions?.startupAt,
     isEnded,
+    restartWhenIdle: session.restartWhenIdle === true,
     isResuming,
     endedAt: session.updatedAt,
     canResume: actions?.resume !== false,
@@ -230,6 +232,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     activeTool,
     conversationMessageCount,
     conversationTimelineMessages,
+    descendantTimelineMessages,
     hasUnansweredProposal,
     newerGapCount,
     newerTimelineMessages,
@@ -332,6 +335,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
         {...(onOpenNavigation === undefined ? {} : { onOpenNavigation })}
         {...(onLater === undefined ? {} : { onLater })}
         {...(onClose === undefined ? {} : { onClose })}
+        {...(onRestartSession === undefined ? {} : { onRestartSession })}
       />
       {isMobile ? mobileUpdateNotice : null}
 
@@ -357,6 +361,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
           isMobile={isMobile}
           messageCount={conversationMessageCount}
           messages={conversationTimelineMessages}
+          trailingMessages={descendantTimelineMessages}
           newerMessages={newerTimelineMessages}
           gapCount={newerGapCount}
           gapStart={linkedWindow ? latestStart : 0}

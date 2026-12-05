@@ -9,12 +9,15 @@ const meta = {
     vibeMode: { mode: 'disabled' },
     isDone: false,
     isStarred: false,
+    canRestart: false,
     open: false,
     onLater: () => undefined,
     onToggleStarred: () => undefined,
     onEditTitle: () => undefined,
     onOpenVibe: () => undefined,
     onClose: () => undefined,
+    onRestart: () => undefined,
+    onRestartWhenIdle: () => undefined,
   },
 } satisfies Meta<typeof MobileConversationActionsMenu>
 
@@ -41,4 +44,14 @@ export const OpenWithInheritedVibe: Story = {
     vibeMode: { mode: 'inherited', ancestorSessionId: 'sample-parent' },
     open: true,
   },
+}
+
+export const OpenWithRestartActions: Story = {
+  name: 'The open menu offers restart actions for an active session',
+  args: { open: true, canRestart: true },
+}
+
+export const OpenWithPendingRestart: Story = {
+  name: 'The open menu disables the idle restart that is already pending',
+  args: { open: true, canRestart: true, restartWhenIdlePending: true },
 }

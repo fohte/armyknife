@@ -20,6 +20,8 @@ import { useMobileLayout, useSessionMobileNavigation } from '#mobile-layout'
 import { useSessionHistory } from '#session-history'
 import { SessionOperationProvider } from '#session-operation-context'
 import type { Session } from '#types'
+import { useAppInboxRowSelection } from '#use-app-inbox-row-selection'
+import { useAppNavigationActions } from '#use-app-navigation-actions'
 import { useAppSessionClose } from '#use-app-session-close'
 import { useAppSessionFeed } from '#use-app-session-feed'
 import { useAppSessionNavigationEffects } from '#use-app-session-navigation-effects'
@@ -27,7 +29,6 @@ import { useAppSessionOperations } from '#use-app-session-operations'
 import { useAppSessionProjection } from '#use-app-session-projection'
 import { useAppWindowEffects } from '#use-app-window-effects'
 import { useComposerFocus } from '#use-composer-focus'
-import { useInboxSort } from '#use-inbox-sort'
 import { useLaterDeadlineClock } from '#use-later-deadline-clock'
 import { useLaterSessionActions } from '#use-later-session-actions'
 import { useNewSession } from '#use-new-session'
@@ -132,33 +133,30 @@ function AppContent() {
   const toggleStatusPanel = useCallback(() => {
     setStatusPanelOpen((open) => !open)
   }, [])
-
   const {
     sessionsWithElapsedTime,
     todaySessions,
     inboxSessions,
     orderedSessions,
-    navigableSessions,
+    collapsedLaterGroupIds,
+    toggleLaterGroup,
     savedViews,
     projects,
     workTypeNavGroups,
     needsActionCount,
+    inboxSort,
   } = useAppSessionProjection({
     optimisticSessions,
     elapsedStartedAtForSession: sessionElapsedStore.getStartedAt,
     nowMs,
     inboxFilterQuery,
     laterExpanded,
-    workTypeNavLabels,
-    view,
-    setError,
-  })
-  const inboxSort = useInboxSort({
-    orderedSessions,
-    navigableSessions,
     selectedId,
     setShowAllInProgress,
     setShowAllWaiting,
+    workTypeNavLabels,
+    view,
+    setError,
   })
   const {
     laterSessionId,
@@ -196,6 +194,7 @@ function AppContent() {
     openMessageInInbox,
     openTodaySession,
     focusSession,
+    restartSession,
     pendingFocusSessionId,
     closeDoneSessions,
     toggleToday,
@@ -225,6 +224,7 @@ function AppContent() {
 
   const {
     confirmationSession: closeConfirmationSession,
+    confirmationChildren: closeConfirmationChildren,
     discardConfirmation,
     requestCloseSession,
     cancelCloseConfirmation,
@@ -243,22 +243,16 @@ function AppContent() {
   const laterSession = sessionsWithElapsedTime.find(
     (session) => session.id === laterSessionId,
   )
-  const selectedSession = sessionsWithElapsedTime.find(
-    (session) => session.id === selectedId,
-  )
-  const selectInboxSavedView = useCallback(
-    (id: string) => {
-      const query = savedViews.selectView(id)
-      if (query === null) return
-      setInboxFilterQuery(query)
-      navigate((current) => ({
-        ...current,
-        view: 'inbox',
-        conversationOpen: isMobile ? false : current.conversationOpen,
-      }))
-    },
-    [isMobile, navigate, savedViews.selectView],
-  )
+  const {
+    selectedSession,
+    selectedGroupId,
+    selectedVisibleGroupId,
+    setSelectedInboxRow,
+  } = useAppInboxRowSelection({
+    sessions: sessionsWithElapsedTime,
+    selectedId,
+    navigationRows: inboxSort.navigationRows,
+  })
   const { showConversation: showMobileConversation } =
     useSessionMobileNavigation({
       isMobile,
@@ -269,23 +263,26 @@ function AppContent() {
       sessionsLoaded: loaded,
       navigate,
     })
-  const closeMobileNav = useCallback(() => {
-    setMobileNavOpen(false)
-  }, [])
+  const {
+    closeMobileNav,
+    openMobilePalette,
+    openSessionFromNavigation,
+    openMessageFromNavigation,
+    selectInboxSavedView,
+    selectSavedViewFromNavigation,
+  } = useAppNavigationActions({
+    isMobile,
+    navigate,
+    savedViews,
+    setCommandPaletteOpen,
+    setInboxFilterQuery,
+    setMobileNavOpen,
+    openSessionInInbox,
+    openMessageInInbox,
+  })
   useEffect(() => {
     if (!isMobile || showMobileConversation) closeMobileNav()
   }, [closeMobileNav, isMobile, showMobileConversation])
-  const openMobilePalette = useCallback(() => {
-    closeMobileNav()
-    setCommandPaletteOpen(true)
-  }, [closeMobileNav])
-  const openSessionFromNavigation = useCallback(
-    (id: string) => {
-      closeMobileNav()
-      openSessionInInbox(id)
-    },
-    [closeMobileNav, openSessionInInbox],
-  )
   useAppSessionFeed({
     sessionElapsedStore,
     recordSessionSnapshot,
@@ -301,13 +298,6 @@ function AppContent() {
     notifyReviewDocumentsChanged,
     openSession: openSessionFromNavigation,
   })
-  const openMessageFromNavigation = useCallback(
-    (sessionId: string, messageId: string) => {
-      closeMobileNav()
-      openMessageInInbox(sessionId, messageId)
-    },
-    [closeMobileNav, openMessageInInbox],
-  )
   const {
     pendingLaunch,
     start: startSessionLaunch,
@@ -335,11 +325,15 @@ function AppContent() {
   useAppSessionNavigationEffects({
     isMobile,
     navigableSessions: inboxSort.navigableSessions,
+    navigationRows: inboxSort.navigationRows,
+    navigationAnchorRows: inboxSort.navigationAnchorRows,
     sort: inboxSort.sort,
     inboxFilterQuery,
     inProgressExpanded,
     mobileConversationOpen,
     selectedId,
+    selectedGroupId,
+    setSelectedInboxRow,
     showAllInProgress,
     showAllWaiting,
     view,
@@ -370,13 +364,6 @@ function AppContent() {
     sessions: sessionsWithElapsedTime,
     openSessionInInbox: openSessionFromNavigation,
   })
-  const selectSavedViewFromNavigation = useCallback(
-    (id: string) => {
-      closeMobileNav()
-      selectInboxSavedView(id)
-    },
-    [closeMobileNav, selectInboxSavedView],
-  )
   return (
     <SessionElapsedStoreProvider store={sessionElapsedStore}>
       <AppWorkspace
@@ -384,6 +371,8 @@ function AppContent() {
           isMobile,
           view,
           selectedId,
+          selectedGroupId,
+          selectedVisibleGroupId,
           messageId,
           linkedMessageRequestId,
           selectedSession,
@@ -404,6 +393,7 @@ function AppContent() {
           showAllInProgress,
           showAllWaiting,
           laterExpanded,
+          collapsedLaterGroupIds,
           inProgressExpanded,
           waitingExpanded,
           doneExpanded,
@@ -427,6 +417,7 @@ function AppContent() {
           workTypeNavLabels,
           pendingFocusSessionId,
           closeConfirmationSession,
+          closeConfirmationChildren,
           discardConfirmation,
         }}
         updateNoticeVersion={
@@ -438,6 +429,7 @@ function AppContent() {
           setShowAllInProgress,
           setShowAllWaiting,
           setLaterExpanded,
+          toggleLaterGroup,
           setInProgressExpanded,
           setWaitingExpanded,
           setDoneExpanded,
@@ -452,6 +444,7 @@ function AppContent() {
           toggleToday,
           selectInboxSavedView,
           selectSavedViewFromNavigation,
+          setSelectedInboxRow,
           openSessionFromNavigation,
           openMessageFromNavigation,
           openMobilePalette,
@@ -479,6 +472,7 @@ function AppContent() {
           openWaitPalette,
           submitWaitForTargets,
           dispatchSessionOperation,
+          restartSession,
           selectSession,
           orderedSessions,
           onBack: backToInbox,

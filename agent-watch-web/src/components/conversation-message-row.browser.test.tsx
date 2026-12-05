@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { ConversationMessageRow } from '#components/conversation-message-row'
-import type { ChatItem } from '#types'
+import type { ChatItem, UntilDoneResult } from '#types'
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -244,4 +244,60 @@ it('keeps a phone assistant message in place when its copy menu opens', () => {
     bodyAfter.height - bodyBefore.height,
   ])
   expect(actual).toEqual(JSON.stringify(['true', 0, 0, 0]))
+})
+
+it('keeps generic event times smaller than until-done divider times', () => {
+  const timestamp = '2026-06-01T12:00:00Z'
+  const result: UntilDoneResult = {
+    outcome: 'resumed',
+    taskId: 'fixture-wait-task',
+    targets: [
+      {
+        id: 'https://example.test/fixture-org/repo/pull/733',
+        kind: 'github_pull_request',
+        reference: 'https://example.test/fixture-org/repo/pull/733',
+        title: 'Update the fictional retry policy',
+        url: 'https://example.test/fixture-org/repo/pull/733',
+        state: 'resolved',
+      },
+    ],
+    occurredAt: timestamp,
+  }
+
+  act(() => {
+    root?.render(
+      <>
+        {renderMessage({
+          type: 'event',
+          kind: 'hook',
+          text: 'A fictional hook event occurred.',
+          failed: false,
+          timestamp,
+        })}
+        {renderMessage({
+          type: 'event',
+          kind: 'armyknife',
+          text: 'The fictional pull request was merged.',
+          failed: false,
+          timestamp,
+          untilDoneResult: result,
+        })}
+      </>,
+    )
+  })
+
+  const actual = Array.from(
+    container.querySelectorAll<HTMLElement>('.chat-event'),
+  ).map((event) => {
+    const time = event.querySelector('time')
+    return {
+      untilDone: event.dataset['untilDone'] ?? null,
+      fontSize: time === null ? null : getComputedStyle(time).fontSize,
+    }
+  })
+
+  expect(actual).toEqual([
+    { untilDone: null, fontSize: '10px' },
+    { untilDone: 'true', fontSize: '11px' },
+  ])
 })

@@ -617,6 +617,7 @@ mod tests {
         session.agent_status = Some(AgentStatus {
             kind: "needs_attention".to_string(),
             note: "choose an option".to_string(),
+            set_at: None,
         });
         session
     }
@@ -679,6 +680,7 @@ mod tests {
         session.agent_status = Some(AgentStatus {
             kind: "needs_attention".to_string(),
             note: "choose an option".to_string(),
+            set_at: None,
         });
 
         let buffer = render_buffer(&[session], Some(1), now, 55, 5);
