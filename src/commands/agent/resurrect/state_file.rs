@@ -122,11 +122,7 @@ fn parse_state_line(line: &str) -> Option<ParsedStateLine<'_>> {
                 "0" | "false" => false,
                 _ => return None,
             },
-            work_type: if work_type.is_empty() {
-                None
-            } else {
-                Some(work_type.to_string())
-            },
+            work_type: parse_work_type(work_type)?,
         }),
         _ => None,
     }
@@ -138,6 +134,13 @@ fn parse_ancestor_ids(s: &str) -> Vec<String> {
     } else {
         s.split(',').map(String::from).collect()
     }
+}
+
+fn parse_work_type(s: &str) -> Option<Option<String>> {
+    if s.is_empty() {
+        return Some(None);
+    }
+    serde_json::from_str(s).ok()
 }
 
 /// Formats a pane position for state file.
@@ -177,6 +180,7 @@ pub(super) fn write_state_file(
             pane_session.window_index,
             pane_session.pane_index,
         );
+        let work_type = serde_json::to_string(&pane_session.work_type)?;
         writeln!(
             file,
             "{}\t{}\t{}\t{}\t{}\t{}",
@@ -189,7 +193,7 @@ pub(super) fn write_state_file(
             } else {
                 "0"
             },
-            pane_session.work_type.as_deref().unwrap_or_default(),
+            work_type,
         )?;
     }
 
@@ -335,7 +339,7 @@ mod tests {
         })
     )]
     #[case::with_work_type(
-        "main:0.1\tabc-123\troot-1\tclaude\t0\tdebugging",
+        "main:0.1\tabc-123\troot-1\tclaude\t0\t\"debugging\"",
         Some(ParsedStateLine {
             pane_position: "main:0.1",
             session_id: "abc-123",
@@ -346,7 +350,7 @@ mod tests {
         })
     )]
     #[case::empty_work_type(
-        "main:0.1\tabc-123\troot-1\tclaude\t0\t",
+        "main:0.1\tabc-123\troot-1\tclaude\t0\tnull",
         Some(ParsedStateLine {
             pane_position: "main:0.1",
             session_id: "abc-123",
@@ -394,7 +398,7 @@ mod tests {
                 ancestor_session_ids: Vec::new(),
                 engine: Engine::Claude,
                 launched_with_vibe: false,
-                work_type: Some("debugging".to_string()),
+                work_type: Some("debugging\tactivity\ninspection".to_string()),
             },
             SavedPaneSession {
                 session_name: "work".to_string(),
@@ -432,7 +436,7 @@ mod tests {
                         ancestor_session_ids: Vec::new(),
                         engine: Some(Engine::Claude),
                         launched_with_vibe: false,
-                        work_type: Some("debugging".to_string()),
+                        work_type: Some("debugging\tactivity\ninspection".to_string()),
                     }
                 ),
                 (

@@ -62,6 +62,7 @@ pub fn run(cmd: &ResurrectCommands) -> Result<()> {
 /// Saves all pane session IDs to the state file.
 ///
 /// Format: session_name:window_index.pane_index<TAB>session_id<TAB>ancestor_session_ids<TAB>engine<TAB>launched_with_vibe<TAB>work_type
+/// `work_type` is JSON-encoded to preserve tabs and newlines in the TSV row.
 /// This format uses pane position (session:window.pane) rather than pane_id
 /// because pane_id changes after tmux-resurrect restore. `ancestor_session_ids`,
 /// Session metadata comes from the store when available, with the previous
@@ -155,7 +156,7 @@ fn session_metadata_from_load(
         Err(error) => {
             tracing::warn!(
                 event = "agent.resurrect.save.session_load_failed",
-                session_id = %session_id,
+                session = %session_id,
                 %error,
             );
             previous_sessions
@@ -464,12 +465,12 @@ mod tests {
     use super::*;
     use crate::commands::agent::store;
     use crate::commands::agent::types::{Engine, Session, SessionStatus};
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
     use std::path::PathBuf;
     use tempfile::TempDir;
 
-    #[test]
-    fn session_metadata_uses_previous_state_after_store_read_error() {
+    #[fixture]
+    fn previous_session_metadata() -> HashMap<String, RestoredPaneSession> {
         let previous = RestoredPaneSession {
             session_id: "session-id".to_string(),
             ancestor_session_ids: vec!["root-id".to_string()],
@@ -477,15 +478,20 @@ mod tests {
             launched_with_vibe: true,
             work_type: Some("debugging".to_string()),
         };
-        let previous_sessions = HashMap::from([("session-id".to_string(), previous.clone())]);
+        HashMap::from([("session-id".to_string(), previous)])
+    }
 
+    #[rstest]
+    fn session_metadata_uses_previous_state_after_store_read_error(
+        previous_session_metadata: HashMap<String, RestoredPaneSession>,
+    ) {
         assert_eq!(
             session_metadata_from_load(
                 "session-id",
                 Err(anyhow::anyhow!("store unavailable")),
-                &previous_sessions,
+                &previous_session_metadata,
             ),
-            previous,
+            previous_session_metadata["session-id"].clone(),
         );
     }
 
@@ -529,20 +535,13 @@ mod tests {
         );
     }
 
-    #[test]
-    fn session_metadata_uses_previous_state_when_the_store_row_is_missing() {
-        let previous = RestoredPaneSession {
-            session_id: "session-id".to_string(),
-            ancestor_session_ids: vec!["root-id".to_string()],
-            engine: Some(Engine::Codex),
-            launched_with_vibe: true,
-            work_type: Some("debugging".to_string()),
-        };
-        let previous_sessions = HashMap::from([("session-id".to_string(), previous.clone())]);
-
+    #[rstest]
+    fn session_metadata_uses_previous_state_when_the_store_row_is_missing(
+        previous_session_metadata: HashMap<String, RestoredPaneSession>,
+    ) {
         assert_eq!(
-            session_metadata_from_load("session-id", Ok(None), &previous_sessions),
-            previous,
+            session_metadata_from_load("session-id", Ok(None), &previous_session_metadata),
+            previous_session_metadata["session-id"].clone(),
         );
     }
 
