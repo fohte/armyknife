@@ -99,7 +99,7 @@ pub fn run(args: &AutoArgs) -> Result<i32> {
     }
     run_with_pending_log_guard(
         &args.command,
-        || bg_tasks::try_pending_tasks(&session_id),
+        |task_id| bg_tasks::try_pending_task(&session_id, task_id),
         &mut io::stdout(),
         || {
             let output = match TaskOutput::create() {

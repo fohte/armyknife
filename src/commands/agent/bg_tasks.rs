@@ -429,15 +429,15 @@ pub(crate) fn pending_tasks(session_id: &str) -> Result<Vec<PendingTask>> {
     Ok(tasks)
 }
 
-pub(crate) fn try_pending_tasks(session_id: &str) -> Result<Option<Vec<PendingTask>>> {
+pub(crate) fn try_pending_task(session_id: &str, task_id: &str) -> Result<Option<PendingTask>> {
     let tasks_root = tasks_dir()?;
-    let Some((tasks, stale_cleared)) = try_pending_tasks_in(&tasks_root, session_id)? else {
+    let Some((task, stale_cleared)) = try_pending_task_in(&tasks_root, session_id, task_id)? else {
         return Ok(None);
     };
     if stale_cleared {
         store::touch_session(session_id)?;
     }
-    Ok(Some(tasks))
+    Ok(task)
 }
 
 fn pending_tasks_in(tasks_root: &Path, session_id: &str) -> Result<(Vec<PendingTask>, bool)> {
@@ -449,16 +449,16 @@ fn pending_tasks_in(tasks_root: &Path, session_id: &str) -> Result<(Vec<PendingT
     })
 }
 
-fn try_pending_tasks_in(
+fn try_pending_task_in(
     tasks_root: &Path,
     session_id: &str,
-) -> Result<Option<(Vec<PendingTask>, bool)>> {
+    task_id: &str,
+) -> Result<Option<(Option<PendingTask>, bool)>> {
     if !tasks_root.exists() {
-        return Ok(Some((Vec::new(), false)));
+        return Ok(Some((None, false)));
     }
-    with_registry_lock_if_available(tasks_root, || {
-        pending_tasks_locked_in(tasks_root, session_id)
-    })
+    let marker = marker_path(tasks_root, session_id, task_id)?;
+    with_registry_lock_if_available(tasks_root, || pending_task_locked_in(&marker, task_id))
 }
 
 fn pending_tasks_locked_in(
@@ -490,47 +490,57 @@ fn pending_tasks_locked_in(
             continue;
         }
 
-        match marker_is_pending(&path)? {
-            MarkerState::Pending(record) => {
-                let Some(task_id) = path.file_stem().and_then(|stem| stem.to_str()) else {
-                    continue;
-                };
-                bg_storage::task_id(task_id)?;
-                let modified = fs::metadata(&path)
-                    .ok()
-                    .and_then(|metadata| metadata.modified().ok());
-                let elapsed_seconds = modified
-                    .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-                    .unwrap_or_default()
-                    .as_secs();
-                let started_at = record
-                    .as_ref()
-                    .and_then(|record| record.started_at)
-                    .or_else(|| modified.map(DateTime::<Utc>::from))
-                    .unwrap_or_else(Utc::now);
-                let description = record
-                    .as_ref()
-                    .and_then(|record| record.description.clone())
-                    .unwrap_or_else(|| "Background command".to_owned());
-                let command = record.as_ref().and_then(|record| record.command.clone());
-                let stdout_path = record
-                    .and_then(|record| record.stdout_path)
-                    .unwrap_or_else(|| super::bg::stdout_path(task_id));
-                tasks.push(PendingTask {
-                    id: task_id.to_owned(),
-                    description,
-                    command,
-                    started_at,
-                    elapsed_seconds,
-                    stdout_path,
-                });
-            }
-            MarkerState::ClearedStale => stale_cleared = true,
-            MarkerState::NotPending => {}
+        let Some(task_id) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        bg_storage::task_id(task_id)?;
+        let (task, cleared_stale) = pending_task_locked_in(&path, task_id)?;
+        if let Some(task) = task {
+            tasks.push(task);
         }
+        stale_cleared |= cleared_stale;
     }
     tasks.sort_by(|left, right| left.id.cmp(&right.id));
     Ok((tasks, stale_cleared))
+}
+
+fn pending_task_locked_in(marker: &Path, task_id: &str) -> Result<(Option<PendingTask>, bool)> {
+    let record = match marker_is_pending(marker)? {
+        MarkerState::Pending(record) => record,
+        MarkerState::ClearedStale => return Ok((None, true)),
+        MarkerState::NotPending => return Ok((None, false)),
+    };
+    let modified = fs::metadata(marker)
+        .ok()
+        .and_then(|metadata| metadata.modified().ok());
+    let elapsed_seconds = modified
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+        .unwrap_or_default()
+        .as_secs();
+    let started_at = record
+        .as_ref()
+        .and_then(|record| record.started_at)
+        .or_else(|| modified.map(DateTime::<Utc>::from))
+        .unwrap_or_else(Utc::now);
+    let description = record
+        .as_ref()
+        .and_then(|record| record.description.clone())
+        .unwrap_or_else(|| "Background command".to_owned());
+    let command = record.as_ref().and_then(|record| record.command.clone());
+    let stdout_path = record
+        .and_then(|record| record.stdout_path)
+        .unwrap_or_else(|| super::bg::stdout_path(task_id));
+    Ok((
+        Some(PendingTask {
+            id: task_id.to_owned(),
+            description,
+            command,
+            started_at,
+            elapsed_seconds,
+            stdout_path,
+        }),
+        false,
+    ))
 }
 
 pub(crate) fn scan_pending_in(tasks_root: &Path, session_id: &str) -> Result<PendingScan> {
@@ -693,7 +703,7 @@ fn open_registry_lock_file(tasks_root: &Path) -> Result<std::fs::File> {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
-    use std::fs::OpenOptions;
+    use std::fs::{self, OpenOptions};
 
     use std::path::PathBuf;
 
@@ -704,12 +714,12 @@ mod tests {
 
     use super::{
         PendingTask, REDACTED_CREDENTIAL, marker_path, pending_marker_sessions_in,
-        pending_tasks_in, register_if_active_in, with_registry_lock_if_available,
+        pending_tasks_in, register_if_active_in, try_pending_task_in,
     };
     use crate::shared::hex;
 
     #[test]
-    fn pending_task_scan_skips_a_busy_registry_lock() {
+    fn pending_task_lookup_skips_a_busy_registry_lock() {
         let tasks_root = TempDir::new().expect("task registry directory should be created");
         let lock_file = OpenOptions::new()
             .write(true)
@@ -721,9 +731,71 @@ mod tests {
             .lock()
             .expect("registry lock should be acquired for the test");
 
-        let result = with_registry_lock_if_available(tasks_root.path(), || Ok(()));
+        let result = try_pending_task_in(
+            tasks_root.path(),
+            "fixture-session",
+            "00000000-0000-4000-8000-000000000001",
+        );
 
         assert_eq!(result.map_err(|error| error.to_string()), Ok(None));
+    }
+
+    #[test]
+    fn pending_task_lookup_reads_only_the_requested_marker() {
+        let tasks_root = TempDir::new().expect("task registry directory should be created");
+        let session_id = "fixture-session";
+        let task_id = "00000000-0000-4000-8000-000000000001";
+        let started_at = DateTime::parse_from_rfc3339("2025-01-01T00:00:00Z")
+            .expect("fixture timestamp should be valid")
+            .with_timezone(&Utc);
+        let stdout_path = PathBuf::from(format!(
+            "/fixture/armyknife-agent-bg-{task_id}/{task_id}.stdout"
+        ));
+        let marker = marker_path(tasks_root.path(), session_id, task_id)
+            .expect("task marker path should be valid");
+        fs::create_dir_all(marker.parent().expect("marker should have a parent"))
+            .expect("session task directory should be created");
+        fs::write(
+            &marker,
+            serde_json::to_vec(&json!({
+                "parent_pid": null,
+                "worker_pid": null,
+                "command_pid": null,
+                "stdout_path": stdout_path.clone(),
+                "description": "Fixture pending task",
+                "command": ["synthetic-command"],
+                "started_at": started_at.clone(),
+            }))
+            .expect("fixture record should serialize"),
+        )
+        .expect("task marker should be written");
+
+        let result = try_pending_task_in(tasks_root.path(), session_id, task_id).map(|result| {
+            result.map(|(task, stale_cleared)| {
+                (
+                    task.map(|mut task| {
+                        task.elapsed_seconds = 0;
+                        task
+                    }),
+                    stale_cleared,
+                )
+            })
+        });
+
+        assert_eq!(
+            result.map_err(|error| error.to_string()),
+            Ok(Some((
+                Some(PendingTask {
+                    id: task_id.to_owned(),
+                    description: "Fixture pending task".to_owned(),
+                    command: Some(vec!["synthetic-command".to_owned()]),
+                    started_at,
+                    elapsed_seconds: 0,
+                    stdout_path,
+                }),
+                false,
+            ))),
+        );
     }
 
     #[test]
