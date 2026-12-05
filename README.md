@@ -609,7 +609,7 @@ Claude Code session monitoring with tmux integration. The canonical command is `
 | `vibe on / off / status / grant <session-id>`                                                    |         | Enable, disable, check, or grant vibe mode to a descendant session                                        |
 | `resume [session_id]`                                                                            | `r`     | Resume the pane's Claude Code session (reads pane option if no argument)                                  |
 | `resurrect save`                                                                                 |         | Save pane session IDs for tmux-resurrect (run from post-save hook)                                        |
-| `resurrect restore`                                                                              |         | Restore pane session IDs and relaunch eligible sessions (from post-restore)                               |
+| `resurrect restore`                                                                              |         | Restore pane session IDs and pause inactive sessions (from post-restore)                                  |
 | `peer parent`                                                                                    |         | List the tracked parent, including an archived non-ended session, if any (JSON)                           |
 | `peer children`                                                                                  |         | List the sessions this one delegated to (JSON)                                                            |
 | `peer adopt <session_id> [--force]`                                                              |         | Adopt an existing session as a direct child                                                               |
@@ -935,7 +935,7 @@ The daemon route marks its Codex pane as armyknife-managed, so an environment wh
 
 With `--worktree`, the session runs in `config.agent.worktree.layout`, whose pane commands are yours to write. Every pane running `claude` (e.g. `command: claude`) is replaced by plain `codex`, dropping its arguments because they are Claude Code flags. The layout is left as written when it already has a `codex` pane, and panes running anything else are never touched. With `--prompt`, the layout must contain exactly one Codex pane because `thread/started` does not identify its originating pane.
 
-A session's engine is recorded on first hook event (see `--engine` on `a agent hook` below) and later read back by `a agent resume` to decide which binary to relaunch. An explicit `a agent resume --engine` value takes precedence when tmux-resurrect restores a snapshot whose store record is missing. `resume` never uses `agent.default_engine`, so changing the default doesn't affect resuming existing sessions.
+A session's engine is recorded on first hook event (see `--engine` on `a agent hook` below) and later read back by `a agent resume` to decide which binary to relaunch. An explicit `a agent resume --engine` value takes precedence when manually resuming without a store record. `resume` never uses `agent.default_engine`, so changing the default doesn't affect resuming existing sessions.
 
 When a session record exists, `a agent resume` and automatic pane respawns use its recorded working directory. Resume exits with an error if that directory is unavailable.
 
@@ -1153,9 +1153,9 @@ $ a agent peer notify --parent -m "The delegated work is complete"
 
 #### tmux-resurrect integration
 
-Pane user options are not preserved by tmux-resurrect, so `a agent resurrect save` persists them to `~/.cache/armyknife/cc/resurrect/pane_sessions.txt`, and `a agent resurrect restore` re-applies them after a tmux server crash or restart. Restore skips `a agent resume <session-id>` only when the stored status is known to be `Paused` or `Ended`; if the status cannot be read, it follows the usual resume path. It also skips typing the command when the pane's process tree already has a live process for the selected engine.
+Pane user options are not preserved by tmux-resurrect, so `a agent resurrect save` persists them to `~/.cache/armyknife/cc/resurrect/pane_sessions.txt`, and `a agent resurrect restore` re-applies them after a tmux server crash or restart without starting agents. If a session row is missing, restore rebuilds it as `Paused`; if a nonterminal row exists but its pane has no live agent process, restore marks it `Paused` so it can be resumed later from watch-web, the TUI, or the pane. The restore state file is kept for the next save.
 
-`a agent resurrect save` also records each session's engine, `ancestor_session_ids` (used by `a agent peer parent`/`children`, see above), vibe inheritance marker, and `work_type` alongside its session ID, since a tmux server restart can wipe the session database before restore runs. `a agent resurrect restore` passes the snapshot to `a agent resume --engine ... --ancestor-session-ids ...`, restoring the marker when present so `a agent vibe status` keeps its result after the database is rebuilt.
+`a agent resurrect save` also records each session's engine, `ancestor_session_ids` (used by `a agent peer parent`/`children`, see above), vibe inheritance marker, and `work_type` alongside its session ID, since a tmux server restart can wipe the session database before restore runs. When a row is missing, restore rebuilds it as `Paused` with that saved metadata and the restored pane's tmux information and current directory. If the database cannot be read, restore only reapplies the pane option and logs a warning.
 
 Wire the commands into tmux-resurrect via its post-save / post-restore hooks:
 
