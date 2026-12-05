@@ -163,7 +163,10 @@ pub fn finish_error_with_exit_code(error: &Error, code: i32) {
 
 /// Records an error caused by a caller-supplied target that is unavailable.
 pub fn finish_caller_error(error: &Error) {
-    finish_with_error(error, 1, JournalResult::CallerError);
+    let Some(active_run) = ACTIVE_RUN.get() else {
+        return;
+    };
+    finish_caller_error_with_state(active_run, error, 1);
 }
 
 /// Records a panic command exit if a release run was started.
@@ -246,6 +249,14 @@ fn finish_panic_with_state(active_run: &Mutex<Option<RunMetadata>>, message: &st
 
 fn finish_error_with_state(active_run: &Mutex<Option<RunMetadata>>, error: &Error, exit_code: i32) {
     finish_error_result_with_state(active_run, error, exit_code, JournalResult::Error);
+}
+
+fn finish_caller_error_with_state(
+    active_run: &Mutex<Option<RunMetadata>>,
+    error: &Error,
+    exit_code: i32,
+) {
+    finish_error_result_with_state(active_run, error, exit_code, JournalResult::CallerError);
 }
 
 fn finish_error_result_with_state(
@@ -429,7 +440,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        PANIC_EXIT_CODE, RunMetadata, error_fingerprint, finish_error_result_with_state,
+        PANIC_EXIT_CODE, RunMetadata, error_fingerprint, finish_caller_error_with_state,
         finish_error_with_state, finish_exit_code_with_active, finish_panic_with_state,
         finish_signal_with_state, finish_usage_with_active, is_network_error,
         record_exec_handoff_with_state, start_with_config,
@@ -575,12 +586,7 @@ mod tests {
     #[rstest]
     fn records_caller_errors_with_a_distinct_result(started_run: StartedRun) {
         let error = anyhow::anyhow!("Session not found: fixture");
-        finish_error_result_with_state(
-            &started_run.active_run,
-            &error,
-            1,
-            super::JournalResult::CallerError,
-        );
+        finish_caller_error_with_state(&started_run.active_run, &error, 1);
 
         assert_eq!(
             journal_entries(&started_run.state_dir),

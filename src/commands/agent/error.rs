@@ -26,6 +26,9 @@ pub enum CcError {
     #[error("Session not found: {0}")]
     SessionNotFound(String),
 
+    #[error("Session not found: {0}")]
+    OwnSessionNotFound(String),
+
     #[error("No tracked parent session is recorded for the current session")]
     NoTrackedParent,
 
@@ -91,9 +94,18 @@ mod tests {
     #[rstest]
     #[case::session_not_found(CcError::SessionNotFound("fixture".to_owned()), true)]
     #[case::session_ended(CcError::SessionEnded("fixture".to_owned()), true)]
+    #[case::own_session_not_found(CcError::OwnSessionNotFound("fixture".to_owned()), false)]
     #[case::missing_tmux_info(CcError::NoTmuxInfo("fixture".to_owned()), false)]
     fn classifies_caller_target_errors(#[case] cause: CcError, #[case] expected: bool) {
         let error = anyhow::Error::new(cause).context("command failed");
+
+        assert_eq!(is_caller_target_error(&error), expected);
+    }
+
+    #[test]
+    fn leaves_untyped_errors_eligible_for_rollback() {
+        let error = anyhow::anyhow!("ordinary command failure");
+        let expected = false;
 
         assert_eq!(is_caller_target_error(&error), expected);
     }

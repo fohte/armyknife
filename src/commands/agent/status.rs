@@ -92,7 +92,7 @@ fn set_status_in(
     let lock = store::lock_session_for_update(sessions_dir, session_id)?;
     let mut session = lock
         .load()?
-        .ok_or_else(|| CcError::SessionNotFound(session_id.to_string()))?;
+        .ok_or_else(|| CcError::OwnSessionNotFound(session_id.to_string()))?;
     session.agent_status = Some(status);
     session.agent_status_clear_pending = false;
     lock.save(&session)
