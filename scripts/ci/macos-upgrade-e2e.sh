@@ -84,7 +84,7 @@ wait_for_latest_release_asset() {
 
 restore_build_binary() {
   # Later checks must run the build after an update replaces the install path.
-  # Replacing the executed file by rename keeps macOS's cached code signature valid.
+  # Renaming a new inode avoids reusing the vnode whose cached signature no longer matches its contents.
   local replacement
 
   replacement=$(mktemp "$install_dir/a.XXXXXX")
