@@ -78,11 +78,91 @@ jobs:
 
           echo "is_release_commit=false" >> "$GITHUB_OUTPUT"
 
+      - name: Abandon failed pending release commits
+        id: release-recovery
+        if: >-
+          steps.test.outputs.test_job_succeeded == 'true' &&
+          steps.release-commit.outputs.is_release_commit != 'true'
+        env:
+          GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
+          TARGET_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          CAN_RUN_RELEASE_PLEASE=true
+
+          PENDING_RELEASE_PRS=$(gh pr list \
+            --repo "$GITHUB_REPOSITORY" \
+            --state merged \
+            --base "$TARGET_BRANCH" \
+            --label "autorelease: pending" \
+            --limit 100 \
+            --json number,mergeCommit)
+
+          while IFS= read -r PR; do
+            PR_NUMBER=$(echo "$PR" | jq -r '.number')
+            RELEASE_SHA=$(echo "$PR" | jq -r '.mergeCommit.oid // empty')
+            if [[ -z "$RELEASE_SHA" ]]; then
+              echo "Pending release PR $PR_NUMBER has no merge commit; skipping release-please"
+              CAN_RUN_RELEASE_PLEASE=false
+              continue
+            fi
+
+            TEST_RUNS=$(gh api --paginate --slurp \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs?branch=$TARGET_BRANCH&head_sha=$RELEASE_SHA&per_page=100")
+            RUNS_FOR_RELEASE=$(echo "$TEST_RUNS" | jq --arg sha "$RELEASE_SHA" \
+              '[.[].workflow_runs[] | select(.head_sha == $sha)] | sort_by(.created_at)')
+            PENDING_RUN_COUNT=$(echo "$RUNS_FOR_RELEASE" | jq \
+              '[.[] | select(.status != "completed")] | length')
+            if [[ "$PENDING_RUN_COUNT" -gt 0 ]]; then
+              echo "Test is still running for pending release PR $PR_NUMBER; skipping release-please"
+              CAN_RUN_RELEASE_PLEASE=false
+              continue
+            fi
+
+            SUCCESSFUL_RUN_ID=""
+            while IFS= read -r RUN_ID; do
+              [[ -z "$RUN_ID" ]] && continue
+              JOBS=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100")
+              if [[ $(echo "$JOBS" | jq --arg job "$TEST_JOB_NAME" \
+                '[.jobs[] | select(.name == $job and .conclusion == "success")] | length') -gt 0 ]]; then
+                SUCCESSFUL_RUN_ID="$RUN_ID"
+                break
+              fi
+            done < <(echo "$RUNS_FOR_RELEASE" | jq -r '.[] | select(.conclusion == "success") | .id')
+
+            if [[ -n "$SUCCESSFUL_RUN_ID" ]]; then
+              echo "Test succeeded for pending release PR $PR_NUMBER in run $SUCCESSFUL_RUN_ID; waiting for its release-commit run"
+              CAN_RUN_RELEASE_PLEASE=false
+              continue
+            fi
+
+            LATEST_RUN=$(echo "$RUNS_FOR_RELEASE" | jq -c 'last // empty')
+            LATEST_RUN_ID=$(echo "$LATEST_RUN" | jq -r '.id // empty')
+            if [[ -z "$LATEST_RUN_ID" ]]; then
+              echo "No completed Test run was found for pending release PR $PR_NUMBER; skipping release-please"
+              CAN_RUN_RELEASE_PLEASE=false
+              continue
+            fi
+
+            if [[ $(echo "$LATEST_RUN" | jq -r '.conclusion') != "failure" ]]; then
+              echo "Latest Test workflow for pending release PR $PR_NUMBER did not fail; skipping release-please"
+              CAN_RUN_RELEASE_PLEASE=false
+              continue
+            fi
+
+            gh pr edit "$PR_NUMBER" \
+              --repo "$GITHUB_REPOSITORY" \
+              --remove-label "autorelease: pending"
+            echo "Removed autorelease: pending from failed release PR $PR_NUMBER ($RELEASE_SHA)"
+          done < <(echo "$PENDING_RELEASE_PRS" | jq -c '.[]')
+
+          echo "can_run_release_please=$CAN_RUN_RELEASE_PLEASE" >> "$GITHUB_OUTPUT"
+
       - name: Verify tested commit is current default branch HEAD
         id: base
         if: >-
           steps.test.outputs.test_job_succeeded == 'true' &&
-          steps.release-commit.outputs.is_release_commit != 'true'
+          steps.release-commit.outputs.is_release_commit != 'true' &&
+          steps.release-recovery.outputs.can_run_release_please == 'true'
         env:
           GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
           TARGET_BRANCH: ${{ github.event.repository.default_branch }}
@@ -102,7 +182,8 @@ jobs:
         if: >-
           steps.test.outputs.test_job_succeeded == 'true' &&
           (steps.release-commit.outputs.is_release_commit == 'true' ||
-          steps.base.outputs.tested_head_is_current == 'true')
+          (steps.release-recovery.outputs.can_run_release_please == 'true' &&
+          steps.base.outputs.tested_head_is_current == 'true'))
         with:
           token: ${{ steps.octo-sts.outputs.token }}
           config-file: release-please-config.json
