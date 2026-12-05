@@ -26,6 +26,7 @@ function chromiumBrowser() {
 const appTestFiles = [
   'src/components/async-action-feedback-host.browser.test.tsx',
   'src/async-action-feedback.browser.test.tsx',
+  'src/use-until-done-feedback.browser.test.tsx',
   'src/use-pending-merge-retry-navigation.browser.test.tsx',
   'src/use-app-session-close.browser.test.tsx',
   'src/use-session-refresh-revisions.browser.test.tsx',

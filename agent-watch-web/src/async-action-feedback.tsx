@@ -1,13 +1,12 @@
-import { err, ok, type Result } from 'neverthrow'
 import type { ReactNode } from 'react'
-import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { createCloseActionHandlers } from '#async-action-close-handlers'
 import {
   AsyncActionFeedbackContext,
-  type AsyncActionFeedbackValue,
   type AsyncActionRetryUpdate,
 } from '#async-action-feedback-context'
+import { useRecordUntilDoneActions } from '#async-action-feedback-record-until-done'
 import {
   type AsyncAction,
   type AsyncActionOutcome,
@@ -21,11 +20,17 @@ import {
 } from '#async-action-timeline'
 import { AsyncActionFeedbackHost } from '#components/async-action-feedback-host'
 
+export {
+  useAsyncActionStarter,
+  useOptionalAsyncActionFeedback,
+} from '#async-action-feedback-hooks'
 export type {
   AsyncAction,
   AsyncActionOutcome,
   AsyncActionStatus,
+  RecordUntilDoneActionsOptions,
   StartAsyncActionOptions,
+  UntilDoneActionRecord,
 } from '#async-action-model'
 export {
   formatAsyncActionTime,
@@ -90,13 +95,19 @@ export function AsyncActionFeedbackProvider({
   }, [])
 
   const runAction = useCallback(
-    async (id: number, run: () => Promise<AsyncActionOutcome>) => {
+    async (
+      id: number,
+      run: () => Promise<AsyncActionOutcome>,
+      showToast = true,
+    ) => {
       const timer = timers.current.get(id)
       if (timer !== undefined) clearTimeout(timer)
       timers.current.delete(id)
-      setToastIds((current) =>
-        current.includes(id) ? current : [id, ...current],
-      )
+      if (showToast) {
+        setToastIds((current) =>
+          current.includes(id) ? current : [id, ...current],
+        )
+      }
       setActions((current) =>
         current.map((action) => {
           if (action.id !== id) return action
@@ -149,15 +160,17 @@ export function AsyncActionFeedbackProvider({
         }),
       )
       if (
-        outcome.status === 'merged' ||
-        outcome.status === 'alreadyMerged' ||
-        outcome.status === 'queued' ||
-        outcome.status === 'closed' ||
-        outcome.status === 'rewound' ||
-        outcome.status === 'resumeRetried' ||
-        outcome.status === 'ranCommand' ||
-        outcome.status === 'reviewDocumentActionSucceeded' ||
-        outcome.status === 'launched'
+        showToast &&
+        (outcome.status === 'merged' ||
+          outcome.status === 'alreadyMerged' ||
+          outcome.status === 'queued' ||
+          outcome.status === 'closed' ||
+          outcome.status === 'rewound' ||
+          outcome.status === 'resumeRetried' ||
+          outcome.status === 'ranCommand' ||
+          outcome.status === 'reviewDocumentActionSucceeded' ||
+          outcome.status === 'untilDoneResumed' ||
+          outcome.status === 'launched')
       ) {
         const timer = setTimeout(() => {
           dismissToast(id)
@@ -180,7 +193,7 @@ export function AsyncActionFeedbackProvider({
         retryHandlers.current.set(id, options.onRetry)
       }
       closeActionHandlers.current.register(id, options)
-      if (options.kind === 'launch') {
+      if (options.kind === 'launch' || options.kind === 'until_done') {
         openSessionHandlers.current.set(id, options.onOpenSession)
       }
       if (options.onOpenDraftConflict !== undefined) {
@@ -220,19 +233,38 @@ export function AsyncActionFeedbackProvider({
           ...(options.timelineIndex === undefined
             ? {}
             : { timelineIndex: options.timelineIndex }),
+          ...(options.untilDoneTarget === undefined
+            ? {}
+            : { untilDoneTarget: options.untilDoneTarget }),
           createdAt: options.createdAt ?? Date.now(),
         },
         ...current.filter((action) => action.id !== replacedActionId),
       ])
-      setToastIds((current) => [
-        id,
-        ...current.filter((toastId) => toastId !== replacedActionId),
-      ])
-      void runAction(id, options.run)
+      if (options.showToast !== false) {
+        setToastIds((current) => [
+          id,
+          ...current.filter((toastId) => toastId !== replacedActionId),
+        ])
+      } else if (replacedActionId !== undefined) {
+        setToastIds((current) =>
+          current.filter((toastId) => toastId !== replacedActionId),
+        )
+      }
+      void runAction(id, options.run, options.showToast ?? true)
       return id
     },
     [removeActionResources, runAction],
   )
+
+  const recordUntilDoneActions = useRecordUntilDoneActions({
+    autoDismissMs: AUTO_DISMISS_MS,
+    dismissToast,
+    nextId,
+    openSessionHandlers: openSessionHandlers.current,
+    setActions,
+    setToastIds,
+    timers: timers.current,
+  })
 
   const retry = useCallback(
     (id: number) => {
@@ -404,6 +436,7 @@ export function AsyncActionFeedbackProvider({
         pendingCommandOutputActionIds,
         activeMergeRetryConfirmationActionId,
         start,
+        recordUntilDoneActions,
         retry,
         retryWith,
         shiftActionTimelineIndices,
@@ -448,31 +481,4 @@ export function AsyncActionFeedbackProvider({
       />
     </AsyncActionFeedbackContext.Provider>
   )
-}
-
-function useAsyncActionFeedback(): Result<AsyncActionFeedbackValue, Error> {
-  const context = useContext(AsyncActionFeedbackContext)
-  return context === null
-    ? err(
-        new Error(
-          'useAsyncActionFeedback must be used inside AsyncActionFeedbackProvider',
-        ),
-      )
-    : ok(context)
-}
-
-export function useAsyncActionStarter(onProviderError: (error: Error) => void) {
-  const feedback = useAsyncActionFeedback()
-  return feedback.match(
-    ({ start }) => start,
-    (error) => (options: StartAsyncActionOptions) => {
-      onProviderError(error)
-      void options.run()
-      return -1
-    },
-  )
-}
-
-export function useOptionalAsyncActionFeedback() {
-  return useContext(AsyncActionFeedbackContext)
 }

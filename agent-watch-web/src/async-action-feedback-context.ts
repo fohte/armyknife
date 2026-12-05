@@ -1,6 +1,11 @@
 import { createContext, type RefObject } from 'react'
 
-import type { AsyncAction, StartAsyncActionOptions } from '#async-action-model'
+import type {
+  AsyncAction,
+  RecordUntilDoneActionsOptions,
+  StartAsyncActionOptions,
+  UntilDoneActionRecord,
+} from '#async-action-model'
 import type { ShiftActionTimelineIndicesOptions } from '#async-action-timeline'
 
 export type AsyncActionRetryUpdate = Pick<
@@ -20,6 +25,10 @@ export type AsyncActionFeedbackValue = {
   pendingCommandOutputActionIds: readonly number[]
   activeMergeRetryConfirmationActionId: number | null
   start: (options: StartAsyncActionOptions) => number
+  recordUntilDoneActions: (
+    records: readonly UntilDoneActionRecord[],
+    options?: RecordUntilDoneActionsOptions,
+  ) => void
   retry: (id: number) => void
   retryWith: (id: number, update: AsyncActionRetryUpdate) => void
   shiftActionTimelineIndices: (

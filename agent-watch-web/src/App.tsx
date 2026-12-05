@@ -240,20 +240,6 @@ function AppContent() {
     setError,
   })
 
-  useAppSessionFeed({
-    sessionElapsedStore,
-    recordSessionSnapshot,
-    recordSessionChanges,
-    setWorkTypeNavLabels,
-    setSessions,
-    setSessionsReceivedAt,
-    setLoaded,
-    setError,
-    setAvailableVersion,
-    onUsage,
-    onUsageError,
-    notifyReviewDocumentsChanged,
-  })
   const laterSession = sessionsWithElapsedTime.find(
     (session) => session.id === laterSessionId,
   )
@@ -297,6 +283,21 @@ function AppContent() {
   useEffect(() => {
     if (!isMobile || showMobileConversation) closeMobileNav()
   }, [closeMobileNav, isMobile, showMobileConversation])
+  useAppSessionFeed({
+    sessionElapsedStore,
+    recordSessionSnapshot,
+    recordSessionChanges,
+    setWorkTypeNavLabels,
+    setSessions,
+    setSessionsReceivedAt,
+    setLoaded,
+    setError,
+    setAvailableVersion,
+    onUsage,
+    onUsageError,
+    notifyReviewDocumentsChanged,
+    openSession: openSessionFromNavigation,
+  })
   const {
     pendingLaunch,
     start: startSessionLaunch,

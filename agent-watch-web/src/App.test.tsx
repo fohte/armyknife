@@ -9,9 +9,15 @@ import { formatMessageTime } from '#components/message-time'
 import { NEW_SESSION_DRAFT_STORAGE_KEY } from '#new-session-draft'
 import { readSavedInboxViews } from '#saved-inbox-views'
 import { useSessionHistory } from '#session-history'
-import type { Session, SessionsResponse, UntilDoneTarget } from '#types'
+import type {
+  Session,
+  SessionsResponse,
+  UntilDoneResult,
+  UntilDoneTarget,
+} from '#types'
 
 const capturedFeed = vi.hoisted(() => ({
+  startCount: 0,
   onSessions: null as
     | ((
         response: unknown,
@@ -40,6 +46,7 @@ vi.mock('#session-feed', () => ({
       onUsageError?: () => void
     },
   ) => {
+    capturedFeed.startCount += 1
     capturedFeed.onSessions = onSessions
     capturedFeed.onUpdateAvailable = dependencies?.onUpdateAvailable ?? null
     capturedFeed.onUsage = dependencies?.onUsage ?? null
@@ -120,6 +127,32 @@ function session(
     parent,
     ancestorSessionIds,
     pullRequest: null,
+  }
+}
+
+function untilDoneResult(
+  outcome: UntilDoneResult['outcome'],
+  occurredAt: string,
+): UntilDoneResult {
+  const targetReference =
+    'https://github.com/example-org/example-service/pull/42'
+  return {
+    outcome,
+    taskId: 'example-task',
+    targets: [
+      {
+        id: targetReference,
+        kind: 'github_pull_request',
+        reference: targetReference,
+        title: 'Example pull request',
+        url: targetReference,
+        state: outcome === 'resumed' ? 'resolved' : 'failed',
+      },
+    ],
+    occurredAt,
+    ...(outcome === 'failed'
+      ? { reason: 'The example request was closed without merging.' }
+      : {}),
   }
 }
 
@@ -339,6 +372,50 @@ it('keeps the Board updated from the session feed while it is active', () => {
     updatedCardTitles: ['New session', 'Updated session'],
     activeView: 'Board',
   })
+})
+
+it('keeps the session feed attached while recording an until-done result', () => {
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      {
+        ...session('session-a', 'Review the example rollout', 'later'),
+        untilDoneResult: untilDoneResult(
+          'resumed',
+          new Date(Date.now() - 60_000).toISOString(),
+        ),
+      },
+    ],
+  })
+
+  expect(capturedFeed.startCount).toBe(1)
+})
+
+it('keeps a stale result in Activity when the iPhone opens with a hidden tab', () => {
+  setMobileViewport(true)
+  setVisibilityState('hidden')
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      {
+        ...session('session-a', 'Review the example rollout', 'needs_action'),
+        untilDoneResult: untilDoneResult(
+          'failed',
+          new Date(Date.now() - 60_000).toISOString(),
+        ),
+        untilDoneNeedsAction: true,
+      },
+    ],
+  })
+  clickButton('button[aria-label^="Activity,"]')
+
+  const activityItem = container.querySelector(
+    '.async-action-activity-list .async-action-item',
+  )
+  const actual = `${String(container.querySelectorAll('.async-action-toast-stack .async-action-item').length)}\n${activityItem?.querySelector('strong')?.textContent ?? ''}\n${activityItem?.querySelector('.async-action-session-link')?.textContent ?? ''}`
+  expect(actual).toBe('0\nWait failed · PR #42\nReview the example rollout')
 })
 
 it('keeps ended sessions out of Board projects and work-type navigation', () => {
@@ -2841,6 +2918,7 @@ beforeEach(() => {
   container = document.createElement('div')
   document.body.append(container)
   capturedFeed.onSessions = null
+  capturedFeed.startCount = 0
   capturedFeed.onUpdateAvailable = null
   capturedFeed.onUsage = null
   capturedFeed.onUsageError = null

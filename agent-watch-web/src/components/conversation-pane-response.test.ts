@@ -259,6 +259,26 @@ it.each([
     },
     expected: false,
   },
+  {
+    name: 'rejects an invalid until-done result timestamp',
+    result: {
+      outcome: 'failed',
+      taskId: 'sample-task-id',
+      targets: [
+        {
+          id: 'sample-target-id',
+          kind: 'tq_task',
+          reference: 'sample-target-reference',
+          title: 'Sample task',
+          url: null,
+          state: 'failed',
+        },
+      ],
+      occurredAt: 'invalid-timestamp',
+      reason: 'Waiting target failure: Sample task was not completed',
+    },
+    expected: false,
+  },
 ])('$name', ({ result, expected }) => {
   expect(
     isConversationResponse(

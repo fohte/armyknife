@@ -8,7 +8,7 @@ export function copyAsyncAction(action: AsyncAction) {
     action.pullRequestNumber === undefined
       ? ''
       : `PR #${String(action.pullRequestNumber)}`
-  const labels = (() => {
+  const labels: { title: string; line?: string } = (() => {
     switch (action.status) {
       case 'reviewDocumentActionRunning':
         return {
@@ -171,6 +171,16 @@ export function copyAsyncAction(action: AsyncAction) {
           title: 'Could not start session',
           line: 'Could not start session',
         }
+      case 'untilDoneNotifying':
+        return { title: 'Wait result received' }
+      case 'untilDoneResumed': {
+        const target = action.untilDoneTarget ?? 'the waited work'
+        return { title: `Resumed · ${target}` }
+      }
+      case 'untilDoneFailed': {
+        const target = action.untilDoneTarget ?? 'the waited work'
+        return { title: `Wait failed · ${target}` }
+      }
     }
   })()
   const icon =
@@ -182,7 +192,8 @@ export function copyAsyncAction(action: AsyncAction) {
     action.status === 'undeliveredMessageActionRunning' ||
     action.status === 'runningCommand' ||
     action.status === 'reviewDocumentActionRunning' ||
-    action.status === 'launching'
+    action.status === 'launching' ||
+    action.status === 'untilDoneNotifying'
       ? 'running'
       : action.status === 'merged' ||
           action.status === 'closed' ||
@@ -190,6 +201,7 @@ export function copyAsyncAction(action: AsyncAction) {
           action.status === 'resumeRetried' ||
           action.status === 'ranCommand' ||
           action.status === 'reviewDocumentActionSucceeded' ||
+          action.status === 'untilDoneResumed' ||
           action.status === 'launched'
         ? 'success'
         : action.status === 'queued'

@@ -49,6 +49,7 @@ export function isUntilDoneResult(value: unknown): value is UntilDoneResult {
     Array.isArray(value['targets']) &&
     value['targets'].every(isUntilDoneTarget) &&
     typeof value['occurredAt'] === 'string' &&
+    Number.isFinite(Date.parse(value['occurredAt'])) &&
     (value['reason'] === undefined || typeof value['reason'] === 'string')
   )
 }
