@@ -79,7 +79,11 @@ pub(super) fn latest_release_version(current_version: &str) -> Result<String> {
 fn latest_release_version_from_builder(
     builder: self_update::backends::github::UpdateBuilder,
 ) -> Result<String> {
-    Ok(builder.build()?.get_latest_release()?.version)
+    let releases = builder.build()?.get_latest_release()?;
+    let latest = releases
+        .latest()
+        .ok_or_else(self_update::errors::Error::no_release_found)?;
+    Ok(latest.version().to_owned())
 }
 
 pub(super) fn download_release(
@@ -88,11 +92,11 @@ pub(super) fn download_release(
     candidate: &std::path::Path,
     show_download_progress: bool,
     show_output: bool,
-) -> Result<self_update::Status> {
+) -> Result<self_update::VersionStatus> {
     let (mut builder, is_authenticated) = base_update_builder_with_authentication(current_version);
     let tag = format!("v{}", super::versions::validate_version(version)?);
     builder
-        .target_version_tag(&tag)
+        .release_tag(&tag)
         .bin_install_path(candidate)
         .show_download_progress(show_download_progress)
         .no_confirm(true);
@@ -136,11 +140,14 @@ fn release_asset_retry_interval(is_authenticated: bool) -> Duration {
 fn is_release_assets_pending(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<self_update::errors::Error>()
-        .is_some_and(|error| match error {
-            self_update::errors::Error::Release(message) => {
-                is_release_assets_pending_message(message)
-            }
-            _ => false,
+        .is_some_and(|error| {
+            matches!(
+                error,
+                self_update::errors::Error::NoReleaseFound {
+                    target: Some(_),
+                    ..
+                }
+            )
         })
 }
 
@@ -202,10 +209,6 @@ where
     }
 }
 
-fn is_release_assets_pending_message(message: &str) -> bool {
-    message.starts_with("No asset found for target: `")
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
@@ -217,7 +220,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::{
-        is_release_assets_pending_message, latest_release_version_from_builder,
+        is_release_assets_pending, latest_release_version_from_builder,
         release_asset_retry_interval, resolve_github_token_with, suppress_auto_update_error,
         update_with_retry,
     };
@@ -241,7 +244,7 @@ mod tests {
             .repo_name("sample-repo")
             .bin_name("sample-binary")
             .current_version("9.8.6")
-            .with_url(&server.uri());
+            .api_base_url(&server.uri());
         let version =
             tokio::task::spawn_blocking(move || latest_release_version_from_builder(builder))
                 .await
@@ -312,23 +315,34 @@ mod tests {
     }
 
     #[rstest]
-    #[case::missing_target_asset("No asset found for target: `example-target`", true)]
-    #[case::other_release_error("No releases found", false)]
-    fn detects_pending_asset_error(#[case] message: &str, #[case] expected: bool) {
-        assert_eq!(is_release_assets_pending_message(message), expected);
+    #[case::missing_target_asset(true)]
+    #[case::no_matching_release(false)]
+    fn detects_pending_asset_error(#[case] has_target: bool) {
+        let error = if has_target {
+            self_update::errors::Error::no_release_found_for_target(self_update::get_target())
+        } else {
+            self_update::errors::Error::no_release_found()
+        };
+        assert_eq!(
+            is_release_assets_pending(&anyhow::Error::new(error)),
+            has_target,
+        );
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[rstest]
-    #[case::pending_asset("No asset found for target: `example-target`", true)]
-    #[case::other_release_error("No releases found", false)]
-    fn suppresses_only_pending_assets_for_auto_updates(
-        #[case] message: &str,
-        #[case] expected: bool,
-    ) {
-        let error = anyhow::Error::new(self_update::errors::Error::Release(message.to_string()));
+    #[case::pending_asset(true)]
+    #[case::other_release_error(false)]
+    fn suppresses_only_pending_assets_for_auto_updates(#[case] pending_asset: bool) {
+        let error = if pending_asset {
+            self_update::errors::Error::no_release_found_for_target(self_update::get_target())
+        } else {
+            self_update::errors::Error::no_release_found()
+        };
+        let error = anyhow::Error::new(error);
         let actual =
             suppress_auto_update_error::<()>(Err(error)).is_ok_and(|result| result.is_none());
+        let expected = pending_asset && RELEASE_TARGETS.contains(&self_update::get_target());
         assert_eq!(actual, expected);
     }
 

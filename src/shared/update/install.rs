@@ -350,7 +350,7 @@ fn install_version_locked(
             return Err(error);
         }
     };
-    if !status.updated() {
+    if !status.is_updated() {
         return Ok(false);
     }
 
