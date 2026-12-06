@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1127](https://github.com/fohte/armyknife/compare/v0.1.1126...v0.1.1127) (2026-12-06)
+
+
+### Features
+
+* **agent/proposal:** retrieve a proposal ([#2742](https://github.com/fohte/armyknife/issues/2742)) ([dbd39c7](https://github.com/fohte/armyknife/commit/dbd39c7df6a94747ebf2dcc9e6d56b38a80e6800))
+
 ## [0.1.1126](https://github.com/fohte/armyknife/compare/v0.1.1125...v0.1.1126) (2026-12-06)
 
 
