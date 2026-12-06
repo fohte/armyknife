@@ -596,6 +596,7 @@ Claude Code session monitoring with tmux integration. The canonical command is `
 | `status set <kind> <note>`                                                                       |         | Set the calling session's reason for stopping                                                             |
 | `proposal add`                                                                                   |         | Record a structured proposal from JSON read from stdin                                                    |
 | `proposal edit <seq>`                                                                            |         | Replace a pending proposal from the calling session using JSON read from stdin                            |
+| `proposal get <session_id> <seq>`                                                                |         | Print a proposal from any session as JSON                                                                 |
 | `proposal withdraw <seq> [--comment <reason>]`                                                   |         | Withdraw a pending proposal from the calling session                                                      |
 | `todo add`                                                                                       |         | Record one task the user needs to do from JSON read from stdin                                            |
 | `todo edit <seq>`                                                                                |         | Replace a pending task from the calling session using JSON read from stdin                                |
@@ -681,6 +682,29 @@ Run `a agent status set` from a tracked Claude Code or Codex session. Claude Cod
 Run `a agent proposal add` from a tracked Claude Code or Codex session and pipe a JSON object to stdin. It resolves the calling session using `ARMYKNIFE_SESSION_ID`, then `CLAUDE_CODE_SESSION_ID`, then `CODEX_SESSION_ID`. The required fields are `title` and `options`; each option requires `label`. Optional fields are `summary`, `description`, `pros`, `cons`, and `recommended`. Include 2 to 9 options and mark at most one as recommended. When `agent.delegated_request_notification` is configured and the direct parent can receive the request, a delegated session forwards it instead of saving a proposal and prints instructions to wait for the parent, then end the turn. If forwarding is unavailable, the proposal is saved and the command prints `Recorded proposal <seq>`.
 
 Sequence numbers start at 1 and increment for each proposal in a session.
+
+Run `a agent proposal get <session_id> <seq>` to print the selected proposal as JSON. This read-only command can retrieve proposals from any session, including answered and withdrawn proposals. It returns an error and a non-zero exit status when the proposal does not exist.
+
+```console
+$ a agent proposal get fixture-session 1
+{
+  "session_id": "fixture-session",
+  "seq": 1,
+  "body": {
+    "title": "Choose a storage strategy",
+    "summary": "Compare restart behavior",
+    "options": [
+      {"label": "Write to disk", "description": null, "pros": [], "cons": [], "recommended": true},
+      {"label": "Keep in memory", "description": null, "pros": [], "cons": [], "recommended": false}
+    ]
+  },
+  "answer": {"choice": 0, "comment": null},
+  "created_at": "2026-02-03T04:05:06Z",
+  "resolved_at": "2026-02-03T04:07:08Z",
+  "resolution": "answered",
+  "withdrawal_reason": null
+}
+```
 
 ```console
 $ cat <<'JSON' | a agent proposal add
