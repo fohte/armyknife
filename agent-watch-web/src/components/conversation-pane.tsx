@@ -362,7 +362,6 @@ export function ConversationPane({
       actionTimelineIndex={actionTimelineIndex}
       vibeMode={conversation.vibeMode ?? session.vibeMode}
       sessions={sessions}
-      sessionLinkTargets={sessionLinkTargets}
       messages={messages}
       {...(displayedConversation.pendingDescendantCards === undefined
         ? {}

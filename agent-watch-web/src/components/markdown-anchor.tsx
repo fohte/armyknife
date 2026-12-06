@@ -4,7 +4,6 @@ import type { Components } from 'react-markdown'
 import { MarkdownComponentContext } from '#components/markdown-component-context'
 import { SessionLink } from '#components/session-link'
 import { findWebUiLink } from '#components/web-ui-link-target'
-import type { SessionLinkTarget } from '#types'
 
 type MarkdownImageNode = {
   children?: MarkdownImageNode[]
@@ -15,18 +14,21 @@ type MarkdownImageNode = {
 function renderSessionLink(
   href: string | undefined,
   children: ReactNode,
-  sessionsById: ReadonlyMap<string, SessionLinkTarget>,
+  sessionIds: ReadonlySet<string>,
   onSelectSession?: (id: string) => void,
 ) {
   const sessionId = href?.match(
     /^https:\/\/watch-session\.invalid\/([0-9a-f-]+)$/i,
   )?.[1]
   if (sessionId === undefined) return null
-  const session = sessionsById.get(sessionId.toLowerCase())
-  return session === undefined ? (
+  const normalizedSessionId = sessionId.toLowerCase()
+  return !sessionIds.has(normalizedSessionId) ? (
     children
   ) : (
-    <SessionLink onSelectSession={onSelectSession} session={session}>
+    <SessionLink
+      onSelectSession={onSelectSession}
+      sessionId={normalizedSessionId}
+    >
       {children}
     </SessionLink>
   )
@@ -84,18 +86,13 @@ export const MarkdownAnchor: NonNullable<Components['a']> = ({
   children,
   ...props
 }) => {
-  const {
-    sessionsById,
-    onSelectSession,
-    onSelectMessage,
-    webUis,
-    onOpenWebUi,
-  } = useContext(MarkdownComponentContext)
+  const { sessionIds, onSelectSession, onSelectMessage, webUis, onOpenWebUi } =
+    useContext(MarkdownComponentContext)
   if (node?.tagName !== 'a') return null
   const sessionLink = renderSessionLink(
     href,
     children,
-    sessionsById,
+    sessionIds,
     onSelectSession,
   )
   const webUiLink = findWebUiLink(href, webUis)
@@ -192,10 +189,10 @@ export const InlineMarkdownAnchor: NonNullable<Components['a']> = ({
   href,
   children,
 }) => {
-  const { sessionsById, onSelectSession } = useContext(MarkdownComponentContext)
+  const { sessionIds, onSelectSession } = useContext(MarkdownComponentContext)
   if (node?.tagName !== 'a') return null
   return (
-    renderSessionLink(href, children, sessionsById, onSelectSession) ?? (
+    renderSessionLink(href, children, sessionIds, onSelectSession) ?? (
       <span className="markdown-link-text">{href ?? children}</span>
     )
   )

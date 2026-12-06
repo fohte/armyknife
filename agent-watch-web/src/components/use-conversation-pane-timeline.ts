@@ -5,7 +5,6 @@ import { createConversationTimelineGroups } from '#components/conversation-pane-
 import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
 import { getConversationStatusBandState } from '#components/conversation-status-band-state'
 import { useConversationPaneMessagePages } from '#components/use-conversation-pane-message-elements'
-import type { SessionLinkTarget } from '#types'
 
 type UseConversationPaneTimelineOptions = {
   viewProps: ConversationPaneViewProps
@@ -13,7 +12,6 @@ type UseConversationPaneTimelineOptions = {
   isEnded: boolean
   isSessionResuming: boolean
   openInTerminal: () => void
-  sessionLinkTargets: readonly SessionLinkTarget[]
   now: Date
   mobileMessageActionsIndex: number | null
   onMobileMessageTap: (index: number | null) => void
@@ -27,7 +25,6 @@ export function useConversationPaneTimeline({
   isEnded,
   isSessionResuming,
   openInTerminal,
-  sessionLinkTargets,
   now,
   mobileMessageActionsIndex,
   onMobileMessageTap,
@@ -101,7 +98,6 @@ export function useConversationPaneTimeline({
     onSelectSession,
     onRewind,
     pendingActions: pendingPermissionActions,
-    sessions: sessionLinkTargets,
     now,
     isSessionEnded: isEnded && !isSessionResuming,
     conversation: {

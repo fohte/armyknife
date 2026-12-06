@@ -32,7 +32,6 @@ import type {
   RewindMode,
   Session,
   SessionActions,
-  SessionLinkTarget,
 } from '#types'
 import {
   untilDoneTargetHref,
@@ -112,7 +111,6 @@ export type ConversationMessageRowProps = {
   ) => Promise<boolean>
   sessionEngine: Session['engine']
   sessionId?: string
-  sessions: readonly SessionLinkTarget[]
   now?: Date
   messageActionsOpen?: boolean
   messageActionsIndex?: number
@@ -137,7 +135,6 @@ export function renderConversationMessage({
   onRewind = () => Promise.resolve(false),
   sessionEngine,
   sessionId,
-  sessions,
   now,
   messageActionsOpen = false,
   messageActionsIndex,
@@ -179,7 +176,6 @@ export function renderConversationMessage({
       <PeerMessage
         message={message}
         onSelectSession={onSelectSession}
-        sessions={sessions}
         {...(now === undefined ? {} : { now })}
       />
     )

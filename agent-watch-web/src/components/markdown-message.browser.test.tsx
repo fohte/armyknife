@@ -1,9 +1,10 @@
 import { err, type Result } from 'neverthrow'
-import { act } from 'react'
+import { act, type ComponentProps, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 
+import { ConversationMessageRow } from '#components/conversation-message-row'
 import {
   MarkdownMessage,
   MarkdownSessionLinksProvider,
@@ -16,9 +17,10 @@ import type {
   SessionOperationError,
 } from '#session-operations'
 import { submitSessionOperation } from '#session-operations'
-import type { Session } from '#types'
+import type { Session, SessionLinkTarget } from '#types'
 
-const { runSessionOperationMock } = vi.hoisted(() => ({
+const { markdownRenderMock, runSessionOperationMock } = vi.hoisted(() => ({
+  markdownRenderMock: vi.fn(),
   runSessionOperationMock:
     vi.fn<
       (
@@ -26,6 +28,18 @@ const { runSessionOperationMock } = vi.hoisted(() => ({
       ) => Promise<Result<unknown, SessionOperationError>>
     >(),
 }))
+
+vi.mock('react-markdown', async (importOriginal) => {
+  const original = await importOriginal<typeof import('react-markdown')>()
+  const { createElement } = await import('react')
+  const TrackedReactMarkdown = (
+    props: ComponentProps<typeof original.default>,
+  ) => {
+    markdownRenderMock()
+    return createElement(original.default, props)
+  }
+  return { ...original, default: TrackedReactMarkdown }
+})
 
 vi.mock('#session-operation-context', async (importOriginal) => {
   const original =
@@ -43,6 +57,7 @@ let container: HTMLDivElement
 let root: Root | null = null
 
 beforeEach(() => {
+  markdownRenderMock.mockClear()
   runSessionOperationMock.mockReset()
   runSessionOperationMock.mockImplementation(async (operation) => {
     return await submitSessionOperation(operation)
@@ -57,6 +72,75 @@ afterEach(() => {
   root = null
   container.remove()
   vi.unstubAllGlobals()
+})
+
+const previewTarget: SessionLinkTarget = {
+  id: '33333333-3333-4333-8333-333333333333',
+  title: 'Inspect the example workflow',
+  preview: 'Initial preview text',
+  task: null,
+  repo: 'example/toolkit',
+}
+const previewMessage = {
+  type: 'assistant' as const,
+  text: `Related session: ${previewTarget.id}`,
+}
+const previewNow = new Date('2030-01-02T03:04:05.000Z')
+const onPreviewMessageAction = () => Promise.resolve(true)
+const onPreviewMessageActionUnavailable = () => {}
+
+function PreviewUpdateHarness() {
+  const [session, setSession] = useState(previewTarget)
+  return (
+    <>
+      <button
+        onClick={() => {
+          setSession({ ...session, preview: 'Updated preview text' })
+        }}
+      >
+        Update preview
+      </button>
+      <MarkdownSessionLinksProvider sessions={[session]}>
+        <ConversationMessageRow
+          actions={null}
+          actionsReady
+          isMobile={false}
+          message={previewMessage}
+          pendingAction={null}
+          openInTerminalStatus={null}
+          onAction={onPreviewMessageAction}
+          onOpenInTerminal={onPreviewMessageActionUnavailable}
+          onSelectSession={onPreviewMessageActionUnavailable}
+          sessionEngine="claude"
+          now={previewNow}
+        />
+      </MarkdownSessionLinksProvider>
+    </>
+  )
+}
+
+it('does not reparse existing Markdown when only a linked session preview changes', async () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(<PreviewUpdateHarness />)
+  })
+  markdownRenderMock.mockClear()
+
+  const updateButton = container.querySelector('button')
+  const sessionLink = container.querySelector('a.session-link-trigger')
+  if (updateButton === null || sessionLink === null) {
+    throw new Error('Expected a preview update button and linked session')
+  }
+  await userEvent.click(updateButton)
+  expect(markdownRenderMock).toHaveBeenCalledTimes(0)
+
+  await act(async () => {
+    await userEvent.hover(sessionLink)
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  })
+  expect(
+    document.querySelector('.session-link-card-status')?.textContent ?? null,
+  ).toBe('Updated preview text')
 })
 
 it('toggles nested Markdown details from their summary rows', async () => {

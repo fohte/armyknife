@@ -31,8 +31,7 @@ function areConversationMessagePropsEqual(
         previous.onRewind === next.onRewind &&
         previous.messageActionsOpen === next.messageActionsOpen &&
         previous.messageActionsIndex === next.messageActionsIndex &&
-        previous.onMobileMessageTap === next.onMobileMessageTap &&
-        previous.sessions === next.sessions
+        previous.onMobileMessageTap === next.onMobileMessageTap
       )
     case 'peer':
     case 'subagent_report':
@@ -47,8 +46,7 @@ function areConversationMessagePropsEqual(
         previous.onRewind === next.onRewind &&
         previous.messageActionsOpen === next.messageActionsOpen &&
         previous.messageActionsIndex === next.messageActionsIndex &&
-        previous.onMobileMessageTap === next.onMobileMessageTap &&
-        previous.sessions === next.sessions
+        previous.onMobileMessageTap === next.onMobileMessageTap
       )
     case 'question':
       return (

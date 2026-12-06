@@ -194,7 +194,6 @@ it('renders narration as muted conversation text', () => {
         onOpenInTerminal: () => undefined,
         onSelectSession: () => undefined,
         sessionEngine: 'claude',
-        sessions: [],
       }),
     ),
   ).toBe(
@@ -220,7 +219,6 @@ it('exposes assistant message IDs for linked-message highlighting', () => {
       onSelectSession: () => undefined,
       sessionEngine: 'claude',
       sessionId: 'fixture-session',
-      sessions: [],
     }),
   )
 
@@ -247,7 +245,6 @@ it('renders narration links and code blocks with assistant message controls', ()
         onSelectSession: () => undefined,
         sessionEngine: 'claude',
         sessionId: 'fictional-session',
-        sessions: [],
       }),
     ),
   ).toBe(
@@ -276,7 +273,6 @@ it('renders standalone thinking as a collapsible thought group', () => {
         onOpenInTerminal: () => undefined,
         onSelectSession: () => undefined,
         sessionEngine: 'claude',
-        sessions: [],
       }),
     ),
   ).toBe(
