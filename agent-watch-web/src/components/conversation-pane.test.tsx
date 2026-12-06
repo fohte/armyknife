@@ -19089,7 +19089,7 @@ it('keeps message rows memoized when linked session metadata changes', async () 
       )
     })
   }
-  const getActual = () => ({
+  const getSessionLinkSnapshot = () => ({
     messageRowRenderCount: renderMessage.mock.calls.length,
     taskReference:
       document.querySelector('.session-link-card-task-reference')
@@ -19106,13 +19106,13 @@ it('keeps message rows memoized when linked session metadata changes', async () 
     await userEvent.hover(peerLink)
     await new Promise((resolve) => setTimeout(resolve, 250))
   })
-  const initial = getActual()
+  const initial = getSessionLinkSnapshot()
 
   renderPaneWithTargets(refreshedSession, [refreshedSession])
-  const afterUnrelatedRefresh = getActual()
+  const afterUnrelatedRefresh = getSessionLinkSnapshot()
 
   renderPaneWithTargets(priorityChangedSession, priorityChangedSessions)
-  const afterLinkedTaskMetadataChange = getActual()
+  const afterLinkedTaskMetadataChange = getSessionLinkSnapshot()
 
   const getActual = () => ({
     initial,
