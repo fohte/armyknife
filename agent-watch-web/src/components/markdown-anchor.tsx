@@ -25,10 +25,7 @@ function renderSessionLink(
   return !sessionIds.has(normalizedSessionId) ? (
     children
   ) : (
-    <SessionLink
-      onSelectSession={onSelectSession}
-      sessionId={normalizedSessionId}
-    >
+    <SessionLink onSelectSession={onSelectSession} sessionId={sessionId}>
       {children}
     </SessionLink>
   )

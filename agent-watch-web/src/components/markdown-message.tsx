@@ -90,14 +90,16 @@ function splitSessionIds(
     const end = start + matchedId.length
     const hasHexBefore = /[0-9a-f]/i.test(value[start - 1] ?? '')
     const hasHexAfter = /[0-9a-f]/i.test(value[end] ?? '')
-    const sessionId = matchedId.toLowerCase()
+    const normalizedSessionId = matchedId.toLowerCase()
 
-    if (hasHexBefore || hasHexAfter || !sessionIds.has(sessionId)) continue
+    if (hasHexBefore || hasHexAfter || !sessionIds.has(normalizedSessionId)) {
+      continue
+    }
 
     if (start > previousEnd) {
       parts.push({ sessionId: null, text: value.slice(previousEnd, start) })
     }
-    parts.push({ sessionId, text: matchedId })
+    parts.push({ sessionId: matchedId, text: matchedId })
     previousEnd = end
   }
 

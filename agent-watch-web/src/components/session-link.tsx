@@ -22,9 +22,17 @@ type SessionLinkBaseProps = {
   title?: string | undefined
 }
 
-export type SessionLinkProps = SessionLinkBaseProps & {
-  session?: SessionLinkTarget
-  sessionId?: string
+export type SessionLinkProps = SessionLinkBaseProps &
+  (
+    | { session: SessionLinkTarget; sessionId?: never }
+    | { sessionId: string; session?: never }
+  )
+
+function getSessionLinkTarget(props: SessionLinkProps) {
+  if (props.sessionId !== undefined) {
+    return { id: props.sessionId, fallback: undefined }
+  }
+  return { id: props.session.id, fallback: props.session }
 }
 
 function SessionLinkCard({
@@ -175,21 +183,14 @@ function LiveElapsedLabel({
   return formatElapsedTime(elapsedSeconds + elapsedOffsetSeconds)
 }
 
-export function SessionLink({
-  children,
-  onSelectSession,
-  open,
-  session,
-  sessionId: providedSessionId,
-  title,
-}: SessionLinkProps) {
-  const sessionId = providedSessionId ?? session?.id
-  const currentSession = useCurrentSessionLinkTarget(sessionId ?? '')
-  const sessionTarget = currentSession ?? session
+export function SessionLink(props: SessionLinkProps) {
+  const sessionTargetInput = getSessionLinkTarget(props)
+  const { children, onSelectSession, open, title } = props
+  const { fallback, id: sessionId } = sessionTargetInput
+  const currentSession = useCurrentSessionLinkTarget(sessionId)
+  const sessionTarget = currentSession ?? fallback
   const [internalOpen, setInternalOpen] = useState(false)
-  if (sessionId === undefined || sessionTarget === undefined) {
-    return <>{children}</>
-  }
+  if (sessionTarget === undefined) return <>{children}</>
   const isOpen = open ?? internalOpen
   const openBesideModifier = getCommandPaletteModifierLabel(
     getCommandPaletteShortcut(navigator.platform),
@@ -202,7 +203,7 @@ export function SessionLink({
         render={
           <a
             className="session-link-trigger"
-            href={`?session=${encodeURIComponent(sessionId)}`}
+            href={`?session=${encodeURIComponent(sessionTarget.id)}`}
             title={title}
             rel={
               onSelectSession === undefined ? undefined : 'noopener noreferrer'
@@ -223,7 +224,7 @@ export function SessionLink({
                 return
               }
               event.preventDefault()
-              onSelectSession(sessionId)
+              onSelectSession(sessionTarget.id)
             }}
           >
             {children}

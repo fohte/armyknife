@@ -81,6 +81,10 @@ const previewTarget: SessionLinkTarget = {
   task: null,
   repo: 'example/toolkit',
 }
+const membershipTarget: SessionLinkTarget = {
+  ...previewTarget,
+  id: 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA',
+}
 const previewMessage = {
   type: 'assistant' as const,
   text: `Related session: ${previewTarget.id}`,
@@ -119,6 +123,52 @@ function PreviewUpdateHarness() {
   )
 }
 
+function SessionMembershipUpdateHarness({
+  onSelectSession,
+}: {
+  onSelectSession: (id: string) => void
+}) {
+  const [sessions, setSessions] = useState<readonly SessionLinkTarget[]>([])
+  return (
+    <>
+      <button
+        onClick={() => {
+          setSessions([membershipTarget])
+        }}
+      >
+        Add linked session
+      </button>
+      <MarkdownSessionLinksProvider
+        onSelectSession={onSelectSession}
+        sessions={sessions}
+      >
+        <MarkdownMessage>{`Related session: ${membershipTarget.id.toLowerCase()}`}</MarkdownMessage>
+      </MarkdownSessionLinksProvider>
+    </>
+  )
+}
+
+function getPreviewUpdateResult(markdownRenderCount: number) {
+  return {
+    markdownRenderCount,
+    sessionCardPreview:
+      document.querySelector('.session-link-card-status')?.textContent ?? null,
+  }
+}
+
+function getSessionMembershipResult(
+  initialLinkHref: string | null,
+  sessionLink: HTMLAnchorElement,
+  onSelectSession: ReturnType<typeof vi.fn<(id: string) => void>>,
+) {
+  return {
+    initialLinkHref,
+    href: sessionLink.getAttribute('href'),
+    text: sessionLink.textContent,
+    selectedIds: onSelectSession.mock.calls.map(([id]) => id),
+  }
+}
+
 it('does not reparse existing Markdown when only a linked session preview changes', async () => {
   root = createRoot(container)
   act(() => {
@@ -132,15 +182,49 @@ it('does not reparse existing Markdown when only a linked session preview change
     throw new Error('Expected a preview update button and linked session')
   }
   await userEvent.click(updateButton)
-  expect(markdownRenderMock).toHaveBeenCalledTimes(0)
+  const markdownRenderCount = markdownRenderMock.mock.calls.length
 
   await act(async () => {
     await userEvent.hover(sessionLink)
     await new Promise((resolve) => setTimeout(resolve, 250))
   })
+  expect(getPreviewUpdateResult(markdownRenderCount)).toEqual({
+    markdownRenderCount: 0,
+    sessionCardPreview: 'Updated preview text',
+  })
+})
+
+it('links an existing UUID when its session enters the provider', async () => {
+  const onSelectSession = vi.fn<(id: string) => void>()
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionMembershipUpdateHarness onSelectSession={onSelectSession} />,
+    )
+  })
+
+  const initialLinkHref =
+    container.querySelector('a.session-link-trigger')?.getAttribute('href') ??
+    null
+  const addSessionButton = container.querySelector('button')
+  if (addSessionButton === null) {
+    throw new Error('Expected a session membership update button')
+  }
+  await userEvent.click(addSessionButton)
+  const sessionLink = container.querySelector('a.session-link-trigger')
+  if (sessionLink === null) {
+    throw new Error('Expected the known UUID to become a session link')
+  }
+  await userEvent.click(sessionLink)
+
   expect(
-    document.querySelector('.session-link-card-status')?.textContent ?? null,
-  ).toBe('Updated preview text')
+    getSessionMembershipResult(initialLinkHref, sessionLink, onSelectSession),
+  ).toEqual({
+    initialLinkHref: null,
+    href: `?session=${membershipTarget.id}`,
+    text: membershipTarget.id.toLowerCase(),
+    selectedIds: [membershipTarget.id],
+  })
 })
 
 it('toggles nested Markdown details from their summary rows', async () => {

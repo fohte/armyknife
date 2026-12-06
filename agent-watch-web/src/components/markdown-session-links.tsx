@@ -42,21 +42,20 @@ export function MarkdownSessionLinksProvider({
   children: ReactNode
   sessions: readonly SessionLinkTarget[]
 }) {
-  const sessionIdsRef = useRef<{
-    ids: readonly string[]
-    value: ReadonlySet<string>
-  }>({ ids: [], value: new Set() })
-  const nextSessionIds = sessions.map(({ id }) => id.toLowerCase()).sort()
-  if (
-    sessionIdsRef.current.ids.length !== nextSessionIds.length ||
-    sessionIdsRef.current.ids.some((id, index) => id !== nextSessionIds[index])
-  ) {
-    sessionIdsRef.current = {
-      ids: nextSessionIds,
-      value: new Set(nextSessionIds),
+  const sessionIdsRef = useRef<ReadonlySet<string>>(new Set())
+  const sessionsRef = useRef<readonly SessionLinkTarget[] | null>(null)
+  if (sessionsRef.current !== sessions) {
+    if (
+      sessionIdsRef.current.size !== sessions.length ||
+      sessions.some(({ id }) => !sessionIdsRef.current.has(id.toLowerCase()))
+    ) {
+      sessionIdsRef.current = new Set(
+        sessions.map(({ id }) => id.toLowerCase()),
+      )
     }
+    sessionsRef.current = sessions
   }
-  const sessionIds = sessionIdsRef.current.value
+  const sessionIds = sessionIdsRef.current
   const currentTargets = useMemo(
     () =>
       new Map(sessions.map((session) => [session.id.toLowerCase(), session])),
