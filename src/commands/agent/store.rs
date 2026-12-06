@@ -758,6 +758,14 @@ pub(crate) fn agent_proposals_from(
     database::agent_proposals(sessions_dir, session_id)
 }
 
+pub(crate) fn agent_proposal_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    seq: i64,
+) -> Result<Option<AgentProposal>> {
+    database::agent_proposal(sessions_dir, session_id, seq)
+}
+
 pub(crate) fn write_agent_proposal_answer_at(
     session_id: &str,
     seq: i64,

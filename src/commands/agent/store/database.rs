@@ -66,7 +66,7 @@ pub(crate) use permission_requests::{
 };
 #[cfg(test)]
 pub(crate) use proposals::resolve_agent_proposal;
-pub(crate) use proposals::{AgentProposal, ProposalResolution};
+pub(crate) use proposals::{AgentProposal, ProposalResolution, agent_proposal};
 pub(crate) use proposals::{
     add_agent_proposal, agent_proposals, edit_agent_proposal, lock_agent_proposal_resolution,
     resolve_agent_proposal_with_reason, write_agent_proposal_answer_at,

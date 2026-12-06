@@ -682,6 +682,29 @@ Run `a agent proposal add` from a tracked Claude Code or Codex session and pipe 
 
 Sequence numbers start at 1 and increment for each proposal in a session.
 
+Run `a agent proposal get <session_id> <seq>` to print the selected proposal as JSON. This read-only command can retrieve proposals from any session, including answered and withdrawn proposals. It returns an error and a non-zero exit status when the proposal does not exist.
+
+```console
+$ a agent proposal get fixture-session 1
+{
+  "session_id": "fixture-session",
+  "seq": 1,
+  "body": {
+    "title": "Choose a storage strategy",
+    "summary": "Compare restart behavior",
+    "options": [
+      {"label": "Write to disk", "description": null, "pros": [], "cons": [], "recommended": true},
+      {"label": "Keep in memory", "description": null, "pros": [], "cons": [], "recommended": false}
+    ]
+  },
+  "answer": {"choice": 0, "comment": null},
+  "created_at": "2026-02-03T04:05:06Z",
+  "resolved_at": "2026-02-03T04:07:08Z",
+  "resolution": "answered",
+  "withdrawal_reason": null
+}
+```
+
 ```console
 $ cat <<'JSON' | a agent proposal add
 {

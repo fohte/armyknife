@@ -43,6 +43,8 @@ The summary and option descriptions shown on the card can embed local PNG, JPEG,
     Add(AddArgs),
     /// Replace one of this session's pending proposals from JSON read from stdin
     Edit(EditArgs),
+    /// Read a proposal by session ID and sequence number
+    Get(GetArgs),
     /// Withdraw one of this session's pending proposals
     Withdraw(WithdrawArgs),
 }
@@ -52,6 +54,14 @@ pub struct AddArgs {}
 
 #[derive(Args, Clone, PartialEq, Eq)]
 pub struct EditArgs {
+    /// Sequence number printed when the proposal was recorded
+    seq: i64,
+}
+
+#[derive(Args, Clone, PartialEq, Eq)]
+pub struct GetArgs {
+    /// Session ID that owns the proposal
+    session_id: String,
     /// Sequence number printed when the proposal was recorded
     seq: i64,
 }
@@ -97,8 +107,62 @@ pub fn run(command: &ProposalCommands) -> Result<()> {
     match command {
         ProposalCommands::Add(_) => add(),
         ProposalCommands::Edit(args) => edit(args),
+        ProposalCommands::Get(args) => get(args),
         ProposalCommands::Withdraw(args) => withdraw(args),
     }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ProposalResolutionKind {
+    Answered,
+    Withdrawn,
+}
+
+#[derive(Debug, Serialize)]
+struct GetProposalOutput {
+    session_id: String,
+    seq: i64,
+    body: ProposalBody,
+    answer: Option<ProposalAnswer>,
+    created_at: chrono::DateTime<chrono::Utc>,
+    resolved_at: Option<chrono::DateTime<chrono::Utc>>,
+    resolution: Option<ProposalResolutionKind>,
+    withdrawal_reason: Option<store::WithdrawalReason>,
+}
+
+fn get(args: &GetArgs) -> Result<()> {
+    let sessions_dir = store::sessions_dir()?;
+    let proposal = get_proposal(&sessions_dir, &args.session_id, args.seq)?;
+    println!("{}", serde_json::to_string_pretty(&proposal)?);
+    Ok(())
+}
+
+fn get_proposal(sessions_dir: &Path, session_id: &str, seq: i64) -> Result<GetProposalOutput> {
+    let proposal = store::agent_proposal_from(sessions_dir, session_id, seq)?
+        .ok_or_else(|| anyhow::anyhow!("proposal not found: {session_id}:{seq}"))?;
+    let body = serde_json::from_str(&proposal.body).context("parsing stored proposal body")?;
+    let answer = proposal
+        .answer
+        .map(|answer| serde_json::from_str(&answer).context("parsing stored proposal answer"))
+        .transpose()?;
+    let resolution = match (answer.is_some(), proposal.resolution) {
+        (true, _) => Some(ProposalResolutionKind::Answered),
+        (false, Some(store::ProposalResolution::Withdrawn)) => {
+            Some(ProposalResolutionKind::Withdrawn)
+        }
+        (false, None) => None,
+    };
+    Ok(GetProposalOutput {
+        session_id: proposal.session_id,
+        seq: proposal.seq,
+        body,
+        answer,
+        created_at: proposal.created_at,
+        resolved_at: proposal.resolved_at,
+        resolution,
+        withdrawal_reason: proposal.withdrawal_reason,
+    })
 }
 
 fn edit(args: &EditArgs) -> Result<()> {
@@ -257,7 +321,7 @@ mod tests {
     use serde_json::Value;
     use tempfile::TempDir;
 
-    use super::{ProposalCommands, add_or_forward, edit_proposal, withdraw_proposal};
+    use super::{ProposalCommands, add_or_forward, edit_proposal, get_proposal, withdraw_proposal};
     use crate::commands::agent::store::{self, ProposalResolution};
 
     #[derive(Parser)]
@@ -750,7 +814,9 @@ mod tests {
         .expect("withdraw arguments should parse");
         let actual = match cli.command {
             ProposalCommands::Withdraw(args) => (args.seq, args.comment),
-            ProposalCommands::Add(_) | ProposalCommands::Edit(_) => (0, None),
+            ProposalCommands::Add(_) | ProposalCommands::Edit(_) | ProposalCommands::Get(_) => {
+                (0, None)
+            }
         };
         assert_eq!(actual, (3, Some("No longer needed.".to_string())));
     }
@@ -761,10 +827,151 @@ mod tests {
             .expect("edit arguments should parse");
         let actual = match cli.command {
             ProposalCommands::Edit(args) => args.seq,
-            ProposalCommands::Add(_) | ProposalCommands::Withdraw(_) => 0,
+            ProposalCommands::Add(_) | ProposalCommands::Get(_) | ProposalCommands::Withdraw(_) => {
+                0
+            }
         };
 
         assert_eq!(actual, 3);
+    }
+
+    #[rstest]
+    fn parses_the_get_command_session_and_sequence() {
+        let cli = ProposalCli::try_parse_from(["proposal", "get", "session-b", "4"])
+            .expect("get arguments should parse");
+        let actual = match cli.command {
+            ProposalCommands::Get(args) => (args.session_id, args.seq),
+            ProposalCommands::Add(_)
+            | ProposalCommands::Edit(_)
+            | ProposalCommands::Withdraw(_) => (String::new(), 0),
+        };
+
+        assert_eq!(actual, ("session-b".to_string(), 4));
+    }
+
+    #[rstest]
+    fn gets_a_proposal_from_an_explicit_session(sessions_dir: TempDir) {
+        let seq = store::add_agent_proposal_in(
+            sessions_dir.path(),
+            "session-b",
+            r#"{"title":"Choose a format","summary":"Compare readability","options":[{"label":"Compact","recommended":true},{"label":"Verbose"}]}"#,
+        )
+        .expect("proposal should save");
+        store::write_agent_proposal_answer_at_from(
+            sessions_dir.path(),
+            "session-b",
+            seq,
+            r#"{"choice":0,"comment":"Use the concise format."}"#,
+            chrono::DateTime::parse_from_rfc3339("2026-02-03T04:05:06Z")
+                .expect("timestamp should parse")
+                .with_timezone(&chrono::Utc),
+        )
+        .expect("proposal should be answered");
+
+        let mut actual = serde_json::to_value(
+            get_proposal(sessions_dir.path(), "session-b", seq).expect("proposal should load"),
+        )
+        .expect("proposal should serialize");
+        actual["created_at"] = serde_json::json!("created-at");
+
+        assert_eq!(
+            actual,
+            serde_json::json!({
+                "session_id": "session-b",
+                "seq": 1,
+                "body": {
+                    "title": "Choose a format",
+                    "summary": "Compare readability",
+                    "options": [
+                        {
+                            "label": "Compact",
+                            "description": null,
+                            "pros": [],
+                            "cons": [],
+                            "recommended": true
+                        },
+                        {
+                            "label": "Verbose",
+                            "description": null,
+                            "pros": [],
+                            "cons": [],
+                            "recommended": false
+                        }
+                    ]
+                },
+                "answer": {"choice": 0, "comment": "Use the concise format."},
+                "created_at": "created-at",
+                "resolved_at": "2026-02-03T04:05:06Z",
+                "resolution": "answered",
+                "withdrawal_reason": null
+            }),
+        );
+    }
+
+    #[rstest]
+    fn gets_a_withdrawal_reason(sessions_dir: TempDir) {
+        let seq = store::add_agent_proposal_in(
+            sessions_dir.path(),
+            "session-b",
+            r#"{"title":"Choose a format","summary":null,"options":[{"label":"Compact"},{"label":"Verbose"}]}"#,
+        )
+        .expect("proposal should save");
+        store::resolve_agent_proposal_from_with_reason(
+            sessions_dir.path(),
+            "session-b",
+            seq,
+            None,
+            store::WithdrawalReason::Manual,
+        )
+        .expect("proposal should be withdrawn");
+
+        let mut actual = serde_json::to_value(
+            get_proposal(sessions_dir.path(), "session-b", seq).expect("proposal should load"),
+        )
+        .expect("proposal should serialize");
+        actual["created_at"] = serde_json::json!("created-at");
+        actual["resolved_at"] = serde_json::json!("resolved-at");
+
+        assert_eq!(
+            actual,
+            serde_json::json!({
+                "session_id": "session-b",
+                "seq": 1,
+                "body": {
+                    "title": "Choose a format",
+                    "summary": null,
+                    "options": [
+                        {
+                            "label": "Compact",
+                            "description": null,
+                            "pros": [],
+                            "cons": [],
+                            "recommended": false
+                        },
+                        {
+                            "label": "Verbose",
+                            "description": null,
+                            "pros": [],
+                            "cons": [],
+                            "recommended": false
+                        }
+                    ]
+                },
+                "answer": null,
+                "created_at": "created-at",
+                "resolved_at": "resolved-at",
+                "resolution": "withdrawn",
+                "withdrawal_reason": "manual"
+            }),
+        );
+    }
+
+    #[rstest]
+    fn reports_when_a_proposal_does_not_exist(sessions_dir: TempDir) {
+        let actual = get_proposal(sessions_dir.path(), "session-b", 999)
+            .expect_err("missing proposal should return an error");
+
+        assert_eq!(actual.to_string(), "proposal not found: session-b:999");
     }
 
     #[rstest]
