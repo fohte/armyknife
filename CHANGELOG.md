@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1126](https://github.com/fohte/armyknife/compare/v0.1.1125...v0.1.1126) (2026-12-06)
+
+
+### Features
+
+* **agent/bg:** skip running task log reads ([#2739](https://github.com/fohte/armyknife/issues/2739)) ([16db421](https://github.com/fohte/armyknife/commit/16db421c9cf8585d846029368ea9b52816ca8ecf))
+
 ## [0.1.1125](https://github.com/fohte/armyknife/compare/v0.1.1124...v0.1.1125) (2026-12-05)
 
 
