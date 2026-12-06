@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1128](https://github.com/fohte/armyknife/compare/v0.1.1127...v0.1.1128) (2026-12-06)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** reduce Markdown reparsing ([#2741](https://github.com/fohte/armyknife/issues/2741)) ([c7758a5](https://github.com/fohte/armyknife/commit/c7758a5b9fa48252c51c775c0bc62396aa5d8474))
+
 ## [0.1.1127](https://github.com/fohte/armyknife/compare/v0.1.1126...v0.1.1127) (2026-12-06)
 
 
