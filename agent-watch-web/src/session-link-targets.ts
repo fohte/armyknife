@@ -7,7 +7,7 @@ export function useSessionLinkTargets(
   sessions: readonly Session[],
 ): readonly SessionLinkTarget[] {
   const targetsRef = useRef<readonly SessionLinkTarget[] | null>(null)
-  // Message rows consume this projection, so elapsed-time ticks stay out of their props.
+  // Omitting elapsed time keeps timer ticks from invalidating the provider's session-link context.
   const nextTargets = sessions.map(
     ({ id, task, tasks, repo, title, engine, workType, kind, preview }) => ({
       id,
