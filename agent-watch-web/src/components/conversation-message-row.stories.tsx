@@ -1,12 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { ConversationMessageRow } from '#components/conversation-message-row'
-import type {
-  ChatItem,
-  SessionActions,
-  SessionLinkTarget,
-  UntilDoneResult,
-} from '#types'
+import type { ChatItem, SessionActions, UntilDoneResult } from '#types'
 
 const actions: SessionActions = {
   message: true,
@@ -17,7 +12,6 @@ const actions: SessionActions = {
   rewind: false,
 }
 
-const sessions: SessionLinkTarget[] = []
 const callbacks = {
   onAction: () => Promise.resolve(true),
   onOpenInTerminal: () => undefined,
@@ -37,7 +31,6 @@ const meta = {
     pendingAction: null,
     openInTerminalStatus: null,
     sessionEngine: 'claude',
-    sessions,
     ...callbacks,
   },
 } satisfies Meta<typeof ConversationMessageRow>

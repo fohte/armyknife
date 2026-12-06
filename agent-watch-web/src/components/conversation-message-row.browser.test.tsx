@@ -34,7 +34,6 @@ function renderMessage(
       onSelectSession={() => undefined}
       sessionEngine="claude"
       sessionId="session-fixture"
-      sessions={[]}
     />
   )
 }
@@ -82,7 +81,6 @@ it('omits an empty standalone thinking summary', () => {
         onOpenInTerminal={() => undefined}
         onSelectSession={() => undefined}
         sessionEngine="codex"
-        sessions={[]}
       />,
     )
   })
@@ -107,7 +105,6 @@ it('shows unavailable for an unmapped local image in an assistant reply', () => 
         onOpenInTerminal={() => undefined}
         onSelectSession={() => undefined}
         sessionEngine="codex"
-        sessions={[]}
       />,
     )
   })

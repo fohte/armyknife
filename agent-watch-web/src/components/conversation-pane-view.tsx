@@ -27,7 +27,6 @@ import { useConversationPaneInput } from '#components/use-conversation-pane-inpu
 import { useConversationPaneScrolling } from '#components/use-conversation-pane-scrolling'
 import { useConversationPaneTimeline } from '#components/use-conversation-pane-timeline'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
-import { useSessionLinkTargets } from '#session-link-targets'
 import type { RewindMode } from '#types'
 
 export function ConversationPaneView(props: ConversationPaneViewProps) {
@@ -36,7 +35,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     actionTimelineIndex,
     vibeMode = session.vibeMode,
     sessions = [],
-    sessionLinkTargets: providedSessionLinkTargets,
     latestStart = 0,
     linkedWindowOlderCursor,
     gapLoading = false,
@@ -175,10 +173,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     resumeFollowingLatest()
     onBackToLatest()
   }, [onBackToLatest, resumeFollowingLatest])
-  const sessionLinkTargets = useSessionLinkTargets(
-    sessions,
-    providedSessionLinkTargets,
-  )
   const sessionElapsedSecondsById = useMemo(
     () =>
       new Map(
@@ -245,7 +239,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     isEnded,
     isSessionResuming,
     openInTerminal,
-    sessionLinkTargets,
     now,
     mobileMessageActionsIndex,
     onMobileMessageTap: toggleMobileMessageActions,

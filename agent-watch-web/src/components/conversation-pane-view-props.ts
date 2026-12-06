@@ -18,7 +18,6 @@ import type {
   RewindMode,
   Session,
   SessionActions,
-  SessionLinkTarget,
   SkillSuggestion,
   VibeMode,
 } from '#types'
@@ -28,7 +27,6 @@ export type ConversationPaneViewProps = {
   actionTimelineIndex?: number | undefined
   vibeMode?: VibeMode | undefined
   sessions?: readonly Session[]
-  sessionLinkTargets?: readonly SessionLinkTarget[]
   messages: readonly ChatItem[]
   pendingDescendantCards?: readonly PendingDescendantCard[]
   newerMessages?: readonly ChatItem[]

@@ -1,5 +1,6 @@
-import type { Meta, StoryObj } from '@storybook/react-vite'
+import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 
+import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { PeerMessage } from '#components/peer-message'
 import { longPeerSessionTitle } from '#components/peer-message-fixtures.test'
 import type { ChatItem, SessionLinkTarget } from '#types'
@@ -10,6 +11,13 @@ const target: SessionLinkTarget = {
   task: null,
   repo: 'example/project',
 }
+const longDestinationTarget = { ...target, title: longPeerSessionTitle }
+
+const longDestinationDecorator: Decorator = (Story) => (
+  <MarkdownSessionLinksProvider sessions={[longDestinationTarget]}>
+    <Story />
+  </MarkdownSessionLinksProvider>
+)
 
 const meta = {
   component: PeerMessage,
@@ -23,7 +31,6 @@ const meta = {
       ],
     } satisfies Extract<ChatItem, { type: 'peer' }>,
     onSelectSession: () => undefined,
-    sessions: [target],
   },
   decorators: [
     (Story) => (
@@ -37,7 +44,9 @@ const meta = {
           background: 'var(--aw-bg-app)',
         }}
       >
-        <Story />
+        <MarkdownSessionLinksProvider sessions={[target]}>
+          <Story />
+        </MarkdownSessionLinksProvider>
       </div>
     ),
   ],
@@ -54,7 +63,6 @@ const longDestinationArgs = {
     timestamp: '2026-06-01T12:00:00Z',
     content: [{ type: 'text', text: 'Please inspect the fictional preview.' }],
   } satisfies Extract<ChatItem, { type: 'peer' }>,
-  sessions: [{ ...target, title: longPeerSessionTitle }],
 }
 
 export const PeerMessageArrivesFromAnotherSession: Story = {
@@ -145,13 +153,13 @@ export const PeerMessageNamesAnUntrackedSession: Story = {
       session_id: 'fixture-untracked-session',
       content: [{ type: 'text', text: 'Please inspect the fictional branch.' }],
     },
-    sessions: [],
   },
 }
 
 export const PeerMessageLongDestinationName: Story = {
   name: 'A long destination name is cut to one line with an ellipsis',
   args: longDestinationArgs,
+  decorators: [longDestinationDecorator],
 }
 
 export const PeerMessageLongDestinationNameOnIPhone: Story = {
@@ -159,6 +167,7 @@ export const PeerMessageLongDestinationNameOnIPhone: Story = {
   parameters: { viewport: { defaultViewport: 'mobile2' } },
   args: longDestinationArgs,
   decorators: [
+    longDestinationDecorator,
     (Story) => (
       <div
         className="story-mobile-layout"
@@ -184,7 +193,6 @@ export const PeerMessageNamesArmyknife: Story = {
       session_id: 'unknown',
       content: [{ type: 'text', text: 'The fictional result is ready.' }],
     },
-    sessions: [],
   },
 }
 

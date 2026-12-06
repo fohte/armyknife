@@ -17,7 +17,6 @@ import type {
   RewindMode,
   Session,
   SessionActions,
-  SessionLinkTarget,
   UserContentPart,
 } from '#types'
 
@@ -52,7 +51,6 @@ export type UseConversationMessageElementsOptions = {
     timelineIndex?: number,
   ) => Promise<boolean>
   pendingActions: PendingPermissionActions
-  sessions: readonly SessionLinkTarget[]
   now: Date
   isSessionEnded: boolean
   messageActionsOpenAt?: number | null
@@ -197,7 +195,6 @@ export function useConversationMessageElements({
   onSelectSession,
   onRewind,
   pendingActions,
-  sessions,
   now,
   isSessionEnded,
   messageActionsOpenAt = null,
@@ -338,7 +335,6 @@ export function useConversationMessageElements({
           openInTerminalStatus,
           sessionEngine,
           ...(sessionId === undefined ? {} : { sessionId }),
-          sessions,
           now,
         }),
       }
@@ -379,6 +375,5 @@ export function useConversationMessageElements({
     sessionCategory,
     sessionEngine,
     sessionId,
-    sessions,
   ])
 }

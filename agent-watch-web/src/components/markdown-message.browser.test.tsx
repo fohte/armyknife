@@ -1,9 +1,10 @@
 import { err, type Result } from 'neverthrow'
-import { act } from 'react'
+import { act, type ComponentProps, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 
+import { ConversationMessageRow } from '#components/conversation-message-row'
 import {
   MarkdownMessage,
   MarkdownSessionLinksProvider,
@@ -16,9 +17,10 @@ import type {
   SessionOperationError,
 } from '#session-operations'
 import { submitSessionOperation } from '#session-operations'
-import type { Session } from '#types'
+import type { Session, SessionLinkTarget } from '#types'
 
-const { runSessionOperationMock } = vi.hoisted(() => ({
+const { markdownRenderMock, runSessionOperationMock } = vi.hoisted(() => ({
+  markdownRenderMock: vi.fn(),
   runSessionOperationMock:
     vi.fn<
       (
@@ -26,6 +28,18 @@ const { runSessionOperationMock } = vi.hoisted(() => ({
       ) => Promise<Result<unknown, SessionOperationError>>
     >(),
 }))
+
+vi.mock('react-markdown', async (importOriginal) => {
+  const original = await importOriginal<typeof import('react-markdown')>()
+  const { createElement } = await import('react')
+  const TrackedReactMarkdown = (
+    props: ComponentProps<typeof original.default>,
+  ) => {
+    markdownRenderMock()
+    return createElement(original.default, props)
+  }
+  return { ...original, default: TrackedReactMarkdown }
+})
 
 vi.mock('#session-operation-context', async (importOriginal) => {
   const original =
@@ -43,6 +57,7 @@ let container: HTMLDivElement
 let root: Root | null = null
 
 beforeEach(() => {
+  markdownRenderMock.mockClear()
   runSessionOperationMock.mockReset()
   runSessionOperationMock.mockImplementation(async (operation) => {
     return await submitSessionOperation(operation)
@@ -57,6 +72,166 @@ afterEach(() => {
   root = null
   container.remove()
   vi.unstubAllGlobals()
+})
+
+const previewTarget: SessionLinkTarget = {
+  id: '33333333-3333-4333-8333-333333333333',
+  title: 'Inspect the example workflow',
+  preview: 'Initial preview text',
+  task: null,
+  repo: 'example/toolkit',
+}
+const membershipTarget: SessionLinkTarget = {
+  ...previewTarget,
+  id: 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA',
+}
+const previewMessage = {
+  type: 'assistant' as const,
+  text: `Related session: ${previewTarget.id}`,
+}
+const previewNow = new Date('2030-01-02T03:04:05.000Z')
+const onPreviewMessageAction = () => Promise.resolve(true)
+const onPreviewMessageActionUnavailable = () => {}
+
+function PreviewUpdateHarness() {
+  const [session, setSession] = useState(previewTarget)
+  return (
+    <>
+      <button
+        onClick={() => {
+          setSession({ ...session, preview: 'Updated preview text' })
+        }}
+      >
+        Update preview
+      </button>
+      <MarkdownSessionLinksProvider
+        onOpenWebUi={() => undefined}
+        onSelectMessage={() => undefined}
+        onSelectSession={() => undefined}
+        sessions={[session]}
+      >
+        <ConversationMessageRow
+          actions={null}
+          actionsReady
+          isMobile={false}
+          message={previewMessage}
+          pendingAction={null}
+          openInTerminalStatus={null}
+          onAction={onPreviewMessageAction}
+          onOpenInTerminal={onPreviewMessageActionUnavailable}
+          onSelectSession={onPreviewMessageActionUnavailable}
+          sessionEngine="claude"
+          now={previewNow}
+        />
+      </MarkdownSessionLinksProvider>
+    </>
+  )
+}
+
+function SessionMembershipUpdateHarness({
+  onSelectSession,
+}: {
+  onSelectSession: (id: string) => void
+}) {
+  const [sessions, setSessions] = useState<readonly SessionLinkTarget[]>([])
+  return (
+    <>
+      <button
+        onClick={() => {
+          setSessions([membershipTarget])
+        }}
+      >
+        Add linked session
+      </button>
+      <MarkdownSessionLinksProvider
+        onSelectSession={onSelectSession}
+        sessions={sessions}
+      >
+        <MarkdownMessage>{`Related session: ${membershipTarget.id.toLowerCase()}`}</MarkdownMessage>
+      </MarkdownSessionLinksProvider>
+    </>
+  )
+}
+
+function getPreviewUpdateResult(markdownRenderCount: number) {
+  return {
+    markdownRenderCount,
+    sessionCardPreview:
+      document.querySelector('.session-link-card-status')?.textContent ?? null,
+  }
+}
+
+function getSessionMembershipResult(
+  initialLinkHref: string | null,
+  sessionLink: HTMLAnchorElement,
+  onSelectSession: ReturnType<typeof vi.fn<(id: string) => void>>,
+) {
+  return {
+    initialLinkHref,
+    href: sessionLink.getAttribute('href'),
+    text: sessionLink.textContent,
+    selectedIds: onSelectSession.mock.calls.map(([id]) => id),
+  }
+}
+
+it('does not reparse existing Markdown when session previews and link callbacks change', async () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(<PreviewUpdateHarness />)
+  })
+  markdownRenderMock.mockClear()
+
+  const updateButton = container.querySelector('button')
+  const sessionLink = container.querySelector('a.session-link-trigger')
+  if (updateButton === null || sessionLink === null) {
+    throw new Error('Expected a preview update button and linked session')
+  }
+  await userEvent.click(updateButton)
+  const markdownRenderCount = markdownRenderMock.mock.calls.length
+
+  await act(async () => {
+    await userEvent.hover(sessionLink)
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  })
+  expect(getPreviewUpdateResult(markdownRenderCount)).toEqual({
+    markdownRenderCount: 0,
+    sessionCardPreview: 'Updated preview text',
+  })
+})
+
+it('links an existing UUID when its session enters the provider', async () => {
+  const onSelectSession = vi.fn<(id: string) => void>()
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionMembershipUpdateHarness onSelectSession={onSelectSession} />,
+    )
+  })
+
+  const initialLinkHref =
+    container.querySelector('a.session-link-trigger')?.getAttribute('href') ??
+    null
+  const addSessionButton = container.querySelector('button')
+  if (addSessionButton === null) {
+    throw new Error('Expected a session membership update button')
+  }
+  await userEvent.click(addSessionButton)
+  const sessionLink = container.querySelector<HTMLAnchorElement>(
+    'a.session-link-trigger',
+  )
+  if (sessionLink === null) {
+    throw new Error('Expected the known UUID to become a session link')
+  }
+  await userEvent.click(sessionLink)
+
+  expect(
+    getSessionMembershipResult(initialLinkHref, sessionLink, onSelectSession),
+  ).toEqual({
+    initialLinkHref: null,
+    href: `?session=${membershipTarget.id}`,
+    text: membershipTarget.id.toLowerCase(),
+    selectedIds: [membershipTarget.id],
+  })
 })
 
 it('toggles nested Markdown details from their summary rows', async () => {
@@ -535,32 +710,31 @@ Second item
 it('keeps wide tables inside peer message content', () => {
   container.style.cssText =
     'box-sizing: border-box; display: flex; flex-direction: column; padding: 24px; width: 640px;'
-  const target = {
+  const target: SessionLinkTarget = {
     id: 'linked-session',
     title: 'Build verification',
-    category: 'in_progress' as const,
-    isPaused: false,
     task: null,
     repo: 'example/project',
   }
   root = createRoot(container)
   act(() => {
     root?.render(
-      <PeerMessage
-        message={{
-          type: 'peer',
-          direction: 'from',
-          session_id: target.id,
-          content: [
-            {
-              type: 'text',
-              text: `| Check | Result | Details | Owner | Notes |\n| --- | --- | --- | --- | --- |\n| ${'long-entry-'.repeat(12)} | passed | ${'additional-description-'.repeat(12)} | agent | ${'follow-up-'.repeat(12)} |`,
-            },
-          ],
-        }}
-        onSelectSession={() => undefined}
-        sessions={[target]}
-      />,
+      <MarkdownSessionLinksProvider sessions={[target]}>
+        <PeerMessage
+          message={{
+            type: 'peer',
+            direction: 'from',
+            session_id: target.id,
+            content: [
+              {
+                type: 'text',
+                text: `| Check | Result | Details | Owner | Notes |\n| --- | --- | --- | --- | --- |\n| ${'long-entry-'.repeat(12)} | passed | ${'additional-description-'.repeat(12)} | agent | ${'follow-up-'.repeat(12)} |`,
+              },
+            ],
+          }}
+          onSelectSession={() => undefined}
+        />
+      </MarkdownSessionLinksProvider>,
     )
   })
 
