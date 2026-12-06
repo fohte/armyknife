@@ -19022,7 +19022,7 @@ it('keeps repeated tool summaries attached to their batch when older rows arrive
   ])
 })
 
-it('keeps message rows memoized for elapsed and closed-task updates', () => {
+it('keeps message rows memoized when linked session metadata changes', () => {
   const message: ChatItem = {
     type: 'assistant',
     text: 'The conversation is unchanged.',
@@ -19111,11 +19111,11 @@ it('keeps message rows memoized for elapsed and closed-task updates', () => {
 
   const getActual = () => ({
     afterUnrelatedRefresh: renderCountAfterUnrelatedRefresh,
-    afterPriorityChange: renderMessage.mock.calls.length,
+    afterLinkedTaskMetadataChange: renderMessage.mock.calls.length,
   })
   expect(getActual()).toEqual({
     afterUnrelatedRefresh: 1,
-    afterPriorityChange: 2,
+    afterLinkedTaskMetadataChange: 1,
   })
 })
 
