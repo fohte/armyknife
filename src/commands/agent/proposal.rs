@@ -1,4 +1,4 @@
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
@@ -103,11 +103,11 @@ pub(crate) struct ProposalAnswer {
     pub(crate) comment: Option<String>,
 }
 
-pub fn run(command: &ProposalCommands) -> Result<()> {
+pub fn run(command: &ProposalCommands, output: &mut impl Write) -> Result<()> {
     match command {
         ProposalCommands::Add(_) => add(),
         ProposalCommands::Edit(args) => edit(args),
-        ProposalCommands::Get(args) => get(args),
+        ProposalCommands::Get(args) => get(args, output),
         ProposalCommands::Withdraw(args) => withdraw(args),
     }
 }
@@ -131,10 +131,10 @@ struct GetProposalOutput {
     withdrawal_reason: Option<store::WithdrawalReason>,
 }
 
-fn get(args: &GetArgs) -> Result<()> {
+fn get(args: &GetArgs, output: &mut impl Write) -> Result<()> {
     let sessions_dir = store::sessions_dir()?;
     let proposal = get_proposal(&sessions_dir, &args.session_id, args.seq)?;
-    println!("{}", serde_json::to_string_pretty(&proposal)?);
+    writeln!(output, "{}", serde_json::to_string_pretty(&proposal)?)?;
     Ok(())
 }
 
@@ -321,7 +321,9 @@ mod tests {
     use serde_json::Value;
     use tempfile::TempDir;
 
-    use super::{ProposalCommands, add_or_forward, edit_proposal, get_proposal, withdraw_proposal};
+    use super::{
+        ProposalCommands, add_or_forward, edit_proposal, get_proposal, run, withdraw_proposal,
+    };
     use crate::commands::agent::store::{self, ProposalResolution};
 
     #[derive(Parser)]
@@ -850,15 +852,16 @@ mod tests {
     }
 
     #[rstest]
-    fn gets_a_proposal_from_an_explicit_session(sessions_dir: TempDir) {
+    fn writes_the_selected_proposal_as_json(proposal_add_context: ProposalAddContext) {
+        save_test_session(&proposal_add_context.sessions_dir, "session-b");
         let seq = store::add_agent_proposal_in(
-            sessions_dir.path(),
+            &proposal_add_context.sessions_dir,
             "session-b",
             r#"{"title":"Choose a format","summary":"Compare readability","options":[{"label":"Compact","recommended":true},{"label":"Verbose"}]}"#,
         )
         .expect("proposal should save");
         store::write_agent_proposal_answer_at_from(
-            sessions_dir.path(),
+            &proposal_add_context.sessions_dir,
             "session-b",
             seq,
             r#"{"choice":0,"comment":"Use the concise format."}"#,
@@ -868,10 +871,18 @@ mod tests {
         )
         .expect("proposal should be answered");
 
-        let mut actual = serde_json::to_value(
-            get_proposal(sessions_dir.path(), "session-b", seq).expect("proposal should load"),
+        let cli = ProposalCli::try_parse_from(["proposal", "get", "session-b", "1"])
+            .expect("get arguments should parse");
+        let mut output = Vec::new();
+        temp_env::with_vars(
+            [(
+                "XDG_CACHE_HOME",
+                Some(proposal_add_context.cache_home_path.as_str()),
+            )],
+            || run(&cli.command, &mut output),
         )
-        .expect("proposal should serialize");
+        .expect("get command should succeed");
+        let mut actual: Value = serde_json::from_slice(&output).expect("output should be JSON");
         actual["created_at"] = serde_json::json!("created-at");
 
         assert_eq!(
@@ -967,9 +978,159 @@ mod tests {
     }
 
     #[rstest]
-    fn reports_when_a_proposal_does_not_exist(sessions_dir: TempDir) {
-        let actual = get_proposal(sessions_dir.path(), "session-b", 999)
-            .expect_err("missing proposal should return an error");
+    fn gets_an_unresolved_proposal(sessions_dir: TempDir) {
+        let seq = store::add_agent_proposal_in(
+            sessions_dir.path(),
+            "session-b",
+            r#"{"title":"Choose a format","summary":null,"options":[{"label":"Compact"},{"label":"Verbose"}]}"#,
+        )
+        .expect("proposal should save");
+
+        let mut actual = serde_json::to_value(
+            get_proposal(sessions_dir.path(), "session-b", seq).expect("proposal should load"),
+        )
+        .expect("proposal should serialize");
+        actual["created_at"] = serde_json::json!("created-at");
+
+        assert_eq!(
+            actual,
+            serde_json::json!({
+                "session_id": "session-b",
+                "seq": 1,
+                "body": {
+                    "title": "Choose a format",
+                    "summary": null,
+                    "options": [
+                        {
+                            "label": "Compact",
+                            "description": null,
+                            "pros": [],
+                            "cons": [],
+                            "recommended": false
+                        },
+                        {
+                            "label": "Verbose",
+                            "description": null,
+                            "pros": [],
+                            "cons": [],
+                            "recommended": false
+                        }
+                    ]
+                },
+                "answer": null,
+                "created_at": "created-at",
+                "resolved_at": null,
+                "resolution": null,
+                "withdrawal_reason": null
+            }),
+        );
+    }
+
+    #[rstest]
+    fn reads_legacy_proposals_without_migrating_the_database(
+        proposal_add_context: ProposalAddContext,
+    ) {
+        std::fs::create_dir_all(&proposal_add_context.sessions_dir)
+            .expect("sessions directory should be created");
+        let database_path = proposal_add_context.sessions_dir.join("sessions.db");
+        let connection =
+            rusqlite::Connection::open(&database_path).expect("legacy database should be created");
+        connection
+            .execute_batch(
+                "CREATE TABLE agent_proposal (
+                    session_id TEXT NOT NULL,
+                    seq INTEGER NOT NULL,
+                    body TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    answer TEXT,
+                    resolved_at TEXT,
+                    PRIMARY KEY (session_id, seq)
+                );",
+            )
+            .expect("legacy table should be created");
+        connection
+            .execute(
+                "INSERT INTO agent_proposal (session_id, seq, body, created_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![
+                    "session-b",
+                    1,
+                    r#"{"title":"Choose a format","options":[{"label":"Compact"},{"label":"Verbose"}]}"#,
+                    "2026-02-03T04:05:06Z"
+                ],
+            )
+            .expect("legacy proposal should be inserted");
+        drop(connection);
+
+        let cli = ProposalCli::try_parse_from(["proposal", "get", "session-b", "1"])
+            .expect("get arguments should parse");
+        let mut output = Vec::new();
+        temp_env::with_vars(
+            [(
+                "XDG_CACHE_HOME",
+                Some(proposal_add_context.cache_home_path.as_str()),
+            )],
+            || run(&cli.command, &mut output),
+        )
+        .expect("get should support the legacy schema");
+        let actual: Value = serde_json::from_slice(&output).expect("output should be JSON");
+
+        let connection =
+            rusqlite::Connection::open(&database_path).expect("legacy database should reopen");
+        let mut statement = connection
+            .prepare("PRAGMA table_info(agent_proposal)")
+            .expect("legacy schema should be readable");
+        let columns = statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .expect("legacy columns should query")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("legacy columns should load");
+
+        assert_eq!(
+            (actual, columns),
+            (
+                serde_json::json!({
+                    "session_id": "session-b",
+                    "seq": 1,
+                    "body": {
+                        "title": "Choose a format",
+                        "summary": null,
+                        "options": [
+                            {"label": "Compact", "description": null, "pros": [], "cons": [], "recommended": false},
+                            {"label": "Verbose", "description": null, "pros": [], "cons": [], "recommended": false}
+                        ]
+                    },
+                    "answer": null,
+                    "created_at": "2026-02-03T04:05:06Z",
+                    "resolved_at": null,
+                    "resolution": null,
+                    "withdrawal_reason": null
+                }),
+                vec![
+                    "session_id".to_string(),
+                    "seq".to_string(),
+                    "body".to_string(),
+                    "created_at".to_string(),
+                    "answer".to_string(),
+                    "resolved_at".to_string(),
+                ],
+            ),
+        );
+    }
+
+    #[rstest]
+    fn reports_when_a_proposal_does_not_exist(proposal_add_context: ProposalAddContext) {
+        let cli = ProposalCli::try_parse_from(["proposal", "get", "session-b", "999"])
+            .expect("get arguments should parse");
+        let mut output = Vec::new();
+        let actual = temp_env::with_vars(
+            [(
+                "XDG_CACHE_HOME",
+                Some(proposal_add_context.cache_home_path.as_str()),
+            )],
+            || run(&cli.command, &mut output),
+        )
+        .expect_err("missing proposal should return an error");
 
         assert_eq!(actual.to_string(), "proposal not found: session-b:999");
     }

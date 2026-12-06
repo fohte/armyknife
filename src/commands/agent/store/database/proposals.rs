@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::File;
 use std::path::Path;
 
@@ -181,15 +182,37 @@ pub(crate) fn agent_proposal(
                 database_path.display()
             )
         })?;
+    let columns = agent_proposal_columns(&connection)?;
+    if columns.is_empty() {
+        return Ok(None);
+    }
+    let query = format!(
+        "SELECT session_id, seq, body, created_at, {}, {}, {}, {}, {}
+         FROM agent_proposal WHERE session_id = ?1 AND seq = ?2",
+        optional_agent_proposal_column(&columns, "answer"),
+        optional_agent_proposal_column(&columns, "resolved_at"),
+        optional_agent_proposal_column(&columns, "resolution"),
+        optional_agent_proposal_column(&columns, "withdrawal_reason"),
+        optional_agent_proposal_column(&columns, "comment"),
+    );
     let proposal = connection
         .query_row(
-            "SELECT session_id, seq, body, created_at, answer, resolved_at, resolution, withdrawal_reason, comment
-             FROM agent_proposal WHERE session_id = ?1 AND seq = ?2",
+            &query,
             params![session_id, seq],
             stored_agent_proposal_from_row,
         )
         .optional()?;
     proposal.map(decode_agent_proposal).transpose()
+}
+
+fn agent_proposal_columns(connection: &Connection) -> Result<HashSet<String>> {
+    let mut statement = connection.prepare("PRAGMA table_info(agent_proposal)")?;
+    let columns = statement.query_map([], |row| row.get(1))?;
+    Ok(columns.collect::<rusqlite::Result<_>>()?)
+}
+
+fn optional_agent_proposal_column(columns: &HashSet<String>, name: &'static str) -> &'static str {
+    if columns.contains(name) { name } else { "NULL" }
 }
 
 pub(super) fn agent_proposals_from_connection(
