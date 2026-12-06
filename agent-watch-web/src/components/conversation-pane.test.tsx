@@ -19022,10 +19022,12 @@ it('keeps repeated tool summaries attached to their batch when older rows arrive
   ])
 })
 
-it('keeps message rows memoized when linked session metadata changes', () => {
+it('keeps message rows memoized when linked session metadata changes', async () => {
   const message: ChatItem = {
-    type: 'assistant',
-    text: 'The conversation is unchanged.',
+    type: 'peer',
+    direction: 'from',
+    session_id: session.id,
+    content: [],
   }
   const messages = [message]
   const initialSession = {
@@ -19062,60 +19064,71 @@ it('keeps message rows memoized when linked session metadata changes', () => {
   renderMessage.mockClear()
   root = createRoot(container)
 
-  act(() => {
-    root?.render(
-      <ConversationPaneView
-        session={initialSession}
-        sessions={initialSessions}
-        messages={messages}
-        actions={null}
-        loading={false}
-        error={null}
-        onAction={onAction}
-        onSelectSession={onSelectSession}
-        isMobile
-      />,
-    )
-  })
-  act(() => {
-    root?.render(
-      <ConversationPaneView
-        session={refreshedSession}
-        sessions={[refreshedSession]}
-        messages={messages}
-        actions={null}
-        loading={false}
-        error={null}
-        onAction={onAction}
-        onSelectSession={onSelectSession}
-        isMobile
-      />,
-    )
-  })
-  const renderCountAfterUnrelatedRefresh = renderMessage.mock.calls.length
-  act(() => {
-    root?.render(
-      <ConversationPaneView
-        session={priorityChangedSession}
-        sessions={priorityChangedSessions}
-        messages={messages}
-        actions={null}
-        loading={false}
-        error={null}
-        onAction={onAction}
-        onSelectSession={onSelectSession}
-        isMobile
-      />,
-    )
+  const renderPaneWithTargets = (
+    viewSession: Session,
+    linkedSessions: readonly Session[],
+  ) => {
+    act(() => {
+      root?.render(
+        <SessionLinkContextHarness
+          sessions={linkedSessions}
+          onSelectSession={onSelectSession}
+        >
+          <ConversationPaneView
+            session={viewSession}
+            sessions={linkedSessions}
+            messages={messages}
+            actions={null}
+            loading={false}
+            error={null}
+            onAction={onAction}
+            onSelectSession={onSelectSession}
+            isMobile
+          />
+        </SessionLinkContextHarness>,
+      )
+    })
+  }
+  const getActual = () => ({
+    messageRowRenderCount: renderMessage.mock.calls.length,
+    taskReference:
+      document.querySelector('.session-link-card-task-reference')
+        ?.textContent ?? null,
   })
 
+  renderPaneWithTargets(initialSession, initialSessions)
+  const peerLink = requireElement(
+    container.querySelector<HTMLAnchorElement>(
+      '.chat-peer-message-from .session-link-trigger',
+    ),
+  )
+  await act(async () => {
+    await userEvent.hover(peerLink)
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  })
+  const initial = getActual()
+
+  renderPaneWithTargets(refreshedSession, [refreshedSession])
+  const afterUnrelatedRefresh = getActual()
+
+  renderPaneWithTargets(priorityChangedSession, priorityChangedSessions)
+  const afterLinkedTaskMetadataChange = getActual()
+
   const getActual = () => ({
-    afterUnrelatedRefresh: renderCountAfterUnrelatedRefresh,
-    afterLinkedTaskMetadataChange: renderMessage.mock.calls.length,
+    initial,
+    afterUnrelatedRefresh,
+    afterLinkedTaskMetadataChange,
   })
   expect(getActual()).toEqual({
-    afterUnrelatedRefresh: 1,
-    afterLinkedTaskMetadataChange: 1,
+    initial: { messageRowRenderCount: 1, taskReference: 'P1 #17' },
+    afterUnrelatedRefresh: {
+      messageRowRenderCount: 1,
+      taskReference: 'P1 #17',
+    },
+    afterLinkedTaskMetadataChange: {
+      messageRowRenderCount: 1,
+      taskReference: 'P2 #17',
+    },
   })
 })
 
