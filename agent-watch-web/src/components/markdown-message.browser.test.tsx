@@ -104,7 +104,12 @@ function PreviewUpdateHarness() {
       >
         Update preview
       </button>
-      <MarkdownSessionLinksProvider sessions={[session]}>
+      <MarkdownSessionLinksProvider
+        onOpenWebUi={() => undefined}
+        onSelectMessage={() => undefined}
+        onSelectSession={() => undefined}
+        sessions={[session]}
+      >
         <ConversationMessageRow
           actions={null}
           actionsReady
@@ -169,7 +174,7 @@ function getSessionMembershipResult(
   }
 }
 
-it('does not reparse existing Markdown when only a linked session preview changes', async () => {
+it('does not reparse existing Markdown when session previews and link callbacks change', async () => {
   root = createRoot(container)
   act(() => {
     root?.render(<PreviewUpdateHarness />)
@@ -703,32 +708,31 @@ Second item
 it('keeps wide tables inside peer message content', () => {
   container.style.cssText =
     'box-sizing: border-box; display: flex; flex-direction: column; padding: 24px; width: 640px;'
-  const target = {
+  const target: SessionLinkTarget = {
     id: 'linked-session',
     title: 'Build verification',
-    category: 'in_progress' as const,
-    isPaused: false,
     task: null,
     repo: 'example/project',
   }
   root = createRoot(container)
   act(() => {
     root?.render(
-      <PeerMessage
-        message={{
-          type: 'peer',
-          direction: 'from',
-          session_id: target.id,
-          content: [
-            {
-              type: 'text',
-              text: `| Check | Result | Details | Owner | Notes |\n| --- | --- | --- | --- | --- |\n| ${'long-entry-'.repeat(12)} | passed | ${'additional-description-'.repeat(12)} | agent | ${'follow-up-'.repeat(12)} |`,
-            },
-          ],
-        }}
-        onSelectSession={() => undefined}
-        sessions={[target]}
-      />,
+      <MarkdownSessionLinksProvider sessions={[target]}>
+        <PeerMessage
+          message={{
+            type: 'peer',
+            direction: 'from',
+            session_id: target.id,
+            content: [
+              {
+                type: 'text',
+                text: `| Check | Result | Details | Owner | Notes |\n| --- | --- | --- | --- | --- |\n| ${'long-entry-'.repeat(12)} | passed | ${'additional-description-'.repeat(12)} | agent | ${'follow-up-'.repeat(12)} |`,
+              },
+            ],
+          }}
+          onSelectSession={() => undefined}
+        />
+      </MarkdownSessionLinksProvider>,
     )
   })
 

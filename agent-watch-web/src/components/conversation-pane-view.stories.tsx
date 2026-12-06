@@ -1,7 +1,10 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
+import type { ReactNode } from 'react'
 
 import { ConversationPaneView } from '#components/conversation-pane-view'
+import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { SessionStatusPanel } from '#components/session-status-panel'
+import { useSessionLinkTargets } from '#session-link-targets'
 import type { ChatItem, Session, SessionActions } from '#types'
 
 const session: Session = {
@@ -70,6 +73,21 @@ const callbacks = {
   onLater: () => undefined,
 }
 
+function StorySessionLinks({
+  children,
+  sessions,
+}: {
+  children: ReactNode
+  sessions: readonly Session[]
+}) {
+  const targets = useSessionLinkTargets(sessions)
+  return (
+    <MarkdownSessionLinksProvider sessions={targets}>
+      {children}
+    </MarkdownSessionLinksProvider>
+  )
+}
+
 const meta = {
   component: ConversationPaneView,
   args: {
@@ -83,9 +101,11 @@ const meta = {
     ...callbacks,
   },
   decorators: [
-    (Story) => (
+    (Story, context) => (
       <div style={{ width: '100%', height: '900px', display: 'flex' }}>
-        <Story />
+        <StorySessionLinks sessions={context.args.sessions ?? []}>
+          <Story />
+        </StorySessionLinks>
       </div>
     ),
   ],

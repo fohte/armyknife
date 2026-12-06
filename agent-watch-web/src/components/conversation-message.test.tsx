@@ -29,7 +29,6 @@ function renderConversationCardMarkup(
       onSelectSession={() => undefined}
       sessionEngine="claude"
       sessionId="fixture-session"
-      sessions={[]}
     />,
   )
   return markup.replace(/_R_[\da-z]+_/g, 'GENERATED_ID')
