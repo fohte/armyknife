@@ -216,7 +216,9 @@ it('links an existing UUID when its session enters the provider', async () => {
     throw new Error('Expected a session membership update button')
   }
   await userEvent.click(addSessionButton)
-  const sessionLink = container.querySelector('a.session-link-trigger')
+  const sessionLink = container.querySelector<HTMLAnchorElement>(
+    'a.session-link-trigger',
+  )
   if (sessionLink === null) {
     throw new Error('Expected the known UUID to become a session link')
   }
