@@ -154,15 +154,14 @@ pub fn run(args: &HookArgs) -> Result<()> {
         .tool_input
         .as_ref()
         .map(|tool_input| tool_input.raw.clone());
-    let result = process_hook_event(event, input)?;
-    if event == HookEvent::PostToolUse
-        && args.engine == Engine::Codex
-        && let Some(tool_use_id) = tool_use_id.as_deref()
-        && let Err(error) = crate::commands::agent::bg::receipt::acknowledge(
-            &session_id,
-            tool_use_id,
-            transcript_path.as_deref(),
-        )
+    if let Some((session_id, tool_use_id, transcript_path)) = codex_receipt_context(
+        event,
+        args.engine,
+        &session_id,
+        tool_use_id.as_deref(),
+        transcript_path.as_deref(),
+    ) && let Err(error) =
+        crate::commands::agent::bg::receipt::acknowledge(session_id, tool_use_id, transcript_path)
     {
         tracing::warn!(
             event = "agent.bg_auto.receipt_acknowledgement_failed",
@@ -170,6 +169,7 @@ pub fn run(args: &HookArgs) -> Result<()> {
             error = %error,
         );
     }
+    let result = process_hook_event(event, input)?;
     if delegated_question::handle_pre_tool_use(
         event,
         args.engine,
@@ -221,6 +221,19 @@ pub fn run(args: &HookArgs) -> Result<()> {
         marker.as_deref(),
         &mut io::stdout().lock(),
     )
+}
+
+fn codex_receipt_context<'a>(
+    event: HookEvent,
+    engine: Engine,
+    session_id: &'a str,
+    tool_use_id: Option<&'a str>,
+    transcript_path: Option<&'a Path>,
+) -> Option<(&'a str, &'a str, Option<&'a Path>)> {
+    if event != HookEvent::PostToolUse || engine != Engine::Codex {
+        return None;
+    }
+    Some((session_id, tool_use_id?, transcript_path))
 }
 
 fn write_stop_response(
@@ -1906,6 +1919,45 @@ mod tests {
     use chrono::TimeZone;
     use indoc::indoc;
     use rstest::{fixture, rstest};
+
+    #[test]
+    fn codex_post_tool_use_routes_receipt_context() {
+        assert_eq!(
+            codex_receipt_context(
+                HookEvent::PostToolUse,
+                Engine::Codex,
+                "fixture-session",
+                Some("fixture-tool-use"),
+                Some(Path::new("/fixture/rollout.jsonl")),
+            ),
+            Some((
+                "fixture-session",
+                "fixture-tool-use",
+                Some(Path::new("/fixture/rollout.jsonl")),
+            )),
+        );
+    }
+
+    #[rstest]
+    #[case::pre_tool_use(HookEvent::PreToolUse, Engine::Codex, Some("fixture-tool-use"))]
+    #[case::claude_post_tool_use(HookEvent::PostToolUse, Engine::Claude, Some("fixture-tool-use"))]
+    #[case::post_tool_use_without_id(HookEvent::PostToolUse, Engine::Codex, None)]
+    fn only_codex_post_tool_use_with_id_routes_receipt_context(
+        #[case] event: HookEvent,
+        #[case] engine: Engine,
+        #[case] tool_use_id: Option<&str>,
+    ) {
+        assert_eq!(
+            codex_receipt_context(
+                event,
+                engine,
+                "fixture-session",
+                tool_use_id,
+                Some(Path::new("/fixture/rollout.jsonl")),
+            ),
+            None,
+        );
+    }
 
     #[fixture]
     fn pending_deferred_stop() -> (tempfile::TempDir, Session, chrono::DateTime<chrono::Utc>) {
