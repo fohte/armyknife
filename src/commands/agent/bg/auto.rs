@@ -43,6 +43,8 @@ pub struct AutoWorkerArgs {
     pub(super) task_id: String,
     #[arg(long, value_name = "FILE")]
     pub(super) log_file: PathBuf,
+    #[arg(long)]
+    pub(super) tool_use_id: Option<String>,
     #[arg(long, allow_hyphen_values = true)]
     pub(super) command: String,
 }
@@ -56,6 +58,7 @@ pub(super) struct TaskOutput {
     task_id: String,
     directory: PathBuf,
     log_path: PathBuf,
+    tool_use_id: Option<String>,
 }
 
 pub(super) struct WorkerConnection {
@@ -64,20 +67,34 @@ pub(super) struct WorkerConnection {
 }
 
 impl TaskOutput {
-    fn create() -> Result<Self> {
+    fn create(tool_use_id: Option<String>) -> Self {
         let task_id = Uuid::new_v4().to_string();
-        let directory = output::output_dir(&task_id)?;
+        let directory = match output::output_dir(&task_id) {
+            Ok(directory) => directory,
+            Err(error) => {
+                tracing::warn!(
+                    event = "agent.bg_auto.output_directory_create_failed",
+                    task = %task_id,
+                    error = %error,
+                );
+                output::output_dir_path(&task_id)
+            }
+        };
         let log_path = directory.join(format!("{task_id}.log"));
         if let Err(error) = output::create_output_file(&log_path) {
-            let _ = fs::remove_dir_all(&directory);
-            return Err(error)
-                .with_context(|| format!("failed to create log file: {}", log_path.display()));
+            tracing::warn!(
+                event = "agent.bg_auto.output_file_create_failed",
+                task = %task_id,
+                path = %log_path.display(),
+                error = %error,
+            );
         }
-        Ok(Self {
+        Self {
             task_id,
             directory,
             log_path,
-        })
+            tool_use_id,
+        }
     }
 
     fn discard(self) {
@@ -102,13 +119,19 @@ pub fn run(args: &AutoArgs) -> Result<i32> {
         |task_id| bg_tasks::try_pending_task(&session_id, task_id),
         &mut io::stdout(),
         || {
-            let output = match TaskOutput::create() {
-                Ok(output) => output,
-                Err(error) => {
-                    tracing::warn!(event = "agent.bg_auto.output_setup_failed", error = %error);
-                    return run_foreground(&args.command);
-                }
-            };
+            let tool_use_id = std::env::var("ARMYKNIFE_TOOL_USE_ID")
+                .ok()
+                .filter(|tool_use_id| !tool_use_id.is_empty());
+            let output = TaskOutput::create(tool_use_id);
+            if let Some(tool_use_id) = output.tool_use_id.as_deref()
+                && let Err(error) = super::receipt::register(&session_id, tool_use_id)
+            {
+                tracing::warn!(
+                    event = "agent.bg_auto.receipt_registration_failed",
+                    session = %session_id,
+                    error = %error,
+                );
+            }
             run_with_worker(
                 &session_id,
                 &args.command,
@@ -143,6 +166,7 @@ fn run_foreground(shell_command: &str) -> Result<i32> {
     let status = command::new("/bin/sh")
         .arg("-c")
         .arg(shell_command)
+        .env_remove("ARMYKNIFE_TOOL_USE_ID")
         .status()
         .context("failed to run shell command")?;
     Ok(exit_code(status))
@@ -154,7 +178,7 @@ fn launch_worker(
     output: &TaskOutput,
 ) -> Result<WorkerConnection> {
     let executable = std::env::current_exe().context("failed to resolve armyknife executable")?;
-    let args = [
+    let mut args = vec![
         OsString::from("agent"),
         OsString::from("bg"),
         OsString::from("auto-worker"),
@@ -167,6 +191,10 @@ fn launch_worker(
         OsString::from("--command"),
         OsString::from(shell_command),
     ];
+    if let Some(tool_use_id) = output.tool_use_id.as_deref() {
+        args.push(OsString::from("--tool-use-id"));
+        args.push(OsString::from(tool_use_id));
+    }
     let mut child = process::spawn_detached_with_piped_stdio(executable, args)
         .context("failed to start detached shell command worker")?;
     let control = child
@@ -200,6 +228,7 @@ pub(super) fn run_with_worker(
         Ok(worker) => worker,
         Err(error) => {
             tracing::warn!(event = "agent.bg_auto.worker_start_failed", error = %format!("{error:#}"));
+            clear_receipt(session_id, &output);
             output.discard();
             return run_foreground(shell_command);
         }
@@ -246,13 +275,16 @@ pub(super) fn run_with_worker(
                     session = %session_id,
                 );
                 drop(worker.control);
+                clear_receipt(session_id, &output);
                 output.discard();
                 return run_foreground(shell_command);
             }
             if finish_sent && let Some(code) = exit_code {
                 write_chunks(&chunks, stdout, stderr)?;
                 write_output(stderr, INCOMPLETE_OUTPUT_NOTICE)?;
-                output.discard();
+                if output.tool_use_id.is_none() {
+                    output.discard();
+                }
                 return Ok(code);
             }
             output.discard();
@@ -270,6 +302,7 @@ pub(super) fn run_with_worker(
                     reason = %reason,
                 );
                 drop(worker.control);
+                clear_receipt(session_id, &output);
                 output.discard();
                 return run_foreground(shell_command);
             }
@@ -291,6 +324,7 @@ pub(super) fn run_with_worker(
                 tracing::trace!(event = "agent.bg_auto.command_exited", code);
             }
             WorkerMessage::HandoffAccepted { command_pid } => {
+                clear_receipt(session_id, &output);
                 log_handoff_output("command output", write_chunks(&chunks, stdout, stderr));
                 let notice = handoff_notice(command_pid, &output.log_path);
                 log_handoff_output("handoff notice", write_output(stderr, notice.as_bytes()));
@@ -315,7 +349,9 @@ pub(super) fn run_with_worker(
                 if output_incomplete {
                     write_output(stderr, INCOMPLETE_OUTPUT_NOTICE)?;
                 }
-                output.discard();
+                if output.tool_use_id.is_none() {
+                    output.discard();
+                }
                 return Ok(code);
             }
             WorkerMessage::ReadError { stream, message } => {
@@ -325,6 +361,12 @@ pub(super) fn run_with_worker(
                 write_output(stderr, notice.as_bytes())?;
             }
         }
+    }
+}
+
+fn clear_receipt(session_id: &str, output: &TaskOutput) {
+    if let Some(tool_use_id) = output.tool_use_id.as_deref() {
+        super::receipt::clear(session_id, tool_use_id);
     }
 }
 
@@ -466,6 +508,7 @@ mod tests {
             directory: std::env::temp_dir().join(format!("armyknife-agent-bg-{task_id}")),
             task_id,
             log_path: PathBuf::from("/fixture/combined.log"),
+            tool_use_id: None,
         }
     }
 
@@ -521,6 +564,46 @@ mod tests {
                 vec![2]
             ),
         );
+    }
+
+    #[test]
+    fn auto_command_keeps_short_command_log_until_receipt_is_resolved() {
+        let directory = tempfile::tempdir().expect("output directory is available");
+        let output = TaskOutput {
+            task_id: Uuid::new_v4().to_string(),
+            directory: directory.path().to_path_buf(),
+            log_path: directory.path().join("combined.log"),
+            tool_use_id: Some("tool-call".to_owned()),
+        };
+        let sent = SharedWriter::default();
+        let control = sent.clone();
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let code = run_with_worker(
+            "fixture-session",
+            "fixture command",
+            output,
+            move |_, _, _| {
+                Ok(worker_connection(
+                    vec![
+                        WorkerMessage::Started,
+                        WorkerMessage::Exited {
+                            code: 0,
+                            elapsed: Duration::from_secs(2),
+                        },
+                        WorkerMessage::ForegroundResult {
+                            code: 0,
+                            output_incomplete: false,
+                        },
+                    ],
+                    control,
+                ))
+            },
+            |_| Ok(99),
+            (&mut stdout, &mut stderr),
+        )
+        .expect("short command result returns immediately");
+
+        assert_eq!((code, directory.path().exists()), (0, true));
     }
 
     #[test]

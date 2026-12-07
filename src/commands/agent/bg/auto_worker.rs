@@ -33,6 +33,10 @@ impl WorkerEffects for ProductionEffects {
         window_status::sync_window_status_for_session(&args.session);
         notify_completion(args, code, log_incomplete);
     }
+
+    fn wait_for_receipt(&mut self, args: &AutoWorkerArgs, tool_use_id: &str) -> bool {
+        super::receipt::wait(&args.session, tool_use_id, super::receipt::WAIT_TIMEOUT)
+    }
 }
 
 pub fn run(args: &AutoWorkerArgs) -> Result<()> {
@@ -57,6 +61,7 @@ pub fn run(args: &AutoWorkerArgs) -> Result<()> {
     command
         .arg("-c")
         .arg(&args.command)
+        .env_remove("ARMYKNIFE_TOOL_USE_ID")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -277,6 +282,7 @@ mod tests {
             session: "fixture-session".to_owned(),
             task_id: "fixture-task".to_owned(),
             log_file: log_file.clone(),
+            tool_use_id: None,
             command: "fixture command".to_owned(),
         };
         let log_path = strip_angle_brackets(&format!("{log_file:?}"));

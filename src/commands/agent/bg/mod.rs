@@ -1,6 +1,7 @@
 mod auto;
 mod auto_worker;
 mod output;
+pub(crate) mod receipt;
 mod redelivery;
 mod reminder;
 mod reminder_hook;
