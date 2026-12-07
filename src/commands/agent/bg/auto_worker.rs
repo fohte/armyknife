@@ -7,8 +7,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use indoc::formatdoc;
-
 mod supervisor;
 
 use super::super::{bg_tasks, window_status};
@@ -19,7 +17,7 @@ use super::{auto, output, worker};
 use crate::commands::agent::bg::undelivered;
 use crate::commands::agent::bg::worker_record::{WorkerRecord, WorkerRecordData};
 use crate::commands::agent::peer::notify;
-use crate::shared::{command, sanitize::strip_angle_brackets};
+use crate::shared::command;
 use supervisor::{Event, WorkerEffects};
 
 struct ProductionEffects {
@@ -81,7 +79,7 @@ pub fn run(args: &AutoWorkerArgs) -> Result<()> {
         &args.session,
         &WorkerRecordData::Auto {
             task_id: args.task_id.clone(),
-            command: args.command.clone(),
+            command: "Shell command".to_owned(),
             log_file: args.log_file.clone(),
         },
     ) {
@@ -327,31 +325,29 @@ fn notify_completion(args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]
 }
 
 fn completion_message(args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]) -> String {
-    let task_id = strip_angle_brackets(&args.task_id);
-    let command = strip_angle_brackets(&format!("{:?}", args.command));
-    let log_path = strip_angle_brackets(&format!("{:?}", args.log_file));
     let log_note = if log_incomplete.is_empty() {
         String::new()
     } else {
         format!("\n- Log warning: {}", log_incomplete.join(", "))
     };
-    let log_tail = output::completion_tail("Combined log", &args.log_file);
-    formatdoc! {"
-        <background-task-complete>
-        - Task ID: {task_id}
-        - Command: {command}
-        - Exit code: {code}
-        - Combined log: {log_path}{log_note}
-        {log_tail}
-        </background-task-complete>"
-    }
+    super::completion::auto(
+        &args.task_id,
+        &format!("{:?}", args.command),
+        &code.to_string(),
+        &args.log_file,
+        &log_note,
+        false,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
 
+    use indoc::formatdoc;
+
     use super::*;
+    use crate::shared::sanitize::strip_angle_brackets;
 
     #[test]
     fn completion_message_includes_combined_log_tail() {

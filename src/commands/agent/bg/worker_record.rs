@@ -5,12 +5,11 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use anyhow::{Context, Result};
-use indoc::formatdoc;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{bg_storage, output};
-use crate::shared::{cache, sanitize::strip_angle_brackets};
+use super::bg_storage;
+use crate::shared::cache;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) enum WorkerRecordData {
@@ -40,47 +39,27 @@ impl WorkerRecordData {
                 task_id,
                 command,
                 log_file,
-            } => {
-                let task_id = strip_angle_brackets(task_id);
-                let command = strip_angle_brackets(&format!("{command:?}"));
-                let log_path = strip_angle_brackets(&format!("{log_file:?}"));
-                let log_tail = output::completion_tail("Combined log", log_file);
-                formatdoc! {"
-                    <background-task-complete>
-                    - Task ID: {task_id}
-                    - Command: {command}
-                    - Exit code: unavailable (worker terminated before reporting completion)
-                    - The command may still be running.
-                    - Combined log: {log_path}
-                    {log_tail}
-                    </background-task-complete>"
-                }
-            }
+            } => super::completion::auto(
+                task_id,
+                &format!("{command:?}"),
+                "unavailable (worker terminated before reporting completion)",
+                log_file,
+                "",
+                true,
+            ),
             Self::Run {
                 task_id,
                 command,
                 stdout_file,
                 stderr_file,
-            } => {
-                let task_id = strip_angle_brackets(task_id);
-                let command = strip_angle_brackets(&format!("{command:?}"));
-                let stdout = strip_angle_brackets(&format!("{stdout_file:?}"));
-                let stderr = strip_angle_brackets(&format!("{stderr_file:?}"));
-                let stdout_tail = output::completion_tail("stdout", stdout_file);
-                let stderr_tail = output::completion_tail("stderr", stderr_file);
-                formatdoc! {"
-                    <background-task-complete>
-                    - Task ID: {task_id}
-                    - Command argv: {command}
-                    - Exit code: unavailable (worker terminated before reporting completion)
-                    - The command may still be running.
-                    - stdout: {stdout}
-                    - stderr: {stderr}
-                    {stdout_tail}
-                    {stderr_tail}
-                    </background-task-complete>"
-                }
-            }
+            } => super::completion::run(
+                task_id,
+                &format!("{command:?}"),
+                "unavailable (worker terminated before reporting completion)",
+                stdout_file,
+                stderr_file,
+                true,
+            ),
         }
     }
 }
@@ -222,7 +201,7 @@ pub(super) fn recover_in(
             Ok(data) => data,
             Err(error) => {
                 tracing::warn!(
-                    event = "agent.bg_run.worker_record_read_failed",
+                    event = "agent.bg_worker.worker_record_read_failed",
                     path = %path.display(),
                     error = %error,
                 );
@@ -235,7 +214,7 @@ pub(super) fn recover_in(
         }
         if let Err(error) = recover(&data) {
             tracing::warn!(
-                event = "agent.bg_run.killed_worker_recovery_failed",
+                event = "agent.bg_worker.killed_worker_recovery_failed",
                 session = %session_id,
                 task = %data.task_id(),
                 error = %format!("{error:#}"),
@@ -244,7 +223,7 @@ pub(super) fn recover_in(
         }
         if let Err(error) = remove_record(&path) {
             tracing::warn!(
-                event = "agent.bg_run.worker_record_clear_failed",
+                event = "agent.bg_worker.worker_record_clear_failed",
                 session = %session_id,
                 task = %data.task_id(),
                 error = %format!("{error:#}"),
@@ -271,10 +250,12 @@ mod tests {
     use std::fs;
     use std::time::Duration;
 
-    use rstest::rstest;
+    use indoc::formatdoc;
+    use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
     use super::*;
+    use crate::shared::sanitize::strip_angle_brackets;
 
     const SESSION_ID: &str = "fixture-session";
     const TASK_ID: &str = "a1b2c3d4-e5f6-4789-8abc-def012345678";
@@ -288,7 +269,8 @@ mod tests {
         RunDuringCommand,
     }
 
-    fn root() -> (TempDir, PathBuf) {
+    #[fixture]
+    fn temp_storage() -> (TempDir, PathBuf) {
         let directory = tempfile::tempdir().expect("temporary directory should be created");
         let root = directory.path().join("records");
         (directory, root)
@@ -304,12 +286,28 @@ mod tests {
 
     fn data_for_crash_point(point: CrashPoint) -> WorkerRecordData {
         match point {
-            CrashPoint::AutoBeforeHandoff
-            | CrashPoint::AutoAfterHandoff
-            | CrashPoint::AutoWaitingForReceipt
-            | CrashPoint::AutoAfterMarkerClear => auto_data(),
-            CrashPoint::RunDuringCommand => WorkerRecordData::Run {
+            CrashPoint::AutoBeforeHandoff => WorkerRecordData::Auto {
                 task_id: TASK_ID.to_owned(),
+                command: "fixture before handoff".to_owned(),
+                log_file: PathBuf::from("/fixture/before-handoff.log"),
+            },
+            CrashPoint::AutoAfterHandoff => WorkerRecordData::Auto {
+                task_id: "b2c3d4e5-f607-489a-bcde-f0123456789a".to_owned(),
+                command: "fixture after handoff".to_owned(),
+                log_file: PathBuf::from("/fixture/after-handoff.log"),
+            },
+            CrashPoint::AutoWaitingForReceipt => WorkerRecordData::Auto {
+                task_id: "c3d4e5f6-0718-49ab-cdef-0123456789ab".to_owned(),
+                command: "fixture waiting for receipt".to_owned(),
+                log_file: PathBuf::from("/fixture/waiting-for-receipt.log"),
+            },
+            CrashPoint::AutoAfterMarkerClear => WorkerRecordData::Auto {
+                task_id: "d4e5f607-1829-4abc-def0-123456789abc".to_owned(),
+                command: "fixture after marker clear".to_owned(),
+                log_file: PathBuf::from("/fixture/after-marker-clear.log"),
+            },
+            CrashPoint::RunDuringCommand => WorkerRecordData::Run {
+                task_id: "e5f60718-293a-4bcd-ef01-23456789abcd".to_owned(),
                 command: vec!["fixture-command".to_owned()],
                 stdout_file: PathBuf::from("/fixture/stdout.log"),
                 stderr_file: PathBuf::from("/fixture/stderr.log"),
@@ -317,9 +315,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn active_worker_record_is_not_recovered() {
-        let (_directory, root) = root();
+    #[rstest]
+    fn active_worker_record_is_not_recovered(temp_storage: (TempDir, PathBuf)) {
+        let (_directory, root) = temp_storage;
         let record = create_in(&root, SESSION_ID, &auto_data()).expect("record should be created");
         let mut recovered = Vec::new();
 
@@ -333,9 +331,9 @@ mod tests {
         drop(record);
     }
 
-    #[test]
-    fn unlocked_worker_record_is_recovered_and_removed() {
-        let (_directory, root) = root();
+    #[rstest]
+    fn unlocked_worker_record_is_recovered_and_removed(temp_storage: (TempDir, PathBuf)) {
+        let (_directory, root) = temp_storage;
         let record = create_in(&root, SESSION_ID, &auto_data()).expect("record should be created");
         let record_path = record.path.clone();
         drop(record);
@@ -359,8 +357,11 @@ mod tests {
     #[case::auto_waiting_for_receipt(CrashPoint::AutoWaitingForReceipt)]
     #[case::auto_after_marker_clear(CrashPoint::AutoAfterMarkerClear)]
     #[case::run_during_command(CrashPoint::RunDuringCommand)]
-    fn recovers_worker_death_at_each_notification_gap(#[case] point: CrashPoint) {
-        let (_directory, root) = root();
+    fn recovers_worker_death_at_each_notification_gap(
+        temp_storage: (TempDir, PathBuf),
+        #[case] point: CrashPoint,
+    ) {
+        let (_directory, root) = temp_storage;
         let data = data_for_crash_point(point);
         let record = create_in(&root, SESSION_ID, &data).expect("record should be created");
         let record_path = record.path.clone();
@@ -377,15 +378,17 @@ mod tests {
             (found, recovered, record_path.exists()),
             (
                 true,
-                vec![(point, TASK_ID.to_owned(), data.completion_message())],
+                vec![(point, data.task_id().to_owned(), data.completion_message())],
                 false,
             ),
         );
     }
 
-    #[test]
-    fn dry_run_reports_an_orphan_without_recovering_or_removing_it() {
-        let (_directory, root) = root();
+    #[rstest]
+    fn dry_run_reports_an_orphan_without_recovering_or_removing_it(
+        temp_storage: (TempDir, PathBuf),
+    ) {
+        let (_directory, root) = temp_storage;
         let record = create_in(&root, SESSION_ID, &auto_data()).expect("record should be created");
         let record_path = record.path.clone();
         drop(record);
@@ -403,9 +406,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn ignores_records_older_than_the_cutoff() {
-        let (_directory, root) = root();
+    #[rstest]
+    fn ignores_records_older_than_the_cutoff(temp_storage: (TempDir, PathBuf)) {
+        let (_directory, root) = temp_storage;
         let record = create_in(&root, SESSION_ID, &auto_data()).expect("record should be created");
         let record_path = record.path.clone();
         drop(record);
@@ -430,9 +433,9 @@ mod tests {
         assert!(!found);
     }
 
-    #[test]
-    fn failed_recovery_keeps_the_record_for_a_later_attempt() {
-        let (_directory, root) = root();
+    #[rstest]
+    fn failed_recovery_keeps_the_record_for_a_later_attempt(temp_storage: (TempDir, PathBuf)) {
+        let (_directory, root) = temp_storage;
         let record = create_in(&root, SESSION_ID, &auto_data()).expect("record should be created");
         let record_path = record.path.clone();
         drop(record);
@@ -450,9 +453,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn ignores_a_record_unlinked_while_waiting_for_its_lock() {
-        let (_directory, root) = root();
+    #[rstest]
+    fn ignores_a_record_unlinked_while_waiting_for_its_lock(temp_storage: (TempDir, PathBuf)) {
+        let (_directory, root) = temp_storage;
         let record = create_in(&root, SESSION_ID, &auto_data()).expect("record should be created");
         let path = record.path.clone();
         let stale_handle = OpenOptions::new()
@@ -465,9 +468,9 @@ mod tests {
         assert!(!same_file(&path, &stale_handle).expect("record identity should be checked"));
     }
 
-    #[test]
-    fn auto_completion_notice_reports_unknown_exit_and_log_tail() {
-        let (_directory, root) = root();
+    #[rstest]
+    fn auto_completion_notice_reports_unknown_exit_and_log_tail(temp_storage: (TempDir, PathBuf)) {
+        let (_directory, root) = temp_storage;
         let log_file = root.join("combined.log");
         fs::create_dir_all(&root).expect("test directory should be created");
         fs::write(&log_file, "fixture output").expect("log should be written");
@@ -497,9 +500,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn run_completion_notice_reports_unknown_exit_and_both_log_tails() {
-        let (_directory, root) = root();
+    #[rstest]
+    fn run_completion_notice_reports_unknown_exit_and_both_log_tails(
+        temp_storage: (TempDir, PathBuf),
+    ) {
+        let (_directory, root) = temp_storage;
         fs::create_dir_all(&root).expect("test directory should be created");
         let stdout_file = root.join("stdout.log");
         let stderr_file = root.join("stderr.log");

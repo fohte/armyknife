@@ -23,7 +23,7 @@ pub(super) fn spawn_if_pending(session_id: &str) {
         super::recover_orphaned_workers(session_id, std::time::SystemTime::UNIX_EPOCH, false)
     {
         tracing::warn!(
-            event = "agent.bg_run.killed_worker_scan_failed",
+            event = "agent.bg_worker.killed_worker_scan_failed",
             session = %session_id,
             error = %format!("{error:#}"),
         );

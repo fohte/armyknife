@@ -59,11 +59,13 @@ pub fn run(args: &RunDetachedArgs) -> Result<()> {
         &args.session,
         &WorkerRecordData::Run {
             task_id: args.task_id.clone(),
-            command: args
-                .command
-                .iter()
-                .map(|argument| argument.to_string_lossy().into_owned())
-                .collect(),
+            command: bg_tasks::redact_command_arguments(
+                &args
+                    .command
+                    .iter()
+                    .map(|argument| argument.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>(),
+            ),
             stdout_file: args.stdout_file.clone(),
             stderr_file: args.stderr_file.clone(),
         },
@@ -323,25 +325,14 @@ fn completion_message(
     status: Option<&ExitStatus>,
     execution_error: Option<&str>,
 ) -> String {
-    let task_id = strip_angle_brackets(&args.task_id);
-    let command = strip_angle_brackets(&format!("{:?}", args.command));
-    let exit = strip_angle_brackets(&exit_description(status, execution_error));
-    let stdout = strip_angle_brackets(&format!("{:?}", args.stdout_file));
-    let stderr = strip_angle_brackets(&format!("{:?}", args.stderr_file));
-    let stdout_tail = output::completion_tail("stdout", &args.stdout_file);
-    let stderr_tail = output::completion_tail("stderr", &args.stderr_file);
-
-    formatdoc! {"
-        <background-task-complete>
-        - Task ID: {task_id}
-        - Command argv: {command}
-        - Exit code: {exit}
-        - stdout: {stdout}
-        - stderr: {stderr}
-        {stdout_tail}
-        {stderr_tail}
-        </background-task-complete>"
-    }
+    super::completion::run(
+        &args.task_id,
+        &format!("{:?}", args.command),
+        &exit_description(status, execution_error),
+        &args.stdout_file,
+        &args.stderr_file,
+        false,
+    )
 }
 
 fn reminder_message(args: &RunDetachedArgs, message: &str) -> String {

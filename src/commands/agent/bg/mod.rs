@@ -1,5 +1,6 @@
 mod auto;
 mod auto_worker;
+mod completion;
 mod output;
 pub(crate) mod receipt;
 mod redelivery;
@@ -93,32 +94,55 @@ pub(crate) fn recover_orphaned_workers(
     since: SystemTime,
     dry_run: bool,
 ) -> Result<bool> {
-    let sessions_dir = super::store::sessions_dir()?;
-    let Some(session) = super::store::load_session_from(&sessions_dir, session_id)? else {
-        return Ok(false);
-    };
-    if session.status == super::types::SessionStatus::Ended {
-        return Ok(false);
-    }
     let root = worker_record::root_dir()?;
-    worker_record::recover_in(&root, session_id, since, dry_run, |record| {
-        let Some(session) = super::store::load_session_from(&sessions_dir, session_id)? else {
-            return Ok(());
+    let mut session_is_active = None;
+    let mut marker_cleared = false;
+    let found = worker_record::recover_in(&root, session_id, since, dry_run, |record| {
+        let is_active = match session_is_active {
+            Some(is_active) => is_active,
+            None => {
+                let is_active = super::store::load_session(session_id)?
+                    .is_some_and(|session| session.status != super::types::SessionStatus::Ended);
+                session_is_active = Some(is_active);
+                is_active
+            }
         };
-        if session.status == super::types::SessionStatus::Ended {
+        if !is_active {
             return Ok(());
         }
         let already_saved = undelivered::has_task(session_id, record.task_id())?;
-        let message = record.completion_message();
-        if !super::bg_tasks::command_is_alive(session_id, record.task_id())? {
-            super::bg_tasks::clear(session_id, record.task_id())?;
-            super::window_status::sync_window_status_for_session(session_id);
-        }
-        if !already_saved {
-            undelivered::save(session_id, record.task_id(), &message)?;
-        }
+        marker_cleared |= recover_record(
+            session_id,
+            record,
+            already_saved,
+            super::bg_tasks::command_is_alive(session_id, record.task_id())?,
+            || super::bg_tasks::clear(session_id, record.task_id()),
+            undelivered::save,
+        )?;
         Ok(())
-    })
+    })?;
+    if marker_cleared {
+        super::window_status::sync_window_status_for_session(session_id);
+    }
+    Ok(found)
+}
+
+fn recover_record(
+    session_id: &str,
+    record: &worker_record::WorkerRecordData,
+    already_saved: bool,
+    command_is_alive: bool,
+    clear_marker: impl FnOnce() -> Result<()>,
+    save: impl FnOnce(&str, &str, &str) -> Result<()>,
+) -> Result<bool> {
+    let marker_cleared = !command_is_alive;
+    if marker_cleared {
+        clear_marker()?;
+    }
+    if !already_saved {
+        save(session_id, record.task_id(), &record.completion_message())?;
+    }
+    Ok(marker_cleared)
 }
 
 /// Saves a message that is not tied to a background task for the same retries
@@ -138,5 +162,90 @@ pub(super) fn save_undelivered(
         )
     } else {
         undelivered::save(session_id, &task_id, message)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use rstest::rstest;
+
+    use super::*;
+
+    #[test]
+    fn preserves_a_saved_completion_while_clearing_a_dead_command_marker() {
+        let record = worker_record::WorkerRecordData::Auto {
+            task_id: "a1b2c3d4-e5f6-4789-8abc-def012345678".to_owned(),
+            command: "fixture command".to_owned(),
+            log_file: PathBuf::from("/fixture/combined.log"),
+        };
+        let mut saved_message = "normal completion".to_owned();
+        let mut marker_clear_count = 0;
+        let mut save_count = 0;
+
+        let result = recover_record(
+            "fixture-session",
+            &record,
+            true,
+            false,
+            || {
+                marker_clear_count += 1;
+                Ok(())
+            },
+            |_, _, message| {
+                save_count += 1;
+                saved_message = message.to_owned();
+                Ok(())
+            },
+        );
+
+        assert_eq!(
+            (
+                result.expect("record recovery should succeed"),
+                saved_message,
+                marker_clear_count,
+                save_count,
+            ),
+            (true, "normal completion".to_owned(), 1, 0),
+        );
+    }
+
+    #[rstest]
+    #[case::dead_command(false, true, vec!["marker-cleared", "notice-saved"])]
+    #[case::live_command(true, false, vec!["notice-saved"])]
+    fn clears_only_a_dead_command_marker_before_saving(
+        #[case] command_is_alive: bool,
+        #[case] expected_marker_cleared: bool,
+        #[case] expected_events: Vec<&str>,
+    ) {
+        let record = worker_record::WorkerRecordData::Run {
+            task_id: "a1b2c3d4-e5f6-4789-8abc-def012345678".to_owned(),
+            command: vec!["fixture-command".to_owned()],
+            stdout_file: PathBuf::from("/fixture/stdout.log"),
+            stderr_file: PathBuf::from("/fixture/stderr.log"),
+        };
+        let mut events = Vec::new();
+
+        let marker_cleared = recover_record(
+            "fixture-session",
+            &record,
+            false,
+            command_is_alive,
+            || {
+                events.push("marker-cleared");
+                Ok(())
+            },
+            |_, _, _| {
+                events.push("notice-saved");
+                Ok(())
+            },
+        )
+        .expect("record recovery should succeed");
+
+        assert_eq!(
+            (marker_cleared, events),
+            (expected_marker_cleared, expected_events),
+        );
     }
 }

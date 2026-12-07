@@ -137,7 +137,18 @@ pub(crate) fn command_is_alive(session_id: &str, task_id: &str) -> Result<bool> 
     };
     let record: TaskRecord = serde_json::from_str(&content)
         .with_context(|| format!("failed to parse {}", marker.display()))?;
-    Ok(record.command_pid.is_some_and(process::is_process_alive))
+    // The worker records the pid just after spawn, so a missing pid is inconclusive.
+    Ok(command_pid_is_alive(
+        record.command_pid,
+        process::is_process_alive,
+    ))
+}
+
+fn command_pid_is_alive(
+    command_pid: Option<u32>,
+    is_process_alive: impl FnOnce(u32) -> bool,
+) -> bool {
+    command_pid.is_none_or(is_process_alive)
 }
 
 fn pending_tasks_in(tasks_root: &Path, session_id: &str) -> Result<(Vec<PendingTask>, bool)> {
@@ -340,12 +351,32 @@ mod tests {
     use std::path::PathBuf;
 
     use chrono::{DateTime, Utc};
+    use rstest::rstest;
     use serde_json::json;
     use tempfile::TempDir;
 
     use super::super::registry::marker_path;
-    use super::{PendingTask, pending_marker_sessions_in, pending_tasks_in, try_pending_task_in};
+    use super::{
+        PendingTask, command_pid_is_alive, pending_marker_sessions_in, pending_tasks_in,
+        try_pending_task_in,
+    };
     use crate::shared::hex;
+
+    #[rstest]
+    #[case::missing_pid_is_inconclusive(None, false, true)]
+    #[case::live_command_is_tracked(Some(42), true, true)]
+    #[case::exited_command_is_not_tracked(Some(42), false, false)]
+    fn missing_command_pid_does_not_prove_the_command_exited(
+        #[case] command_pid: Option<u32>,
+        #[case] process_alive: bool,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(
+            command_pid_is_alive(command_pid, |_| process_alive),
+            expected,
+        );
+    }
+
     #[test]
     fn pending_task_lookup_skips_a_busy_registry_lock() {
         let tasks_root = TempDir::new().expect("task registry directory should be created");
