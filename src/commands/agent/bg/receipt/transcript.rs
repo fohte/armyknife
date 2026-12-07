@@ -411,7 +411,8 @@ mod tests {
         {"timestamp":"2099-01-01T00:00:01.000Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"exec-fixture-previous","name":"exec"}}
         {"timestamp":"2099-01-01T00:00:02.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"exec-fixture-previous","output":"Script running with cell ID old:cell"}}
         {"timestamp":"2099-01-01T00:00:03.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-fixture-a"}}
-        {"timestamp":"2099-01-01T00:00:04.000Z","type":"response_item","payload":{"type":"message","content":"current turn"}}
+        {"timestamp":"2099-01-01T00:00:04.000Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"exec-fixture-a","name":"exec"}}
+        {"timestamp":"2099-01-01T00:00:05.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"exec-fixture-a","output":"completed command output"}}
     "#}, "turn-fixture-a", false)]
     #[case::unrelated_later_turn_cell_does_not_poison_target(indoc! {r#"
         {"timestamp":"2099-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-fixture-a"}}
