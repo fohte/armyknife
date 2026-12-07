@@ -8,6 +8,6 @@ pub(crate) use pending::{
 };
 pub(crate) use redaction::redact_command_arguments;
 pub(crate) use registry::{
-    clear_best_effort, register, register_with_command_pid, set_command_pid, set_worker_pid,
+    clear, clear_best_effort, register, register_with_command_pid, set_command_pid, set_worker_pid,
     tasks_dir,
 };

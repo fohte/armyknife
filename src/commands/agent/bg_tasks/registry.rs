@@ -24,6 +24,13 @@ pub(super) struct TaskRecord {
     pub(super) started_at: Option<DateTime<Utc>>,
 }
 
+struct TaskRegistration<'a> {
+    description: &'a str,
+    command: &'a [String],
+    stdout_path: &'a Path,
+    command_pid: Option<u32>,
+}
+
 pub(crate) fn tasks_dir() -> Result<PathBuf> {
     let base_dir = cache::base_dir().context("Unable to determine cache directory")?;
     Ok(tasks_dir_in(&base_dir))
@@ -62,19 +69,16 @@ pub(crate) fn register_with_command_pid(
 ) -> Result<()> {
     let tasks_root = tasks_dir()?;
     let sessions_dir = store::sessions_dir()?;
-    register_if_active_in(
-        &tasks_root,
-        session_id,
-        task_id,
+    let registration = TaskRegistration {
         description,
         command,
         stdout_path,
         command_pid,
-        || {
-            Ok(store::load_session_from(&sessions_dir, session_id)?
-                .is_some_and(|session| session.status == super::super::types::SessionStatus::Ended))
-        },
-    )?;
+    };
+    register_if_active_in(&tasks_root, session_id, task_id, &registration, || {
+        Ok(store::load_session_from(&sessions_dir, session_id)?
+            .is_some_and(|session| session.status == super::super::types::SessionStatus::Ended))
+    })?;
     if let Err(error) = store::touch_session(session_id) {
         let _ = clear_in(&tasks_root, session_id, task_id);
         return Err(error).context("failed to refresh session after registering background task");
@@ -86,10 +90,7 @@ fn register_if_active_in(
     tasks_root: &Path,
     session_id: &str,
     task_id: &str,
-    description: &str,
-    command: &[String],
-    stdout_path: &Path,
-    command_pid: Option<u32>,
+    registration: &TaskRegistration<'_>,
     is_ended: impl FnOnce() -> Result<bool>,
 ) -> Result<()> {
     with_registry_lock(tasks_root, || {
@@ -97,15 +98,7 @@ fn register_if_active_in(
         if is_ended()? {
             anyhow::bail!("session {session_id} has ended");
         }
-        register_locked(
-            tasks_root,
-            session_id,
-            task_id,
-            description,
-            command,
-            stdout_path,
-            command_pid,
-        )
+        register_locked(tasks_root, session_id, task_id, registration)
     })
 }
 
@@ -113,10 +106,7 @@ fn register_locked(
     tasks_root: &Path,
     session_id: &str,
     task_id: &str,
-    description: &str,
-    command: &[String],
-    stdout_path: &Path,
-    command_pid: Option<u32>,
+    registration: &TaskRegistration<'_>,
 ) -> Result<()> {
     let marker = marker_path(tasks_root, session_id, task_id)?;
     let dir = marker
@@ -140,10 +130,10 @@ fn register_locked(
         &TaskRecord {
             parent_pid: Some(std::process::id()),
             worker_pid: None,
-            command_pid,
-            stdout_path: Some(stdout_path.to_path_buf()),
-            description: Some(description.to_owned()),
-            command: Some(command.to_vec()),
+            command_pid: registration.command_pid,
+            stdout_path: Some(registration.stdout_path.to_path_buf()),
+            description: Some(registration.description.to_owned()),
+            command: Some(registration.command.to_vec()),
             started_at: Some(Utc::now()),
         },
     )?;
@@ -273,7 +263,7 @@ mod tests {
 
     use tempfile::TempDir;
 
-    use super::{TaskRecord, marker_path, register_if_active_in};
+    use super::{TaskRecord, TaskRegistration, marker_path, register_if_active_in};
 
     #[test]
     fn registration_rechecks_session_status_before_writing_marker() {
@@ -281,15 +271,19 @@ mod tests {
         let session_id = "fixture-session";
         let task_id = uuid::Uuid::new_v4().to_string();
         let stdout_path = PathBuf::from("/fixture/background.stdout");
+        let command = vec!["synthetic-command".to_owned()];
+        let registration = TaskRegistration {
+            description: "Run synthetic task",
+            command: &command,
+            stdout_path: &stdout_path,
+            command_pid: None,
+        };
 
         let result = register_if_active_in(
             tasks_root.path(),
             session_id,
             &task_id,
-            "Run synthetic task",
-            &["synthetic-command".to_owned()],
-            &stdout_path,
-            None,
+            &registration,
             || Ok(true),
         );
         let marker = marker_path(tasks_root.path(), session_id, &task_id)
@@ -307,14 +301,18 @@ mod tests {
         let session_id = "fixture-session";
         let task_id = uuid::Uuid::new_v4().to_string();
         let stdout_path = PathBuf::from("/fixture/background.stdout");
+        let command = vec!["synthetic-command".to_owned()];
+        let registration = TaskRegistration {
+            description: "Run synthetic task",
+            command: &command,
+            stdout_path: &stdout_path,
+            command_pid: Some(42),
+        };
         register_if_active_in(
             tasks_root.path(),
             session_id,
             &task_id,
-            "Run synthetic task",
-            &["synthetic-command".to_owned()],
-            &stdout_path,
-            Some(42),
+            &registration,
             || Ok(false),
         )
         .expect("task should register");

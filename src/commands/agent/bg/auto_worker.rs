@@ -79,7 +79,7 @@ pub fn run(args: &AutoWorkerArgs) -> Result<()> {
         &args.session,
         &WorkerRecordData::Auto {
             task_id: args.task_id.clone(),
-            command: "Shell command".to_owned(),
+            command: args.command.clone(),
             log_file: args.log_file.clone(),
         },
     ) {

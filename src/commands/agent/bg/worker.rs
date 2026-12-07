@@ -59,13 +59,7 @@ pub fn run(args: &RunDetachedArgs) -> Result<()> {
         &args.session,
         &WorkerRecordData::Run {
             task_id: args.task_id.clone(),
-            command: bg_tasks::redact_command_arguments(
-                &args
-                    .command
-                    .iter()
-                    .map(|argument| argument.to_string_lossy().into_owned())
-                    .collect::<Vec<_>>(),
-            ),
+            command: format!("{:?}", args.command),
             stdout_file: args.stdout_file.clone(),
             stderr_file: args.stderr_file.clone(),
         },
@@ -126,17 +120,12 @@ pub fn run(args: &RunDetachedArgs) -> Result<()> {
                     error = %format!("{error:#}"),
                 ),
             }
-            if (sent || notification_saved)
-                && let Some(record) = worker_record.take()
-                && let Err(error) = record.clear()
-            {
-                tracing::warn!(
-                    event = "agent.bg_run.worker_record_clear_failed",
-                    session = %args.session,
-                    task = %args.task_id,
-                    error = %format!("{error:#}"),
-                );
-            }
+            clear_worker_record_after_delivery(
+                &mut worker_record,
+                sent || notification_saved,
+                &args.session,
+                &args.task_id,
+            );
         },
         reminder_delivery,
         &args.session,
@@ -171,6 +160,25 @@ fn record_worker_pid_then_run<T>(
         );
     }
     run_command()
+}
+
+fn clear_worker_record_after_delivery(
+    worker_record: &mut Option<WorkerRecord>,
+    delivery_succeeded: bool,
+    session_id: &str,
+    task_id: &str,
+) {
+    if delivery_succeeded
+        && let Some(record) = worker_record.take()
+        && let Err(error) = record.clear()
+    {
+        tracing::warn!(
+            event = "agent.bg_run.worker_record_clear_failed",
+            session = %session_id,
+            task = %task_id,
+            error = %format!("{error:#}"),
+        );
+    }
 }
 
 /// Sends the message, or saves it for a later retry. This worker holds the only
@@ -369,11 +377,14 @@ fn exit_description(status: Option<&ExitStatus>, execution_error: Option<&str>) 
 
 #[cfg(test)]
 mod tests {
+    use super::super::worker_record;
     use super::*;
-    use indoc::indoc;
+    use indoc::{formatdoc, indoc};
     use rstest::rstest;
     use std::cell::Cell;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::mpsc;
+    use std::time::SystemTime;
 
     const SESSION_ID: &str = "fixture-session";
     const TASK_ID: &str = "a1b2c3d4-e5f6-4789-8abc-def012345678";
@@ -536,6 +547,129 @@ mod tests {
         assert_eq!(
             (result.map_err(|error| error.to_string()), command_ran),
             (Ok("command result"), true),
+        );
+    }
+
+    #[test]
+    fn run_worker_record_covers_command_execution_and_orphan_recovery() {
+        let root = worker_record::root_dir().expect("worker record storage should be available");
+        let session_id = format!("synthetic-session-{}", uuid::Uuid::new_v4());
+        let task_id = uuid::Uuid::new_v4().to_string();
+        let stdout_file = PathBuf::from("/fixture/worker.stdout");
+        let stderr_file = PathBuf::from("/fixture/worker.stderr");
+        let command = vec![
+            OsString::from("synthetic-command"),
+            OsString::from("--token"),
+            OsString::from("sample-value"),
+        ];
+        let record = WorkerRecord::create(
+            &session_id,
+            &WorkerRecordData::Run {
+                task_id: task_id.clone(),
+                command: format!("{command:?}"),
+                stdout_file: stdout_file.clone(),
+                stderr_file: stderr_file.clone(),
+            },
+        )
+        .expect("record should be created before command execution");
+        let mut pid_recorded = false;
+        let mut found_while_command_runs = None;
+        let panic_result = catch_unwind(AssertUnwindSafe(|| {
+            record_worker_pid_then_run(
+                &session_id,
+                &task_id,
+                1234,
+                || {
+                    pid_recorded = true;
+                    Ok(())
+                },
+                || -> Result<()> {
+                    found_while_command_runs = Some(worker_record::recover_in(
+                        &root,
+                        &session_id,
+                        SystemTime::UNIX_EPOCH,
+                        false,
+                        |_| Ok(()),
+                    )?);
+                    panic!("fixture worker stopped while the command was running");
+                },
+            )
+        }));
+        drop(record);
+        let mut notifications = Vec::new();
+        let found_after_worker_exit = worker_record::recover_in(
+            &root,
+            &session_id,
+            SystemTime::UNIX_EPOCH,
+            false,
+            |record| {
+                notifications.push(record.completion_message());
+                Ok(())
+            },
+        )
+        .expect("worker record should be recovered");
+        let stdout = crate::shared::sanitize::strip_angle_brackets(&format!("{stdout_file:?}"));
+        let stderr = crate::shared::sanitize::strip_angle_brackets(&format!("{stderr_file:?}"));
+        let expected_notification = formatdoc! {"
+            <background-task-complete>
+            - Task ID: {task_id}
+            - Command argv: [\"synthetic-command\", \"--token\", \"sample-value\"]
+            - Exit code: unavailable (worker terminated before reporting completion)
+            - The command may still be running.
+            - stdout: {stdout}
+            - stderr: {stderr}
+            - stdout tail unavailable (full output: {stdout})
+            - stderr tail unavailable (full output: {stderr})
+            </background-task-complete>"
+        };
+
+        assert_eq!(
+            (
+                panic_result.is_err(),
+                pid_recorded,
+                found_while_command_runs,
+                found_after_worker_exit,
+                notifications,
+            ),
+            (true, true, Some(false), true, vec![expected_notification],),
+        );
+    }
+
+    #[rstest]
+    #[case::delivered(true, false, false)]
+    #[case::not_delivered(false, true, true)]
+    fn clears_the_run_worker_record_only_after_delivery(
+        #[case] delivery_succeeded: bool,
+        #[case] expected_record_exists: bool,
+        #[case] expected_record_is_held: bool,
+    ) {
+        let root = worker_record::root_dir().expect("worker record storage should be available");
+        let session_id = format!("synthetic-session-{}", uuid::Uuid::new_v4());
+        let task_id = uuid::Uuid::new_v4().to_string();
+        let record = WorkerRecord::create(
+            &session_id,
+            &WorkerRecordData::Run {
+                task_id: task_id.clone(),
+                command: "[\"synthetic-command\"]".to_owned(),
+                stdout_file: PathBuf::from("/fixture/worker.stdout"),
+                stderr_file: PathBuf::from("/fixture/worker.stderr"),
+            },
+        )
+        .expect("worker record should be created");
+        let mut worker_record = Some(record);
+        let path = crate::commands::agent::bg_storage::session_dir(&root, &session_id)
+            .join(format!("{task_id}.json"));
+
+        clear_worker_record_after_delivery(
+            &mut worker_record,
+            delivery_succeeded,
+            &session_id,
+            &task_id,
+        );
+
+        assert_eq!(
+            (path.exists(), worker_record.is_some()),
+            (expected_record_exists, expected_record_is_held),
         );
     }
 

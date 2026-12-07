@@ -83,12 +83,13 @@ pub(super) fn run(
                                 .push("output pipes remained open after command exit".to_owned());
                             effects.complete_task(args, code, &log_incomplete);
                         } else {
-                            let _ = write_worker_message(
+                            finish_foreground(
+                                args,
+                                code,
+                                eof_count < 2,
+                                &log_incomplete,
                                 protocol,
-                                &WorkerMessage::ForegroundResult {
-                                    code,
-                                    output_incomplete: eof_count < 2,
-                                },
+                                effects,
                             );
                         }
                         return Ok(());
@@ -239,26 +240,44 @@ pub(super) fn run(
                 return Ok(());
             }
             if !handed_off && finish_requested && (output_drained || drain_window_elapsed) {
-                let _ = write_worker_message(
+                finish_foreground(
+                    args,
+                    code,
+                    !output_drained,
+                    &log_incomplete,
                     protocol,
-                    &WorkerMessage::ForegroundResult {
-                        code,
-                        output_incomplete: !output_drained,
-                    },
+                    effects,
                 );
-                if let Some(tool_use_id) = args.tool_use_id.as_deref() {
-                    if effects.wait_for_receipt(args, tool_use_id) {
-                        super::super::output::discard_output(&args.task_id, &args.log_file);
-                        effects.finish_without_notification();
-                    } else {
-                        effects.complete_task(args, code, &log_incomplete);
-                    }
-                } else {
-                    effects.finish_without_notification();
-                }
                 return Ok(());
             }
         }
+    }
+}
+
+fn finish_foreground(
+    args: &AutoWorkerArgs,
+    code: i32,
+    output_incomplete: bool,
+    log_incomplete: &[String],
+    protocol: &mut impl Write,
+    effects: &mut impl WorkerEffects,
+) {
+    let _ = write_worker_message(
+        protocol,
+        &WorkerMessage::ForegroundResult {
+            code,
+            output_incomplete,
+        },
+    );
+    if let Some(tool_use_id) = args.tool_use_id.as_deref() {
+        if effects.wait_for_receipt(args, tool_use_id) {
+            super::super::output::discard_output(&args.task_id, &args.log_file);
+            effects.finish_without_notification();
+        } else {
+            effects.complete_task(args, code, log_incomplete);
+        }
+    } else {
+        effects.finish_without_notification();
     }
 }
 
@@ -322,14 +341,19 @@ pub(super) fn exit_code(status: ExitStatus) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::os::unix::process::ExitStatusExt;
-    use std::path::PathBuf;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::path::{Path, PathBuf};
     use std::sync::mpsc::Sender;
+    use std::time::SystemTime;
 
+    use indoc::formatdoc;
     use rstest::{fixture, rstest};
 
     use super::super::super::auto::POST_EXIT_OUTPUT_GRACE;
     use super::*;
+    use crate::commands::agent::{bg::worker_record, bg_storage};
 
     #[derive(Debug, Default, PartialEq, Eq)]
     struct RecordingEffects {
@@ -339,6 +363,55 @@ mod tests {
         finish_without_notifications: usize,
         receipt_received: bool,
         registration_fails: bool,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum CrashDuring {
+        ReceiptWait,
+        AfterMarkerClear,
+    }
+
+    struct LifecycleEffects {
+        record: Option<worker_record::WorkerRecord>,
+        marker_path: PathBuf,
+        crash_during: Option<CrashDuring>,
+        receipt_received: bool,
+        events: Vec<&'static str>,
+        notifications: Vec<String>,
+    }
+
+    impl LifecycleEffects {
+        fn new(
+            marker_root: &Path,
+            args: &AutoWorkerArgs,
+            crash_during: Option<CrashDuring>,
+            receipt_received: bool,
+        ) -> Self {
+            let record = worker_record::WorkerRecord::create(
+                &args.session,
+                &worker_record::WorkerRecordData::Auto {
+                    task_id: args.task_id.clone(),
+                    command: args.command.clone(),
+                    log_file: args.log_file.clone(),
+                },
+            )
+            .expect("worker record should be created before command start");
+            Self {
+                record: Some(record),
+                marker_path: marker_root.join("task-markers").join(&args.task_id),
+                crash_during,
+                receipt_received,
+                events: Vec::new(),
+                notifications: Vec::new(),
+            }
+        }
+
+        fn clear_record(&mut self) {
+            if let Some(record) = self.record.take() {
+                record.clear().expect("worker record should be removed");
+                self.events.push("worker-record-cleared");
+            }
+        }
     }
 
     impl WorkerEffects for RecordingEffects {
@@ -402,7 +475,7 @@ mod tests {
         completed_early: Option<(i32, Duration)>,
         log: Option<File>,
         output_drain_window: Duration,
-        effects: &mut RecordingEffects,
+        effects: &mut impl WorkerEffects,
     ) -> Vec<u8> {
         let (receiver, _sender) = event_queue(events);
         let mut protocol = encoded_messages(&[WorkerMessage::Started]);
@@ -419,6 +492,29 @@ mod tests {
         protocol
     }
 
+    fn run_supervise_with_closed_events(
+        args: &AutoWorkerArgs,
+        events: impl IntoIterator<Item = Event>,
+        completed_early: Option<(i32, Duration)>,
+        log: Option<File>,
+        output_drain_window: Duration,
+        effects: &mut impl WorkerEffects,
+    ) -> Result<Vec<u8>> {
+        let (receiver, sender) = event_queue(events);
+        drop(sender);
+        let mut protocol = encoded_messages(&[WorkerMessage::Started]);
+        run(
+            args,
+            42,
+            WorkerEvents::new(receiver, Arc::new(Mutex::new(completed_early))),
+            log,
+            &mut protocol,
+            output_drain_window,
+            effects,
+        )?;
+        Ok(protocol)
+    }
+
     fn exit_event(code: i32, elapsed: Duration) -> Event {
         Event::Exited {
             status: Ok(ExitStatus::from_raw(code << 8)),
@@ -433,6 +529,86 @@ mod tests {
             write_worker_message(&mut protocol, message).expect("worker message encodes");
         }
         protocol
+    }
+
+    fn record_paths(session_id: &str) -> Vec<PathBuf> {
+        let root = worker_record::root_dir().expect("worker record storage should be available");
+        let directory = bg_storage::session_dir(&root, session_id);
+        match fs::read_dir(directory) {
+            Ok(entries) => entries
+                .map(|entry| entry.expect("record entry should be readable").path())
+                .collect(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => panic!("record directory should be readable: {error}"),
+        }
+    }
+
+    fn expected_auto_recovery_notice(args: &AutoWorkerArgs) -> String {
+        let command = format!("{:?}", args.command);
+        let log_path =
+            crate::shared::sanitize::strip_angle_brackets(&format!("{:?}", args.log_file));
+        formatdoc! {"
+            <background-task-complete>
+            - Task ID: {task_id}
+            - Command: {command}
+            - Exit code: unavailable (worker terminated before reporting completion)
+            - The command may still be running.
+            - Combined log: {log_path}
+            - Combined log tail unavailable (full output: {log_path})
+            </background-task-complete>" ,
+            task_id = args.task_id
+        }
+    }
+
+    fn interrupted_args(mut args: AutoWorkerArgs) -> AutoWorkerArgs {
+        args.session = format!("synthetic-session-{}", uuid::Uuid::new_v4());
+        args.task_id = uuid::Uuid::new_v4().to_string();
+        args.command = "echo synthetic-command --token sample-value".to_owned();
+        args
+    }
+
+    impl WorkerEffects for LifecycleEffects {
+        fn register_task(&mut self, _args: &AutoWorkerArgs, _command_pid: u32) -> Result<()> {
+            fs::create_dir_all(
+                self.marker_path
+                    .parent()
+                    .expect("marker path should have a parent"),
+            )?;
+            fs::write(&self.marker_path, b"pending")?;
+            self.events.push("task-marker-registered");
+            Ok(())
+        }
+
+        fn complete_task(&mut self, args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]) {
+            if let Err(error) = fs::remove_file(&self.marker_path)
+                && error.kind() != io::ErrorKind::NotFound
+            {
+                panic!("task marker should be cleared: {error}");
+            }
+            self.events.push("task-marker-cleared");
+            if self.crash_during == Some(CrashDuring::AfterMarkerClear) {
+                panic!("fixture worker stopped after marker clear");
+            }
+            self.notifications
+                .push(super::super::completion_message(args, code, log_incomplete));
+            self.events.push("notification-saved");
+            self.clear_record();
+        }
+
+        fn wait_for_receipt(&mut self, _args: &AutoWorkerArgs, _tool_use_id: &str) -> bool {
+            self.events.push("receipt-wait-started");
+            if self.crash_during == Some(CrashDuring::ReceiptWait) {
+                panic!("fixture worker stopped during receipt wait");
+            }
+            if self.receipt_received {
+                self.clear_record();
+            }
+            self.receipt_received
+        }
+
+        fn finish_without_notification(&mut self) {
+            self.clear_record();
+        }
     }
 
     #[rstest]
@@ -800,6 +976,309 @@ mod tests {
                     },
                 ]),
                 RecordingEffects::default(),
+            ),
+        );
+    }
+
+    fn recover_worker_record(args: &AutoWorkerArgs) -> (bool, Vec<String>, usize) {
+        let mut notifications = Vec::new();
+        let root = worker_record::root_dir().expect("worker record storage should be available");
+        let found = worker_record::recover_in(
+            &root,
+            &args.session,
+            SystemTime::UNIX_EPOCH,
+            false,
+            |record| {
+                notifications.push(record.completion_message());
+                Ok(())
+            },
+        )
+        .expect("orphaned worker should be recovered");
+        (found, notifications, record_paths(&args.session).len())
+    }
+
+    fn marker_exists(effects: &LifecycleEffects) -> bool {
+        effects.marker_path.exists()
+    }
+
+    fn expected_auto_notification(args: &AutoWorkerArgs, exit_code: &str) -> String {
+        let command = format!("{:?}", args.command);
+        let log_path =
+            crate::shared::sanitize::strip_angle_brackets(&format!("{:?}", args.log_file));
+        formatdoc! {"
+            <background-task-complete>
+            - Task ID: {task_id}
+            - Command: {command}
+            - Exit code: {exit_code}
+            - Combined log: {log_path}
+            - Combined log tail unavailable (full output: {log_path})
+            </background-task-complete>",
+            task_id = args.task_id
+        }
+    }
+
+    #[rstest]
+    fn recovers_a_worker_stopped_before_handoff(worker_args: AutoWorkerArgs) {
+        let args = interrupted_args(worker_args);
+        let root = tempfile::tempdir().expect("record storage should be available");
+        let mut effects = LifecycleEffects::new(root.path(), &args, None, false);
+        let record_count_before_run = record_paths(&args.session).len();
+        let run_result = run_supervise_with_closed_events(
+            &args,
+            [Event::Control(Ok(1))],
+            Some((0, Duration::from_secs(1))),
+            None,
+            Duration::ZERO,
+            &mut effects,
+        );
+        let marker_exists_before_recovery = marker_exists(&effects);
+        let effect_events = effects.events.clone();
+        let record_count_before_worker_exit = record_paths(&args.session).len();
+        drop(effects);
+        let (found, notifications, record_count_after_recovery) = recover_worker_record(&args);
+
+        assert_eq!(
+            (
+                run_result.is_err(),
+                record_count_before_run,
+                effect_events,
+                marker_exists_before_recovery,
+                record_count_before_worker_exit,
+                found,
+                notifications,
+                record_count_after_recovery,
+            ),
+            (
+                true,
+                1,
+                Vec::<&str>::new(),
+                false,
+                1,
+                true,
+                vec![expected_auto_recovery_notice(&args)],
+                0,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn recovers_a_worker_stopped_after_handoff_while_the_command_runs(
+        worker_args: AutoWorkerArgs,
+        log_file: File,
+    ) {
+        let args = interrupted_args(worker_args);
+        let root = tempfile::tempdir().expect("record storage should be available");
+        let mut effects = LifecycleEffects::new(root.path(), &args, None, false);
+        let record_count_before_run = record_paths(&args.session).len();
+        let run_result = run_supervise_with_closed_events(
+            &args,
+            [Event::Control(Err(io::Error::from(
+                io::ErrorKind::BrokenPipe,
+            )))],
+            None,
+            Some(log_file),
+            Duration::ZERO,
+            &mut effects,
+        );
+        let marker_exists_before_recovery = marker_exists(&effects);
+        let effect_events = effects.events.clone();
+        let record_count_before_worker_exit = record_paths(&args.session).len();
+        drop(effects);
+        let (found, notifications, record_count_after_recovery) = recover_worker_record(&args);
+
+        assert_eq!(
+            (
+                run_result.is_err(),
+                record_count_before_run,
+                effect_events,
+                marker_exists_before_recovery,
+                record_count_before_worker_exit,
+                found,
+                notifications,
+                record_count_after_recovery,
+            ),
+            (
+                true,
+                1,
+                vec!["task-marker-registered"],
+                true,
+                1,
+                true,
+                vec![expected_auto_recovery_notice(&args)],
+                0,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn recovers_a_worker_stopped_while_waiting_for_receipt(mut worker_args: AutoWorkerArgs) {
+        worker_args = interrupted_args(worker_args);
+        worker_args.tool_use_id = Some("synthetic-tool-use".to_owned());
+        let root = tempfile::tempdir().expect("record storage should be available");
+        let mut effects = LifecycleEffects::new(
+            root.path(),
+            &worker_args,
+            Some(CrashDuring::ReceiptWait),
+            false,
+        );
+        let panic_result = catch_unwind(AssertUnwindSafe(|| {
+            run_supervise(
+                &worker_args,
+                [
+                    Event::Control(Ok(2)),
+                    exit_event(0, Duration::from_secs(1)),
+                    Event::Eof,
+                    Event::Eof,
+                ],
+                None,
+                None,
+                POST_EXIT_OUTPUT_GRACE,
+                &mut effects,
+            )
+        }));
+        let marker_exists_before_recovery = marker_exists(&effects);
+        let effect_events = effects.events.clone();
+        let record_count_before_worker_exit = record_paths(&worker_args.session).len();
+        drop(effects);
+        let (found, notifications, record_count_after_recovery) =
+            recover_worker_record(&worker_args);
+
+        assert_eq!(
+            (
+                panic_result.is_err(),
+                effect_events,
+                marker_exists_before_recovery,
+                record_count_before_worker_exit,
+                found,
+                notifications,
+                record_count_after_recovery,
+            ),
+            (
+                true,
+                vec!["receipt-wait-started"],
+                false,
+                1,
+                true,
+                vec![expected_auto_recovery_notice(&worker_args)],
+                0,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn recovers_a_worker_stopped_after_marker_clear_before_notification(
+        worker_args: AutoWorkerArgs,
+        log_file: File,
+    ) {
+        let args = interrupted_args(worker_args);
+        let root = tempfile::tempdir().expect("record storage should be available");
+        let mut effects = LifecycleEffects::new(
+            root.path(),
+            &args,
+            Some(CrashDuring::AfterMarkerClear),
+            false,
+        );
+        let panic_result = catch_unwind(AssertUnwindSafe(|| {
+            run_supervise(
+                &args,
+                [
+                    Event::Control(Err(io::Error::from(io::ErrorKind::BrokenPipe))),
+                    exit_event(0, Duration::from_secs(9)),
+                    Event::Eof,
+                    Event::Eof,
+                ],
+                None,
+                Some(log_file),
+                POST_EXIT_OUTPUT_GRACE,
+                &mut effects,
+            )
+        }));
+        let marker_exists_before_recovery = marker_exists(&effects);
+        let effect_events = effects.events.clone();
+        let record_count_before_worker_exit = record_paths(&args.session).len();
+        drop(effects);
+        let (found, notifications, record_count_after_recovery) = recover_worker_record(&args);
+
+        assert_eq!(
+            (
+                panic_result.is_err(),
+                effect_events,
+                marker_exists_before_recovery,
+                record_count_before_worker_exit,
+                found,
+                notifications,
+                record_count_after_recovery,
+            ),
+            (
+                true,
+                vec!["task-marker-registered", "task-marker-cleared"],
+                false,
+                1,
+                true,
+                vec![expected_auto_recovery_notice(&args)],
+                0,
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::receipt_received(true, vec!["receipt-wait-started", "worker-record-cleared"])]
+    #[case::receipt_missing(false, vec!["receipt-wait-started", "task-marker-cleared", "notification-saved", "worker-record-cleared"])]
+    fn completes_a_foreground_pipe_timeout_after_receipt_check(
+        mut worker_args: AutoWorkerArgs,
+        #[case] receipt_received: bool,
+        #[case] expected_events: Vec<&'static str>,
+    ) {
+        worker_args = interrupted_args(worker_args);
+        worker_args.tool_use_id = Some("synthetic-tool-use".to_owned());
+        let root = tempfile::tempdir().expect("record storage should be available");
+        let mut effects = LifecycleEffects::new(root.path(), &worker_args, None, receipt_received);
+        let record_count_before_run = record_paths(&worker_args.session).len();
+        let protocol = run_supervise(
+            &worker_args,
+            [
+                Event::Control(Ok(1)),
+                Event::Control(Ok(2)),
+                exit_event(0, Duration::from_secs(1)),
+            ],
+            Some((0, Duration::from_secs(1))),
+            None,
+            POST_EXIT_OUTPUT_GRACE,
+            &mut effects,
+        );
+        let notifications = effects.notifications.clone();
+        let effect_events = effects.events.clone();
+        let record_count_after_run = record_paths(&worker_args.session).len();
+        let expected_notifications = if receipt_received {
+            Vec::new()
+        } else {
+            vec![expected_auto_notification(&worker_args, "0")]
+        };
+        let expected_protocol = encoded_messages(&[
+            WorkerMessage::Started,
+            WorkerMessage::HandoffRejected(
+                "command finished before the handoff deadline".to_owned(),
+            ),
+            WorkerMessage::ForegroundResult {
+                code: 0,
+                output_incomplete: true,
+            },
+        ]);
+
+        assert_eq!(
+            (
+                record_count_before_run,
+                protocol,
+                effect_events,
+                notifications,
+                record_count_after_run,
+            ),
+            (
+                1,
+                expected_protocol,
+                expected_events,
+                expected_notifications,
+                0,
             ),
         );
     }

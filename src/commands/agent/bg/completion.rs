@@ -44,6 +44,7 @@ pub(super) fn run(
 ) -> String {
     let task_id = strip_angle_brackets(task_id);
     let command = strip_angle_brackets(command);
+    let exit_code = strip_angle_brackets(exit_code);
     let stdout = strip_angle_brackets(&format!("{stdout_file:?}"));
     let stderr = strip_angle_brackets(&format!("{stderr_file:?}"));
     let command_status = if command_may_be_running {
@@ -64,5 +65,44 @@ pub(super) fn run(
         {stdout_tail}
         {stderr_tail}
         </background-task-complete>"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use indoc::formatdoc;
+
+    use super::run;
+    use crate::shared::sanitize::strip_angle_brackets;
+
+    #[test]
+    fn sanitizes_angle_brackets_in_the_run_exit_description() {
+        let directory = tempfile::tempdir().expect("output directory should be available");
+        let stdout_file = directory.path().join("stdout.log");
+        let stderr_file = directory.path().join("stderr.log");
+        let stdout = strip_angle_brackets(&format!("{stdout_file:?}"));
+        let stderr = strip_angle_brackets(&format!("{stderr_file:?}"));
+
+        assert_eq!(
+            run(
+                "synthetic-task",
+                "[\"synthetic-command\"]",
+                "unavailable (failed to run command: synthetic <error>)",
+                &stdout_file,
+                &stderr_file,
+                false,
+            ),
+            formatdoc! {"
+                <background-task-complete>
+                - Task ID: synthetic-task
+                - Command argv: [\"synthetic-command\"]
+                - Exit code: unavailable (failed to run command: synthetic error)
+                - stdout: {stdout}
+                - stderr: {stderr}
+                - stdout tail unavailable (full output: {stdout})
+                - stderr tail unavailable (full output: {stderr})
+                </background-task-complete>"
+            },
+        );
     }
 }

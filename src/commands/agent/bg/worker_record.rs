@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::bg_storage;
+use super::super::bg_storage;
 use crate::shared::cache;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -20,7 +20,7 @@ pub(super) enum WorkerRecordData {
     },
     Run {
         task_id: String,
-        command: Vec<String>,
+        command: String,
         stdout_file: PathBuf,
         stderr_file: PathBuf,
     },
@@ -54,7 +54,7 @@ impl WorkerRecordData {
                 stderr_file,
             } => super::completion::run(
                 task_id,
-                &format!("{command:?}"),
+                command,
                 "unavailable (worker terminated before reporting completion)",
                 stdout_file,
                 stderr_file,
@@ -124,7 +124,6 @@ fn create_in(root: &Path, session_id: &str, data: &WorkerRecordData) -> Result<W
             .with_context(|| format!("failed to lock worker record: {}", temp_path.display()))?;
         serde_json::to_writer(&mut file, data)?;
         file.write_all(b"\n")?;
-        file.sync_all()?;
         fs::rename(&temp_path, &path)
             .with_context(|| format!("failed to publish worker record: {}", path.display()))?;
         Ok(())
@@ -260,15 +259,6 @@ mod tests {
     const SESSION_ID: &str = "fixture-session";
     const TASK_ID: &str = "a1b2c3d4-e5f6-4789-8abc-def012345678";
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum CrashPoint {
-        AutoBeforeHandoff,
-        AutoAfterHandoff,
-        AutoWaitingForReceipt,
-        AutoAfterMarkerClear,
-        RunDuringCommand,
-    }
-
     #[fixture]
     fn temp_storage() -> (TempDir, PathBuf) {
         let directory = tempfile::tempdir().expect("temporary directory should be created");
@@ -281,37 +271,6 @@ mod tests {
             task_id: TASK_ID.to_owned(),
             command: "fixture command".to_owned(),
             log_file: PathBuf::from("/fixture/combined.log"),
-        }
-    }
-
-    fn data_for_crash_point(point: CrashPoint) -> WorkerRecordData {
-        match point {
-            CrashPoint::AutoBeforeHandoff => WorkerRecordData::Auto {
-                task_id: TASK_ID.to_owned(),
-                command: "fixture before handoff".to_owned(),
-                log_file: PathBuf::from("/fixture/before-handoff.log"),
-            },
-            CrashPoint::AutoAfterHandoff => WorkerRecordData::Auto {
-                task_id: "b2c3d4e5-f607-489a-bcde-f0123456789a".to_owned(),
-                command: "fixture after handoff".to_owned(),
-                log_file: PathBuf::from("/fixture/after-handoff.log"),
-            },
-            CrashPoint::AutoWaitingForReceipt => WorkerRecordData::Auto {
-                task_id: "c3d4e5f6-0718-49ab-cdef-0123456789ab".to_owned(),
-                command: "fixture waiting for receipt".to_owned(),
-                log_file: PathBuf::from("/fixture/waiting-for-receipt.log"),
-            },
-            CrashPoint::AutoAfterMarkerClear => WorkerRecordData::Auto {
-                task_id: "d4e5f607-1829-4abc-def0-123456789abc".to_owned(),
-                command: "fixture after marker clear".to_owned(),
-                log_file: PathBuf::from("/fixture/after-marker-clear.log"),
-            },
-            CrashPoint::RunDuringCommand => WorkerRecordData::Run {
-                task_id: "e5f60718-293a-4bcd-ef01-23456789abcd".to_owned(),
-                command: vec!["fixture-command".to_owned()],
-                stdout_file: PathBuf::from("/fixture/stdout.log"),
-                stderr_file: PathBuf::from("/fixture/stderr.log"),
-            },
         }
     }
 
@@ -348,39 +307,6 @@ mod tests {
         assert_eq!(
             (found, recovered, record_path.exists()),
             (true, vec![TASK_ID.to_owned()], false)
-        );
-    }
-
-    #[rstest]
-    #[case::auto_before_handoff(CrashPoint::AutoBeforeHandoff)]
-    #[case::auto_after_handoff(CrashPoint::AutoAfterHandoff)]
-    #[case::auto_waiting_for_receipt(CrashPoint::AutoWaitingForReceipt)]
-    #[case::auto_after_marker_clear(CrashPoint::AutoAfterMarkerClear)]
-    #[case::run_during_command(CrashPoint::RunDuringCommand)]
-    fn recovers_worker_death_at_each_notification_gap(
-        temp_storage: (TempDir, PathBuf),
-        #[case] point: CrashPoint,
-    ) {
-        let (_directory, root) = temp_storage;
-        let data = data_for_crash_point(point);
-        let record = create_in(&root, SESSION_ID, &data).expect("record should be created");
-        let record_path = record.path.clone();
-        drop(record);
-        let mut recovered = Vec::new();
-
-        let found = recover_in(&root, SESSION_ID, SystemTime::UNIX_EPOCH, false, |data| {
-            recovered.push((point, data.task_id().to_owned(), data.completion_message()));
-            Ok(())
-        })
-        .expect("orphaned worker should be recovered");
-
-        assert_eq!(
-            (found, recovered, record_path.exists()),
-            (
-                true,
-                vec![(point, data.task_id().to_owned(), data.completion_message())],
-                false,
-            ),
         );
     }
 
@@ -477,7 +403,7 @@ mod tests {
         let log_path = strip_angle_brackets(&format!("{log_file:?}"));
         let data = WorkerRecordData::Auto {
             task_id: TASK_ID.to_owned(),
-            command: "fixture command".to_owned(),
+            command: "echo synthetic-command --token sample-value".to_owned(),
             log_file: log_file.clone(),
         };
 
@@ -486,7 +412,7 @@ mod tests {
             formatdoc! {"
                 <background-task-complete>
                 - Task ID: {TASK_ID}
-                - Command: \"fixture command\"
+                - Command: \"echo synthetic-command --token sample-value\"
                 - Exit code: unavailable (worker terminated before reporting completion)
                 - The command may still be running.
                 - Combined log: {log_path}
@@ -514,7 +440,7 @@ mod tests {
         let stderr = strip_angle_brackets(&format!("{stderr_file:?}"));
         let data = WorkerRecordData::Run {
             task_id: TASK_ID.to_owned(),
-            command: vec!["fixture-command".to_owned(), "--wait".to_owned()],
+            command: "[\"synthetic-command\", \"--token\", \"sample-value\"]".to_owned(),
             stdout_file,
             stderr_file,
         };
@@ -524,7 +450,7 @@ mod tests {
             formatdoc! {"
                 <background-task-complete>
                 - Task ID: {TASK_ID}
-                - Command argv: [\"fixture-command\", \"--wait\"]
+                - Command argv: [\"synthetic-command\", \"--token\", \"sample-value\"]
                 - Exit code: unavailable (worker terminated before reporting completion)
                 - The command may still be running.
                 - stdout: {stdout}

@@ -107,15 +107,19 @@ pub(crate) fn recover_orphaned_workers(
                 is_active
             }
         };
-        if !is_active {
-            return Ok(());
-        }
-        let already_saved = undelivered::has_task(session_id, record.task_id())?;
+        let already_saved = if is_active {
+            undelivered::has_task(session_id, record.task_id())?
+        } else {
+            false
+        };
+        let command_is_alive =
+            is_active && super::bg_tasks::command_is_alive(session_id, record.task_id())?;
         marker_cleared |= recover_record(
+            is_active,
             session_id,
             record,
             already_saved,
-            super::bg_tasks::command_is_alive(session_id, record.task_id())?,
+            command_is_alive,
             || super::bg_tasks::clear(session_id, record.task_id()),
             undelivered::save,
         )?;
@@ -128,6 +132,7 @@ pub(crate) fn recover_orphaned_workers(
 }
 
 fn recover_record(
+    session_is_active: bool,
     session_id: &str,
     record: &worker_record::WorkerRecordData,
     already_saved: bool,
@@ -135,6 +140,9 @@ fn recover_record(
     clear_marker: impl FnOnce() -> Result<()>,
     save: impl FnOnce(&str, &str, &str) -> Result<()>,
 ) -> Result<bool> {
+    if !session_is_active {
+        return Ok(false);
+    }
     let marker_cleared = !command_is_alive;
     if marker_cleared {
         clear_marker()?;
@@ -167,7 +175,9 @@ pub(super) fn save_undelivered(
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::PathBuf;
+    use std::time::SystemTime;
 
     use rstest::rstest;
 
@@ -185,6 +195,7 @@ mod tests {
         let mut save_count = 0;
 
         let result = recover_record(
+            true,
             "fixture-session",
             &record,
             true,
@@ -221,13 +232,14 @@ mod tests {
     ) {
         let record = worker_record::WorkerRecordData::Run {
             task_id: "a1b2c3d4-e5f6-4789-8abc-def012345678".to_owned(),
-            command: vec!["fixture-command".to_owned()],
+            command: "[\"synthetic-command\"]".to_owned(),
             stdout_file: PathBuf::from("/fixture/stdout.log"),
             stderr_file: PathBuf::from("/fixture/stderr.log"),
         };
         let mut events = Vec::new();
 
         let marker_cleared = recover_record(
+            true,
             "fixture-session",
             &record,
             false,
@@ -246,6 +258,71 @@ mod tests {
         assert_eq!(
             (marker_cleared, events),
             (expected_marker_cleared, expected_events),
+        );
+    }
+
+    #[test]
+    fn removes_an_orphan_record_for_an_ended_session_without_notifying() {
+        let root = worker_record::root_dir().expect("worker record storage should be available");
+        let session_id = format!("synthetic-ended-session-{}", Uuid::new_v4());
+        let task_id = Uuid::new_v4().to_string();
+        let record = worker_record::WorkerRecord::create(
+            &session_id,
+            &worker_record::WorkerRecordData::Auto {
+                task_id: task_id.clone(),
+                command: "synthetic command".to_owned(),
+                log_file: PathBuf::from("/fixture/combined.log"),
+            },
+        )
+        .expect("worker record should be created");
+        let record_dir = crate::commands::agent::bg_storage::session_dir(&root, &session_id);
+        let record_count_before_recovery = fs::read_dir(&record_dir)
+            .expect("record directory should exist")
+            .count();
+        drop(record);
+        let mut notifications = Vec::new();
+        let mut marker_clear_count = 0;
+        let mut marker_cleared_results = Vec::new();
+        let found = worker_record::recover_in(
+            &root,
+            &session_id,
+            SystemTime::UNIX_EPOCH,
+            false,
+            |record| {
+                let marker_cleared = recover_record(
+                    false,
+                    &session_id,
+                    record,
+                    false,
+                    false,
+                    || {
+                        marker_clear_count += 1;
+                        Ok(())
+                    },
+                    |_, _, message| {
+                        notifications.push(message.to_owned());
+                        Ok(())
+                    },
+                )?;
+                marker_cleared_results.push(marker_cleared);
+                Ok(())
+            },
+        )
+        .expect("orphaned worker scan should succeed");
+        let record_count_after_recovery = fs::read_dir(record_dir)
+            .expect("record directory should remain")
+            .count();
+
+        assert_eq!(
+            (
+                found,
+                record_count_before_recovery,
+                notifications,
+                marker_clear_count,
+                marker_cleared_results,
+                record_count_after_recovery,
+            ),
+            (true, 1, Vec::<String>::new(), 0, vec![false], 0),
         );
     }
 }
