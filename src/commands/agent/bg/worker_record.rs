@@ -178,7 +178,7 @@ pub(super) fn recover_in(
         if metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH) < since {
             continue;
         }
-        let mut file = match OpenOptions::new().read(true).write(true).open(&path) {
+        let file = match OpenOptions::new().read(true).write(true).open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => {

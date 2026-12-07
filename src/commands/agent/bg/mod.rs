@@ -175,6 +175,7 @@ pub(super) fn save_undelivered(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::fs;
     use std::path::PathBuf;
     use std::time::SystemTime;
@@ -236,7 +237,7 @@ mod tests {
             stdout_file: PathBuf::from("/fixture/stdout.log"),
             stderr_file: PathBuf::from("/fixture/stderr.log"),
         };
-        let mut events = Vec::new();
+        let events = RefCell::new(Vec::new());
 
         let marker_cleared = recover_record(
             true,
@@ -245,18 +246,18 @@ mod tests {
             false,
             command_is_alive,
             || {
-                events.push("marker-cleared");
+                events.borrow_mut().push("marker-cleared");
                 Ok(())
             },
             |_, _, _| {
-                events.push("notice-saved");
+                events.borrow_mut().push("notice-saved");
                 Ok(())
             },
         )
         .expect("record recovery should succeed");
 
         assert_eq!(
-            (marker_cleared, events),
+            (marker_cleared, events.into_inner()),
             (expected_marker_cleared, expected_events),
         );
     }

@@ -145,13 +145,7 @@ fn run_with(args: &RunDetachedArgs, runtime: &mut impl RunRuntime) -> Result<()>
             None
         }
     };
-    let status = record_worker_pid_then_run(
-        &args.session,
-        &args.task_id,
-        worker_pid,
-        || runtime.set_worker_pid(args, worker_pid),
-        || runtime.run_command(args),
-    );
+    let status = record_worker_pid_then_run(args, worker_pid, runtime);
     let execution_error = status.as_ref().err().map(|error| format!("{error:#}"));
     let exit_code = status.as_ref().ok().and_then(ExitStatus::code);
 
@@ -202,23 +196,21 @@ fn run_with(args: &RunDetachedArgs, runtime: &mut impl RunRuntime) -> Result<()>
     Ok(())
 }
 
-fn record_worker_pid_then_run<T>(
-    session_id: &str,
-    task_id: &str,
+fn record_worker_pid_then_run(
+    args: &RunDetachedArgs,
     worker_pid: u32,
-    record_worker_pid: impl FnOnce() -> Result<()>,
-    run_command: impl FnOnce() -> Result<T>,
-) -> Result<T> {
-    if let Err(error) = record_worker_pid() {
+    runtime: &mut impl RunRuntime,
+) -> Result<ExitStatus> {
+    if let Err(error) = runtime.set_worker_pid(args, worker_pid) {
         tracing::warn!(
             event = "agent.bg_run.worker_pid_record_failed",
-            session = %session_id,
-            task = %task_id,
+            session = %args.session,
+            task = %args.task_id,
             worker_pid,
             error = %error,
         );
     }
-    run_command()
+    runtime.run_command(args)
 }
 
 fn clear_worker_record_after_delivery(
@@ -463,6 +455,7 @@ mod tests {
         observations: Vec<RunObservation>,
         simulate_saved_notification: bool,
         panic_on_command: bool,
+        fail_worker_pid: bool,
     }
 
     impl TestRuntime {
@@ -485,6 +478,7 @@ mod tests {
                 observations: Vec::new(),
                 simulate_saved_notification,
                 panic_on_command: false,
+                fail_worker_pid: false,
             }
         }
 
@@ -500,6 +494,9 @@ mod tests {
 
     impl RunRuntime for TestRuntime {
         fn set_worker_pid(&mut self, args: &RunDetachedArgs, worker_pid: u32) -> Result<()> {
+            if self.fail_worker_pid {
+                anyhow::bail!("synthetic worker PID registration failure");
+            }
             bg_tasks::set_worker_pid(&args.session, &args.task_id, worker_pid)?;
             self.observe("worker-pid", None);
             Ok(())
@@ -678,21 +675,31 @@ mod tests {
 
     #[test]
     fn runs_command_when_worker_pid_recording_fails() {
-        let mut command_ran = false;
-        let result = record_worker_pid_then_run(
-            "fixture-session",
-            "fixture-task",
-            1234,
-            || anyhow::bail!("fixture record failure"),
-            || {
-                command_ran = true;
-                Ok("command result")
-            },
-        );
+        let args = RunDetachedArgs {
+            session: format!("synthetic-session-{}", uuid::Uuid::new_v4()),
+            task_id: uuid::Uuid::new_v4().to_string(),
+            stdout_file: PathBuf::from("/fixture/worker.stdout"),
+            stderr_file: PathBuf::from("/fixture/worker.stderr"),
+            command: vec![OsString::from("synthetic-command")],
+        };
+        let mut runtime = TestRuntime::new(&args, false);
+        runtime.fail_worker_pid = true;
+        let result = record_worker_pid_then_run(&args, 1234, &mut runtime);
 
         assert_eq!(
-            (result.map_err(|error| error.to_string()), command_ran),
-            (Ok("command result"), true),
+            (
+                result.map(|_| ()).map_err(|error| error.to_string()),
+                runtime.observations,
+            ),
+            (
+                Ok(()),
+                vec![RunObservation {
+                    operation: "command",
+                    worker_record_exists: false,
+                    marker_exists: false,
+                    message: None,
+                }],
+            ),
         );
     }
 
