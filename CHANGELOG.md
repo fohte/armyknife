@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1129](https://github.com/fohte/armyknife/compare/v0.1.1128...v0.1.1129) (2026-12-07)
+
+
+### Bug Fixes
+
+* **agent/bg:** notify when Codex misses results ([#2746](https://github.com/fohte/armyknife/issues/2746)) ([300affe](https://github.com/fohte/armyknife/commit/300affe927fa0be9a5a86453684d3ed269d1314e))
+
 ## [0.1.1128](https://github.com/fohte/armyknife/compare/v0.1.1127...v0.1.1128) (2026-12-06)
 
 
