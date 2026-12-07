@@ -165,7 +165,7 @@ fn has_unreceived_cell(transcript: &str, turn_id: &str) -> bool {
         if let Some(cell_id) =
             record_output(payload(output)).and_then(|output| script_cell_id(&output))
         {
-            pending_cells.insert(cell_id.to_owned());
+            pending_cells.insert(cell_id);
         }
     }
 
@@ -233,7 +233,7 @@ fn record_output(record: &serde_json::Value) -> Option<String> {
     })
 }
 
-fn script_cell_id(output: &str) -> Option<&str> {
+fn script_cell_id(output: &str) -> Option<String> {
     let marker = "Script running with cell ID ";
     let cell_id = output.strip_prefix(marker)?;
     let end = cell_id
@@ -244,7 +244,7 @@ fn script_cell_id(output: &str) -> Option<&str> {
                 && character != ':'
         })
         .unwrap_or(cell_id.len());
-    (end > 0).then_some(&cell_id[..end])
+    (end > 0).then(|| cell_id[..end].to_owned())
 }
 
 fn cell_is_unreceived(records: &[serde_json::Value], cell_id: &str) -> bool {
@@ -288,7 +288,9 @@ fn cell_is_unreceived(records: &[serde_json::Value], cell_id: &str) -> bool {
             received = false;
             continue;
         };
-        pending_wait = record_output(payload(output)).and_then(|output| script_cell_id(&output))
+        pending_wait = record_output(payload(output))
+            .and_then(|output| script_cell_id(&output))
+            .as_deref()
             == Some(cell_id);
         received = !pending_wait;
     }
