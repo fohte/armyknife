@@ -82,7 +82,7 @@ struct TurnStartPayload {
     turn_id: Option<String>,
 }
 
-fn turn_start_kind(line: &mut Vec<u8>, turn_id: &str) -> Option<TurnStartKind> {
+fn turn_start_kind(line: &mut [u8], turn_id: &str) -> Option<TurnStartKind> {
     line.reverse();
     let marker = serde_json::from_slice::<TurnStartMarker>(line).ok()?;
     let payload_type = marker
@@ -477,11 +477,10 @@ mod tests {
         let transcript = transcript.trim_end_matches('\n');
         fs::write(&path, transcript).expect("transcript can be written");
 
-        assert_eq!(
+        assert!(
             transcript_state(&path, "turn-fixture-a")
                 .expect("transcript can be parsed")
-                .0,
-            true
+                .0
         );
     }
 }

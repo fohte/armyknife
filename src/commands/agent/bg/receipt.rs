@@ -431,7 +431,7 @@ mod tests {
         )
         .expect("completed transcript can be written");
 
-        assert_eq!(waiter.join().expect("receipt waiter should finish"), true);
+        assert!(waiter.join().expect("receipt waiter should finish"));
     }
 
     #[rstest]
@@ -459,15 +459,14 @@ mod tests {
         )
         .expect("receipt can be deferred");
 
-        assert_eq!(
-            wait_in_with_options(
-                &root,
-                "session-fixture-a",
-                "tool-fixture-a",
-                Duration::from_millis(200),
-                false,
-                || {
-                    fs::write(
+        assert!(wait_in_with_options(
+            &root,
+            "session-fixture-a",
+            "tool-fixture-a",
+            Duration::from_millis(200),
+            false,
+            || {
+                fs::write(
                         &transcript_path,
                         indoc! {r#"
                             {"timestamp":"2099-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-fixture-a"}}
@@ -476,9 +475,7 @@ mod tests {
                         "#},
                     )
                     .expect("completed transcript can be written without watcher events");
-                },
-            ),
-            true,
-        );
+            },
+        ),);
     }
 }
