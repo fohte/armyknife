@@ -1,4 +1,4 @@
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Stdio};
 use std::sync::mpsc::{self, SyncSender};
@@ -20,11 +20,44 @@ use crate::commands::agent::peer::notify;
 use crate::shared::command;
 use supervisor::{Event, WorkerEffects};
 
-struct ProductionEffects {
-    record: Option<WorkerRecord>,
+trait WorkerDependencies {
+    fn sync_window_status(&mut self, session_id: &str);
+    fn notify_completion(
+        &mut self,
+        args: &AutoWorkerArgs,
+        code: i32,
+        log_incomplete: &[String],
+    ) -> bool;
+    fn wait_for_receipt(&mut self, session_id: &str, tool_use_id: &str) -> bool;
 }
 
-impl ProductionEffects {
+struct ProductionDependencies;
+
+impl WorkerDependencies for ProductionDependencies {
+    fn sync_window_status(&mut self, session_id: &str) {
+        window_status::sync_window_status_for_session(session_id);
+    }
+
+    fn notify_completion(
+        &mut self,
+        args: &AutoWorkerArgs,
+        code: i32,
+        log_incomplete: &[String],
+    ) -> bool {
+        notify_and_save_completion(args, code, log_incomplete)
+    }
+
+    fn wait_for_receipt(&mut self, session_id: &str, tool_use_id: &str) -> bool {
+        super::receipt::wait(session_id, tool_use_id, super::receipt::WAIT_TIMEOUT)
+    }
+}
+
+struct ProductionEffects<'a> {
+    record: Option<WorkerRecord>,
+    dependencies: &'a mut dyn WorkerDependencies,
+}
+
+impl ProductionEffects<'_> {
     fn clear_record(&mut self, args: &AutoWorkerArgs) {
         if let Some(record) = self.record.take()
             && let Err(error) = record.clear()
@@ -39,22 +72,28 @@ impl ProductionEffects {
     }
 }
 
-impl WorkerEffects for ProductionEffects {
+impl WorkerEffects for ProductionEffects<'_> {
     fn register_task(&mut self, args: &AutoWorkerArgs, command_pid: u32) -> Result<()> {
-        register_task(args, command_pid)
+        register_task_with_sync(args, command_pid, |session_id| {
+            self.dependencies.sync_window_status(session_id);
+        })
     }
 
     fn complete_task(&mut self, args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]) {
         bg_tasks::clear_best_effort(&args.session, &args.task_id);
-        window_status::sync_window_status_for_session(&args.session);
-        if notify_completion(args, code, log_incomplete) {
+        self.dependencies.sync_window_status(&args.session);
+        if self
+            .dependencies
+            .notify_completion(args, code, log_incomplete)
+        {
             self.clear_record(args);
         }
     }
 
     fn wait_for_receipt(&mut self, args: &AutoWorkerArgs, tool_use_id: &str) -> bool {
-        let received =
-            super::receipt::wait(&args.session, tool_use_id, super::receipt::WAIT_TIMEOUT);
+        let received = self
+            .dependencies
+            .wait_for_receipt(&args.session, tool_use_id);
         if received {
             self.clear_record(args);
         }
@@ -74,6 +113,31 @@ impl WorkerEffects for ProductionEffects {
 }
 
 pub fn run(args: &AutoWorkerArgs) -> Result<()> {
+    let mut protocol = io::stdout().lock();
+    let mut dependencies = ProductionDependencies;
+    run_with(args, &mut protocol, start_command, &mut dependencies)
+}
+
+struct RunningCommand {
+    command_pid: u32,
+    events: supervisor::WorkerEvents,
+    _sender_guard: Option<mpsc::Sender<Event>>,
+}
+
+enum CommandStartError {
+    Spawn(anyhow::Error),
+    Setup(anyhow::Error),
+}
+
+fn run_with(
+    args: &AutoWorkerArgs,
+    protocol: &mut impl Write,
+    start_command: impl FnOnce(
+        &AutoWorkerArgs,
+        Instant,
+    ) -> std::result::Result<RunningCommand, CommandStartError>,
+    dependencies: &mut dyn WorkerDependencies,
+) -> Result<()> {
     let started = Instant::now();
     let mut record = match WorkerRecord::create(
         &args.session,
@@ -106,21 +170,63 @@ pub fn run(args: &AutoWorkerArgs) -> Result<()> {
             None
         }
     };
-    let mut protocol = io::stdout().lock();
     // A disconnect before this acknowledgement must mean that no shell was spawned.
-    if let Err(error) = write_worker_message(&mut protocol, &WorkerMessage::Started) {
-        if let Some(record) = record.take()
-            && let Err(clear_error) = record.clear()
-        {
-            tracing::warn!(
-                event = "agent.bg_auto.worker_record_clear_failed",
-                session = %args.session,
-                task = %args.task_id,
-                error = %format!("{clear_error:#}"),
-            );
-        }
+    if let Err(error) = write_worker_message(protocol, &WorkerMessage::Started) {
+        clear_worker_record(&mut record, args);
         return Err(error).context("failed to report auto worker startup");
     }
+
+    let running = match start_command(args, started) {
+        Ok(running) => running,
+        Err(CommandStartError::Spawn(error)) => {
+            if let Err(protocol_error) =
+                write_worker_message(protocol, &WorkerMessage::StartFailed(error.to_string()))
+            {
+                tracing::warn!(
+                    event = "agent.bg_auto.start_failure_report_failed",
+                    session = %args.session,
+                    task = %args.task_id,
+                    error = %protocol_error,
+                );
+            }
+            clear_worker_record(&mut record, args);
+            return Err(error).context("failed to start shell command");
+        }
+        Err(CommandStartError::Setup(error)) => return Err(error),
+    };
+
+    let mut effects = ProductionEffects {
+        record,
+        dependencies,
+    };
+    supervisor::run(
+        args,
+        running.command_pid,
+        running.events,
+        log,
+        protocol,
+        POST_EXIT_OUTPUT_GRACE,
+        &mut effects,
+    )
+}
+
+fn clear_worker_record(record: &mut Option<WorkerRecord>, args: &AutoWorkerArgs) {
+    if let Some(record) = record.take()
+        && let Err(error) = record.clear()
+    {
+        tracing::warn!(
+            event = "agent.bg_auto.worker_record_clear_failed",
+            session = %args.session,
+            task = %args.task_id,
+            error = %format!("{error:#}"),
+        );
+    }
+}
+
+fn start_command(
+    args: &AutoWorkerArgs,
+    started: Instant,
+) -> std::result::Result<RunningCommand, CommandStartError> {
     let mut command = command::new("/bin/sh");
     command
         .arg("-c")
@@ -130,59 +236,27 @@ pub fn run(args: &AutoWorkerArgs) -> Result<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) => {
-            let message = error.to_string();
-            if let Err(protocol_error) =
-                write_worker_message(&mut protocol, &WorkerMessage::StartFailed(message))
-            {
-                tracing::warn!(
-                    event = "agent.bg_auto.start_failure_report_failed",
-                    session = %args.session,
-                    task = %args.task_id,
-                    error = %protocol_error,
-                );
-            }
-            if let Some(record) = record.take()
-                && let Err(clear_error) = record.clear()
-            {
-                tracing::warn!(
-                    event = "agent.bg_auto.worker_record_clear_failed",
-                    session = %args.session,
-                    task = %args.task_id,
-                    error = %format!("{clear_error:#}"),
-                );
-            }
-            return Err(error).context("failed to start shell command");
-        }
-    };
+    let mut child = command
+        .spawn()
+        .map_err(|error| CommandStartError::Spawn(error.into()))?;
     let command_pid = child.id();
-    let stdout = child
-        .stdout
-        .take()
-        .context("shell stdout pipe was not created")?;
-    let stderr = child
-        .stderr
-        .take()
-        .context("shell stderr pipe was not created")?;
+    let stdout = child.stdout.take().ok_or_else(|| {
+        CommandStartError::Setup(anyhow::anyhow!("shell stdout pipe was not created"))
+    })?;
+    let stderr = child.stderr.take().ok_or_else(|| {
+        CommandStartError::Setup(anyhow::anyhow!("shell stderr pipe was not created"))
+    })?;
     let (sender, receiver) = mpsc::sync_channel(auto::MESSAGE_QUEUE_CAPACITY);
     let exit_state = Arc::new(Mutex::new(None));
     spawn_reader(stdout, Stream::Stdout, sender.clone());
     spawn_reader(stderr, Stream::Stderr, sender.clone());
     spawn_waiter(child, started, sender.clone(), exit_state.clone());
     spawn_control_reader(sender);
-    let mut effects = ProductionEffects { record };
-
-    supervisor::run(
-        args,
+    Ok(RunningCommand {
         command_pid,
-        supervisor::WorkerEvents::new(receiver, exit_state),
-        log,
-        &mut protocol,
-        POST_EXIT_OUTPUT_GRACE,
-        &mut effects,
-    )
+        events: supervisor::WorkerEvents::new(receiver, exit_state),
+        _sender_guard: None,
+    })
 }
 
 fn spawn_reader<R: Read + Send + 'static>(
@@ -268,7 +342,11 @@ fn spawn_control_reader(sender: SyncSender<Event>) {
     }));
 }
 
-fn register_task(args: &AutoWorkerArgs, command_pid: u32) -> Result<()> {
+fn register_task_with_sync(
+    args: &AutoWorkerArgs,
+    command_pid: u32,
+    sync_window_status: impl FnOnce(&str),
+) -> Result<()> {
     let command = bg_tasks::redact_command_arguments(&[
         "/bin/sh".to_owned(),
         "-c".to_owned(),
@@ -286,11 +364,11 @@ fn register_task(args: &AutoWorkerArgs, command_pid: u32) -> Result<()> {
         bg_tasks::clear_best_effort(&args.session, &args.task_id);
         return Err(error);
     }
-    window_status::sync_window_status_for_session(&args.session);
+    sync_window_status(&args.session);
     Ok(())
 }
 
-fn notify_completion(args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]) -> bool {
+fn notify_and_save_completion(args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]) -> bool {
     let message = completion_message(args, code, log_incomplete);
     let mut saved = false;
     let result = worker::send_or_save_completion(

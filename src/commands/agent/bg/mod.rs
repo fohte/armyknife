@@ -266,6 +266,21 @@ mod tests {
         let root = worker_record::root_dir().expect("worker record storage should be available");
         let session_id = format!("synthetic-ended-session-{}", Uuid::new_v4());
         let task_id = Uuid::new_v4().to_string();
+        let timestamp = chrono::Utc::now().to_rfc3339();
+        let session =
+            serde_json::from_value::<crate::commands::agent::types::Session>(serde_json::json!({
+                "session_id": session_id,
+                "cwd": "/synthetic/worktree",
+                "status": "ended",
+                "created_at": timestamp,
+                "updated_at": chrono::Utc::now().to_rfc3339(),
+                "last_message": null,
+            }))
+            .expect("synthetic ended session should deserialize");
+        let sessions_dir = crate::commands::agent::store::sessions_dir()
+            .expect("session storage should be available");
+        crate::commands::agent::store::save_session_to(&sessions_dir, &session)
+            .expect("synthetic ended session should be saved");
         let record = worker_record::WorkerRecord::create(
             &session_id,
             &worker_record::WorkerRecordData::Auto {
@@ -280,49 +295,43 @@ mod tests {
             .expect("record directory should exist")
             .count();
         drop(record);
-        let mut notifications = Vec::new();
-        let mut marker_clear_count = 0;
-        let mut marker_cleared_results = Vec::new();
-        let found = worker_record::recover_in(
-            &root,
-            &session_id,
-            SystemTime::UNIX_EPOCH,
-            false,
-            |record| {
-                let marker_cleared = recover_record(
-                    false,
-                    &session_id,
-                    record,
-                    false,
-                    false,
-                    || {
-                        marker_clear_count += 1;
-                        Ok(())
-                    },
-                    |_, _, message| {
-                        notifications.push(message.to_owned());
-                        Ok(())
-                    },
-                )?;
-                marker_cleared_results.push(marker_cleared);
-                Ok(())
-            },
+        let tasks_root = crate::commands::agent::bg_tasks::tasks_dir()
+            .expect("background task storage should be available");
+        let marker_dir = crate::commands::agent::bg_storage::session_dir(&tasks_root, &session_id);
+        fs::create_dir_all(&marker_dir).expect("pending marker directory should be created");
+        let marker_path = marker_dir.join(format!("{task_id}.pending"));
+        fs::write(
+            &marker_path,
+            serde_json::to_vec(&serde_json::json!({
+                "parent_pid": null,
+                "worker_pid": null,
+                "command_pid": null,
+                "stdout_path": "/fixture/worker.stdout",
+                "description": "Synthetic background task",
+                "command": ["synthetic-command"],
+                "started_at": chrono::Utc::now(),
+            }))
+            .expect("pending marker should serialize"),
         )
-        .expect("orphaned worker scan should succeed");
+        .expect("pending marker should be written");
+        let found = recover_orphaned_workers(&session_id, SystemTime::UNIX_EPOCH, false)
+            .expect("orphaned worker recovery should succeed");
         let record_count_after_recovery = fs::read_dir(record_dir)
             .expect("record directory should remain")
             .count();
-
-        assert_eq!(
-            (
-                found,
-                record_count_before_recovery,
-                notifications,
-                marker_clear_count,
-                marker_cleared_results,
-                record_count_after_recovery,
-            ),
-            (true, 1, Vec::<String>::new(), 0, vec![false], 0),
+        let undelivered =
+            undelivered::load_all(&session_id).expect("undelivered notifications should load");
+        let actual = (
+            found,
+            record_count_before_recovery,
+            undelivered,
+            marker_path.exists(),
+            record_count_after_recovery,
         );
+        crate::commands::agent::bg_tasks::clear_best_effort(&session_id, &task_id);
+        crate::commands::agent::store::delete_session_without_archive(&session_id)
+            .expect("synthetic ended session should be removed");
+
+        assert_eq!(actual, (true, 1, Vec::new(), true, 0),);
     }
 }

@@ -44,6 +44,74 @@ pub struct RunDetachedArgs {
     command: Vec<OsString>,
 }
 
+trait RunRuntime {
+    fn set_worker_pid(&mut self, args: &RunDetachedArgs, worker_pid: u32) -> Result<()>;
+    fn run_command(&mut self, args: &RunDetachedArgs) -> Result<ExitStatus>;
+    fn sync_window_status(&mut self, session_id: &str);
+    fn deliver_completion(
+        &mut self,
+        session_id: &str,
+        task_id: &str,
+        message: &str,
+    ) -> (Result<notify::Delivery>, bool);
+    fn take_reminder_delivery(&mut self) -> Option<JoinHandle<()>>;
+}
+
+struct ProductionRuntime {
+    reminder: ReminderSettings,
+    reminder_delivery: Option<JoinHandle<()>>,
+}
+
+impl ProductionRuntime {
+    fn new() -> Self {
+        Self {
+            reminder: ReminderSettings::load(),
+            reminder_delivery: None,
+        }
+    }
+}
+
+impl RunRuntime for ProductionRuntime {
+    fn set_worker_pid(&mut self, args: &RunDetachedArgs, worker_pid: u32) -> Result<()> {
+        bg_tasks::set_worker_pid(&args.session, &args.task_id, worker_pid)
+    }
+
+    fn run_command(&mut self, args: &RunDetachedArgs) -> Result<ExitStatus> {
+        run_command(args, &self.reminder, &mut self.reminder_delivery)
+    }
+
+    fn sync_window_status(&mut self, session_id: &str) {
+        window_status::sync_window_status_for_session(session_id);
+    }
+
+    fn deliver_completion(
+        &mut self,
+        session_id: &str,
+        task_id: &str,
+        message: &str,
+    ) -> (Result<notify::Delivery>, bool) {
+        let mut notification_saved = false;
+        let result = send_or_save_completion(
+            session_id,
+            task_id,
+            message,
+            || notify::notify(session_id, message, None, None),
+            |session, task_id, message| {
+                let result = undelivered::save(session, task_id, message);
+                notification_saved = result.is_ok();
+                result
+            },
+            Instant::now,
+            thread::sleep,
+        );
+        (result, notification_saved)
+    }
+
+    fn take_reminder_delivery(&mut self) -> Option<JoinHandle<()>> {
+        self.reminder_delivery.take()
+    }
+}
+
 pub fn run(args: &RunDetachedArgs) -> Result<()> {
     let span = tracing::info_span!(
         "agent.bg_run",
@@ -51,9 +119,11 @@ pub fn run(args: &RunDetachedArgs) -> Result<()> {
         session = %args.session,
     );
     let _entered = span.enter();
+    let mut runtime = ProductionRuntime::new();
+    run_with(args, &mut runtime)
+}
 
-    let reminder = ReminderSettings::load();
-    let mut reminder_delivery = None;
+fn run_with(args: &RunDetachedArgs, runtime: &mut impl RunRuntime) -> Result<()> {
     let worker_pid = std::process::id();
     let mut worker_record = match WorkerRecord::create(
         &args.session,
@@ -79,32 +149,21 @@ pub fn run(args: &RunDetachedArgs) -> Result<()> {
         &args.session,
         &args.task_id,
         worker_pid,
-        || bg_tasks::set_worker_pid(&args.session, &args.task_id, worker_pid),
-        || run_command(args, &reminder, &mut reminder_delivery),
+        || runtime.set_worker_pid(args, worker_pid),
+        || runtime.run_command(args),
     );
     let execution_error = status.as_ref().err().map(|error| format!("{error:#}"));
     let exit_code = status.as_ref().ok().and_then(ExitStatus::code);
 
     bg_tasks::clear_best_effort(&args.session, &args.task_id);
-    window_status::sync_window_status_for_session(&args.session);
+    runtime.sync_window_status(&args.session);
 
     let message = completion_message(args, status.as_ref().ok(), execution_error.as_deref());
-    let mut notification_saved = false;
+    let reminder_delivery = runtime.take_reminder_delivery();
     send_completion_before_joining_reminder(
         || {
-            let result = send_or_save_completion(
-                &args.session,
-                &args.task_id,
-                &message,
-                || notify::notify(&args.session, &message, None, None),
-                |session, task_id, message| {
-                    let result = undelivered::save(session, task_id, message);
-                    notification_saved = result.is_ok();
-                    result
-                },
-                Instant::now,
-                thread::sleep,
-            );
+            let (result, notification_saved) =
+                runtime.deliver_completion(&args.session, &args.task_id, &message);
             let sent = result.is_ok();
             match result {
                 Ok(_) => tracing::info!(
@@ -391,6 +450,93 @@ mod tests {
     const MESSAGE: &str = "fixture completion";
 
     #[derive(Debug, PartialEq, Eq)]
+    struct RunObservation {
+        operation: &'static str,
+        worker_record_exists: bool,
+        marker_exists: bool,
+        message: Option<String>,
+    }
+
+    struct TestRuntime {
+        worker_record_path: PathBuf,
+        marker_path: PathBuf,
+        observations: Vec<RunObservation>,
+        simulate_saved_notification: bool,
+        panic_on_command: bool,
+    }
+
+    impl TestRuntime {
+        fn new(args: &RunDetachedArgs, simulate_saved_notification: bool) -> Self {
+            let record_root =
+                worker_record::root_dir().expect("worker record storage should be available");
+            let task_root =
+                bg_tasks::tasks_dir().expect("background task storage should be available");
+            Self {
+                worker_record_path: crate::commands::agent::bg_storage::session_dir(
+                    &record_root,
+                    &args.session,
+                )
+                .join(format!("{}.json", args.task_id)),
+                marker_path: crate::commands::agent::bg_storage::session_dir(
+                    &task_root,
+                    &args.session,
+                )
+                .join(format!("{}.pending", args.task_id)),
+                observations: Vec::new(),
+                simulate_saved_notification,
+                panic_on_command: false,
+            }
+        }
+
+        fn observe(&mut self, operation: &'static str, message: Option<String>) {
+            self.observations.push(RunObservation {
+                operation,
+                worker_record_exists: self.worker_record_path.exists(),
+                marker_exists: self.marker_path.exists(),
+                message,
+            });
+        }
+    }
+
+    impl RunRuntime for TestRuntime {
+        fn set_worker_pid(&mut self, args: &RunDetachedArgs, worker_pid: u32) -> Result<()> {
+            bg_tasks::set_worker_pid(&args.session, &args.task_id, worker_pid)?;
+            self.observe("worker-pid", None);
+            Ok(())
+        }
+
+        fn run_command(&mut self, _args: &RunDetachedArgs) -> Result<ExitStatus> {
+            self.observe("command", None);
+            if self.panic_on_command {
+                panic!("fixture worker stopped while the command was running");
+            }
+            Ok(ExitStatus::from_raw(0))
+        }
+
+        fn sync_window_status(&mut self, _session_id: &str) {
+            self.observe("sync", None);
+        }
+
+        fn deliver_completion(
+            &mut self,
+            _session_id: &str,
+            _task_id: &str,
+            message: &str,
+        ) -> (Result<notify::Delivery>, bool) {
+            self.observe("delivery", Some(message.to_owned()));
+            if self.simulate_saved_notification {
+                (Err(anyhow::anyhow!("synthetic notification failure")), true)
+            } else {
+                (Ok(notify::Delivery::Sent), false)
+            }
+        }
+
+        fn take_reminder_delivery(&mut self) -> Option<JoinHandle<()>> {
+            None
+        }
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
     struct SendOrSaveRun {
         result: Result<notify::Delivery, String>,
         sends: usize,
@@ -550,55 +696,122 @@ mod tests {
         );
     }
 
-    #[test]
-    fn run_worker_record_covers_command_execution_and_orphan_recovery() {
-        let root = worker_record::root_dir().expect("worker record storage should be available");
+    #[rstest]
+    #[case::sent(false)]
+    #[case::saved_after_send_failed(true)]
+    fn run_worker_creates_and_clears_records_through_its_production_flow(
+        #[case] simulate_saved_notification: bool,
+    ) {
         let session_id = format!("synthetic-session-{}", uuid::Uuid::new_v4());
         let task_id = uuid::Uuid::new_v4().to_string();
-        let stdout_file = PathBuf::from("/fixture/worker.stdout");
-        let stderr_file = PathBuf::from("/fixture/worker.stderr");
-        let command = vec![
-            OsString::from("synthetic-command"),
-            OsString::from("--token"),
-            OsString::from("sample-value"),
-        ];
-        let record = WorkerRecord::create(
+        let args = RunDetachedArgs {
+            session: session_id.clone(),
+            task_id: task_id.clone(),
+            stdout_file: PathBuf::from("/fixture/worker.stdout"),
+            stderr_file: PathBuf::from("/fixture/worker.stderr"),
+            command: vec![
+                OsString::from("synthetic-command"),
+                OsString::from("--token"),
+                OsString::from("sample-value"),
+            ],
+        };
+        bg_tasks::register_with_command_pid(
             &session_id,
-            &WorkerRecordData::Run {
-                task_id: task_id.clone(),
-                command: format!("{command:?}"),
-                stdout_file: stdout_file.clone(),
-                stderr_file: stderr_file.clone(),
-            },
+            &task_id,
+            "Run synthetic command",
+            &["synthetic-command".to_owned()],
+            &args.stdout_file,
+            None,
         )
-        .expect("record should be created before command execution");
-        let mut pid_recorded = false;
-        let mut found_while_command_runs = None;
-        let panic_result = catch_unwind(AssertUnwindSafe(|| {
-            record_worker_pid_then_run(
-                &session_id,
-                &task_id,
-                1234,
-                || {
-                    pid_recorded = true;
-                    Ok(())
-                },
-                || -> Result<()> {
-                    found_while_command_runs = Some(worker_record::recover_in(
-                        &root,
-                        &session_id,
-                        SystemTime::UNIX_EPOCH,
-                        false,
-                        |_| Ok(()),
-                    )?);
-                    panic!("fixture worker stopped while the command was running");
-                },
-            )
-        }));
-        drop(record);
+        .expect("pending marker should be registered before the detached worker starts");
+        let mut runtime = TestRuntime::new(&args, simulate_saved_notification);
+        let expected_stdout = strip_angle_brackets(&format!("{:?}", args.stdout_file));
+        let expected_stderr = strip_angle_brackets(&format!("{:?}", args.stderr_file));
+        let expected_message = formatdoc! {"
+            <background-task-complete>
+            - Task ID: {task_id}
+            - Command argv: [\"synthetic-command\", \"--token\", \"sample-value\"]
+            - Exit code: 0
+            - stdout: {expected_stdout}
+            - stderr: {expected_stderr}
+            - stdout tail unavailable (full output: {expected_stdout})
+            - stderr tail unavailable (full output: {expected_stderr})
+            </background-task-complete>"
+        };
+        let result = run_with(&args, &mut runtime);
+
+        assert_eq!(
+            (
+                result.is_ok(),
+                runtime.observations,
+                runtime.marker_path.exists(),
+                runtime.worker_record_path.exists(),
+            ),
+            (
+                true,
+                vec![
+                    RunObservation {
+                        operation: "worker-pid",
+                        worker_record_exists: true,
+                        marker_exists: true,
+                        message: None,
+                    },
+                    RunObservation {
+                        operation: "command",
+                        worker_record_exists: true,
+                        marker_exists: true,
+                        message: None,
+                    },
+                    RunObservation {
+                        operation: "sync",
+                        worker_record_exists: true,
+                        marker_exists: false,
+                        message: None,
+                    },
+                    RunObservation {
+                        operation: "delivery",
+                        worker_record_exists: true,
+                        marker_exists: false,
+                        message: Some(expected_message),
+                    },
+                ],
+                false,
+                false,
+            ),
+        );
+    }
+
+    #[test]
+    fn run_worker_leaves_a_recoverable_record_when_stopped_during_command_execution() {
+        let session_id = format!("synthetic-session-{}", uuid::Uuid::new_v4());
+        let task_id = uuid::Uuid::new_v4().to_string();
+        let args = RunDetachedArgs {
+            session: session_id.clone(),
+            task_id: task_id.clone(),
+            stdout_file: PathBuf::from("/fixture/worker.stdout"),
+            stderr_file: PathBuf::from("/fixture/worker.stderr"),
+            command: vec![
+                OsString::from("synthetic-command"),
+                OsString::from("--token"),
+                OsString::from("sample-value"),
+            ],
+        };
+        bg_tasks::register_with_command_pid(
+            &session_id,
+            &task_id,
+            "Run synthetic command",
+            &["synthetic-command".to_owned()],
+            &args.stdout_file,
+            None,
+        )
+        .expect("pending marker should be registered before the detached worker starts");
+        let mut runtime = TestRuntime::new(&args, false);
+        runtime.panic_on_command = true;
+        let stopped = catch_unwind(AssertUnwindSafe(|| run_with(&args, &mut runtime)));
+        let record_root = worker_record::root_dir().expect("worker record storage is available");
         let mut notifications = Vec::new();
-        let found_after_worker_exit = worker_record::recover_in(
-            &root,
+        let found = worker_record::recover_in(
+            &record_root,
             &session_id,
             SystemTime::UNIX_EPOCH,
             false,
@@ -607,9 +820,10 @@ mod tests {
                 Ok(())
             },
         )
-        .expect("worker record should be recovered");
-        let stdout = crate::shared::sanitize::strip_angle_brackets(&format!("{stdout_file:?}"));
-        let stderr = crate::shared::sanitize::strip_angle_brackets(&format!("{stderr_file:?}"));
+        .expect("orphaned worker should be recovered");
+        crate::commands::agent::bg_tasks::clear_best_effort(&session_id, &task_id);
+        let stdout = strip_angle_brackets(&format!("{:?}", args.stdout_file));
+        let stderr = strip_angle_brackets(&format!("{:?}", args.stderr_file));
         let expected_notification = formatdoc! {"
             <background-task-complete>
             - Task ID: {task_id}
@@ -625,51 +839,32 @@ mod tests {
 
         assert_eq!(
             (
-                panic_result.is_err(),
-                pid_recorded,
-                found_while_command_runs,
-                found_after_worker_exit,
+                stopped.is_err(),
+                runtime.observations,
+                found,
                 notifications,
+                runtime.worker_record_path.exists(),
             ),
-            (true, true, Some(false), true, vec![expected_notification],),
-        );
-    }
-
-    #[rstest]
-    #[case::delivered(true, false, false)]
-    #[case::not_delivered(false, true, true)]
-    fn clears_the_run_worker_record_only_after_delivery(
-        #[case] delivery_succeeded: bool,
-        #[case] expected_record_exists: bool,
-        #[case] expected_record_is_held: bool,
-    ) {
-        let root = worker_record::root_dir().expect("worker record storage should be available");
-        let session_id = format!("synthetic-session-{}", uuid::Uuid::new_v4());
-        let task_id = uuid::Uuid::new_v4().to_string();
-        let record = WorkerRecord::create(
-            &session_id,
-            &WorkerRecordData::Run {
-                task_id: task_id.clone(),
-                command: "[\"synthetic-command\"]".to_owned(),
-                stdout_file: PathBuf::from("/fixture/worker.stdout"),
-                stderr_file: PathBuf::from("/fixture/worker.stderr"),
-            },
-        )
-        .expect("worker record should be created");
-        let mut worker_record = Some(record);
-        let path = crate::commands::agent::bg_storage::session_dir(&root, &session_id)
-            .join(format!("{task_id}.json"));
-
-        clear_worker_record_after_delivery(
-            &mut worker_record,
-            delivery_succeeded,
-            &session_id,
-            &task_id,
-        );
-
-        assert_eq!(
-            (path.exists(), worker_record.is_some()),
-            (expected_record_exists, expected_record_is_held),
+            (
+                true,
+                vec![
+                    RunObservation {
+                        operation: "worker-pid",
+                        worker_record_exists: true,
+                        marker_exists: true,
+                        message: None,
+                    },
+                    RunObservation {
+                        operation: "command",
+                        worker_record_exists: true,
+                        marker_exists: true,
+                        message: None,
+                    },
+                ],
+                true,
+                vec![expected_notification],
+                false,
+            ),
         );
     }
 
