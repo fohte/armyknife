@@ -8,6 +8,7 @@ mod reminder_hook;
 mod run;
 mod undelivered;
 mod worker;
+mod worker_record;
 
 use std::time::SystemTime;
 
@@ -85,6 +86,39 @@ pub(super) fn spawn_redelivery(session_id: &str) {
 
 pub(super) fn has_undelivered_since(session_id: &str, since: SystemTime) -> Result<bool> {
     undelivered::has_pending_since(session_id, since)
+}
+
+pub(crate) fn recover_orphaned_workers(
+    session_id: &str,
+    since: SystemTime,
+    dry_run: bool,
+) -> Result<bool> {
+    let sessions_dir = super::store::sessions_dir()?;
+    let Some(session) = super::store::load_session_from(&sessions_dir, session_id)? else {
+        return Ok(false);
+    };
+    if session.status == super::types::SessionStatus::Ended {
+        return Ok(false);
+    }
+    let root = worker_record::root_dir()?;
+    worker_record::recover_in(&root, session_id, since, dry_run, |record| {
+        let Some(session) = super::store::load_session_from(&sessions_dir, session_id)? else {
+            return Ok(());
+        };
+        if session.status == super::types::SessionStatus::Ended {
+            return Ok(());
+        }
+        let already_saved = undelivered::has_task(session_id, record.task_id())?;
+        let message = record.completion_message();
+        if !super::bg_tasks::command_is_alive(session_id, record.task_id())? {
+            super::bg_tasks::clear(session_id, record.task_id())?;
+            super::window_status::sync_window_status_for_session(session_id);
+        }
+        if !already_saved {
+            undelivered::save(session_id, record.task_id(), &message)?;
+        }
+        Ok(())
+    })
 }
 
 /// Saves a message that is not tied to a background task for the same retries

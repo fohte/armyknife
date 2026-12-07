@@ -17,11 +17,29 @@ use super::auto::{
 };
 use super::{auto, output, worker};
 use crate::commands::agent::bg::undelivered;
+use crate::commands::agent::bg::worker_record::{WorkerRecord, WorkerRecordData};
 use crate::commands::agent::peer::notify;
 use crate::shared::{command, sanitize::strip_angle_brackets};
 use supervisor::{Event, WorkerEffects};
 
-struct ProductionEffects;
+struct ProductionEffects {
+    record: Option<WorkerRecord>,
+}
+
+impl ProductionEffects {
+    fn clear_record(&mut self, args: &AutoWorkerArgs) {
+        if let Some(record) = self.record.take()
+            && let Err(error) = record.clear()
+        {
+            tracing::warn!(
+                event = "agent.bg_auto.worker_record_clear_failed",
+                session = %args.session,
+                task = %args.task_id,
+                error = %format!("{error:#}"),
+            );
+        }
+    }
+}
 
 impl WorkerEffects for ProductionEffects {
     fn register_task(&mut self, args: &AutoWorkerArgs, command_pid: u32) -> Result<()> {
@@ -31,16 +49,53 @@ impl WorkerEffects for ProductionEffects {
     fn complete_task(&mut self, args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]) {
         bg_tasks::clear_best_effort(&args.session, &args.task_id);
         window_status::sync_window_status_for_session(&args.session);
-        notify_completion(args, code, log_incomplete);
+        if notify_completion(args, code, log_incomplete) {
+            self.clear_record(args);
+        }
     }
 
     fn wait_for_receipt(&mut self, args: &AutoWorkerArgs, tool_use_id: &str) -> bool {
-        super::receipt::wait(&args.session, tool_use_id, super::receipt::WAIT_TIMEOUT)
+        let received =
+            super::receipt::wait(&args.session, tool_use_id, super::receipt::WAIT_TIMEOUT);
+        if received {
+            self.clear_record(args);
+        }
+        received
+    }
+
+    fn finish_without_notification(&mut self) {
+        if let Some(record) = self.record.take()
+            && let Err(error) = record.clear()
+        {
+            tracing::warn!(
+                event = "agent.bg_auto.worker_record_clear_failed",
+                error = %format!("{error:#}"),
+            );
+        }
     }
 }
 
 pub fn run(args: &AutoWorkerArgs) -> Result<()> {
     let started = Instant::now();
+    let mut record = match WorkerRecord::create(
+        &args.session,
+        &WorkerRecordData::Auto {
+            task_id: args.task_id.clone(),
+            command: args.command.clone(),
+            log_file: args.log_file.clone(),
+        },
+    ) {
+        Ok(record) => Some(record),
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.bg_auto.worker_record_create_failed",
+                session = %args.session,
+                task = %args.task_id,
+                error = %format!("{error:#}"),
+            );
+            None
+        }
+    };
     let log = match output::open_output_file(&args.log_file) {
         Ok(log) => Some(log),
         Err(error) => {
@@ -55,8 +110,19 @@ pub fn run(args: &AutoWorkerArgs) -> Result<()> {
     };
     let mut protocol = io::stdout().lock();
     // A disconnect before this acknowledgement must mean that no shell was spawned.
-    write_worker_message(&mut protocol, &WorkerMessage::Started)
-        .context("failed to report auto worker startup")?;
+    if let Err(error) = write_worker_message(&mut protocol, &WorkerMessage::Started) {
+        if let Some(record) = record.take()
+            && let Err(clear_error) = record.clear()
+        {
+            tracing::warn!(
+                event = "agent.bg_auto.worker_record_clear_failed",
+                session = %args.session,
+                task = %args.task_id,
+                error = %format!("{clear_error:#}"),
+            );
+        }
+        return Err(error).context("failed to report auto worker startup");
+    }
     let mut command = command::new("/bin/sh");
     command
         .arg("-c")
@@ -80,6 +146,16 @@ pub fn run(args: &AutoWorkerArgs) -> Result<()> {
                     error = %protocol_error,
                 );
             }
+            if let Some(record) = record.take()
+                && let Err(clear_error) = record.clear()
+            {
+                tracing::warn!(
+                    event = "agent.bg_auto.worker_record_clear_failed",
+                    session = %args.session,
+                    task = %args.task_id,
+                    error = %format!("{clear_error:#}"),
+                );
+            }
             return Err(error).context("failed to start shell command");
         }
     };
@@ -98,7 +174,7 @@ pub fn run(args: &AutoWorkerArgs) -> Result<()> {
     spawn_reader(stderr, Stream::Stderr, sender.clone());
     spawn_waiter(child, started, sender.clone(), exit_state.clone());
     spawn_control_reader(sender);
-    let mut effects = ProductionEffects;
+    let mut effects = ProductionEffects { record };
 
     supervisor::run(
         args,
@@ -200,18 +276,15 @@ fn register_task(args: &AutoWorkerArgs, command_pid: u32) -> Result<()> {
         "-c".to_owned(),
         args.command.clone(),
     ]);
-    bg_tasks::register(
+    bg_tasks::register_with_command_pid(
         &args.session,
         &args.task_id,
         "Shell command",
         &command,
         &args.log_file,
+        Some(command_pid),
     )?;
     if let Err(error) = bg_tasks::set_worker_pid(&args.session, &args.task_id, std::process::id()) {
-        bg_tasks::clear_best_effort(&args.session, &args.task_id);
-        return Err(error);
-    }
-    if let Err(error) = bg_tasks::set_command_pid(&args.session, &args.task_id, command_pid) {
         bg_tasks::clear_best_effort(&args.session, &args.task_id);
         return Err(error);
     }
@@ -219,17 +292,24 @@ fn register_task(args: &AutoWorkerArgs, command_pid: u32) -> Result<()> {
     Ok(())
 }
 
-fn notify_completion(args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]) {
+fn notify_completion(args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]) -> bool {
     let message = completion_message(args, code, log_incomplete);
-    match worker::send_or_save_completion(
+    let mut saved = false;
+    let result = worker::send_or_save_completion(
         &args.session,
         &args.task_id,
         &message,
         || notify::notify(&args.session, &message, None, None),
-        undelivered::save,
+        |session, task_id, message| {
+            let result = undelivered::save(session, task_id, message);
+            saved = result.is_ok();
+            result
+        },
         Instant::now,
         thread::sleep,
-    ) {
+    );
+    let sent = result.is_ok();
+    match result {
         Ok(_) => tracing::info!(
             event = "agent.bg_auto.completed",
             session = %args.session,
@@ -243,6 +323,7 @@ fn notify_completion(args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]
             error = %format!("{error:#}"),
         ),
     }
+    sent || saved
 }
 
 fn completion_message(args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]) -> String {

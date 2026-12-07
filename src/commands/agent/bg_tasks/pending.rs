@@ -125,6 +125,21 @@ pub(crate) fn try_pending_task(session_id: &str, task_id: &str) -> Result<Option
     Ok(task)
 }
 
+pub(crate) fn command_is_alive(session_id: &str, task_id: &str) -> Result<bool> {
+    let tasks_root = tasks_dir()?;
+    let marker = marker_path(&tasks_root, session_id, task_id)?;
+    let content = match fs::read_to_string(&marker) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", marker.display()));
+        }
+    };
+    let record: TaskRecord = serde_json::from_str(&content)
+        .with_context(|| format!("failed to parse {}", marker.display()))?;
+    Ok(record.command_pid.is_some_and(process::is_process_alive))
+}
+
 fn pending_tasks_in(tasks_root: &Path, session_id: &str) -> Result<(Vec<PendingTask>, bool)> {
     if !tasks_root.exists() {
         return Ok((Vec::new(), false));

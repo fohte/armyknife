@@ -13,6 +13,7 @@ use super::super::{bg_tasks, peer::notify, window_status};
 use super::output;
 use super::reminder::{self, ReminderSettings};
 use super::undelivered;
+use super::worker_record::{WorkerRecord, WorkerRecordData};
 use crate::shared::command;
 use crate::shared::log::short_run_id;
 use crate::shared::sanitize::strip_angle_brackets;
@@ -54,6 +55,30 @@ pub fn run(args: &RunDetachedArgs) -> Result<()> {
     let reminder = ReminderSettings::load();
     let mut reminder_delivery = None;
     let worker_pid = std::process::id();
+    let mut worker_record = match WorkerRecord::create(
+        &args.session,
+        &WorkerRecordData::Run {
+            task_id: args.task_id.clone(),
+            command: args
+                .command
+                .iter()
+                .map(|argument| argument.to_string_lossy().into_owned())
+                .collect(),
+            stdout_file: args.stdout_file.clone(),
+            stderr_file: args.stderr_file.clone(),
+        },
+    ) {
+        Ok(record) => Some(record),
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.bg_run.worker_record_create_failed",
+                session = %args.session,
+                task = %args.task_id,
+                error = %format!("{error:#}"),
+            );
+            None
+        }
+    };
     let status = record_worker_pid_then_run(
         &args.session,
         &args.task_id,
@@ -68,28 +93,48 @@ pub fn run(args: &RunDetachedArgs) -> Result<()> {
     window_status::sync_window_status_for_session(&args.session);
 
     let message = completion_message(args, status.as_ref().ok(), execution_error.as_deref());
+    let mut notification_saved = false;
     send_completion_before_joining_reminder(
-        || match send_or_save_completion(
-            &args.session,
-            &args.task_id,
-            &message,
-            || notify::notify(&args.session, &message, None, None),
-            undelivered::save,
-            Instant::now,
-            thread::sleep,
-        ) {
-            Ok(_) => tracing::info!(
-                event = "agent.bg_run.completed",
-                session = %args.session,
-                task = %args.task_id,
-                exit_code = ?exit_code,
-            ),
-            Err(error) => tracing::warn!(
-                event = "agent.bg_run.notification_failed",
-                session = %args.session,
-                task = %args.task_id,
-                error = %format!("{error:#}"),
-            ),
+        || {
+            let result = send_or_save_completion(
+                &args.session,
+                &args.task_id,
+                &message,
+                || notify::notify(&args.session, &message, None, None),
+                |session, task_id, message| {
+                    let result = undelivered::save(session, task_id, message);
+                    notification_saved = result.is_ok();
+                    result
+                },
+                Instant::now,
+                thread::sleep,
+            );
+            let sent = result.is_ok();
+            match result {
+                Ok(_) => tracing::info!(
+                    event = "agent.bg_run.completed",
+                    session = %args.session,
+                    task = %args.task_id,
+                    exit_code = ?exit_code,
+                ),
+                Err(error) => tracing::warn!(
+                    event = "agent.bg_run.notification_failed",
+                    session = %args.session,
+                    task = %args.task_id,
+                    error = %format!("{error:#}"),
+                ),
+            }
+            if (sent || notification_saved)
+                && let Some(record) = worker_record.take()
+                && let Err(error) = record.clear()
+            {
+                tracing::warn!(
+                    event = "agent.bg_run.worker_record_clear_failed",
+                    session = %args.session,
+                    task = %args.task_id,
+                    error = %format!("{error:#}"),
+                );
+            }
         },
         reminder_delivery,
         &args.session,

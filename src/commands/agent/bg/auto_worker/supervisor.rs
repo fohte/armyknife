@@ -31,6 +31,7 @@ pub(super) trait WorkerEffects {
     fn register_task(&mut self, args: &AutoWorkerArgs, command_pid: u32) -> Result<()>;
     fn complete_task(&mut self, args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]);
     fn wait_for_receipt(&mut self, args: &AutoWorkerArgs, tool_use_id: &str) -> bool;
+    fn finish_without_notification(&mut self);
 }
 
 pub(super) struct WorkerEvents {
@@ -248,9 +249,12 @@ pub(super) fn run(
                 if let Some(tool_use_id) = args.tool_use_id.as_deref() {
                     if effects.wait_for_receipt(args, tool_use_id) {
                         super::super::output::discard_output(&args.task_id, &args.log_file);
+                        effects.finish_without_notification();
                     } else {
                         effects.complete_task(args, code, &log_incomplete);
                     }
+                } else {
+                    effects.finish_without_notification();
                 }
                 return Ok(());
             }
@@ -332,6 +336,7 @@ mod tests {
         registered_tasks: Vec<(String, u32)>,
         completed_tasks: Vec<(String, i32, Vec<String>)>,
         receipt_waits: Vec<(String, String)>,
+        finish_without_notifications: usize,
         receipt_received: bool,
         registration_fails: bool,
     }
@@ -355,6 +360,10 @@ mod tests {
             self.receipt_waits
                 .push((args.session.clone(), tool_use_id.to_owned()));
             self.receipt_received
+        }
+
+        fn finish_without_notification(&mut self) {
+            self.finish_without_notifications += 1;
         }
     }
 
@@ -459,7 +468,10 @@ mod tests {
                         output_incomplete: false,
                     },
                 ]),
-                RecordingEffects::default(),
+                RecordingEffects {
+                    finish_without_notifications: 1,
+                    ..RecordingEffects::default()
+                },
             ),
         );
     }
@@ -537,7 +549,10 @@ mod tests {
                         output_incomplete: false,
                     },
                 ]),
-                RecordingEffects::default(),
+                RecordingEffects {
+                    finish_without_notifications: 1,
+                    ..RecordingEffects::default()
+                },
             ),
         );
     }
@@ -578,6 +593,7 @@ mod tests {
                 RecordingEffects {
                     receipt_waits: vec![("fixture-session".to_owned(), "tool-call".to_owned())],
                     receipt_received: true,
+                    finish_without_notifications: 1,
                     ..RecordingEffects::default()
                 },
             ),
