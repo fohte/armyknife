@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1130](https://github.com/fohte/armyknife/compare/v0.1.1129...v0.1.1130) (2026-12-07)
+
+
+### Bug Fixes
+
+* **agent/bg:** recover notifications after unexpected worker termination ([#2749](https://github.com/fohte/armyknife/issues/2749)) ([66c7ffa](https://github.com/fohte/armyknife/commit/66c7ffab3d4bf9ca8c69807fc4f1f99d4e78435e))
+
 ## [0.1.1129](https://github.com/fohte/armyknife/compare/v0.1.1128...v0.1.1129) (2026-12-07)
 
 
