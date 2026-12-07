@@ -195,6 +195,8 @@ pub struct HookInput {
     pub cwd: PathBuf,
     #[serde(default)]
     pub transcript_path: Option<PathBuf>,
+    #[serde(default)]
+    pub turn_id: Option<String>,
 
     /// Which coding agent CLI fired this hook. Never present in the JSON
     /// payload itself (`#[serde(default)]` -- neither Claude Code nor Codex

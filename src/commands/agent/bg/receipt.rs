@@ -1,6 +1,5 @@
-use std::collections::HashSet;
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -19,6 +18,7 @@ pub(crate) const WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 enum ReceiptState {
     Deferred {
         transcript_path: PathBuf,
+        turn_id: String,
         transcript_size: Option<u64>,
     },
 }
@@ -58,11 +58,12 @@ pub(crate) fn acknowledge(
     session_id: &str,
     tool_use_id: &str,
     transcript_path: Option<&Path>,
+    turn_id: &str,
 ) -> Result<()> {
     let Ok(root) = receipt_directory() else {
         return Ok(());
     };
-    acknowledge_in(&root, session_id, tool_use_id, transcript_path)
+    acknowledge_in(&root, session_id, tool_use_id, transcript_path, turn_id)
 }
 
 fn acknowledge_in(
@@ -70,6 +71,7 @@ fn acknowledge_in(
     session_id: &str,
     tool_use_id: &str,
     transcript_path: Option<&Path>,
+    turn_id: &str,
 ) -> Result<()> {
     let directory = key_directory(root, session_id, tool_use_id);
     if !directory.join("pending").exists() {
@@ -86,6 +88,7 @@ fn acknowledge_in(
             &directory,
             &ReceiptState::Deferred {
                 transcript_path: path.to_path_buf(),
+                turn_id: turn_id.to_owned(),
                 transcript_size: None,
             },
         )
@@ -116,12 +119,26 @@ fn wait_in_with_callback(
     timeout: Duration,
     before_wait: impl FnOnce(),
 ) -> bool {
+    wait_in_with_options(root, session_id, tool_use_id, timeout, true, before_wait)
+}
+
+fn wait_in_with_options(
+    root: &Path,
+    session_id: &str,
+    tool_use_id: &str,
+    timeout: Duration,
+    watch_for_changes: bool,
+    before_wait: impl FnOnce(),
+) -> bool {
     let directory = key_directory(root, session_id, tool_use_id);
     let (sender, events) = mpsc::channel();
-    let mut watcher = match notify::recommended_watcher(move |event| {
-        let _ = sender.send(event);
+    let _keep_sender = sender.clone();
+    let mut watcher = match watch_for_changes.then(|| {
+        notify::recommended_watcher(move |event| {
+            let _ = sender.send(event);
+        })
     }) {
-        Ok(mut watcher) => {
+        Some(Ok(mut watcher)) => {
             if let Err(error) = watcher.watch(&directory, RecursiveMode::NonRecursive) {
                 tracing::warn!(
                     event = "agent.bg_auto.receipt_watch_failed",
@@ -131,13 +148,14 @@ fn wait_in_with_callback(
             }
             Some(watcher)
         }
-        Err(error) => {
+        Some(Err(error)) => {
             tracing::warn!(
                 event = "agent.bg_auto.receipt_watcher_create_failed",
                 error = %error,
             );
             None
         }
+        None => None,
     };
     let deadline = Instant::now() + timeout;
     let mut watched_transcript_parent = None;
@@ -147,6 +165,7 @@ fn wait_in_with_callback(
         match state {
             Some(ReceiptState::Deferred {
                 transcript_path,
+                turn_id,
                 transcript_size,
             }) => {
                 if let Some(parent) = transcript_path.parent()
@@ -168,7 +187,7 @@ fn wait_in_with_callback(
                     || current_size.is_ok_and(|size| Some(size) != transcript_size);
                 if transcript_changed
                     && let Ok((has_unreceived_cell, updated_size)) =
-                        transcript_state(&transcript_path)
+                        transcript_state(&transcript_path, &turn_id)
                 {
                     if !has_unreceived_cell {
                         clear_in(&directory);
@@ -178,6 +197,7 @@ fn wait_in_with_callback(
                         &directory,
                         &ReceiptState::Deferred {
                             transcript_path,
+                            turn_id,
                             transcript_size: Some(updated_size),
                         },
                     );
@@ -186,8 +206,7 @@ fn wait_in_with_callback(
             None => {}
         }
         if Instant::now() >= deadline {
-            clear_in(&directory);
-            return false;
+            return finish_wait(&directory);
         }
         if let Some(before_wait) = before_wait.take() {
             before_wait();
@@ -195,15 +214,26 @@ fn wait_in_with_callback(
         match events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(_) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                clear_in(&directory);
-                return false;
+                return finish_wait(&directory);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                clear_in(&directory);
-                return false;
+                return finish_wait(&directory);
             }
         }
     }
+}
+
+fn finish_wait(directory: &Path) -> bool {
+    let received = read_state(directory).is_some_and(|state| match state {
+        ReceiptState::Deferred {
+            transcript_path,
+            turn_id,
+            ..
+        } => transcript_state(&transcript_path, &turn_id)
+            .is_ok_and(|(has_unreceived_cell, _)| !has_unreceived_cell),
+    });
+    clear_in(directory);
+    received
 }
 
 fn clear_in(directory: &Path) {
@@ -268,239 +298,8 @@ fn key_directory(root: &Path, session_id: &str, tool_use_id: &str) -> PathBuf {
         .join(hex::encode(tool_use_id.as_bytes()))
 }
 
-fn transcript_state(path: &Path) -> Result<(bool, u64)> {
-    let mut file = File::open(path)
-        .with_context(|| format!("failed to open Codex transcript: {}", path.display()))?;
-    let size = file.metadata()?.len();
-    let start = latest_turn_start(&mut file, size)?.unwrap_or(0);
-    file.seek(SeekFrom::Start(start))?;
-    let mut transcript = String::new();
-    file.take(size.saturating_sub(start))
-        .read_to_string(&mut transcript)
-        .with_context(|| format!("failed to read Codex transcript: {}", path.display()))?;
-    let observed_size = start.saturating_add(u64::try_from(transcript.len()).unwrap_or(u64::MAX));
-    Ok((has_unreceived_cell(&transcript), observed_size))
-}
-
-fn latest_turn_start(file: &mut File, file_size: u64) -> Result<Option<u64>> {
-    const CHUNK_SIZE: u64 = 64 * 1024;
-
-    let mut cursor = file_size;
-    let mut reversed_line = Vec::new();
-    while cursor > 0 {
-        let chunk_start = cursor.saturating_sub(CHUNK_SIZE);
-        let chunk_length =
-            usize::try_from(cursor - chunk_start).context("transcript chunk is too large")?;
-        file.seek(SeekFrom::Start(chunk_start))?;
-        let mut chunk = vec![0; chunk_length];
-        file.read_exact(&mut chunk)?;
-        for (index, byte) in chunk.iter().enumerate().rev() {
-            if *byte == b'\n' {
-                let line_start = chunk_start + u64::try_from(index).unwrap_or(u64::MAX) + 1;
-                if is_turn_started_from_reversed_line(&mut reversed_line) {
-                    return Ok(Some(line_start));
-                }
-                reversed_line.clear();
-            } else {
-                reversed_line.push(*byte);
-            }
-        }
-        cursor = chunk_start;
-    }
-    if is_turn_started_from_reversed_line(&mut reversed_line) {
-        return Ok(Some(0));
-    }
-    Ok(None)
-}
-
-#[derive(Deserialize)]
-struct TurnStartMarker {
-    #[serde(rename = "type")]
-    record_type: Option<String>,
-    payload: Option<TurnStartPayload>,
-}
-
-#[derive(Deserialize)]
-struct TurnStartPayload {
-    #[serde(rename = "type")]
-    record_type: Option<String>,
-}
-
-fn is_turn_started_from_reversed_line(line: &mut Vec<u8>) -> bool {
-    line.reverse();
-    serde_json::from_slice::<TurnStartMarker>(line)
-        .ok()
-        .is_some_and(|marker| {
-            marker.record_type.as_deref() == Some("turn_started")
-                || marker
-                    .payload
-                    .and_then(|payload| payload.record_type)
-                    .as_deref()
-                    == Some("turn_started")
-        })
-}
-
-fn has_unreceived_cell(transcript: &str) -> bool {
-    let raw_records = transcript
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .collect::<Vec<_>>();
-    let latest_turn_id = raw_records.iter().rev().find_map(turn_started_id);
-    let records = raw_records
-        .into_iter()
-        .filter_map(|record| {
-            let record_turn_id = record_turn_id(&record);
-            (latest_turn_id.as_deref().is_none_or(|latest_turn_id| {
-                record_turn_id.is_none() || record_turn_id.as_deref() == Some(latest_turn_id)
-            }))
-            .then_some(record)
-        })
-        .collect::<Vec<_>>();
-    let exec_calls = records
-        .iter()
-        .filter(|record| {
-            payload(record)
-                .get("type")
-                .and_then(serde_json::Value::as_str)
-                == Some("custom_tool_call")
-        })
-        .filter(|record| {
-            payload(record)
-                .get("name")
-                .and_then(serde_json::Value::as_str)
-                == Some("exec")
-        })
-        .filter_map(|record| {
-            payload(record)
-                .get("call_id")
-                .and_then(serde_json::Value::as_str)
-        })
-        .collect::<HashSet<_>>();
-    let exec_outputs = records
-        .iter()
-        .filter(|record| {
-            payload(record)
-                .get("type")
-                .and_then(serde_json::Value::as_str)
-                == Some("custom_tool_call_output")
-        })
-        .filter_map(|record| {
-            payload(record)
-                .get("call_id")
-                .and_then(serde_json::Value::as_str)
-        })
-        .collect::<HashSet<_>>();
-    if exec_calls
-        .iter()
-        .any(|call_id| !exec_outputs.contains(call_id))
-    {
-        return true;
-    }
-    let pending_cells = records
-        .iter()
-        .filter(|record| {
-            payload(record)
-                .get("type")
-                .and_then(serde_json::Value::as_str)
-                == Some("custom_tool_call_output")
-        })
-        .filter_map(|record| {
-            let record = payload(record);
-            let call_id = record.get("call_id")?.as_str()?;
-            exec_calls
-                .contains(&call_id)
-                .then(|| script_cell_id(record_output(record)?).map(str::to_owned))
-                .flatten()
-        })
-        .collect::<HashSet<_>>();
-
-    pending_cells.into_iter().any(|cell_id| {
-        let wait_call = records.iter().rev().find(|record| {
-            payload(record)
-                .get("type")
-                .and_then(serde_json::Value::as_str)
-                == Some("function_call")
-                && payload(record)
-                    .get("name")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("wait")
-                && function_call_cell_id(record).as_deref() == Some(&cell_id)
-        });
-        let Some(wait_call) = wait_call else {
-            return true;
-        };
-        let Some(call_id) = payload(wait_call)
-            .get("call_id")
-            .and_then(serde_json::Value::as_str)
-        else {
-            return true;
-        };
-        let Some(wait_output) = records.iter().find(|record| {
-            payload(record)
-                .get("type")
-                .and_then(serde_json::Value::as_str)
-                == Some("function_call_output")
-                && payload(record)
-                    .get("call_id")
-                    .and_then(serde_json::Value::as_str)
-                    == Some(call_id)
-        }) else {
-            return true;
-        };
-        record_output(payload(wait_output)).and_then(script_cell_id) == Some(cell_id.as_str())
-    })
-}
-
-fn payload(record: &serde_json::Value) -> &serde_json::Value {
-    record.get("payload").unwrap_or(record)
-}
-
-fn record_turn_id(record: &serde_json::Value) -> Option<String> {
-    record
-        .get("turn_id")
-        .or_else(|| payload(record).get("turn_id"))
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
-}
-
-fn function_call_cell_id(record: &serde_json::Value) -> Option<String> {
-    let arguments = payload(record).get("arguments")?;
-    let arguments = match arguments {
-        serde_json::Value::Object(_) => arguments.clone(),
-        serde_json::Value::String(arguments) => serde_json::from_str(arguments).ok()?,
-        _ => return None,
-    };
-    arguments
-        .get("cell_id")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
-}
-
-fn turn_started_id(record: &serde_json::Value) -> Option<String> {
-    (payload(record)
-        .get("type")
-        .and_then(serde_json::Value::as_str)
-        == Some("turn_started"))
-    .then(|| record_turn_id(record))
-    .flatten()
-}
-
-fn record_output(record: &serde_json::Value) -> Option<&str> {
-    ["output", "result", "content"]
-        .into_iter()
-        .find_map(|key| record.get(key).and_then(serde_json::Value::as_str))
-}
-
-fn script_cell_id(output: &str) -> Option<&str> {
-    let marker = "Script running with cell ID ";
-    let start = output.find(marker)? + marker.len();
-    let end = output[start..]
-        .find(|character: char| {
-            !character.is_ascii_alphanumeric() && character != '-' && character != '_'
-        })
-        .map_or(output.len(), |offset| start + offset);
-    (end > start).then_some(&output[start..end])
-}
+mod transcript;
+use transcript::transcript_state;
 
 #[cfg(test)]
 mod tests {
@@ -520,156 +319,68 @@ mod tests {
     }
 
     #[rstest]
-    #[case::no_code_cell("", false)]
-    #[case::pending_cell_from_previous_turn_does_not_poison_current_turn(indoc! {r#"
-        {"type":"event_msg","payload":{"type":"turn_started","turn_id":"turn-a"}}
-        {"turn_id":"turn-a","type":"custom_tool_call","call_id":"exec-a","name":"exec"}
-        {"turn_id":"turn-a","type":"custom_tool_call_output","call_id":"exec-a","output":"Script running with cell ID cell-a"}
-        {"type":"event_msg","payload":{"type":"turn_started","turn_id":"turn-b"}}
-        {"turn_id":"turn-b","type":"message","content":"new turn"}
-    "#}, false)]
-    #[case::exec_cell_still_running(indoc! {r#"
-        {"type":"custom_tool_call","call_id":"exec-call","name":"exec"}
-    "#}, true)]
-    #[case::unreceived_code_cell(indoc! {r#"
-        {"type":"custom_tool_call","call_id":"exec-call","name":"exec"}
-        {"type":"custom_tool_call_output","call_id":"exec-call","output":"Script running with cell ID cell-a"}
-    "#}, true)]
-    #[case::cell_wait_in_progress(indoc! {r#"
-        {"type":"custom_tool_call","call_id":"exec-call","name":"exec"}
-        {"type":"custom_tool_call_output","call_id":"exec-call","output":"Script running with cell ID cell-a"}
-        {"type":"function_call","call_id":"wait-call","name":"wait","arguments":{"cell_id":"cell-a"}}
-    "#}, true)]
-    #[case::completed_wait_delivers_the_cell(indoc! {r#"
-        {"type":"response_item","payload":{"type":"custom_tool_call","call_id":"exec-call","name":"exec"}}
-        {"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"exec-call","output":"Script running with cell ID cell-a"}}
-        {"type":"response_item","payload":{"type":"function_call","call_id":"wait-call","name":"wait","arguments":"{\"cell_id\":\"cell-a\"}"}}
-        {"type":"response_item","payload":{"type":"function_call_output","call_id":"wait-call","output":"cell output"}}
-    "#}, false)]
-    #[case::wait_for_another_cell_does_not_resolve(indoc! {r#"
-        {"type":"custom_tool_call","call_id":"exec-call","name":"exec"}
-        {"type":"custom_tool_call_output","call_id":"exec-call","output":"Script running with cell ID cell-a"}
-        {"type":"function_call","call_id":"wait-call","name":"wait","arguments":{"cell_id":"cell-b"}}
-    "#}, true)]
-    fn detects_code_cells_without_a_matching_wait(
-        #[case] transcript: &str,
-        #[case] expected: bool,
-    ) {
-        assert_eq!(has_unreceived_cell(transcript), expected);
-    }
-
-    #[rstest]
-    #[case::previous_turn_cell_is_ignored(indoc! {r#"
-        {"type":"event_msg","payload":{"type":"turn_started","turn_id":"turn-a"}}
-        {"type":"response_item","payload":{"type":"custom_tool_call","call_id":"exec-old","name":"exec"}}
-        {"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"exec-old","output":"Script running with cell ID cell-old"}}
-        {"type":"event_msg","payload":{"type":"turn_started","turn_id":"turn-b"}}
-        {"type":"message","content":"current turn"}
-    "#}, false)]
-    #[case::latest_turn_cell_is_detected(indoc! {r#"
-        {"type":"event_msg","payload":{"type":"turn_started","turn_id":"turn-a"}}
-        {"type":"message","content":"previous turn"}
-        {"type":"event_msg","payload":{"type":"turn_started","turn_id":"turn-b"}}
-        {"type":"response_item","payload":{"type":"custom_tool_call","call_id":"exec-current","name":"exec"}}
-        {"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"exec-current","output":"Script running with cell ID cell-current"}}
-    "#}, true)]
-    #[case::late_prior_turn_terminal_does_not_hide_current_cell(indoc! {r#"
-        {"type":"event_msg","payload":{"type":"turn_started","turn_id":"turn-a"}}
-        {"type":"event_msg","payload":{"type":"turn_started","turn_id":"turn-b"}}
-        {"type":"response_item","payload":{"type":"custom_tool_call","call_id":"exec-current","name":"exec"}}
-        {"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"exec-current","output":"Script running with cell ID cell-current"}}
-        {"type":"event_msg","payload":{"type":"turn_complete","turn_id":"turn-a"}}
-    "#}, true)]
-    #[case::late_prior_turn_terminal_does_not_add_previous_cell(indoc! {r#"
-        {"type":"event_msg","payload":{"type":"turn_started","turn_id":"turn-a"}}
-        {"type":"event_msg","payload":{"type":"turn_started","turn_id":"turn-b"}}
-        {"type":"response_item","payload":{"type":"message","content":"current turn"}}
-        {"type":"event_msg","payload":{"type":"turn_complete","turn_id":"turn-a"}}
-    "#}, false)]
-    fn transcript_state_only_checks_latest_turn(
-        receipt_root: (tempfile::TempDir, PathBuf),
-        #[case] transcript: &str,
-        #[case] expected: bool,
-    ) {
-        let (_directory, root) = receipt_root;
-        fs::create_dir_all(&root).expect("receipt root can be created");
-        let path = root.join("rollout.jsonl");
-        fs::write(&path, transcript).expect("transcript can be written");
-
-        assert_eq!(
-            transcript_state(&path).expect("transcript can be parsed").0,
-            expected
-        );
-    }
-
-    #[test]
-    fn transcript_state_finds_turn_start_across_large_lines_without_final_newline() {
-        let directory = tempfile::tempdir().expect("receipt root is available");
-        let path = directory.path().join("rollout.jsonl");
-        let transcript = indoc! {r#"
-            {"type":"event_msg","payload":{"type":"turn_started","turn_id":"turn-a"}}
-            {"type":"event_msg","payload":{"type":"turn_started","turn_id":"turn-b"}}
-            {"type":"response_item","payload":{"type":"message","content":"__FILLER__"}}
-            {"type":"response_item","payload":{"type":"custom_tool_call","call_id":"exec-current","name":"exec"}}
-            {"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"exec-current","output":"Script running with cell ID cell-current"}}
-        "#}
-        .replace("__FILLER__", &"x".repeat(70 * 1024));
-        let transcript = transcript.trim_end_matches('\n');
-        fs::write(&path, transcript).expect("transcript can be written");
-
-        assert_eq!(
-            transcript_state(&path).expect("transcript can be parsed"),
-            (
-                true,
-                u64::try_from(transcript.len()).expect("transcript size fits")
-            ),
-        );
-    }
-
-    #[rstest]
     fn acknowledgement_defers_transcript_read_to_worker(
         receipt_root: (tempfile::TempDir, PathBuf),
     ) {
         let (_directory, root) = receipt_root;
         let transcript_path = root.join("rollout.jsonl");
-        register_in(&root, "session-a", "tool-a").expect("receipt can be registered");
-        acknowledge_in(&root, "session-a", "tool-a", Some(&transcript_path))
-            .expect("receipt can be queued before the transcript exists");
+        register_in(&root, "session-fixture-a", "tool-fixture-a")
+            .expect("receipt can be registered");
+        acknowledge_in(
+            &root,
+            "session-fixture-a",
+            "tool-fixture-a",
+            Some(&transcript_path),
+            "turn-fixture-a",
+        )
+        .expect("receipt can be queued before the transcript exists");
 
         assert_eq!(
-            read_state(&key_directory(&root, "session-a", "tool-a")),
+            read_state(&key_directory(&root, "session-fixture-a", "tool-fixture-a")),
             Some(ReceiptState::Deferred {
                 transcript_path,
+                turn_id: "turn-fixture-a".to_owned(),
                 transcript_size: None,
             }),
         );
     }
 
-    #[rstest]
-    fn deferred_receipt_becomes_received_when_cell_finishes(
-        receipt_root: (tempfile::TempDir, PathBuf),
-    ) {
-        let (_directory, root) = receipt_root;
-        let transcript_path = root.join("rollout.jsonl");
+    #[test]
+    fn deferred_receipt_becomes_received_when_cell_finishes() {
+        let directory = tempfile::tempdir().expect("receipt root is available");
+        let root = directory.path().join("receipts");
         fs::create_dir_all(&root).expect("receipt root can be created");
+        let transcript_path = root.join("rollout.jsonl");
         fs::write(
             &transcript_path,
             indoc! {r#"
-                {"type":"response_item","payload":{"type":"custom_tool_call","call_id":"exec-call","name":"exec"}}
-                {"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"exec-call","output":"Script running with cell ID cell-a"}}
+                {"timestamp":"2099-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-fixture-a"}}
+                {"timestamp":"2099-01-01T00:00:01.000Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"exec-fixture-a","name":"exec"}}
+                {"timestamp":"2099-01-01T00:00:02.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"exec-fixture-a","output":"Script running with cell ID g12:345"}}
             "#},
         )
-        .expect("transcript can be written");
-        register_in(&root, "session-a", "tool-a").expect("receipt can be registered");
-        acknowledge_in(&root, "session-a", "tool-a", Some(&transcript_path))
-            .expect("receipt can be deferred");
+        .expect("pending transcript can be written");
+        register_in(&root, "session-fixture-a", "tool-fixture-a")
+            .expect("receipt can be registered");
+        acknowledge_in(
+            &root,
+            "session-fixture-a",
+            "tool-fixture-a",
+            Some(&transcript_path),
+            "turn-fixture-a",
+        )
+        .expect("receipt can be deferred");
         let (ready_sender, ready_receiver) = mpsc::channel();
         let waiter = std::thread::spawn({
             let root = root.clone();
             move || {
-                wait_in_with_callback(&root, "session-a", "tool-a", Duration::from_secs(5), || {
-                    ready_sender.send(()).expect("receipt watcher is ready")
-                })
+                wait_in_with_callback(
+                    &root,
+                    "session-fixture-a",
+                    "tool-fixture-a",
+                    Duration::from_secs(5),
+                    || ready_sender.send(()).expect("receipt watcher is ready"),
+                )
             }
         });
         ready_receiver
@@ -678,13 +389,64 @@ mod tests {
         fs::write(
             &transcript_path,
             indoc! {r#"
-                {"type":"response_item","payload":{"type":"custom_tool_call","call_id":"exec-call","name":"exec"}}
-                {"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"exec-call","output":"Script running with cell ID cell-a"}}
-                {"type":"response_item","payload":{"type":"function_call","call_id":"wait-call","name":"wait","arguments":"{\"cell_id\":\"cell-a\"}"}}
-                {"type":"response_item","payload":{"type":"function_call_output","call_id":"wait-call","output":"cell output"}}
+                {"timestamp":"2099-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-fixture-a"}}
+                {"timestamp":"2099-01-01T00:00:01.000Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"exec-fixture-a","name":"exec"}}
+                {"timestamp":"2099-01-01T00:00:02.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"exec-fixture-a","output":[{"type":"input_text","text":"Script running with cell ID g12:345"}]}}
+                {"timestamp":"2099-01-01T00:00:03.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-fixture-b"}}
+                {"timestamp":"2099-01-01T00:00:04.000Z","type":"response_item","payload":{"type":"function_call","call_id":"wait-fixture-a","name":"wait","arguments":"{\"cell_id\":\"g12:345\"}"}}
+                {"timestamp":"2099-01-01T00:00:05.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"wait-fixture-a","output":"completed cell output"}}
             "#},
         )
         .expect("completed transcript can be written");
+
         assert_eq!(waiter.join().expect("receipt waiter should finish"), true);
+    }
+
+    #[test]
+    fn timeout_rechecks_transcript_when_watcher_misses_change() {
+        let directory = tempfile::tempdir().expect("receipt root is available");
+        let root = directory.path().join("receipts");
+        fs::create_dir_all(&root).expect("receipt root can be created");
+        let transcript_path = root.join("rollout.jsonl");
+        fs::write(
+            &transcript_path,
+            indoc! {r#"
+                {"timestamp":"2099-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-fixture-a"}}
+                {"timestamp":"2099-01-01T00:00:01.000Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"exec-fixture-a","name":"exec"}}
+            "#},
+        )
+        .expect("initial transcript can be written");
+        register_in(&root, "session-fixture-a", "tool-fixture-a")
+            .expect("receipt can be registered");
+        acknowledge_in(
+            &root,
+            "session-fixture-a",
+            "tool-fixture-a",
+            Some(&transcript_path),
+            "turn-fixture-a",
+        )
+        .expect("receipt can be deferred");
+
+        assert_eq!(
+            wait_in_with_options(
+                &root,
+                "session-fixture-a",
+                "tool-fixture-a",
+                Duration::from_millis(200),
+                false,
+                || {
+                    fs::write(
+                        &transcript_path,
+                        indoc! {r#"
+                            {"timestamp":"2099-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-fixture-a"}}
+                            {"timestamp":"2099-01-01T00:00:01.000Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"exec-fixture-a","name":"exec"}}
+                            {"timestamp":"2099-01-01T00:00:02.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"exec-fixture-a","output":"completed command output"}}
+                        "#},
+                    )
+                    .expect("completed transcript can be written without watcher events");
+                },
+            ),
+            true,
+        );
     }
 }

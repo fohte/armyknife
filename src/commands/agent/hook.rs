@@ -149,20 +149,25 @@ pub fn run(args: &HookArgs) -> Result<()> {
     let agent_id = input.agent_id.clone();
     let tool_use_id = input.tool_use_id.clone();
     let transcript_path = input.transcript_path.clone();
+    let turn_id = input.turn_id.clone();
     let tool_name = input.tool_name.clone();
     let tool_input = input
         .tool_input
         .as_ref()
         .map(|tool_input| tool_input.raw.clone());
-    if let Some((session_id, tool_use_id, transcript_path)) = codex_receipt_context(
+    if let Some((session_id, tool_use_id, transcript_path, receipt_turn_id)) = codex_receipt_context(
         event,
         args.engine,
         &session_id,
         tool_use_id.as_deref(),
         transcript_path.as_deref(),
-    ) && let Err(error) =
-        crate::commands::agent::bg::receipt::acknowledge(session_id, tool_use_id, transcript_path)
-    {
+        turn_id.as_deref(),
+    ) && let Err(error) = crate::commands::agent::bg::receipt::acknowledge(
+        session_id,
+        tool_use_id,
+        transcript_path,
+        receipt_turn_id,
+    ) {
         tracing::warn!(
             event = "agent.bg_auto.receipt_acknowledgement_failed",
             session = %session_id,
@@ -229,11 +234,12 @@ fn codex_receipt_context<'a>(
     session_id: &'a str,
     tool_use_id: Option<&'a str>,
     transcript_path: Option<&'a Path>,
-) -> Option<(&'a str, &'a str, Option<&'a Path>)> {
+    turn_id: Option<&'a str>,
+) -> Option<(&'a str, &'a str, Option<&'a Path>, &'a str)> {
     if event != HookEvent::PostToolUse || engine != Engine::Codex {
         return None;
     }
-    Some((session_id, tool_use_id?, transcript_path))
+    Some((session_id, tool_use_id?, transcript_path, turn_id?))
 }
 
 fn write_stop_response(
@@ -1929,23 +1935,47 @@ mod tests {
                 "fixture-session",
                 Some("fixture-tool-use"),
                 Some(Path::new("/fixture/rollout.jsonl")),
+                Some("fixture-turn"),
             ),
             Some((
                 "fixture-session",
                 "fixture-tool-use",
                 Some(Path::new("/fixture/rollout.jsonl")),
+                "fixture-turn",
             )),
         );
     }
 
     #[rstest]
-    #[case::pre_tool_use(HookEvent::PreToolUse, Engine::Codex, Some("fixture-tool-use"))]
-    #[case::claude_post_tool_use(HookEvent::PostToolUse, Engine::Claude, Some("fixture-tool-use"))]
-    #[case::post_tool_use_without_id(HookEvent::PostToolUse, Engine::Codex, None)]
-    fn only_codex_post_tool_use_with_id_routes_receipt_context(
+    #[case::pre_tool_use(
+        HookEvent::PreToolUse,
+        Engine::Codex,
+        Some("fixture-tool-use"),
+        Some("fixture-turn")
+    )]
+    #[case::claude_post_tool_use(
+        HookEvent::PostToolUse,
+        Engine::Claude,
+        Some("fixture-tool-use"),
+        Some("fixture-turn")
+    )]
+    #[case::post_tool_use_without_id(
+        HookEvent::PostToolUse,
+        Engine::Codex,
+        None,
+        Some("fixture-turn")
+    )]
+    #[case::post_tool_use_without_turn_id(
+        HookEvent::PostToolUse,
+        Engine::Codex,
+        Some("fixture-tool-use"),
+        None
+    )]
+    fn only_codex_post_tool_use_with_receipt_ids_routes_receipt_context(
         #[case] event: HookEvent,
         #[case] engine: Engine,
         #[case] tool_use_id: Option<&str>,
+        #[case] turn_id: Option<&str>,
     ) {
         assert_eq!(
             codex_receipt_context(
@@ -1954,6 +1984,7 @@ mod tests {
                 "fixture-session",
                 tool_use_id,
                 Some(Path::new("/fixture/rollout.jsonl")),
+                turn_id,
             ),
             None,
         );
