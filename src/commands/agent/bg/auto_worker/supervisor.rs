@@ -1081,7 +1081,10 @@ mod tests {
             ),
             (
                 true,
-                encoded_messages(&[WorkerMessage::Started]),
+                encoded_messages(&[
+                    WorkerMessage::Started,
+                    WorkerMessage::HandoffAccepted { command_pid: 42 },
+                ]),
                 Some(1),
                 true,
                 vec![EffectObservation {
