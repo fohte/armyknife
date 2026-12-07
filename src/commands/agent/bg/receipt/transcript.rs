@@ -26,6 +26,7 @@ fn turn_start(file: &mut File, file_size: u64, turn_id: &str) -> Result<Option<u
 
     let mut cursor = file_size;
     let mut reversed_line = Vec::new();
+    let mut context_start = None;
     while cursor > 0 {
         let chunk_start = cursor.saturating_sub(CHUNK_SIZE);
         let chunk_length =
@@ -36,8 +37,12 @@ fn turn_start(file: &mut File, file_size: u64, turn_id: &str) -> Result<Option<u
         for (index, byte) in chunk.iter().enumerate().rev() {
             if *byte == b'\n' {
                 let line_start = chunk_start + u64::try_from(index).unwrap_or(u64::MAX) + 1;
-                if is_turn_start_for(&mut reversed_line, turn_id) {
-                    return Ok(Some(line_start));
+                match turn_start_kind(&mut reversed_line, turn_id) {
+                    Some(TurnStartKind::Task) => return Ok(Some(line_start)),
+                    Some(TurnStartKind::Context) => {
+                        context_start.get_or_insert(line_start);
+                    }
+                    None => {}
                 }
                 reversed_line.clear();
             } else {
@@ -46,10 +51,20 @@ fn turn_start(file: &mut File, file_size: u64, turn_id: &str) -> Result<Option<u
         }
         cursor = chunk_start;
     }
-    if is_turn_start_for(&mut reversed_line, turn_id) {
-        return Ok(Some(0));
+    match turn_start_kind(&mut reversed_line, turn_id) {
+        Some(TurnStartKind::Task) => return Ok(Some(0)),
+        Some(TurnStartKind::Context) => {
+            context_start.get_or_insert(0);
+        }
+        None => {}
     }
-    Ok(None)
+    Ok(context_start)
+}
+
+#[derive(Clone, Copy)]
+enum TurnStartKind {
+    Task,
+    Context,
 }
 
 #[derive(Deserialize)]
@@ -67,11 +82,9 @@ struct TurnStartPayload {
     turn_id: Option<String>,
 }
 
-fn is_turn_start_for(line: &mut Vec<u8>, turn_id: &str) -> bool {
+fn turn_start_kind(line: &mut Vec<u8>, turn_id: &str) -> Option<TurnStartKind> {
     line.reverse();
-    let Ok(marker) = serde_json::from_slice::<TurnStartMarker>(line) else {
-        return false;
-    };
+    let marker = serde_json::from_slice::<TurnStartMarker>(line).ok()?;
     let payload_type = marker
         .payload
         .as_ref()
@@ -80,10 +93,14 @@ fn is_turn_start_for(line: &mut Vec<u8>, turn_id: &str) -> bool {
         .payload
         .as_ref()
         .and_then(|payload| payload.turn_id.as_deref());
-    matches!(
-        payload_type.or(marker.record_type.as_deref()),
-        Some("task_started" | "turn_started")
-    ) && payload_turn_id.or(marker.turn_id.as_deref()) == Some(turn_id)
+    if payload_turn_id.or(marker.turn_id.as_deref()) != Some(turn_id) {
+        return None;
+    }
+    match payload_type.or(marker.record_type.as_deref())? {
+        "task_started" | "turn_started" => Some(TurnStartKind::Task),
+        "turn_context" => Some(TurnStartKind::Context),
+        _ => None,
+    }
 }
 
 fn has_unreceived_cell(transcript: &str, turn_id: &str) -> bool {
@@ -93,7 +110,7 @@ fn has_unreceived_cell(transcript: &str, turn_id: &str) -> bool {
         .collect::<Vec<_>>();
     let Some(turn_start_index) = raw_records
         .iter()
-        .position(|record| task_started_id(record).as_deref() == Some(turn_id))
+        .position(|record| turn_marker_id(record).as_deref() == Some(turn_id))
     else {
         return true;
     };
@@ -101,7 +118,11 @@ fn has_unreceived_cell(transcript: &str, turn_id: &str) -> bool {
         .iter()
         .enumerate()
         .skip(turn_start_index + 1)
-        .find_map(|(index, record)| task_started_id(record).map(|_| index))
+        .find_map(|(index, record)| {
+            turn_marker_id(record)
+                .is_some_and(|record_turn_id| record_turn_id != turn_id)
+                .then_some(index)
+        })
         .unwrap_or(raw_records.len());
     let exec_calls = raw_records[turn_start_index..turn_end_index]
         .iter()
@@ -178,12 +199,14 @@ fn function_call_cell_id(record: &serde_json::Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn task_started_id(record: &serde_json::Value) -> Option<String> {
+fn turn_marker_id(record: &serde_json::Value) -> Option<String> {
+    let record_type = payload(record)
+        .get("type")
+        .or_else(|| record.get("type"))
+        .and_then(serde_json::Value::as_str);
     (matches!(
-        payload(record)
-            .get("type")
-            .and_then(serde_json::Value::as_str),
-        Some("task_started" | "turn_started")
+        record_type,
+        Some("task_started" | "turn_started" | "turn_context")
     ))
     .then(|| record_turn_id(record))
     .flatten()
@@ -286,6 +309,7 @@ mod tests {
     fn receipt_root() -> (tempfile::TempDir, PathBuf) {
         let directory = tempfile::tempdir().expect("receipt root is available");
         let root = directory.path().join("receipts");
+        fs::create_dir_all(&root).expect("receipt root can be created");
         (directory, root)
     }
 
@@ -347,8 +371,21 @@ mod tests {
         {"timestamp":"2099-01-01T00:00:03.000Z","type":"response_item","payload":{"type":"function_call","call_id":"wait-fixture-a","name":"wait","arguments":"{\"cell_id\":\"g12:345\"}"}}
         {"timestamp":"2099-01-01T00:00:04.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"wait-fixture-a","output":"received: Script running with cell ID g12:345"}}
     "#}, false)]
-    fn detects_unreceived_code_mode_results(#[case] transcript: &str, #[case] expected: bool) {
-        assert_eq!(has_unreceived_cell(transcript, "turn-fixture-a"), expected);
+    fn transcript_state_detects_unreceived_code_mode_results(
+        receipt_root: (tempfile::TempDir, PathBuf),
+        #[case] transcript: &str,
+        #[case] expected: bool,
+    ) {
+        let (_directory, root) = receipt_root;
+        let path = root.join("rollout.jsonl");
+        fs::write(&path, transcript).expect("transcript can be written");
+
+        assert_eq!(
+            transcript_state(&path, "turn-fixture-a")
+                .expect("transcript can be parsed")
+                .0,
+            expected
+        );
     }
 
     #[rstest]
@@ -387,6 +424,24 @@ mod tests {
         {"type":"custom_tool_call","call_id":"exec-fixture-a","name":"exec"}
         {"type":"custom_tool_call_output","call_id":"exec-fixture-a","output":"completed command output"}
     "#}, "turn-fixture-a", false)]
+    #[case::turn_context_before_task_started_marks_same_turn(indoc! {r#"
+        {"timestamp":"2099-01-01T00:00:00.000Z","type":"turn_context","payload":{"turn_id":"turn-fixture-a"}}
+        {"timestamp":"2099-01-01T00:00:01.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-fixture-a"}}
+        {"timestamp":"2099-01-01T00:00:02.000Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"exec-fixture-a","name":"exec"}}
+        {"timestamp":"2099-01-01T00:00:03.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"exec-fixture-a","output":"completed command output"}}
+        {"timestamp":"2099-01-01T00:00:04.000Z","type":"turn_context","payload":{"turn_id":"turn-fixture-b"}}
+    "#}, "turn-fixture-a", false)]
+    #[case::turn_context_can_identify_turn_without_task_started(indoc! {r#"
+        {"timestamp":"2099-01-01T00:00:00.000Z","type":"turn_context","payload":{"turn_id":"turn-fixture-a"}}
+        {"timestamp":"2099-01-01T00:00:01.000Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"exec-fixture-a","name":"exec"}}
+        {"timestamp":"2099-01-01T00:00:02.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"exec-fixture-a","output":"completed command output"}}
+    "#}, "turn-fixture-a", false)]
+    #[case::task_start_is_preferred_to_later_context(indoc! {r#"
+        {"timestamp":"2099-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-fixture-a"}}
+        {"timestamp":"2099-01-01T00:00:01.000Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"exec-fixture-a","name":"exec"}}
+        {"timestamp":"2099-01-01T00:00:02.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"exec-fixture-a","output":"completed command output"}}
+        {"timestamp":"2099-01-01T00:00:03.000Z","type":"turn_context","payload":{"turn_id":"turn-fixture-a"}}
+    "#}, "turn-fixture-a", false)]
     fn transcript_state_uses_hook_turn_and_later_wait_records(
         receipt_root: (tempfile::TempDir, PathBuf),
         #[case] transcript: &str,
@@ -394,7 +449,6 @@ mod tests {
         #[case] expected: bool,
     ) {
         let (_directory, root) = receipt_root;
-        fs::create_dir_all(&root).expect("receipt root can be created");
         let path = root.join("rollout.jsonl");
         fs::write(&path, transcript).expect("transcript can be written");
 

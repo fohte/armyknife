@@ -18,6 +18,7 @@ pub(crate) const WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 enum ReceiptState {
     Deferred {
         transcript_path: PathBuf,
+        #[serde(default)]
         turn_id: String,
         transcript_size: Option<u64>,
     },
@@ -315,6 +316,7 @@ mod tests {
     fn receipt_root() -> (tempfile::TempDir, PathBuf) {
         let directory = tempfile::tempdir().expect("receipt root is available");
         let root = directory.path().join("receipts");
+        fs::create_dir_all(&root).expect("receipt root can be created");
         (directory, root)
     }
 
@@ -345,11 +347,41 @@ mod tests {
         );
     }
 
-    #[test]
-    fn deferred_receipt_becomes_received_when_cell_finishes() {
-        let directory = tempfile::tempdir().expect("receipt root is available");
-        let root = directory.path().join("receipts");
-        fs::create_dir_all(&root).expect("receipt root can be created");
+    #[rstest]
+    fn legacy_receipt_state_without_turn_id_remains_readable(
+        receipt_root: (tempfile::TempDir, PathBuf),
+    ) {
+        let (_directory, root) = receipt_root;
+        let transcript_path = root.join("rollout.jsonl");
+        let directory = key_directory(&root, "session-fixture-a", "tool-fixture-a");
+        fs::create_dir_all(&directory).expect("receipt directory can be created");
+        let legacy_state = serde_json::json!({
+            "Deferred": {
+                "transcript_path": transcript_path.clone(),
+                "transcript_size": null,
+            },
+        });
+        fs::write(
+            directory.join("state.json"),
+            serde_json::to_vec(&legacy_state).expect("legacy receipt state can be encoded"),
+        )
+        .expect("legacy receipt state can be written");
+
+        assert_eq!(
+            read_state(&directory),
+            Some(ReceiptState::Deferred {
+                transcript_path,
+                turn_id: String::new(),
+                transcript_size: None,
+            }),
+        );
+    }
+
+    #[rstest]
+    fn deferred_receipt_becomes_received_when_cell_finishes(
+        receipt_root: (tempfile::TempDir, PathBuf),
+    ) {
+        let (_directory, root) = receipt_root;
         let transcript_path = root.join("rollout.jsonl");
         fs::write(
             &transcript_path,
@@ -402,11 +434,11 @@ mod tests {
         assert_eq!(waiter.join().expect("receipt waiter should finish"), true);
     }
 
-    #[test]
-    fn timeout_rechecks_transcript_when_watcher_misses_change() {
-        let directory = tempfile::tempdir().expect("receipt root is available");
-        let root = directory.path().join("receipts");
-        fs::create_dir_all(&root).expect("receipt root can be created");
+    #[rstest]
+    fn timeout_rechecks_transcript_when_watcher_misses_change(
+        receipt_root: (tempfile::TempDir, PathBuf),
+    ) {
+        let (_directory, root) = receipt_root;
         let transcript_path = root.join("rollout.jsonl");
         fs::write(
             &transcript_path,
