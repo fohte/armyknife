@@ -147,12 +147,29 @@ pub fn run(args: &HookArgs) -> Result<()> {
     input.engine = args.engine;
     let session_id = input.session_id.clone();
     let agent_id = input.agent_id.clone();
+    let tool_use_id = input.tool_use_id.clone();
+    let transcript_path = input.transcript_path.clone();
     let tool_name = input.tool_name.clone();
     let tool_input = input
         .tool_input
         .as_ref()
         .map(|tool_input| tool_input.raw.clone());
     let result = process_hook_event(event, input)?;
+    if event == HookEvent::PostToolUse
+        && args.engine == Engine::Codex
+        && let Some(tool_use_id) = tool_use_id.as_deref()
+        && let Err(error) = crate::commands::agent::bg::receipt::acknowledge(
+            &session_id,
+            tool_use_id,
+            transcript_path.as_deref(),
+        )
+    {
+        tracing::warn!(
+            event = "agent.bg_auto.receipt_acknowledgement_failed",
+            session = %session_id,
+            error = %error,
+        );
+    }
     if delegated_question::handle_pre_tool_use(
         event,
         args.engine,

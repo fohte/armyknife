@@ -54,6 +54,13 @@ pub(super) fn create_output_file(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
+pub(super) fn discard_output(task_id: &str, path: &Path) {
+    let directory = output_dir_path(task_id);
+    if path == directory.join(format!("{task_id}.log")) {
+        let _ = fs::remove_dir_all(directory);
+    }
+}
+
 pub(super) fn completion_tail(label: &str, path: &Path) -> String {
     let display_path = strip_angle_brackets(&format!("{path:?}"));
     match read_tail(path, COMPLETION_TAIL_BYTES) {

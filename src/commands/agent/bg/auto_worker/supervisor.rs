@@ -30,6 +30,7 @@ pub(super) enum Event {
 pub(super) trait WorkerEffects {
     fn register_task(&mut self, args: &AutoWorkerArgs, command_pid: u32) -> Result<()>;
     fn complete_task(&mut self, args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]);
+    fn wait_for_receipt(&mut self, args: &AutoWorkerArgs, tool_use_id: &str) -> bool;
 }
 
 pub(super) struct WorkerEvents {
@@ -204,7 +205,7 @@ pub(super) fn run(
             }
             Event::Control(Ok(2)) if !handed_off => finish_requested = true,
             Event::Control(Err(_)) if !handed_off && !finish_requested => {
-                accept_handoff(
+                if !accept_handoff(
                     args,
                     command_pid,
                     &mut handed_off,
@@ -212,7 +213,12 @@ pub(super) fn run(
                     effects,
                     protocol,
                     log.is_some(),
-                );
+                ) {
+                    if let Some(tool_use_id) = args.tool_use_id.as_deref() {
+                        super::super::receipt::clear(&args.session, tool_use_id);
+                    }
+                    handed_off = true;
+                }
             }
             Event::Control(Err(_)) => {}
             Event::Control(Ok(_)) => {
@@ -239,6 +245,13 @@ pub(super) fn run(
                         output_incomplete: !output_drained,
                     },
                 );
+                if let Some(tool_use_id) = args.tool_use_id.as_deref() {
+                    if effects.wait_for_receipt(args, tool_use_id) {
+                        super::super::output::discard_output(&args.task_id, &args.log_file);
+                    } else {
+                        effects.complete_task(args, code, &log_incomplete);
+                    }
+                }
                 return Ok(());
             }
         }
@@ -253,19 +266,23 @@ fn accept_handoff(
     effects: &mut impl WorkerEffects,
     protocol: &mut impl Write,
     log_available: bool,
-) {
+) -> bool {
     if !log_available {
         log_incomplete.push("combined log unavailable".to_owned());
         let _ = write_worker_message(
             protocol,
             &WorkerMessage::HandoffRejected("combined log unavailable".to_owned()),
         );
-        return;
+        return false;
     }
     match effects.register_task(args, command_pid) {
         Ok(()) => {
             *handed_off = true;
+            if let Some(tool_use_id) = args.tool_use_id.as_deref() {
+                super::super::receipt::clear(&args.session, tool_use_id);
+            }
             let _ = write_worker_message(protocol, &WorkerMessage::HandoffAccepted { command_pid });
+            true
         }
         Err(error) => {
             log_incomplete.push("background registration failed".to_owned());
@@ -279,6 +296,7 @@ fn accept_handoff(
                 protocol,
                 &WorkerMessage::HandoffRejected(format!("{error:#}")),
             );
+            false
         }
     }
 }
@@ -313,18 +331,30 @@ mod tests {
     struct RecordingEffects {
         registered_tasks: Vec<(String, u32)>,
         completed_tasks: Vec<(String, i32, Vec<String>)>,
+        receipt_waits: Vec<(String, String)>,
+        receipt_received: bool,
+        registration_fails: bool,
     }
 
     impl WorkerEffects for RecordingEffects {
         fn register_task(&mut self, args: &AutoWorkerArgs, command_pid: u32) -> Result<()> {
             self.registered_tasks
                 .push((args.session.clone(), command_pid));
+            if self.registration_fails {
+                anyhow::bail!("fixture registration failure");
+            }
             Ok(())
         }
 
         fn complete_task(&mut self, args: &AutoWorkerArgs, code: i32, log_incomplete: &[String]) {
             self.completed_tasks
                 .push((args.session.clone(), code, log_incomplete.to_vec()));
+        }
+
+        fn wait_for_receipt(&mut self, args: &AutoWorkerArgs, tool_use_id: &str) -> bool {
+            self.receipt_waits
+                .push((args.session.clone(), tool_use_id.to_owned()));
+            self.receipt_received
         }
     }
 
@@ -334,6 +364,7 @@ mod tests {
             session: "fixture-session".to_owned(),
             task_id: "fixture-task".to_owned(),
             log_file: PathBuf::from("/fixture/combined.log"),
+            tool_use_id: None,
             command: "fixture command".to_owned(),
         }
     }
@@ -463,6 +494,7 @@ mod tests {
                 RecordingEffects {
                     registered_tasks: vec![("fixture-session".to_owned(), 42)],
                     completed_tasks: vec![("fixture-session".to_owned(), 0, Vec::new())],
+                    ..RecordingEffects::default()
                 },
             ),
         );
@@ -506,6 +538,87 @@ mod tests {
                     },
                 ]),
                 RecordingEffects::default(),
+            ),
+        );
+    }
+
+    #[rstest]
+    fn returns_short_command_output_without_notification_after_receipt(
+        mut worker_args: AutoWorkerArgs,
+        mut recording_effects: RecordingEffects,
+    ) {
+        let output_directory = tempfile::tempdir().expect("output directory is available");
+        worker_args.log_file = output_directory.path().join("combined.log");
+        worker_args.tool_use_id = Some("tool-call".to_owned());
+        recording_effects.receipt_received = true;
+        let protocol = run_supervise(
+            &worker_args,
+            [
+                Event::Control(Ok(2)),
+                exit_event(0, Duration::from_secs(2)),
+                Event::Eof,
+                Event::Eof,
+            ],
+            None,
+            None,
+            POST_EXIT_OUTPUT_GRACE,
+            &mut recording_effects,
+        );
+
+        assert_eq!(
+            (protocol, recording_effects),
+            (
+                encoded_messages(&[
+                    WorkerMessage::Started,
+                    WorkerMessage::ForegroundResult {
+                        code: 0,
+                        output_incomplete: false,
+                    },
+                ]),
+                RecordingEffects {
+                    receipt_waits: vec![("fixture-session".to_owned(), "tool-call".to_owned())],
+                    receipt_received: true,
+                    ..RecordingEffects::default()
+                },
+            ),
+        );
+    }
+
+    #[rstest]
+    fn notifies_when_a_short_command_has_no_receipt(
+        mut worker_args: AutoWorkerArgs,
+        mut recording_effects: RecordingEffects,
+    ) {
+        worker_args.tool_use_id = Some("tool-call".to_owned());
+        let protocol = run_supervise(
+            &worker_args,
+            [
+                Event::Control(Ok(2)),
+                exit_event(9, Duration::from_secs(4)),
+                Event::Eof,
+                Event::Eof,
+            ],
+            None,
+            None,
+            POST_EXIT_OUTPUT_GRACE,
+            &mut recording_effects,
+        );
+
+        assert_eq!(
+            (protocol, recording_effects),
+            (
+                encoded_messages(&[
+                    WorkerMessage::Started,
+                    WorkerMessage::ForegroundResult {
+                        code: 9,
+                        output_incomplete: false,
+                    },
+                ]),
+                RecordingEffects {
+                    receipt_waits: vec![("fixture-session".to_owned(), "tool-call".to_owned())],
+                    completed_tasks: vec![("fixture-session".to_owned(), 9, Vec::new())],
+                    ..RecordingEffects::default()
+                },
             ),
         );
     }
@@ -575,6 +688,57 @@ mod tests {
                         23,
                         vec!["output pipes remained open after command exit".to_owned()],
                     )],
+                    ..RecordingEffects::default()
+                },
+            ),
+        );
+    }
+
+    #[rstest]
+    fn notifies_after_handoff_registration_fails_and_the_wrapper_disconnects(
+        worker_args: AutoWorkerArgs,
+        log_file: File,
+        mut recording_effects: RecordingEffects,
+    ) {
+        recording_effects.registration_fails = true;
+        let protocol = run_supervise(
+            &worker_args,
+            [
+                Event::Control(Ok(1)),
+                Event::Control(Err(io::Error::from(io::ErrorKind::BrokenPipe))),
+                exit_event(7, Duration::from_secs(9)),
+                Event::Eof,
+                Event::Eof,
+            ],
+            None,
+            Some(log_file),
+            POST_EXIT_OUTPUT_GRACE,
+            &mut recording_effects,
+        );
+
+        assert_eq!(
+            (protocol, recording_effects),
+            (
+                encoded_messages(&[
+                    WorkerMessage::Started,
+                    WorkerMessage::HandoffRejected("fixture registration failure".to_owned()),
+                    WorkerMessage::HandoffRejected("fixture registration failure".to_owned()),
+                ]),
+                RecordingEffects {
+                    registered_tasks: vec![
+                        ("fixture-session".to_owned(), 42),
+                        ("fixture-session".to_owned(), 42),
+                    ],
+                    completed_tasks: vec![(
+                        "fixture-session".to_owned(),
+                        7,
+                        vec![
+                            "background registration failed".to_owned(),
+                            "background registration failed".to_owned(),
+                        ]
+                    )],
+                    registration_fails: true,
+                    ..RecordingEffects::default()
                 },
             ),
         );
