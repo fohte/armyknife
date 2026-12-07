@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-#[derive(Deserialize, Serialize)]
+#[derive(Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub(super) struct TaskRecord {
     pub(super) parent_pid: Option<u32>,
     pub(super) worker_pid: Option<u32>,
@@ -22,6 +22,13 @@ pub(super) struct TaskRecord {
     pub(super) command: Option<Vec<String>>,
     #[serde(default)]
     pub(super) started_at: Option<DateTime<Utc>>,
+}
+
+struct TaskRegistration<'a> {
+    description: &'a str,
+    command: &'a [String],
+    stdout_path: &'a Path,
+    command_pid: Option<u32>,
 }
 
 pub(crate) fn tasks_dir() -> Result<PathBuf> {
@@ -49,20 +56,29 @@ pub(crate) fn register(
     command: &[String],
     stdout_path: &Path,
 ) -> Result<()> {
+    register_with_command_pid(session_id, task_id, description, command, stdout_path, None)
+}
+
+pub(crate) fn register_with_command_pid(
+    session_id: &str,
+    task_id: &str,
+    description: &str,
+    command: &[String],
+    stdout_path: &Path,
+    command_pid: Option<u32>,
+) -> Result<()> {
     let tasks_root = tasks_dir()?;
     let sessions_dir = store::sessions_dir()?;
-    register_if_active_in(
-        &tasks_root,
-        session_id,
-        task_id,
+    let registration = TaskRegistration {
         description,
         command,
         stdout_path,
-        || {
-            Ok(store::load_session_from(&sessions_dir, session_id)?
-                .is_some_and(|session| session.status == super::super::types::SessionStatus::Ended))
-        },
-    )?;
+        command_pid,
+    };
+    register_if_active_in(&tasks_root, session_id, task_id, &registration, || {
+        Ok(store::load_session_from(&sessions_dir, session_id)?
+            .is_some_and(|session| session.status == super::super::types::SessionStatus::Ended))
+    })?;
     if let Err(error) = store::touch_session(session_id) {
         let _ = clear_in(&tasks_root, session_id, task_id);
         return Err(error).context("failed to refresh session after registering background task");
@@ -74,9 +90,7 @@ fn register_if_active_in(
     tasks_root: &Path,
     session_id: &str,
     task_id: &str,
-    description: &str,
-    command: &[String],
-    stdout_path: &Path,
+    registration: &TaskRegistration<'_>,
     is_ended: impl FnOnce() -> Result<bool>,
 ) -> Result<()> {
     with_registry_lock(tasks_root, || {
@@ -84,14 +98,7 @@ fn register_if_active_in(
         if is_ended()? {
             anyhow::bail!("session {session_id} has ended");
         }
-        register_locked(
-            tasks_root,
-            session_id,
-            task_id,
-            description,
-            command,
-            stdout_path,
-        )
+        register_locked(tasks_root, session_id, task_id, registration)
     })
 }
 
@@ -99,9 +106,7 @@ fn register_locked(
     tasks_root: &Path,
     session_id: &str,
     task_id: &str,
-    description: &str,
-    command: &[String],
-    stdout_path: &Path,
+    registration: &TaskRegistration<'_>,
 ) -> Result<()> {
     let marker = marker_path(tasks_root, session_id, task_id)?;
     let dir = marker
@@ -125,10 +130,10 @@ fn register_locked(
         &TaskRecord {
             parent_pid: Some(std::process::id()),
             worker_pid: None,
-            command_pid: None,
-            stdout_path: Some(stdout_path.to_path_buf()),
-            description: Some(description.to_owned()),
-            command: Some(command.to_vec()),
+            command_pid: registration.command_pid,
+            stdout_path: Some(registration.stdout_path.to_path_buf()),
+            description: Some(registration.description.to_owned()),
+            command: Some(registration.command.to_vec()),
             started_at: Some(Utc::now()),
         },
     )?;
@@ -258,7 +263,7 @@ mod tests {
 
     use tempfile::TempDir;
 
-    use super::{marker_path, register_if_active_in};
+    use super::{TaskRecord, TaskRegistration, marker_path, register_if_active_in};
 
     #[test]
     fn registration_rechecks_session_status_before_writing_marker() {
@@ -266,14 +271,19 @@ mod tests {
         let session_id = "fixture-session";
         let task_id = uuid::Uuid::new_v4().to_string();
         let stdout_path = PathBuf::from("/fixture/background.stdout");
+        let command = vec!["synthetic-command".to_owned()];
+        let registration = TaskRegistration {
+            description: "Run synthetic task",
+            command: &command,
+            stdout_path: &stdout_path,
+            command_pid: None,
+        };
 
         let result = register_if_active_in(
             tasks_root.path(),
             session_id,
             &task_id,
-            "Run synthetic task",
-            &["synthetic-command".to_owned()],
-            &stdout_path,
+            &registration,
             || Ok(true),
         );
         let marker = marker_path(tasks_root.path(), session_id, &task_id)
@@ -282,6 +292,50 @@ mod tests {
         assert_eq!(
             (result.map_err(|error| error.to_string()), marker.exists()),
             (Err("session fixture-session has ended".to_owned()), false),
+        );
+    }
+
+    #[test]
+    fn registration_records_the_command_pid_before_exposing_the_marker() {
+        let tasks_root = TempDir::new().expect("task registry directory should be created");
+        let session_id = "fixture-session";
+        let task_id = uuid::Uuid::new_v4().to_string();
+        let stdout_path = PathBuf::from("/fixture/background.stdout");
+        let command = vec!["synthetic-command".to_owned()];
+        let registration = TaskRegistration {
+            description: "Run synthetic task",
+            command: &command,
+            stdout_path: &stdout_path,
+            command_pid: Some(42),
+        };
+        register_if_active_in(
+            tasks_root.path(),
+            session_id,
+            &task_id,
+            &registration,
+            || Ok(false),
+        )
+        .expect("task should register");
+        let marker = marker_path(tasks_root.path(), session_id, &task_id)
+            .expect("task marker path should be valid");
+        let mut actual: TaskRecord = serde_json::from_str(
+            &std::fs::read_to_string(marker).expect("marker should be readable"),
+        )
+        .expect("marker should deserialize");
+        actual.parent_pid = None;
+        actual.started_at = None;
+
+        assert_eq!(
+            actual,
+            TaskRecord {
+                parent_pid: None,
+                worker_pid: None,
+                command_pid: Some(42),
+                stdout_path: Some(stdout_path),
+                description: Some("Run synthetic task".to_owned()),
+                command: Some(vec!["synthetic-command".to_owned()]),
+                started_at: None,
+            },
         );
     }
 }

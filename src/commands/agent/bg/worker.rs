@@ -13,6 +13,7 @@ use super::super::{bg_tasks, peer::notify, window_status};
 use super::output;
 use super::reminder::{self, ReminderSettings};
 use super::undelivered;
+use super::worker_record::{WorkerRecord, WorkerRecordData};
 use crate::shared::command;
 use crate::shared::log::short_run_id;
 use crate::shared::sanitize::strip_angle_brackets;
@@ -43,6 +44,74 @@ pub struct RunDetachedArgs {
     command: Vec<OsString>,
 }
 
+trait RunRuntime {
+    fn set_worker_pid(&mut self, args: &RunDetachedArgs, worker_pid: u32) -> Result<()>;
+    fn run_command(&mut self, args: &RunDetachedArgs) -> Result<ExitStatus>;
+    fn sync_window_status(&mut self, session_id: &str);
+    fn deliver_completion(
+        &mut self,
+        session_id: &str,
+        task_id: &str,
+        message: &str,
+    ) -> (Result<notify::Delivery>, bool);
+    fn take_reminder_delivery(&mut self) -> Option<JoinHandle<()>>;
+}
+
+struct ProductionRuntime {
+    reminder: ReminderSettings,
+    reminder_delivery: Option<JoinHandle<()>>,
+}
+
+impl ProductionRuntime {
+    fn new() -> Self {
+        Self {
+            reminder: ReminderSettings::load(),
+            reminder_delivery: None,
+        }
+    }
+}
+
+impl RunRuntime for ProductionRuntime {
+    fn set_worker_pid(&mut self, args: &RunDetachedArgs, worker_pid: u32) -> Result<()> {
+        bg_tasks::set_worker_pid(&args.session, &args.task_id, worker_pid)
+    }
+
+    fn run_command(&mut self, args: &RunDetachedArgs) -> Result<ExitStatus> {
+        run_command(args, &self.reminder, &mut self.reminder_delivery)
+    }
+
+    fn sync_window_status(&mut self, session_id: &str) {
+        window_status::sync_window_status_for_session(session_id);
+    }
+
+    fn deliver_completion(
+        &mut self,
+        session_id: &str,
+        task_id: &str,
+        message: &str,
+    ) -> (Result<notify::Delivery>, bool) {
+        let mut notification_saved = false;
+        let result = send_or_save_completion(
+            session_id,
+            task_id,
+            message,
+            || notify::notify(session_id, message, None, None),
+            |session, task_id, message| {
+                let result = undelivered::save(session, task_id, message);
+                notification_saved = result.is_ok();
+                result
+            },
+            Instant::now,
+            thread::sleep,
+        );
+        (result, notification_saved)
+    }
+
+    fn take_reminder_delivery(&mut self) -> Option<JoinHandle<()>> {
+        self.reminder_delivery.take()
+    }
+}
+
 pub fn run(args: &RunDetachedArgs) -> Result<()> {
     let span = tracing::info_span!(
         "agent.bg_run",
@@ -50,46 +119,66 @@ pub fn run(args: &RunDetachedArgs) -> Result<()> {
         session = %args.session,
     );
     let _entered = span.enter();
+    let mut runtime = ProductionRuntime::new();
+    run_with(args, &mut runtime)
+}
 
-    let reminder = ReminderSettings::load();
-    let mut reminder_delivery = None;
+fn run_with(args: &RunDetachedArgs, runtime: &mut impl RunRuntime) -> Result<()> {
     let worker_pid = std::process::id();
-    let status = record_worker_pid_then_run(
+    let mut worker_record = match WorkerRecord::create(
         &args.session,
-        &args.task_id,
-        worker_pid,
-        || bg_tasks::set_worker_pid(&args.session, &args.task_id, worker_pid),
-        || run_command(args, &reminder, &mut reminder_delivery),
-    );
+        &WorkerRecordData::Run {
+            task_id: args.task_id.clone(),
+            command: format!("{:?}", args.command),
+            stdout_file: args.stdout_file.clone(),
+            stderr_file: args.stderr_file.clone(),
+        },
+    ) {
+        Ok(record) => Some(record),
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.bg_run.worker_record_create_failed",
+                session = %args.session,
+                task = %args.task_id,
+                error = %format!("{error:#}"),
+            );
+            None
+        }
+    };
+    let status = record_worker_pid_then_run(args, worker_pid, runtime);
     let execution_error = status.as_ref().err().map(|error| format!("{error:#}"));
     let exit_code = status.as_ref().ok().and_then(ExitStatus::code);
 
     bg_tasks::clear_best_effort(&args.session, &args.task_id);
-    window_status::sync_window_status_for_session(&args.session);
+    runtime.sync_window_status(&args.session);
 
     let message = completion_message(args, status.as_ref().ok(), execution_error.as_deref());
+    let reminder_delivery = runtime.take_reminder_delivery();
     send_completion_before_joining_reminder(
-        || match send_or_save_completion(
-            &args.session,
-            &args.task_id,
-            &message,
-            || notify::notify(&args.session, &message, None, None),
-            undelivered::save,
-            Instant::now,
-            thread::sleep,
-        ) {
-            Ok(_) => tracing::info!(
-                event = "agent.bg_run.completed",
-                session = %args.session,
-                task = %args.task_id,
-                exit_code = ?exit_code,
-            ),
-            Err(error) => tracing::warn!(
-                event = "agent.bg_run.notification_failed",
-                session = %args.session,
-                task = %args.task_id,
-                error = %format!("{error:#}"),
-            ),
+        || {
+            let (result, notification_saved) =
+                runtime.deliver_completion(&args.session, &args.task_id, &message);
+            let sent = result.is_ok();
+            match result {
+                Ok(_) => tracing::info!(
+                    event = "agent.bg_run.completed",
+                    session = %args.session,
+                    task = %args.task_id,
+                    exit_code = ?exit_code,
+                ),
+                Err(error) => tracing::warn!(
+                    event = "agent.bg_run.notification_failed",
+                    session = %args.session,
+                    task = %args.task_id,
+                    error = %format!("{error:#}"),
+                ),
+            }
+            clear_worker_record_after_delivery(
+                &mut worker_record,
+                sent || notification_saved,
+                &args.session,
+                &args.task_id,
+            );
         },
         reminder_delivery,
         &args.session,
@@ -107,23 +196,40 @@ pub fn run(args: &RunDetachedArgs) -> Result<()> {
     Ok(())
 }
 
-fn record_worker_pid_then_run<T>(
-    session_id: &str,
-    task_id: &str,
+fn record_worker_pid_then_run(
+    args: &RunDetachedArgs,
     worker_pid: u32,
-    record_worker_pid: impl FnOnce() -> Result<()>,
-    run_command: impl FnOnce() -> Result<T>,
-) -> Result<T> {
-    if let Err(error) = record_worker_pid() {
+    runtime: &mut impl RunRuntime,
+) -> Result<ExitStatus> {
+    if let Err(error) = runtime.set_worker_pid(args, worker_pid) {
         tracing::warn!(
             event = "agent.bg_run.worker_pid_record_failed",
-            session = %session_id,
-            task = %task_id,
+            session = %args.session,
+            task = %args.task_id,
             worker_pid,
             error = %error,
         );
     }
-    run_command()
+    runtime.run_command(args)
+}
+
+fn clear_worker_record_after_delivery(
+    worker_record: &mut Option<WorkerRecord>,
+    delivery_succeeded: bool,
+    session_id: &str,
+    task_id: &str,
+) {
+    if delivery_succeeded
+        && let Some(record) = worker_record.take()
+        && let Err(error) = record.clear()
+    {
+        tracing::warn!(
+            event = "agent.bg_run.worker_record_clear_failed",
+            session = %session_id,
+            task = %task_id,
+            error = %format!("{error:#}"),
+        );
+    }
 }
 
 /// Sends the message, or saves it for a later retry. This worker holds the only
@@ -278,25 +384,14 @@ fn completion_message(
     status: Option<&ExitStatus>,
     execution_error: Option<&str>,
 ) -> String {
-    let task_id = strip_angle_brackets(&args.task_id);
-    let command = strip_angle_brackets(&format!("{:?}", args.command));
-    let exit = strip_angle_brackets(&exit_description(status, execution_error));
-    let stdout = strip_angle_brackets(&format!("{:?}", args.stdout_file));
-    let stderr = strip_angle_brackets(&format!("{:?}", args.stderr_file));
-    let stdout_tail = output::completion_tail("stdout", &args.stdout_file);
-    let stderr_tail = output::completion_tail("stderr", &args.stderr_file);
-
-    formatdoc! {"
-        <background-task-complete>
-        - Task ID: {task_id}
-        - Command argv: {command}
-        - Exit code: {exit}
-        - stdout: {stdout}
-        - stderr: {stderr}
-        {stdout_tail}
-        {stderr_tail}
-        </background-task-complete>"
-    }
+    super::completion::run(
+        &args.task_id,
+        &format!("{:?}", args.command),
+        &exit_description(status, execution_error),
+        &args.stdout_file,
+        &args.stderr_file,
+        false,
+    )
 }
 
 fn reminder_message(args: &RunDetachedArgs, message: &str) -> String {
@@ -333,15 +428,110 @@ fn exit_description(status: Option<&ExitStatus>, execution_error: Option<&str>) 
 
 #[cfg(test)]
 mod tests {
+    use super::super::worker_record;
     use super::*;
-    use indoc::indoc;
+    use indoc::{formatdoc, indoc};
     use rstest::rstest;
     use std::cell::Cell;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::mpsc;
+    use std::time::SystemTime;
 
     const SESSION_ID: &str = "fixture-session";
     const TASK_ID: &str = "a1b2c3d4-e5f6-4789-8abc-def012345678";
     const MESSAGE: &str = "fixture completion";
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct RunObservation {
+        operation: &'static str,
+        worker_record_exists: bool,
+        marker_exists: bool,
+        message: Option<String>,
+    }
+
+    struct TestRuntime {
+        worker_record_path: PathBuf,
+        marker_path: PathBuf,
+        observations: Vec<RunObservation>,
+        simulate_saved_notification: bool,
+        panic_on_command: bool,
+        fail_worker_pid: bool,
+    }
+
+    impl TestRuntime {
+        fn new(args: &RunDetachedArgs, simulate_saved_notification: bool) -> Self {
+            let record_root =
+                worker_record::root_dir().expect("worker record storage should be available");
+            let task_root =
+                bg_tasks::tasks_dir().expect("background task storage should be available");
+            Self {
+                worker_record_path: crate::commands::agent::bg_storage::session_dir(
+                    &record_root,
+                    &args.session,
+                )
+                .join(format!("{}.json", args.task_id)),
+                marker_path: crate::commands::agent::bg_storage::session_dir(
+                    &task_root,
+                    &args.session,
+                )
+                .join(format!("{}.pending", args.task_id)),
+                observations: Vec::new(),
+                simulate_saved_notification,
+                panic_on_command: false,
+                fail_worker_pid: false,
+            }
+        }
+
+        fn observe(&mut self, operation: &'static str, message: Option<String>) {
+            self.observations.push(RunObservation {
+                operation,
+                worker_record_exists: self.worker_record_path.exists(),
+                marker_exists: self.marker_path.exists(),
+                message,
+            });
+        }
+    }
+
+    impl RunRuntime for TestRuntime {
+        fn set_worker_pid(&mut self, args: &RunDetachedArgs, worker_pid: u32) -> Result<()> {
+            if self.fail_worker_pid {
+                anyhow::bail!("synthetic worker PID registration failure");
+            }
+            bg_tasks::set_worker_pid(&args.session, &args.task_id, worker_pid)?;
+            self.observe("worker-pid", None);
+            Ok(())
+        }
+
+        fn run_command(&mut self, _args: &RunDetachedArgs) -> Result<ExitStatus> {
+            self.observe("command", None);
+            if self.panic_on_command {
+                panic!("fixture worker stopped while the command was running");
+            }
+            Ok(ExitStatus::from_raw(0))
+        }
+
+        fn sync_window_status(&mut self, _session_id: &str) {
+            self.observe("sync", None);
+        }
+
+        fn deliver_completion(
+            &mut self,
+            _session_id: &str,
+            _task_id: &str,
+            message: &str,
+        ) -> (Result<notify::Delivery>, bool) {
+            self.observe("delivery", Some(message.to_owned()));
+            if self.simulate_saved_notification {
+                (Err(anyhow::anyhow!("synthetic notification failure")), true)
+            } else {
+                (Ok(notify::Delivery::Sent), false)
+            }
+        }
+
+        fn take_reminder_delivery(&mut self) -> Option<JoinHandle<()>> {
+            None
+        }
+    }
 
     #[derive(Debug, PartialEq, Eq)]
     struct SendOrSaveRun {
@@ -485,21 +675,203 @@ mod tests {
 
     #[test]
     fn runs_command_when_worker_pid_recording_fails() {
-        let mut command_ran = false;
-        let result = record_worker_pid_then_run(
-            "fixture-session",
-            "fixture-task",
-            1234,
-            || anyhow::bail!("fixture record failure"),
-            || {
-                command_ran = true;
-                Ok("command result")
-            },
-        );
+        let args = RunDetachedArgs {
+            session: format!("synthetic-session-{}", uuid::Uuid::new_v4()),
+            task_id: uuid::Uuid::new_v4().to_string(),
+            stdout_file: PathBuf::from("/fixture/worker.stdout"),
+            stderr_file: PathBuf::from("/fixture/worker.stderr"),
+            command: vec![OsString::from("synthetic-command")],
+        };
+        let mut runtime = TestRuntime::new(&args, false);
+        runtime.fail_worker_pid = true;
+        let result = record_worker_pid_then_run(&args, 1234, &mut runtime);
 
         assert_eq!(
-            (result.map_err(|error| error.to_string()), command_ran),
-            (Ok("command result"), true),
+            (
+                result.map(|_| ()).map_err(|error| error.to_string()),
+                runtime.observations,
+            ),
+            (
+                Ok(()),
+                vec![RunObservation {
+                    operation: "command",
+                    worker_record_exists: false,
+                    marker_exists: false,
+                    message: None,
+                }],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::sent(false)]
+    #[case::saved_after_send_failed(true)]
+    fn run_worker_creates_and_clears_records_through_its_production_flow(
+        #[case] simulate_saved_notification: bool,
+    ) {
+        let session_id = format!("synthetic-session-{}", uuid::Uuid::new_v4());
+        let task_id = uuid::Uuid::new_v4().to_string();
+        let args = RunDetachedArgs {
+            session: session_id.clone(),
+            task_id: task_id.clone(),
+            stdout_file: PathBuf::from("/fixture/worker.stdout"),
+            stderr_file: PathBuf::from("/fixture/worker.stderr"),
+            command: vec![
+                OsString::from("synthetic-command"),
+                OsString::from("--token"),
+                OsString::from("sample-value"),
+            ],
+        };
+        bg_tasks::register_with_command_pid(
+            &session_id,
+            &task_id,
+            "Run synthetic command",
+            &["synthetic-command".to_owned()],
+            &args.stdout_file,
+            None,
+        )
+        .expect("pending marker should be registered before the detached worker starts");
+        let mut runtime = TestRuntime::new(&args, simulate_saved_notification);
+        let expected_stdout = strip_angle_brackets(&format!("{:?}", args.stdout_file));
+        let expected_stderr = strip_angle_brackets(&format!("{:?}", args.stderr_file));
+        let expected_message = formatdoc! {"
+            <background-task-complete>
+            - Task ID: {task_id}
+            - Command argv: [\"synthetic-command\", \"--token\", \"sample-value\"]
+            - Exit code: 0
+            - stdout: {expected_stdout}
+            - stderr: {expected_stderr}
+            - stdout tail unavailable (full output: {expected_stdout})
+            - stderr tail unavailable (full output: {expected_stderr})
+            </background-task-complete>"
+        };
+        let result = run_with(&args, &mut runtime);
+
+        assert_eq!(
+            (
+                result.is_ok(),
+                runtime.observations,
+                runtime.marker_path.exists(),
+                runtime.worker_record_path.exists(),
+            ),
+            (
+                true,
+                vec![
+                    RunObservation {
+                        operation: "worker-pid",
+                        worker_record_exists: true,
+                        marker_exists: true,
+                        message: None,
+                    },
+                    RunObservation {
+                        operation: "command",
+                        worker_record_exists: true,
+                        marker_exists: true,
+                        message: None,
+                    },
+                    RunObservation {
+                        operation: "sync",
+                        worker_record_exists: true,
+                        marker_exists: false,
+                        message: None,
+                    },
+                    RunObservation {
+                        operation: "delivery",
+                        worker_record_exists: true,
+                        marker_exists: false,
+                        message: Some(expected_message),
+                    },
+                ],
+                false,
+                false,
+            ),
+        );
+    }
+
+    #[test]
+    fn run_worker_leaves_a_recoverable_record_when_stopped_during_command_execution() {
+        let session_id = format!("synthetic-session-{}", uuid::Uuid::new_v4());
+        let task_id = uuid::Uuid::new_v4().to_string();
+        let args = RunDetachedArgs {
+            session: session_id.clone(),
+            task_id: task_id.clone(),
+            stdout_file: PathBuf::from("/fixture/worker.stdout"),
+            stderr_file: PathBuf::from("/fixture/worker.stderr"),
+            command: vec![
+                OsString::from("synthetic-command"),
+                OsString::from("--token"),
+                OsString::from("sample-value"),
+            ],
+        };
+        bg_tasks::register_with_command_pid(
+            &session_id,
+            &task_id,
+            "Run synthetic command",
+            &["synthetic-command".to_owned()],
+            &args.stdout_file,
+            None,
+        )
+        .expect("pending marker should be registered before the detached worker starts");
+        let mut runtime = TestRuntime::new(&args, false);
+        runtime.panic_on_command = true;
+        let stopped = catch_unwind(AssertUnwindSafe(|| run_with(&args, &mut runtime)));
+        let record_root = worker_record::root_dir().expect("worker record storage is available");
+        let mut notifications = Vec::new();
+        let found = worker_record::recover_in(
+            &record_root,
+            &session_id,
+            SystemTime::UNIX_EPOCH,
+            false,
+            |record| {
+                notifications.push(record.completion_message());
+                Ok(())
+            },
+        )
+        .expect("orphaned worker should be recovered");
+        crate::commands::agent::bg_tasks::clear_best_effort(&session_id, &task_id);
+        let stdout = strip_angle_brackets(&format!("{:?}", args.stdout_file));
+        let stderr = strip_angle_brackets(&format!("{:?}", args.stderr_file));
+        let expected_notification = formatdoc! {"
+            <background-task-complete>
+            - Task ID: {task_id}
+            - Command argv: [\"synthetic-command\", \"--token\", \"sample-value\"]
+            - Exit code: unavailable (worker terminated before reporting completion)
+            - The command may still be running.
+            - stdout: {stdout}
+            - stderr: {stderr}
+            - stdout tail unavailable (full output: {stdout})
+            - stderr tail unavailable (full output: {stderr})
+            </background-task-complete>"
+        };
+
+        assert_eq!(
+            (
+                stopped.is_err(),
+                runtime.observations,
+                found,
+                notifications,
+                runtime.worker_record_path.exists(),
+            ),
+            (
+                true,
+                vec![
+                    RunObservation {
+                        operation: "worker-pid",
+                        worker_record_exists: true,
+                        marker_exists: true,
+                        message: None,
+                    },
+                    RunObservation {
+                        operation: "command",
+                        worker_record_exists: true,
+                        marker_exists: true,
+                        message: None,
+                    },
+                ],
+                true,
+                vec![expected_notification],
+                false,
+            ),
         );
     }
 
