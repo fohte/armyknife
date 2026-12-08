@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-use super::super::model::{ContextUsage, RateLimits, SessionUsage};
+use super::super::model::{ContextUsage, EngineQuota, RateLimits, SessionUsage};
 use super::{codex_context, codex_rate_limits, parse_timestamp};
 use crate::commands::agent::types::Engine;
 
@@ -23,6 +23,8 @@ struct TranscriptUsage {
     version: Option<String>,
     context: Option<ContextUsage>,
     rate_limits: RateLimits,
+    // Later token_count records can omit rate limits while still advancing observed_at.
+    rate_limits_observed_at: Option<DateTime<Utc>>,
     observed_at: Option<DateTime<Utc>>,
 }
 
@@ -69,8 +71,14 @@ impl TranscriptUsage {
                         .and_then(|payload| payload.get("rate_limits"))
                         .or_else(|| info.and_then(|info| info.get("rate_limits"))),
                 );
-                if parsed_rate_limits.has_any() {
+                if parsed_rate_limits.has_any()
+                    && let Some(observed_at) = record
+                        .get("timestamp")
+                        .and_then(Value::as_str)
+                        .and_then(parse_timestamp)
+                {
                     self.rate_limits = parsed_rate_limits;
+                    self.rate_limits_observed_at = Some(observed_at);
                 }
                 self.observed_at = record
                     .get("timestamp")
@@ -98,6 +106,15 @@ impl TranscriptUsage {
             observed_at: self.observed_at.unwrap_or_else(Utc::now),
         })
     }
+
+    fn quota(&self) -> Option<EngineQuota> {
+        Some(EngineQuota {
+            engine: Engine::Codex,
+            rate_limits: self.rate_limits.clone(),
+            observed_at: self.rate_limits_observed_at?,
+        })
+        .filter(|_| self.rate_limits.has_any())
+    }
 }
 
 #[derive(Clone)]
@@ -117,6 +134,14 @@ impl CachedTranscript {
         }
         usage.session_usage(session_id)
     }
+
+    fn quota(&self) -> Option<EngineQuota> {
+        let mut usage = self.usage.clone();
+        if let Some(record) = &self.pending_record {
+            usage.apply(record);
+        }
+        usage.quota()
+    }
 }
 
 #[derive(Default)]
@@ -130,8 +155,22 @@ impl TranscriptCache {
         path: &Path,
         session_id: &str,
     ) -> Option<SessionUsage> {
-        let mut file = File::open(path).ok()?;
-        let metadata = file.metadata().ok()?;
+        self.refresh_transcript(path);
+        self.entries.get(path)?.session_usage(session_id)
+    }
+
+    pub(crate) fn read_quota(&mut self, path: &Path) -> Option<EngineQuota> {
+        self.refresh_transcript(path);
+        self.entries.get(path)?.quota()
+    }
+
+    fn refresh_transcript(&mut self, path: &Path) {
+        let Ok(mut file) = File::open(path) else {
+            return;
+        };
+        let Ok(metadata) = file.metadata() else {
+            return;
+        };
         let identity = transcript_file_identity(&metadata);
         let cached = self
             .entries
@@ -156,7 +195,7 @@ impl TranscriptCache {
 
         if metadata.len() > cached.offset {
             if file.seek(SeekFrom::Start(cached.offset)).is_err() {
-                return cached.session_usage(session_id);
+                return;
             }
             let mut pending = cached.pending.clone();
             let mut usage = cached.usage.clone();
@@ -166,7 +205,7 @@ impl TranscriptCache {
                 let count = match file.read(&mut chunk) {
                     Ok(0) => break,
                     Ok(count) => count,
-                    Err(_) => return cached.session_usage(session_id),
+                    Err(_) => return,
                 };
                 bytes_read = bytes_read.saturating_add(count as u64);
                 let mut line_start = 0;
@@ -197,8 +236,6 @@ impl TranscriptCache {
                 cached.usage = usage;
             }
         }
-
-        cached.session_usage(session_id)
     }
 
     pub(crate) fn retain(&mut self, paths: &HashSet<PathBuf>) {

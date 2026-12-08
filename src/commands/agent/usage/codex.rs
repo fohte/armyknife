@@ -6,7 +6,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
 use anyhow::{Context, Result, anyhow};
-use chrono::{DateTime, Utc};
+use chrono::DateTime;
 use serde_json::Value;
 
 use super::model::{ContextUsage, EngineQuota, RateLimitWindow, RateLimits};
@@ -218,8 +218,7 @@ fn quota_from_line(line: &str) -> Option<EngineQuota> {
         observed_at: record
             .get("timestamp")
             .and_then(Value::as_str)
-            .and_then(parse_timestamp)
-            .unwrap_or_else(Utc::now),
+            .and_then(parse_timestamp)?,
     })
 }
 
@@ -399,6 +398,22 @@ mod tests {
     #[fixture]
     fn transcript_cache() -> TranscriptCache {
         TranscriptCache::default()
+    }
+
+    #[test]
+    fn ignores_quota_records_without_an_observation_timestamp() {
+        let directory = tempdir().expect("temporary Codex home should be created");
+        let transcript_dir = directory.path().join("sessions");
+        fs::create_dir_all(&transcript_dir).expect("session directory should be created");
+        fs::write(
+            transcript_dir.join("fixture-rollout.jsonl"),
+            indoc! {r#"
+                {"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":42,"window_minutes":300,"resets_at":1794841200}}}}
+            "#},
+        )
+        .expect("fixture rollout should be written");
+
+        assert_eq!(read_latest_quota_from(directory.path()).unwrap(), None);
     }
 
     #[rstest]

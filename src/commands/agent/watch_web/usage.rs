@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -8,14 +9,16 @@ use axum::response::sse::Event;
 use tokio::sync::{broadcast, watch};
 use tokio::time::{self, Instant};
 
-use super::codex_rollout_watcher::CodexRolloutWatcher;
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, Session};
 use crate::commands::agent::usage::codex;
 use crate::commands::agent::usage::model::{EngineQuota, EngineQuotas, UsageResponse};
 
 pub(super) trait UsageSource: Clone + Send + Sync + 'static {
-    fn load(&self) -> impl Future<Output = anyhow::Result<UsageResponse>> + Send;
+    fn load(
+        &self,
+        rescan_codex_rollouts: bool,
+    ) -> impl Future<Output = anyhow::Result<UsageResponse>> + Send;
 }
 
 #[derive(Clone)]
@@ -23,40 +26,34 @@ pub(super) struct LiveUsageSource {
     store: store::WatchWebReadStore,
     transcript_cache: Arc<Mutex<codex::TranscriptCache>>,
     codex_home: Option<PathBuf>,
-    codex_rollout_watcher: Arc<Mutex<CodexRolloutWatcher>>,
+    codex_quota_cache: Arc<Mutex<CodexQuotaCache>>,
 }
 
 impl LiveUsageSource {
     pub(super) fn new(store: store::WatchWebReadStore) -> Self {
         let codex_home = crate::shared::dirs::codex_home_dir();
-        // Router tests must not register native watches on the host's Codex directories.
-        let watcher_home = if cfg!(test) {
-            None
-        } else {
-            codex_home.as_deref()
-        };
-        let codex_rollout_watcher = CodexRolloutWatcher::start_or_warn(watcher_home);
         Self {
             store,
             transcript_cache: Arc::default(),
             codex_home,
-            codex_rollout_watcher: Arc::new(Mutex::new(codex_rollout_watcher)),
+            codex_quota_cache: Arc::new(Mutex::new(CodexQuotaCache::new())),
         }
     }
 }
 
 impl UsageSource for LiveUsageSource {
-    async fn load(&self) -> anyhow::Result<UsageResponse> {
+    async fn load(&self, rescan_codex_rollouts: bool) -> anyhow::Result<UsageResponse> {
         let store = self.store.clone();
         let transcript_cache = Arc::clone(&self.transcript_cache);
         let codex_home = self.codex_home.clone();
-        let codex_rollout_watcher = Arc::clone(&self.codex_rollout_watcher);
+        let codex_quota_cache = Arc::clone(&self.codex_quota_cache);
         tokio::task::spawn_blocking(move || {
             load_usage_response(
                 &store,
                 &transcript_cache,
                 codex_home.as_deref(),
-                &codex_rollout_watcher,
+                &codex_quota_cache,
+                rescan_codex_rollouts,
             )
         })
         .await?
@@ -76,6 +73,7 @@ pub(super) struct UsageMonitor {
 struct UsageMonitorInner {
     updates: watch::Sender<Option<UsageSnapshot>>,
     subscribers: watch::Sender<usize>,
+    codex_rollout_scan_requested: Arc<AtomicBool>,
 }
 
 pub(super) struct UsageSubscription {
@@ -112,16 +110,19 @@ impl UsageMonitor {
     pub(super) fn new<S: UsageSource>(source: S, store_events: broadcast::Receiver<()>) -> Self {
         let (updates, _) = watch::channel(None);
         let (subscribers, subscriber_receiver) = watch::channel(0);
+        let codex_rollout_scan_requested = Arc::new(AtomicBool::new(true));
         tokio::spawn(run_usage_monitor(
             source,
             subscriber_receiver,
             updates.clone(),
             store_events,
+            Arc::clone(&codex_rollout_scan_requested),
         ));
         Self {
             inner: Arc::new(UsageMonitorInner {
                 updates,
                 subscribers,
+                codex_rollout_scan_requested,
             }),
         }
     }
@@ -131,6 +132,9 @@ impl UsageMonitor {
             if *count == 0 {
                 // Force a fresh read when a client reconnects after all subscribers leave.
                 self.inner.updates.send_replace(None);
+                self.inner
+                    .codex_rollout_scan_requested
+                    .store(true, Ordering::Release);
             }
             *count = count.saturating_add(1);
         });
@@ -148,6 +152,7 @@ async fn run_usage_monitor<S: UsageSource>(
     mut subscriber_receiver: watch::Receiver<usize>,
     updates: watch::Sender<Option<UsageSnapshot>>,
     mut store_events: broadcast::Receiver<()>,
+    codex_rollout_scan_requested: Arc<AtomicBool>,
 ) {
     let mut event_channel_open = true;
     loop {
@@ -170,7 +175,14 @@ async fn run_usage_monitor<S: UsageSource>(
             }
         }
 
-        refresh_usage(&source, &subscriber_receiver, &updates).await;
+        let rescan_codex_rollouts = codex_rollout_scan_requested.swap(false, Ordering::AcqRel);
+        refresh_usage(
+            &source,
+            &subscriber_receiver,
+            &updates,
+            rescan_codex_rollouts,
+        )
+        .await;
         let mut last_refresh_at = Instant::now();
 
         loop {
@@ -217,7 +229,15 @@ async fn run_usage_monitor<S: UsageSource>(
                 break;
             }
             if *subscriber_receiver.borrow() > 0 {
-                refresh_usage(&source, &subscriber_receiver, &updates).await;
+                let rescan_codex_rollouts =
+                    codex_rollout_scan_requested.swap(false, Ordering::AcqRel);
+                refresh_usage(
+                    &source,
+                    &subscriber_receiver,
+                    &updates,
+                    rescan_codex_rollouts,
+                )
+                .await;
                 last_refresh_at = Instant::now();
             }
         }
@@ -280,8 +300,9 @@ async fn refresh_usage<S: UsageSource>(
     source: &S,
     subscribers: &watch::Receiver<usize>,
     updates: &watch::Sender<Option<UsageSnapshot>>,
+    rescan_codex_rollouts: bool,
 ) {
-    let snapshot = source.load().await.map_err(|error| {
+    let snapshot = source.load(rescan_codex_rollouts).await.map_err(|error| {
         tracing::warn!(%error, "failed to load agent usage");
         format!("{error:#}")
     });
@@ -305,36 +326,75 @@ fn load_usage_response(
     read_store: &store::WatchWebReadStore,
     transcript_cache: &Mutex<codex::TranscriptCache>,
     codex_home: Option<&Path>,
-    codex_rollout_watcher: &Mutex<CodexRolloutWatcher>,
+    codex_quota_cache: &Mutex<CodexQuotaCache>,
+    rescan_codex_rollouts: bool,
 ) -> anyhow::Result<UsageResponse> {
     let sessions = read_store.list_all_sessions()?;
     let stored_usage = read_store.usage_snapshots()?;
     let stored_quotas = read_store.engine_quotas()?;
-    let codex_quota = if let Some(codex_home) = codex_home {
-        recover_codex_rollout_watcher(codex_rollout_watcher).read_latest_quota(codex_home)?
-    } else {
-        None
-    };
+    let mut codex_quota_cache = recover_codex_quota_cache(codex_quota_cache);
+    if let Some(codex_home) = codex_home
+        && (rescan_codex_rollouts || codex_quota_cache.rollout_scan_pending)
+    {
+        match codex::read_latest_quota_from(codex_home) {
+            Ok(quota) => {
+                codex_quota_cache.update(quota);
+                codex_quota_cache.rollout_scan_pending = false;
+            }
+            Err(error) => {
+                codex_quota_cache.rollout_scan_pending = true;
+                return Err(error);
+            }
+        }
+    } else if codex_home.is_none() {
+        codex_quota_cache.rollout_scan_pending = false;
+    }
     let mut transcript_cache = recover_transcript_cache(transcript_cache);
     Ok(usage_response(
         sessions,
         stored_usage,
         stored_quotas,
-        codex_quota,
         &mut transcript_cache,
+        &mut codex_quota_cache,
     ))
 }
 
-fn recover_codex_rollout_watcher(
-    codex_rollout_watcher: &Mutex<CodexRolloutWatcher>,
-) -> MutexGuard<'_, CodexRolloutWatcher> {
-    match codex_rollout_watcher.lock() {
-        Ok(watcher) => watcher,
+fn recover_codex_quota_cache(
+    codex_quota_cache: &Mutex<CodexQuotaCache>,
+) -> MutexGuard<'_, CodexQuotaCache> {
+    match codex_quota_cache.lock() {
+        Ok(cache) => cache,
         Err(poisoned) => {
-            let watcher = poisoned.into_inner();
-            watcher.mark_dirty();
-            codex_rollout_watcher.clear_poison();
-            watcher
+            let mut cache = poisoned.into_inner();
+            cache.rollout_scan_pending = true;
+            codex_quota_cache.clear_poison();
+            cache
+        }
+    }
+}
+
+#[derive(Default)]
+struct CodexQuotaCache {
+    quota: Option<EngineQuota>,
+    rollout_scan_pending: bool,
+}
+
+impl CodexQuotaCache {
+    fn new() -> Self {
+        Self {
+            quota: None,
+            rollout_scan_pending: true,
+        }
+    }
+
+    fn update(&mut self, quota: Option<EngineQuota>) {
+        if let Some(quota) = quota
+            && self
+                .quota
+                .as_ref()
+                .is_none_or(|current| quota.observed_at > current.observed_at)
+        {
+            self.quota = Some(quota);
         }
     }
 }
@@ -357,8 +417,8 @@ fn usage_response(
     sessions: Vec<Session>,
     stored_usage: Vec<crate::commands::agent::usage::model::SessionUsage>,
     stored_quotas: Vec<EngineQuota>,
-    codex_quota: Option<EngineQuota>,
     transcript_cache: &mut codex::TranscriptCache,
+    codex_quota_cache: &mut CodexQuotaCache,
 ) -> UsageResponse {
     let transcript_paths = sessions
         .iter()
@@ -373,19 +433,21 @@ fn usage_response(
         .collect::<HashMap<_, _>>();
     let mut response_sessions = Vec::new();
     let mut quotas = EngineQuotas::default();
-    for quota in stored_quotas {
-        quotas.set(quota);
+    for quota in &stored_quotas {
+        if quota.engine == Engine::Codex {
+            codex_quota_cache.update(Some(quota.clone()));
+        }
     }
-    if let Some(quota) = codex_quota
-        && quotas
-            .codex
-            .as_ref()
-            .is_none_or(|current| quota.observed_at > current.observed_at)
-    {
+    for quota in stored_quotas {
         quotas.set(quota);
     }
 
     for session in sessions {
+        if session.engine == Engine::Codex
+            && let Some(path) = session.transcript_path.as_deref()
+        {
+            codex_quota_cache.update(transcript_cache.read_quota(path));
+        }
         let usage = match session.engine {
             Engine::Claude => usage_by_session.remove(&session.session_id),
             Engine::Codex => session
@@ -399,6 +461,15 @@ fn usage_response(
         response_sessions.push(usage);
     }
 
+    if let Some(quota) = codex_quota_cache.quota.clone()
+        && quotas
+            .codex
+            .as_ref()
+            .is_none_or(|current| quota.observed_at > current.observed_at)
+    {
+        quotas.set(quota);
+    }
+
     response_sessions.sort_by(|left, right| left.session_id.cmp(&right.session_id));
     UsageResponse {
         sessions: response_sessions,
@@ -408,12 +479,17 @@ fn usage_response(
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     use indoc::indoc;
+    use tokio::sync::broadcast;
 
-    use super::{recover_transcript_cache, usage_response};
+    use super::{
+        CodexQuotaCache, UsageMonitor, UsageSource, recover_transcript_cache, usage_response,
+    };
     use crate::commands::agent::types::Engine;
     use crate::commands::agent::types::{Session, SessionStatus};
     use crate::commands::agent::usage::codex;
@@ -421,6 +497,66 @@ mod tests {
         ContextUsage, EngineQuota, EngineQuotas, RateLimitWindow, RateLimits, SessionUsage,
         UsageResponse,
     };
+
+    #[derive(Clone)]
+    struct RecordingUsageSource(tokio::sync::mpsc::UnboundedSender<bool>);
+
+    impl UsageSource for RecordingUsageSource {
+        async fn load(&self, rescan_codex_rollouts: bool) -> anyhow::Result<UsageResponse> {
+            self.0
+                .send(rescan_codex_rollouts)
+                .expect("test should receive usage source calls");
+            Ok(UsageResponse {
+                sessions: Vec::new(),
+                quotas: EngineQuotas::default(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn rescans_rollouts_on_first_connection_and_reconnection() {
+        let (load_sender, mut load_receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (event_sender, event_receiver) = broadcast::channel(1);
+        let monitor = UsageMonitor::new(RecordingUsageSource(load_sender), event_receiver);
+        let mut first = monitor.subscribe();
+        let first_load = load_receiver
+            .recv()
+            .await
+            .expect("first usage load should start");
+        while first.updates.borrow().is_none() {
+            first
+                .updates
+                .changed()
+                .await
+                .expect("usage monitor should remain open");
+        }
+        event_sender
+            .send(())
+            .expect("usage event receiver should remain open");
+        let regular_update = tokio::time::timeout(Duration::from_secs(3), load_receiver.recv())
+            .await
+            .expect("store event should trigger a usage refresh")
+            .expect("regular usage load should start");
+        drop(first);
+
+        let mut reconnected = monitor.subscribe();
+        let reconnect_load = tokio::time::timeout(Duration::from_secs(3), load_receiver.recv())
+            .await
+            .expect("reconnection should trigger a usage refresh")
+            .expect("reconnect usage load should start");
+        while reconnected.updates.borrow().is_none() {
+            reconnected
+                .updates
+                .changed()
+                .await
+                .expect("usage monitor should remain open");
+        }
+
+        assert_eq!(
+            (first_load, regular_update, reconnect_load),
+            (true, false, true),
+        );
+    }
 
     #[test]
     fn recovers_a_poisoned_transcript_cache() {
@@ -556,16 +692,15 @@ mod tests {
             "#},
         )
         .expect("fixture rollout should be written");
-        let codex_quota =
-            codex::read_latest_quota_from(directory.path()).expect("Codex quota should load");
+        let mut codex_quota_cache = CodexQuotaCache::default();
 
         assert_eq!(
             usage_response(
                 vec![codex_session("fixture-session", transcript_path)],
                 Vec::new(),
                 Vec::new(),
-                codex_quota,
                 &mut codex::TranscriptCache::default(),
+                &mut codex_quota_cache,
             ),
             UsageResponse {
                 sessions: vec![SessionUsage {
@@ -657,14 +792,16 @@ mod tests {
         .expect("archived fixture rollout should be written");
         let codex_quota = codex::read_latest_quota_from(directory.path())
             .expect("archived Codex quota should load");
+        let mut codex_quota_cache = CodexQuotaCache::default();
+        codex_quota_cache.update(codex_quota);
 
         assert_eq!(
             usage_response(
                 Vec::new(),
                 Vec::new(),
                 Vec::new(),
-                codex_quota,
                 &mut codex::TranscriptCache::default(),
+                &mut codex_quota_cache,
             ),
             UsageResponse {
                 sessions: Vec::new(),
@@ -685,6 +822,167 @@ mod tests {
                             }),
                         },
                         observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T12:00:00Z")
+                            .unwrap()
+                            .to_utc(),
+                    }),
+                },
+            },
+        );
+    }
+
+    #[test]
+    fn reads_appended_transcript_quota_without_a_rollout_event() {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let transcript_path = directory.path().join("fixture-rollout.jsonl");
+        std::fs::write(
+            &transcript_path,
+            indoc! {r#"
+                {"type":"event_msg","timestamp":"2026-11-16T12:00:00Z","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":12,"window_minutes":300,"resets_at":1794841200}}}}
+            "#},
+        )
+        .expect("fixture transcript should be written");
+        let sessions = vec![codex_session("fixture-session", transcript_path.clone())];
+        let mut transcript_cache = codex::TranscriptCache::default();
+        let mut codex_quota_cache = CodexQuotaCache::default();
+        let _ = usage_response(
+            sessions.clone(),
+            Vec::new(),
+            Vec::new(),
+            &mut transcript_cache,
+            &mut codex_quota_cache,
+        );
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&transcript_path)
+            .expect("fixture transcript should open for append")
+            .write_all(
+                indoc! {r#"
+                    {"type":"event_msg","timestamp":"2026-11-16T13:00:00Z","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":44,"window_minutes":300,"resets_at":1794844800}}}}
+                    {"type":"event_msg","timestamp":"2026-11-16T14:00:00Z","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":50}}}}
+                "#}
+                .as_bytes(),
+            )
+            .expect("new transcript records should be appended");
+
+        assert_eq!(
+            usage_response(
+                sessions,
+                Vec::new(),
+                Vec::new(),
+                &mut transcript_cache,
+                &mut codex_quota_cache,
+            ),
+            UsageResponse {
+                sessions: vec![SessionUsage {
+                    session_id: "fixture-session".to_owned(),
+                    engine: Engine::Codex,
+                    model: None,
+                    effort: None,
+                    context: None,
+                    rate_limits: RateLimits {
+                        five_hour: Some(RateLimitWindow {
+                            used_percentage: 44.0,
+                            resets_at: Some(1794844800),
+                            window_seconds: 18_000,
+                        }),
+                        seven_day: None,
+                    },
+                    version: None,
+                    observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T14:00:00Z")
+                        .unwrap()
+                        .to_utc(),
+                }],
+                quotas: EngineQuotas {
+                    claude: None,
+                    codex: Some(EngineQuota {
+                        engine: Engine::Codex,
+                        rate_limits: RateLimits {
+                            five_hour: Some(RateLimitWindow {
+                                used_percentage: 44.0,
+                                resets_at: Some(1794844800),
+                                window_seconds: 18_000,
+                            }),
+                            seven_day: None,
+                        },
+                        observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T13:00:00Z")
+                            .unwrap()
+                            .to_utc(),
+                    }),
+                },
+            },
+        );
+    }
+
+    #[test]
+    fn keeps_the_newest_quota_when_its_session_disappears() {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let newest_path = directory.path().join("newest-rollout.jsonl");
+        let older_path = directory.path().join("older-rollout.jsonl");
+        std::fs::write(
+            &newest_path,
+            indoc! {r#"
+                {"type":"event_msg","timestamp":"2026-11-16T13:00:00Z","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":58,"window_minutes":300,"resets_at":1794844800}}}}
+            "#},
+        )
+        .expect("newest transcript should be written");
+        std::fs::write(
+            &older_path,
+            indoc! {r#"
+                {"type":"event_msg","timestamp":"2026-11-16T12:00:00Z","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":10,"window_minutes":300,"resets_at":1794841200}}}}
+            "#},
+        )
+        .expect("older transcript should be written");
+        let mut transcript_cache = codex::TranscriptCache::default();
+        let mut codex_quota_cache = CodexQuotaCache::default();
+        let _ = usage_response(
+            vec![codex_session("newest-session", newest_path)],
+            Vec::new(),
+            Vec::new(),
+            &mut transcript_cache,
+            &mut codex_quota_cache,
+        );
+
+        assert_eq!(
+            usage_response(
+                vec![codex_session("older-session", older_path)],
+                Vec::new(),
+                Vec::new(),
+                &mut transcript_cache,
+                &mut codex_quota_cache,
+            ),
+            UsageResponse {
+                sessions: vec![SessionUsage {
+                    session_id: "older-session".to_owned(),
+                    engine: Engine::Codex,
+                    model: None,
+                    effort: None,
+                    context: None,
+                    rate_limits: RateLimits {
+                        five_hour: Some(RateLimitWindow {
+                            used_percentage: 10.0,
+                            resets_at: Some(1794841200),
+                            window_seconds: 18_000,
+                        }),
+                        seven_day: None,
+                    },
+                    version: None,
+                    observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T12:00:00Z")
+                        .unwrap()
+                        .to_utc(),
+                }],
+                quotas: EngineQuotas {
+                    claude: None,
+                    codex: Some(EngineQuota {
+                        engine: Engine::Codex,
+                        rate_limits: RateLimits {
+                            five_hour: Some(RateLimitWindow {
+                                used_percentage: 58.0,
+                                resets_at: Some(1794844800),
+                                window_seconds: 18_000,
+                            }),
+                            seven_day: None,
+                        },
+                        observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T13:00:00Z")
                             .unwrap()
                             .to_utc(),
                     }),
