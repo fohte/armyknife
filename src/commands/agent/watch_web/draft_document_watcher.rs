@@ -67,7 +67,6 @@ impl DraftDocumentWatcher {
         })
     }
 
-    #[cfg(test)]
     pub(super) fn without_watcher() -> Arc<Self> {
         let (updates, _) = watch::channel(0_u64);
         Arc::new(Self {
