@@ -406,7 +406,10 @@ impl CodexQuotaCache {
             }
             Err(error) => {
                 self.rollout_scan_pending = true;
-                tracing::warn!(%error, "failed to scan Codex rollouts; retrying on next usage refresh");
+                tracing::warn!(
+                    error = %format!("{error:#}"),
+                    "failed to scan Codex rollouts; retrying on next usage refresh"
+                );
             }
         }
     }
@@ -885,8 +888,6 @@ mod tests {
         let sessions = vec![codex_session("fixture-session", transcript_path.clone())];
         let mut transcript_cache = codex::TranscriptCache::default();
         let mut codex_quota_cache = CodexQuotaCache::default();
-        codex_quota_cache
-            .read_rollouts_if_pending(Some(Path::new("/fixture-codex-home")), |_| Ok(None));
         let _ = usage_response(
             sessions.clone(),
             Vec::new(),
@@ -906,30 +907,39 @@ mod tests {
                 .as_bytes(),
             )
             .expect("new transcript records should be appended");
-        codex_quota_cache.rollout_scan_pending = true;
-        codex_quota_cache.read_rollouts_if_pending(Some(Path::new("/fixture-codex-home")), |_| {
-            anyhow::bail!("fixture scan failure")
-        });
 
         assert_eq!(
-            (
-                usage_response(
-                    sessions,
-                    Vec::new(),
-                    Vec::new(),
-                    &mut transcript_cache,
-                    &mut codex_quota_cache,
-                ),
-                codex_quota_cache.rollout_scan_pending,
+            usage_response(
+                sessions,
+                Vec::new(),
+                Vec::new(),
+                &mut transcript_cache,
+                &mut codex_quota_cache,
             ),
-            (
-                UsageResponse {
-                    sessions: vec![SessionUsage {
-                        session_id: "fixture-session".to_owned(),
+            UsageResponse {
+                sessions: vec![SessionUsage {
+                    session_id: "fixture-session".to_owned(),
+                    engine: Engine::Codex,
+                    model: None,
+                    effort: None,
+                    context: None,
+                    rate_limits: RateLimits {
+                        five_hour: Some(RateLimitWindow {
+                            used_percentage: 44.0,
+                            resets_at: Some(1794844800),
+                            window_seconds: 18_000,
+                        }),
+                        seven_day: None,
+                    },
+                    version: None,
+                    observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T14:00:00Z")
+                        .unwrap()
+                        .to_utc(),
+                }],
+                quotas: EngineQuotas {
+                    claude: None,
+                    codex: Some(EngineQuota {
                         engine: Engine::Codex,
-                        model: None,
-                        effort: None,
-                        context: None,
                         rate_limits: RateLimits {
                             five_hour: Some(RateLimitWindow {
                                 used_percentage: 44.0,
@@ -938,33 +948,77 @@ mod tests {
                             }),
                             seven_day: None,
                         },
-                        version: None,
-                        observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T14:00:00Z")
+                        observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T13:00:00Z")
                             .unwrap()
                             .to_utc(),
-                    }],
-                    quotas: EngineQuotas {
-                        claude: None,
-                        codex: Some(EngineQuota {
-                            engine: Engine::Codex,
-                            rate_limits: RateLimits {
-                                five_hour: Some(RateLimitWindow {
-                                    used_percentage: 44.0,
-                                    resets_at: Some(1794844800),
-                                    window_seconds: 18_000,
-                                }),
-                                seven_day: None,
-                            },
-                            observed_at: chrono::DateTime::parse_from_rfc3339(
-                                "2026-11-16T13:00:00Z"
-                            )
-                            .unwrap()
-                            .to_utc(),
-                        }),
-                    },
+                    }),
                 },
-                true,
+            },
+        );
+    }
+
+    #[test]
+    fn returns_transcript_quota_when_the_rollout_scan_fails() {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let transcript_path = directory.path().join("fixture-rollout.jsonl");
+        std::fs::write(
+            &transcript_path,
+            indoc! {r#"
+                {"type":"event_msg","timestamp":"2026-11-16T12:00:00Z","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":12,"window_minutes":300,"resets_at":1794841200}}}}
+            "#},
+        )
+        .expect("fixture transcript should be written");
+        let mut codex_quota_cache = CodexQuotaCache::default();
+        codex_quota_cache.read_rollouts_if_pending(Some(Path::new("/fixture-codex-home")), |_| {
+            anyhow::bail!("fixture scan failure")
+        });
+
+        assert_eq!(
+            usage_response(
+                vec![codex_session("fixture-session", transcript_path)],
+                Vec::new(),
+                Vec::new(),
+                &mut codex::TranscriptCache::default(),
+                &mut codex_quota_cache,
             ),
+            UsageResponse {
+                sessions: vec![SessionUsage {
+                    session_id: "fixture-session".to_owned(),
+                    engine: Engine::Codex,
+                    model: None,
+                    effort: None,
+                    context: None,
+                    rate_limits: RateLimits {
+                        five_hour: Some(RateLimitWindow {
+                            used_percentage: 12.0,
+                            resets_at: Some(1794841200),
+                            window_seconds: 18_000,
+                        }),
+                        seven_day: None,
+                    },
+                    version: None,
+                    observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T12:00:00Z")
+                        .unwrap()
+                        .to_utc(),
+                }],
+                quotas: EngineQuotas {
+                    claude: None,
+                    codex: Some(EngineQuota {
+                        engine: Engine::Codex,
+                        rate_limits: RateLimits {
+                            five_hour: Some(RateLimitWindow {
+                                used_percentage: 12.0,
+                                resets_at: Some(1794841200),
+                                window_seconds: 18_000,
+                            }),
+                            seven_day: None,
+                        },
+                        observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T12:00:00Z")
+                            .unwrap()
+                            .to_utc(),
+                    }),
+                },
+            },
         );
     }
 
