@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 
 use notify::RecursiveMode;
 
-// kqueue reports child changes on the parent without names, while file writes need per-file watches.
+/// kqueue reports child changes on the parent without names, while file writes need per-file watches.
+/// Call after each event, including for already registered paths: file watches bind to an inode, and missing targets are skipped until they exist.
 pub(crate) fn register_files_and_directories(
     files: &[PathBuf],
     directories: &[PathBuf],
@@ -25,7 +26,10 @@ pub(crate) fn register_files_and_directories(
         match register(path, RecursiveMode::NonRecursive) {
             Ok(()) => {}
             Err(error) if matches!(error.kind, notify::ErrorKind::PathNotFound) => {}
-            Err(error) => return Err(error),
+            Err(error) if error.paths.iter().any(|error_path| error_path == path) => {
+                return Err(error);
+            }
+            Err(error) => return Err(error.add_path(path.to_path_buf())),
         }
     }
 
@@ -84,8 +88,13 @@ mod tests {
             Err(notify::Error::generic("fixture watcher error"))
         })
         .err()
-        .map(|error| matches!(error.kind, notify::ErrorKind::Generic(_)));
+        .map(|error| {
+            (
+                matches!(error.kind, notify::ErrorKind::Generic(_)),
+                error.paths,
+            )
+        });
 
-        assert_eq!(error, Some(true));
+        assert_eq!(error, Some((true, vec![path])));
     }
 }

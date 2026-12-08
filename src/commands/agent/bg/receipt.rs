@@ -14,8 +14,8 @@ use crate::shared::hex;
 mod watcher;
 
 use watcher::{
-    event_forces_transcript_read, register_receipt_watches, should_process_receipt_event,
-    write_state_if_changed,
+    TranscriptSnapshot, event_forces_transcript_read, register_receipt_watches,
+    should_process_receipt_event, transcript_needs_read, write_state_if_changed,
 };
 
 pub(crate) const WAIT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -159,6 +159,8 @@ fn wait_in_with_options(
     };
     let deadline = Instant::now() + timeout;
     let mut transcript_path = None;
+    let mut transcript_identity = None;
+    let mut transcript_snapshot = None;
     let mut refresh_watches = true;
     let mut force_read_transcript = true;
     let mut before_wait = Some(before_wait);
@@ -182,6 +184,12 @@ fn wait_in_with_options(
                 turn_id,
                 ..
             }) => {
+                let current_identity = (current_transcript_path.clone(), turn_id.clone());
+                if transcript_identity.as_ref() != Some(&current_identity) {
+                    transcript_identity = Some(current_identity);
+                    transcript_snapshot = None;
+                    force_read_transcript = true;
+                }
                 if transcript_path.as_ref() != Some(&current_transcript_path) {
                     transcript_path = Some(current_transcript_path.clone());
                     if let Some(watcher) = watcher.as_mut()
@@ -198,10 +206,16 @@ fn wait_in_with_options(
                         );
                     }
                 }
-                let should_read = force_read_transcript;
-                force_read_transcript = false;
+                let current_snapshot = TranscriptSnapshot::read(&current_transcript_path);
+                let should_read = transcript_needs_read(
+                    std::mem::take(&mut force_read_transcript),
+                    transcript_snapshot,
+                    current_snapshot,
+                );
                 if should_read {
-                    match transcript_state(&current_transcript_path, &turn_id) {
+                    let transcript_result = transcript_state(&current_transcript_path, &turn_id);
+                    transcript_snapshot = current_snapshot;
+                    match transcript_result {
                         Ok((has_unreceived_cell, updated_size)) => {
                             if !has_unreceived_cell {
                                 clear_in(&directory);
@@ -226,6 +240,8 @@ fn wait_in_with_options(
             }
             None => {
                 transcript_path = None;
+                transcript_identity = None;
+                transcript_snapshot = None;
             }
         }
         if Instant::now() >= deadline {
@@ -237,7 +253,7 @@ fn wait_in_with_options(
         match events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(Ok(event)) => {
                 force_read_transcript =
-                    event_forces_transcript_read(&event, &directory, transcript_path.as_deref());
+                    event_forces_transcript_read(&event, transcript_path.as_deref());
                 refresh_watches = true;
             }
             Ok(Err(error)) => {
@@ -247,23 +263,7 @@ fn wait_in_with_options(
                     error = %error,
                 );
                 force_read_transcript = true;
-                if let Some(watcher) = watcher.as_mut() {
-                    refresh_watches = match register_receipt_watches(
-                        &directory,
-                        transcript_path.as_deref(),
-                        watcher,
-                    ) {
-                        Ok(()) => false,
-                        Err(error) => {
-                            tracing::warn!(
-                                event = "agent.bg_auto.receipt_watch_failed",
-                                path = %directory.display(),
-                                error = %error,
-                            );
-                            true
-                        }
-                    };
-                }
+                refresh_watches = true;
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return finish_wait(&directory);

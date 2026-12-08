@@ -69,10 +69,15 @@ fn register_session_store_files(
     watcher: &mut RecommendedWatcher,
     directory: &Path,
 ) -> notify::Result<()> {
+    register_session_store_files_with(directory, |path, mode| watcher.watch(path, mode))
+}
+
+fn register_session_store_files_with(
+    directory: &Path,
+    register: impl FnMut(&Path, RecursiveMode) -> notify::Result<()>,
+) -> notify::Result<()> {
     let files = session_store_files(directory);
-    register_files_and_directories(&files, &[directory.to_path_buf()], |path, mode| {
-        watcher.watch(path, mode)
-    })
+    register_files_and_directories(&files, &[directory.to_path_buf()], register)
 }
 
 enum WatcherMessage {
@@ -181,52 +186,28 @@ fn handle_session_store_event(
     event_state: &mut SessionStoreEventState,
     register: impl FnMut(&Path, RecursiveMode) -> notify::Result<()>,
 ) -> bool {
+    let mut register = register;
     match event {
         Ok(event) => {
-            let parent_change =
-                event.paths.iter().any(|path| path == directory) && !event.kind.is_access();
-            let database_change = event.paths.iter().any(|path| {
-                path == &directory.join(SESSION_DATABASE)
-                    && matches!(
-                        event.kind,
-                        EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Any)
-                    )
-            });
-            let wal_data_change = event.paths.iter().any(|path| {
-                path == &directory.join(SESSION_WAL)
-                    && matches!(
-                        event.kind,
-                        EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Any)
-                    )
-            });
-            let target_lifecycle_change = event.paths.iter().any(|path| {
-                [SESSION_DATABASE, SESSION_WAL]
-                    .iter()
-                    .any(|target| path == &directory.join(target))
-            }) && matches!(
+            let database_path = directory.join(SESSION_DATABASE);
+            let wal_path = directory.join(SESSION_WAL);
+            let touches = |path: &Path| event.paths.iter().any(|event_path| event_path == path);
+            let parent_change = touches(directory) && !event.kind.is_access();
+            let data_change = matches!(
+                event.kind,
+                EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Any)
+            );
+            let lifecycle_change = matches!(
                 event.kind,
                 EventKind::Create(_)
                     | EventKind::Remove(_)
                     | EventKind::Modify(ModifyKind::Name(_))
             );
-            let database_lifecycle_change = event.paths.iter().any(|path| {
-                path == &directory.join(SESSION_DATABASE)
-                    && matches!(
-                        event.kind,
-                        EventKind::Create(_)
-                            | EventKind::Remove(_)
-                            | EventKind::Modify(ModifyKind::Name(_))
-                    )
-            });
-            let wal_lifecycle_change = event.paths.iter().any(|path| {
-                path == &directory.join(SESSION_WAL)
-                    && matches!(
-                        event.kind,
-                        EventKind::Create(_)
-                            | EventKind::Remove(_)
-                            | EventKind::Modify(ModifyKind::Name(_))
-                    )
-            });
+            let database_change = data_change && touches(&database_path);
+            let wal_data_change = data_change && touches(&wal_path);
+            let database_lifecycle_change = lifecycle_change && touches(&database_path);
+            let wal_lifecycle_change = lifecycle_change && touches(&wal_path);
+            let target_lifecycle_change = database_lifecycle_change || wal_lifecycle_change;
             if !event.need_rescan()
                 && !parent_change
                 && !database_change
@@ -236,10 +217,7 @@ fn handle_session_store_event(
                 return false;
             }
 
-            let files = session_store_files(directory);
-            if let Err(error) =
-                register_files_and_directories(&files, &[directory.to_path_buf()], register)
-            {
+            if let Err(error) = register_session_store_files_with(directory, &mut register) {
                 tracing::warn!(%error, "failed to refresh session store filesystem watches");
                 return true;
             }
@@ -266,10 +244,7 @@ fn handle_session_store_event(
         }
         Err(error) => {
             tracing::warn!(%error, "session store filesystem watcher reported an error");
-            let files = session_store_files(directory);
-            if let Err(error) =
-                register_files_and_directories(&files, &[directory.to_path_buf()], register)
-            {
+            if let Err(error) = register_session_store_files_with(directory, &mut register) {
                 tracing::warn!(%error, "failed to restore session store filesystem watches");
             }
             *event_state = SessionStoreEventState::read(directory);
@@ -283,20 +258,41 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    use notify::event::{DataChange, ModifyKind};
-    use notify::{Event, EventKind};
+    use notify::event::{DataChange, Flag, ModifyKind};
+    use notify::{Event, EventKind, RecursiveMode};
+    use rstest::{fixture, rstest};
 
     use super::{FileSnapshot, SessionStoreEventState, handle_session_store_event};
 
-    fn fixture_directory() -> (tempfile::TempDir, PathBuf) {
+    struct SessionStoreFixture {
+        _temporary: tempfile::TempDir,
+        directory: PathBuf,
+        database: PathBuf,
+        wal: PathBuf,
+    }
+
+    #[fixture]
+    fn session_store_fixture() -> SessionStoreFixture {
         let temporary = tempfile::tempdir().unwrap();
         let directory = temporary.path().join("sessions");
         fs::create_dir(&directory).unwrap();
-        (temporary, directory)
+        let database = directory.join("sessions.db");
+        let wal = directory.join("sessions.db-wal");
+        fs::write(&database, "fixture database").unwrap();
+        SessionStoreFixture {
+            _temporary: temporary,
+            directory,
+            database,
+            wal,
+        }
     }
 
-    fn handle(event: Event, directory: &Path, event_state: &mut SessionStoreEventState) -> bool {
-        handle_session_store_event(Ok(event), directory, event_state, |_, _| Ok(()))
+    fn handle(
+        event: Event,
+        fixture: &SessionStoreFixture,
+        state: &mut SessionStoreEventState,
+    ) -> bool {
+        handle_session_store_event(Ok(event), &fixture.directory, state, |_, _| Ok(()))
     }
 
     fn parent_event(directory: &Path) -> Event {
@@ -304,65 +300,125 @@ mod tests {
             .add_path(directory.to_path_buf())
     }
 
-    #[test]
-    fn database_replacement_notifies_after_a_parent_event() {
-        let (_temporary, directory) = fixture_directory();
-        let database = directory.join("sessions.db");
-        let replacement = directory.join("replacement.db");
-        fs::write(&database, "old database").unwrap();
-        let mut state = SessionStoreEventState::read(&directory);
+    #[rstest]
+    fn database_replacement_notifies_after_a_parent_event(
+        session_store_fixture: SessionStoreFixture,
+    ) {
+        let fixture = session_store_fixture;
+        let replacement = fixture.directory.join("replacement.db");
+        let mut state = SessionStoreEventState::read(&fixture.directory);
         fs::write(&replacement, "new database").unwrap();
-        fs::rename(replacement, &database).unwrap();
+        fs::rename(replacement, &fixture.database).unwrap();
 
-        assert!(handle(parent_event(&directory), &directory, &mut state));
+        assert_eq!(
+            handle(parent_event(&fixture.directory), &fixture, &mut state),
+            true,
+        );
     }
 
-    #[test]
-    fn empty_wal_lifecycle_only_rearms_watches() {
-        let (_temporary, directory) = fixture_directory();
-        let _database = fs::write(directory.join("sessions.db"), "database").unwrap();
-        let wal = directory.join("sessions.db-wal");
-        let mut state = SessionStoreEventState::read(&directory);
+    #[rstest]
+    fn empty_wal_lifecycle_does_not_request_refresh(session_store_fixture: SessionStoreFixture) {
+        let fixture = session_store_fixture;
+        let mut state = SessionStoreEventState::read(&fixture.directory);
 
-        fs::write(&wal, vec![0; 32]).unwrap();
-        let created_empty_wal = handle(parent_event(&directory), &directory, &mut state);
-        fs::remove_file(&wal).unwrap();
-        let removed_empty_wal = handle(parent_event(&directory), &directory, &mut state);
+        fs::write(&fixture.wal, vec![0; 32]).unwrap();
+        let created_empty_wal = handle(parent_event(&fixture.directory), &fixture, &mut state);
+        fs::remove_file(&fixture.wal).unwrap();
+        let removed_empty_wal = handle(parent_event(&fixture.directory), &fixture, &mut state);
 
         assert_eq!((created_empty_wal, removed_empty_wal), (false, false));
     }
 
-    #[test]
-    fn frame_bearing_wal_data_change_notifies() {
-        let (_temporary, directory) = fixture_directory();
-        let database = directory.join("sessions.db");
-        let wal = directory.join("sessions.db-wal");
-        fs::write(&database, "database").unwrap();
-        fs::write(&wal, vec![0; 40]).unwrap();
-        let mut state = SessionStoreEventState::read(&directory);
-        fs::write(&wal, vec![1; 48]).unwrap();
-        let event =
-            Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Any))).add_path(wal.clone());
+    #[rstest]
+    fn frame_bearing_wal_data_change_notifies(session_store_fixture: SessionStoreFixture) {
+        let fixture = session_store_fixture;
+        fs::write(&fixture.wal, vec![0; 40]).unwrap();
+        let mut state = SessionStoreEventState::read(&fixture.directory);
+        fs::write(&fixture.wal, vec![1; 48]).unwrap();
+        let event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Any)))
+            .add_path(fixture.wal.clone());
 
-        assert!(handle(event, &directory, &mut state));
+        assert_eq!(handle(event, &fixture, &mut state), true);
     }
 
-    #[test]
-    fn unchanged_wal_has_no_refresh_on_parent_changes() {
-        let (_temporary, directory) = fixture_directory();
-        let database = directory.join("sessions.db");
-        let wal = directory.join("sessions.db-wal");
-        fs::write(&database, "database").unwrap();
-        fs::write(&wal, vec![0; 40]).unwrap();
-        let mut state = SessionStoreEventState::read(&directory);
-        let snapshot = FileSnapshot::read(&wal);
+    #[rstest]
+    fn unchanged_wal_has_no_refresh_on_parent_changes(session_store_fixture: SessionStoreFixture) {
+        let fixture = session_store_fixture;
+        fs::write(&fixture.wal, vec![0; 40]).unwrap();
+        let mut state = SessionStoreEventState::read(&fixture.directory);
+        let snapshot = FileSnapshot::read(&fixture.wal);
 
         assert_eq!(
             (
-                handle(parent_event(&directory), &directory, &mut state),
+                handle(parent_event(&fixture.directory), &fixture, &mut state),
                 snapshot
             ),
             (false, state.wal),
         );
+    }
+
+    #[rstest]
+    fn database_data_events_request_a_refresh(session_store_fixture: SessionStoreFixture) {
+        let fixture = session_store_fixture;
+        let mut state = SessionStoreEventState::read(&fixture.directory);
+        let event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Any)))
+            .add_path(fixture.database.clone());
+
+        assert_eq!(handle(event, &fixture, &mut state), true);
+    }
+
+    #[rstest]
+    fn rescan_events_request_a_refresh(session_store_fixture: SessionStoreFixture) {
+        let fixture = session_store_fixture;
+        let mut state = SessionStoreEventState::read(&fixture.directory);
+        let event = Event::new(EventKind::Other).set_flag(Flag::Rescan);
+
+        assert_eq!(handle(event, &fixture, &mut state), true);
+    }
+
+    #[rstest]
+    fn watcher_errors_request_a_refresh_and_restore_target_watches(
+        session_store_fixture: SessionStoreFixture,
+    ) {
+        let fixture = session_store_fixture;
+        let mut state = SessionStoreEventState::read(&fixture.directory);
+        let mut registrations = Vec::new();
+        let refreshed = handle_session_store_event(
+            Err(notify::Error::generic("fixture watcher error")),
+            &fixture.directory,
+            &mut state,
+            |path, mode| {
+                registrations.push((path.to_path_buf(), mode));
+                Ok(())
+            },
+        );
+
+        assert_eq!(
+            (refreshed, registrations),
+            (
+                true,
+                vec![
+                    (fixture.directory, RecursiveMode::NonRecursive),
+                    (fixture.database, RecursiveMode::NonRecursive),
+                    (fixture.wal, RecursiveMode::NonRecursive),
+                ],
+            ),
+        );
+    }
+
+    #[rstest]
+    fn failed_watch_restoration_still_requests_a_refresh(
+        session_store_fixture: SessionStoreFixture,
+    ) {
+        let fixture = session_store_fixture;
+        let mut state = SessionStoreEventState::read(&fixture.directory);
+        let refreshed = handle_session_store_event(
+            Ok(parent_event(&fixture.directory)),
+            &fixture.directory,
+            &mut state,
+            |_, _| Err(notify::Error::generic("fixture registration error")),
+        );
+
+        assert_eq!(refreshed, true);
     }
 }

@@ -1,3 +1,4 @@
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -15,19 +16,44 @@ pub(super) fn should_process_receipt_event(event: &notify::Result<notify::Event>
 
 pub(super) fn event_forces_transcript_read(
     event: &notify::Event,
-    directory: &Path,
     transcript_path: Option<&Path>,
 ) -> bool {
-    let transcript_parent = transcript_path.and_then(Path::parent);
-    let watched_directories = receipt_watch_directories(directory);
     event.need_rescan()
-        || event.paths.iter().any(|event_path| {
-            watched_directories.iter().any(|path| path == event_path)
-                || event_path == &directory.join("state.json")
-                || event_path == &directory.join("pending")
-                || transcript_path == Some(event_path.as_path())
-                || transcript_parent == Some(event_path.as_path())
+        || event
+            .paths
+            .iter()
+            .any(|event_path| transcript_path == Some(event_path.as_path()))
+}
+
+pub(super) fn transcript_needs_read(
+    force_read: bool,
+    previous_snapshot: Option<TranscriptSnapshot>,
+    current_snapshot: Option<TranscriptSnapshot>,
+) -> bool {
+    force_read || previous_snapshot != current_snapshot
+}
+
+/// Identifies transcript changes behind unnamed events from the parent directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TranscriptSnapshot {
+    device: u64,
+    inode: u64,
+    length: u64,
+    modified_seconds: i64,
+    modified_nanoseconds: i64,
+}
+
+impl TranscriptSnapshot {
+    pub(super) fn read(path: &Path) -> Option<Self> {
+        let metadata = std::fs::metadata(path).ok()?;
+        metadata.is_file().then_some(Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            length: metadata.len(),
+            modified_seconds: metadata.mtime(),
+            modified_nanoseconds: metadata.mtime_nsec(),
         })
+    }
 }
 
 pub(super) fn receipt_watch_files(
@@ -74,13 +100,14 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use notify::event::{AccessKind, AccessMode, DataChange, ModifyKind};
+    use notify::event::{AccessKind, AccessMode, DataChange, Flag, ModifyKind};
     use notify::{Event, EventKind};
     use rstest::{fixture, rstest};
 
     use super::{
-        event_forces_transcript_read, receipt_watch_directories, receipt_watch_files,
-        should_process_receipt_event, write_state_if_changed,
+        TranscriptSnapshot, event_forces_transcript_read, receipt_watch_directories,
+        receipt_watch_files, should_process_receipt_event, transcript_needs_read,
+        write_state_if_changed,
     };
     use crate::commands::agent::bg::receipt::{ReceiptState, write_state};
 
@@ -134,12 +161,14 @@ mod tests {
     }
 
     #[rstest]
-    #[case::state_file("state")]
-    #[case::transcript_file("transcript")]
-    #[case::receipt_directory("receipt-directory")]
-    #[case::transcript_parent("transcript-parent")]
-    fn relevant_path_events_request_a_transcript_read(
+    #[case::transcript_file("transcript", true)]
+    #[case::state_file("state", false)]
+    #[case::receipt_directory("receipt-directory", false)]
+    #[case::transcript_parent("transcript-parent", false)]
+    #[case::unrelated_path("unrelated", false)]
+    fn transcript_file_events_request_a_read(
         #[case] target: &str,
+        #[case] expected: bool,
         receipt_fixture: ReceiptFixture,
     ) {
         let fixture = receipt_fixture;
@@ -148,14 +177,44 @@ mod tests {
             "transcript" => fixture.transcript.clone(),
             "receipt-directory" => fixture.directory.clone(),
             "transcript-parent" => fixture.transcript.parent().unwrap().to_path_buf(),
+            "unrelated" => fixture.directory.join("notes.md"),
             _ => unreachable!("case target must be recognized"),
         };
         let event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Any))).add_path(path);
 
         assert_eq!(
-            event_forces_transcript_read(&event, &fixture.directory, Some(&fixture.transcript)),
-            true,
+            event_forces_transcript_read(&event, Some(&fixture.transcript)),
+            expected,
         );
+    }
+
+    #[rstest]
+    #[case::unchanged(false)]
+    #[case::same_size_replacement(true)]
+    fn transcript_metadata_detects_replacement_without_size_change(
+        #[case] replace: bool,
+        receipt_fixture: ReceiptFixture,
+    ) {
+        let fixture = receipt_fixture;
+        let original = TranscriptSnapshot::read(&fixture.transcript).unwrap();
+        if replace {
+            let replacement = fixture.transcript.with_file_name("replacement.jsonl");
+            fs::write(&replacement, "changed transcript").unwrap();
+            fs::rename(replacement, &fixture.transcript).unwrap();
+        }
+        let current = TranscriptSnapshot::read(&fixture.transcript);
+
+        assert_eq!(
+            transcript_needs_read(false, Some(original), current),
+            replace
+        );
+    }
+
+    #[test]
+    fn rescan_events_request_a_transcript_read() {
+        let event = Event::new(EventKind::Other).set_flag(Flag::Rescan);
+
+        assert_eq!(event_forces_transcript_read(&event, None), true);
     }
 
     #[rstest]

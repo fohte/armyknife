@@ -102,6 +102,30 @@ fn create_draft_watcher(
     Ok((watcher, event_receiver))
 }
 
+fn replace_draft_watcher<W>(
+    sessions: &[Session],
+    draft_root: &Path,
+    current_paths: &[PathBuf],
+    create: impl FnOnce(&[PathBuf]) -> anyhow::Result<(W, FilesystemEventReceiver)>,
+) -> anyhow::Result<Option<(W, FilesystemEventReceiver, Vec<PathBuf>)>> {
+    let next_paths = active_draft_paths(sessions, draft_root);
+    if next_paths == current_paths {
+        return Ok(None);
+    }
+    let (watcher, events) = create(&next_paths)?;
+    Ok(Some((watcher, events, next_paths)))
+}
+
+fn drain_session_store_events(receiver: &mut broadcast::Receiver<()>) -> bool {
+    loop {
+        match receiver.try_recv() {
+            Ok(()) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+            Err(broadcast::error::TryRecvError::Empty) => return true,
+            Err(broadcast::error::TryRecvError::Closed) => return false,
+        }
+    }
+}
+
 async fn run_draft_document_watcher(
     store: WatchWebReadStore,
     mut session_store_events: broadcast::Receiver<()>,
@@ -111,10 +135,14 @@ async fn run_draft_document_watcher(
     mut filesystem_events: FilesystemEventReceiver,
     filesystem_updates: watch::Sender<u64>,
 ) {
+    let mut session_store_events_open = true;
     loop {
         tokio::select! {
             event = filesystem_events.recv() => {
                 let Some(event) = event else { return; };
+                if let Err(error) = &event {
+                    tracing::warn!(%error, "PR draft filesystem watcher reported an error");
+                }
                 if !is_relevant_draft_event(&event, &paths) {
                     continue;
                 }
@@ -125,29 +153,41 @@ async fn run_draft_document_watcher(
                 }
                 filesystem_updates.send_modify(|revision| *revision = revision.saturating_add(1));
             }
-            session_event = session_store_events.recv() => {
+            session_event = session_store_events.recv(), if session_store_events_open => {
                 match session_event {
                     Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(broadcast::error::RecvError::Closed) => return,
+                    Err(broadcast::error::RecvError::Closed) => {
+                        session_store_events_open = false;
+                        tracing::warn!("session store event stream closed; keeping active PR draft watches");
+                        continue;
+                    }
                 }
-                let sessions = match store.list_all_sessions() {
-                    Ok(sessions) => sessions,
+                if !drain_session_store_events(&mut session_store_events) {
+                    session_store_events_open = false;
+                    tracing::warn!("session store event stream closed; keeping active PR draft watches");
+                }
+                let sessions = match tokio::task::spawn_blocking({
+                    let store = store.clone();
+                    move || store.list_all_sessions()
+                }).await {
+                    Ok(Ok(sessions)) => sessions,
+                    Ok(Err(error)) => {
+                        tracing::warn!(%error, "failed to read active PR draft markers");
+                        continue;
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "failed to read active PR draft markers");
                         continue;
                     }
                 };
-                let next_paths = active_draft_paths(&sessions, &draft_root);
-                if next_paths == paths {
-                    continue;
-                }
-                match create_draft_watcher(&next_paths) {
-                    Ok((next_watcher, next_events)) => {
+                match replace_draft_watcher(&sessions, &draft_root, &paths, create_draft_watcher) {
+                    Ok(Some((next_watcher, next_events, next_paths))) => {
                         watcher = next_watcher;
                         filesystem_events = next_events;
                         paths = next_paths;
                         filesystem_updates.send_modify(|revision| *revision = revision.saturating_add(1));
                     }
+                    Ok(None) => {}
                     Err(error) => {
                         tracing::warn!(%error, "failed to update active PR draft filesystem watches");
                     }
@@ -242,7 +282,8 @@ mod tests {
     use tokio::sync::watch;
 
     use super::{
-        DRAFT_DOCUMENT_DEBOUNCE, active_draft_paths, debounce_draft_events, is_relevant_draft_event,
+        DRAFT_DOCUMENT_DEBOUNCE, active_draft_paths, debounce_draft_events,
+        drain_session_store_events, is_relevant_draft_event, replace_draft_watcher,
     };
     use crate::commands::agent::types::{Engine, Session, SessionStatus};
     use crate::shared::human_in_the_loop::{LockGuard, PR_DRAFT_REVIEW_MARKER};
@@ -323,6 +364,66 @@ mod tests {
         assert_eq!(
             active_draft_paths(&[active_session], &canonical_root),
             vec![std::fs::canonicalize(&active_draft).unwrap()],
+        );
+    }
+
+    #[test]
+    fn session_updates_replace_the_watch_set_for_the_new_open_draft() {
+        let temporary = tempfile::tempdir().unwrap();
+        let draft_root = temporary.path().join("pr-body-draft");
+        let previous_path = draft_root.join("fixture-owner/fixture-repository/previous.md");
+        let next_path = draft_root.join("fixture-owner/fixture-repository/next.md");
+        std::fs::create_dir_all(previous_path.parent().unwrap()).unwrap();
+        std::fs::write(&previous_path, "previous draft").unwrap();
+        std::fs::write(&next_path, "next draft").unwrap();
+        let _previous_lock = LockGuard::acquire(&previous_path).unwrap();
+        let _next_lock = LockGuard::acquire(&next_path).unwrap();
+        let canonical_root = std::fs::canonicalize(&draft_root).unwrap();
+        let previous_sessions = [session(format!(
+            "{PR_DRAFT_REVIEW_MARKER}fixture-previous\0v2\0{}\0{}\0",
+            1,
+            previous_path.display(),
+        ))];
+        let next_sessions = [session(format!(
+            "{PR_DRAFT_REVIEW_MARKER}fixture-next\0v2\0{}\0{}\0",
+            2,
+            next_path.display(),
+        ))];
+        let current_paths = active_draft_paths(&previous_sessions, &canonical_root);
+        let expected_paths = active_draft_paths(&next_sessions, &canonical_root);
+        let mut registered_paths = Vec::new();
+
+        let replacement =
+            replace_draft_watcher(&next_sessions, &canonical_root, &current_paths, |paths| {
+                registered_paths = paths.to_vec();
+                let (_sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+                Ok(((), receiver))
+            })
+            .unwrap()
+            .map(|(_, _, paths)| paths);
+
+        assert_eq!(
+            (registered_paths, replacement),
+            (expected_paths.clone(), Some(expected_paths)),
+        );
+    }
+
+    #[tokio::test]
+    async fn queued_session_store_notifications_are_drained_before_reload() {
+        let (sender, mut receiver) = tokio::sync::broadcast::channel(4);
+        sender.send(()).unwrap();
+        sender.send(()).unwrap();
+        sender.send(()).unwrap();
+        receiver.recv().await.unwrap();
+
+        let stream_remains_open = drain_session_store_events(&mut receiver);
+
+        assert_eq!(
+            (stream_remains_open, receiver.try_recv()),
+            (
+                true,
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+            ),
         );
     }
 
