@@ -17,12 +17,6 @@ use futures_util::StreamExt;
 use futures_util::stream::{self, Stream};
 use tokio::sync::watch;
 
-#[cfg(test)]
-use super::file_events::{
-    canonical_file_path as canonical_output_path,
-    forward_matching_file_event as forward_matching_output_event,
-    watch_file_events_with as watch_output_events_with,
-};
 use super::file_events::{sse_response, stop_on_shutdown};
 use super::{BackgroundTaskKind, MessagesRouteState};
 use crate::commands::agent::types::{Engine, Session};

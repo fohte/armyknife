@@ -11,25 +11,33 @@ use futures_util::stream::Stream;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use tokio::sync::{mpsc, watch};
 
+use crate::shared::file_watch::register_files_and_directories;
+
 pub(super) type FileEventCallback = Box<dyn FnMut(notify::Result<notify::Event>) + Send + 'static>;
 pub(super) type FileEventStream = Pin<Box<dyn Stream<Item = notify::Result<notify::Event>> + Send>>;
+
+pub(super) trait FileEventWatcher: Send {
+    fn watch(&mut self, path: &Path, mode: RecursiveMode) -> notify::Result<()>;
+}
+
+impl FileEventWatcher for RecommendedWatcher {
+    fn watch(&mut self, path: &Path, mode: RecursiveMode) -> notify::Result<()> {
+        Watcher::watch(self, path, mode)
+    }
+}
 
 pub(super) fn watch_file_events(
     path: PathBuf,
 ) -> Result<impl Stream<Item = notify::Result<notify::Event>> + Send> {
-    watch_file_events_with(path, move |parent, callback| {
-        let mut watcher: RecommendedWatcher = notify::recommended_watcher(callback)?;
-        watcher.watch(&parent, RecursiveMode::NonRecursive)?;
-        Ok(watcher)
-    })
+    watch_file_events_with(path, |callback| Ok(notify::recommended_watcher(callback)?))
 }
 
 pub(super) fn watch_file_events_with<W>(
     path: PathBuf,
-    register: impl FnOnce(PathBuf, FileEventCallback) -> Result<W> + Send + 'static,
+    register: impl FnOnce(FileEventCallback) -> Result<W> + Send + 'static,
 ) -> Result<impl Stream<Item = notify::Result<notify::Event>> + Send>
 where
-    W: Send + 'static,
+    W: FileEventWatcher + 'static,
 {
     let watched_path = canonical_file_path(&path)?;
     let parent = watched_path
@@ -37,16 +45,29 @@ where
         .ok_or_else(|| anyhow::anyhow!("watched file path has no parent"))?
         .to_path_buf();
     let (sender, receiver) = mpsc::channel(1);
+    let callback_path = watched_path.clone();
+    let callback_parent = parent.clone();
     let callback: FileEventCallback = Box::new(move |event| {
-        forward_matching_file_event(&sender, &watched_path, event);
+        forward_matching_file_event(&sender, &callback_path, &callback_parent, event);
     });
-    let watcher = register(parent, callback)?;
+    let mut watcher = register(callback)?;
+    register_files_and_directories(std::slice::from_ref(&watched_path), &[], |path, mode| {
+        watcher.watch(path, mode)
+    })?;
 
     Ok(futures_util::stream::unfold(
-        (receiver, watcher),
-        |(mut receiver, _watcher)| async move {
+        (receiver, watcher, watched_path, parent),
+        |(mut receiver, mut watcher, watched_path, parent)| async move {
             let event = receiver.recv().await?;
-            Some((event, (receiver, _watcher)))
+            if let Err(error) = register_files_and_directories(
+                std::slice::from_ref(&watched_path),
+                &[],
+                |path, mode| watcher.watch(path, mode),
+            ) {
+                tracing::warn!(%error, path = %watched_path.display(), "failed to refresh watched file paths");
+                return Some((Err(error), (receiver, watcher, watched_path, parent)));
+            }
+            Some((event, (receiver, watcher, watched_path, parent)))
         },
     ))
 }
@@ -54,6 +75,7 @@ where
 pub(super) fn forward_matching_file_event(
     sender: &mpsc::Sender<notify::Result<notify::Event>>,
     watched_path: &Path,
+    parent: &Path,
     event: notify::Result<notify::Event>,
 ) {
     match &event {
@@ -62,7 +84,7 @@ pub(super) fn forward_matching_file_event(
             if !event
                 .paths
                 .iter()
-                .any(|event_path| event_path == watched_path) =>
+                .any(|event_path| event_path == watched_path || event_path == parent) =>
         {
             return;
         }
@@ -75,6 +97,87 @@ pub(super) fn forward_matching_file_event(
 
     // Consumers reread the watched file, so a bounded channel coalesces write bursts.
     let _ = sender.try_send(event);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    use futures_util::StreamExt;
+    use notify::event::{DataChange, ModifyKind};
+    use notify::{Event, EventKind, RecursiveMode};
+    use rstest::rstest;
+
+    use super::{FileEventCallback, FileEventWatcher, canonical_file_path, watch_file_events_with};
+
+    struct FakeWatcher {
+        registrations: Arc<Mutex<Vec<(PathBuf, RecursiveMode)>>>,
+    }
+
+    impl FileEventWatcher for FakeWatcher {
+        fn watch(&mut self, path: &std::path::Path, mode: RecursiveMode) -> notify::Result<()> {
+            self.registrations
+                .lock()
+                .unwrap()
+                .push((path.to_path_buf(), mode));
+            Ok(())
+        }
+    }
+
+    #[rstest]
+    #[case::file_write(false)]
+    #[case::kqueue_parent_event(true)]
+    #[tokio::test]
+    async fn registers_target_and_parent_again_before_forwarding_events(
+        #[case] parent_event: bool,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("transcript.jsonl");
+        std::fs::write(&path, "fixture transcript").unwrap();
+        let watched_path = canonical_file_path(&path).unwrap();
+        let parent = watched_path.parent().unwrap().to_path_buf();
+        let registrations = Arc::new(Mutex::new(Vec::new()));
+        let callback_slot = Arc::new(Mutex::new(None::<FileEventCallback>));
+        let event_path = if parent_event {
+            parent.clone()
+        } else {
+            watched_path.clone()
+        };
+        let kind = EventKind::Modify(ModifyKind::Data(DataChange::Any));
+        let events = watch_file_events_with(path, {
+            let registrations = Arc::clone(&registrations);
+            let callback_slot = Arc::clone(&callback_slot);
+            move |callback| {
+                *callback_slot.lock().unwrap() = Some(callback);
+                Ok(FakeWatcher { registrations })
+            }
+        })
+        .unwrap();
+        let mut events = Box::pin(events);
+        {
+            let mut callback = callback_slot.lock().unwrap().take().unwrap();
+            callback(Ok(Event::new(kind).add_path(event_path.clone())));
+        }
+
+        let forwarded_event = events
+            .next()
+            .await
+            .unwrap()
+            .map(|event| (event.kind, event.paths))
+            .unwrap();
+        let expected_registrations = vec![
+            (parent.clone(), RecursiveMode::NonRecursive),
+            (watched_path.clone(), RecursiveMode::NonRecursive),
+            (parent, RecursiveMode::NonRecursive),
+            (watched_path, RecursiveMode::NonRecursive),
+        ];
+
+        assert_eq!(
+            (forwarded_event, registrations.lock().unwrap().clone(),),
+            ((kind, vec![event_path]), expected_registrations),
+        );
+    }
 }
 
 pub(super) fn canonical_file_path(path: &Path) -> Result<PathBuf> {
