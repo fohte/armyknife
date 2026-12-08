@@ -1,12 +1,4 @@
-use notify::RecursiveMode;
 use std::path::Path;
-
-pub(super) fn register_session_store_directory_watch(
-    directory: &Path,
-    register: impl FnOnce(&Path, RecursiveMode) -> notify::Result<()>,
-) -> notify::Result<()> {
-    register(directory, RecursiveMode::Recursive)
-}
 
 pub(super) fn is_session_store_change(event: &notify::Event) -> bool {
     if event.need_rescan() {
@@ -33,6 +25,20 @@ pub(super) fn is_session_store_change(event: &notify::Event) -> bool {
     }
 }
 
+pub(super) fn forward_session_store_event(
+    event: notify::Result<notify::Event>,
+    signal_refresh: impl FnOnce(),
+) {
+    match event {
+        Ok(event) if is_session_store_change(&event) => signal_refresh(),
+        Ok(_) => {}
+        Err(error) => {
+            tracing::warn!(%error, "session store filesystem watcher reported an error");
+            signal_refresh();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -40,21 +46,31 @@ mod tests {
     use rstest::rstest;
     use std::path::PathBuf;
 
-    #[test]
-    fn recursively_registers_the_session_directory_for_recreated_database_files() {
-        let directory = Path::new("/fixture-store");
-        let mut registration = None;
+    #[rstest]
+    #[case::database_data_change(Ok(notify::Event {
+        kind: notify::EventKind::Modify(notify::event::ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )),
+        paths: vec![PathBuf::from("/fixture-store/sessions.db")],
+        attrs: Default::default(),
+    }), true)]
+    #[case::watcher_error(Err(notify::Error::generic("fixture watcher error")), true)]
+    #[case::unrelated_event(Ok(notify::Event {
+        kind: notify::EventKind::Modify(notify::event::ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )),
+        paths: vec![PathBuf::from("/fixture-store/notes.txt")],
+        attrs: Default::default(),
+    }), false)]
+    fn signals_refresh_for_store_changes_and_watcher_errors(
+        #[case] event: notify::Result<notify::Event>,
+        #[case] expected: bool,
+    ) {
+        let mut signaled = false;
 
-        register_session_store_directory_watch(directory, |path, mode| {
-            registration = Some((path.to_path_buf(), mode));
-            Ok(())
-        })
-        .expect("session store directory should be registered");
+        forward_session_store_event(event, || signaled = true);
 
-        assert_eq!(
-            registration,
-            Some((directory.to_path_buf(), RecursiveMode::Recursive)),
-        );
+        assert_eq!(signaled, expected);
     }
 
     #[rstest]

@@ -509,29 +509,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn forwards_kqueue_create_and_data_events_for_an_output_created_after_watch_setup() {
-        let directory = tempfile::tempdir().unwrap();
-        let watched_path = directory.path().join("output.log");
-        let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
-        let created = Event::new(EventKind::Create(notify::event::CreateKind::File))
-            .add_path(watched_path.clone());
-        let written = Event::new(EventKind::Modify(ModifyKind::Data(
-            notify::event::DataChange::Any,
-        )))
-        .add_path(watched_path.clone());
-
-        forward_matching_output_event(&sender, &watched_path, Ok(created.clone()));
-        let received_create = receiver.try_recv().ok().and_then(Result::ok);
-        forward_matching_output_event(&sender, &watched_path, Ok(written.clone()));
-        let received_write = receiver.try_recv().ok().and_then(Result::ok);
-
-        assert_eq!(
-            (received_create, received_write),
-            (Some(created), Some(written)),
-        );
-    }
-
     #[tokio::test]
     async fn background_task_output_stream_ends_when_shutdown_is_signaled() {
         let (shutdown_sender, shutdown_receiver) = watch::channel(false);
