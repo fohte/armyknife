@@ -1,24 +1,19 @@
-use std::future::{self, Future};
-use std::path::{Path, PathBuf};
-use std::pin::Pin;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
-use axum::http::header::{CACHE_CONTROL, HeaderValue, X_CONTENT_TYPE_OPTIONS};
-use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::sse::Event;
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
-use futures_util::stream::{self, Stream};
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use tokio::sync::{mpsc, watch};
+use futures_util::stream;
+use tokio::sync::watch;
 
 use crate::commands::agent::types::Session;
 
+use super::file_events::{sse_response, stop_on_shutdown};
 use super::routes::MessagesRouteState;
-
-type TranscriptEventCallback = Box<dyn FnMut(notify::Result<notify::Event>) + Send + 'static>;
 
 pub(super) async fn get_transcript_events(
     State((load_session, _, loaders)): State<MessagesRouteState>,
@@ -27,7 +22,7 @@ pub(super) async fn get_transcript_events(
     let shutdown_signal = loaders.shutdown_signal.clone();
     let create_event_stream = Arc::clone(&loaders.transcript_event_stream);
     let result = tokio::task::spawn_blocking(
-        move || -> Result<Option<(PathBuf, super::routes::TranscriptEventStream)>> {
+        move || -> Result<Option<(PathBuf, super::file_events::FileEventStream)>> {
             let Some(session) = load_session(&session_id)? else {
                 return Ok(None);
             };
@@ -53,6 +48,7 @@ pub(super) async fn get_transcript_events(
         }
     };
 
+    // Signal on every (re)connect because changes before watcher registration are otherwise missed.
     let initial_path = path.clone();
     let events = stream::once(async move {
         tracing::debug!(path = %initial_path.display(), "subscribed to transcript changes");
@@ -60,7 +56,7 @@ pub(super) async fn get_transcript_events(
     })
     .chain(changes.map(|_| transcript_event()))
     .map(Ok::<Event, std::convert::Infallible>);
-    transcript_event_stream_response(stop_on_shutdown(events, shutdown_signal))
+    sse_response(stop_on_shutdown(events, shutdown_signal))
 }
 
 fn transcript_path(session: &Session) -> Result<Option<PathBuf>> {
@@ -73,133 +69,8 @@ fn transcript_path(session: &Session) -> Result<Option<PathBuf>> {
     Ok(Some(archived_path.unwrap_or_else(|| path.to_path_buf())))
 }
 
-pub(super) fn watch_transcript_events(
-    path: PathBuf,
-) -> Result<impl Stream<Item = notify::Result<notify::Event>> + Send> {
-    watch_transcript_events_with(path, move |parent, callback| {
-        let mut watcher: RecommendedWatcher = notify::recommended_watcher(callback)?;
-        watcher.watch(&parent, RecursiveMode::NonRecursive)?;
-        Ok(watcher)
-    })
-}
-
-fn watch_transcript_events_with<W>(
-    path: PathBuf,
-    register: impl FnOnce(PathBuf, TranscriptEventCallback) -> Result<W> + Send + 'static,
-) -> Result<impl Stream<Item = notify::Result<notify::Event>> + Send>
-where
-    W: Send + 'static,
-{
-    let watched_path = canonical_transcript_path(&path)?;
-    let parent = watched_path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("transcript path has no parent"))?
-        .to_path_buf();
-    let (sender, receiver) = mpsc::channel(1);
-    let callback: TranscriptEventCallback = Box::new(move |event| {
-        forward_matching_transcript_event(&sender, &watched_path, event);
-    });
-    let watcher = register(parent, callback)?;
-
-    Ok(stream::unfold(
-        (receiver, watcher),
-        |(mut receiver, _watcher)| async move {
-            let event = receiver.recv().await?;
-            Some((event, (receiver, _watcher)))
-        },
-    ))
-}
-
-fn forward_matching_transcript_event(
-    sender: &mpsc::Sender<notify::Result<notify::Event>>,
-    watched_path: &Path,
-    event: notify::Result<notify::Event>,
-) {
-    match &event {
-        Ok(event) if event.need_rescan() => {}
-        Ok(event)
-            if !event
-                .paths
-                .iter()
-                .any(|event_path| event_path == watched_path) =>
-        {
-            return;
-        }
-        Ok(event) if event.kind.is_access() => return,
-        Err(error) => {
-            tracing::warn!(%error, path = %watched_path.display(), "transcript file watcher failed");
-        }
-        _ => {}
-    }
-
-    // Each event triggers a full message refetch, so a bounded channel coalesces write bursts.
-    let _ = sender.try_send(event);
-}
-
-fn canonical_transcript_path(path: &Path) -> Result<PathBuf> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("transcript path has no parent"))?;
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| anyhow::anyhow!("transcript path has no file name"))?;
-    let canonical_parent = std::fs::canonicalize(parent)?;
-    let canonical_path = canonical_parent.join(file_name);
-
-    match std::fs::symlink_metadata(&canonical_path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            Err(anyhow::anyhow!("transcript path is a symlink"))
-        }
-        Ok(metadata) if metadata.is_file() => Ok(std::fs::canonicalize(canonical_path)?),
-        Ok(_) => Err(anyhow::anyhow!("transcript path is not a file")),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(canonical_path),
-        Err(error) => Err(error.into()),
-    }
-}
-
 fn transcript_event() -> Event {
     Event::default().data("changed")
-}
-
-fn transcript_event_stream_response(
-    events: impl Stream<Item = Result<Event, std::convert::Infallible>> + Send + 'static,
-) -> Response {
-    let mut response = Sse::new(events)
-        .keep_alive(KeepAlive::default())
-        .into_response();
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
-        .headers_mut()
-        .insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    response
-}
-
-fn stop_on_shutdown<S>(
-    events: S,
-    shutdown_signal: Option<watch::Receiver<bool>>,
-) -> impl Stream<Item = S::Item> + Send + 'static
-where
-    S: Stream + Send + 'static,
-{
-    events.take_until(shutdown_future(shutdown_signal))
-}
-
-fn shutdown_future(
-    shutdown_signal: Option<watch::Receiver<bool>>,
-) -> Pin<Box<dyn Future<Output = ()> + Send>> {
-    match shutdown_signal {
-        Some(mut signal) => Box::pin(async move {
-            loop {
-                let is_shutdown = *signal.borrow();
-                if is_shutdown || signal.changed().await.is_err() {
-                    return;
-                }
-            }
-        }),
-        None => Box::pin(future::pending()),
-    }
 }
 
 #[cfg(test)]
@@ -218,8 +89,8 @@ mod tests {
 
     use crate::commands::agent::types::Session;
 
-    use super::{
-        TranscriptEventCallback, forward_matching_transcript_event, watch_transcript_events_with,
+    use super::super::file_events::{
+        FileEventCallback, forward_matching_file_event, watch_file_events_with,
     };
     use crate::commands::agent::watch_web::messages::routes::{
         RouteLoaders, routes_with_proposals_and_peer_out_messages,
@@ -231,7 +102,7 @@ mod tests {
         let path = PathBuf::from("/fixture/transcript.jsonl");
         let rescan = notify::Event::new(notify::EventKind::Other).set_flag(Flag::Rescan);
 
-        forward_matching_transcript_event(&sender, &path, Ok(rescan));
+        forward_matching_file_event(&sender, &path, Ok(rescan));
         let forwarded_rescan = receiver
             .try_recv()
             .ok()
@@ -247,7 +118,7 @@ mod tests {
         let transcript_path = directory.path().join("fixture-transcript.jsonl");
         fs::write(&transcript_path, "initial transcript").unwrap();
         let canonical_path = fs::canonicalize(&transcript_path).unwrap();
-        let registered_callback = Arc::new(Mutex::new(None::<TranscriptEventCallback>));
+        let registered_callback = Arc::new(Mutex::new(None::<FileEventCallback>));
         let callback_slot = Arc::clone(&registered_callback);
         let loaders = RouteLoaders::new(
             |_| Ok(Vec::new()),
@@ -257,7 +128,7 @@ mod tests {
         )
         .with_transcript_event_stream(move |path: PathBuf| {
             let callback_slot = Arc::clone(&callback_slot);
-            Ok(Box::pin(watch_transcript_events_with(
+            Ok(Box::pin(watch_file_events_with(
                 path,
                 move |_, callback| {
                     *callback_slot.lock().unwrap() = Some(callback);

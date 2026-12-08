@@ -15852,21 +15852,53 @@ it('refetches messages from transcript events without a session revision change'
   await act(async () => {
     await new Promise((resolve) => window.setTimeout(resolve, 150))
   })
+  const visibleMessages = Array.from(
+    container.querySelectorAll('.chat-assistant-message'),
+    (element) => element.textContent,
+  )
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'hidden',
+  })
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'visible',
+  })
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  const reconnectedEventSource = eventSources[1]
+  if (reconnectedEventSource === undefined) {
+    throw new Error('Expected the transcript event source to reconnect')
+  }
+  act(() => {
+    reconnectedEventSource.emitMessage()
+    root?.unmount()
+    root = null
+  })
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, 150))
+  })
 
   const snapshot = () => ({
     sourceUrl: eventSource.url,
-    revision: 0,
+    sourceUrls: eventSources.map((source) => source.url),
+    sourcesClosed: eventSources.map((source) => source.closed),
     messageRequests: fetcher.mock.calls
       .map(([input]) => requestUrl(input))
       .filter((url) => url.includes('/messages?')),
-    visibleMessages: Array.from(
-      container.querySelectorAll('.chat-assistant-message'),
-      (element) => element.textContent,
-    ),
+    visibleMessages,
   })
   expect(snapshot()).toEqual({
     sourceUrl: '/api/sessions/sample-session/messages/events',
-    revision: 0,
+    sourceUrls: [
+      '/api/sessions/sample-session/messages/events',
+      '/api/sessions/sample-session/messages/events',
+    ],
+    sourcesClosed: [true, true],
     messageRequests: [
       '/api/sessions/sample-session/messages?limit=100',
       '/api/sessions/sample-session/messages?from=0',

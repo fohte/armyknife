@@ -20,6 +20,7 @@ mod background_tasks;
 mod command_source;
 mod conversation;
 mod epoch_cursor;
+mod file_events;
 mod incremental;
 mod items;
 mod messages_api;
