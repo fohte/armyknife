@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1138](https://github.com/fohte/armyknife/compare/v0.1.1137...v0.1.1138) (2026-12-08)
+
+
+### Dependencies
+
+* update dependency playwright to v1.65.2 ([#2769](https://github.com/fohte/armyknife/issues/2769)) ([3088700](https://github.com/fohte/armyknife/commit/308870049fed2dd25fcd1cef186b284602ae47b0))
+* update dependency tailwind-merge to v3.7.3 ([#2770](https://github.com/fohte/armyknife/issues/2770)) ([d71f3b4](https://github.com/fohte/armyknife/commit/d71f3b40f809d47bcb5149fcf094ee5e3aafb850))
+
 ## [0.1.1137](https://github.com/fohte/armyknife/compare/v0.1.1136...v0.1.1137) (2026-12-08)
 
 
