@@ -375,7 +375,7 @@ mod tests {
             .send(Ok(notify::Event::new(notify::EventKind::Modify(
                 notify::event::ModifyKind::Data(notify::event::DataChange::Any),
             ))
-            .add_path(_directory.path())))
+            .add_path(_directory.path().to_path_buf())))
             .expect("kqueue parent-directory event should be delivered");
         let parent_directory_event = tokio::time::timeout(Duration::from_secs(1), &mut waiting)
             .await

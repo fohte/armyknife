@@ -388,7 +388,7 @@ mod tests {
         let parent_event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Any)))
             .add_path(parent.clone());
         callback_slot.lock().unwrap().as_mut().unwrap()(Ok(parent_event));
-        let unrelated_parent_event_result = events.next().now_or_never();
+        let unrelated_parent_event_was_forwarded = events.next().now_or_never().is_some();
 
         std::fs::write(&path, "updated fixture transcript").unwrap();
         let target_event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Any)))
@@ -398,7 +398,8 @@ mod tests {
             .next()
             .await
             .unwrap()
-            .map(|event| (event.kind, event.paths));
+            .map(|event| (event.kind, event.paths))
+            .ok();
         let expected_registrations = vec![
             (parent.clone(), RecursiveMode::NonRecursive),
             (watched_path.clone(), RecursiveMode::NonRecursive),
@@ -410,12 +411,12 @@ mod tests {
 
         assert_eq!(
             (
-                unrelated_parent_event_result,
+                unrelated_parent_event_was_forwarded,
                 forwarded_event,
                 registrations.lock().unwrap().clone(),
             ),
             (
-                None,
+                false,
                 Some((target_event.kind, target_event.paths)),
                 expected_registrations,
             ),

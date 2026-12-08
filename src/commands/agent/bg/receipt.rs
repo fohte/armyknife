@@ -161,22 +161,19 @@ fn wait_in_with_options(
     let mut transcript_path = None;
     let mut transcript_identity = None;
     let mut transcript_snapshot = None;
-    let mut refresh_watches = true;
     let mut force_read_transcript = true;
     let mut before_wait = Some(before_wait);
     loop {
-        if refresh_watches && let Some(watcher) = watcher.as_mut() {
-            if let Err(error) =
+        if let Some(watcher) = watcher.as_mut()
+            && let Err(error) =
                 register_receipt_watches(&directory, transcript_path.as_deref(), watcher)
-            {
-                tracing::warn!(
-                    event = "agent.bg_auto.receipt_watch_failed",
-                    path = %directory.display(),
-                    error = %error,
-                );
-            }
+        {
+            tracing::warn!(
+                event = "agent.bg_auto.receipt_watch_failed",
+                path = %directory.display(),
+                error = %error,
+            );
         }
-        refresh_watches = false;
         let state = read_state(&directory);
         match state {
             Some(ReceiptState::Deferred {
@@ -215,26 +212,23 @@ fn wait_in_with_options(
                 if should_read {
                     let transcript_result = transcript_state(&current_transcript_path, &turn_id);
                     transcript_snapshot = current_snapshot;
-                    match transcript_result {
-                        Ok((has_unreceived_cell, updated_size)) => {
-                            if !has_unreceived_cell {
-                                clear_in(&directory);
-                                return true;
-                            }
-                            let updated_state = ReceiptState::Deferred {
-                                transcript_path: current_transcript_path,
-                                turn_id,
-                                transcript_size: Some(updated_size),
-                            };
-                            if let Err(error) = write_state_if_changed(&directory, &updated_state) {
-                                tracing::warn!(
-                                    event = "agent.bg_auto.receipt_state_write_failed",
-                                    path = %directory.display(),
-                                    error = %error,
-                                );
-                            }
+                    if let Ok((has_unreceived_cell, updated_size)) = transcript_result {
+                        if !has_unreceived_cell {
+                            clear_in(&directory);
+                            return true;
                         }
-                        Err(_) => {}
+                        let updated_state = ReceiptState::Deferred {
+                            transcript_path: current_transcript_path,
+                            turn_id,
+                            transcript_size: Some(updated_size),
+                        };
+                        if let Err(error) = write_state_if_changed(&directory, &updated_state) {
+                            tracing::warn!(
+                                event = "agent.bg_auto.receipt_state_write_failed",
+                                path = %directory.display(),
+                                error = %error,
+                            );
+                        }
                     }
                 }
             }
@@ -254,7 +248,6 @@ fn wait_in_with_options(
             Ok(Ok(event)) => {
                 force_read_transcript =
                     event_forces_transcript_read(&event, transcript_path.as_deref());
-                refresh_watches = true;
             }
             Ok(Err(error)) => {
                 tracing::warn!(
@@ -263,7 +256,6 @@ fn wait_in_with_options(
                     error = %error,
                 );
                 force_read_transcript = true;
-                refresh_watches = true;
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return finish_wait(&directory);

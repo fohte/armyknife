@@ -236,11 +236,7 @@ fn handle_session_store_event(
             }
 
             let wal_has_frames = event_state.wal.is_some_and(FileSnapshot::has_wal_frames);
-            if wal_has_frames && (wal_data_change || wal_lifecycle_change || wal_changed) {
-                return true;
-            }
-
-            false
+            wal_has_frames && (wal_data_change || wal_lifecycle_change || wal_changed)
         }
         Err(error) => {
             tracing::warn!(%error, "session store filesystem watcher reported an error");
