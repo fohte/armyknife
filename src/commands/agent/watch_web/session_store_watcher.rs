@@ -1,30 +1,28 @@
 use std::path::Path;
+use std::sync::Mutex;
 
-use notify::{RecursiveMode, Watcher};
 use tokio::sync::broadcast;
 
-use crate::commands::agent::session_store_event::forward_session_store_event;
+use crate::commands::agent::session_store_event::SessionStoreFileWatcher;
 
 pub(super) struct SessionStoreWatcher {
-    _watcher: notify::RecommendedWatcher,
+    _watcher: SessionStoreFileWatcher,
     events: broadcast::Sender<()>,
+    initial_receiver: Mutex<Option<broadcast::Receiver<()>>>,
 }
 
 impl SessionStoreWatcher {
     pub(super) fn start(sessions_dir: &Path) -> notify::Result<Self> {
-        let (events, _) = broadcast::channel(64);
+        let (events, initial_receiver) = broadcast::channel(64);
         let event_sender = events.clone();
-        let mut watcher =
-            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                forward_session_store_event(event, || {
-                    let _ = event_sender.send(());
-                });
-            })?;
-        watcher.watch(sessions_dir, RecursiveMode::Recursive)?;
+        let watcher = SessionStoreFileWatcher::start(sessions_dir, move |_| {
+            let _ = event_sender.send(());
+        })?;
 
         Ok(Self {
             _watcher: watcher,
             events,
+            initial_receiver: Mutex::new(Some(initial_receiver)),
         })
     }
 
@@ -58,7 +56,11 @@ impl SessionStoreWatcher {
     }
 
     pub(super) fn subscribe(&self) -> broadcast::Receiver<()> {
-        self.events.subscribe()
+        self.initial_receiver
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .unwrap_or_else(|| self.events.subscribe())
     }
 
     pub(super) fn subscribe_or_closed(watcher: Option<&Self>) -> broadcast::Receiver<()> {

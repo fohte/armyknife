@@ -6,11 +6,17 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use notify::{RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 
 use crate::commands::agent::bg_tasks;
 use crate::shared::hex;
+
+mod watcher;
+
+use watcher::{
+    ReceiptWatchSet, TranscriptSnapshot, reconcile_receipt_watches_after_event,
+    reset_receipt_directory_watches, should_read_transcript, write_state_if_changed,
+};
 
 pub(crate) const WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -139,18 +145,7 @@ fn wait_in_with_options(
             let _ = sender.send(event);
         })
     }) {
-        Some(Ok(mut watcher)) => {
-            if let Err(error) = register_receipt_directory_watches(&directory, |path, mode| {
-                watcher.watch(path, mode)
-            }) {
-                tracing::warn!(
-                    event = "agent.bg_auto.receipt_watch_failed",
-                    path = %directory.display(),
-                    error = %error,
-                );
-            }
-            Some(watcher)
-        }
+        Some(Ok(watcher)) => Some(watcher),
         Some(Err(error)) => {
             tracing::warn!(
                 event = "agent.bg_auto.receipt_watcher_create_failed",
@@ -161,69 +156,103 @@ fn wait_in_with_options(
         None => None,
     };
     let deadline = Instant::now() + timeout;
-    let mut watched_transcript_parent = None;
+    let mut watch_set = ReceiptWatchSet::default();
+    let mut transcript_path = None;
+    let mut transcript_snapshot = None;
+    let mut refresh_watches = true;
+    let mut force_read_transcript = true;
     let mut before_wait = Some(before_wait);
     loop {
-        if let Some(watcher) = watcher.as_mut()
-            && let Err(error) = register_receipt_directory_watches(&directory, |path, mode| {
-                watcher.watch(path, mode)
-            })
-        {
-            tracing::warn!(
-                event = "agent.bg_auto.receipt_watch_failed",
-                path = %directory.display(),
-                error = %error,
-            );
+        if refresh_watches && let Some(watcher) = watcher.as_mut() {
+            if let Err(error) = reset_receipt_directory_watches(
+                &directory,
+                transcript_path.as_deref(),
+                &mut watch_set,
+                watcher,
+                None,
+                false,
+            ) {
+                tracing::warn!(
+                    event = "agent.bg_auto.receipt_watch_failed",
+                    path = %directory.display(),
+                    error = %error,
+                );
+            }
         }
+        refresh_watches = false;
         let state = read_state(&directory);
         match state {
             Some(ReceiptState::Deferred {
-                transcript_path,
+                transcript_path: current_transcript_path,
                 turn_id,
                 ..
             }) => {
-                if let Some(parent) = transcript_path.parent()
-                    && watched_transcript_parent.as_deref() != Some(parent)
-                {
+                if transcript_path.as_ref() != Some(&current_transcript_path) {
+                    transcript_path = Some(current_transcript_path.clone());
+                    transcript_snapshot = None;
                     if let Some(watcher) = watcher.as_mut()
-                        && let Err(error) = watcher.watch(parent, RecursiveMode::NonRecursive)
+                        && let Err(error) = reset_receipt_directory_watches(
+                            &directory,
+                            transcript_path.as_deref(),
+                            &mut watch_set,
+                            watcher,
+                            None,
+                            false,
+                        )
                     {
                         tracing::warn!(
                             event = "agent.bg_auto.transcript_watch_failed",
-                            path = %parent.display(),
+                            path = %current_transcript_path.display(),
                             error = %error,
                         );
                     }
-                    watched_transcript_parent = Some(parent.to_path_buf());
                 }
-                if let Some(watcher) = watcher.as_mut()
-                    && let Err(error) = watcher.watch(&transcript_path, RecursiveMode::NonRecursive)
-                    && !matches!(error.kind, notify::ErrorKind::PathNotFound)
-                {
-                    tracing::warn!(
-                        event = "agent.bg_auto.transcript_watch_failed",
-                        path = %transcript_path.display(),
-                        error = %error,
-                    );
+                let snapshot = TranscriptSnapshot::read(&current_transcript_path);
+                let should_read = should_read_transcript(
+                    &transcript_snapshot,
+                    &current_transcript_path,
+                    snapshot,
+                    force_read_transcript,
+                );
+                force_read_transcript = false;
+                if snapshot.is_none() {
+                    transcript_snapshot = None;
                 }
-                if let Ok((has_unreceived_cell, updated_size)) =
-                    transcript_state(&transcript_path, &turn_id)
-                {
-                    if !has_unreceived_cell {
-                        clear_in(&directory);
-                        return true;
+                if should_read {
+                    match transcript_state(&current_transcript_path, &turn_id) {
+                        Ok((has_unreceived_cell, updated_size)) => {
+                            transcript_snapshot =
+                                TranscriptSnapshot::read(&current_transcript_path)
+                                    .map(|snapshot| (current_transcript_path.clone(), snapshot));
+                            if !has_unreceived_cell {
+                                clear_in(&directory);
+                                return true;
+                            }
+                            let updated_state = ReceiptState::Deferred {
+                                transcript_path: current_transcript_path,
+                                turn_id,
+                                transcript_size: Some(updated_size),
+                            };
+                            if let Err(error) = write_state_if_changed(&directory, &updated_state) {
+                                tracing::warn!(
+                                    event = "agent.bg_auto.receipt_state_write_failed",
+                                    path = %directory.display(),
+                                    error = %error,
+                                );
+                            }
+                        }
+                        Err(_) => {
+                            transcript_snapshot =
+                                TranscriptSnapshot::read(&current_transcript_path)
+                                    .map(|snapshot| (current_transcript_path, snapshot));
+                        }
                     }
-                    let _ = write_state(
-                        &directory,
-                        &ReceiptState::Deferred {
-                            transcript_path,
-                            turn_id,
-                            transcript_size: Some(updated_size),
-                        },
-                    );
                 }
             }
-            None => {}
+            None => {
+                transcript_path = None;
+                transcript_snapshot = None;
+            }
         }
         if Instant::now() >= deadline {
             return finish_wait(&directory);
@@ -232,7 +261,41 @@ fn wait_in_with_options(
             before_wait();
         }
         match events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            Ok(_) => {}
+            Ok(Ok(event)) => {
+                force_read_transcript = event.paths.iter().any(|event_path| {
+                    event_path == &directory.join("state.json")
+                        || transcript_path.as_deref() == Some(event_path.as_path())
+                });
+                if let Some(watcher) = watcher.as_mut() {
+                    refresh_watches = reconcile_receipt_watches_after_event(
+                        &event,
+                        &directory,
+                        transcript_path.as_deref(),
+                        &mut watch_set,
+                        watcher,
+                    )
+                    .is_err();
+                }
+            }
+            Ok(Err(error)) => {
+                tracing::warn!(
+                    event = "agent.bg_auto.receipt_watch_failed",
+                    path = %directory.display(),
+                    error = %error,
+                );
+                force_read_transcript = true;
+                if let Some(watcher) = watcher.as_mut() {
+                    refresh_watches = reset_receipt_directory_watches(
+                        &directory,
+                        transcript_path.as_deref(),
+                        &mut watch_set,
+                        watcher,
+                        None,
+                        true,
+                    )
+                    .is_err();
+                }
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return finish_wait(&directory);
             }
@@ -241,23 +304,6 @@ fn wait_in_with_options(
             }
         }
     }
-}
-
-fn register_receipt_directory_watches(
-    directory: &Path,
-    mut register: impl FnMut(&Path, RecursiveMode) -> notify::Result<()>,
-) -> notify::Result<()> {
-    if let Some(parent) = directory.parent() {
-        register(parent, RecursiveMode::NonRecursive)?;
-    }
-    if directory.is_dir() {
-        match register(directory, RecursiveMode::Recursive) {
-            Ok(()) => {}
-            Err(error) if matches!(error.kind, notify::ErrorKind::PathNotFound) => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(())
 }
 
 fn finish_wait(directory: &Path) -> bool {
@@ -347,28 +393,6 @@ mod tests {
     use rstest::{fixture, rstest};
 
     use super::*;
-
-    #[test]
-    fn watches_receipt_parent_and_recursively_tracks_recreated_receipt_files() {
-        let root = tempfile::tempdir().expect("receipt root should be created");
-        let directory = root.path().join("key");
-        fs::create_dir(&directory).expect("receipt directory should be created");
-        let mut registrations = Vec::new();
-
-        register_receipt_directory_watches(&directory, |path, mode| {
-            registrations.push((path.to_path_buf(), mode));
-            Ok(())
-        })
-        .expect("receipt paths should be registered");
-
-        assert_eq!(
-            registrations,
-            vec![
-                (root.path().to_path_buf(), RecursiveMode::NonRecursive),
-                (directory, RecursiveMode::Recursive),
-            ],
-        );
-    }
 
     #[fixture]
     fn receipt_root() -> (tempfile::TempDir, PathBuf) {

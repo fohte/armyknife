@@ -1,8 +1,7 @@
 use crate::commands::agent::store;
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -69,7 +68,7 @@ pub struct EventHandler {
     rt_handle: Option<tokio::runtime::Handle>,
     navigation_idle_sender: Sender<Option<Instant>>,
     /// Watcher must be kept alive to receive events.
-    _watcher: Option<RecommendedWatcher>,
+    _watcher: Option<crate::commands::agent::session_store_event::SessionStoreFileWatcher>,
 }
 
 impl EventHandler {
@@ -374,7 +373,9 @@ fn handle_navigation_idle_events(receiver: Receiver<Option<Instant>>, sender: Se
 }
 
 /// Sets up a file system watcher for the session database and its WAL files.
-fn setup_file_watcher(tx: Sender<AppEvent>) -> Result<Option<RecommendedWatcher>> {
+fn setup_file_watcher(
+    tx: Sender<AppEvent>,
+) -> Result<Option<crate::commands::agent::session_store_event::SessionStoreFileWatcher>> {
     let sessions_dir = match store::sessions_dir() {
         Ok(dir) => dir,
         Err(_) => return Ok(None),
@@ -385,20 +386,25 @@ fn setup_file_watcher(tx: Sender<AppEvent>) -> Result<Option<RecommendedWatcher>
         std::fs::create_dir_all(&sessions_dir)?;
     }
 
-    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        crate::commands::agent::session_store_event::forward_session_store_event(event, || {
-            let _ = tx.send(AppEvent::SessionStoreChanged);
-        });
-    })?;
+    Ok(Some(
+        crate::commands::agent::session_store_event::SessionStoreFileWatcher::start(
+            &sessions_dir,
+            move |update| forward_session_store_event(update, &tx),
+        )?,
+    ))
+}
 
-    watcher.watch(Path::new(&sessions_dir), RecursiveMode::Recursive)?;
-
-    Ok(Some(watcher))
+fn forward_session_store_event(
+    _update: crate::commands::agent::session_store_event::SessionStoreUpdate,
+    tx: &Sender<AppEvent>,
+) {
+    let _ = tx.send(AppEvent::SessionStoreChanged);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rstest::rstest;
 
     #[test]
     fn test_app_event_enum() {
@@ -409,6 +415,26 @@ mod tests {
         });
         let _store_changed = AppEvent::SessionStoreChanged;
         let _tick = AppEvent::Tick;
+    }
+
+    #[rstest]
+    #[case::database_change(
+        crate::commands::agent::session_store_event::SessionStoreUpdate::Changed
+    )]
+    #[case::watcher_error(
+        crate::commands::agent::session_store_event::SessionStoreUpdate::WatcherError
+    )]
+    fn forwards_database_changes_and_watcher_errors_as_refresh_events(
+        #[case] update: crate::commands::agent::session_store_event::SessionStoreUpdate,
+    ) {
+        let (tx, rx) = mpsc::channel();
+
+        forward_session_store_event(update, &tx);
+
+        let forwarded = rx
+            .try_recv()
+            .is_ok_and(|event| matches!(event, AppEvent::SessionStoreChanged));
+        assert!(forwarded);
     }
 
     #[test]
