@@ -114,7 +114,7 @@ mod tests {
         let path = PathBuf::from("/fixture/transcript.jsonl");
         let rescan = notify::Event::new(notify::EventKind::Other).set_flag(Flag::Rescan);
 
-        forward_matching_file_event(&sender, &path, path.parent().unwrap(), Ok(rescan));
+        forward_matching_file_event(&sender, &path, Ok(rescan));
         let forwarded_rescan = receiver
             .try_recv()
             .ok()

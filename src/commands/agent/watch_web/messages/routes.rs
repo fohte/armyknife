@@ -117,11 +117,7 @@ impl RouteLoaders {
             load_peer_out_messages,
             mark_queued_prompts_resolved,
             load_proposals,
-            |path| {
-                Ok(Box::pin(
-                    super::background_task_outputs::watch_output_events(path)?,
-                ))
-            },
+            |path| Ok(Box::pin(super::file_events::watch_file_events(path)?)),
         )
     }
 

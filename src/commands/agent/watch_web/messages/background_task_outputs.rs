@@ -27,10 +27,6 @@ const MAX_CACHED_TRANSCRIPTS: usize = 128;
 const OUTPUT_UNAVAILABLE: &str = "Output is unavailable for this task.";
 static OUTPUT_PATH_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedOutputPaths>>> = OnceLock::new();
 
-mod watcher;
-
-pub(super) use watcher::watch_output_events;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct TranscriptFingerprint {
     length: u64,
