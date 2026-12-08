@@ -4,13 +4,13 @@ use std::time::Duration;
 
 #[cfg(not(test))]
 use notify::{RecommendedWatcher, Watcher};
-#[cfg(not(test))]
-use tokio::sync::mpsc;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 
+#[cfg(not(test))]
 use crate::commands::agent::store::WatchWebReadStore;
 use crate::commands::agent::types::Session;
+#[cfg(not(test))]
 use crate::shared::file_watch::register_files_and_directories;
 use crate::shared::human_in_the_loop::{is_active_pr_draft_review_marker, review_document_path};
 
@@ -91,7 +91,6 @@ impl Drop for DraftDocumentWatcher {
     }
 }
 
-#[cfg(not(test))]
 type FilesystemEventReceiver = mpsc::UnboundedReceiver<notify::Result<notify::Event>>;
 
 #[cfg(not(test))]
