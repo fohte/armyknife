@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use super::super::model::{ContextUsage, EngineQuota, RateLimits, SessionUsage};
-use super::{codex_context, codex_rate_limits, parse_timestamp};
+use super::{codex_context, parse_timestamp, quota_from_record};
 use crate::commands::agent::types::Engine;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,19 +66,9 @@ impl TranscriptUsage {
                 {
                     self.context = codex_context(usage, info.get("model_context_window"));
                 }
-                let parsed_rate_limits = codex_rate_limits(
-                    payload
-                        .and_then(|payload| payload.get("rate_limits"))
-                        .or_else(|| info.and_then(|info| info.get("rate_limits"))),
-                );
-                if parsed_rate_limits.has_any()
-                    && let Some(observed_at) = record
-                        .get("timestamp")
-                        .and_then(Value::as_str)
-                        .and_then(parse_timestamp)
-                {
-                    self.rate_limits = parsed_rate_limits;
-                    self.rate_limits_observed_at = Some(observed_at);
+                if let Some(quota) = quota_from_record(record) {
+                    self.rate_limits = quota.rate_limits;
+                    self.rate_limits_observed_at = Some(quota.observed_at);
                 }
                 self.observed_at = record
                     .get("timestamp")
@@ -155,13 +145,19 @@ impl TranscriptCache {
         path: &Path,
         session_id: &str,
     ) -> Option<SessionUsage> {
-        self.refresh_transcript(path);
-        self.entries.get(path)?.session_usage(session_id)
+        self.read_transcript_with_quota(path, session_id).0
     }
 
-    pub(crate) fn read_quota(&mut self, path: &Path) -> Option<EngineQuota> {
+    pub(crate) fn read_transcript_with_quota(
+        &mut self,
+        path: &Path,
+        session_id: &str,
+    ) -> (Option<SessionUsage>, Option<EngineQuota>) {
         self.refresh_transcript(path);
-        self.entries.get(path)?.quota()
+        self.entries
+            .get(path)
+            .map(|cached| (cached.session_usage(session_id), cached.quota()))
+            .unwrap_or_default()
     }
 
     fn refresh_transcript(&mut self, path: &Path) {

@@ -199,6 +199,10 @@ fn read_latest_quota_forward(file: &File, path: &Path) -> Result<Option<EngineQu
 
 fn quota_from_line(line: &str) -> Option<EngineQuota> {
     let record = serde_json::from_str::<Value>(line).ok()?;
+    quota_from_record(&record)
+}
+
+fn quota_from_record(record: &Value) -> Option<EngineQuota> {
     if record.pointer("/payload/type").and_then(Value::as_str) != Some("token_count") {
         return None;
     }
@@ -406,7 +410,7 @@ mod tests {
         let transcript_dir = directory.path().join("sessions");
         fs::create_dir_all(&transcript_dir).expect("session directory should be created");
         fs::write(
-            transcript_dir.join("fixture-rollout.jsonl"),
+            transcript_dir.join("rollout-fixture.jsonl"),
             indoc! {r#"
                 {"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":42,"window_minutes":300,"resets_at":1794841200}}}}
             "#},

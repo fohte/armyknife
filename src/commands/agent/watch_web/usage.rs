@@ -333,22 +333,11 @@ fn load_usage_response(
     let stored_usage = read_store.usage_snapshots()?;
     let stored_quotas = read_store.engine_quotas()?;
     let mut codex_quota_cache = recover_codex_quota_cache(codex_quota_cache);
-    if let Some(codex_home) = codex_home
-        && (rescan_codex_rollouts || codex_quota_cache.rollout_scan_pending)
-    {
-        match codex::read_latest_quota_from(codex_home) {
-            Ok(quota) => {
-                codex_quota_cache.update(quota);
-                codex_quota_cache.rollout_scan_pending = false;
-            }
-            Err(error) => {
-                codex_quota_cache.rollout_scan_pending = true;
-                return Err(error);
-            }
-        }
-    } else if codex_home.is_none() {
-        codex_quota_cache.rollout_scan_pending = false;
-    }
+    codex_quota_cache.read_rollouts_if_requested(
+        codex_home,
+        rescan_codex_rollouts,
+        codex::read_latest_quota_from,
+    )?;
     let mut transcript_cache = recover_transcript_cache(transcript_cache);
     Ok(usage_response(
         sessions,
@@ -397,6 +386,33 @@ impl CodexQuotaCache {
             self.quota = Some(quota);
         }
     }
+
+    fn read_rollouts_if_requested(
+        &mut self,
+        codex_home: Option<&Path>,
+        requested: bool,
+        read: impl FnOnce(&Path) -> anyhow::Result<Option<EngineQuota>>,
+    ) -> anyhow::Result<()> {
+        let Some(codex_home) = codex_home else {
+            self.rollout_scan_pending = false;
+            return Ok(());
+        };
+        if !requested && !self.rollout_scan_pending {
+            return Ok(());
+        }
+
+        match read(codex_home) {
+            Ok(quota) => {
+                self.update(quota);
+                self.rollout_scan_pending = false;
+                Ok(())
+            }
+            Err(error) => {
+                self.rollout_scan_pending = true;
+                Err(error)
+            }
+        }
+    }
 }
 
 fn recover_transcript_cache(
@@ -443,17 +459,14 @@ fn usage_response(
     }
 
     for session in sessions {
-        if session.engine == Engine::Codex
-            && let Some(path) = session.transcript_path.as_deref()
-        {
-            codex_quota_cache.update(transcript_cache.read_quota(path));
-        }
         let usage = match session.engine {
             Engine::Claude => usage_by_session.remove(&session.session_id),
-            Engine::Codex => session
-                .transcript_path
-                .as_deref()
-                .and_then(|path| transcript_cache.read_transcript(path, &session.session_id)),
+            Engine::Codex => session.transcript_path.as_deref().and_then(|path| {
+                let (usage, quota) =
+                    transcript_cache.read_transcript_with_quota(path, &session.session_id);
+                codex_quota_cache.update(quota);
+                usage
+            }),
         };
         let Some(usage) = usage else {
             continue;
@@ -480,7 +493,7 @@ fn usage_response(
 #[cfg(test)]
 mod tests {
     use std::io::Write;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -511,6 +524,48 @@ mod tests {
                 quotas: EngineQuotas::default(),
             })
         }
+    }
+
+    #[test]
+    fn retries_a_failed_rollout_scan_on_the_next_update() {
+        let mut attempts = 0;
+        let mut cache = CodexQuotaCache::new();
+        let first_attempt = cache
+            .read_rollouts_if_requested(Some(Path::new("/fixture-codex-home")), false, |_| {
+                attempts += 1;
+                anyhow::bail!("fixture scan failure");
+            })
+            .map_err(|error| error.to_string());
+        let quota = EngineQuota {
+            engine: Engine::Codex,
+            rate_limits: RateLimits::default(),
+            observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T12:00:00Z")
+                .unwrap()
+                .to_utc(),
+        };
+        let retry = cache
+            .read_rollouts_if_requested(Some(Path::new("/fixture-codex-home")), false, |_| {
+                attempts += 1;
+                Ok(Some(quota.clone()))
+            })
+            .map_err(|error| error.to_string());
+
+        assert_eq!(
+            (
+                first_attempt,
+                retry,
+                attempts,
+                cache.rollout_scan_pending,
+                cache.quota,
+            ),
+            (
+                Err("fixture scan failure".to_owned()),
+                Ok(()),
+                2,
+                false,
+                Some(quota),
+            ),
+        );
     }
 
     #[tokio::test]
