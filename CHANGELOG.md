@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1132](https://github.com/fohte/armyknife/compare/v0.1.1131...v0.1.1132) (2026-12-08)
+
+
+### Dependencies
+
+* update rust crate self_update to v1.3.4 ([#2703](https://github.com/fohte/armyknife/issues/2703)) ([7edfa4e](https://github.com/fohte/armyknife/commit/7edfa4ed4a0070821c640df1fcd80342b927344d))
+
 ## [0.1.1131](https://github.com/fohte/armyknife/compare/v0.1.1130...v0.1.1131) (2026-12-07)
 
 
