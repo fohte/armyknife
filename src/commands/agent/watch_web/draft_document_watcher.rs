@@ -2,8 +2,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(not(test))]
 use notify::{RecommendedWatcher, Watcher};
-use tokio::sync::{broadcast, mpsc, watch};
+#[cfg(not(test))]
+use tokio::sync::mpsc;
+use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
 use crate::commands::agent::store::WatchWebReadStore;
@@ -88,8 +91,10 @@ impl Drop for DraftDocumentWatcher {
     }
 }
 
+#[cfg(not(test))]
 type FilesystemEventReceiver = mpsc::UnboundedReceiver<notify::Result<notify::Event>>;
 
+#[cfg(not(test))]
 fn create_draft_watcher(
     paths: &[PathBuf],
 ) -> anyhow::Result<(RecommendedWatcher, FilesystemEventReceiver)> {
@@ -125,6 +130,7 @@ fn drain_session_store_events(receiver: &mut broadcast::Receiver<()>) -> bool {
     }
 }
 
+#[cfg(not(test))]
 async fn run_draft_document_watcher(
     store: WatchWebReadStore,
     mut session_store_events: broadcast::Receiver<()>,

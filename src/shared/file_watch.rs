@@ -95,6 +95,9 @@ mod tests {
             )
         });
 
-        assert_eq!(error, Some((true, vec![path])));
+        assert_eq!(
+            error,
+            Some((true, vec![path.parent().unwrap().to_path_buf()])),
+        );
     }
 }

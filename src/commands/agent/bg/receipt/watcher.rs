@@ -214,17 +214,16 @@ mod tests {
     fn rescan_events_request_a_transcript_read() {
         let event = Event::new(EventKind::Other).set_flag(Flag::Rescan);
 
-        assert_eq!(event_forces_transcript_read(&event, None), true);
+        assert!(event_forces_transcript_read(&event, None));
     }
 
     #[rstest]
     #[case::open(AccessKind::Open(AccessMode::Read))]
     #[case::close(AccessKind::Close(AccessMode::Read))]
     fn receipt_access_events_do_not_reenter_the_wait_loop(#[case] access_kind: AccessKind) {
-        assert_eq!(
-            should_process_receipt_event(&Ok(Event::new(EventKind::Access(access_kind)))),
-            false,
-        );
+        assert!(!should_process_receipt_event(&Ok(Event::new(
+            EventKind::Access(access_kind,)
+        ))));
     }
 
     #[rstest]

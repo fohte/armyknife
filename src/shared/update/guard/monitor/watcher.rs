@@ -200,7 +200,7 @@ mod tests {
     fn rescan_events_wake_the_guard_without_a_matching_path() {
         let event = notify::Event::new(EventKind::Other).set_flag(Flag::Rescan);
 
-        assert_eq!(should_wake_for_event(&event, &watched_paths()), true);
+        assert!(should_wake_for_event(&event, &watched_paths()));
     }
 
     #[rstest]
@@ -214,6 +214,6 @@ mod tests {
             .into_iter()
             .fold(notify::Event::new(kind), |event, path| event.add_path(path));
 
-        assert_eq!(should_wake_for_event(&event, &watched_paths()), false);
+        assert!(!should_wake_for_event(&event, &watched_paths()));
     }
 }

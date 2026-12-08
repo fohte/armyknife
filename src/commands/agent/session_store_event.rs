@@ -306,10 +306,11 @@ mod tests {
         fs::write(&replacement, "new database").unwrap();
         fs::rename(replacement, &fixture.database).unwrap();
 
-        assert_eq!(
-            handle(parent_event(&fixture.directory), &fixture, &mut state),
-            true,
-        );
+        assert!(handle(
+            parent_event(&fixture.directory),
+            &fixture,
+            &mut state
+        ));
     }
 
     #[rstest]
@@ -334,7 +335,7 @@ mod tests {
         let event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Any)))
             .add_path(fixture.wal.clone());
 
-        assert_eq!(handle(event, &fixture, &mut state), true);
+        assert!(handle(event, &fixture, &mut state));
     }
 
     #[rstest]
@@ -360,7 +361,7 @@ mod tests {
         let event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Any)))
             .add_path(fixture.database.clone());
 
-        assert_eq!(handle(event, &fixture, &mut state), true);
+        assert!(handle(event, &fixture, &mut state));
     }
 
     #[rstest]
@@ -369,7 +370,7 @@ mod tests {
         let mut state = SessionStoreEventState::read(&fixture.directory);
         let event = Event::new(EventKind::Other).set_flag(Flag::Rescan);
 
-        assert_eq!(handle(event, &fixture, &mut state), true);
+        assert!(handle(event, &fixture, &mut state));
     }
 
     #[rstest]
@@ -415,6 +416,6 @@ mod tests {
             |_, _| Err(notify::Error::generic("fixture registration error")),
         );
 
-        assert_eq!(refreshed, true);
+        assert!(refreshed);
     }
 }
