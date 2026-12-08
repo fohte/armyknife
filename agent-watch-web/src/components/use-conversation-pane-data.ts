@@ -12,6 +12,7 @@ import { useSessionConversationCache } from '#components/session-conversation-ca
 import { useConversationPaneActionsData } from '#components/use-conversation-pane-actions-data'
 import { useConversationPaneHistory } from '#components/use-conversation-pane-history'
 import { useLinkedMessageWindow } from '#components/use-linked-message-window'
+import { useTranscriptEventRefresh } from '#components/use-transcript-event-refresh'
 import type { useSessionOperations } from '#session-operation-context'
 import {
   isConversationOperationConfirmed,
@@ -22,7 +23,6 @@ import type { ConversationResponse } from '#types'
 const INITIAL_MESSAGE_LIMIT = 100
 const MAX_LOADED_MESSAGES = 300
 const RETAINED_MESSAGE_COUNT = 200
-
 type UseConversationPaneDataOptions = {
   sessionId: string
   linkedMessageId?: string | null
@@ -373,6 +373,10 @@ export function useConversationPaneData({
     updateConversation,
   ])
   refreshRef.current = refresh
+  const refreshFromTranscriptEvent = useCallback(() => {
+    void refreshRef.current?.()
+  }, [])
+  useTranscriptEventRefresh(sessionId, refreshFromTranscriptEvent)
 
   const refreshForOperation = useCallback(
     async (operation: SessionOperation) => {

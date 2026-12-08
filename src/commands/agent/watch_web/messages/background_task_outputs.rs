@@ -1,9 +1,8 @@
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
-use std::future::{self, Future};
+use std::future;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
@@ -11,13 +10,20 @@ use anyhow::Result;
 use axum::body::Body;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, HeaderValue, X_CONTENT_TYPE_OPTIONS};
-use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
+use axum::response::sse::Event;
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use futures_util::stream::{self, Stream};
 use tokio::sync::watch;
 
+#[cfg(test)]
+use super::file_events::{
+    canonical_file_path as canonical_output_path,
+    forward_matching_file_event as forward_matching_output_event,
+    watch_file_events_with as watch_output_events_with,
+};
+use super::file_events::{sse_response, stop_on_shutdown};
 use super::{BackgroundTaskKind, MessagesRouteState};
 use crate::commands::agent::types::{Engine, Session};
 
@@ -49,7 +55,7 @@ pub(super) async fn get_background_task_output_events(
     let shutdown_signal = loaders.shutdown_signal.clone();
     let create_event_stream = loaders.background_task_output_event_stream.clone();
     let (output_path, output_events) = match tokio::task::spawn_blocking(
-        move || -> Result<Option<(PathBuf, super::routes::BackgroundTaskOutputEventStream)>> {
+        move || -> Result<Option<(PathBuf, super::file_events::FileEventStream)>> {
             let Some(session) = load_session(&session_id)? else {
                 return Ok(None);
             };
@@ -77,7 +83,7 @@ pub(super) async fn get_background_task_output_events(
     let changes = output_events.map(|_| ());
     let events = output_updates(output_path, changes)
         .map(|output| Ok::<Event, std::convert::Infallible>(output_event(output)));
-    output_event_stream_response(stop_on_shutdown(events, shutdown_signal))
+    sse_response(stop_on_shutdown(events, shutdown_signal))
 }
 
 fn output_unavailable_event_response(shutdown_signal: Option<watch::Receiver<bool>>) -> Response {
@@ -85,52 +91,11 @@ fn output_unavailable_event_response(shutdown_signal: Option<watch::Receiver<boo
         output_event(OUTPUT_UNAVAILABLE.to_owned()),
     )))
     .chain(stream::pending());
-    output_event_stream_response(stop_on_shutdown(events, shutdown_signal))
+    sse_response(stop_on_shutdown(events, shutdown_signal))
 }
 
 fn output_event(output: String) -> Event {
     Event::default().data(serde_json::json!({"output": output}).to_string())
-}
-
-fn output_event_stream_response(
-    events: impl Stream<Item = Result<Event, std::convert::Infallible>> + Send + 'static,
-) -> Response {
-    let mut response = Sse::new(events)
-        .keep_alive(KeepAlive::default())
-        .into_response();
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
-        .headers_mut()
-        .insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    response
-}
-
-fn stop_on_shutdown<S>(
-    events: S,
-    shutdown_signal: Option<watch::Receiver<bool>>,
-) -> impl Stream<Item = S::Item> + Send + 'static
-where
-    S: Stream + Send + 'static,
-{
-    events.take_until(shutdown_future(shutdown_signal))
-}
-
-fn shutdown_future(
-    shutdown_signal: Option<watch::Receiver<bool>>,
-) -> Pin<Box<dyn Future<Output = ()> + Send>> {
-    match shutdown_signal {
-        Some(mut signal) => Box::pin(async move {
-            loop {
-                let is_shutdown = *signal.borrow();
-                if is_shutdown || signal.changed().await.is_err() {
-                    return;
-                }
-            }
-        }),
-        None => Box::pin(future::pending()),
-    }
 }
 
 fn output_unavailable_response(status: StatusCode) -> Response {
