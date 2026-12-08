@@ -77,6 +77,23 @@ pub(super) struct ReceiptWatchSet {
     snapshots: HashMap<PathBuf, ReceiptWatchSnapshot>,
 }
 
+pub(super) fn should_process_receipt_event(event: &notify::Result<notify::Event>) -> bool {
+    match event {
+        Ok(event) => !event.kind.is_access(),
+        Err(_) => true,
+    }
+}
+
+pub(super) fn event_forces_transcript_read(
+    event: &notify::Event,
+    directory: &Path,
+    transcript_path: Option<&Path>,
+) -> bool {
+    event.paths.iter().any(|event_path| {
+        event_path == &directory.join("state.json") || transcript_path == Some(event_path.as_path())
+    })
+}
+
 fn receipt_watch_paths(directory: &Path, transcript_path: Option<&Path>) -> Vec<PathBuf> {
     let mut directories = Vec::new();
     let mut files = Vec::new();
@@ -129,10 +146,9 @@ pub(super) fn reset_receipt_directory_watches<W: ReceiptWatcherOps>(
     force_rewatch: bool,
 ) -> notify::Result<()> {
     let desired_paths = receipt_watch_paths(directory, transcript_path);
-    let existing_paths = std::mem::take(&mut watch_set.paths);
-    let mut retained = HashSet::new();
+    let existing_paths = watch_set.paths.clone();
     for path in existing_paths {
-        let previous = watch_set.snapshots.remove(&path);
+        let previous = watch_set.snapshots.get(&path).copied();
         let current = ReceiptWatchSnapshot::read(&path);
         let force_path =
             force_rewatch || event.is_some_and(|event| is_lifecycle_event(event, &path));
@@ -145,23 +161,27 @@ pub(super) fn reset_receipt_directory_watches<W: ReceiptWatcherOps>(
 
         if should_rewatch {
             unwatch_receipt_path(watcher, &path)?;
+            watch_set.paths.retain(|watched| watched != &path);
+            watch_set.snapshots.remove(&path);
         } else if let Some(current) = current {
-            retained.insert(path.clone());
             watch_set.snapshots.insert(path, current);
         }
     }
 
-    watch_set.paths.clear();
-    for path in desired_paths {
-        if retained.contains(&path) {
-            watch_set.paths.push(path);
+    for path in &desired_paths {
+        if watch_set.paths.contains(path) {
             continue;
         }
-        if let Some(snapshot) = watch_receipt_path(watcher, &path)? {
+        if let Some(snapshot) = watch_receipt_path(watcher, path)? {
             watch_set.snapshots.insert(path.clone(), snapshot);
-            watch_set.paths.push(path);
+            watch_set.paths.push(path.clone());
         }
     }
+    let registered_paths = watch_set.paths.iter().cloned().collect::<HashSet<_>>();
+    watch_set.paths = desired_paths
+        .into_iter()
+        .filter(|path| registered_paths.contains(path))
+        .collect();
     Ok(())
 }
 
@@ -201,7 +221,14 @@ fn watch_receipt_path<W: ReceiptWatcherOps>(
 fn unwatch_receipt_path<W: ReceiptWatcherOps>(watcher: &mut W, path: &Path) -> notify::Result<()> {
     match watcher.unwatch_path(path) {
         Ok(()) => Ok(()),
-        Err(error) if matches!(error.kind, notify::ErrorKind::PathNotFound) => Ok(()),
+        Err(error)
+            if matches!(
+                error.kind,
+                notify::ErrorKind::PathNotFound | notify::ErrorKind::WatchNotFound
+            ) =>
+        {
+            Ok(())
+        }
         Err(error) => Err(error),
     }
 }
@@ -276,6 +303,7 @@ pub(super) fn should_read_transcript(
 
 #[cfg(test)]
 mod tests {
+    use notify::event::{AccessKind, AccessMode};
     use notify::{Event, EventKind, RecursiveMode};
     use rstest::{fixture, rstest};
     use std::fs;
@@ -294,6 +322,7 @@ mod tests {
     struct FakeWatcher {
         calls: Vec<WatchCall>,
         replace_on_watch: Option<(PathBuf, PathBuf)>,
+        watch_not_found_on_unwatch: Option<PathBuf>,
     }
 
     impl ReceiptWatcherOps for FakeWatcher {
@@ -313,7 +342,12 @@ mod tests {
 
         fn unwatch_path(&mut self, path: &Path) -> notify::Result<()> {
             self.calls.push(WatchCall::Unwatch(path.to_path_buf()));
-            Ok(())
+            if self.watch_not_found_on_unwatch.as_deref() == Some(path) {
+                self.watch_not_found_on_unwatch = None;
+                Err(notify::Error::watch_not_found())
+            } else {
+                Ok(())
+            }
         }
     }
 
@@ -405,6 +439,7 @@ mod tests {
             false,
         )
         .unwrap();
+        watcher.watch_not_found_on_unwatch = Some(state_path.clone());
         fs::remove_file(&state_path).unwrap();
         fs::rename(&replacement_path, &state_path).unwrap();
         let parent_event = Event::new(EventKind::Modify(notify::event::ModifyKind::Data(
@@ -547,6 +582,58 @@ mod tests {
     }
 
     #[rstest]
+    fn registers_a_transcript_created_after_watching_its_parent_directory(
+        receipt_fixture: ReceiptFixture,
+    ) {
+        let fixture = receipt_fixture;
+        fs::remove_file(&fixture.transcript).unwrap();
+        let mut watch_set = ReceiptWatchSet::default();
+        let mut watcher = FakeWatcher::default();
+        reset_receipt_directory_watches(
+            &fixture.directory,
+            Some(&fixture.transcript),
+            &mut watch_set,
+            &mut watcher,
+            None,
+            false,
+        )
+        .unwrap();
+        watcher.calls.clear();
+        fs::write(
+            &fixture.transcript,
+            "transcript created after watcher setup",
+        )
+        .unwrap();
+        let parent_event = Event::new(EventKind::Modify(notify::event::ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(fixture.transcript.parent().unwrap().to_path_buf());
+
+        reconcile_receipt_watches_after_event(
+            &parent_event,
+            &fixture.directory,
+            Some(&fixture.transcript),
+            &mut watch_set,
+            &mut watcher,
+        )
+        .unwrap();
+
+        assert_eq!(
+            (
+                watch_set.snapshots.get(&fixture.transcript).copied(),
+                watcher.calls,
+            ),
+            (
+                ReceiptWatchSnapshot::read(&fixture.transcript),
+                vec![WatchCall::Watch(
+                    fixture.transcript,
+                    RecursiveMode::NonRecursive,
+                )],
+            ),
+        );
+    }
+
+    #[rstest]
     fn replacement_during_watch_registration_retries_the_current_inode(
         receipt_fixture: ReceiptFixture,
     ) {
@@ -570,24 +657,87 @@ mod tests {
         .unwrap();
 
         let current = ReceiptWatchSnapshot::read(&fixture.transcript).unwrap();
+        let expected_paths = vec![
+            fixture._temporary.path().to_path_buf(),
+            fixture.root.clone(),
+            fixture.transcript.parent().unwrap().to_path_buf(),
+            fixture.directory.parent().unwrap().to_path_buf(),
+            fixture.directory.clone(),
+            fixture.directory.join("pending"),
+            fixture.transcript.clone(),
+        ];
         assert_eq!(
             (
+                watch_set.paths,
                 watch_set.snapshots.get(&fixture.transcript).copied(),
-                watcher.calls
-                    .iter()
-                    .filter(|call| matches!(call, WatchCall::Watch(path, _) if path == &fixture.transcript))
-                    .count(),
-                watcher.calls.last().cloned(),
+                watcher.calls,
             ),
             (
+                expected_paths,
                 Some(current),
-                2,
-                Some(WatchCall::Watch(
-                    fixture.transcript,
-                    RecursiveMode::NonRecursive,
-                )),
+                vec![
+                    WatchCall::Watch(
+                        fixture._temporary.path().to_path_buf(),
+                        RecursiveMode::NonRecursive,
+                    ),
+                    WatchCall::Watch(fixture.root, RecursiveMode::NonRecursive),
+                    WatchCall::Watch(
+                        fixture.transcript.parent().unwrap().to_path_buf(),
+                        RecursiveMode::NonRecursive,
+                    ),
+                    WatchCall::Watch(
+                        fixture.directory.parent().unwrap().to_path_buf(),
+                        RecursiveMode::NonRecursive,
+                    ),
+                    WatchCall::Watch(fixture.directory, RecursiveMode::NonRecursive),
+                    WatchCall::Watch(
+                        fixture.directory.join("pending"),
+                        RecursiveMode::NonRecursive,
+                    ),
+                    WatchCall::Watch(fixture.transcript.clone(), RecursiveMode::NonRecursive,),
+                    WatchCall::Unwatch(fixture.transcript.clone()),
+                    WatchCall::Watch(fixture.transcript, RecursiveMode::NonRecursive),
+                ],
             ),
         );
+    }
+
+    #[rstest]
+    #[case::state_json("state", true)]
+    #[case::transcript("transcript", true)]
+    #[case::unrelated_path("unrelated", false)]
+    fn event_forces_a_transcript_read_only_for_receipt_targets(
+        #[case] target: &str,
+        #[case] expected: bool,
+        receipt_fixture: ReceiptFixture,
+    ) {
+        let fixture = receipt_fixture;
+        let path = match target {
+            "state" => fixture.directory.join("state.json"),
+            "transcript" => fixture.transcript.clone(),
+            "unrelated" => fixture.directory.join("notes.txt"),
+            _ => unreachable!("case target must be recognized"),
+        };
+        let event = Event::new(EventKind::Modify(notify::event::ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(path);
+
+        assert_eq!(
+            event_forces_transcript_read(&event, &fixture.directory, Some(&fixture.transcript),),
+            expected,
+        );
+    }
+
+    #[rstest]
+    #[case::open(AccessKind::Open(AccessMode::Read))]
+    #[case::close(AccessKind::Close(AccessMode::Read))]
+    fn receipt_access_events_are_discarded_before_reentering_the_wait_loop(
+        #[case] access_kind: AccessKind,
+    ) {
+        let event = Ok(Event::new(EventKind::Access(access_kind)));
+
+        assert!(!should_process_receipt_event(&event));
     }
 
     #[rstest]
@@ -626,10 +776,11 @@ mod tests {
             notify::event::DataChange::Any,
         )))
         .add_path(fixture.directory.join("state.json"));
-        let force_read = state_event
-            .paths
-            .iter()
-            .any(|event_path| event_path == &fixture.directory.join("state.json"));
+        let force_read = event_forces_transcript_read(
+            &state_event,
+            &fixture.directory,
+            Some(&fixture.transcript),
+        );
         let forced_read = should_read_transcript(
             &Some((fixture.transcript.clone(), transcript_snapshot)),
             &fixture.transcript,

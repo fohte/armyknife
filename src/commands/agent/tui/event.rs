@@ -389,22 +389,18 @@ fn setup_file_watcher(
     Ok(Some(
         crate::commands::agent::session_store_event::SessionStoreFileWatcher::start(
             &sessions_dir,
-            move |update| forward_session_store_event(update, &tx),
+            move || forward_session_store_event(&tx),
         )?,
     ))
 }
 
-fn forward_session_store_event(
-    _update: crate::commands::agent::session_store_event::SessionStoreUpdate,
-    tx: &Sender<AppEvent>,
-) {
+fn forward_session_store_event(tx: &Sender<AppEvent>) {
     let _ = tx.send(AppEvent::SessionStoreChanged);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rstest::rstest;
 
     #[test]
     fn test_app_event_enum() {
@@ -417,19 +413,11 @@ mod tests {
         let _tick = AppEvent::Tick;
     }
 
-    #[rstest]
-    #[case::database_change(
-        crate::commands::agent::session_store_event::SessionStoreUpdate::Changed
-    )]
-    #[case::watcher_error(
-        crate::commands::agent::session_store_event::SessionStoreUpdate::WatcherError
-    )]
-    fn forwards_database_changes_and_watcher_errors_as_refresh_events(
-        #[case] update: crate::commands::agent::session_store_event::SessionStoreUpdate,
-    ) {
+    #[test]
+    fn forwards_session_store_changes_as_refresh_events() {
         let (tx, rx) = mpsc::channel();
 
-        forward_session_store_event(update, &tx);
+        forward_session_store_event(&tx);
 
         let forwarded = rx
             .try_recv()

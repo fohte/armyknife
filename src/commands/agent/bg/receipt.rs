@@ -14,8 +14,9 @@ use crate::shared::hex;
 mod watcher;
 
 use watcher::{
-    ReceiptWatchSet, TranscriptSnapshot, reconcile_receipt_watches_after_event,
-    reset_receipt_directory_watches, should_read_transcript, write_state_if_changed,
+    ReceiptWatchSet, TranscriptSnapshot, event_forces_transcript_read,
+    reconcile_receipt_watches_after_event, reset_receipt_directory_watches,
+    should_process_receipt_event, should_read_transcript, write_state_if_changed,
 };
 
 pub(crate) const WAIT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -142,7 +143,9 @@ fn wait_in_with_options(
     let _keep_sender = sender.clone();
     let mut watcher = match watch_for_changes.then(|| {
         notify::recommended_watcher(move |event| {
-            let _ = sender.send(event);
+            if should_process_receipt_event(&event) {
+                let _ = sender.send(event);
+            }
         })
     }) {
         Some(Ok(watcher)) => Some(watcher),
@@ -262,19 +265,26 @@ fn wait_in_with_options(
         }
         match events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(Ok(event)) => {
-                force_read_transcript = event.paths.iter().any(|event_path| {
-                    event_path == &directory.join("state.json")
-                        || transcript_path.as_deref() == Some(event_path.as_path())
-                });
+                force_read_transcript =
+                    event_forces_transcript_read(&event, &directory, transcript_path.as_deref());
                 if let Some(watcher) = watcher.as_mut() {
-                    refresh_watches = reconcile_receipt_watches_after_event(
+                    match reconcile_receipt_watches_after_event(
                         &event,
                         &directory,
                         transcript_path.as_deref(),
                         &mut watch_set,
                         watcher,
-                    )
-                    .is_err();
+                    ) {
+                        Ok(()) => refresh_watches = false,
+                        Err(error) => {
+                            tracing::warn!(
+                                event = "agent.bg_auto.receipt_watch_failed",
+                                path = %directory.display(),
+                                error = %error,
+                            );
+                            refresh_watches = true;
+                        }
+                    }
                 }
             }
             Ok(Err(error)) => {
@@ -285,15 +295,24 @@ fn wait_in_with_options(
                 );
                 force_read_transcript = true;
                 if let Some(watcher) = watcher.as_mut() {
-                    refresh_watches = reset_receipt_directory_watches(
+                    refresh_watches = match reset_receipt_directory_watches(
                         &directory,
                         transcript_path.as_deref(),
                         &mut watch_set,
                         watcher,
                         None,
                         true,
-                    )
-                    .is_err();
+                    ) {
+                        Ok(()) => false,
+                        Err(error) => {
+                            tracing::warn!(
+                                event = "agent.bg_auto.receipt_watch_failed",
+                                path = %directory.display(),
+                                error = %error,
+                            );
+                            true
+                        }
+                    };
                 }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {

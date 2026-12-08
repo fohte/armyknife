@@ -47,16 +47,12 @@ impl FileSnapshot {
     }
 }
 
+// kqueue reports child creation or replacement on the directory. File writes need a per-file watch
+// bound to the current inode.
 #[derive(Default)]
 struct SessionStoreWatchSet {
     directory_registered: bool,
     targets: HashMap<PathBuf, Option<FileSnapshot>>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SessionStoreUpdate {
-    Changed,
-    WatcherError,
 }
 
 trait SessionStoreWatcherOps {
@@ -103,14 +99,18 @@ impl SessionStoreWatchSet {
             }
 
             if previous.is_some_and(|previous| previous.is_some()) {
-                if let Err(error) = watcher.unwatch_path(&path)
-                    && !matches!(error.kind, notify::ErrorKind::PathNotFound)
-                {
-                    return Err(error);
-                }
+                unwatch_session_path(watcher, &path)?;
             }
 
-            let (after, changed_during_registration) = register_session_target(&path, watcher)?;
+            self.targets.insert(path.clone(), None);
+            let (after, changed_during_registration) = match register_session_target(&path, watcher)
+            {
+                Ok(result) => result,
+                Err(error) => {
+                    self.targets.insert(path, None);
+                    return Err(error);
+                }
+            };
             if let Some(previous) = previous {
                 if previous.flatten() != after {
                     changed |= change_requires_refresh(is_database, after);
@@ -122,6 +122,24 @@ impl SessionStoreWatchSet {
         }
 
         Ok(changed)
+    }
+}
+
+fn unwatch_session_path<W: SessionStoreWatcherOps>(
+    watcher: &mut W,
+    path: &Path,
+) -> notify::Result<()> {
+    match watcher.unwatch_path(path) {
+        Ok(()) => Ok(()),
+        Err(error)
+            if matches!(
+                error.kind,
+                notify::ErrorKind::PathNotFound | notify::ErrorKind::WatchNotFound
+            ) =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -166,19 +184,11 @@ fn register_session_target<W: SessionStoreWatcherOps>(
             }
             Some(_) => {
                 changed_during_registration = true;
-                if let Err(error) = watcher.unwatch_path(path)
-                    && !matches!(error.kind, notify::ErrorKind::PathNotFound)
-                {
-                    return Err(error);
-                }
+                unwatch_session_path(watcher, path)?;
             }
             None => {
                 changed_during_registration = true;
-                if let Err(error) = watcher.unwatch_path(path)
-                    && !matches!(error.kind, notify::ErrorKind::PathNotFound)
-                {
-                    return Err(error);
-                }
+                unwatch_session_path(watcher, path)?;
                 return Ok((None, changed_during_registration));
             }
         }
@@ -192,6 +202,8 @@ fn session_store_targets(directory: &Path) -> [(PathBuf, bool); 2] {
     ]
 }
 
+// SQLite can create or remove an empty WAL during connection cleanup; only frame-bearing WALs
+// signal updates.
 fn change_requires_refresh(is_database: bool, snapshot: Option<FileSnapshot>) -> bool {
     is_database || snapshot.is_some_and(FileSnapshot::has_wal_frames)
 }
@@ -209,7 +221,7 @@ pub(super) struct SessionStoreFileWatcher {
 impl SessionStoreFileWatcher {
     pub(super) fn start(
         directory: &Path,
-        on_change: impl Fn(SessionStoreUpdate) + Send + 'static,
+        on_change: impl Fn() + Send + 'static,
     ) -> notify::Result<Self> {
         let directory = directory.to_path_buf();
         let (sender, receiver) = mpsc::channel();
@@ -261,7 +273,7 @@ fn run_session_store_watcher(
     receiver: Receiver<WatcherMessage>,
     sender: Sender<WatcherMessage>,
     ready: mpsc::SyncSender<notify::Result<()>>,
-    on_change: impl Fn(SessionStoreUpdate) + Send + 'static,
+    on_change: impl Fn() + Send + 'static,
 ) {
     let callback_sender = sender.clone();
     let mut watcher = match notify::recommended_watcher(move |event| {
@@ -278,7 +290,7 @@ fn run_session_store_watcher(
     match initial_result {
         Ok(changed) => {
             if changed {
-                on_change(SessionStoreUpdate::Changed);
+                on_change();
             }
         }
         Err(error) => {
@@ -291,20 +303,32 @@ fn run_session_store_watcher(
     while let Ok(message) = receiver.recv() {
         match message {
             WatcherMessage::Stop => return,
-            WatcherMessage::Event(Ok(event)) => {
-                let changed =
-                    handle_session_store_event(&event, &directory, &mut watch_set, &mut watcher);
-                if changed {
-                    on_change(SessionStoreUpdate::Changed);
-                }
+            WatcherMessage::Event(event) => {
+                handle_watcher_event(event, &directory, &mut watch_set, &mut watcher, &on_change)
             }
-            WatcherMessage::Event(Err(error)) => {
-                tracing::warn!(%error, "session store filesystem watcher reported an error");
-                if let Err(error) = watch_set.register(&directory, &mut watcher, true, &[]) {
-                    tracing::warn!(%error, "failed to restore session store filesystem watches");
-                }
-                on_change(SessionStoreUpdate::WatcherError);
+        }
+    }
+}
+
+fn handle_watcher_event<W: SessionStoreWatcherOps>(
+    event: notify::Result<Event>,
+    directory: &Path,
+    watch_set: &mut SessionStoreWatchSet,
+    watcher: &mut W,
+    on_change: &impl Fn(),
+) {
+    match event {
+        Ok(event) => {
+            if handle_session_store_event(&event, directory, watch_set, watcher) {
+                on_change();
             }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "session store filesystem watcher reported an error");
+            if let Err(error) = watch_set.register(directory, watcher, true, &[]) {
+                tracing::warn!(%error, "failed to restore session store filesystem watches");
+            }
+            on_change();
         }
     }
 }
@@ -332,7 +356,17 @@ fn handle_session_store_event<W: SessionStoreWatcherOps>(
             EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Any)
         );
     if direct_data_change {
-        return true;
+        let changed = targets.iter().any(|(target, is_database)| {
+            event.paths.iter().any(|path| path == target)
+                && change_requires_refresh(*is_database, FileSnapshot::read(target))
+        });
+        return match watch_set.register(directory, watcher, false, &[]) {
+            Ok(reconciled) => changed || reconciled,
+            Err(error) => {
+                tracing::warn!(%error, "failed to refresh session store filesystem watches");
+                true
+            }
+        };
     }
 
     let parent_changed = event.paths.iter().any(|path| path == directory)
@@ -371,10 +405,11 @@ fn handle_session_store_event<W: SessionStoreWatcherOps>(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::fs;
     use std::path::PathBuf;
 
-    use notify::event::{DataChange, ModifyKind};
+    use notify::event::{DataChange, Flag, ModifyKind};
     use rstest::{fixture, rstest};
 
     use super::*;
@@ -385,11 +420,17 @@ mod tests {
         unregistrations: Vec<PathBuf>,
         change_on_watch: Option<PathBuf>,
         replace_on_watch: Option<(PathBuf, PathBuf)>,
+        watch_not_found_on_unwatch: Option<PathBuf>,
+        fail_watch_once: Option<PathBuf>,
     }
 
     impl SessionStoreWatcherOps for FakeWatcher {
         fn watch_path(&mut self, path: &Path, mode: RecursiveMode) -> notify::Result<()> {
             self.registrations.push((path.to_path_buf(), mode));
+            if self.fail_watch_once.as_deref() == Some(path) {
+                self.fail_watch_once = None;
+                return Err(notify::Error::generic("fixture watch error"));
+            }
             if self.change_on_watch.as_deref() == Some(path) {
                 self.change_on_watch = None;
                 fs::write(path, "changed during registration")
@@ -409,7 +450,12 @@ mod tests {
 
         fn unwatch_path(&mut self, path: &Path) -> notify::Result<()> {
             self.unregistrations.push(path.to_path_buf());
-            Ok(())
+            if self.watch_not_found_on_unwatch.as_deref() == Some(path) {
+                self.watch_not_found_on_unwatch = None;
+                Err(notify::Error::watch_not_found())
+            } else {
+                Ok(())
+            }
         }
     }
 
@@ -488,7 +534,58 @@ mod tests {
     }
 
     #[rstest]
-    fn wal_lifecycle_rearms_the_watch_without_refreshing_until_frames_exist(
+    #[case::shared_memory_file("sessions.db-shm")]
+    #[case::unrelated_file("notes.txt")]
+    fn unrelated_child_events_do_not_refresh_the_store(
+        #[case] name: &str,
+        session_store_fixture: SessionStoreFixture,
+    ) {
+        let directory = session_store_fixture.directory;
+        let mut watch_set = SessionStoreWatchSet::default();
+        let mut watcher = FakeWatcher::default();
+        watch_set
+            .register(&directory, &mut watcher, false, &[])
+            .expect("initial targets should be registered");
+        let initial_registrations = watcher.registrations.clone();
+        let event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Any)))
+            .add_path(directory.join(name));
+
+        let changed = handle_session_store_event(&event, &directory, &mut watch_set, &mut watcher);
+
+        assert_eq!(
+            (changed, watcher.registrations, watcher.unregistrations),
+            (false, initial_registrations, Vec::new()),
+        );
+    }
+
+    #[rstest]
+    fn rescan_events_restore_target_watches_and_refresh_the_store(
+        session_store_fixture: SessionStoreFixture,
+    ) {
+        let directory = session_store_fixture.directory;
+        let database = session_store_fixture.database;
+        let mut watch_set = SessionStoreWatchSet::default();
+        let mut watcher = FakeWatcher::default();
+        watch_set
+            .register(&directory, &mut watcher, false, &[])
+            .expect("initial targets should be registered");
+        watcher.registrations.clear();
+        let rescan = Event::new(EventKind::Other).set_flag(Flag::Rescan);
+
+        let changed = handle_session_store_event(&rescan, &directory, &mut watch_set, &mut watcher);
+
+        assert_eq!(
+            (changed, watcher.registrations, watcher.unregistrations),
+            (
+                true,
+                vec![(database.clone(), RecursiveMode::NonRecursive)],
+                vec![database],
+            ),
+        );
+    }
+
+    #[rstest]
+    fn empty_wal_lifecycle_does_not_refresh_but_frame_writes_do(
         session_store_fixture: SessionStoreFixture,
     ) {
         let directory = session_store_fixture.directory;
@@ -507,18 +604,40 @@ mod tests {
             .expect("WAL header should be created");
         let header_creation =
             handle_session_store_event(&parent_event(), &directory, &mut watch_set, &mut watcher);
+        fs::write(&wal_path, vec![b'f'; (WAL_HEADER_SIZE + 1) as usize])
+            .expect("WAL frame should be written");
+        let frames_written = handle_session_store_event(
+            &Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Any)))
+                .add_path(wal_path.clone()),
+            &directory,
+            &mut watch_set,
+            &mut watcher,
+        );
         fs::remove_file(&wal_path).expect("WAL should be removed");
         let removal =
+            handle_session_store_event(&parent_event(), &directory, &mut watch_set, &mut watcher);
+        fs::write(&wal_path, vec![b'h'; WAL_HEADER_SIZE as usize])
+            .expect("read-only access should be able to create a WAL header");
+        let read_header_creation =
+            handle_session_store_event(&parent_event(), &directory, &mut watch_set, &mut watcher);
+        fs::remove_file(&wal_path).expect("read-only access should be able to remove its WAL");
+        let read_header_removal =
             handle_session_store_event(&parent_event(), &directory, &mut watch_set, &mut watcher);
 
         assert_eq!(
             (
                 header_creation,
+                frames_written,
                 removal,
+                read_header_creation,
+                read_header_removal,
                 watcher.registrations,
                 watcher.unregistrations,
             ),
             (
+                false,
+                true,
+                false,
                 false,
                 false,
                 vec![
@@ -528,8 +647,9 @@ mod tests {
                         RecursiveMode::NonRecursive,
                     ),
                     (wal_path.clone(), RecursiveMode::NonRecursive),
+                    (wal_path.clone(), RecursiveMode::NonRecursive),
                 ],
-                vec![wal_path],
+                vec![wal_path.clone(), wal_path],
             ),
         );
     }
@@ -632,6 +752,7 @@ mod tests {
         watch_set
             .register(&directory, &mut watcher, false, &[])
             .expect("initial targets should be registered");
+        watcher.watch_not_found_on_unwatch = Some(database.clone());
         fs::remove_file(&database).expect("old database should be removed");
         fs::rename(&replacement, &database).expect("database should be recreated");
         let new_snapshot = FileSnapshot::read(&database).expect("recreated database should exist");
@@ -676,11 +797,107 @@ mod tests {
         );
     }
 
-    #[test]
-    fn direct_database_and_wal_data_events_refresh_the_store() {
-        let directory = PathBuf::from("/sessions");
+    #[rstest]
+    fn failed_replacement_registration_can_be_retried_after_watch_not_found(
+        session_store_fixture: SessionStoreFixture,
+    ) {
+        let directory = session_store_fixture.directory;
+        let database = session_store_fixture.database;
+        let replacement = directory.join("replacement.db");
+        fs::write(&replacement, "replacement database").expect("replacement database should exist");
         let mut watch_set = SessionStoreWatchSet::default();
         let mut watcher = FakeWatcher::default();
+        watch_set
+            .register(&directory, &mut watcher, false, &[])
+            .expect("initial targets should be registered");
+        fs::remove_file(&database).expect("old database should be removed");
+        fs::rename(&replacement, &database).expect("database should be recreated");
+        watcher.watch_not_found_on_unwatch = Some(database.clone());
+        watcher.fail_watch_once = Some(database.clone());
+        let parent_event = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Any)))
+            .add_path(directory.clone());
+
+        let first_refresh =
+            handle_session_store_event(&parent_event, &directory, &mut watch_set, &mut watcher);
+        let state_after_failure = watch_set.targets.get(&database).copied();
+        let retry_refresh = watch_set
+            .register(&directory, &mut watcher, false, &[])
+            .expect("replacement registration should be retried");
+
+        assert_eq!(
+            (
+                first_refresh,
+                state_after_failure,
+                retry_refresh,
+                watch_set.targets.get(&database).copied().flatten(),
+                watcher.registrations,
+                watcher.unregistrations,
+            ),
+            (
+                true,
+                Some(None),
+                true,
+                FileSnapshot::read(&database),
+                vec![
+                    (directory.clone(), RecursiveMode::NonRecursive),
+                    (database.clone(), RecursiveMode::NonRecursive),
+                    (database.clone(), RecursiveMode::NonRecursive),
+                    (database.clone(), RecursiveMode::NonRecursive),
+                ],
+                vec![database.clone()],
+            ),
+        );
+    }
+
+    #[rstest]
+    fn watcher_errors_restore_targets_and_signal_a_store_refresh(
+        session_store_fixture: SessionStoreFixture,
+    ) {
+        let directory = session_store_fixture.directory;
+        let database = session_store_fixture.database;
+        let mut watch_set = SessionStoreWatchSet::default();
+        let mut watcher = FakeWatcher::default();
+        watch_set
+            .register(&directory, &mut watcher, false, &[])
+            .expect("initial targets should be registered");
+        watcher.registrations.clear();
+        let refresh_count = Cell::new(0);
+
+        handle_watcher_event(
+            Err(notify::Error::generic("fixture watcher error")),
+            &directory,
+            &mut watch_set,
+            &mut watcher,
+            &|| refresh_count.set(refresh_count.get() + 1),
+        );
+
+        assert_eq!(
+            (
+                refresh_count.get(),
+                watcher.registrations,
+                watcher.unregistrations,
+            ),
+            (
+                1,
+                vec![(database.clone(), RecursiveMode::NonRecursive)],
+                vec![database],
+            ),
+        );
+    }
+
+    #[rstest]
+    fn direct_database_and_wal_data_events_refresh_the_store(
+        session_store_fixture: SessionStoreFixture,
+    ) {
+        let directory = session_store_fixture.directory;
+        let wal = directory.join(SESSION_WAL);
+        fs::write(&wal, vec![b'w'; (WAL_HEADER_SIZE + 1) as usize])
+            .expect("WAL frames should exist");
+        let mut watch_set = SessionStoreWatchSet::default();
+        let mut watcher = FakeWatcher::default();
+        watch_set
+            .register(&directory, &mut watcher, false, &[])
+            .expect("initial targets should be registered");
         let cases = [SESSION_DATABASE, SESSION_WAL].map(|name| {
             Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Any)))
                 .add_path(directory.join(name))

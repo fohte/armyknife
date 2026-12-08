@@ -65,28 +65,25 @@ fn rewatch_output_file<W: OutputWatcher>(
     let mut force_rewatch = force_rewatch;
     loop {
         let previous_snapshot = (*previous).flatten();
-        let before = OutputFileSnapshot::read(path);
-        let same_identity = match (previous_snapshot, before) {
-            (Some(previous), Some(current)) => previous.same_file(current),
-            (None, None) => true,
-            _ => false,
-        };
-
-        if before.is_none() {
+        let Some(before) = OutputFileSnapshot::read(path) else {
             if previous_snapshot.is_some() {
                 unwatch_output_file(watcher, path)?;
+                *previous = Some(None);
             }
             if OutputFileSnapshot::read(path).is_some() {
                 changed_during_registration = true;
+                force_rewatch = true;
                 continue;
             }
             *previous = Some(None);
             return Ok(known && previous_snapshot.is_some() || changed_during_registration);
-        }
+        };
 
+        let same_identity = previous_snapshot.is_some_and(|previous| previous.same_file(before));
         let should_watch = force_rewatch || !known || !same_identity;
         if should_watch && previous_snapshot.is_some() {
             unwatch_output_file(watcher, path)?;
+            *previous = Some(None);
         }
         if should_watch {
             match watcher.watch(path, RecursiveMode::NonRecursive) {
@@ -101,32 +98,25 @@ fn rewatch_output_file<W: OutputWatcher>(
         }
 
         let after = OutputFileSnapshot::read(path);
-        match (before, after) {
-            (Some(before), Some(after)) if before.same_file(after) => {
+        match after {
+            Some(after) if before.same_file(after) => {
                 let changed = (known && previous_snapshot != Some(after))
                     || before != after
                     || changed_during_registration;
                 *previous = Some(Some(after));
                 return Ok(changed);
             }
-            (Some(_), Some(_)) => {
+            Some(_) => {
                 changed_during_registration = true;
                 unwatch_output_file(watcher, path)?;
+                *previous = Some(None);
                 force_rewatch = true;
             }
-            (Some(_), None) => {
+            None => {
                 changed_during_registration = true;
                 unwatch_output_file(watcher, path)?;
                 *previous = Some(None);
                 return Ok(true);
-            }
-            (None, Some(_)) => {
-                changed_during_registration = true;
-                force_rewatch = true;
-            }
-            (None, None) => {
-                *previous = Some(None);
-                return Ok(changed_during_registration);
             }
         }
     }
@@ -135,7 +125,14 @@ fn rewatch_output_file<W: OutputWatcher>(
 fn unwatch_output_file<W: OutputWatcher>(watcher: &mut W, path: &Path) -> notify::Result<()> {
     match watcher.unwatch(path) {
         Ok(()) => Ok(()),
-        Err(error) if matches!(error.kind, notify::ErrorKind::PathNotFound) => Ok(()),
+        Err(error)
+            if matches!(
+                error.kind,
+                notify::ErrorKind::PathNotFound | notify::ErrorKind::WatchNotFound
+            ) =>
+        {
+            Ok(())
+        }
         Err(error) => Err(error),
     }
 }
@@ -170,6 +167,8 @@ where
         forward_matching_output_event(&sender, &callback_path, &callback_parent, event);
     });
     let mut watcher = register(callback)?;
+    // kqueue reports child creation or replacement on the directory. File writes need a per-file
+    // watch bound to the current inode.
     watcher.watch(&parent, RecursiveMode::NonRecursive)?;
     let mut target_snapshot = None;
     rewatch_output_file(&mut watcher, &watched_path, &mut target_snapshot, false)?;
@@ -267,7 +266,8 @@ fn forward_matching_output_event(
         _ => {}
     }
 
-    // Matching events can coalesce because each signal rereads the full output tail.
+    // Dropping events is safe only because the consumer compares the target's current metadata,
+    // not just the queued event.
     let _ = sender.try_send(event);
 }
 
@@ -337,6 +337,8 @@ mod tests {
     struct FakeWatcher {
         calls: Arc<Mutex<Vec<WatchCall>>>,
         replace_on_watch: Option<(PathBuf, PathBuf)>,
+        watch_not_found_on_unwatch: Option<PathBuf>,
+        fail_watch_once: Option<PathBuf>,
     }
 
     impl OutputWatcher for FakeWatcher {
@@ -345,6 +347,10 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(WatchCall::Watch(path.to_path_buf(), mode));
+            if self.fail_watch_once.as_deref() == Some(path) {
+                self.fail_watch_once = None;
+                return Err(notify::Error::generic("fixture watch error"));
+            }
             if self
                 .replace_on_watch
                 .as_ref()
@@ -362,7 +368,12 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(WatchCall::Unwatch(path.to_path_buf()));
-            Ok(())
+            if self.watch_not_found_on_unwatch.as_deref() == Some(path) {
+                self.watch_not_found_on_unwatch = None;
+                Err(notify::Error::watch_not_found())
+            } else {
+                Ok(())
+            }
         }
     }
 
@@ -589,6 +600,7 @@ mod tests {
         fs::write(&replacement, "new output").unwrap();
         fs::rename(&replacement, &path).unwrap();
         let replacement_snapshot = OutputFileSnapshot::read(&path).unwrap();
+        watcher.watch_not_found_on_unwatch = Some(path.clone());
 
         let changed = rewatch_output_file(&mut watcher, &path, &mut snapshot, true).unwrap();
 
@@ -611,6 +623,53 @@ mod tests {
     }
 
     #[test]
+    fn failed_replacement_registration_can_be_retried_without_the_old_watch() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("output.log");
+        let replacement = directory.path().join("replacement.log");
+        fs::write(&path, "old output").unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut watcher = FakeWatcher {
+            calls: Arc::clone(&calls),
+            ..FakeWatcher::default()
+        };
+        let mut snapshot = None;
+        rewatch_output_file(&mut watcher, &path, &mut snapshot, false).unwrap();
+        fs::write(&replacement, "new output").unwrap();
+        fs::rename(&replacement, &path).unwrap();
+        watcher.watch_not_found_on_unwatch = Some(path.clone());
+        watcher.fail_watch_once = Some(path.clone());
+
+        let failed = rewatch_output_file(&mut watcher, &path, &mut snapshot, true).is_err();
+        let state_after_failure = snapshot;
+        let retried = rewatch_output_file(&mut watcher, &path, &mut snapshot, false).unwrap();
+
+        assert_eq!(
+            (
+                failed,
+                state_after_failure,
+                retried,
+                snapshot.flatten(),
+                OutputFileSnapshot::read(&path),
+                calls.lock().unwrap().clone(),
+            ),
+            (
+                true,
+                Some(None),
+                true,
+                OutputFileSnapshot::read(&path),
+                OutputFileSnapshot::read(&path),
+                vec![
+                    WatchCall::Watch(path.clone(), RecursiveMode::NonRecursive),
+                    WatchCall::Unwatch(path.clone()),
+                    WatchCall::Watch(path.clone(), RecursiveMode::NonRecursive),
+                    WatchCall::Watch(path, RecursiveMode::NonRecursive),
+                ],
+            ),
+        );
+    }
+
+    #[test]
     fn replacement_during_watch_registration_retries_the_current_inode() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("output.log");
@@ -621,6 +680,7 @@ mod tests {
         let mut watcher = FakeWatcher {
             calls: Arc::clone(&calls),
             replace_on_watch: Some((path.clone(), replacement)),
+            ..FakeWatcher::default()
         };
         let mut snapshot = None;
 

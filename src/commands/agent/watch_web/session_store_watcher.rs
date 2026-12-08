@@ -7,22 +7,47 @@ use crate::commands::agent::session_store_event::SessionStoreFileWatcher;
 
 pub(super) struct SessionStoreWatcher {
     _watcher: SessionStoreFileWatcher,
-    events: broadcast::Sender<()>,
+    events: SessionStoreEventChannel,
+}
+
+struct SessionStoreEventChannel {
+    sender: broadcast::Sender<()>,
     initial_receiver: Mutex<Option<broadcast::Receiver<()>>>,
+}
+
+impl SessionStoreEventChannel {
+    fn new() -> Self {
+        let (sender, initial_receiver) = broadcast::channel(64);
+        Self {
+            sender,
+            initial_receiver: Mutex::new(Some(initial_receiver)),
+        }
+    }
+
+    fn sender(&self) -> broadcast::Sender<()> {
+        self.sender.clone()
+    }
+
+    fn subscribe(&self) -> broadcast::Receiver<()> {
+        self.initial_receiver
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .unwrap_or_else(|| self.sender.subscribe())
+    }
 }
 
 impl SessionStoreWatcher {
     pub(super) fn start(sessions_dir: &Path) -> notify::Result<Self> {
-        let (events, initial_receiver) = broadcast::channel(64);
-        let event_sender = events.clone();
-        let watcher = SessionStoreFileWatcher::start(sessions_dir, move |_| {
+        let events = SessionStoreEventChannel::new();
+        let event_sender = events.sender();
+        let watcher = SessionStoreFileWatcher::start(sessions_dir, move || {
             let _ = event_sender.send(());
         })?;
 
         Ok(Self {
             _watcher: watcher,
             events,
-            initial_receiver: Mutex::new(Some(initial_receiver)),
         })
     }
 
@@ -56,11 +81,7 @@ impl SessionStoreWatcher {
     }
 
     pub(super) fn subscribe(&self) -> broadcast::Receiver<()> {
-        self.initial_receiver
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-            .unwrap_or_else(|| self.events.subscribe())
+        self.events.subscribe()
     }
 
     pub(super) fn subscribe_or_closed(watcher: Option<&Self>) -> broadcast::Receiver<()> {
@@ -79,6 +100,23 @@ impl SessionStoreWatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_subscriber_receives_early_updates_and_later_subscribers_only_get_new_updates() {
+        let events = SessionStoreEventChannel::new();
+        let sender = events.sender();
+        let _ = sender.send(());
+        let mut first = events.subscribe();
+        let mut second = events.subscribe();
+        let early_updates = (first.try_recv().is_ok(), second.try_recv().is_ok());
+        let _ = sender.send(());
+        let later_updates = (first.try_recv().is_ok(), second.try_recv().is_ok());
+
+        assert_eq!(
+            (early_updates, later_updates),
+            ((true, false), (true, true))
+        );
+    }
 
     #[test]
     fn creates_missing_sessions_dir_before_starting_watcher() {
