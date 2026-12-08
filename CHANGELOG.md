@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1134](https://github.com/fohte/armyknife/compare/v0.1.1133...v0.1.1134) (2026-12-08)
+
+
+### Dependencies
+
+* update rust crate sha2 to v0.11.3 ([#2758](https://github.com/fohte/armyknife/issues/2758)) ([09a546d](https://github.com/fohte/armyknife/commit/09a546d8027cb4a45d7650a578cb179c39b303ee))
+
 ## [0.1.1133](https://github.com/fohte/armyknife/compare/v0.1.1132...v0.1.1133) (2026-12-08)
 
 
