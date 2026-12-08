@@ -550,7 +550,7 @@ mod tests {
     struct ScriptedUsageSource(Arc<Mutex<VecDeque<anyhow::Result<UsageResponse>>>>);
 
     impl usage::UsageSource for ScriptedUsageSource {
-        async fn load(&self) -> anyhow::Result<UsageResponse> {
+        async fn load(&self, _rescan_codex_rollouts: bool) -> anyhow::Result<UsageResponse> {
             self.0
                 .lock()
                 .expect("usage source lock should not be poisoned")

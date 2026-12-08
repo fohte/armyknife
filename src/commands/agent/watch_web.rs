@@ -3,7 +3,6 @@ mod assets;
 mod attachments;
 mod blockers;
 mod codex_model_catalog;
-mod codex_rollout_watcher;
 mod directories;
 mod draft_document_watcher;
 mod events;
