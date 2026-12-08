@@ -254,6 +254,7 @@ impl RouteLoaders {
         self
     }
 
+    #[cfg(test)]
     pub(in crate::commands::agent::watch_web) fn with_transcript_event_stream(
         mut self,
         create_event_stream: impl Fn(PathBuf) -> Result<super::file_events::FileEventStream>

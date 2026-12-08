@@ -8,7 +8,6 @@ use axum::response::sse::Event;
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use futures_util::stream;
-use tokio::sync::watch;
 
 use crate::commands::agent::types::Session;
 
@@ -190,12 +189,13 @@ mod tests {
             "appended transcript"
         )
         .unwrap();
-        let mut callback = registered_callback.lock().unwrap();
-        callback.as_mut().unwrap()(Ok(notify::Event::new(notify::EventKind::Modify(
-            notify::event::ModifyKind::Data(notify::event::DataChange::Any),
-        ))
-        .add_path(canonical_path)));
-        drop(callback);
+        {
+            let mut callback = registered_callback.lock().unwrap();
+            callback.as_mut().unwrap()(Ok(notify::Event::new(notify::EventKind::Modify(
+                notify::event::ModifyKind::Data(notify::event::DataChange::Any),
+            ))
+            .add_path(canonical_path)));
+        }
         let changed_event = body.next().await.unwrap().unwrap().to_vec();
 
         assert_eq!(
