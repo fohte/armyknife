@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1135](https://github.com/fohte/armyknife/compare/v0.1.1134...v0.1.1135) (2026-12-08)
+
+
+### Bug Fixes
+
+* **agent/watch-web:** keep Codex quota current ([#2761](https://github.com/fohte/armyknife/issues/2761)) ([173c844](https://github.com/fohte/armyknife/commit/173c8445cecd90a8bc72ca49f04ec4aee4dd20f8))
+
 ## [0.1.1134](https://github.com/fohte/armyknife/compare/v0.1.1133...v0.1.1134) (2026-12-08)
 
 
