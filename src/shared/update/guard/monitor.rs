@@ -30,7 +30,7 @@ use analysis::{
     merge_previous_errors, observations, process_matches_run,
 };
 use rollback::{failure_reason_label, rollback};
-use watcher::{journal_watcher, refresh_journal_watch};
+use watcher::{journal_watcher, register_target_file_watches};
 
 const HUNG_COMMAND_TIMEOUT_MS: u128 = 30 * 60 * 1_000;
 
@@ -38,12 +38,6 @@ const HUNG_COMMAND_TIMEOUT_MS: u128 = 30 * 60 * 1_000;
 struct RunKey {
     pid: u32,
     started_at_ms: u128,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct JournalFileIdentity {
-    device: u64,
-    inode: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -107,13 +101,17 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
     let (sender, receiver) = mpsc::channel();
     let mut watcher = journal_watcher(state_dir, &location.executable, sender.clone())?;
     let journal_path = state_dir.join("run-journal.jsonl");
-    let mut watched_journal_identity = None;
+    let target_paths = [
+        journal_path.clone(),
+        state_dir.join(super::GUARD_FILE),
+        location.executable.clone(),
+    ];
     let mut watched_pids = HashSet::new();
     let mut exited_runs = HashSet::new();
     let process_exit_events_available = Arc::new(AtomicBool::new(true));
     let mut process_exit_warning_reported = false;
     'guard: loop {
-        refresh_journal_watch(&mut watcher, &journal_path, &mut watched_journal_identity)?;
+        register_target_file_watches(&mut watcher, &target_paths)?;
         let Some(mut current) = with_lock(state_dir, || read_state(state_dir))? else {
             return Ok(());
         };

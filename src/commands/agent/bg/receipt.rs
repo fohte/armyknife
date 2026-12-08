@@ -6,11 +6,17 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use notify::{RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 
 use crate::commands::agent::bg_tasks;
 use crate::shared::hex;
+
+mod watcher;
+
+use watcher::{
+    TranscriptSnapshot, event_forces_transcript_read, register_receipt_watches,
+    should_process_receipt_event, transcript_needs_read, write_state_if_changed,
+};
 
 pub(crate) const WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -136,19 +142,12 @@ fn wait_in_with_options(
     let _keep_sender = sender.clone();
     let mut watcher = match watch_for_changes.then(|| {
         notify::recommended_watcher(move |event| {
-            let _ = sender.send(event);
+            if should_process_receipt_event(&event) {
+                let _ = sender.send(event);
+            }
         })
     }) {
-        Some(Ok(mut watcher)) => {
-            if let Err(error) = watcher.watch(&directory, RecursiveMode::NonRecursive) {
-                tracing::warn!(
-                    event = "agent.bg_auto.receipt_watch_failed",
-                    path = %directory.display(),
-                    error = %error,
-                );
-            }
-            Some(watcher)
-        }
+        Some(Ok(watcher)) => Some(watcher),
         Some(Err(error)) => {
             tracing::warn!(
                 event = "agent.bg_auto.receipt_watcher_create_failed",
@@ -159,52 +158,85 @@ fn wait_in_with_options(
         None => None,
     };
     let deadline = Instant::now() + timeout;
-    let mut watched_transcript_parent = None;
+    let mut transcript_path = None;
+    let mut transcript_identity = None;
+    let mut transcript_snapshot = None;
+    let mut force_read_transcript = true;
     let mut before_wait = Some(before_wait);
     loop {
+        if let Some(watcher) = watcher.as_mut()
+            && let Err(error) =
+                register_receipt_watches(&directory, transcript_path.as_deref(), watcher)
+        {
+            tracing::warn!(
+                event = "agent.bg_auto.receipt_watch_failed",
+                path = %directory.display(),
+                error = %error,
+            );
+        }
         let state = read_state(&directory);
         match state {
             Some(ReceiptState::Deferred {
-                transcript_path,
+                transcript_path: current_transcript_path,
                 turn_id,
-                transcript_size,
+                ..
             }) => {
-                if let Some(parent) = transcript_path.parent()
-                    && watched_transcript_parent.as_deref() != Some(parent)
-                {
+                let current_identity = (current_transcript_path.clone(), turn_id.clone());
+                if transcript_identity.as_ref() != Some(&current_identity) {
+                    transcript_identity = Some(current_identity);
+                    transcript_snapshot = None;
+                    force_read_transcript = true;
+                }
+                if transcript_path.as_ref() != Some(&current_transcript_path) {
+                    transcript_path = Some(current_transcript_path.clone());
                     if let Some(watcher) = watcher.as_mut()
-                        && let Err(error) = watcher.watch(parent, RecursiveMode::NonRecursive)
+                        && let Err(error) = register_receipt_watches(
+                            &directory,
+                            transcript_path.as_deref(),
+                            watcher,
+                        )
                     {
                         tracing::warn!(
                             event = "agent.bg_auto.transcript_watch_failed",
-                            path = %parent.display(),
+                            path = %current_transcript_path.display(),
                             error = %error,
                         );
                     }
-                    watched_transcript_parent = Some(parent.to_path_buf());
                 }
-                let current_size = fs::metadata(&transcript_path).map(|metadata| metadata.len());
-                let transcript_changed = transcript_size.is_none()
-                    || current_size.is_ok_and(|size| Some(size) != transcript_size);
-                if transcript_changed
-                    && let Ok((has_unreceived_cell, updated_size)) =
-                        transcript_state(&transcript_path, &turn_id)
-                {
-                    if !has_unreceived_cell {
-                        clear_in(&directory);
-                        return true;
-                    }
-                    let _ = write_state(
-                        &directory,
-                        &ReceiptState::Deferred {
-                            transcript_path,
+                let current_snapshot = TranscriptSnapshot::read(&current_transcript_path);
+                let should_read = transcript_needs_read(
+                    std::mem::take(&mut force_read_transcript),
+                    transcript_snapshot,
+                    current_snapshot,
+                );
+                if should_read {
+                    let transcript_result = transcript_state(&current_transcript_path, &turn_id);
+                    transcript_snapshot = current_snapshot;
+                    if let Ok((has_unreceived_cell, updated_size)) = transcript_result {
+                        if !has_unreceived_cell {
+                            clear_in(&directory);
+                            return true;
+                        }
+                        let updated_state = ReceiptState::Deferred {
+                            transcript_path: current_transcript_path,
                             turn_id,
                             transcript_size: Some(updated_size),
-                        },
-                    );
+                        };
+                        if let Err(error) = write_state_if_changed(&directory, &updated_state) {
+                            tracing::warn!(
+                                event = "agent.bg_auto.receipt_state_write_failed",
+                                path = %directory.display(),
+                                error = %error,
+                            );
+                        }
+                    }
                 }
             }
-            None => {}
+            None => {
+                transcript_path = None;
+                transcript_identity = None;
+                transcript_snapshot = None;
+            }
         }
         if Instant::now() >= deadline {
             return finish_wait(&directory);
@@ -213,7 +245,18 @@ fn wait_in_with_options(
             before_wait();
         }
         match events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            Ok(_) => {}
+            Ok(Ok(event)) => {
+                force_read_transcript =
+                    event_forces_transcript_read(&event, transcript_path.as_deref());
+            }
+            Ok(Err(error)) => {
+                tracing::warn!(
+                    event = "agent.bg_auto.receipt_watch_failed",
+                    path = %directory.display(),
+                    error = %error,
+                );
+                force_read_transcript = true;
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return finish_wait(&directory);
             }
@@ -418,6 +461,7 @@ mod tests {
         ready_receiver
             .recv_timeout(Duration::from_secs(5))
             .expect("receipt watcher should start before transcript changes");
+        fs::remove_file(&transcript_path).expect("transcript should be removed before recreation");
         fs::write(
             &transcript_path,
             indoc! {r#"

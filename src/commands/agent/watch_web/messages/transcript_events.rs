@@ -90,11 +90,23 @@ mod tests {
     use crate::commands::agent::types::Session;
 
     use super::super::file_events::{
-        FileEventCallback, forward_matching_file_event, watch_file_events_with,
+        FileEventCallback, FileEventWatcher, forward_matching_file_event, watch_file_events_with,
     };
     use crate::commands::agent::watch_web::messages::routes::{
         RouteLoaders, routes_with_proposals_and_peer_out_messages,
     };
+
+    struct FakeFileWatcher;
+
+    impl FileEventWatcher for FakeFileWatcher {
+        fn watch(
+            &mut self,
+            _path: &std::path::Path,
+            _mode: notify::RecursiveMode,
+        ) -> notify::Result<()> {
+            Ok(())
+        }
+    }
 
     #[test]
     fn transcript_watcher_forwards_rescan_events_without_paths() {
@@ -128,13 +140,10 @@ mod tests {
         )
         .with_transcript_event_stream(move |path: PathBuf| {
             let callback_slot = Arc::clone(&callback_slot);
-            Ok(Box::pin(watch_file_events_with(
-                path,
-                move |_, callback| {
-                    *callback_slot.lock().unwrap() = Some(callback);
-                    Ok(())
-                },
-            )?))
+            Ok(Box::pin(watch_file_events_with(path, move |callback| {
+                *callback_slot.lock().unwrap() = Some(callback);
+                Ok(FakeFileWatcher)
+            })?))
         });
         let session: Session = serde_json::from_value(json!({
             "session_id": "fixture-session",

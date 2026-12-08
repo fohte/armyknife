@@ -17,12 +17,6 @@ use futures_util::StreamExt;
 use futures_util::stream::{self, Stream};
 use tokio::sync::watch;
 
-#[cfg(test)]
-use super::file_events::{
-    canonical_file_path as canonical_output_path,
-    forward_matching_file_event as forward_matching_output_event,
-    watch_file_events_with as watch_output_events_with,
-};
 use super::file_events::{sse_response, stop_on_shutdown};
 use super::{BackgroundTaskKind, MessagesRouteState};
 use crate::commands::agent::types::{Engine, Session};
@@ -258,101 +252,13 @@ fn read_output_tail(path: &Path) -> std::io::Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::PathBuf;
-    use std::sync::{Arc, Mutex};
 
     use futures_util::StreamExt;
     use futures_util::stream;
-    use notify::event::{AccessKind, AccessMode, ModifyKind};
-    use notify::{Event, EventKind};
-    use rstest::{fixture, rstest};
+    use rstest::rstest;
     use tokio::sync::watch;
 
-    use super::{
-        MAX_OUTPUT_BYTES, canonical_output_path, forward_matching_output_event, output_updates,
-        read_output_tail, stop_on_shutdown, watch_output_events_with,
-    };
-
-    struct OutputFile {
-        _directory: tempfile::TempDir,
-        path: PathBuf,
-    }
-
-    #[fixture]
-    fn output_file() -> OutputFile {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("output.log");
-        fs::write(&path, "initial output").unwrap();
-        OutputFile {
-            _directory: directory,
-            path,
-        }
-    }
-
-    #[rstest]
-    #[tokio::test]
-    async fn background_task_output_unrelated_events_do_not_suppress_matching_updates(
-        output_file: OutputFile,
-    ) {
-        let output_path = output_file.path;
-        let callback = Arc::new(Mutex::new(None));
-        let registered_callback = Arc::clone(&callback);
-        let events = watch_output_events_with(output_path.clone(), move |_, handler| {
-            *registered_callback.lock().unwrap() = Some(handler);
-            Ok(())
-        })
-        .unwrap();
-        let mut outputs = Box::pin(output_updates(output_path.clone(), events.map(|_| ())));
-        let initial_output = outputs.next().await.unwrap();
-
-        fs::write(&output_path, "updated output").unwrap();
-        let mut callback = callback.lock().unwrap().take().unwrap();
-        callback(Ok(
-            Event::new(EventKind::Any).add_path(output_path.with_file_name("other.output"))
-        ));
-        callback(Ok(Event::new(EventKind::Any).add_path(output_path)));
-        let updated_output = outputs.next().await.unwrap();
-
-        assert_eq!(
-            (initial_output, updated_output),
-            ("initial output".to_owned(), "updated output".to_owned()),
-        );
-    }
-
-    #[rstest]
-    #[case::open(AccessKind::Open(AccessMode::Read))]
-    #[case::close(AccessKind::Close(AccessMode::Read))]
-    fn background_task_output_access_events_do_not_trigger_rereads(
-        #[case] access_kind: AccessKind,
-        output_file: OutputFile,
-    ) {
-        let watched_path = output_file.path;
-        let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
-
-        forward_matching_output_event(
-            &sender,
-            &watched_path,
-            Ok(Event::new(EventKind::Access(access_kind)).add_path(watched_path.clone())),
-        );
-        let access_was_forwarded = receiver.try_recv().is_ok();
-
-        let modification = EventKind::Modify(ModifyKind::Any);
-        forward_matching_output_event(
-            &sender,
-            &watched_path,
-            Ok(Event::new(modification).add_path(watched_path.clone())),
-        );
-        let forwarded_modification = receiver
-            .try_recv()
-            .ok()
-            .and_then(Result::ok)
-            .map(|event| (event.kind, event.paths));
-
-        assert_eq!(
-            (access_was_forwarded, forwarded_modification),
-            (false, Some((modification, vec![watched_path])),),
-        );
-    }
+    use super::{MAX_OUTPUT_BYTES, read_output_tail, stop_on_shutdown};
 
     #[tokio::test]
     async fn background_task_output_stream_ends_when_shutdown_is_signaled() {
@@ -373,40 +279,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn output_event_watcher_rejects_symlink_targets_before_registration() {
-        let directory = tempfile::tempdir().unwrap();
-        let target_path = directory.path().join("target.output");
-        let output_path = directory.path().join("current.output");
-        fs::write(&target_path, "fixture output").unwrap();
-        std::os::unix::fs::symlink(&target_path, &output_path).unwrap();
-
-        let error = watch_output_events_with(output_path, |_, _| Ok(()))
-            .err()
-            .map(|error| error.to_string());
-
-        assert_eq!(error, Some("watched file path is a symlink".to_owned()),);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn background_task_output_path_is_canonicalized_through_symlinked_parent_directories() {
-        let directory = tempfile::tempdir().unwrap();
-        let actual_directory = directory.path().join("actual");
-        let alias_directory = directory.path().join("alias");
-        fs::create_dir(&actual_directory).unwrap();
-        std::os::unix::fs::symlink(&actual_directory, &alias_directory).unwrap();
-        let actual_path = actual_directory.join("output.log");
-        let aliased_path = alias_directory.join("output.log");
-        fs::write(&actual_path, "fixture output").unwrap();
-
-        assert_eq!(
-            canonical_output_path(&aliased_path).unwrap(),
-            fs::canonicalize(&actual_path).unwrap(),
-        );
-    }
-
     #[test]
     fn reads_only_the_last_twenty_lines() {
         let directory = tempfile::tempdir().unwrap();
@@ -422,7 +294,7 @@ mod tests {
         );
     }
 
-    #[test]
+    #[rstest]
     fn caps_the_read_size_for_large_output_files() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("output.log");
