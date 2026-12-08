@@ -334,7 +334,7 @@ fn load_usage_response(
     let stored_usage = read_store.usage_snapshots()?;
     let stored_quotas = read_store.engine_quotas()?;
     let mut codex_quota_cache = recover_codex_quota_cache(codex_quota_cache);
-    codex_quota_cache.read_rollouts_if_pending(codex_home, codex::read_latest_quota_from)?;
+    codex_quota_cache.read_rollouts_if_pending(codex_home, codex::read_latest_quota_from);
     let mut transcript_cache = recover_transcript_cache(transcript_cache);
     Ok(usage_response(
         sessions,
@@ -390,24 +390,23 @@ impl CodexQuotaCache {
         &mut self,
         codex_home: Option<&Path>,
         read: impl FnOnce(&Path) -> anyhow::Result<Option<EngineQuota>>,
-    ) -> anyhow::Result<()> {
+    ) {
         let Some(codex_home) = codex_home else {
             self.rollout_scan_pending = false;
-            return Ok(());
+            return;
         };
         if !self.rollout_scan_pending {
-            return Ok(());
+            return;
         }
 
         match read(codex_home) {
             Ok(quota) => {
                 self.update(quota);
                 self.rollout_scan_pending = false;
-                Ok(())
             }
             Err(error) => {
                 self.rollout_scan_pending = true;
-                Err(error)
+                tracing::warn!(%error, "failed to scan Codex rollouts; retrying on next usage refresh");
             }
         }
     }
@@ -527,12 +526,11 @@ mod tests {
     fn retries_a_failed_rollout_scan_on_the_next_update() {
         let mut attempts = 0;
         let mut cache = CodexQuotaCache::default();
-        let first_attempt = cache
-            .read_rollouts_if_pending(Some(Path::new("/fixture-codex-home")), |_| {
-                attempts += 1;
-                anyhow::bail!("fixture scan failure");
-            })
-            .map_err(|error| error.to_string());
+        cache.read_rollouts_if_pending(Some(Path::new("/fixture-codex-home")), |_| {
+            attempts += 1;
+            anyhow::bail!("fixture scan failure");
+        });
+        let pending_after_failure = cache.rollout_scan_pending;
         let quota = EngineQuota {
             engine: Engine::Codex,
             rate_limits: RateLimits::default(),
@@ -540,28 +538,19 @@ mod tests {
                 .unwrap()
                 .to_utc(),
         };
-        let retry = cache
-            .read_rollouts_if_pending(Some(Path::new("/fixture-codex-home")), |_| {
-                attempts += 1;
-                Ok(Some(quota.clone()))
-            })
-            .map_err(|error| error.to_string());
+        cache.read_rollouts_if_pending(Some(Path::new("/fixture-codex-home")), |_| {
+            attempts += 1;
+            Ok(Some(quota.clone()))
+        });
 
         assert_eq!(
             (
-                first_attempt,
-                retry,
                 attempts,
+                pending_after_failure,
                 cache.rollout_scan_pending,
                 cache.quota,
             ),
-            (
-                Err("fixture scan failure".to_owned()),
-                Ok(()),
-                2,
-                false,
-                Some(quota),
-            ),
+            (2, true, false, Some(quota),),
         );
     }
 
@@ -896,6 +885,8 @@ mod tests {
         let sessions = vec![codex_session("fixture-session", transcript_path.clone())];
         let mut transcript_cache = codex::TranscriptCache::default();
         let mut codex_quota_cache = CodexQuotaCache::default();
+        codex_quota_cache
+            .read_rollouts_if_pending(Some(Path::new("/fixture-codex-home")), |_| Ok(None));
         let _ = usage_response(
             sessions.clone(),
             Vec::new(),
@@ -915,39 +906,30 @@ mod tests {
                 .as_bytes(),
             )
             .expect("new transcript records should be appended");
+        codex_quota_cache.rollout_scan_pending = true;
+        codex_quota_cache.read_rollouts_if_pending(Some(Path::new("/fixture-codex-home")), |_| {
+            anyhow::bail!("fixture scan failure")
+        });
 
         assert_eq!(
-            usage_response(
-                sessions,
-                Vec::new(),
-                Vec::new(),
-                &mut transcript_cache,
-                &mut codex_quota_cache,
+            (
+                usage_response(
+                    sessions,
+                    Vec::new(),
+                    Vec::new(),
+                    &mut transcript_cache,
+                    &mut codex_quota_cache,
+                ),
+                codex_quota_cache.rollout_scan_pending,
             ),
-            UsageResponse {
-                sessions: vec![SessionUsage {
-                    session_id: "fixture-session".to_owned(),
-                    engine: Engine::Codex,
-                    model: None,
-                    effort: None,
-                    context: None,
-                    rate_limits: RateLimits {
-                        five_hour: Some(RateLimitWindow {
-                            used_percentage: 44.0,
-                            resets_at: Some(1794844800),
-                            window_seconds: 18_000,
-                        }),
-                        seven_day: None,
-                    },
-                    version: None,
-                    observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T14:00:00Z")
-                        .unwrap()
-                        .to_utc(),
-                }],
-                quotas: EngineQuotas {
-                    claude: None,
-                    codex: Some(EngineQuota {
+            (
+                UsageResponse {
+                    sessions: vec![SessionUsage {
+                        session_id: "fixture-session".to_owned(),
                         engine: Engine::Codex,
+                        model: None,
+                        effort: None,
+                        context: None,
                         rate_limits: RateLimits {
                             five_hour: Some(RateLimitWindow {
                                 used_percentage: 44.0,
@@ -956,12 +938,33 @@ mod tests {
                             }),
                             seven_day: None,
                         },
-                        observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T13:00:00Z")
+                        version: None,
+                        observed_at: chrono::DateTime::parse_from_rfc3339("2026-11-16T14:00:00Z")
                             .unwrap()
                             .to_utc(),
-                    }),
+                    }],
+                    quotas: EngineQuotas {
+                        claude: None,
+                        codex: Some(EngineQuota {
+                            engine: Engine::Codex,
+                            rate_limits: RateLimits {
+                                five_hour: Some(RateLimitWindow {
+                                    used_percentage: 44.0,
+                                    resets_at: Some(1794844800),
+                                    window_seconds: 18_000,
+                                }),
+                                seven_day: None,
+                            },
+                            observed_at: chrono::DateTime::parse_from_rfc3339(
+                                "2026-11-16T13:00:00Z"
+                            )
+                            .unwrap()
+                            .to_utc(),
+                        }),
+                    },
                 },
-            },
+                true,
+            ),
         );
     }
 
