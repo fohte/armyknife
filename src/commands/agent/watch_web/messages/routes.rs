@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
@@ -11,7 +10,6 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use futures_util::Stream;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
@@ -22,7 +20,7 @@ use crate::commands::agent::store::{
 use crate::commands::agent::types::{Engine, Session};
 
 use super::cache::MessageCache;
-use super::{BackgroundTask, SkillSuggestion, background_task_outputs, question_preview};
+use super::{BackgroundTask, SkillSuggestion, question_preview};
 
 pub(super) type SessionLoader = Arc<dyn Fn(&str) -> Result<Option<Session>> + Send + Sync>;
 pub(super) type SessionListLoader = Arc<dyn Fn() -> Result<Vec<Session>> + Send + Sync>;
@@ -49,10 +47,8 @@ pub(super) type AgentFileLoader = Arc<dyn Fn(&str) -> Result<Vec<AgentFile>> + S
 pub(super) type AgentFileStorageRootLoader = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 pub(super) type BackgroundTaskLoader =
     Arc<dyn Fn(&str) -> Result<Vec<BackgroundTask>> + Send + Sync>;
-pub(in crate::commands::agent::watch_web) type BackgroundTaskOutputEventStream =
-    Pin<Box<dyn Stream<Item = notify::Result<notify::Event>> + Send>>;
-type BackgroundTaskOutputEventStreamFactory =
-    Arc<dyn Fn(PathBuf) -> Result<BackgroundTaskOutputEventStream> + Send + Sync>;
+type FileEventStreamFactory =
+    Arc<dyn Fn(PathBuf) -> Result<super::file_events::FileEventStream> + Send + Sync>;
 pub(super) type RepoIdentityLoader = Arc<dyn Fn(&Path) -> Option<(String, String)> + Send + Sync>;
 pub(super) type VibeConfigLoader = Arc<dyn Fn() -> crate::shared::config::Config + Send + Sync>;
 type SkillListingCache = Arc<Mutex<HashMap<String, CachedSkillListing>>>;
@@ -95,7 +91,8 @@ pub(in crate::commands::agent::watch_web) struct RouteLoaders {
     pub(super) agent_files: AgentFileLoader,
     pub(super) agent_file_storage_root: AgentFileStorageRootLoader,
     pub(super) background_tasks: BackgroundTaskLoader,
-    pub(super) background_task_output_event_stream: BackgroundTaskOutputEventStreamFactory,
+    pub(super) background_task_output_event_stream: FileEventStreamFactory,
+    pub(super) transcript_event_stream: FileEventStreamFactory,
     pub(super) shutdown_signal: Option<watch::Receiver<bool>>,
     session_list: SessionListLoader,
     skill_listing_cache: SkillListingCache,
@@ -120,11 +117,7 @@ impl RouteLoaders {
             load_peer_out_messages,
             mark_queued_prompts_resolved,
             load_proposals,
-            |path| {
-                Ok(Box::pin(background_task_outputs::watch_output_events(
-                    path,
-                )?))
-            },
+            |path| Ok(Box::pin(super::file_events::watch_file_events(path)?)),
         )
     }
 
@@ -136,7 +129,7 @@ impl RouteLoaders {
         + 'static,
         mark_queued_prompts_resolved: impl Fn(&str, &[i64]) -> Result<()> + Send + Sync + 'static,
         load_proposals: impl Fn(&str) -> Result<Vec<AgentProposal>> + Send + Sync + 'static,
-        create_event_stream: impl Fn(PathBuf) -> Result<BackgroundTaskOutputEventStream>
+        create_event_stream: impl Fn(PathBuf) -> Result<super::file_events::FileEventStream>
         + Send
         + Sync
         + 'static,
@@ -157,6 +150,9 @@ impl RouteLoaders {
             agent_file_storage_root: Arc::new(|| None),
             background_tasks: Arc::new(|_| Ok(Vec::new())),
             background_task_output_event_stream: Arc::new(create_event_stream),
+            transcript_event_stream: Arc::new(|path| {
+                Ok(Box::pin(super::file_events::watch_file_events(path)?))
+            }),
             shutdown_signal: None,
             session_list: Arc::new(|| Ok(Vec::new())),
             skill_listing_cache: Arc::new(Mutex::new(HashMap::new())),
@@ -258,6 +254,18 @@ impl RouteLoaders {
         self
     }
 
+    #[cfg(test)]
+    pub(in crate::commands::agent::watch_web) fn with_transcript_event_stream(
+        mut self,
+        create_event_stream: impl Fn(PathBuf) -> Result<super::file_events::FileEventStream>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.transcript_event_stream = Arc::new(create_event_stream);
+        self
+    }
+
     pub(in crate::commands::agent::watch_web) fn with_session_list_loader(
         mut self,
         load_sessions: impl Fn() -> Result<Vec<Session>> + Send + Sync + 'static,
@@ -344,11 +352,15 @@ pub(in crate::commands::agent::watch_web) fn routes_with_proposals_and_peer_out_
     Router::new()
         .route(
             "/sessions/{id}/background-tasks/{task_id}/output/events",
-            get(background_task_outputs::get_background_task_output_events),
+            get(super::background_task_outputs::get_background_task_output_events),
         )
         .route(
             "/sessions/{id}/messages",
             get(super::messages_api::get_messages),
+        )
+        .route(
+            "/sessions/{id}/messages/events",
+            get(super::transcript_events::get_transcript_events),
         )
         .route("/skill-suggestions", get(get_skill_suggestions))
         .with_state((
