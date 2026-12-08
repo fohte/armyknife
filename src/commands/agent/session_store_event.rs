@@ -1,4 +1,12 @@
+use notify::RecursiveMode;
 use std::path::Path;
+
+pub(super) fn register_session_store_directory_watch(
+    directory: &Path,
+    register: impl FnOnce(&Path, RecursiveMode) -> notify::Result<()>,
+) -> notify::Result<()> {
+    register(directory, RecursiveMode::Recursive)
+}
 
 pub(super) fn is_session_store_change(event: &notify::Event) -> bool {
     if event.need_rescan() {
@@ -17,10 +25,10 @@ pub(super) fn is_session_store_change(event: &notify::Event) -> bool {
         ) => event.paths.iter().any(|path| is_database_file(path)),
         notify::EventKind::Create(
             notify::event::CreateKind::File | notify::event::CreateKind::Any,
-        ) => event
-            .paths
-            .iter()
-            .any(|path| path.file_name().and_then(|name| name.to_str()) == Some("sessions.db")),
+        )
+        | notify::EventKind::Remove(
+            notify::event::RemoveKind::File | notify::event::RemoveKind::Any,
+        ) => event.paths.iter().any(|path| is_database_file(path)),
         _ => false,
     }
 }
@@ -31,6 +39,23 @@ mod tests {
     use notify::event::Flag;
     use rstest::rstest;
     use std::path::PathBuf;
+
+    #[test]
+    fn recursively_registers_the_session_directory_for_recreated_database_files() {
+        let directory = Path::new("/fixture-store");
+        let mut registration = None;
+
+        register_session_store_directory_watch(directory, |path, mode| {
+            registration = Some((path.to_path_buf(), mode));
+            Ok(())
+        })
+        .expect("session store directory should be registered");
+
+        assert_eq!(
+            registration,
+            Some((directory.to_path_buf(), RecursiveMode::Recursive)),
+        );
+    }
 
     #[rstest]
     #[case::database_data(
@@ -62,20 +87,20 @@ mod tests {
         notify::EventKind::Create(notify::event::CreateKind::Any),
         true
     )]
-    #[case::wal_create_ignored(
+    #[case::wal_create(
         "/sessions/sessions.db-wal",
         notify::EventKind::Create(notify::event::CreateKind::File),
-        false
+        true
     )]
-    #[case::wal_remove_ignored(
+    #[case::wal_remove(
         "/sessions/sessions.db-wal",
         notify::EventKind::Remove(notify::event::RemoveKind::File),
-        false
+        true
     )]
-    #[case::database_remove_ignored(
+    #[case::database_remove(
         "/sessions/sessions.db",
         notify::EventKind::Remove(notify::event::RemoveKind::File),
-        false
+        true
     )]
     #[case::shared_memory_ignored(
         "/sessions/sessions.db-shm",

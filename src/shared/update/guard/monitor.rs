@@ -30,7 +30,7 @@ use analysis::{
     merge_previous_errors, observations, process_matches_run,
 };
 use rollback::{failure_reason_label, rollback};
-use watcher::{journal_watcher, refresh_journal_watch};
+use watcher::{journal_watcher, refresh_journal_watch, refresh_target_file_watches};
 
 const HUNG_COMMAND_TIMEOUT_MS: u128 = 30 * 60 * 1_000;
 
@@ -107,6 +107,11 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
     let (sender, receiver) = mpsc::channel();
     let mut watcher = journal_watcher(state_dir, &location.executable, sender.clone())?;
     let journal_path = state_dir.join("run-journal.jsonl");
+    let target_paths = [
+        journal_path.clone(),
+        state_dir.join(super::GUARD_FILE),
+        location.executable.clone(),
+    ];
     let mut watched_journal_identity = None;
     let mut watched_pids = HashSet::new();
     let mut exited_runs = HashSet::new();
@@ -114,6 +119,7 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
     let mut process_exit_warning_reported = false;
     'guard: loop {
         refresh_journal_watch(&mut watcher, &journal_path, &mut watched_journal_identity)?;
+        refresh_target_file_watches(&mut watcher, &target_paths)?;
         let Some(mut current) = with_lock(state_dir, || read_state(state_dir))? else {
             return Ok(());
         };

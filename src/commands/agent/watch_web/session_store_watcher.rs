@@ -1,9 +1,11 @@
 use std::path::Path;
 
-use notify::{RecursiveMode, Watcher};
+use notify::Watcher;
 use tokio::sync::broadcast;
 
-use crate::commands::agent::session_store_event::is_session_store_change;
+use crate::commands::agent::session_store_event::{
+    is_session_store_change, register_session_store_directory_watch,
+};
 
 pub(super) struct SessionStoreWatcher {
     _watcher: notify::RecommendedWatcher,
@@ -18,7 +20,9 @@ impl SessionStoreWatcher {
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
                 forward_session_store_event(event, &event_sender);
             })?;
-        watcher.watch(sessions_dir, RecursiveMode::NonRecursive)?;
+        register_session_store_directory_watch(sessions_dir, |path, mode| {
+            watcher.watch(path, mode)
+        })?;
 
         Ok(Self {
             _watcher: watcher,

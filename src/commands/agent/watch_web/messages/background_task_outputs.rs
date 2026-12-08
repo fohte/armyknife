@@ -148,16 +148,16 @@ type OutputEventCallback = Box<dyn FnMut(notify::Result<notify::Event>) + Send +
 pub(super) fn watch_output_events(
     path: PathBuf,
 ) -> Result<impl Stream<Item = notify::Result<notify::Event>> + Send> {
-    watch_output_events_with(path, move |parent, callback| {
+    watch_output_events_with(path, move |parent, mode, callback| {
         let mut watcher: RecommendedWatcher = notify::recommended_watcher(callback)?;
-        watcher.watch(&parent, RecursiveMode::NonRecursive)?;
+        watcher.watch(&parent, mode)?;
         Ok(watcher)
     })
 }
 
 fn watch_output_events_with<W>(
     path: PathBuf,
-    register: impl FnOnce(PathBuf, OutputEventCallback) -> Result<W> + Send + 'static,
+    register: impl FnOnce(PathBuf, RecursiveMode, OutputEventCallback) -> Result<W> + Send + 'static,
 ) -> Result<impl Stream<Item = notify::Result<notify::Event>> + Send>
 where
     W: Send + 'static,
@@ -171,7 +171,7 @@ where
     let callback: OutputEventCallback = Box::new(move |event| {
         forward_matching_output_event(&sender, &watched_path, event);
     });
-    let watcher = register(parent, callback)?;
+    let watcher = register(parent, RecursiveMode::Recursive, callback)?;
 
     Ok(stream::unfold(
         (receiver, watcher),
@@ -418,7 +418,8 @@ mod tests {
         let output_path = output_file.path;
         let callback = Arc::new(Mutex::new(None));
         let registered_callback = Arc::clone(&callback);
-        let events = watch_output_events_with(output_path.clone(), move |_, handler| {
+        let events = watch_output_events_with(output_path.clone(), move |_, mode, handler| {
+            assert_eq!(mode, RecursiveMode::Recursive);
             *registered_callback.lock().unwrap() = Some(handler);
             Ok(())
         })
@@ -431,13 +432,46 @@ mod tests {
         callback(Ok(
             Event::new(EventKind::Any).add_path(output_path.with_file_name("other.output"))
         ));
-        callback(Ok(Event::new(EventKind::Any).add_path(output_path)));
+        callback(Ok(Event::new(EventKind::Modify(ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(output_path)));
         let updated_output = outputs.next().await.unwrap();
 
         assert_eq!(
             (initial_output, updated_output),
             ("initial output".to_owned(), "updated output".to_owned()),
         );
+    }
+
+    #[tokio::test]
+    async fn output_watch_accepts_creation_and_writes_after_starting_with_a_missing_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let output_path = directory.path().join("output.log");
+        let expected_parent = fs::canonicalize(directory.path()).unwrap();
+        let callback = Arc::new(Mutex::new(None));
+        let registered_callback = Arc::clone(&callback);
+        let events = watch_output_events_with(output_path.clone(), move |parent, mode, handler| {
+            assert_eq!((parent, mode), (expected_parent, RecursiveMode::Recursive),);
+            *registered_callback.lock().unwrap() = Some(handler);
+            Ok(())
+        })
+        .unwrap();
+        let mut events = Box::pin(events);
+        let created = Event::new(EventKind::Create(notify::event::CreateKind::File))
+            .add_path(output_path.clone());
+        let written = Event::new(EventKind::Modify(ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(output_path.clone());
+        fs::write(&output_path, "fixture output").unwrap();
+        let mut callback = callback.lock().unwrap().take().unwrap();
+        callback(Ok(created.clone()));
+        let received_create = events.next().await.unwrap().unwrap();
+        callback(Ok(written.clone()));
+        let received_write = events.next().await.unwrap().unwrap();
+
+        assert_eq!((received_create, received_write), (created, written));
     }
 
     #[rstest]
@@ -475,6 +509,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn forwards_kqueue_create_and_data_events_for_an_output_created_after_watch_setup() {
+        let directory = tempfile::tempdir().unwrap();
+        let watched_path = directory.path().join("output.log");
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
+        let created = Event::new(EventKind::Create(notify::event::CreateKind::File))
+            .add_path(watched_path.clone());
+        let written = Event::new(EventKind::Modify(ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(watched_path.clone());
+
+        forward_matching_output_event(&sender, &watched_path, Ok(created.clone()));
+        let received_create = receiver.try_recv().ok().and_then(Result::ok);
+        forward_matching_output_event(&sender, &watched_path, Ok(written.clone()));
+        let received_write = receiver.try_recv().ok().and_then(Result::ok);
+
+        assert_eq!(
+            (received_create, received_write),
+            (Some(created), Some(written)),
+        );
+    }
+
     #[tokio::test]
     async fn background_task_output_stream_ends_when_shutdown_is_signaled() {
         let (shutdown_sender, shutdown_receiver) = watch::channel(false);
@@ -503,7 +560,7 @@ mod tests {
         fs::write(&target_path, "fixture output").unwrap();
         std::os::unix::fs::symlink(&target_path, &output_path).unwrap();
 
-        let error = watch_output_events_with(output_path, |_, _| Ok(()))
+        let error = watch_output_events_with(output_path, |_, _, _| Ok(()))
             .err()
             .map(|error| error.to_string());
 

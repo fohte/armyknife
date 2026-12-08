@@ -38,6 +38,14 @@ pub(super) fn journal_watcher(
     {
         watcher.watch(parent, RecursiveMode::NonRecursive)?;
     }
+    refresh_target_file_watches(
+        &mut watcher,
+        &[
+            state_dir.join("run-journal.jsonl"),
+            state_dir.join(super::super::GUARD_FILE),
+            installed_executable.to_owned(),
+        ],
+    )?;
     Ok(watcher)
 }
 
@@ -56,6 +64,11 @@ fn watched_paths_with_canonical_parents(
         let canonical_path = canonical_parent.join(file_name);
         if !watched_paths.contains(&canonical_path) {
             watched_paths.push(canonical_path);
+        }
+        for directory in [parent, canonical_parent.as_path()] {
+            if !watched_paths.contains(&directory.to_path_buf()) {
+                watched_paths.push(directory.to_path_buf());
+            }
         }
     }
     watched_paths
@@ -87,22 +100,97 @@ pub(super) fn refresh_journal_watch(
     };
     if identity != *watched_identity {
         if identity.is_some() {
-            watcher.watch(journal_path, RecursiveMode::NonRecursive)?;
+            match watcher.watch(journal_path, RecursiveMode::NonRecursive) {
+                Ok(()) => {}
+                Err(error) if matches!(error.kind, notify::ErrorKind::PathNotFound) => {
+                    *watched_identity = None;
+                    return Ok(());
+                }
+                Err(error) => return Err(error).context("failed to watch the run journal"),
+            }
         }
         *watched_identity = identity;
     }
     Ok(())
 }
 
+pub(super) fn refresh_target_file_watches(
+    watcher: &mut RecommendedWatcher,
+    paths: &[PathBuf],
+) -> Result<()> {
+    refresh_target_file_watches_with(
+        paths,
+        |path| fs::metadata(path).map(|metadata| metadata.is_file()),
+        |path| watcher.watch(path, RecursiveMode::NonRecursive),
+    )
+}
+
+fn refresh_target_file_watches_with(
+    paths: &[PathBuf],
+    target_is_file: impl Fn(&Path) -> io::Result<bool>,
+    mut register: impl FnMut(&Path) -> notify::Result<()>,
+) -> Result<()> {
+    for path in paths {
+        match target_is_file(path) {
+            Ok(true) => {
+                if let Err(error) = register(path)
+                    && !matches!(error.kind, notify::ErrorKind::PathNotFound)
+                {
+                    return Err(error).with_context(|| {
+                        format!("failed to watch target file {}", path.display())
+                    });
+                }
+            }
+            Ok(false) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).context("failed to inspect a watched target file"),
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::path::{Path, PathBuf};
 
     use notify::EventKind;
     use notify::event::{AccessKind, AccessMode, DataChange, ModifyKind};
     use rstest::rstest;
 
-    use super::{should_wake_for_event, watched_paths_with_canonical_parents};
+    use super::{
+        refresh_target_file_watches_with, should_wake_for_event,
+        watched_paths_with_canonical_parents,
+    };
+
+    #[test]
+    fn retries_target_registration_after_a_directory_event_finds_a_recreated_file() {
+        let path = PathBuf::from("/state/update-guard.json");
+        let exists = Cell::new(false);
+        let mut registrations = Vec::new();
+
+        refresh_target_file_watches_with(
+            std::slice::from_ref(&path),
+            |_| Ok(exists.get()),
+            |path| {
+                registrations.push(path.to_path_buf());
+                Ok(())
+            },
+        )
+        .expect("missing target should be skipped while its parent is watched");
+        exists.set(true);
+        refresh_target_file_watches_with(
+            std::slice::from_ref(&path),
+            |_| Ok(exists.get()),
+            |path| {
+                registrations.push(path.to_path_buf());
+                Ok(())
+            },
+        )
+        .expect("recreated target should be watched after the parent event");
+
+        assert_eq!(registrations, vec![path]);
+    }
 
     #[test]
     fn watches_paths_resolved_through_symlinked_parent_directories() {
@@ -122,13 +210,19 @@ mod tests {
                 PathBuf::from("/alias/state/run-journal.jsonl"),
                 PathBuf::from("/alias/install/a"),
                 PathBuf::from("/private/state/run-journal.jsonl"),
+                PathBuf::from("/alias/state"),
+                PathBuf::from("/private/state"),
                 PathBuf::from("/private/install/a"),
+                PathBuf::from("/alias/install"),
+                PathBuf::from("/private/install"),
             ],
         );
     }
 
     fn watched_paths() -> Vec<PathBuf> {
         [
+            "/state",
+            "/install",
             "/state/run-journal.jsonl",
             "/state/update-guard.json",
             "/install/a",
@@ -152,6 +246,16 @@ mod tests {
     #[case::installed_executable(
         EventKind::Modify(ModifyKind::Data(DataChange::Any)),
         "/install/a",
+        true
+    )]
+    #[case::state_directory_kqueue_data_change(
+        EventKind::Modify(ModifyKind::Data(DataChange::Any)),
+        "/state",
+        true
+    )]
+    #[case::install_directory_kqueue_data_change(
+        EventKind::Modify(ModifyKind::Data(DataChange::Any)),
+        "/install",
         true
     )]
     #[case::unrelated_file(

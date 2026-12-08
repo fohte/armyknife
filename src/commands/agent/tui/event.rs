@@ -1,7 +1,7 @@
 use crate::commands::agent::store;
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{RecommendedWatcher, Watcher};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -385,15 +385,24 @@ fn setup_file_watcher(tx: Sender<AppEvent>) -> Result<Option<RecommendedWatcher>
         std::fs::create_dir_all(&sessions_dir)?;
     }
 
-    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-        if let Ok(event) = res
-            && crate::commands::agent::session_store_event::is_session_store_change(&event)
-        {
-            let _ = tx.send(AppEvent::SessionStoreChanged);
-        }
-    })?;
+    let mut watcher =
+        notify::recommended_watcher(move |res: notify::Result<notify::Event>| match res {
+            Ok(event)
+                if crate::commands::agent::session_store_event::is_session_store_change(&event) =>
+            {
+                let _ = tx.send(AppEvent::SessionStoreChanged);
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(%error, "session store filesystem watcher reported an error");
+                let _ = tx.send(AppEvent::SessionStoreChanged);
+            }
+        })?;
 
-    watcher.watch(Path::new(&sessions_dir), RecursiveMode::NonRecursive)?;
+    crate::commands::agent::session_store_event::register_session_store_directory_watch(
+        Path::new(&sessions_dir),
+        |path, mode| watcher.watch(path, mode),
+    )?;
 
     Ok(Some(watcher))
 }

@@ -140,7 +140,9 @@ fn wait_in_with_options(
         })
     }) {
         Some(Ok(mut watcher)) => {
-            if let Err(error) = watcher.watch(&directory, RecursiveMode::NonRecursive) {
+            if let Err(error) = register_receipt_directory_watches(&directory, |path, mode| {
+                watcher.watch(path, mode)
+            }) {
                 tracing::warn!(
                     event = "agent.bg_auto.receipt_watch_failed",
                     path = %directory.display(),
@@ -162,12 +164,23 @@ fn wait_in_with_options(
     let mut watched_transcript_parent = None;
     let mut before_wait = Some(before_wait);
     loop {
+        if let Some(watcher) = watcher.as_mut()
+            && let Err(error) = register_receipt_directory_watches(&directory, |path, mode| {
+                watcher.watch(path, mode)
+            })
+        {
+            tracing::warn!(
+                event = "agent.bg_auto.receipt_watch_failed",
+                path = %directory.display(),
+                error = %error,
+            );
+        }
         let state = read_state(&directory);
         match state {
             Some(ReceiptState::Deferred {
                 transcript_path,
                 turn_id,
-                transcript_size,
+                ..
             }) => {
                 if let Some(parent) = transcript_path.parent()
                     && watched_transcript_parent.as_deref() != Some(parent)
@@ -183,12 +196,18 @@ fn wait_in_with_options(
                     }
                     watched_transcript_parent = Some(parent.to_path_buf());
                 }
-                let current_size = fs::metadata(&transcript_path).map(|metadata| metadata.len());
-                let transcript_changed = transcript_size.is_none()
-                    || current_size.is_ok_and(|size| Some(size) != transcript_size);
-                if transcript_changed
-                    && let Ok((has_unreceived_cell, updated_size)) =
-                        transcript_state(&transcript_path, &turn_id)
+                if let Some(watcher) = watcher.as_mut()
+                    && let Err(error) = watcher.watch(&transcript_path, RecursiveMode::NonRecursive)
+                    && !matches!(error.kind, notify::ErrorKind::PathNotFound)
+                {
+                    tracing::warn!(
+                        event = "agent.bg_auto.transcript_watch_failed",
+                        path = %transcript_path.display(),
+                        error = %error,
+                    );
+                }
+                if let Ok((has_unreceived_cell, updated_size)) =
+                    transcript_state(&transcript_path, &turn_id)
                 {
                     if !has_unreceived_cell {
                         clear_in(&directory);
@@ -222,6 +241,23 @@ fn wait_in_with_options(
             }
         }
     }
+}
+
+fn register_receipt_directory_watches(
+    directory: &Path,
+    mut register: impl FnMut(&Path, RecursiveMode) -> notify::Result<()>,
+) -> notify::Result<()> {
+    if let Some(parent) = directory.parent() {
+        register(parent, RecursiveMode::NonRecursive)?;
+    }
+    if directory.is_dir() {
+        match register(directory, RecursiveMode::Recursive) {
+            Ok(()) => {}
+            Err(error) if matches!(error.kind, notify::ErrorKind::PathNotFound) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 fn finish_wait(directory: &Path) -> bool {
@@ -311,6 +347,28 @@ mod tests {
     use rstest::{fixture, rstest};
 
     use super::*;
+
+    #[test]
+    fn watches_receipt_parent_and_recursively_tracks_recreated_receipt_files() {
+        let root = tempfile::tempdir().expect("receipt root should be created");
+        let directory = root.path().join("key");
+        fs::create_dir(&directory).expect("receipt directory should be created");
+        let mut registrations = Vec::new();
+
+        register_receipt_directory_watches(&directory, |path, mode| {
+            registrations.push((path.to_path_buf(), mode));
+            Ok(())
+        })
+        .expect("receipt paths should be registered");
+
+        assert_eq!(
+            registrations,
+            vec![
+                (root.path().to_path_buf(), RecursiveMode::NonRecursive),
+                (directory, RecursiveMode::Recursive),
+            ],
+        );
+    }
 
     #[fixture]
     fn receipt_root() -> (tempfile::TempDir, PathBuf) {
@@ -418,6 +476,7 @@ mod tests {
         ready_receiver
             .recv_timeout(Duration::from_secs(5))
             .expect("receipt watcher should start before transcript changes");
+        fs::remove_file(&transcript_path).expect("transcript should be removed before recreation");
         fs::write(
             &transcript_path,
             indoc! {r#"
