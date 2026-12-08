@@ -6,7 +6,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
 use anyhow::{Context, Result, anyhow};
-use chrono::DateTime;
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use super::model::{ContextUsage, EngineQuota, RateLimitWindow, RateLimits};
