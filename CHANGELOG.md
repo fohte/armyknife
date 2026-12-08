@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1133](https://github.com/fohte/armyknife/compare/v0.1.1132...v0.1.1133) (2026-12-08)
+
+
+### Dependencies
+
+* update dependency tailwind-merge to v3.7.2 ([#2756](https://github.com/fohte/armyknife/issues/2756)) ([01fb66a](https://github.com/fohte/armyknife/commit/01fb66adec8f89f605c2ff7dd807385b9a0e3543))
+
 ## [0.1.1132](https://github.com/fohte/armyknife/compare/v0.1.1131...v0.1.1132) (2026-12-08)
 
 
