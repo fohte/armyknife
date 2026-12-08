@@ -36,7 +36,7 @@ impl LiveUsageSource {
             store,
             transcript_cache: Arc::default(),
             codex_home,
-            codex_quota_cache: Arc::new(Mutex::new(CodexQuotaCache::new())),
+            codex_quota_cache: Arc::new(Mutex::new(CodexQuotaCache::default())),
         }
     }
 }
@@ -329,15 +329,12 @@ fn load_usage_response(
     codex_quota_cache: &Mutex<CodexQuotaCache>,
     rescan_codex_rollouts: bool,
 ) -> anyhow::Result<UsageResponse> {
+    recover_codex_quota_cache(codex_quota_cache).rollout_scan_pending |= rescan_codex_rollouts;
     let sessions = read_store.list_all_sessions()?;
     let stored_usage = read_store.usage_snapshots()?;
     let stored_quotas = read_store.engine_quotas()?;
     let mut codex_quota_cache = recover_codex_quota_cache(codex_quota_cache);
-    codex_quota_cache.read_rollouts_if_requested(
-        codex_home,
-        rescan_codex_rollouts,
-        codex::read_latest_quota_from,
-    )?;
+    codex_quota_cache.read_rollouts_if_pending(codex_home, codex::read_latest_quota_from)?;
     let mut transcript_cache = recover_transcript_cache(transcript_cache);
     Ok(usage_response(
         sessions,
@@ -362,20 +359,21 @@ fn recover_codex_quota_cache(
     }
 }
 
-#[derive(Default)]
 struct CodexQuotaCache {
     quota: Option<EngineQuota>,
     rollout_scan_pending: bool,
 }
 
-impl CodexQuotaCache {
-    fn new() -> Self {
+impl Default for CodexQuotaCache {
+    fn default() -> Self {
         Self {
             quota: None,
             rollout_scan_pending: true,
         }
     }
+}
 
+impl CodexQuotaCache {
     fn update(&mut self, quota: Option<EngineQuota>) {
         if let Some(quota) = quota
             && self
@@ -387,17 +385,17 @@ impl CodexQuotaCache {
         }
     }
 
-    fn read_rollouts_if_requested(
+    // Store-linked transcripts cover ordinary updates; reconnects rescan to include external Codex use.
+    fn read_rollouts_if_pending(
         &mut self,
         codex_home: Option<&Path>,
-        requested: bool,
         read: impl FnOnce(&Path) -> anyhow::Result<Option<EngineQuota>>,
     ) -> anyhow::Result<()> {
         let Some(codex_home) = codex_home else {
             self.rollout_scan_pending = false;
             return Ok(());
         };
-        if !requested && !self.rollout_scan_pending {
+        if !self.rollout_scan_pending {
             return Ok(());
         }
 
@@ -462,8 +460,7 @@ fn usage_response(
         let usage = match session.engine {
             Engine::Claude => usage_by_session.remove(&session.session_id),
             Engine::Codex => session.transcript_path.as_deref().and_then(|path| {
-                let (usage, quota) =
-                    transcript_cache.read_transcript_with_quota(path, &session.session_id);
+                let (usage, quota) = transcript_cache.read_transcript(path, &session.session_id);
                 codex_quota_cache.update(quota);
                 usage
             }),
@@ -529,9 +526,9 @@ mod tests {
     #[test]
     fn retries_a_failed_rollout_scan_on_the_next_update() {
         let mut attempts = 0;
-        let mut cache = CodexQuotaCache::new();
+        let mut cache = CodexQuotaCache::default();
         let first_attempt = cache
-            .read_rollouts_if_requested(Some(Path::new("/fixture-codex-home")), false, |_| {
+            .read_rollouts_if_pending(Some(Path::new("/fixture-codex-home")), |_| {
                 attempts += 1;
                 anyhow::bail!("fixture scan failure");
             })
@@ -544,7 +541,7 @@ mod tests {
                 .to_utc(),
         };
         let retry = cache
-            .read_rollouts_if_requested(Some(Path::new("/fixture-codex-home")), false, |_| {
+            .read_rollouts_if_pending(Some(Path::new("/fixture-codex-home")), |_| {
                 attempts += 1;
                 Ok(Some(quota.clone()))
             })
@@ -568,7 +565,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn rescans_rollouts_on_first_connection_and_reconnection() {
         let (load_sender, mut load_receiver) = tokio::sync::mpsc::unbounded_channel();
         let (event_sender, event_receiver) = broadcast::channel(1);
@@ -649,7 +646,7 @@ mod tests {
         .join();
         let was_poisoned = cache.is_poisoned();
         let mut recovered = recover_transcript_cache(&cache);
-        let actual = recovered.read_transcript(&transcript, "fixture-session");
+        let actual = recovered.read_transcript(&transcript, "fixture-session").0;
 
         assert_eq!(
             (

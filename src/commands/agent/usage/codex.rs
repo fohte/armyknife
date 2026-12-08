@@ -430,7 +430,9 @@ mod tests {
             .expect("fixture rollout should be written");
 
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             Some(expected_transcript_usage("model-one", "low")),
         );
 
@@ -447,7 +449,9 @@ mod tests {
             .expect("fixture record should be appended");
 
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             Some(expected_transcript_usage("model-one", "high")),
         );
     }
@@ -472,7 +476,9 @@ mod tests {
             .expect("fixture record should be completed");
 
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             Some(expected_transcript_usage("model-one", "high")),
         );
     }
@@ -486,7 +492,9 @@ mod tests {
         fs::write(&transcript, transcript_record("model-one", "low"))
             .expect("fixture rollout should be written");
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             Some(expected_transcript_usage("model-one", "low")),
         );
 
@@ -497,7 +505,9 @@ mod tests {
         fs::rename(&replacement, &transcript).expect("replacement rollout should take its place");
 
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             Some(expected_transcript_usage("model-two", "high")),
         );
     }
@@ -512,7 +522,9 @@ mod tests {
         fs::write(&transcript, format!("{long_record}{long_record}"))
             .expect("fixture rollout should be written");
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             Some(expected_transcript_usage("fixture-model-amber", "low")),
         );
 
@@ -520,7 +532,9 @@ mod tests {
             .expect("fixture rollout should be truncated");
 
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             Some(expected_transcript_usage("model-one", "high")),
         );
     }
@@ -545,7 +559,9 @@ mod tests {
         .expect("fixture rollout should be written");
 
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             Some(SessionUsage {
                 session_id: "fixture-session".to_owned(),
                 engine: Engine::Codex,
@@ -625,7 +641,9 @@ mod tests {
         });
 
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             expected,
         );
     }
@@ -650,7 +668,9 @@ mod tests {
             .expect("fixture rollout should be written");
 
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             Some(SessionUsage {
                 session_id: "fixture-session".to_owned(),
                 engine: Engine::Codex,

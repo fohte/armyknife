@@ -144,14 +144,6 @@ impl TranscriptCache {
         &mut self,
         path: &Path,
         session_id: &str,
-    ) -> Option<SessionUsage> {
-        self.read_transcript_with_quota(path, session_id).0
-    }
-
-    pub(crate) fn read_transcript_with_quota(
-        &mut self,
-        path: &Path,
-        session_id: &str,
     ) -> (Option<SessionUsage>, Option<EngineQuota>) {
         self.refresh_transcript(path);
         self.entries
