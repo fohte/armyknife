@@ -351,7 +351,7 @@ pub(in crate::commands::agent::watch_web) fn routes_with_proposals_and_peer_out_
     Router::new()
         .route(
             "/sessions/{id}/background-tasks/{task_id}/output/events",
-            get(background_task_outputs::get_background_task_output_events),
+            get(super::background_task_outputs::get_background_task_output_events),
         )
         .route(
             "/sessions/{id}/messages",

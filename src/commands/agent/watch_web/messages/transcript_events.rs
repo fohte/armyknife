@@ -21,6 +21,7 @@ pub(super) async fn get_transcript_events(
 ) -> Response {
     let shutdown_signal = loaders.shutdown_signal.clone();
     let create_event_stream = Arc::clone(&loaders.transcript_event_stream);
+    let log_session_id = session_id.clone();
     let result = tokio::task::spawn_blocking(
         move || -> Result<Option<(PathBuf, super::file_events::FileEventStream)>> {
             let Some(session) = load_session(&session_id)? else {
@@ -39,11 +40,11 @@ pub(super) async fn get_transcript_events(
         Ok(Ok(Some(watch))) => watch,
         Ok(Ok(None)) => return StatusCode::NOT_FOUND.into_response(),
         Ok(Err(error)) => {
-            tracing::warn!(%error, session_id, "failed to prepare transcript event stream");
+            tracing::warn!(%error, session_id = %log_session_id, "failed to prepare transcript event stream");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
         Err(error) => {
-            tracing::error!(%error, session_id, "transcript event stream worker failed");
+            tracing::error!(%error, session_id = %log_session_id, "transcript event stream worker failed");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
