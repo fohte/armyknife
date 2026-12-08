@@ -98,12 +98,14 @@ impl TranscriptUsage {
     }
 
     fn quota(&self) -> Option<EngineQuota> {
+        if !self.rate_limits.has_any() {
+            return None;
+        }
         Some(EngineQuota {
             engine: Engine::Codex,
             rate_limits: self.rate_limits.clone(),
             observed_at: self.rate_limits_observed_at?,
         })
-        .filter(|_| self.rate_limits.has_any())
     }
 }
 
