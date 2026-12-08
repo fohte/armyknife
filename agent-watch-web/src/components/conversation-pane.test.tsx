@@ -73,6 +73,34 @@ vi.mock('#components/conversation-message', async (importOriginal) => {
   }
 })
 
+class FakeTranscriptEventSource {
+  private readonly listeners = new Map<string, Set<EventListener>>()
+  closed = false
+
+  constructor(readonly url: string) {}
+
+  addEventListener(type: string, listener: EventListener) {
+    const listeners = this.listeners.get(type) ?? new Set<EventListener>()
+    listeners.add(listener)
+    this.listeners.set(type, listeners)
+  }
+
+  removeEventListener(type: string, listener: EventListener) {
+    this.listeners.get(type)?.delete(listener)
+  }
+
+  close() {
+    this.closed = true
+  }
+
+  emitMessage() {
+    const event = new MessageEvent('message', { data: '' })
+    for (const listener of this.listeners.get('message') ?? []) {
+      listener(event)
+    }
+  }
+}
+
 const session: Session = {
   id: 'sample-session',
   category: 'needs_action',
@@ -15734,6 +15762,116 @@ it('keeps unchanged message DOM nodes across a conversation refresh', async () =
     sameMessageNode: true,
     messageText: 'The conversation is unchanged.',
     requestCount: 4,
+  })
+})
+
+it('refetches messages from transcript events without a session revision change', async () => {
+  const eventSources: FakeTranscriptEventSource[] = []
+  vi.stubGlobal(
+    'EventSource',
+    class extends FakeTranscriptEventSource {
+      constructor(url: string) {
+        super(url)
+        eventSources.push(this)
+      }
+    },
+  )
+  const messageResponses: Array<(response: Response) => void> = []
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      return new Promise<Response>((resolve) => {
+        messageResponses.push(resolve)
+      })
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        shouldSkipSessionTreeFetch
+        initialSessionTree={[]}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+  const initialRequestStarted = await waitForState(
+    () => messageResponses.length === 1 && eventSources.length === 1,
+  )
+  if (!initialRequestStarted) {
+    throw new Error('Expected the conversation and transcript event requests')
+  }
+  const initialResponse = messageResponses[0]
+  const eventSource = eventSources[0]
+  if (initialResponse === undefined || eventSource === undefined) {
+    throw new Error('Expected the initial message response and event source')
+  }
+  await act(async () => {
+    initialResponse(
+      jsonResponse(
+        messagesResponse([{ type: 'assistant', text: 'First message.' }]),
+      ),
+    )
+    await Promise.resolve()
+  })
+  const initialMessageLoaded = await waitForState(
+    () =>
+      container.querySelector('.chat-assistant-message')?.textContent ===
+      'First message.',
+  )
+  if (!initialMessageLoaded) throw new Error('Expected the initial message')
+
+  act(() => {
+    eventSource.emitMessage()
+    eventSource.emitMessage()
+  })
+  const transcriptRefreshStarted = await waitForState(
+    () => messageResponses.length === 2,
+  )
+  if (!transcriptRefreshStarted) {
+    throw new Error('Expected the transcript event to refetch messages')
+  }
+  const transcriptResponse = messageResponses[1]
+  if (transcriptResponse === undefined) {
+    throw new Error('Expected the transcript refresh response')
+  }
+  await act(async () => {
+    transcriptResponse(
+      jsonResponse(
+        messagesResponse([{ type: 'assistant', text: 'Final message.' }]),
+      ),
+    )
+    await Promise.resolve()
+  })
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, 150))
+  })
+
+  const snapshot = () => ({
+    sourceUrl: eventSource.url,
+    revision: 0,
+    messageRequests: fetcher.mock.calls
+      .map(([input]) => requestUrl(input))
+      .filter((url) => url.includes('/messages?')),
+    visibleMessages: Array.from(
+      container.querySelectorAll('.chat-assistant-message'),
+      (element) => element.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    sourceUrl: '/api/sessions/sample-session/messages/events',
+    revision: 0,
+    messageRequests: [
+      '/api/sessions/sample-session/messages?limit=100',
+      '/api/sessions/sample-session/messages?from=0',
+    ],
+    visibleMessages: ['Final message.'],
   })
 })
 

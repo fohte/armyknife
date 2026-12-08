@@ -67,6 +67,7 @@ mod cache;
 mod file_attachments;
 mod session_titles;
 mod tagged_message;
+mod transcript_events;
 use self::transcript_path::archived_codex_transcript_path;
 
 pub(super) fn registered_background_tasks(session_id: &str) -> Result<Vec<BackgroundTask>> {

@@ -22,6 +22,7 @@ import type { ConversationResponse } from '#types'
 const INITIAL_MESSAGE_LIMIT = 100
 const MAX_LOADED_MESSAGES = 300
 const RETAINED_MESSAGE_COUNT = 200
+const TRANSCRIPT_REFRESH_DEBOUNCE_MS = 100
 
 type UseConversationPaneDataOptions = {
   sessionId: string
@@ -403,6 +404,26 @@ export function useConversationPaneData({
   useEffect(() => {
     void refresh()
   }, [refresh, refreshKey])
+
+  useEffect(() => {
+    const eventSource = new EventSource(
+      `/api/sessions/${encodeURIComponent(sessionId)}/messages/events`,
+    )
+    let refreshTimeout: number | null = null
+    const onTranscriptChange = () => {
+      if (refreshTimeout !== null) window.clearTimeout(refreshTimeout)
+      refreshTimeout = window.setTimeout(() => {
+        refreshTimeout = null
+        void refreshRef.current?.()
+      }, TRANSCRIPT_REFRESH_DEBOUNCE_MS)
+    }
+    eventSource.addEventListener('message', onTranscriptChange)
+    return () => {
+      if (refreshTimeout !== null) window.clearTimeout(refreshTimeout)
+      eventSource.removeEventListener('message', onTranscriptChange)
+      eventSource.close()
+    }
+  }, [sessionId])
 
   useEffect(() => {
     return () => {
