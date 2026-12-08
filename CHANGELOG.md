@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1137](https://github.com/fohte/armyknife/compare/v0.1.1136...v0.1.1137) (2026-12-08)
+
+
+### Bug Fixes
+
+* **agent/watch:** keep macOS file watching active ([#2766](https://github.com/fohte/armyknife/issues/2766)) ([a8025b8](https://github.com/fohte/armyknife/commit/a8025b85ab04252169dfdf5c685cfc491195f5e4))
+
 ## [0.1.1136](https://github.com/fohte/armyknife/compare/v0.1.1135...v0.1.1136) (2026-12-08)
 
 
