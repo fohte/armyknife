@@ -49,7 +49,7 @@
     "shadcn": "4.23.1",
     "shiki": "4.6.0",
     "style-mod": "4.1.5",
-    "tailwind-merge": "3.7.2"
+    "tailwind-merge": "3.7.3"
   },
   "devDependencies": {
     "@commitlint/cli": "21.3.0",
