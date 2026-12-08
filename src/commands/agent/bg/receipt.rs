@@ -14,9 +14,8 @@ use crate::shared::hex;
 mod watcher;
 
 use watcher::{
-    ReceiptWatchSet, TranscriptSnapshot, event_forces_transcript_read,
-    reconcile_receipt_watches_after_event, reset_receipt_directory_watches,
-    should_process_receipt_event, should_read_transcript, write_state_if_changed,
+    event_forces_transcript_read, register_receipt_watches, should_process_receipt_event,
+    write_state_if_changed,
 };
 
 pub(crate) const WAIT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -159,22 +158,15 @@ fn wait_in_with_options(
         None => None,
     };
     let deadline = Instant::now() + timeout;
-    let mut watch_set = ReceiptWatchSet::default();
     let mut transcript_path = None;
-    let mut transcript_snapshot = None;
     let mut refresh_watches = true;
     let mut force_read_transcript = true;
     let mut before_wait = Some(before_wait);
     loop {
         if refresh_watches && let Some(watcher) = watcher.as_mut() {
-            if let Err(error) = reset_receipt_directory_watches(
-                &directory,
-                transcript_path.as_deref(),
-                &mut watch_set,
-                watcher,
-                None,
-                false,
-            ) {
+            if let Err(error) =
+                register_receipt_watches(&directory, transcript_path.as_deref(), watcher)
+            {
                 tracing::warn!(
                     event = "agent.bg_auto.receipt_watch_failed",
                     path = %directory.display(),
@@ -192,15 +184,11 @@ fn wait_in_with_options(
             }) => {
                 if transcript_path.as_ref() != Some(&current_transcript_path) {
                     transcript_path = Some(current_transcript_path.clone());
-                    transcript_snapshot = None;
                     if let Some(watcher) = watcher.as_mut()
-                        && let Err(error) = reset_receipt_directory_watches(
+                        && let Err(error) = register_receipt_watches(
                             &directory,
                             transcript_path.as_deref(),
-                            &mut watch_set,
                             watcher,
-                            None,
-                            false,
                         )
                     {
                         tracing::warn!(
@@ -210,23 +198,11 @@ fn wait_in_with_options(
                         );
                     }
                 }
-                let snapshot = TranscriptSnapshot::read(&current_transcript_path);
-                let should_read = should_read_transcript(
-                    &transcript_snapshot,
-                    &current_transcript_path,
-                    snapshot,
-                    force_read_transcript,
-                );
+                let should_read = force_read_transcript;
                 force_read_transcript = false;
-                if snapshot.is_none() {
-                    transcript_snapshot = None;
-                }
                 if should_read {
                     match transcript_state(&current_transcript_path, &turn_id) {
                         Ok((has_unreceived_cell, updated_size)) => {
-                            transcript_snapshot =
-                                TranscriptSnapshot::read(&current_transcript_path)
-                                    .map(|snapshot| (current_transcript_path.clone(), snapshot));
                             if !has_unreceived_cell {
                                 clear_in(&directory);
                                 return true;
@@ -244,17 +220,12 @@ fn wait_in_with_options(
                                 );
                             }
                         }
-                        Err(_) => {
-                            transcript_snapshot =
-                                TranscriptSnapshot::read(&current_transcript_path)
-                                    .map(|snapshot| (current_transcript_path, snapshot));
-                        }
+                        Err(_) => {}
                     }
                 }
             }
             None => {
                 transcript_path = None;
-                transcript_snapshot = None;
             }
         }
         if Instant::now() >= deadline {
@@ -267,25 +238,7 @@ fn wait_in_with_options(
             Ok(Ok(event)) => {
                 force_read_transcript =
                     event_forces_transcript_read(&event, &directory, transcript_path.as_deref());
-                if let Some(watcher) = watcher.as_mut() {
-                    match reconcile_receipt_watches_after_event(
-                        &event,
-                        &directory,
-                        transcript_path.as_deref(),
-                        &mut watch_set,
-                        watcher,
-                    ) {
-                        Ok(()) => refresh_watches = false,
-                        Err(error) => {
-                            tracing::warn!(
-                                event = "agent.bg_auto.receipt_watch_failed",
-                                path = %directory.display(),
-                                error = %error,
-                            );
-                            refresh_watches = true;
-                        }
-                    }
-                }
+                refresh_watches = true;
             }
             Ok(Err(error)) => {
                 tracing::warn!(
@@ -295,13 +248,10 @@ fn wait_in_with_options(
                 );
                 force_read_transcript = true;
                 if let Some(watcher) = watcher.as_mut() {
-                    refresh_watches = match reset_receipt_directory_watches(
+                    refresh_watches = match register_receipt_watches(
                         &directory,
                         transcript_path.as_deref(),
-                        &mut watch_set,
                         watcher,
-                        None,
-                        true,
                     ) {
                         Ok(()) => false,
                         Err(error) => {
