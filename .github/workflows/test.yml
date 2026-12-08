@@ -255,7 +255,7 @@ jobs:
     container:
       # Geometry-dependent tests rely on the bundled fonts and system libraries;
       # Renovate groups this image tag with the npm Playwright package.
-      image: mcr.microsoft.com/playwright:v1.65.1-noble
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
       options: --user 1001
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
