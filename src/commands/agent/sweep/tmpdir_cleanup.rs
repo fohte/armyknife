@@ -181,6 +181,25 @@ mod tests {
         cleanup_at(root, sessions_dir.path(), dry_run)
     }
 
+    fn seed_unrelated_session(sessions_dir: &TempDir) {
+        // A populated store is required to exercise the age-based orphan cleanup path.
+        save_session_to(
+            sessions_dir.path(),
+            &make_session("other-session", SessionStatus::Running),
+        )
+        .expect("save session");
+    }
+
+    fn age_tmpdir(path: &Path) {
+        File::open(path)
+            .expect("open temporary directory")
+            .set_times(
+                FileTimes::new()
+                    .set_modified(SystemTime::now() - Duration::from_secs(48 * 60 * 60)),
+            )
+            .expect("set old mtime");
+    }
+
     fn make_session(id: &str, status: SessionStatus) -> Session {
         let timestamp = Utc::now();
         Session {
@@ -295,18 +314,8 @@ mod tests {
     fn removes_old_tmpdir_without_a_session_row(dirs: (TempDir, TempDir)) {
         let (root, sessions_dir) = dirs;
         let tmpdir = create_agent_tmpdir(&root, "untracked-session");
-        save_session_to(
-            sessions_dir.path(),
-            &make_session("other-session", SessionStatus::Running),
-        )
-        .expect("save session");
-        File::open(&tmpdir)
-            .expect("open temporary directory")
-            .set_times(
-                FileTimes::new()
-                    .set_modified(SystemTime::now() - Duration::from_secs(48 * 60 * 60)),
-            )
-            .expect("set old mtime");
+        seed_unrelated_session(&sessions_dir);
+        age_tmpdir(&tmpdir);
 
         assert_eq!(
             (cleanup(&root, &sessions_dir, false), tmpdir.exists()),
@@ -324,11 +333,7 @@ mod tests {
     fn preserves_recent_tmpdir_without_a_session_row(dirs: (TempDir, TempDir)) {
         let (root, sessions_dir) = dirs;
         let tmpdir = create_agent_tmpdir(&root, "recent-untracked-session");
-        save_session_to(
-            sessions_dir.path(),
-            &make_session("other-session", SessionStatus::Running),
-        )
-        .expect("save session");
+        seed_unrelated_session(&sessions_dir);
 
         assert_eq!(
             (cleanup(&root, &sessions_dir, false), tmpdir.exists()),
@@ -341,11 +346,7 @@ mod tests {
         let (root, sessions_dir) = dirs;
         let file = root.path().join("agent-regular-file");
         fs::write(&file, b"preserve").expect("regular file");
-        save_session_to(
-            sessions_dir.path(),
-            &make_session("other-session", SessionStatus::Running),
-        )
-        .expect("save session");
+        seed_unrelated_session(&sessions_dir);
 
         assert_eq!(
             (cleanup(&root, &sessions_dir, false), file.is_file()),
@@ -363,11 +364,7 @@ mod tests {
         let link = root.path().join("agent-symlink");
         fs::create_dir(&target).expect("target directory");
         symlink(&target, &link).expect("symlink");
-        save_session_to(
-            sessions_dir.path(),
-            &make_session("other-session", SessionStatus::Running),
-        )
-        .expect("save session");
+        seed_unrelated_session(&sessions_dir);
 
         assert_eq!(
             (
@@ -388,13 +385,7 @@ mod tests {
     ) {
         let (root, sessions_dir) = dirs;
         let tmpdir = create_agent_tmpdir(&root, "unrecorded-paused-session");
-        File::open(&tmpdir)
-            .expect("open temporary directory")
-            .set_times(
-                FileTimes::new()
-                    .set_modified(SystemTime::now() - Duration::from_secs(48 * 60 * 60)),
-            )
-            .expect("set old mtime");
+        age_tmpdir(&tmpdir);
         let store_path = if store_exists {
             sessions_dir.path().to_path_buf()
         } else {
