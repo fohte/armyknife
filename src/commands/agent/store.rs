@@ -625,6 +625,12 @@ pub(crate) fn all_session_rows_from(sessions_dir: &Path) -> Result<Vec<Session>>
     database::all_sessions(sessions_dir)
 }
 
+pub(crate) fn all_session_statuses_from(
+    sessions_dir: &Path,
+) -> Result<std::collections::HashMap<String, Option<SessionStatus>>> {
+    database::all_session_statuses(sessions_dir)
+}
+
 pub(crate) fn session_store_revision() -> Result<i64> {
     session_store_revision_from(&sessions_dir()?)
 }

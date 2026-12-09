@@ -58,6 +58,7 @@ mod deferred_stop;
 mod merged_close;
 mod pending_tasks;
 mod service;
+mod tmpdir_cleanup;
 mod undelivered_redelivery;
 
 #[derive(Args, Clone, PartialEq, Eq)]
@@ -178,6 +179,12 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         |warning| eprintln!("{warning}"),
     )
     .await;
+    let agent_tmpdir_cleanup = recover_sweep_pass(
+        tmpdir_cleanup::remove_stale_agent_tmpdirs(Path::new("/tmp"), &sessions_dir, args.dry_run),
+        "agent.sweep.agent_tmpdir_cleanup_failed",
+        "agent temporary directory cleanup failed",
+        &mut |warning| eprintln!("{warning}"),
+    );
     let deferred_stop_notifications = recover_sweep_pass(
         deferred_stop::notify_ready(
             &sessions_dir,
@@ -199,6 +206,8 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         codex_interrupted = codex_updates.interrupted,
         codex_orphaned = codex_updates.orphaned,
         merged_closed,
+        agent_tmpdirs_removed = agent_tmpdir_cleanup.removed,
+        agent_tmpdirs_would_remove = agent_tmpdir_cleanup.would_remove,
         crit_links_cleared,
         redelivery_started,
         deferred_stop_notifications,
@@ -216,18 +225,21 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
     if report.paused > 0
         || codex_updates.total() > 0
         || merged_closed > 0
+        || agent_tmpdir_cleanup.removed > 0
         || crit_links_cleared > 0
         || deferred_stop_notifications > 0
         || args.dry_run
     {
         eprintln!(
-            "[armyknife] agent sweep: scanned={} paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} crit_links_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
+            "[armyknife] agent sweep: scanned={} paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} agent_tmpdirs_removed={} agent_tmpdirs_would_remove={} crit_links_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
             report.scanned,
             report.paused,
             codex_updates.failed,
             codex_updates.interrupted,
             codex_updates.orphaned,
             merged_closed,
+            agent_tmpdir_cleanup.removed,
+            agent_tmpdir_cleanup.would_remove,
             crit_links_cleared,
             redelivery_started,
             deferred_stop_notifications,
@@ -1169,7 +1181,9 @@ mod tests {
     use std::cell::Cell;
     use std::cell::RefCell;
     use std::collections::{HashMap, HashSet};
+    use std::fs::{self, File, FileTimes};
     use std::path::PathBuf;
+    use std::time::{Duration, SystemTime};
 
     use chrono::{DateTime, TimeDelta, Utc};
     use rstest::{fixture, rstest};
@@ -1192,6 +1206,14 @@ mod tests {
         let temp = TempDir::new().expect("temp dir");
         let path = temp.path().to_path_buf();
         TestDir { temp, path }
+    }
+
+    #[fixture]
+    fn tmpdir_sweep_dirs() -> (TempDir, TempDir) {
+        (
+            TempDir::new().expect("temporary root"),
+            TempDir::new().expect("temporary session store"),
+        )
     }
 
     /// Test double: maps session IDs to pids and draft presence without
@@ -1415,6 +1437,215 @@ mod tests {
             }),
             ..make_session(id, SessionStatus::Stopped, updated_at)
         }
+    }
+
+    #[rstest]
+    fn removes_tmpdir_for_ended_session(tmpdir_sweep_dirs: (TempDir, TempDir)) {
+        let (root, sessions_dir) = tmpdir_sweep_dirs;
+        let session_id = "session-ended";
+        let tmpdir = root.path().join(format!("agent-{session_id}"));
+        fs::create_dir(&tmpdir).expect("agent temporary directory");
+        save_session_to(
+            sessions_dir.path(),
+            &make_session(session_id, SessionStatus::Ended, Utc::now()),
+        )
+        .expect("save session");
+
+        let report = super::tmpdir_cleanup::remove_stale_agent_tmpdirs(
+            root.path(),
+            sessions_dir.path(),
+            false,
+        )
+        .expect("cleanup");
+
+        assert_eq!(
+            (report, tmpdir.exists()),
+            (
+                super::tmpdir_cleanup::Report {
+                    removed: 1,
+                    would_remove: 0,
+                },
+                false,
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::running(SessionStatus::Running)]
+    #[case::waiting_input(SessionStatus::WaitingInput)]
+    #[case::stopped(SessionStatus::Stopped)]
+    #[case::failed(SessionStatus::Failed)]
+    #[case::paused(SessionStatus::Paused)]
+    fn preserves_tmpdir_for_live_session(
+        tmpdir_sweep_dirs: (TempDir, TempDir),
+        #[case] status: SessionStatus,
+    ) {
+        let (root, sessions_dir) = tmpdir_sweep_dirs;
+        let session_id = "session-live";
+        let tmpdir = root.path().join(format!("agent-{session_id}"));
+        fs::create_dir(&tmpdir).expect("agent temporary directory");
+        save_session_to(
+            sessions_dir.path(),
+            &make_session(session_id, status, Utc::now()),
+        )
+        .expect("save session");
+
+        let report = super::tmpdir_cleanup::remove_stale_agent_tmpdirs(
+            root.path(),
+            sessions_dir.path(),
+            false,
+        )
+        .expect("cleanup");
+
+        assert_eq!((report, tmpdir.exists()), (Default::default(), true));
+    }
+
+    #[rstest]
+    fn preserves_tmpdir_when_session_row_cannot_be_decoded(tmpdir_sweep_dirs: (TempDir, TempDir)) {
+        let (root, sessions_dir) = tmpdir_sweep_dirs;
+        let session_id = "session-undecodable";
+        let tmpdir = root.path().join(format!("agent-{session_id}"));
+        fs::create_dir(&tmpdir).expect("agent temporary directory");
+        save_session_to(
+            sessions_dir.path(),
+            &make_session(session_id, SessionStatus::Ended, Utc::now()),
+        )
+        .expect("save session");
+        store::open_connection(sessions_dir.path())
+            .expect("open store")
+            .execute(
+                "UPDATE sessions SET data = '{' WHERE session_id = ?1",
+                [session_id],
+            )
+            .expect("corrupt stored session");
+
+        let report = super::tmpdir_cleanup::remove_stale_agent_tmpdirs(
+            root.path(),
+            sessions_dir.path(),
+            false,
+        )
+        .expect("cleanup");
+
+        assert_eq!((report, tmpdir.exists()), (Default::default(), true));
+    }
+
+    #[rstest]
+    fn removes_old_tmpdir_without_a_session_row(tmpdir_sweep_dirs: (TempDir, TempDir)) {
+        let (root, sessions_dir) = tmpdir_sweep_dirs;
+        let tmpdir = root.path().join("agent-untracked-session");
+        fs::create_dir(&tmpdir).expect("agent temporary directory");
+        File::open(&tmpdir)
+            .expect("open temporary directory")
+            .set_times(
+                FileTimes::new()
+                    .set_modified(SystemTime::now() - Duration::from_secs(48 * 60 * 60)),
+            )
+            .expect("set old mtime");
+
+        let report = super::tmpdir_cleanup::remove_stale_agent_tmpdirs(
+            root.path(),
+            sessions_dir.path(),
+            false,
+        )
+        .expect("cleanup");
+
+        assert_eq!(
+            (report, tmpdir.exists()),
+            (
+                super::tmpdir_cleanup::Report {
+                    removed: 1,
+                    would_remove: 0,
+                },
+                false,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn preserves_recent_tmpdir_without_a_session_row(tmpdir_sweep_dirs: (TempDir, TempDir)) {
+        let (root, sessions_dir) = tmpdir_sweep_dirs;
+        let tmpdir = root.path().join("agent-recent-untracked-session");
+        fs::create_dir(&tmpdir).expect("agent temporary directory");
+
+        let report = super::tmpdir_cleanup::remove_stale_agent_tmpdirs(
+            root.path(),
+            sessions_dir.path(),
+            false,
+        )
+        .expect("cleanup");
+
+        assert_eq!((report, tmpdir.exists()), (Default::default(), true));
+    }
+
+    #[rstest]
+    fn preserves_regular_file_with_agent_tmpdir_name(tmpdir_sweep_dirs: (TempDir, TempDir)) {
+        let (root, sessions_dir) = tmpdir_sweep_dirs;
+        let file = root.path().join("agent-regular-file");
+        fs::write(&file, b"preserve").expect("regular file");
+
+        let report = super::tmpdir_cleanup::remove_stale_agent_tmpdirs(
+            root.path(),
+            sessions_dir.path(),
+            false,
+        )
+        .expect("cleanup");
+
+        assert_eq!((report, file.is_file()), (Default::default(), true));
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    fn preserves_symlink_with_agent_tmpdir_name(tmpdir_sweep_dirs: (TempDir, TempDir)) {
+        use std::os::unix::fs::symlink;
+
+        let (root, sessions_dir) = tmpdir_sweep_dirs;
+        let target = root.path().join("target-directory");
+        let link = root.path().join("agent-symlink");
+        fs::create_dir(&target).expect("target directory");
+        symlink(&target, &link).expect("symlink");
+
+        let report = super::tmpdir_cleanup::remove_stale_agent_tmpdirs(
+            root.path(),
+            sessions_dir.path(),
+            false,
+        )
+        .expect("cleanup");
+
+        assert_eq!(
+            (report, link.is_symlink(), target.is_dir()),
+            (Default::default(), true, true)
+        );
+    }
+
+    #[rstest]
+    fn dry_run_reports_tmpdirs_without_removing_them(tmpdir_sweep_dirs: (TempDir, TempDir)) {
+        let (root, sessions_dir) = tmpdir_sweep_dirs;
+        let session_id = "session-dry-run";
+        let tmpdir = root.path().join(format!("agent-{session_id}"));
+        fs::create_dir(&tmpdir).expect("agent temporary directory");
+        save_session_to(
+            sessions_dir.path(),
+            &make_session(session_id, SessionStatus::Ended, Utc::now()),
+        )
+        .expect("save session");
+
+        let report = super::tmpdir_cleanup::remove_stale_agent_tmpdirs(
+            root.path(),
+            sessions_dir.path(),
+            true,
+        )
+        .expect("cleanup");
+
+        assert_eq!(
+            (report, tmpdir.exists()),
+            (
+                super::tmpdir_cleanup::Report {
+                    removed: 0,
+                    would_remove: 1,
+                },
+                true,
+            ),
+        );
     }
 
     #[rstest]

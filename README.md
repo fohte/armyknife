@@ -1223,6 +1223,8 @@ Each pass also checks `stopped` and `paused` sessions with linked worktrees. Whe
 
 The `agent.auto_pause.enabled` setting controls only the pause pass; merged pull request cleanup still runs when auto-pause is disabled.
 
+Sweep also removes `/tmp/agent-<session_id>` directories for sessions recorded as `ended`. Directories without a session record are removed only after their own modification time is at least 24 hours old. Other recorded statuses, undecodable records, recent untracked directories, symlinks, and regular files are preserved. `--dry-run` reports each directory that would be removed without deleting it.
+
 | Command                   | Description                                                       |
 | ------------------------- | ----------------------------------------------------------------- |
 | `a agent sweep`           | Run a single sweep pass (equivalent to `a agent sweep run`)       |
