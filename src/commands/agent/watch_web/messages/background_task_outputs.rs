@@ -1,9 +1,8 @@
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
-use std::future::{self, Future};
+use std::future;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
@@ -11,14 +10,14 @@ use anyhow::Result;
 use axum::body::Body;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, HeaderValue, X_CONTENT_TYPE_OPTIONS};
-use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
+use axum::response::sse::Event;
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use futures_util::stream::{self, Stream};
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 
+use super::file_events::{sse_response, stop_on_shutdown};
 use super::{BackgroundTaskKind, MessagesRouteState};
 use crate::commands::agent::types::{Engine, Session};
 
@@ -46,7 +45,7 @@ pub(super) async fn get_background_task_output_events(
     let shutdown_signal = loaders.shutdown_signal.clone();
     let create_event_stream = loaders.background_task_output_event_stream.clone();
     let (output_path, output_events) = match tokio::task::spawn_blocking(
-        move || -> Result<Option<(PathBuf, super::routes::BackgroundTaskOutputEventStream)>> {
+        move || -> Result<Option<(PathBuf, super::file_events::FileEventStream)>> {
             let Some(session) = load_session(&session_id)? else {
                 return Ok(None);
             };
@@ -74,7 +73,7 @@ pub(super) async fn get_background_task_output_events(
     let changes = output_events.map(|_| ());
     let events = output_updates(output_path, changes)
         .map(|output| Ok::<Event, std::convert::Infallible>(output_event(output)));
-    output_event_stream_response(stop_on_shutdown(events, shutdown_signal))
+    sse_response(stop_on_shutdown(events, shutdown_signal))
 }
 
 fn output_unavailable_event_response(shutdown_signal: Option<watch::Receiver<bool>>) -> Response {
@@ -82,52 +81,11 @@ fn output_unavailable_event_response(shutdown_signal: Option<watch::Receiver<boo
         output_event(OUTPUT_UNAVAILABLE.to_owned()),
     )))
     .chain(stream::pending());
-    output_event_stream_response(stop_on_shutdown(events, shutdown_signal))
+    sse_response(stop_on_shutdown(events, shutdown_signal))
 }
 
 fn output_event(output: String) -> Event {
     Event::default().data(serde_json::json!({"output": output}).to_string())
-}
-
-fn output_event_stream_response(
-    events: impl Stream<Item = Result<Event, std::convert::Infallible>> + Send + 'static,
-) -> Response {
-    let mut response = Sse::new(events)
-        .keep_alive(KeepAlive::default())
-        .into_response();
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
-        .headers_mut()
-        .insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    response
-}
-
-fn stop_on_shutdown<S>(
-    events: S,
-    shutdown_signal: Option<watch::Receiver<bool>>,
-) -> impl Stream<Item = S::Item> + Send + 'static
-where
-    S: Stream + Send + 'static,
-{
-    events.take_until(shutdown_future(shutdown_signal))
-}
-
-fn shutdown_future(
-    shutdown_signal: Option<watch::Receiver<bool>>,
-) -> Pin<Box<dyn Future<Output = ()> + Send>> {
-    match shutdown_signal {
-        Some(mut signal) => Box::pin(async move {
-            loop {
-                let is_shutdown = *signal.borrow();
-                if is_shutdown || signal.changed().await.is_err() {
-                    return;
-                }
-            }
-        }),
-        None => Box::pin(future::pending()),
-    }
 }
 
 fn output_unavailable_response(status: StatusCode) -> Response {
@@ -141,91 +99,6 @@ fn output_unavailable_response(status: StatusCode) -> Response {
         Body::from(OUTPUT_UNAVAILABLE),
     )
         .into_response()
-}
-
-type OutputEventCallback = Box<dyn FnMut(notify::Result<notify::Event>) + Send + 'static>;
-
-pub(super) fn watch_output_events(
-    path: PathBuf,
-) -> Result<impl Stream<Item = notify::Result<notify::Event>> + Send> {
-    watch_output_events_with(path, move |parent, callback| {
-        let mut watcher: RecommendedWatcher = notify::recommended_watcher(callback)?;
-        watcher.watch(&parent, RecursiveMode::NonRecursive)?;
-        Ok(watcher)
-    })
-}
-
-fn watch_output_events_with<W>(
-    path: PathBuf,
-    register: impl FnOnce(PathBuf, OutputEventCallback) -> Result<W> + Send + 'static,
-) -> Result<impl Stream<Item = notify::Result<notify::Event>> + Send>
-where
-    W: Send + 'static,
-{
-    let watched_path = canonical_output_path(&path)?;
-    let parent = watched_path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("background task output path has no parent"))?
-        .to_path_buf();
-    let (sender, receiver) = mpsc::channel(1);
-    let callback: OutputEventCallback = Box::new(move |event| {
-        forward_matching_output_event(&sender, &watched_path, event);
-    });
-    let watcher = register(parent, callback)?;
-
-    Ok(stream::unfold(
-        (receiver, watcher),
-        |(mut receiver, _watcher)| async move {
-            let event = receiver.recv().await?;
-            Some((event, (receiver, _watcher)))
-        },
-    ))
-}
-
-fn forward_matching_output_event(
-    sender: &mpsc::Sender<notify::Result<notify::Event>>,
-    watched_path: &Path,
-    event: notify::Result<notify::Event>,
-) {
-    match &event {
-        Ok(event)
-            if !event
-                .paths
-                .iter()
-                .any(|event_path| event_path == watched_path) =>
-        {
-            return;
-        }
-        Ok(event) if event.kind.is_access() => return,
-        Err(error) => {
-            tracing::warn!(%error, path = %watched_path.display(), "background task output watcher failed");
-        }
-        _ => {}
-    }
-
-    // Matching events can coalesce because each signal rereads the full output tail.
-    let _ = sender.try_send(event);
-}
-
-fn canonical_output_path(path: &Path) -> Result<PathBuf> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("background task output path has no parent"))?;
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| anyhow::anyhow!("background task output path has no file name"))?;
-    let canonical_parent = fs::canonicalize(parent)?;
-    let canonical_path = canonical_parent.join(file_name);
-
-    match fs::symlink_metadata(&canonical_path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            Err(anyhow::anyhow!("background task output path is a symlink"))
-        }
-        Ok(metadata) if metadata.is_file() => Ok(fs::canonicalize(canonical_path)?),
-        Ok(_) => Err(anyhow::anyhow!("background task output path is not a file")),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(canonical_path),
-        Err(error) => Err(error.into()),
-    }
 }
 
 fn output_updates(
@@ -379,101 +252,13 @@ fn read_output_tail(path: &Path) -> std::io::Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::PathBuf;
-    use std::sync::{Arc, Mutex};
 
     use futures_util::StreamExt;
     use futures_util::stream;
-    use notify::event::{AccessKind, AccessMode, ModifyKind};
-    use notify::{Event, EventKind};
-    use rstest::{fixture, rstest};
+    use rstest::rstest;
     use tokio::sync::watch;
 
-    use super::{
-        MAX_OUTPUT_BYTES, canonical_output_path, forward_matching_output_event, output_updates,
-        read_output_tail, stop_on_shutdown, watch_output_events_with,
-    };
-
-    struct OutputFile {
-        _directory: tempfile::TempDir,
-        path: PathBuf,
-    }
-
-    #[fixture]
-    fn output_file() -> OutputFile {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("output.log");
-        fs::write(&path, "initial output").unwrap();
-        OutputFile {
-            _directory: directory,
-            path,
-        }
-    }
-
-    #[rstest]
-    #[tokio::test]
-    async fn background_task_output_unrelated_events_do_not_suppress_matching_updates(
-        output_file: OutputFile,
-    ) {
-        let output_path = output_file.path;
-        let callback = Arc::new(Mutex::new(None));
-        let registered_callback = Arc::clone(&callback);
-        let events = watch_output_events_with(output_path.clone(), move |_, handler| {
-            *registered_callback.lock().unwrap() = Some(handler);
-            Ok(())
-        })
-        .unwrap();
-        let mut outputs = Box::pin(output_updates(output_path.clone(), events.map(|_| ())));
-        let initial_output = outputs.next().await.unwrap();
-
-        fs::write(&output_path, "updated output").unwrap();
-        let mut callback = callback.lock().unwrap().take().unwrap();
-        callback(Ok(
-            Event::new(EventKind::Any).add_path(output_path.with_file_name("other.output"))
-        ));
-        callback(Ok(Event::new(EventKind::Any).add_path(output_path)));
-        let updated_output = outputs.next().await.unwrap();
-
-        assert_eq!(
-            (initial_output, updated_output),
-            ("initial output".to_owned(), "updated output".to_owned()),
-        );
-    }
-
-    #[rstest]
-    #[case::open(AccessKind::Open(AccessMode::Read))]
-    #[case::close(AccessKind::Close(AccessMode::Read))]
-    fn background_task_output_access_events_do_not_trigger_rereads(
-        #[case] access_kind: AccessKind,
-        output_file: OutputFile,
-    ) {
-        let watched_path = output_file.path;
-        let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
-
-        forward_matching_output_event(
-            &sender,
-            &watched_path,
-            Ok(Event::new(EventKind::Access(access_kind)).add_path(watched_path.clone())),
-        );
-        let access_was_forwarded = receiver.try_recv().is_ok();
-
-        let modification = EventKind::Modify(ModifyKind::Any);
-        forward_matching_output_event(
-            &sender,
-            &watched_path,
-            Ok(Event::new(modification).add_path(watched_path.clone())),
-        );
-        let forwarded_modification = receiver
-            .try_recv()
-            .ok()
-            .and_then(Result::ok)
-            .map(|event| (event.kind, event.paths));
-
-        assert_eq!(
-            (access_was_forwarded, forwarded_modification),
-            (false, Some((modification, vec![watched_path])),),
-        );
-    }
+    use super::{MAX_OUTPUT_BYTES, read_output_tail, stop_on_shutdown};
 
     #[tokio::test]
     async fn background_task_output_stream_ends_when_shutdown_is_signaled() {
@@ -494,43 +279,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn output_event_watcher_rejects_symlink_targets_before_registration() {
-        let directory = tempfile::tempdir().unwrap();
-        let target_path = directory.path().join("target.output");
-        let output_path = directory.path().join("current.output");
-        fs::write(&target_path, "fixture output").unwrap();
-        std::os::unix::fs::symlink(&target_path, &output_path).unwrap();
-
-        let error = watch_output_events_with(output_path, |_, _| Ok(()))
-            .err()
-            .map(|error| error.to_string());
-
-        assert_eq!(
-            error,
-            Some("background task output path is a symlink".to_owned()),
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn background_task_output_path_is_canonicalized_through_symlinked_parent_directories() {
-        let directory = tempfile::tempdir().unwrap();
-        let actual_directory = directory.path().join("actual");
-        let alias_directory = directory.path().join("alias");
-        fs::create_dir(&actual_directory).unwrap();
-        std::os::unix::fs::symlink(&actual_directory, &alias_directory).unwrap();
-        let actual_path = actual_directory.join("output.log");
-        let aliased_path = alias_directory.join("output.log");
-        fs::write(&actual_path, "fixture output").unwrap();
-
-        assert_eq!(
-            canonical_output_path(&aliased_path).unwrap(),
-            fs::canonicalize(&actual_path).unwrap(),
-        );
-    }
-
     #[test]
     fn reads_only_the_last_twenty_lines() {
         let directory = tempfile::tempdir().unwrap();
@@ -546,7 +294,7 @@ mod tests {
         );
     }
 
-    #[test]
+    #[rstest]
     fn caps_the_read_size_for_large_output_files() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("output.log");

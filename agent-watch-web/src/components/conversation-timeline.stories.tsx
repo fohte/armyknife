@@ -179,7 +179,6 @@ function ConversationTimelineStory({
           onSelectSession={() => undefined}
           sessionEngine="claude"
           sessionId={sessionId}
-          sessions={[]}
           now={new Date('2034-03-19T10:20:00.000Z')}
         />
       </Fragment>
@@ -199,7 +198,6 @@ function ConversationTimelineStory({
         onSelectSession={() => undefined}
         sessionEngine="claude"
         sessionId={sessionId}
-        sessions={[]}
         now={new Date('2034-03-19T10:20:00.000Z')}
       />
     </Fragment>

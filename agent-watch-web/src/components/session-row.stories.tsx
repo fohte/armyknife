@@ -298,6 +298,34 @@ export const NeedsActionShowsAnError: Story = {
   },
 }
 
+export const NeedsActionShowsAWaitFailure: Story = {
+  name: 'A failed wait explains which pull request needs attention',
+  args: {
+    density: 'full',
+    session: {
+      ...session,
+      category: 'needs_action',
+      untilDoneNeedsAction: true,
+      untilDoneResult: {
+        outcome: 'failed',
+        taskId: 'fixture-wait-6817',
+        targets: [
+          {
+            id: 'https://example.test/org/service/pull/6817',
+            kind: 'github_pull_request',
+            reference: 'https://example.test/org/service/pull/6817',
+            title: 'Retry uploads after a rate limit',
+            url: 'https://example.test/org/service/pull/6817',
+            state: 'failed',
+          },
+        ],
+        occurredAt: '2030-05-02T10:00:00.000Z',
+        reason: 'The pull request closed before merging.',
+      },
+    },
+  },
+}
+
 export const NeedsActionShowsAStoppedSession: Story = {
   name: 'A stopped session uses the muted status color',
   args: {

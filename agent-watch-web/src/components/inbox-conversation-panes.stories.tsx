@@ -102,6 +102,20 @@ const meta = {
             rewind: false,
           }),
         ),
+        http.get(
+          '/api/sessions/:sessionId/messages/events',
+          () =>
+            new HttpResponse(
+              new ReadableStream({
+                start(controller) {
+                  controller.enqueue(
+                    new TextEncoder().encode(': connected\n\n'),
+                  )
+                },
+              }),
+              { headers: { 'Content-Type': 'text/event-stream' } },
+            ),
+        ),
       ],
     },
   },

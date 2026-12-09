@@ -18,17 +18,21 @@ mod ancestry;
 mod exit_wait;
 mod identity;
 mod output_tail;
+mod signal;
 mod snapshot;
 
 use snapshot::list_process_cwds;
 
 pub use ancestry::get_parent_pid;
 pub(crate) use ancestry::{ProcessInfo, get_process_info};
+pub(crate) use exit_wait::process_exit_event_unavailable;
+pub(crate) use exit_wait::wait_for_process_exit_event;
 pub(crate) use exit_wait::{Wake, dir_entry_names, wait_for_exit_or_dir_change};
 pub(crate) use identity::{
     ProcessStartInfo, process_start_info, process_start_time, process_start_time_matches,
     process_start_time_resolution, process_started_at,
 };
+pub(crate) use signal::send_signal_to_process;
 
 pub(crate) use output_tail::{
     DrainDeadlineCheck, OutputTail, OutputTailOptions, read_output_tail, set_nonblocking,
@@ -243,6 +247,34 @@ where
     detached_command(program, args, cwd, extra_env, &[])
         .spawn()
         .map(|child| child.id())
+}
+
+/// Spawns a detached process with a bidirectional stdin/stdout pipe for a
+/// short-lived caller to hand off control while the child keeps running.
+pub fn spawn_detached_with_piped_stdio<P, I, S>(program: P, args: I) -> io::Result<Child>
+where
+    P: AsRef<OsStr>,
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let mut command = command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+
+    // SAFETY: setsid only changes the child process's session membership.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+
+    command.spawn()
 }
 
 fn detached_command<P, I, S>(

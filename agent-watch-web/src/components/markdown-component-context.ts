@@ -5,10 +5,9 @@ import type {
   CommandOutputStart,
 } from '#components/command-result-message'
 import type { WebUiLinkTarget } from '#components/markdown-session-links'
-import type { SessionLinkTarget } from '#types'
 
 export type MarkdownComponentContextValue = {
-  sessionsById: ReadonlyMap<string, SessionLinkTarget>
+  sessionIds: ReadonlySet<string>
   onSelectSession?: (id: string) => void
   onSelectMessage?: (sessionId: string, messageId: string) => void
   webUis: readonly WebUiLinkTarget[]
@@ -27,6 +26,6 @@ export type MarkdownComponentContextValue = {
 
 export const MarkdownComponentContext =
   createContext<MarkdownComponentContextValue>({
-    sessionsById: new Map(),
+    sessionIds: new Set(),
     webUis: [],
   })

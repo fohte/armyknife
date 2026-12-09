@@ -70,15 +70,31 @@
   color: var(--aw-text-disabled);
 }
 
-.session-row-status:has(.session-row-kind-icon--error) {
+.session-row-status:has(.session-row-kind-icon--error),
+.session-row-status.session-row-status--error {
   color: var(--aw-color-error);
 }
 
-.session-row-working-dot {
+.session-row-status-mark {
+  display: inline-block;
   width: 7px;
   height: 7px;
-  border-radius: 50%;
+  flex: none;
   background: currentColor;
+}
+
+.session-row-status.category-in_progress .session-row-status-mark {
+  border-radius: 50%;
+}
+
+.session-row-status--confirmation {
+  display: inline-flex;
+  width: auto;
+  height: auto;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
 }
 
 .session-row-content .session-content {
@@ -142,6 +158,26 @@
   font-size: 12.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.inbox-view
+  .session-row:has(.session-row-content[data-until-done-outcome='failed']) {
+  background: var(--tint-red);
+}
+
+.inbox-view
+  .session-row:has(
+    .session-row-content[data-until-done-outcome='failed']
+  ).is-selected,
+.inbox-view
+  .session-row:has(.session-row-content[data-until-done-outcome='failed']):not(
+    :disabled
+  ):hover {
+  background: var(--aw-bg-pressed);
+}
+
+.session-row-content .session-preview[data-until-done-outcome='failed'] {
+  color: var(--aw-color-error);
 }
 
 .session-row-content .session-meta-line,

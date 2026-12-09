@@ -5,12 +5,15 @@ use std::sync::{Arc, Weak};
 use tokio::sync::Mutex;
 
 #[derive(Clone, Default)]
-pub(super) struct KeyedMutexRegistry<K> {
+pub(in crate::commands::agent::watch_web) struct KeyedMutexRegistry<K> {
     locks: Arc<Mutex<HashMap<K, Weak<Mutex<()>>>>>,
 }
 
 impl<K: Eq + Hash> KeyedMutexRegistry<K> {
-    pub(super) async fn get_or_create(&self, key: K) -> Arc<Mutex<()>> {
+    pub(in crate::commands::agent::watch_web) async fn get_or_create(
+        &self,
+        key: K,
+    ) -> Arc<Mutex<()>> {
         let mut locks = self.locks.lock().await;
         locks.retain(|_, lock| lock.strong_count() > 0);
         if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
@@ -35,7 +38,9 @@ mod tests {
         let other_registry = KeyedMutexRegistry::<(String, i64)>::default();
         let first = locks.get_or_create(("sample-session".to_string(), 1)).await;
         let same_key = locks.get_or_create(("sample-session".to_string(), 1)).await;
-        let other_session = locks.get_or_create(("other-session".to_string(), 1)).await;
+        let other_session = locks
+            .get_or_create(("another-session".to_string(), 1))
+            .await;
         let other_item = locks.get_or_create(("sample-session".to_string(), 2)).await;
         let independent_registry = other_registry
             .get_or_create(("sample-session".to_string(), 1))

@@ -216,7 +216,7 @@ fn find_session_by_id<'a>(sessions: &'a [Session], self_id: &str) -> Result<&'a 
     sessions
         .iter()
         .find(|s| s.session_id == self_id)
-        .ok_or_else(|| CcError::SessionNotFound(self_id.to_string()).into())
+        .ok_or_else(|| CcError::OwnSessionNotFound(self_id.to_string()).into())
 }
 
 /// The session that is `session`'s immediate parent -- a subset of `list`
@@ -281,7 +281,7 @@ fn print_peers(sessions: &[&Session]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Utc;
+    use chrono::{DateTime, Utc};
     use rstest::rstest;
     use std::collections::HashMap;
     use std::path::PathBuf;
@@ -391,6 +391,11 @@ mod tests {
         session.agent_status = Some(AgentStatus {
             kind: "external_wait".to_string(),
             note: "waiting for CI".to_string(),
+            set_at: Some(
+                DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+                    .expect("test timestamp should be valid")
+                    .with_timezone(&Utc),
+            ),
         });
 
         assert_eq!(
@@ -403,7 +408,11 @@ mod tests {
                 "label": "my-label",
                 "status": "running",
                 "work_type": null,
-                "agent_status": {"kind": "external_wait", "note": "waiting for CI"},
+                "agent_status": {
+                    "kind": "external_wait",
+                    "note": "waiting for CI",
+                    "set_at": "2026-01-01T00:00:00Z",
+                },
                 "pane_id": null,
                 "engine": "claude",
             }),

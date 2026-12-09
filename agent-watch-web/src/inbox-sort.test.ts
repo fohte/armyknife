@@ -8,7 +8,7 @@ import {
   sortInboxSessionsByCategory,
   writeInboxSort,
 } from '#inbox-sort'
-import { moveSelection } from '#session-navigation'
+import { moveSessionNavigationRow } from '#session-navigation'
 import type { Session } from '#types'
 
 const storageKey = 'agent-watch-web:inbox-sort'
@@ -268,11 +268,16 @@ it.each([
       },
     ]
     const sorted = sortInboxSessionsByCategory(sessions, sort)
+    const rows = sorted.map((session) => ({ session, groupId: null }))
 
     const navigationSnapshot = () => ({
       ids: sorted.map(({ id }) => id),
-      nextAfterFirst: moveSelection(sorted, expected[0] ?? null, 'j'),
-      previousBeforeThird: moveSelection(sorted, expected[2] ?? null, 'k'),
+      nextAfterFirst:
+        moveSessionNavigationRow(rows, expected[0] ?? null, null, 'j')?.session
+          .id ?? null,
+      previousBeforeThird:
+        moveSessionNavigationRow(rows, expected[2] ?? null, null, 'k')?.session
+          .id ?? null,
     })
     expect(navigationSnapshot()).toEqual({
       ids: expected,

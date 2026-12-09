@@ -6,7 +6,7 @@ import type { Session } from '#types'
 type InboxSessionListProps = {
   sessions: readonly Session[]
   selectedId: string | null
-  onSelect: (id: string) => void
+  onSelect: (id: string, groupId?: string | null) => void
   isMobile: boolean
   groupByProject?: boolean
   className?: string

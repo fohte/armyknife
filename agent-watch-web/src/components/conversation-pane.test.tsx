@@ -28,6 +28,7 @@ import {
 import { InboxConversationPanes } from '#components/inbox-conversation-panes'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { formatMessageTime } from '#components/message-time'
+import { renderConversationAsyncActionItems } from '#components/render-conversation-async-action-items'
 import { SessionConversationCacheProvider } from '#components/session-conversation-cache'
 import { UNTITLED_SESSION_TITLE } from '#components/session-heading'
 import { SessionStatusPanel } from '#components/session-status-panel'
@@ -71,6 +72,34 @@ vi.mock('#components/conversation-message', async (importOriginal) => {
     renderConversationMessage: vi.fn(original.renderConversationMessage),
   }
 })
+
+class FakeTranscriptEventSource {
+  private readonly listeners = new Map<string, Set<EventListener>>()
+  closed = false
+
+  constructor(readonly url: string) {}
+
+  addEventListener(type: string, listener: EventListener) {
+    const listeners = this.listeners.get(type) ?? new Set<EventListener>()
+    listeners.add(listener)
+    this.listeners.set(type, listeners)
+  }
+
+  removeEventListener(type: string, listener: EventListener) {
+    this.listeners.get(type)?.delete(listener)
+  }
+
+  close() {
+    this.closed = true
+  }
+
+  emitMessage() {
+    const event = new MessageEvent('message', { data: '' })
+    for (const listener of this.listeners.get('message') ?? []) {
+      listener(event)
+    }
+  }
+}
 
 const session: Session = {
   id: 'sample-session',
@@ -670,11 +699,11 @@ function scrollMessageGapIntoView() {
 
 async function waitForState(condition: () => boolean) {
   const deadline = Date.now() + 1000
-  await act(async () => {
-    while (!condition() && Date.now() < deadline) {
+  while (!condition() && Date.now() < deadline) {
+    await act(async () => {
       await new Promise((resolve) => window.setTimeout(resolve, 10))
-    }
-  })
+    })
+  }
   return condition()
 }
 
@@ -1980,6 +2009,7 @@ function mockConversationMessageBounds(
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('EventSource', FakeTranscriptEventSource)
   optimizeImageAttachmentMock.mockReset()
   optimizeImageAttachmentMock.mockImplementation((file) =>
     Promise.resolve(file),
@@ -12408,21 +12438,25 @@ it('shows a server attachment validation error and retains the rejected attachme
       status,
       headers: { 'Content-Type': 'application/json' },
     })
-  const fetcher = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(jsonResponse(messagesResponse([])))
-    .mockResolvedValueOnce(
-      jsonResponse({
-        message: true,
-        answerQuestion: false,
-        interrupt: false,
-        openInTerminal: true,
-        rewind: false,
-      }),
-    )
-    .mockResolvedValueOnce(
-      jsonResponse({ error: 'file attachment data is invalid' }, 400),
-    )
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
+    if (requestUrl(input).endsWith('/actions')) {
+      return Promise.resolve(
+        jsonResponse({
+          message: true,
+          answerQuestion: false,
+          interrupt: false,
+          openInTerminal: true,
+          rewind: false,
+        }),
+      )
+    }
+    if (init?.method === 'POST') {
+      return Promise.resolve(
+        jsonResponse({ error: 'file attachment data is invalid' }, 400),
+      )
+    }
+    return Promise.resolve(jsonResponse(messagesResponse([])))
+  })
   vi.stubGlobal('fetch', fetcher)
   root = createRoot(container)
   act(() => {
@@ -12438,8 +12472,9 @@ it('shows a server attachment validation error and retains the rejected attachme
   expect(
     await waitForState(
       () =>
-        container.querySelector<HTMLTextAreaElement>('textarea')?.disabled ===
-        false,
+        container
+          .querySelector('.conversation-composer')
+          ?.getAttribute('data-actions-settled') === 'true',
     ),
   ).toBe(true)
 
@@ -15731,6 +15766,148 @@ it('keeps unchanged message DOM nodes across a conversation refresh', async () =
   })
 })
 
+it('refetches messages from transcript events without a session revision change', async () => {
+  const eventSources: FakeTranscriptEventSource[] = []
+  vi.stubGlobal(
+    'EventSource',
+    class extends FakeTranscriptEventSource {
+      constructor(url: string) {
+        super(url)
+        eventSources.push(this)
+      }
+    },
+  )
+  const messageResponses: Array<(response: Response) => void> = []
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      return new Promise<Response>((resolve) => {
+        messageResponses.push(resolve)
+      })
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        shouldSkipSessionTreeFetch
+        initialSessionTree={[]}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+  const initialRequestStarted = await waitForState(
+    () => messageResponses.length === 1 && eventSources.length === 1,
+  )
+  if (!initialRequestStarted) {
+    throw new Error('Expected the conversation and transcript event requests')
+  }
+  const initialResponse = messageResponses[0]
+  const eventSource = eventSources[0]
+  if (initialResponse === undefined || eventSource === undefined) {
+    throw new Error('Expected the initial message response and event source')
+  }
+  await act(async () => {
+    initialResponse(
+      jsonResponse(
+        messagesResponse([{ type: 'assistant', text: 'First message.' }]),
+      ),
+    )
+    await Promise.resolve()
+  })
+  const initialMessageLoaded = await waitForState(
+    () =>
+      container.querySelector('.chat-assistant-message')?.textContent ===
+      'First message.',
+  )
+  if (!initialMessageLoaded) throw new Error('Expected the initial message')
+
+  act(() => {
+    eventSource.emitMessage()
+    eventSource.emitMessage()
+  })
+  const transcriptRefreshStarted = await waitForState(
+    () => messageResponses.length === 2,
+  )
+  if (!transcriptRefreshStarted) {
+    throw new Error('Expected the transcript event to refetch messages')
+  }
+  const transcriptResponse = messageResponses[1]
+  if (transcriptResponse === undefined) {
+    throw new Error('Expected the transcript refresh response')
+  }
+  await act(async () => {
+    transcriptResponse(
+      jsonResponse(
+        messagesResponse([{ type: 'assistant', text: 'Final message.' }]),
+      ),
+    )
+    await Promise.resolve()
+  })
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, 150))
+  })
+  const visibleMessages = Array.from(
+    container.querySelectorAll('.chat-assistant-message'),
+    (element) => element.textContent,
+  )
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'hidden',
+  })
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'visible',
+  })
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  const reconnectedEventSource = eventSources[1]
+  if (reconnectedEventSource === undefined) {
+    throw new Error('Expected the transcript event source to reconnect')
+  }
+  act(() => {
+    reconnectedEventSource.emitMessage()
+    root?.unmount()
+    root = null
+  })
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, 150))
+  })
+
+  const snapshot = () => ({
+    sourceUrl: eventSource.url,
+    sourceUrls: eventSources.map((source) => source.url),
+    sourcesClosed: eventSources.map((source) => source.closed),
+    messageRequests: fetcher.mock.calls
+      .map(([input]) => requestUrl(input))
+      .filter((url) => url.includes('/messages?')),
+    visibleMessages,
+  })
+  expect(snapshot()).toEqual({
+    sourceUrl: '/api/sessions/sample-session/messages/events',
+    sourceUrls: [
+      '/api/sessions/sample-session/messages/events',
+      '/api/sessions/sample-session/messages/events',
+    ],
+    sourcesClosed: [true, true],
+    messageRequests: [
+      '/api/sessions/sample-session/messages?limit=100',
+      '/api/sessions/sample-session/messages?from=0',
+    ],
+    visibleMessages: ['Final message.'],
+  })
+})
+
 it('loads only the latest page initially and refreshes from the loaded start', async () => {
   const jsonResponse = (body: unknown) =>
     new Response(JSON.stringify(body), {
@@ -16450,6 +16627,76 @@ it('keeps a merge result after the messages present when an older page is prepen
     ],
     otherSessionTimelineIndex: '2',
   })
+})
+
+it('omits until-done outcomes from the conversation line list', async () => {
+  function UntilDoneResultStarter() {
+    const feedback = useOptionalAsyncActionFeedback()
+    const resultAction = feedback?.actions.find(
+      (action) => action.kind === 'until_done',
+    )
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            feedback?.start({
+              kind: 'until_done',
+              sessionId: session.id,
+              sessionTitle: session.title,
+              untilDoneTarget: 'PR #42 was merged',
+              onOpenSession: () => undefined,
+              run: () =>
+                Promise.resolve({ status: 'untilDoneResumed' as const }),
+            })
+          }}
+        >
+          Start until-done result
+        </button>
+        <output data-action-status={resultAction?.status ?? ''} />
+        <div>
+          {renderConversationAsyncActionItems({
+            feedback,
+            sessionId: session.id,
+          })}
+        </div>
+      </>
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <UntilDoneResultStarter />
+      </AsyncActionFeedbackProvider>,
+    )
+  })
+  await act(async () => {
+    await userEvent.click(
+      requireElement(
+        [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+          (button) => button.textContent === 'Start until-done result',
+        ) ?? null,
+      ),
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('output')?.getAttribute('data-action-status') ===
+      'untilDoneResumed',
+  )
+
+  const snapshot = () => ({
+    status: container
+      .querySelector('output')
+      ?.getAttribute('data-action-status'),
+    lineItems: Array.from(
+      container.querySelectorAll('.async-action-item--line'),
+      (element) => element.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({ status: 'untilDoneResumed', lineItems: [] })
 })
 
 it('coalesces refresh-key changes while keeping the in-flight response', async () => {
@@ -18946,10 +19193,12 @@ it('keeps repeated tool summaries attached to their batch when older rows arrive
   ])
 })
 
-it('keeps message rows memoized for elapsed and closed-task updates', () => {
+it('keeps message rows memoized when linked session metadata changes', async () => {
   const message: ChatItem = {
-    type: 'assistant',
-    text: 'The conversation is unchanged.',
+    type: 'peer',
+    direction: 'from',
+    session_id: session.id,
+    content: [],
   }
   const messages = [message]
   const initialSession = {
@@ -18986,60 +19235,71 @@ it('keeps message rows memoized for elapsed and closed-task updates', () => {
   renderMessage.mockClear()
   root = createRoot(container)
 
-  act(() => {
-    root?.render(
-      <ConversationPaneView
-        session={initialSession}
-        sessions={initialSessions}
-        messages={messages}
-        actions={null}
-        loading={false}
-        error={null}
-        onAction={onAction}
-        onSelectSession={onSelectSession}
-        isMobile
-      />,
-    )
-  })
-  act(() => {
-    root?.render(
-      <ConversationPaneView
-        session={refreshedSession}
-        sessions={[refreshedSession]}
-        messages={messages}
-        actions={null}
-        loading={false}
-        error={null}
-        onAction={onAction}
-        onSelectSession={onSelectSession}
-        isMobile
-      />,
-    )
-  })
-  const renderCountAfterUnrelatedRefresh = renderMessage.mock.calls.length
-  act(() => {
-    root?.render(
-      <ConversationPaneView
-        session={priorityChangedSession}
-        sessions={priorityChangedSessions}
-        messages={messages}
-        actions={null}
-        loading={false}
-        error={null}
-        onAction={onAction}
-        onSelectSession={onSelectSession}
-        isMobile
-      />,
-    )
+  const renderPaneWithTargets = (
+    viewSession: Session,
+    linkedSessions: readonly Session[],
+  ) => {
+    act(() => {
+      root?.render(
+        <SessionLinkContextHarness
+          sessions={linkedSessions}
+          onSelectSession={onSelectSession}
+        >
+          <ConversationPaneView
+            session={viewSession}
+            sessions={linkedSessions}
+            messages={messages}
+            actions={null}
+            loading={false}
+            error={null}
+            onAction={onAction}
+            onSelectSession={onSelectSession}
+            isMobile
+          />
+        </SessionLinkContextHarness>,
+      )
+    })
+  }
+  const getSessionLinkSnapshot = () => ({
+    messageRowRenderCount: renderMessage.mock.calls.length,
+    taskReference:
+      document.querySelector('.session-link-card-task-reference')
+        ?.textContent ?? null,
   })
 
+  renderPaneWithTargets(initialSession, initialSessions)
+  const peerLink = requireElement(
+    container.querySelector<HTMLAnchorElement>(
+      '.chat-peer-message-from .session-link-trigger',
+    ),
+  )
+  await act(async () => {
+    await userEvent.hover(peerLink)
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  })
+  const initial = getSessionLinkSnapshot()
+
+  renderPaneWithTargets(refreshedSession, [refreshedSession])
+  const afterUnrelatedRefresh = getSessionLinkSnapshot()
+
+  renderPaneWithTargets(priorityChangedSession, priorityChangedSessions)
+  const afterLinkedTaskMetadataChange = getSessionLinkSnapshot()
+
   const getActual = () => ({
-    afterUnrelatedRefresh: renderCountAfterUnrelatedRefresh,
-    afterPriorityChange: renderMessage.mock.calls.length,
+    initial,
+    afterUnrelatedRefresh,
+    afterLinkedTaskMetadataChange,
   })
   expect(getActual()).toEqual({
-    afterUnrelatedRefresh: 1,
-    afterPriorityChange: 2,
+    initial: { messageRowRenderCount: 1, taskReference: 'P1 #17' },
+    afterUnrelatedRefresh: {
+      messageRowRenderCount: 1,
+      taskReference: 'P1 #17',
+    },
+    afterLinkedTaskMetadataChange: {
+      messageRowRenderCount: 1,
+      taskReference: 'P2 #17',
+    },
   })
 })
 

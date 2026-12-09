@@ -26,9 +26,7 @@ jobs:
       group: release-please-${{ github.repository }}
       cancel-in-progress: false
       queue: max
-    if: >-
-      github.event_name == 'workflow_run' &&
-      github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'workflow_run'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -43,15 +41,34 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          TEST_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         run: |
+          if [[ "$TEST_CONCLUSION" == "success" ]]; then
+            echo "test_workflow_succeeded=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "test_workflow_succeeded=false" >> "$GITHUB_OUTPUT"
+          fi
+
           JOBS=$(gh api "repos/${{ github.repository }}/actions/runs/$RUN_ID/jobs?per_page=100")
           if [[ $(echo "$JOBS" | jq --arg job "$TEST_JOB_NAME" '[.jobs[] | select(.name == $job and .conclusion == "success")] | length') -eq 0 ]]; then
             echo "test_job_succeeded=false" >> "$GITHUB_OUTPUT"
-            echo "The Test workflow completed without a successful test job; skipping release-please"
-            exit 0
+          else
+            echo "test_job_succeeded=true" >> "$GITHUB_OUTPUT"
           fi
 
-          echo "test_job_succeeded=true" >> "$GITHUB_OUTPUT"
+          if [[ $(echo "$JOBS" | jq --arg job "$TEST_JOB_NAME" \
+            '[.jobs[] | select(.name == $job and (.conclusion == "failure" or .conclusion == "timed_out"))] | length') -gt 0 ]]; then
+            echo "test_job_failed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "test_job_failed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [[ "$TEST_CONCLUSION" != "success" ]]; then
+            echo "The Test workflow concluded as $TEST_CONCLUSION; checking pending releases for recovery"
+          elif [[ $(echo "$JOBS" | jq --arg job "$TEST_JOB_NAME" \
+            '[.jobs[] | select(.name == $job and .conclusion == "success")] | length') -eq 0 ]]; then
+            echo "The Test workflow completed without a successful test job; skipping release-please"
+          fi
 
       - uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
         id: octo-sts
@@ -62,7 +79,9 @@ jobs:
 
       - name: Detect tested release commit
         id: release-commit
-        if: steps.test.outputs.test_job_succeeded == 'true'
+        if: >-
+          steps.test.outputs.test_job_succeeded == 'true' ||
+          steps.test.outputs.test_job_failed == 'true'
         env:
           GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
           TARGET_BRANCH: ${{ github.event.repository.default_branch }}
@@ -78,11 +97,161 @@ jobs:
 
           echo "is_release_commit=false" >> "$GITHUB_OUTPUT"
 
+      - name: Abandon failed pending release commits
+        id: release-recovery
+        if: >-
+          (steps.test.outputs.test_workflow_succeeded == 'true' &&
+          steps.test.outputs.test_job_succeeded == 'true' &&
+          steps.release-commit.outputs.is_release_commit != 'true') ||
+          steps.test.outputs.test_workflow_succeeded != 'true'
+        env:
+          GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
+          TARGET_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          CAN_RUN_RELEASE_PLEASE=true
+
+          PENDING_RELEASE_PRS=$(gh pr list \
+            --repo "$GITHUB_REPOSITORY" \
+            --state merged \
+            --base "$TARGET_BRANCH" \
+            --label "autorelease: pending" \
+            --limit 100 \
+            --json number,mergeCommit)
+
+          while IFS= read -r PR; do
+            PR_NUMBER=$(echo "$PR" | jq -r '.number')
+            RELEASE_SHA=$(echo "$PR" | jq -r '.mergeCommit.oid // empty')
+            if [[ -z "$RELEASE_SHA" ]]; then
+              echo "Pending release PR $PR_NUMBER has no merge commit; skipping release-please"
+              CAN_RUN_RELEASE_PLEASE=false
+              continue
+            fi
+
+            TEST_RUNS=$(gh api --paginate --slurp \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs?branch=$TARGET_BRANCH&head_sha=$RELEASE_SHA&per_page=100")
+            RUNS_FOR_RELEASE=$(echo "$TEST_RUNS" | jq --arg sha "$RELEASE_SHA" \
+              '[.[].workflow_runs[] | select(.head_sha == $sha)] | sort_by(.created_at)')
+            PENDING_RUN_COUNT=$(echo "$RUNS_FOR_RELEASE" | jq \
+              '[.[] | select(.status != "completed")] | length')
+            if [[ "$PENDING_RUN_COUNT" -gt 0 ]]; then
+              echo "Test is still running for pending release PR $PR_NUMBER; skipping release-please"
+              CAN_RUN_RELEASE_PLEASE=false
+              continue
+            fi
+
+            SUCCESSFUL_RUN_ID=""
+            while IFS= read -r RUN_ID; do
+              [[ -z "$RUN_ID" ]] && continue
+              JOBS=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100")
+              if [[ $(echo "$JOBS" | jq --arg job "$TEST_JOB_NAME" \
+                '[.jobs[] | select(.name == $job and .conclusion == "success")] | length') -gt 0 ]]; then
+                SUCCESSFUL_RUN_ID="$RUN_ID"
+                break
+              fi
+            done < <(echo "$RUNS_FOR_RELEASE" | jq -r '.[] | select(.conclusion == "success") | .id')
+
+            if [[ -n "$SUCCESSFUL_RUN_ID" ]]; then
+              echo "Test succeeded for pending release PR $PR_NUMBER in run $SUCCESSFUL_RUN_ID; waiting for its release-commit run"
+              CAN_RUN_RELEASE_PLEASE=false
+              continue
+            fi
+
+            LATEST_RUN=$(echo "$RUNS_FOR_RELEASE" | jq -c 'last // empty')
+            LATEST_RUN_ID=$(echo "$LATEST_RUN" | jq -r '.id // empty')
+            if [[ -z "$LATEST_RUN_ID" ]]; then
+              echo "No completed Test run was found for pending release PR $PR_NUMBER; skipping release-please"
+              CAN_RUN_RELEASE_PLEASE=false
+              continue
+            fi
+
+            if [[ $(echo "$LATEST_RUN" | jq -r '.conclusion') != "failure" && \
+              $(echo "$LATEST_RUN" | jq -r '.conclusion') != "timed_out" ]]; then
+              echo "Latest Test workflow for pending release PR $PR_NUMBER did not fail; skipping release-please"
+              CAN_RUN_RELEASE_PLEASE=false
+              continue
+            fi
+
+            # Preserve the failed version as a changelog boundary without publishing it as a release.
+            MANIFEST_CONTENT=$(gh api \
+              "repos/$GITHUB_REPOSITORY/contents/.release-please-manifest.json?ref=$RELEASE_SHA" \
+              --jq .content)
+            RELEASE_VERSION=$(echo "$MANIFEST_CONTENT" | base64 --decode | jq -r '."."')
+            if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Invalid release version '$RELEASE_VERSION' in manifest at $RELEASE_SHA"
+              exit 1
+            fi
+
+            RELEASE_TAG="v$RELEASE_VERSION"
+            TAG_REFS=$(gh api \
+              "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG")
+            EXISTING_TAG_OBJECT=$(echo "$TAG_REFS" | jq -c \
+              --arg ref "refs/tags/$RELEASE_TAG" \
+              '[.[] | select(.ref == $ref) | .object] | first // empty')
+            if [[ -n "$EXISTING_TAG_OBJECT" ]]; then
+              EXISTING_TAG_TYPE=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.type')
+              EXISTING_TAG_SHA=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.sha')
+              while [[ "$EXISTING_TAG_TYPE" == "tag" ]]; do
+                EXISTING_TAG_OBJECT=$(gh api \
+                  "repos/$GITHUB_REPOSITORY/git/tags/$EXISTING_TAG_SHA")
+                EXISTING_TAG_TYPE=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.object.type')
+                EXISTING_TAG_SHA=$(echo "$EXISTING_TAG_OBJECT" | jq -r '.object.sha')
+              done
+
+              if [[ "$EXISTING_TAG_TYPE" != "commit" || "$EXISTING_TAG_SHA" != "$RELEASE_SHA" ]]; then
+                echo "::error::Tag $RELEASE_TAG resolves to $EXISTING_TAG_TYPE $EXISTING_TAG_SHA instead of failed release commit $RELEASE_SHA"
+                exit 1
+              fi
+              echo "Tag $RELEASE_TAG already points to failed release commit $RELEASE_SHA"
+            else
+              gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
+                -f "ref=refs/tags/$RELEASE_TAG" \
+                -f "sha=$RELEASE_SHA" >/dev/null
+              echo "Created tag $RELEASE_TAG on failed release commit $RELEASE_SHA without creating a GitHub release"
+            fi
+
+            gh pr edit "$PR_NUMBER" \
+              --repo "$GITHUB_REPOSITORY" \
+              --remove-label "autorelease: pending"
+            echo "Removed autorelease: pending from failed release PR $PR_NUMBER ($RELEASE_SHA)"
+          done < <(echo "$PENDING_RELEASE_PRS" | jq -c '.[]')
+
+          echo "can_run_release_please=$CAN_RUN_RELEASE_PLEASE" >> "$GITHUB_OUTPUT"
+
+      - name: Verify current default branch HEAD passed Test
+        id: current-head
+        if: >-
+          steps.test.outputs.test_workflow_succeeded != 'true' &&
+          steps.release-recovery.outputs.can_run_release_please == 'true'
+        env:
+          GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
+          TARGET_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          CURRENT_HEAD_SHA=$(gh api "repos/${{ github.repository }}/commits/$TARGET_BRANCH" --jq .sha)
+          TEST_RUNS=$(gh api --paginate --slurp \
+            "repos/${{ github.repository }}/actions/workflows/test.yml/runs?branch=$TARGET_BRANCH&head_sha=$CURRENT_HEAD_SHA&per_page=100")
+
+          while IFS= read -r RUN_ID; do
+            [[ -z "$RUN_ID" ]] && continue
+            JOBS=$(gh api "repos/${{ github.repository }}/actions/runs/$RUN_ID/jobs?per_page=100")
+            if [[ $(echo "$JOBS" | jq --arg job "$TEST_JOB_NAME" \
+              '[.jobs[] | select(.name == $job and .conclusion == "success")] | length') -gt 0 ]]; then
+              echo "current_head_test_succeeded=true" >> "$GITHUB_OUTPUT"
+              echo "Current default branch HEAD $CURRENT_HEAD_SHA passed Test in run $RUN_ID"
+              exit 0
+            fi
+          done < <(echo "$TEST_RUNS" | jq -r --arg sha "$CURRENT_HEAD_SHA" \
+            '[.[].workflow_runs[] | select(.head_sha == $sha and .status == "completed" and .conclusion == "success")] | sort_by(.created_at) | reverse | .[].id')
+
+          echo "current_head_test_succeeded=false" >> "$GITHUB_OUTPUT"
+          echo "No successful Test job was found for current default branch HEAD $CURRENT_HEAD_SHA"
+
       - name: Verify tested commit is current default branch HEAD
         id: base
         if: >-
+          steps.test.outputs.test_workflow_succeeded == 'true' &&
           steps.test.outputs.test_job_succeeded == 'true' &&
-          steps.release-commit.outputs.is_release_commit != 'true'
+          steps.release-commit.outputs.is_release_commit != 'true' &&
+          steps.release-recovery.outputs.can_run_release_please == 'true'
         env:
           GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
           TARGET_BRANCH: ${{ github.event.repository.default_branch }}
@@ -100,15 +269,20 @@ jobs:
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: release
         if: >-
+          (steps.test.outputs.test_workflow_succeeded == 'true' &&
           steps.test.outputs.test_job_succeeded == 'true' &&
           (steps.release-commit.outputs.is_release_commit == 'true' ||
-          steps.base.outputs.tested_head_is_current == 'true')
+          (steps.release-recovery.outputs.can_run_release_please == 'true' &&
+          steps.base.outputs.tested_head_is_current == 'true'))) ||
+          (steps.test.outputs.test_workflow_succeeded != 'true' &&
+          steps.release-recovery.outputs.can_run_release_please == 'true' &&
+          steps.current-head.outputs.current_head_test_succeeded == 'true')
         with:
           token: ${{ steps.octo-sts.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           # Release-please tags the merged release PR commit, so skipping PR creation keeps untested HEAD changes out.
-          skip-github-pull-request: ${{ steps.release-commit.outputs.is_release_commit == 'true' }}
+          skip-github-pull-request: ${{ steps.test.outputs.test_workflow_succeeded == 'true' && steps.release-commit.outputs.is_release_commit == 'true' }}
 
       - name: Close stale release PR
         id: stale
@@ -292,7 +466,7 @@ jobs:
 
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
-          version: 2026.11.14
+          version: 2026.12.1
 
       - name: Enable pnpm through Corepack
         run: |

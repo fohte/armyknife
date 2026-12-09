@@ -5,4 +5,44 @@
     'github>fohte/renovate-config:node.json5',
     'github>fohte/renovate-config:rust.json5',
   ],
+  customManagers: [
+    {
+      customType: 'regex',
+      managerFilePatterns: ['/^\\.github\\/workflows\\/test\\.yml$/'],
+      matchStrings: [
+        'image:\\s*mcr\\.microsoft\\.com/playwright:v(?<currentValue>\\d+\\.\\d+\\.\\d+)-noble',
+      ],
+      depNameTemplate: 'playwright',
+      datasourceTemplate: 'npm',
+      versioningTemplate: 'npm',
+    },
+  ],
+  packageRules: [
+    {
+      matchManagers: ['github-actions'],
+      matchDatasources: ['docker'],
+      matchDepTypes: ['container'],
+      matchPackageNames: ['mcr.microsoft.com/playwright'],
+      enabled: false,
+    },
+    {
+      matchDatasources: ['npm'],
+      matchPackageNames: ['playwright'],
+      groupName: 'Playwright',
+      groupSlug: 'playwright',
+    },
+    {
+      matchDatasources: ['npm'],
+      matchPackageNames: ['playwright'],
+      matchUpdateTypes: ['patch'],
+      automerge: true,
+    },
+    {
+      matchDatasources: ['npm'],
+      matchPackageNames: ['playwright'],
+      matchUpdateTypes: ['minor'],
+      matchCurrentVersion: '!/^0\\./',
+      automerge: true,
+    },
+  ],
 }

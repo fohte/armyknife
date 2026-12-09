@@ -1,24 +1,49 @@
 use std::path::Path;
+use std::sync::Mutex;
 
-use notify::{RecursiveMode, Watcher};
 use tokio::sync::broadcast;
 
-use crate::commands::agent::session_store_event::is_session_store_change;
+use crate::commands::agent::session_store_event::SessionStoreFileWatcher;
 
 pub(super) struct SessionStoreWatcher {
-    _watcher: notify::RecommendedWatcher,
-    events: broadcast::Sender<()>,
+    _watcher: SessionStoreFileWatcher,
+    events: SessionStoreEventChannel,
+}
+
+struct SessionStoreEventChannel {
+    sender: broadcast::Sender<()>,
+    initial_receiver: Mutex<Option<broadcast::Receiver<()>>>,
+}
+
+impl SessionStoreEventChannel {
+    fn new() -> Self {
+        let (sender, initial_receiver) = broadcast::channel(64);
+        Self {
+            sender,
+            initial_receiver: Mutex::new(Some(initial_receiver)),
+        }
+    }
+
+    fn sender(&self) -> broadcast::Sender<()> {
+        self.sender.clone()
+    }
+
+    fn subscribe(&self) -> broadcast::Receiver<()> {
+        self.initial_receiver
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .unwrap_or_else(|| self.sender.subscribe())
+    }
 }
 
 impl SessionStoreWatcher {
     pub(super) fn start(sessions_dir: &Path) -> notify::Result<Self> {
-        let (events, _) = broadcast::channel(64);
-        let event_sender = events.clone();
-        let mut watcher =
-            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                forward_session_store_event(event, &event_sender);
-            })?;
-        watcher.watch(sessions_dir, RecursiveMode::NonRecursive)?;
+        let events = SessionStoreEventChannel::new();
+        let event_sender = events.sender();
+        let watcher = SessionStoreFileWatcher::start(sessions_dir, move || {
+            let _ = event_sender.send(());
+        })?;
 
         Ok(Self {
             _watcher: watcher,
@@ -72,53 +97,25 @@ impl SessionStoreWatcher {
     }
 }
 
-fn forward_session_store_event(
-    event: notify::Result<notify::Event>,
-    event_sender: &broadcast::Sender<()>,
-) {
-    match event {
-        Ok(event) if is_session_store_change(&event) => {
-            let _ = event_sender.send(());
-        }
-        Ok(_) => {}
-        Err(error) => {
-            tracing::warn!(%error, "session store filesystem watcher reported an error");
-            let _ = event_sender.send(());
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rstest::{fixture, rstest};
-    use std::path::PathBuf;
 
-    #[fixture]
-    fn events_channel() -> (broadcast::Sender<()>, broadcast::Receiver<()>) {
-        broadcast::channel(1)
-    }
+    #[test]
+    fn first_subscriber_receives_early_updates_and_later_subscribers_only_get_new_updates() {
+        let events = SessionStoreEventChannel::new();
+        let sender = events.sender();
+        let _ = sender.send(());
+        let mut first = events.subscribe();
+        let mut second = events.subscribe();
+        let early_updates = (first.try_recv().is_ok(), second.try_recv().is_ok());
+        let _ = sender.send(());
+        let later_updates = (first.try_recv().is_ok(), second.try_recv().is_ok());
 
-    #[rstest]
-    #[case::database_change(Ok(notify::Event {
-        kind: notify::EventKind::Modify(notify::event::ModifyKind::Data(
-            notify::event::DataChange::Any,
-        )),
-        paths: vec![PathBuf::from("/fixture-store/sessions.db")],
-        attrs: Default::default(),
-    }))]
-    #[case::watcher_error(Err(notify::Error::generic("fixture watcher error")))]
-    fn forwards_store_changes_and_watcher_errors_as_refresh_signals(
-        events_channel: (broadcast::Sender<()>, broadcast::Receiver<()>),
-        #[case] event: notify::Result<notify::Event>,
-    ) {
-        let (event_sender, mut event_receiver) = events_channel;
-
-        forward_session_store_event(event, &event_sender);
-        let received = event_receiver.try_recv().is_ok();
-        let expected = true;
-
-        assert_eq!(received, expected);
+        assert_eq!(
+            (early_updates, later_updates),
+            ((true, false), (true, true))
+        );
     }
 
     #[test]

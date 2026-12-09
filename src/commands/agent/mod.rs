@@ -20,8 +20,10 @@ mod codex_subagent_stop;
 mod compact_transcript_slim;
 mod crit;
 mod current;
+mod delegated_request_notification;
 mod display;
 mod error;
+pub use error::is_caller_target_error;
 mod failed_stop_notification;
 mod file;
 mod file_attachment_support;
@@ -50,6 +52,7 @@ mod session_store_event;
 pub(crate) mod session_title;
 mod signal;
 mod status;
+mod stop;
 pub(crate) mod store;
 mod sweep;
 #[cfg(test)]
@@ -308,7 +311,10 @@ impl AgentCommands {
             Self::Focus(args) => focus::run(args)?,
             Self::MarkRead(args) => mark_read::run(args)?,
             Self::Status(command) => status::run(command)?,
-            Self::Proposal(command) => proposal::run(command)?,
+            Self::Proposal(command) => {
+                let stdout = std::io::stdout();
+                proposal::run(command, &mut stdout.lock())?;
+            }
             Self::Todo(command) => todo::run(command)?,
             Self::Message(command) => message_link::run(command)?,
             Self::Transcript(command) => transcript::run(command)?,

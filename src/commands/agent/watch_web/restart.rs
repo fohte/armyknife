@@ -105,6 +105,7 @@ fn register_executable_watches(
     if target_directory != launch_directory {
         register(&target_directory)?;
     }
+    register(&fs::canonicalize(executable)?)?;
     Ok(())
 }
 
@@ -164,7 +165,7 @@ pub(super) async fn wait_for_replacement(
                     || event
                         .paths
                         .iter()
-                        .any(|path| event_path_matches_executable(path, executable)) =>
+                        .any(|path| event_path_may_affect_executable(path, executable)) =>
             {
                 if executable_was_replaced(executable, identity) {
                     return;
@@ -186,6 +187,24 @@ fn event_path_matches_executable(event_path: &Path, executable: &Path) -> bool {
     matches!(
         (fs::canonicalize(event_path), fs::canonicalize(executable)),
         (Ok(event_path), Ok(executable)) if event_path == executable
+    )
+}
+
+fn event_path_may_affect_executable(event_path: &Path, executable: &Path) -> bool {
+    if event_path_matches_executable(event_path, executable) {
+        return true;
+    }
+
+    let event_path = fs::canonicalize(event_path);
+    let launch_parent = executable
+        .parent()
+        .and_then(|parent| fs::canonicalize(parent).ok());
+    let target_parent = executable_watch_directory(executable).ok();
+    matches!(
+        event_path,
+        Ok(event_path)
+            if launch_parent.as_deref() == Some(event_path.as_path())
+                || target_parent.as_deref() == Some(event_path.as_path())
     )
 }
 
@@ -230,7 +249,10 @@ pub(super) fn exec_replacement(
         executable,
         initial_identity,
         args,
-        |path, args, extra_env| Err(process::exec_replace_with_env(path, args, extra_env)),
+        |path, args, extra_env| {
+            crate::shared::run_journal::record_exec_handoff();
+            Err(process::exec_replace_with_env(path, args, extra_env))
+        },
     )
 }
 
@@ -350,15 +372,16 @@ mod tests {
             .is_err();
 
         sender
-            .send(Ok(
-                notify::Event::new(notify::EventKind::Any).add_path(executable.clone())
+            .send(Ok(notify::Event::new(notify::EventKind::Modify(
+                notify::event::ModifyKind::Data(notify::event::DataChange::Any),
             ))
-            .expect("matching watch event should be delivered");
-        let matching_event = tokio::time::timeout(Duration::from_secs(1), &mut waiting)
+            .add_path(_directory.path().to_path_buf())))
+            .expect("kqueue parent-directory event should be delivered");
+        let parent_directory_event = tokio::time::timeout(Duration::from_secs(1), &mut waiting)
             .await
             .is_ok();
         assert_eq!(
-            (unchanged_identity, unrelated_event, matching_event),
+            (unchanged_identity, unrelated_event, parent_directory_event),
             (true, true, true),
         );
     }
@@ -549,18 +572,34 @@ mod tests {
             fs::canonicalize(launch_directory).expect("launch directory should be canonical");
         let target_directory =
             fs::canonicalize(target_directory).expect("target directory should be canonical");
-        let mut registered_directories = Vec::new();
+        let mut registered_paths = Vec::new();
 
         super::register_executable_watches(&symlink, |path| {
-            registered_directories.push(path.to_path_buf());
+            registered_paths.push(path.to_path_buf());
             Ok(())
         })
-        .expect("watch directories should be registered");
+        .expect("watch paths should be registered");
 
         assert_eq!(
-            registered_directories,
-            vec![launch_directory, target_directory],
+            registered_paths,
+            vec![
+                launch_directory,
+                target_directory.clone(),
+                target_directory.join("a"),
+            ],
         );
+    }
+
+    #[test]
+    fn matches_kqueue_directory_events_for_executable_replacement_checks() {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let executable = directory.path().join("a");
+        fs::write(&executable, "binary").expect("executable should be written");
+
+        assert!(super::event_path_may_affect_executable(
+            directory.path(),
+            &executable
+        ));
     }
 
     #[test]

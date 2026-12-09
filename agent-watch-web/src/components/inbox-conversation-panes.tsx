@@ -91,6 +91,10 @@ type InboxConversationPanesProps = {
   onBack: () => void
   onLater: (id: string) => void
   onCloseSession: (id: string, keepWorktree?: boolean) => void
+  onRestartSession?: (
+    sessionId: string,
+    mode?: 'immediate' | 'whenIdle',
+  ) => undefined | Promise<string | null>
   onOptimisticSessionOperation?: (operation: SessionOperation) => void
   onSelectSession: (id: string) => void
   onSelectMessage?: (sessionId: string, messageId: string) => void
@@ -120,6 +124,7 @@ export function InboxConversationPanes({
   onBack,
   onLater,
   onCloseSession,
+  onRestartSession,
   onOptimisticSessionOperation,
   onSelectSession,
   onSelectMessage,
@@ -381,6 +386,7 @@ export function InboxConversationPanes({
         onLater={() => {
           onLater(selectedSession.id)
         }}
+        {...(onRestartSession === undefined ? {} : { onRestartSession })}
         onClose={() => {
           sessionConversationCache?.clearCachedConversation(selectedSession.id)
           onCloseSession(selectedSession.id)

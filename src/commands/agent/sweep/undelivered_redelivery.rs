@@ -22,7 +22,10 @@ pub(super) fn spawn_recent(sessions_dir: &Path, dry_run: bool) -> Result<usize> 
     spawn_recent_with(
         sessions_dir,
         dry_run,
-        |session_id| bg::has_undelivered_since(session_id, since),
+        |session_id| {
+            let orphaned = bg::recover_orphaned_workers(session_id, since, dry_run)?;
+            Ok(orphaned || bg::has_undelivered_since(session_id, since)?)
+        },
         bg::spawn_redelivery,
     )
 }

@@ -199,6 +199,10 @@ fn read_latest_quota_forward(file: &File, path: &Path) -> Result<Option<EngineQu
 
 fn quota_from_line(line: &str) -> Option<EngineQuota> {
     let record = serde_json::from_str::<Value>(line).ok()?;
+    quota_from_record(&record)
+}
+
+fn quota_from_record(record: &Value) -> Option<EngineQuota> {
     if record.pointer("/payload/type").and_then(Value::as_str) != Some("token_count") {
         return None;
     }
@@ -218,8 +222,7 @@ fn quota_from_line(line: &str) -> Option<EngineQuota> {
         observed_at: record
             .get("timestamp")
             .and_then(Value::as_str)
-            .and_then(parse_timestamp)
-            .unwrap_or_else(Utc::now),
+            .and_then(parse_timestamp)?,
     })
 }
 
@@ -401,6 +404,22 @@ mod tests {
         TranscriptCache::default()
     }
 
+    #[test]
+    fn ignores_quota_records_without_an_observation_timestamp() {
+        let directory = tempdir().expect("temporary Codex home should be created");
+        let transcript_dir = directory.path().join("sessions");
+        fs::create_dir_all(&transcript_dir).expect("session directory should be created");
+        fs::write(
+            transcript_dir.join("rollout-fixture.jsonl"),
+            indoc! {r#"
+                {"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":42,"window_minutes":300,"resets_at":1794841200}}}}
+            "#},
+        )
+        .expect("fixture rollout should be written");
+
+        assert_eq!(read_latest_quota_from(directory.path()).unwrap(), None);
+    }
+
     #[rstest]
     fn reads_only_appended_transcript_content(
         rollout_directory: tempfile::TempDir,
@@ -411,7 +430,9 @@ mod tests {
             .expect("fixture rollout should be written");
 
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             Some(expected_transcript_usage("model-one", "low")),
         );
 
@@ -428,7 +449,9 @@ mod tests {
             .expect("fixture record should be appended");
 
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             Some(expected_transcript_usage("model-one", "high")),
         );
     }
@@ -453,7 +476,9 @@ mod tests {
             .expect("fixture record should be completed");
 
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             Some(expected_transcript_usage("model-one", "high")),
         );
     }
@@ -467,7 +492,9 @@ mod tests {
         fs::write(&transcript, transcript_record("model-one", "low"))
             .expect("fixture rollout should be written");
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             Some(expected_transcript_usage("model-one", "low")),
         );
 
@@ -478,7 +505,9 @@ mod tests {
         fs::rename(&replacement, &transcript).expect("replacement rollout should take its place");
 
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             Some(expected_transcript_usage("model-two", "high")),
         );
     }
@@ -493,7 +522,9 @@ mod tests {
         fs::write(&transcript, format!("{long_record}{long_record}"))
             .expect("fixture rollout should be written");
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             Some(expected_transcript_usage("fixture-model-amber", "low")),
         );
 
@@ -501,7 +532,9 @@ mod tests {
             .expect("fixture rollout should be truncated");
 
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             Some(expected_transcript_usage("model-one", "high")),
         );
     }
@@ -526,7 +559,9 @@ mod tests {
         .expect("fixture rollout should be written");
 
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             Some(SessionUsage {
                 session_id: "fixture-session".to_owned(),
                 engine: Engine::Codex,
@@ -606,7 +641,9 @@ mod tests {
         });
 
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             expected,
         );
     }
@@ -631,7 +668,9 @@ mod tests {
             .expect("fixture rollout should be written");
 
         assert_eq!(
-            transcript_cache.read_transcript(&transcript, "fixture-session"),
+            transcript_cache
+                .read_transcript(&transcript, "fixture-session")
+                .0,
             Some(SessionUsage {
                 session_id: "fixture-session".to_owned(),
                 engine: Engine::Codex,

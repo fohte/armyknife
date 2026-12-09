@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
+import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { formatMessageTime } from '#components/message-time'
 import { PeerMessage } from '#components/peer-message'
 import { longPeerSessionTitle } from '#components/peer-message-fixtures.test'
@@ -52,7 +53,6 @@ it('shows the send time in the peer card header', () => {
           content: [{ type: 'text', text: 'A fictional peer message.' }],
         }}
         onSelectSession={() => undefined}
-        sessions={[]}
         now={now}
       />,
     )
@@ -120,21 +120,22 @@ it.each([
     const timestamp = '2026-06-01T12:00:00Z'
     act(() => {
       root?.render(
-        <PeerMessage
-          message={{
-            type: 'peer',
-            direction,
-            session_id: sessionId,
-            ...(sessionTitle === undefined
-              ? {}
-              : { session_title: sessionTitle }),
-            timestamp,
-            content: [{ type: 'text', text: 'A fictional peer message.' }],
-          }}
-          onSelectSession={() => undefined}
-          sessions={sessions}
-          now={new Date(2026, 5, 2, 0, 3)}
-        />,
+        <MarkdownSessionLinksProvider sessions={sessions}>
+          <PeerMessage
+            message={{
+              type: 'peer',
+              direction,
+              session_id: sessionId,
+              ...(sessionTitle === undefined
+                ? {}
+                : { session_title: sessionTitle }),
+              timestamp,
+              content: [{ type: 'text', text: 'A fictional peer message.' }],
+            }}
+            onSelectSession={() => undefined}
+            now={new Date(2026, 5, 2, 0, 3)}
+          />
+        </MarkdownSessionLinksProvider>,
       )
     })
 
@@ -188,7 +189,6 @@ it('shows a failed result with its destination and message body', () => {
           failed: true,
         }}
         onSelectSession={() => undefined}
-        sessions={[]}
       />,
     )
   })
@@ -225,7 +225,6 @@ it('loads peer images lazily and decodes them asynchronously', () => {
           ],
         }}
         onSelectSession={() => undefined}
-        sessions={[]}
       />,
     )
   })
@@ -251,7 +250,6 @@ it('opens a peer image in the modal lightbox', async () => {
           ],
         }}
         onSelectSession={() => undefined}
-        sessions={[]}
       />,
     )
   })
@@ -279,22 +277,25 @@ it.each([
     const onSelectSession = vi.fn<(id: string) => void>()
     act(() => {
       root?.render(
-        <PeerMessage
-          message={{
-            type: 'peer',
-            direction: 'from',
-            session_id: 'fixture-peer-session',
-            content: [
-              {
-                type: 'image',
-                source: 'data:image/png;base64,AA==',
-                available: true,
-              },
-            ],
-          }}
-          onSelectSession={onSelectSession}
+        <MarkdownSessionLinksProvider
           sessions={[{ id: 'fixture-peer-session', repo: '', task: null }]}
-        />,
+        >
+          <PeerMessage
+            message={{
+              type: 'peer',
+              direction: 'from',
+              session_id: 'fixture-peer-session',
+              content: [
+                {
+                  type: 'image',
+                  source: 'data:image/png;base64,AA==',
+                  available: true,
+                },
+              ],
+            }}
+            onSelectSession={onSelectSession}
+          />
+        </MarkdownSessionLinksProvider>,
       )
     })
 
@@ -354,11 +355,7 @@ it.each([
 
     act(() => {
       root?.render(
-        <PeerMessage
-          message={message}
-          onSelectSession={onSelectSession}
-          sessions={[]}
-        />,
+        <PeerMessage message={message} onSelectSession={onSelectSession} />,
       )
     })
 
@@ -406,7 +403,6 @@ it('keeps Markdown block spacing inside peer messages', () => {
           ],
         }}
         onSelectSession={() => undefined}
-        sessions={[]}
       />,
     )
   })

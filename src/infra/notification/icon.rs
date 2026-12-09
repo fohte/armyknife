@@ -10,6 +10,10 @@ const ICON_BYTES: &[u8] = include_bytes!("../../../assets/claude-code-icon.png")
 /// Returns None if the cache directory is unavailable or the file cannot be written.
 pub fn ensure_icon() -> Option<PathBuf> {
     let dir = cache::base_dir()?;
+    ensure_icon_in(&dir)
+}
+
+fn ensure_icon_in(dir: &std::path::Path) -> Option<PathBuf> {
     // Use a truncated hash of the icon bytes to bust the cache on binary updates
     let hash = short_hash(ICON_BYTES);
     let filename = format!("claude-code-icon-{hash}.png");
@@ -19,7 +23,7 @@ pub fn ensure_icon() -> Option<PathBuf> {
         return Some(path);
     }
 
-    std::fs::create_dir_all(&dir).ok()?;
+    std::fs::create_dir_all(dir).ok()?;
     std::fs::write(&path, ICON_BYTES).ok()?;
 
     Some(path)
@@ -56,57 +60,16 @@ mod tests {
     #[test]
     fn ensure_icon_writes_file_to_cache_dir() {
         let dir = tempfile::tempdir().unwrap();
-        temp_env::with_vars(
-            [
-                ("XDG_CACHE_HOME", Some(dir.path().to_str().unwrap())),
-                ("HOME", Some("/nonexistent")),
-            ],
-            || {
-                let path = ensure_icon().unwrap();
-                assert!(path.exists());
-                assert!(
-                    path.file_name()
-                        .unwrap()
-                        .to_str()
-                        .unwrap()
-                        .starts_with("claude-code-icon-")
-                );
-                assert!(
-                    path.file_name()
-                        .unwrap()
-                        .to_str()
-                        .unwrap()
-                        .ends_with(".png")
-                );
+        let path = ensure_icon_in(dir.path()).unwrap();
+        let path2 = ensure_icon_in(dir.path()).unwrap();
+        let expected_path = dir
+            .path()
+            .join(format!("claude-code-icon-{}.png", short_hash(ICON_BYTES)));
+        let contents = std::fs::read(&path).unwrap();
 
-                // Calling again returns the same cached path
-                let path2 = ensure_icon().unwrap();
-                assert_eq!(path, path2);
-            },
-        );
-    }
-
-    #[test]
-    fn ensure_icon_uses_test_cache_without_user_cache_environment() {
-        let temp_dir = tempfile::tempdir().expect("temporary directory should be created");
-        let expected = Some(
-            temp_dir
-                .path()
-                .join(format!("armyknife-test-cache-{}", std::process::id()))
-                .join("armyknife")
-                .join(format!("claude-code-icon-{}.png", short_hash(ICON_BYTES))),
-        );
-        let temp_dir_path = temp_dir.path().to_str().expect("path should be UTF-8");
-
-        temp_env::with_vars(
-            [
-                ("XDG_CACHE_HOME", None::<&str>),
-                ("HOME", None::<&str>),
-                ("TMPDIR", Some(temp_dir_path)),
-            ],
-            || {
-                assert_eq!(ensure_icon(), expected);
-            },
+        assert_eq!(
+            (path, path2, contents),
+            (expected_path.clone(), expected_path, ICON_BYTES.to_vec()),
         );
     }
 }

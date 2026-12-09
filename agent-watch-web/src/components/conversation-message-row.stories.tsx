@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { ConversationMessageRow } from '#components/conversation-message-row'
-import type { ChatItem, SessionActions, SessionLinkTarget } from '#types'
+import type { ChatItem, SessionActions, UntilDoneResult } from '#types'
 
 const actions: SessionActions = {
   message: true,
@@ -12,7 +12,6 @@ const actions: SessionActions = {
   rewind: false,
 }
 
-const sessions: SessionLinkTarget[] = []
 const callbacks = {
   onAction: () => Promise.resolve(true),
   onOpenInTerminal: () => undefined,
@@ -32,7 +31,6 @@ const meta = {
     pendingAction: null,
     openInTerminalStatus: null,
     sessionEngine: 'claude',
-    sessions,
     ...callbacks,
   },
 } satisfies Meta<typeof ConversationMessageRow>
@@ -169,5 +167,61 @@ export const VibeModeTurnedOff: Story = {
       timestamp: new Date(2026, 10, 21, 10, 14).toISOString(),
     },
     now: new Date(2026, 10, 21, 10, 30),
+  },
+}
+
+const pullRequestWaitResult = {
+  taskId: 'fixture-wait-6817',
+  targets: [
+    {
+      id: 'https://example.test/org/service/pull/6817',
+      kind: 'github_pull_request',
+      reference: 'https://example.test/org/service/pull/6817',
+      title: 'Retry uploads after a rate limit',
+      url: 'https://example.test/org/service/pull/6817',
+      state: 'resolved',
+    },
+  ],
+  occurredAt: '2030-05-02T10:00:00.000Z',
+} satisfies Omit<UntilDoneResult, 'outcome'>
+
+export const UntilDoneWaitResumed: Story = {
+  name: 'The divider links the pull request that resumed the session',
+  args: {
+    now: new Date('2030-05-02T10:05:00.000Z'),
+    message: {
+      type: 'event',
+      kind: 'armyknife',
+      text: 'Retry uploads after a rate limit was merged · resumed',
+      failed: false,
+      timestamp: '2030-05-02T10:00:00.000Z',
+      untilDoneResult: {
+        outcome: 'resumed',
+        ...pullRequestWaitResult,
+      },
+    },
+  },
+}
+
+export const UntilDoneWaitNeedsAction: Story = {
+  name: 'The divider links a pull request that returned the session to action',
+  args: {
+    now: new Date('2030-05-02T10:05:00.000Z'),
+    message: {
+      type: 'event',
+      kind: 'armyknife',
+      text: 'Retry uploads after a rate limit was closed without merging · needs action',
+      failed: true,
+      timestamp: '2030-05-02T10:00:00.000Z',
+      untilDoneResult: {
+        outcome: 'failed',
+        ...pullRequestWaitResult,
+        targets: pullRequestWaitResult.targets.map((target) => ({
+          ...target,
+          state: 'failed' as const,
+        })),
+        reason: 'The pull request closed before merging.',
+      },
+    },
   },
 }

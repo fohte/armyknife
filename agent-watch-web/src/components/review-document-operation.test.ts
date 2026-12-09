@@ -481,6 +481,7 @@ it.each([
         feedbackRuns.push(options.run())
         return feedbackStarts.length
       },
+      recordUntilDoneActions: () => undefined,
       retry: () => undefined,
       retryWith: () => undefined,
       shiftActionTimelineIndices: () => undefined,

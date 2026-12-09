@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::commands::agent::error::CcError;
-use crate::commands::agent::types::Session;
+use crate::commands::agent::types::{Session, SessionStatus};
 
 mod activity;
 mod agent_files;
@@ -66,7 +66,7 @@ pub(crate) use permission_requests::{
 };
 #[cfg(test)]
 pub(crate) use proposals::resolve_agent_proposal;
-pub(crate) use proposals::{AgentProposal, ProposalResolution};
+pub(crate) use proposals::{AgentProposal, ProposalResolution, agent_proposal};
 pub(crate) use proposals::{
     add_agent_proposal, agent_proposals, edit_agent_proposal, lock_agent_proposal_resolution,
     resolve_agent_proposal_with_reason, write_agent_proposal_answer_at,
@@ -103,22 +103,24 @@ pub(crate) use todos::{
 pub(crate) use unreported_stop_checks::check_unreported_stop;
 pub(crate) use until_done::{
     WatchWebUntilDoneOutcome, WatchWebUntilDoneResult, WatchWebUntilDoneTarget,
-    WatchWebUntilDoneWait, claim_watch_web_until_done_delivery_id,
-    clear_watch_web_until_done_needs_action, clear_watch_web_until_done_wait,
+    WatchWebUntilDoneWait, claim_watch_web_until_done_delivery_id, clear_watch_web_until_done_wait,
     finish_watch_web_until_done, lock_watch_web_until_done_delivery,
-    mark_watch_web_until_done_delivery_sent, set_watch_web_until_done_needs_action,
-    watch_web_latest_until_done_results, watch_web_until_done_delivery_sent_at,
-    watch_web_until_done_needs_action, watch_web_until_done_results,
-    watch_web_until_done_wait_matches,
+    lock_watch_web_until_done_task, mark_watch_web_until_done_delivery_sent,
+    set_watch_web_until_done_needs_action, watch_web_latest_until_done_results,
+    watch_web_until_done_delivery_sent_at, watch_web_until_done_needs_action,
+    watch_web_until_done_results, watch_web_until_done_wait_matches,
 };
 pub(crate) use watch_web_reader::{IncompleteAgentTodo, WatchWebReadStore};
 pub(crate) use web_state::WatchWebSessionState;
-pub(crate) use web_state::set_watch_web_compacting;
 pub(super) use web_state::{
     clear_watch_web_later, clear_watch_web_later_after_back_now, restore_watch_web_later,
     set_watch_web_later, set_watch_web_later_after_until_done, set_watch_web_primary_task,
-    set_watch_web_today, watch_web_session_start_generation, watch_web_session_states,
-    watch_web_user_marker,
+    set_watch_web_today, watch_web_session_start_generation, watch_web_session_state,
+    watch_web_session_states, watch_web_user_marker,
+};
+pub(crate) use web_state::{
+    pending_watch_web_restart_when_idle_session_ids, set_watch_web_compacting,
+    set_watch_web_restart_when_idle, watch_web_restart_when_idle,
 };
 pub(crate) use withdrawal_reason::WithdrawalReason;
 
@@ -541,6 +543,27 @@ pub(crate) fn all_sessions(sessions_dir: &Path) -> Result<Vec<Session>> {
         }
     }
     Ok(sessions)
+}
+
+/// Keeps undecodable IDs distinct from missing IDs so cleanup can preserve their directories.
+pub(crate) fn all_session_statuses(
+    sessions_dir: &Path,
+) -> Result<HashMap<String, Option<SessionStatus>>> {
+    if !sessions_dir.exists() {
+        return Ok(HashMap::new());
+    }
+    let connection = open_connection(sessions_dir)?;
+    let mut statement = connection.prepare("SELECT session_id, data FROM sessions")?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut statuses = HashMap::new();
+    for row in rows {
+        let (session_id, data) = row?;
+        let status = decode_session(&session_id, &data).map(|session| session.status);
+        statuses.insert(session_id, status);
+    }
+    Ok(statuses)
 }
 
 pub(crate) fn session_store_revision(sessions_dir: &Path) -> Result<i64> {

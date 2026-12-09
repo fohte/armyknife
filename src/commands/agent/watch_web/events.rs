@@ -36,7 +36,8 @@ pub(super) fn router(
     session_store_watcher_available: bool,
 ) -> Router {
     #[cfg(not(test))]
-    let draft_documents = DraftDocumentWatcher::start_or_warn();
+    let draft_documents =
+        DraftDocumentWatcher::start_or_warn(store.clone(), session_store_events.resubscribe());
     #[cfg(test)]
     let draft_documents = DraftDocumentWatcher::without_watcher();
     let usage = usage::UsageMonitor::new(
@@ -550,7 +551,7 @@ mod tests {
     struct ScriptedUsageSource(Arc<Mutex<VecDeque<anyhow::Result<UsageResponse>>>>);
 
     impl usage::UsageSource for ScriptedUsageSource {
-        async fn load(&self) -> anyhow::Result<UsageResponse> {
+        async fn load(&self, _rescan_codex_rollouts: bool) -> anyhow::Result<UsageResponse> {
             self.0
                 .lock()
                 .expect("usage source lock should not be poisoned")

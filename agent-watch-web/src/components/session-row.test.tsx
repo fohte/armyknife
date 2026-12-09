@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { SessionRow } from '#components/session-row'
-import type { Session } from '#types'
+import type { Session, UntilDoneResult } from '#types'
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -150,6 +150,7 @@ afterEach(() => {
   if (root !== null) act(() => root?.unmount())
   root = null
   container.remove()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -203,6 +204,160 @@ it('shows the full Inbox row with role, engine, task and repository', () => {
   expect(snapshot()).toEqual(
     expectedFullRow('Should retries stop after three attempts?'),
   )
+})
+
+const failedUntilDoneResult: UntilDoneResult = {
+  outcome: 'failed',
+  taskId: 'fixture-wait-task',
+  targets: [
+    {
+      id: 'https://example.test/fixture-org/repo/pull/19',
+      kind: 'github_pull_request',
+      reference: 'https://example.test/fixture-org/repo/pull/19',
+      title: 'Handle a retry limit',
+      url: 'https://example.test/fixture-org/repo/pull/19',
+      state: 'failed',
+    },
+  ],
+  occurredAt: '2030-05-02T10:00:00.000Z',
+  reason: 'The pull request closed before merging.',
+}
+
+function untilDonePreviewSnapshot() {
+  const row = container.querySelector<HTMLElement>('[data-session-row-content]')
+  const preview = container.querySelector<HTMLElement>('.session-preview')
+  return {
+    preview: preview?.textContent ?? null,
+    outcome: row?.getAttribute('data-until-done-outcome') ?? null,
+    previewOutcome: preview?.getAttribute('data-until-done-outcome') ?? null,
+  }
+}
+
+it('shows a failed wait preview only while its Needs action marker is set', () => {
+  renderRow('full', {
+    ...session,
+    preview: null,
+    untilDoneNeedsAction: true,
+    untilDoneResult: failedUntilDoneResult,
+  })
+
+  expect(untilDonePreviewSnapshot()).toEqual({
+    preview: '! PR #19 was closed without merging · Wait failed',
+    outcome: 'failed',
+    previewOutcome: 'failed',
+  })
+
+  renderRow('full', {
+    ...session,
+    preview: null,
+    untilDoneNeedsAction: false,
+    untilDoneResult: failedUntilDoneResult,
+  })
+
+  expect(untilDonePreviewSnapshot()).toEqual({
+    preview: null,
+    outcome: null,
+    previewOutcome: null,
+  })
+
+  renderRow('full', {
+    ...session,
+    category: 'in_progress',
+    preview: null,
+    untilDoneNeedsAction: true,
+    untilDoneResult: failedUntilDoneResult,
+  })
+
+  expect(untilDonePreviewSnapshot()).toEqual({
+    preview: null,
+    outcome: null,
+    previewOutcome: null,
+  })
+})
+
+it('shows an active failed wait result ahead of live and Crit previews', () => {
+  renderRow('full', {
+    ...session,
+    preview: 'A new response is ready to review.',
+    untilDoneNeedsAction: true,
+    untilDoneResult: failedUntilDoneResult,
+  })
+
+  expect(untilDonePreviewSnapshot()).toEqual({
+    preview: '! PR #19 was closed without merging · Wait failed',
+    outcome: 'failed',
+    previewOutcome: 'failed',
+  })
+
+  renderRow('full', {
+    ...session,
+    kind: 'Review',
+    isWaitingForCritReview: true,
+    waitingReason: 'The design review needs a response.',
+    untilDoneNeedsAction: true,
+    untilDoneResult: failedUntilDoneResult,
+  })
+
+  expect(untilDonePreviewSnapshot()).toEqual({
+    preview: '! PR #19 was closed without merging · Wait failed',
+    outcome: 'failed',
+    previewOutcome: 'failed',
+  })
+})
+
+it('hides a resumed wait result after five minutes while the row remains open', () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2030-05-02T10:04:59.000Z'))
+  renderRow('full', {
+    ...session,
+    untilDoneResult: {
+      ...failedUntilDoneResult,
+      outcome: 'resumed',
+      targets: failedUntilDoneResult.targets.map((target) => ({
+        ...target,
+        state: 'resolved',
+      })),
+    },
+  })
+
+  expect(untilDonePreviewSnapshot()).toEqual({
+    preview: '✓ PR #19 was merged · resumed',
+    outcome: 'resumed',
+    previewOutcome: 'resumed',
+  })
+
+  act(() => {
+    vi.advanceTimersByTime(1_000)
+  })
+
+  expect(untilDonePreviewSnapshot()).toEqual({
+    preview: 'Should retries stop after three attempts?',
+    outcome: null,
+    previewOutcome: null,
+  })
+})
+
+it('shows a resumed wait result with a future timestamp inside the window', () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2030-05-02T10:00:00.000Z'))
+  renderRow('full', {
+    ...session,
+    untilDoneResult: {
+      ...failedUntilDoneResult,
+      outcome: 'resumed',
+      occurredAt: '2030-05-02T10:01:00.000Z',
+      targets: failedUntilDoneResult.targets.map((target) => ({
+        ...target,
+        state: 'resolved',
+      })),
+    },
+  })
+
+  expect(untilDonePreviewSnapshot()).toEqual({
+    preview: '✓ PR #19 was merged · resumed',
+    outcome: 'resumed',
+    previewOutcome: 'resumed',
+  })
 })
 
 it.each([
@@ -390,22 +545,22 @@ it.each([
   [
     'question',
     'Question',
-    'lucide lucide-message-circle-question-mark session-row-kind-icon session-row-kind-icon--question',
+    'lucide lucide-message-circle-question-mark lucide-message-circle-question session-row-kind-icon session-row-kind-icon--question',
   ],
   [
     'error',
     'Error',
-    'lucide lucide-triangle-alert session-row-kind-icon session-row-kind-icon--error',
+    'lucide lucide-triangle-exclamation-point lucide-alert-triangle lucide-triangle-alert session-row-kind-icon session-row-kind-icon--error',
   ],
   [
     'stopped',
     'Stopped',
-    'lucide lucide-circle-pause session-row-kind-icon session-row-kind-icon--stopped',
+    'lucide lucide-circle-pause lucide-pause-circle session-row-kind-icon session-row-kind-icon--stopped',
   ],
   [
     'unknown',
     'SampleKind',
-    'lucide lucide-circle-question-mark session-row-kind-icon session-row-kind-icon--samplekind',
+    'lucide lucide-circle-question-mark lucide-help-circle lucide-circle-help session-row-kind-icon session-row-kind-icon--samplekind',
   ],
 ] as const)('uses the %s kind icon', (_name, kind, expectedClass) => {
   renderRow('compact', { ...session, kind })

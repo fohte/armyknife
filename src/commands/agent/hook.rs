@@ -38,6 +38,7 @@ use crate::shared::env_var::{EnvVars, parse_ancestor_session_ids};
 use crate::shared::log::short_run_id;
 
 mod background_tasks;
+mod delegated_question;
 mod pane_binding;
 pub(super) mod permission_notification;
 mod permission_request;
@@ -146,12 +147,44 @@ pub fn run(args: &HookArgs) -> Result<()> {
     input.engine = args.engine;
     let session_id = input.session_id.clone();
     let agent_id = input.agent_id.clone();
+    let tool_use_id = input.tool_use_id.clone();
+    let transcript_path = input.transcript_path.clone();
+    let turn_id = input.turn_id.clone();
     let tool_name = input.tool_name.clone();
     let tool_input = input
         .tool_input
         .as_ref()
         .map(|tool_input| tool_input.raw.clone());
+    if let Some((session_id, tool_use_id, transcript_path, receipt_turn_id)) = codex_receipt_context(
+        event,
+        args.engine,
+        &session_id,
+        tool_use_id.as_deref(),
+        transcript_path.as_deref(),
+        turn_id.as_deref(),
+    ) && let Err(error) = crate::commands::agent::bg::receipt::acknowledge(
+        session_id,
+        tool_use_id,
+        transcript_path,
+        receipt_turn_id,
+    ) {
+        tracing::warn!(
+            event = "agent.bg_auto.receipt_acknowledgement_failed",
+            session = %session_id,
+            error = %error,
+        );
+    }
     let result = process_hook_event(event, input)?;
+    if delegated_question::handle_pre_tool_use(
+        event,
+        args.engine,
+        &session_id,
+        tool_name.as_deref(),
+        tool_input.as_ref(),
+        io::stdout().lock(),
+    ) {
+        return Ok(());
+    }
     if event == HookEvent::SessionStart {
         tmux_cleanup_hooks::configure_for_session_start(&session_id);
     }
@@ -193,6 +226,20 @@ pub fn run(args: &HookArgs) -> Result<()> {
         marker.as_deref(),
         &mut io::stdout().lock(),
     )
+}
+
+fn codex_receipt_context<'a>(
+    event: HookEvent,
+    engine: Engine,
+    session_id: &'a str,
+    tool_use_id: Option<&'a str>,
+    transcript_path: Option<&'a Path>,
+    turn_id: Option<&'a str>,
+) -> Option<(&'a str, &'a str, Option<&'a Path>, &'a str)> {
+    if event != HookEvent::PostToolUse || engine != Engine::Codex {
+        return None;
+    }
+    Some((session_id, tool_use_id?, transcript_path, turn_id?))
 }
 
 fn write_stop_response(
@@ -862,7 +909,9 @@ fn process_hook_event_impl_with_env_and_parent_notification(
     }
     let was_waiting_for_input = session.status == SessionStatus::WaitingInput;
     let had_pending_permission_requests = session.has_pending_permission_requests();
-    let was_asking_user = session.is_current_tool_named("AskUserQuestion");
+    let was_asking_user = session.is_current_tool_named("AskUserQuestion")
+        || (input.engine == Engine::Codex
+            && session.is_current_tool_named("request_user_input_async"));
 
     let work_type_config =
         (may_contain_work_type || session.work_type.is_some()).then(config::load_config_or_default);
@@ -1876,6 +1925,70 @@ mod tests {
     use chrono::TimeZone;
     use indoc::indoc;
     use rstest::{fixture, rstest};
+
+    #[test]
+    fn codex_post_tool_use_routes_receipt_context() {
+        assert_eq!(
+            codex_receipt_context(
+                HookEvent::PostToolUse,
+                Engine::Codex,
+                "fixture-session",
+                Some("fixture-tool-use"),
+                Some(Path::new("/fixture/rollout.jsonl")),
+                Some("fixture-turn"),
+            ),
+            Some((
+                "fixture-session",
+                "fixture-tool-use",
+                Some(Path::new("/fixture/rollout.jsonl")),
+                "fixture-turn",
+            )),
+        );
+    }
+
+    #[rstest]
+    #[case::pre_tool_use(
+        HookEvent::PreToolUse,
+        Engine::Codex,
+        Some("fixture-tool-use"),
+        Some("fixture-turn")
+    )]
+    #[case::claude_post_tool_use(
+        HookEvent::PostToolUse,
+        Engine::Claude,
+        Some("fixture-tool-use"),
+        Some("fixture-turn")
+    )]
+    #[case::post_tool_use_without_id(
+        HookEvent::PostToolUse,
+        Engine::Codex,
+        None,
+        Some("fixture-turn")
+    )]
+    #[case::post_tool_use_without_turn_id(
+        HookEvent::PostToolUse,
+        Engine::Codex,
+        Some("fixture-tool-use"),
+        None
+    )]
+    fn only_codex_post_tool_use_with_receipt_ids_routes_receipt_context(
+        #[case] event: HookEvent,
+        #[case] engine: Engine,
+        #[case] tool_use_id: Option<&str>,
+        #[case] turn_id: Option<&str>,
+    ) {
+        assert_eq!(
+            codex_receipt_context(
+                event,
+                engine,
+                "fixture-session",
+                tool_use_id,
+                Some(Path::new("/fixture/rollout.jsonl")),
+                turn_id,
+            ),
+            None,
+        );
+    }
 
     #[fixture]
     fn pending_deferred_stop() -> (tempfile::TempDir, Session, chrono::DateTime<chrono::Utc>) {
@@ -5805,6 +5918,7 @@ mod tests {
             existing.agent_status = Some(super::super::types::AgentStatus {
                 kind: "work_finished".to_string(),
                 note: "task complete".to_string(),
+                set_at: None,
             });
         }
         store::save_session_to(sessions_dir, &existing).expect("save");
@@ -5960,6 +6074,7 @@ mod tests {
         IncompleteTodo,
         PermissionPrompt,
         AskUserQuestion,
+        CodexQuestion,
         StopHookActive,
         Paused,
     }
@@ -5976,6 +6091,7 @@ mod tests {
     #[case::incomplete_todo(StopReason::IncompleteTodo, true, false)]
     #[case::permission_prompt(StopReason::PermissionPrompt, false, false)]
     #[case::ask_user_question(StopReason::AskUserQuestion, false, false)]
+    #[case::codex_question(StopReason::CodexQuestion, true, false)]
     #[case::stop_hook_active(StopReason::StopHookActive, false, false)]
     #[case::paused(StopReason::Paused, false, false)]
     fn stop_blocking_requires_an_instruction_and_an_unknown_reason(
@@ -6010,8 +6126,11 @@ mod tests {
                 "last_assistant_message": "Example response.",
             }),
         };
-        let input: HookInput =
+        let mut input: HookInput =
             serde_json::from_value(payload).expect("stop payload should deserialize");
+        if matches!(reason, StopReason::CodexQuestion) {
+            input.engine = Engine::Codex;
+        }
 
         save_test_session(sessions_dir, "test-123", |session| match reason {
             StopReason::Unknown
@@ -6022,12 +6141,18 @@ mod tests {
                 session.agent_status = Some(AgentStatus {
                     kind: "work_finished".to_string(),
                     note: "Example completion.".to_string(),
+                    set_at: None,
                 });
             }
             StopReason::PermissionPrompt => session.status = SessionStatus::WaitingInput,
             StopReason::AskUserQuestion => {
                 session.current_tool = Some("AskUserQuestion".to_string());
                 session.current_tool_name = Some("AskUserQuestion".to_string());
+            }
+            StopReason::CodexQuestion => {
+                session.engine = Engine::Codex;
+                session.current_tool = Some("request_user_input_async".to_string());
+                session.current_tool_name = Some("request_user_input_async".to_string());
             }
             StopReason::Paused => session.status = SessionStatus::Paused,
             StopReason::UnansweredProposal | StopReason::IncompleteTodo => {}
@@ -6259,6 +6384,7 @@ mod tests {
             session.agent_status = Some(AgentStatus {
                 kind: "work_finished".to_string(),
                 note: "Example completion.".to_string(),
+                set_at: None,
             });
             true
         })
@@ -7688,6 +7814,7 @@ mod tests {
             existing.agent_status = Some(AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             });
             store::save_session_to(temp_dir.path(), &existing).expect("session should save");
             let mut input = create_test_input(None);
@@ -7753,6 +7880,7 @@ mod tests {
             let expected = AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected.clone());
@@ -7852,6 +7980,7 @@ mod tests {
             let expected_status = AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected_status.clone());
@@ -7900,6 +8029,7 @@ mod tests {
             let expected_status = AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected_status.clone());
@@ -7953,6 +8083,7 @@ mod tests {
             let expected_status = AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected_status.clone());

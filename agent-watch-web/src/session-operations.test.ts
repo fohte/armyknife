@@ -212,6 +212,26 @@ const requests: {
     path: 'resume',
   },
   {
+    name: 'restart session',
+    operation: { type: 'restart', sessionId: 'test-session' },
+    path: 'restart',
+  },
+  {
+    name: 'restart session when idle',
+    operation: {
+      type: 'restart',
+      sessionId: 'test-session',
+      mode: 'whenIdle',
+    },
+    path: 'restart',
+    body: { mode: 'whenIdle' },
+  },
+  {
+    name: 'cancel a pending restart',
+    operation: { type: 'restart_cancel', sessionId: 'test-session' },
+    path: 'restart/cancel',
+  },
+  {
     name: 'retry a stuck session resume',
     operation: { type: 'resume_retry', sessionId: 'test-session' },
     path: 'resume/retry',
@@ -683,6 +703,19 @@ const operationFactories: [
   ],
   ['terminal focus', 'focus', {}, { type: 'focus', sessionId: session.id }],
   ['resume', 'resume', {}, { type: 'resume', sessionId: session.id }],
+  ['restart', 'restart', {}, { type: 'restart', sessionId: session.id }],
+  [
+    'restart when idle',
+    'restart',
+    { mode: 'whenIdle' },
+    { type: 'restart', sessionId: session.id, mode: 'whenIdle' },
+  ],
+  [
+    'cancel restart',
+    'restart/cancel',
+    {},
+    { type: 'restart_cancel', sessionId: session.id },
+  ],
   [
     'retry resume',
     'resume/retry',

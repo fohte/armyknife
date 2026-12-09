@@ -2,26 +2,24 @@ import '#components/peer-message.css'
 
 import { ImageLightbox } from '#components/image-lightbox'
 import { MarkdownMessage } from '#components/markdown-message'
+import { useCurrentSessionLinkTarget } from '#components/markdown-session-links'
 import { formatMessageTime } from '#components/message-time'
 import { SessionLink } from '#components/session-link'
-import type { ChatItem, SessionLinkTarget } from '#types'
+import type { ChatItem } from '#types'
 
 type PeerMessageItem = Extract<ChatItem, { type: 'peer' }>
 
 export function PeerMessage({
   message,
   onSelectSession,
-  sessions,
   now,
 }: {
   message: PeerMessageItem
   onSelectSession: (id: string) => void
-  sessions: readonly SessionLinkTarget[]
   now?: Date
 }) {
-  const foundTarget = sessions.find(
-    (session) => session.id === message.session_id,
-  )
+  const currentTarget = useCurrentSessionLinkTarget(message.session_id)
+  const foundTarget = currentTarget
   const sessionName =
     foundTarget?.title ??
     (message.session_id === 'unknown'

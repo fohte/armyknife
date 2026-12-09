@@ -60,7 +60,6 @@ function MessageImageSourceProbe({
     openInTerminalStatus: null,
     onSelectSession: () => undefined,
     pendingActions: {},
-    sessions: [],
     now: new Date('2030-01-02T03:04:05.000Z'),
     isSessionEnded: false,
     undeliveredPromptActions: {
@@ -117,7 +116,6 @@ function UndeliveredMessageGroupingProbe({
     openInTerminalStatus: null,
     onSelectSession: () => undefined,
     pendingActions: {},
-    sessions: [],
     now: new Date('2030-01-02T03:04:05.000Z'),
     isSessionEnded,
     undeliveredPromptActions: {

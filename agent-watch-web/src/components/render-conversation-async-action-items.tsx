@@ -52,7 +52,9 @@ export function renderConversationAsyncActionItems({
   return feedback?.actions
     .filter(
       (action) =>
-        action.sessionId === sessionId && action.timelineIndex === undefined,
+        action.kind !== 'until_done' &&
+        action.sessionId === sessionId &&
+        action.timelineIndex === undefined,
     )
     .map((action) => renderConversationAsyncActionItem({ action, feedback }))
 }

@@ -12,8 +12,9 @@ use crate::infra::tq::{TqChangeEvent, TqChangeResource, TqEvent};
 
 mod group_updates;
 mod resolution;
+pub(super) use resolution::sessions_for_task;
 pub(super) use resolution::target_views;
-use resolution::{failure_reason, sessions_for_task, wait_resolution};
+use resolution::{failure_reason, wait_resolution};
 
 pub(super) const CONTINUE_MESSAGE: &str = "The blockers are done. Continue with the task.";
 
@@ -100,6 +101,7 @@ pub(super) async fn handle_waits(
     session_store_events: broadcast::Receiver<()>,
     resume_pending: super::actions::PendingSessionResumes,
     runtime: std::sync::Arc<dyn super::actions::ActionRuntime>,
+    session_action_locks: super::actions::SessionActionLocks,
 ) {
     let sessions_dir = match store::sessions_dir() {
         Ok(path) => path,
@@ -114,6 +116,7 @@ pub(super) async fn handle_waits(
         session_store_events,
         resume_pending,
         runtime,
+        session_action_locks,
     )
     .await;
 }
@@ -124,6 +127,7 @@ async fn handle_waits_from(
     session_store_events: broadcast::Receiver<()>,
     resume_pending: super::actions::PendingSessionResumes,
     runtime: std::sync::Arc<dyn super::actions::ActionRuntime>,
+    session_action_locks: super::actions::SessionActionLocks,
 ) {
     let (waits, waiting_sessions) = match tokio::task::spawn_blocking({
         let sessions_dir = sessions_dir.to_owned();
@@ -218,7 +222,9 @@ async fn handle_waits_from(
         let mut session_action_guards = Vec::new();
         if resolution == WaitResolution::Failed {
             for session_id in &same_task_sessions {
-                session_action_guards.push(super::actions::lock_session_action(session_id).await);
+                session_action_guards.push(
+                    super::actions::lock_session_action(&session_action_locks, session_id).await,
+                );
             }
         }
         let expected_targets = wait.targets.clone();
@@ -227,10 +233,12 @@ async fn handle_waits_from(
         let session_store_events = session_store_events.resubscribe();
         let resume_pending = resume_pending.clone();
         let runtime = std::sync::Arc::clone(&runtime);
+        let continuation_session_action_locks = session_action_locks.clone();
         let continue_session = move || async move {
             let Some((occurred_at, action_guard, delivery_lock)) =
                 super::actions::continue_until_done(super::actions::UntilDoneContinuation {
                     sessions_dir,
+                    session_action_locks: continuation_session_action_locks,
                     session: (**session).clone(),
                     task_id: &continuation_task_id,
                     targets: &expected_targets,
@@ -254,7 +262,9 @@ async fn handle_waits_from(
         let failed = result.outcome == store::WatchWebUntilDoneOutcome::Failed;
         if failed && session_action_guards.is_empty() {
             for session_id in &same_task_sessions {
-                session_action_guards.push(super::actions::lock_session_action(session_id).await);
+                session_action_guards.push(
+                    super::actions::lock_session_action(&session_action_locks, session_id).await,
+                );
             }
         }
         let sessions_dir_for_finish = sessions_dir.to_owned();
@@ -301,6 +311,7 @@ async fn handle_waits_from(
                 failed,
             },
             &mut session_action_guards,
+            &session_action_locks,
         )
         .await;
         let _delivery_lock = delivery_lock;
@@ -467,6 +478,10 @@ mod tests {
     impl ActionRuntime for TestRuntime {
         fn include_pending_status(&self, _session: &mut Session) {}
 
+        fn codex_thread_is_idle(&self, _session_id: &str) -> bool {
+            true
+        }
+
         fn resume_session(&self, session: &Session) -> anyhow::Result<Option<String>> {
             self.calls.lock().unwrap().push("resume");
             if self.resume_fails {
@@ -519,6 +534,18 @@ mod tests {
             _mode: crate::commands::agent::watch_web::rewind::RewindMode,
         ) -> anyhow::Result<String> {
             Ok("sample-message".to_owned())
+        }
+
+        fn restart_session(&self, _sessions_dir: &Path, _session: &Session) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        fn restart_session_when_idle(
+            &self,
+            _sessions_dir: &Path,
+            _session: &Session,
+        ) -> anyhow::Result<bool> {
+            Ok(false)
         }
 
         fn pane_current_command(&self, _tmux_info: &TmuxInfo) -> Option<String> {
@@ -636,6 +663,7 @@ mod tests {
                 super::super::EnrichmentUpdates::new(),
             ),
             runtime,
+            super::super::actions::SessionActionLocks::default(),
         )
         .await;
     }

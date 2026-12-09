@@ -205,6 +205,15 @@
   background: var(--aw-bg-pressed);
 }
 
+.mobile-conversation-actions-menu-item[data-disabled] {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.mobile-conversation-actions-menu-item.mobile-conversation-actions-menu-restart {
+  border-top: 6px solid var(--aw-bg-surface);
+}
+
 .mobile-conversation-actions-menu-close {
   margin-top: 6px;
   border-top: 1px solid var(--aw-border-emphasis);

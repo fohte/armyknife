@@ -88,6 +88,14 @@ pub struct AgentConfig {
     #[serde(default)]
     pub failed_stop_notification: Option<String>,
 
+    /// Message template sent to the delegator when a delegate adds a todo or proposal,
+    /// or calls Claude Code's `AskUserQuestion` or Codex's `request_user_input_async`.
+    /// Supports `{session_id}` and `{request}`. Forwarded questions are denied with
+    /// instructions to wait for the parent's response, then end the turn. If forwarding
+    /// is unavailable, questions proceed normally; todos and proposals are recorded for the user.
+    #[serde(default)]
+    pub delegated_request_notification: Option<String>,
+
     /// Instruction returned by the Stop hook when it blocks a session.
     /// At least one status must be configured.
     #[serde(default)]

@@ -162,10 +162,7 @@ export function AsyncActionFeedbackHost({
             {ordered.length === 0 ? (
               <div className="async-action-empty">
                 <p>No recent activity.</p>
-                <p>
-                  Launches, merges, closes, rewinds, and command results appear
-                  here.
-                </p>
+                <p>Session results and command activity appear here.</p>
               </div>
             ) : null}
             <div className="async-action-activity-list">

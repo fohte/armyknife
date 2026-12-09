@@ -271,13 +271,6 @@ pub(crate) fn set_watch_web_until_done_needs_action(
     Ok(true)
 }
 
-pub(crate) fn clear_watch_web_until_done_needs_action(
-    sessions_dir: &Path,
-    session_id: &str,
-) -> Result<bool> {
-    set_watch_web_until_done_needs_action(sessions_dir, session_id, "", false)
-}
-
 pub(crate) fn watch_web_until_done_needs_action(
     sessions_dir: &Path,
     session_ids: &[String],

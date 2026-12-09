@@ -26,6 +26,7 @@ function chromiumBrowser() {
 const appTestFiles = [
   'src/components/async-action-feedback-host.browser.test.tsx',
   'src/async-action-feedback.browser.test.tsx',
+  'src/use-until-done-feedback.browser.test.tsx',
   'src/use-pending-merge-retry-navigation.browser.test.tsx',
   'src/use-app-session-close.browser.test.tsx',
   'src/use-session-refresh-revisions.browser.test.tsx',
@@ -86,6 +87,7 @@ const appTestFiles = [
   'src/components/markdown-message.browser.test.tsx',
   'src/components/syntax-code-block.browser.test.tsx',
   'src/components/markdown-message-remount.browser.test.tsx',
+  'src/components/later-group.browser.test.tsx',
   'src/components/session-link.browser.test.tsx',
   'src/components/tool-summary.browser.test.tsx',
   'src/components/peer-message.browser.test.tsx',

@@ -29,7 +29,6 @@ function renderConversationCardMarkup(
       onSelectSession={() => undefined}
       sessionEngine="claude"
       sessionId="fixture-session"
-      sessions={[]}
     />,
   )
   return markup.replace(/_R_[\da-z]+_/g, 'GENERATED_ID')
@@ -110,6 +109,73 @@ it.each(cardImageCases)(
   },
 )
 
+const untilDoneDividerCases: {
+  name: string
+  message: ChatItem
+  expectedMarkup: string
+}[] = [
+  {
+    name: 'resumed wait',
+    message: {
+      type: 'event',
+      kind: 'armyknife',
+      text: 'Retry uploads after a rate limit was merged · resumed',
+      failed: false,
+      untilDoneResult: {
+        outcome: 'resumed',
+        taskId: 'fixture-wait-6817',
+        targets: [
+          {
+            id: 'https://example.test/org/service/pull/6817',
+            kind: 'github_pull_request',
+            reference: 'https://example.test/org/service/pull/6817',
+            title: 'Retry uploads after a rate limit',
+            url: 'https://example.test/org/service/pull/6817',
+            state: 'resolved',
+          },
+        ],
+        occurredAt: '2030-05-02T10:00:00.000Z',
+      },
+    },
+    expectedMarkup:
+      '<div class="chat-event" data-kind="armyknife" data-until-done="true" title="Retry uploads after a rate limit was merged · resumed"><span class="chat-event-text"><a class="chat-event-target" href="https://example.test/org/service/pull/6817" title="https://example.test/org/service/pull/6817"><span class="chat-event-pr-reference">PR #6817</span> Retry uploads after a rate limit</a><span> was merged · resumed</span></span></div>',
+  },
+  {
+    name: 'failed wait',
+    message: {
+      type: 'event',
+      kind: 'armyknife',
+      text: 'Retry uploads after a rate limit was closed without merging · needs action',
+      failed: true,
+      untilDoneResult: {
+        outcome: 'failed',
+        taskId: 'fixture-wait-6817',
+        targets: [
+          {
+            id: 'https://example.test/org/service/pull/6817',
+            kind: 'github_pull_request',
+            reference: 'https://example.test/org/service/pull/6817',
+            title: 'Retry uploads after a rate limit',
+            url: 'https://example.test/org/service/pull/6817',
+            state: 'failed',
+          },
+        ],
+        occurredAt: '2030-05-02T10:00:00.000Z',
+        reason: 'The pull request closed before merging.',
+      },
+    },
+    expectedMarkup:
+      '<div class="chat-event" data-failed="true" data-kind="armyknife" data-until-done="true" title="Retry uploads after a rate limit was closed without merging · needs action"><span class="chat-event-text"><a class="chat-event-target" href="https://example.test/org/service/pull/6817" title="https://example.test/org/service/pull/6817"><span class="chat-event-pr-reference">PR #6817</span> Retry uploads after a rate limit</a><span> was closed without merging · needs action</span></span></div>',
+  },
+]
+
+it.each(untilDoneDividerCases)(
+  'renders the target link for a $name divider',
+  ({ message, expectedMarkup }) => {
+    expect(renderConversationCardMarkup(message)).toBe(expectedMarkup)
+  },
+)
+
 it('renders narration as muted conversation text', () => {
   expect(
     renderToStaticMarkup(
@@ -127,7 +193,6 @@ it('renders narration as muted conversation text', () => {
         onOpenInTerminal: () => undefined,
         onSelectSession: () => undefined,
         sessionEngine: 'claude',
-        sessions: [],
       }),
     ),
   ).toBe(
@@ -153,7 +218,6 @@ it('exposes assistant message IDs for linked-message highlighting', () => {
       onSelectSession: () => undefined,
       sessionEngine: 'claude',
       sessionId: 'fixture-session',
-      sessions: [],
     }),
   )
 
@@ -180,7 +244,6 @@ it('renders narration links and code blocks with assistant message controls', ()
         onSelectSession: () => undefined,
         sessionEngine: 'claude',
         sessionId: 'fictional-session',
-        sessions: [],
       }),
     ),
   ).toBe(
@@ -209,7 +272,6 @@ it('renders standalone thinking as a collapsible thought group', () => {
         onOpenInTerminal: () => undefined,
         onSelectSession: () => undefined,
         sessionEngine: 'claude',
-        sessions: [],
       }),
     ),
   ).toBe(

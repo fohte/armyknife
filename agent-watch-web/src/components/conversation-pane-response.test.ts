@@ -109,6 +109,30 @@ it.each([
     expected: true,
   },
   {
+    name: 'accepts the restart capability',
+    actions: {
+      message: true,
+      answerQuestion: false,
+      interrupt: false,
+      openInTerminal: true,
+      rewind: false,
+      restart: true,
+    },
+    expected: true,
+  },
+  {
+    name: 'rejects a non-boolean restart capability',
+    actions: {
+      message: true,
+      answerQuestion: false,
+      interrupt: false,
+      openInTerminal: true,
+      rewind: false,
+      restart: 'available',
+    },
+    expected: false,
+  },
+  {
     name: 'accepts legacy actions without startup details',
     actions: {
       message: true,
@@ -231,6 +255,26 @@ it.each([
         },
       ],
       occurredAt: '2025-01-02T12:34:56Z',
+      reason: 'Waiting target failure: Sample task was not completed',
+    },
+    expected: false,
+  },
+  {
+    name: 'rejects an invalid until-done result timestamp',
+    result: {
+      outcome: 'failed',
+      taskId: 'sample-task-id',
+      targets: [
+        {
+          id: 'sample-target-id',
+          kind: 'tq_task',
+          reference: 'sample-target-reference',
+          title: 'Sample task',
+          url: null,
+          state: 'failed',
+        },
+      ],
+      occurredAt: 'invalid-timestamp',
       reason: 'Waiting target failure: Sample task was not completed',
     },
     expected: false,

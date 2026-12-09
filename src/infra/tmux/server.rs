@@ -110,14 +110,7 @@ fn pane_ids_from_query(
 ) -> Result<HashSet<String>> {
     let output = match output {
         Ok(output) => output,
-        Err(TmuxError::CommandFailed(error))
-            if error
-                .stderr
-                .as_deref()
-                .is_some_and(|stderr| stderr.trim_start().starts_with("no server running on ")) =>
-        {
-            return Ok(HashSet::new());
-        }
+        Err(error) if is_stopped_server(&error) => return Ok(HashSet::new()),
         Err(error) => return Err(error),
     };
     match parse_pane_ids(&output) {
@@ -178,6 +171,17 @@ pub(crate) fn list_all_pane_process_info_for_socket(
         .map(parse_pane_process_info_line)
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(|error| TmuxError::Internal(error.to_string()))
+}
+
+pub(crate) fn is_stopped_server(error: &TmuxError) -> bool {
+    matches!(
+        error,
+        TmuxError::CommandFailed(command_error)
+            if command_error
+                .stderr
+                .as_deref()
+                .is_some_and(|stderr| stderr.trim_start().starts_with("no server running on "))
+    )
 }
 
 #[derive(Debug, PartialEq, Eq)]

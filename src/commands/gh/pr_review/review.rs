@@ -342,6 +342,7 @@ pub async fn run_review(args: &ReviewArgs) -> anyhow::Result<()> {
     completion_monitor.abort();
 
     let Some(review) = review else {
+        crate::shared::run_journal::finish_exit_code(exit_code::ALREADY_OPEN);
         std::process::exit(exit_code::ALREADY_OPEN);
     };
 
@@ -373,6 +374,7 @@ pub async fn run_review(args: &ReviewArgs) -> anyhow::Result<()> {
         ReplyReviewOutcome::Approved => Ok(()),
         ReplyReviewOutcome::NotApproved => {
             eprintln!("Review not approved.");
+            crate::shared::run_journal::finish_exit_code(exit_code::NOT_APPROVED);
             std::process::exit(exit_code::NOT_APPROVED);
         }
     }

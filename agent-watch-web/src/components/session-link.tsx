@@ -8,18 +8,31 @@ import {
   getCommandPaletteShortcut,
 } from '#command-palette-shortcut'
 import { formatElapsedTime } from '#components/format-elapsed-time'
+import { useCurrentSessionLinkTarget } from '#components/markdown-session-links'
 import { RepositoryLabel } from '#components/repository-label'
 import { useSessionElapsedStartedAt } from '#components/session-elapsed-context'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import type { SessionLinkTarget } from '#types'
 import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
 
-export type SessionLinkProps = {
+type SessionLinkBaseProps = {
   children: ReactNode
   onSelectSession?: ((id: string) => void) | undefined
   open?: boolean
-  session: SessionLinkTarget
   title?: string | undefined
+}
+
+export type SessionLinkProps = SessionLinkBaseProps &
+  (
+    | { session: SessionLinkTarget; sessionId?: never }
+    | { sessionId: string; session?: never }
+  )
+
+function getSessionLinkTarget(props: SessionLinkProps) {
+  if (props.sessionId !== undefined) {
+    return { id: props.sessionId, fallback: undefined }
+  }
+  return { id: props.session.id, fallback: props.session }
 }
 
 function SessionLinkCard({
@@ -170,14 +183,14 @@ function LiveElapsedLabel({
   return formatElapsedTime(elapsedSeconds + elapsedOffsetSeconds)
 }
 
-export function SessionLink({
-  children,
-  onSelectSession,
-  open,
-  session,
-  title,
-}: SessionLinkProps) {
+export function SessionLink(props: SessionLinkProps) {
+  const sessionTargetInput = getSessionLinkTarget(props)
+  const { children, onSelectSession, open, title } = props
+  const { fallback, id: sessionId } = sessionTargetInput
+  const currentSession = useCurrentSessionLinkTarget(sessionId)
+  const sessionTarget = currentSession ?? fallback
   const [internalOpen, setInternalOpen] = useState(false)
+  if (sessionTarget === undefined) return <>{children}</>
   const isOpen = open ?? internalOpen
   const openBesideModifier = getCommandPaletteModifierLabel(
     getCommandPaletteShortcut(navigator.platform),
@@ -190,7 +203,7 @@ export function SessionLink({
         render={
           <a
             className="session-link-trigger"
-            href={`?session=${encodeURIComponent(session.id)}`}
+            href={`?session=${encodeURIComponent(sessionTarget.id)}`}
             title={title}
             rel={
               onSelectSession === undefined ? undefined : 'noopener noreferrer'
@@ -211,7 +224,7 @@ export function SessionLink({
                 return
               }
               event.preventDefault()
-              onSelectSession(session.id)
+              onSelectSession(sessionTarget.id)
             }}
           >
             {children}
@@ -224,8 +237,8 @@ export function SessionLink({
             {isOpen ? (
               <SessionLinkCard
                 openBesideModifier={openBesideModifier}
-                session={session}
-                title={session.title ?? children}
+                session={sessionTarget}
+                title={sessionTarget.title ?? children}
               />
             ) : null}
           </Tooltip.Popup>

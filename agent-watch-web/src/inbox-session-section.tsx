@@ -22,7 +22,7 @@ export function renderInboxSessionSection({
   sessions: readonly Session[]
   count?: number
   selectedId: string | null
-  onSelect: (id: string) => void
+  onSelect: (id: string, groupId?: string | null) => void
   isMobile: boolean
   className?: string
   onCloseAll?: () => void
