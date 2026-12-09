@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1139](https://github.com/fohte/armyknife/compare/v0.1.1138...v0.1.1139) (2026-12-09)
+
+
+### Features
+
+* **agent:** support cleanup of ended session dirs ([#2778](https://github.com/fohte/armyknife/issues/2778)) ([ec46ca1](https://github.com/fohte/armyknife/commit/ec46ca11f2437a5aa63a9669262e1dbcacf451cb))
+
 ## [0.1.1138](https://github.com/fohte/armyknife/compare/v0.1.1137...v0.1.1138) (2026-12-08)
 
 
