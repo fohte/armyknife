@@ -23,6 +23,13 @@ pub(super) fn remove_stale_agent_tmpdirs(
 ) -> Result<Report> {
     let session_statuses = store::all_session_statuses_from(sessions_dir)
         .context("failed to read agent session statuses")?;
+    if session_statuses.is_empty() {
+        tracing::warn!(
+            event = "agent.sweep.agent_tmpdir_cleanup_skipped_empty_store",
+            "session store is empty; preserving agent temporary directories"
+        );
+        return Ok(Report::default());
+    }
     let cutoff = SystemTime::now()
         .checked_sub(ORPHAN_AGE)
         .unwrap_or(SystemTime::UNIX_EPOCH);
@@ -141,7 +148,7 @@ fn removal_reason(
 #[cfg(test)]
 mod tests {
     use std::fs::{self, File, FileTimes};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::time::{Duration, SystemTime};
 
     use chrono::Utc;
@@ -166,8 +173,12 @@ mod tests {
         path
     }
 
+    fn cleanup_at(root: &TempDir, sessions_dir: &Path, dry_run: bool) -> Report {
+        remove_stale_agent_tmpdirs(root.path(), sessions_dir, dry_run).expect("cleanup")
+    }
+
     fn cleanup(root: &TempDir, sessions_dir: &TempDir, dry_run: bool) -> Report {
-        remove_stale_agent_tmpdirs(root.path(), sessions_dir.path(), dry_run).expect("cleanup")
+        cleanup_at(root, sessions_dir.path(), dry_run)
     }
 
     fn make_session(id: &str, status: SessionStatus) -> Session {
@@ -284,6 +295,11 @@ mod tests {
     fn removes_old_tmpdir_without_a_session_row(dirs: (TempDir, TempDir)) {
         let (root, sessions_dir) = dirs;
         let tmpdir = create_agent_tmpdir(&root, "untracked-session");
+        save_session_to(
+            sessions_dir.path(),
+            &make_session("other-session", SessionStatus::Running),
+        )
+        .expect("save session");
         File::open(&tmpdir)
             .expect("open temporary directory")
             .set_times(
@@ -308,6 +324,11 @@ mod tests {
     fn preserves_recent_tmpdir_without_a_session_row(dirs: (TempDir, TempDir)) {
         let (root, sessions_dir) = dirs;
         let tmpdir = create_agent_tmpdir(&root, "recent-untracked-session");
+        save_session_to(
+            sessions_dir.path(),
+            &make_session("other-session", SessionStatus::Running),
+        )
+        .expect("save session");
 
         assert_eq!(
             (cleanup(&root, &sessions_dir, false), tmpdir.exists()),
@@ -320,6 +341,11 @@ mod tests {
         let (root, sessions_dir) = dirs;
         let file = root.path().join("agent-regular-file");
         fs::write(&file, b"preserve").expect("regular file");
+        save_session_to(
+            sessions_dir.path(),
+            &make_session("other-session", SessionStatus::Running),
+        )
+        .expect("save session");
 
         assert_eq!(
             (cleanup(&root, &sessions_dir, false), file.is_file()),
@@ -337,6 +363,11 @@ mod tests {
         let link = root.path().join("agent-symlink");
         fs::create_dir(&target).expect("target directory");
         symlink(&target, &link).expect("symlink");
+        save_session_to(
+            sessions_dir.path(),
+            &make_session("other-session", SessionStatus::Running),
+        )
+        .expect("save session");
 
         assert_eq!(
             (
@@ -345,6 +376,34 @@ mod tests {
                 target.is_dir()
             ),
             (Default::default(), true, true),
+        );
+    }
+
+    #[rstest]
+    #[case::missing_store(false)]
+    #[case::empty_store(true)]
+    fn preserves_old_tmpdirs_when_store_has_no_rows(
+        dirs: (TempDir, TempDir),
+        #[case] store_exists: bool,
+    ) {
+        let (root, sessions_dir) = dirs;
+        let tmpdir = create_agent_tmpdir(&root, "unrecorded-paused-session");
+        File::open(&tmpdir)
+            .expect("open temporary directory")
+            .set_times(
+                FileTimes::new()
+                    .set_modified(SystemTime::now() - Duration::from_secs(48 * 60 * 60)),
+            )
+            .expect("set old mtime");
+        let store_path = if store_exists {
+            sessions_dir.path().to_path_buf()
+        } else {
+            sessions_dir.path().join("missing-store")
+        };
+
+        assert_eq!(
+            (cleanup_at(&root, &store_path, false), tmpdir.exists()),
+            (Report::default(), true),
         );
     }
 
