@@ -58,6 +58,7 @@ mod deferred_stop;
 mod merged_close;
 mod pending_tasks;
 mod service;
+mod tmpdir_cleanup;
 mod undelivered_redelivery;
 
 #[derive(Args, Clone, PartialEq, Eq)]
@@ -71,8 +72,9 @@ pub struct SweepArgs {
     #[arg(long, global = true)]
     pub timeout: Option<String>,
 
-    /// Dry-run: log what would be paused, marked failed or stopped, closed, or
-    /// redelivered without sending signals or updating session records.
+    /// Dry-run: log what would be paused, marked failed or stopped, closed,
+    /// redelivered, or removed without sending signals, deleting directories,
+    /// or updating session records.
     #[arg(long, global = true)]
     pub dry_run: bool,
 }
@@ -178,6 +180,12 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         |warning| eprintln!("{warning}"),
     )
     .await;
+    let agent_tmpdir_cleanup = recover_sweep_pass(
+        tmpdir_cleanup::remove_stale_agent_tmpdirs(Path::new("/tmp"), &sessions_dir, args.dry_run),
+        "agent.sweep.agent_tmpdir_cleanup_failed",
+        "agent temporary directory cleanup failed",
+        &mut |warning| eprintln!("{warning}"),
+    );
     let deferred_stop_notifications = recover_sweep_pass(
         deferred_stop::notify_ready(
             &sessions_dir,
@@ -199,6 +207,8 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         codex_interrupted = codex_updates.interrupted,
         codex_orphaned = codex_updates.orphaned,
         merged_closed,
+        agent_tmpdirs_removed = agent_tmpdir_cleanup.removed,
+        agent_tmpdirs_would_remove = agent_tmpdir_cleanup.would_remove,
         crit_links_cleared,
         redelivery_started,
         deferred_stop_notifications,
@@ -216,18 +226,21 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
     if report.paused > 0
         || codex_updates.total() > 0
         || merged_closed > 0
+        || agent_tmpdir_cleanup.removed > 0
         || crit_links_cleared > 0
         || deferred_stop_notifications > 0
         || args.dry_run
     {
         eprintln!(
-            "[armyknife] agent sweep: scanned={} paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} crit_links_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
+            "[armyknife] agent sweep: scanned={} paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} agent_tmpdirs_removed={} agent_tmpdirs_would_remove={} crit_links_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
             report.scanned,
             report.paused,
             codex_updates.failed,
             codex_updates.interrupted,
             codex_updates.orphaned,
             merged_closed,
+            agent_tmpdir_cleanup.removed,
+            agent_tmpdir_cleanup.would_remove,
             crit_links_cleared,
             redelivery_started,
             deferred_stop_notifications,

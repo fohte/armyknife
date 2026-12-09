@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::commands::agent::error::CcError;
-use crate::commands::agent::types::Session;
+use crate::commands::agent::types::{Session, SessionStatus};
 
 mod activity;
 mod agent_files;
@@ -543,6 +543,27 @@ pub(crate) fn all_sessions(sessions_dir: &Path) -> Result<Vec<Session>> {
         }
     }
     Ok(sessions)
+}
+
+/// Keeps undecodable IDs distinct from missing IDs so cleanup can preserve their directories.
+pub(crate) fn all_session_statuses(
+    sessions_dir: &Path,
+) -> Result<HashMap<String, Option<SessionStatus>>> {
+    if !sessions_dir.exists() {
+        return Ok(HashMap::new());
+    }
+    let connection = open_connection(sessions_dir)?;
+    let mut statement = connection.prepare("SELECT session_id, data FROM sessions")?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut statuses = HashMap::new();
+    for row in rows {
+        let (session_id, data) = row?;
+        let status = decode_session(&session_id, &data).map(|session| session.status);
+        statuses.insert(session_id, status);
+    }
+    Ok(statuses)
 }
 
 pub(crate) fn session_store_revision(sessions_dir: &Path) -> Result<i64> {
