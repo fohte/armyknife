@@ -68,19 +68,16 @@ pub(super) fn remove_stale_agent_tmpdirs(
             continue;
         }
 
-        let reason = match session_statuses.get(session_id) {
-            Some(Some(SessionStatus::Ended)) => Some("ended_session"),
-            Some(Some(_)) => None,
-            Some(None) => {
-                tracing::info!(
-                    event = "agent.sweep.agent_tmpdir_kept_undecodable_session",
-                    session = session_id,
-                );
-                None
-            }
-            None => match metadata.modified() {
-                Ok(modified) if modified < cutoff => Some("missing_session_record"),
-                Ok(_) => None,
+        let status = session_statuses.get(session_id);
+        if matches!(status, Some(None)) {
+            tracing::info!(
+                event = "agent.sweep.agent_tmpdir_kept_undecodable_session",
+                session = session_id,
+            );
+        }
+        let modified_at = if status.is_none() {
+            match metadata.modified() {
+                Ok(modified) => Some(modified),
                 Err(error) => {
                     tracing::warn!(
                         event = "agent.sweep.agent_tmpdir_mtime_read_failed",
@@ -89,8 +86,11 @@ pub(super) fn remove_stale_agent_tmpdirs(
                     );
                     None
                 }
-            },
+            }
+        } else {
+            None
         };
+        let reason = removal_reason(status, modified_at, cutoff);
         let Some(reason) = reason else {
             continue;
         };
@@ -122,4 +122,252 @@ pub(super) fn remove_stale_agent_tmpdirs(
     }
 
     Ok(report)
+}
+
+fn removal_reason(
+    status: Option<&Option<SessionStatus>>,
+    modified_at: Option<SystemTime>,
+    cutoff: SystemTime,
+) -> Option<&'static str> {
+    match status {
+        Some(Some(SessionStatus::Ended)) => Some("ended_session"),
+        Some(_) => None,
+        None => modified_at
+            .filter(|modified| *modified < cutoff)
+            .map(|_| "missing_session_record"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::{self, File, FileTimes};
+    use std::path::PathBuf;
+    use std::time::{Duration, SystemTime};
+
+    use chrono::Utc;
+    use rstest::{fixture, rstest};
+    use tempfile::TempDir;
+
+    use super::{Report, remove_stale_agent_tmpdirs};
+    use crate::commands::agent::store::{self, save_session_to};
+    use crate::commands::agent::types::{Engine, Session, SessionStatus};
+
+    #[fixture]
+    fn dirs() -> (TempDir, TempDir) {
+        (
+            TempDir::new().expect("temporary root"),
+            TempDir::new().expect("temporary session store"),
+        )
+    }
+
+    fn create_agent_tmpdir(root: &TempDir, session_id: &str) -> PathBuf {
+        let path = root.path().join(format!("agent-{session_id}"));
+        fs::create_dir(&path).expect("agent temporary directory");
+        path
+    }
+
+    fn cleanup(root: &TempDir, sessions_dir: &TempDir, dry_run: bool) -> Report {
+        remove_stale_agent_tmpdirs(root.path(), sessions_dir.path(), dry_run).expect("cleanup")
+    }
+
+    fn make_session(id: &str, status: SessionStatus) -> Session {
+        let timestamp = Utc::now();
+        Session {
+            launch_id: None,
+            archived_at: None,
+            pr_context: None,
+            created_pr_urls: Vec::new(),
+            session_id: id.to_string(),
+            work_type: None,
+            work_type_pinned: false,
+            vibe_enabled: false,
+            launched_with_vibe: false,
+            child_launch: Default::default(),
+            crit_urls: Vec::new(),
+            crit_not_waiting_urls: Default::default(),
+            web_uis: Vec::new(),
+            pending_human_review_ids: Default::default(),
+            cwd: PathBuf::from("/tmp"),
+            transcript_path: None,
+            tty: None,
+            tmux_info: None,
+            status,
+            created_at: timestamp,
+            updated_at: timestamp,
+            last_prompted_at: None,
+            last_message: None,
+            current_tool: None,
+            current_tool_name: None,
+            label: None,
+            ancestor_session_ids: Vec::new(),
+            pending_bg_task_ids: Default::default(),
+            pending_agent_task_ids: Default::default(),
+            pending_permission_agent_ids: Default::default(),
+            pending_permission_request_ids: Default::default(),
+            read_at: None,
+            sweep_signaled: false,
+            stop_blocked_by_armyknife: false,
+            agent_status: None,
+            agent_status_clear_pending: false,
+            engine: Engine::Claude,
+            model: None,
+            effort: None,
+        }
+    }
+
+    #[rstest]
+    fn removes_tmpdir_for_ended_session(dirs: (TempDir, TempDir)) {
+        let (root, sessions_dir) = dirs;
+        let session_id = "session-ended";
+        let tmpdir = create_agent_tmpdir(&root, session_id);
+        save_session_to(
+            sessions_dir.path(),
+            &make_session(session_id, SessionStatus::Ended),
+        )
+        .expect("save session");
+
+        assert_eq!(
+            (cleanup(&root, &sessions_dir, false), tmpdir.exists()),
+            (
+                Report {
+                    removed: 1,
+                    would_remove: 0,
+                },
+                false,
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::running(SessionStatus::Running)]
+    #[case::waiting_input(SessionStatus::WaitingInput)]
+    #[case::stopped(SessionStatus::Stopped)]
+    #[case::failed(SessionStatus::Failed)]
+    #[case::paused(SessionStatus::Paused)]
+    fn preserves_tmpdir_for_live_session(dirs: (TempDir, TempDir), #[case] status: SessionStatus) {
+        let (root, sessions_dir) = dirs;
+        let tmpdir = create_agent_tmpdir(&root, "session-live");
+        save_session_to(sessions_dir.path(), &make_session("session-live", status))
+            .expect("save session");
+
+        assert_eq!(
+            (cleanup(&root, &sessions_dir, false), tmpdir.exists()),
+            (Default::default(), true)
+        );
+    }
+
+    #[rstest]
+    fn preserves_tmpdir_when_session_row_cannot_be_decoded(dirs: (TempDir, TempDir)) {
+        let (root, sessions_dir) = dirs;
+        let session_id = "session-undecodable";
+        let tmpdir = create_agent_tmpdir(&root, session_id);
+        save_session_to(
+            sessions_dir.path(),
+            &make_session(session_id, SessionStatus::Ended),
+        )
+        .expect("save session");
+        store::open_connection(sessions_dir.path())
+            .expect("open store")
+            .execute(
+                "UPDATE sessions SET data = '{' WHERE session_id = ?1",
+                [session_id],
+            )
+            .expect("corrupt stored session");
+
+        assert_eq!(
+            (cleanup(&root, &sessions_dir, false), tmpdir.exists()),
+            (Default::default(), true)
+        );
+    }
+
+    #[rstest]
+    fn removes_old_tmpdir_without_a_session_row(dirs: (TempDir, TempDir)) {
+        let (root, sessions_dir) = dirs;
+        let tmpdir = create_agent_tmpdir(&root, "untracked-session");
+        File::open(&tmpdir)
+            .expect("open temporary directory")
+            .set_times(
+                FileTimes::new()
+                    .set_modified(SystemTime::now() - Duration::from_secs(48 * 60 * 60)),
+            )
+            .expect("set old mtime");
+
+        assert_eq!(
+            (cleanup(&root, &sessions_dir, false), tmpdir.exists()),
+            (
+                Report {
+                    removed: 1,
+                    would_remove: 0,
+                },
+                false,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn preserves_recent_tmpdir_without_a_session_row(dirs: (TempDir, TempDir)) {
+        let (root, sessions_dir) = dirs;
+        let tmpdir = create_agent_tmpdir(&root, "recent-untracked-session");
+
+        assert_eq!(
+            (cleanup(&root, &sessions_dir, false), tmpdir.exists()),
+            (Default::default(), true)
+        );
+    }
+
+    #[rstest]
+    fn preserves_regular_file_with_agent_tmpdir_name(dirs: (TempDir, TempDir)) {
+        let (root, sessions_dir) = dirs;
+        let file = root.path().join("agent-regular-file");
+        fs::write(&file, b"preserve").expect("regular file");
+
+        assert_eq!(
+            (cleanup(&root, &sessions_dir, false), file.is_file()),
+            (Default::default(), true)
+        );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    fn preserves_symlink_with_agent_tmpdir_name(dirs: (TempDir, TempDir)) {
+        use std::os::unix::fs::symlink;
+
+        let (root, sessions_dir) = dirs;
+        let target = root.path().join("target-directory");
+        let link = root.path().join("agent-symlink");
+        fs::create_dir(&target).expect("target directory");
+        symlink(&target, &link).expect("symlink");
+
+        assert_eq!(
+            (
+                cleanup(&root, &sessions_dir, false),
+                link.is_symlink(),
+                target.is_dir()
+            ),
+            (Default::default(), true, true),
+        );
+    }
+
+    #[rstest]
+    fn dry_run_reports_tmpdirs_without_removing_them(dirs: (TempDir, TempDir)) {
+        let (root, sessions_dir) = dirs;
+        let session_id = "session-dry-run";
+        let tmpdir = create_agent_tmpdir(&root, session_id);
+        save_session_to(
+            sessions_dir.path(),
+            &make_session(session_id, SessionStatus::Ended),
+        )
+        .expect("save session");
+
+        assert_eq!(
+            (cleanup(&root, &sessions_dir, true), tmpdir.exists()),
+            (
+                Report {
+                    removed: 0,
+                    would_remove: 1,
+                },
+                true,
+            ),
+        );
+    }
 }
