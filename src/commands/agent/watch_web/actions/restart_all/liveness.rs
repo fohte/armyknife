@@ -8,7 +8,7 @@ const MAX_DESCENDANT_NODES: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum AgentLiveness {
-    Running { agent_pid: u32 },
+    Running,
     Exited,
     Unknown(String),
 }
@@ -86,11 +86,8 @@ fn inspect_live_agents(sessions: &[Session]) -> HashMap<String, AgentLiveness> {
                         None => AgentLiveness::Unknown(
                             "tmux pane process tree could not be fully inspected".to_string(),
                         ),
-                        Some(agent_pids) => agent_pids
-                            .first()
-                            .copied()
-                            .map(|agent_pid| AgentLiveness::Running { agent_pid })
-                            .unwrap_or(AgentLiveness::Exited),
+                        Some(agent_pids) if agent_pids.is_empty() => AgentLiveness::Exited,
+                        Some(_) => AgentLiveness::Running,
                     }
                 }
             });

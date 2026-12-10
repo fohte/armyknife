@@ -126,7 +126,7 @@ fn preview_from(
     };
     for session in sessions {
         match liveness.get(&session.session_id) {
-            Some(AgentLiveness::Running { .. }) => preview.targets.push(SessionReference {
+            Some(AgentLiveness::Running) => preview.targets.push(SessionReference {
                 session_id: session.session_id,
             }),
             Some(AgentLiveness::Exited) => preview.excluded.push(SessionReason {
@@ -234,7 +234,7 @@ async fn process_restart_all(
         };
         let liveness = liveness.get(&session_id);
         match liveness {
-            Some(AgentLiveness::Running { agent_pid }) => {
+            Some(AgentLiveness::Running) => {
                 if matches!(mode, RestartMode::WhenIdle) {
                     let generation = match super::load_session_start_generation(&state, &session_id)
                         .await
@@ -272,7 +272,6 @@ async fn process_restart_all(
                     state.clone(),
                     session_id.clone(),
                     mode,
-                    Some(*agent_pid),
                 )
                 .await;
                 match result {
@@ -288,7 +287,7 @@ async fn process_restart_all(
                             reason = %error.message,
                             "bulk session restart failed"
                         );
-                        let outcome = if error.status.is_client_error() {
+                        let outcome = if error.status == axum::http::StatusCode::CONFLICT {
                             "excluded"
                         } else {
                             "failed"
@@ -344,14 +343,10 @@ async fn process_cancel_all(state: ActionState) -> Result<Json<CancelRestartResp
         failed: Vec::new(),
     };
     for session_id in session_ids {
-        let _guard =
-            super::messages::lock_session_action(&state.session_action_locks, &session_id).await;
-        let sessions_dir =
-            resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
-        let clear_session_id = session_id.clone();
-        match run_blocking(move || {
-            store::set_watch_web_restart_when_idle(&sessions_dir, &clear_session_id, false)
-        })
+        match super::restart::cancel_restart_when_idle_for_session(
+            state.clone(),
+            session_id.clone(),
+        )
         .await
         {
             Ok(_) => response.cancelled.push(session_id),

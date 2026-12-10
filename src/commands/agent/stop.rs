@@ -26,17 +26,6 @@ pub(crate) fn stop_agent(session: &Session, graceful_codex_quit: bool) -> Result
     else {
         return Ok(StopOutcome::NotStopped);
     };
-    stop_agent_with_pid(session, agent_pid, graceful_codex_quit)
-}
-
-pub(crate) fn stop_agent_with_pid(
-    session: &Session,
-    agent_pid: u32,
-    graceful_codex_quit: bool,
-) -> Result<StopOutcome> {
-    let Some(tmux_info) = session.tmux_info.as_ref() else {
-        bail!("session has no tmux pane");
-    };
     if graceful_codex_quit && session.engine == Engine::Codex {
         let graceful_quit = LibcSignalSender;
         if matches!(

@@ -536,12 +536,7 @@ mod tests {
             Ok("sample-message".to_owned())
         }
 
-        fn restart_session(
-            &self,
-            _sessions_dir: &Path,
-            _session: &Session,
-            _agent_pid: Option<u32>,
-        ) -> anyhow::Result<()> {
+        fn restart_session(&self, _sessions_dir: &Path, _session: &Session) -> anyhow::Result<()> {
             Ok(())
         }
 
@@ -549,7 +544,6 @@ mod tests {
             &self,
             _sessions_dir: &Path,
             _session: &Session,
-            _agent_pid: Option<u32>,
         ) -> anyhow::Result<bool> {
             Ok(false)
         }

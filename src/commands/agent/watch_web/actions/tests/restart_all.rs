@@ -16,8 +16,8 @@ fn get(uri: &str) -> Request<Body> {
 #[rstest]
 #[case::running_pane(
     PaneBinding::Matches,
-    Some(AgentLiveness::Running { agent_pid: 17 }),
-    AgentLiveness::Running { agent_pid: 17 }
+    Some(AgentLiveness::Running),
+    AgentLiveness::Running
 )]
 #[case::exited_process(
     PaneBinding::Matches,
@@ -80,10 +80,7 @@ async fn restart_all_preview_uses_process_liveness_instead_of_database_status(
     }
     *action_context.restart_all_liveness_values.lock().unwrap() =
         std::collections::HashMap::from([
-            (
-                "fixture-live-paused".to_string(),
-                AgentLiveness::Running { agent_pid: 123 },
-            ),
+            ("fixture-live-paused".to_string(), AgentLiveness::Running),
             ("fixture-exited-paused".to_string(), AgentLiveness::Exited),
             (
                 "fixture-unknown".to_string(),
@@ -119,6 +116,72 @@ async fn restart_all_preview_uses_process_liveness_instead_of_database_status(
 
 #[rstest]
 #[tokio::test]
+async fn restart_all_excludes_a_session_that_exits_after_preview(action_context: ActionContext) {
+    let mut live_paused = session("fixture-live-paused");
+    live_paused.status = SessionStatus::Paused;
+    action_context.save_session(&live_paused);
+    action_context
+        .restart_all_liveness_values
+        .lock()
+        .unwrap()
+        .insert(live_paused.session_id.clone(), AgentLiveness::Running);
+
+    let preview = action_context
+        .router()
+        .oneshot(get("/restart-all"))
+        .await
+        .unwrap();
+    let preview_snapshot = response_snapshot(preview, &action_context).await;
+    action_context
+        .restart_all_liveness_values
+        .lock()
+        .unwrap()
+        .insert(live_paused.session_id.clone(), AgentLiveness::Exited);
+
+    let restart = action_context
+        .router()
+        .oneshot(post(
+            "/restart-all",
+            json!({
+                "mode": "immediate",
+                "sessionIds": [live_paused.session_id],
+            }),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (
+            preview_snapshot,
+            response_snapshot(restart, &action_context).await,
+        ),
+        (
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": {
+                    "targets": [{"sessionId": "fixture-live-paused"}],
+                    "excluded": [],
+                    "unknown": [],
+                },
+                "calls": [],
+            }),
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": {
+                    "results": [{
+                        "sessionId": "fixture-live-paused",
+                        "outcome": "excluded",
+                        "reason": "agent process is not running",
+                    }],
+                },
+                "calls": [],
+            }),
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn restart_all_continues_after_a_failure_and_reports_stale_targets(
     action_context: ActionContext,
 ) {
@@ -144,14 +207,8 @@ async fn restart_all_continues_after_a_failure_and_reports_stale_targets(
     }
     *action_context.restart_all_liveness_values.lock().unwrap() =
         std::collections::HashMap::from([
-            (
-                "fixture-live-paused".to_string(),
-                AgentLiveness::Running { agent_pid: 123 },
-            ),
-            (
-                "fixture-failing".to_string(),
-                AgentLiveness::Running { agent_pid: 456 },
-            ),
+            ("fixture-live-paused".to_string(), AgentLiveness::Running),
+            ("fixture-failing".to_string(), AgentLiveness::Running),
             ("fixture-exited-paused".to_string(), AgentLiveness::Exited),
             (
                 "fixture-unknown".to_string(),
@@ -213,13 +270,11 @@ async fn restart_all_continues_after_a_failure_and_reports_stale_targets(
                     "kind": "restart",
                     "sessionId": "fixture-live-paused",
                     "engine": "claude",
-                    "agentPid": 123,
                 },
                 {
                     "kind": "restart",
                     "sessionId": "fixture-failing",
                     "engine": "claude",
-                    "agentPid": 456,
                 },
             ],
         }),
@@ -235,10 +290,7 @@ async fn restart_all_when_idle_schedules_the_requested_session(action_context: A
         .restart_all_liveness_values
         .lock()
         .unwrap()
-        .insert(
-            pending_session.session_id.clone(),
-            AgentLiveness::Running { agent_pid: 123 },
-        );
+        .insert(pending_session.session_id.clone(), AgentLiveness::Running);
 
     let response = action_context
         .router()
@@ -286,10 +338,7 @@ async fn restart_all_when_idle_reports_an_immediate_restart(action_context: Acti
         .restart_all_liveness_values
         .lock()
         .unwrap()
-        .insert(
-            idle_session.session_id.clone(),
-            AgentLiveness::Running { agent_pid: 123 },
-        );
+        .insert(idle_session.session_id.clone(), AgentLiveness::Running);
 
     let response = action_context
         .router()
@@ -317,7 +366,6 @@ async fn restart_all_when_idle_reports_an_immediate_restart(action_context: Acti
                 "kind": "restart",
                 "sessionId": "fixture-idle",
                 "engine": "claude",
-                "agentPid": 123,
             }],
         }),
     );
@@ -358,6 +406,51 @@ async fn restart_all_cancel_clears_every_pending_reservation(action_context: Act
                 "calls": [],
             }),
             Vec::<String>::new(),
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn restart_all_cancel_reports_failed_sessions_and_continues(action_context: ActionContext) {
+    let sessions_dir = action_context.temp_dir.path().join("sessions");
+    for session_id in ["fixture-first", "fixture-last"] {
+        action_context.save_session(&session(session_id));
+        store::set_watch_web_restart_when_idle(&sessions_dir, session_id, true).unwrap();
+    }
+    let connection = store::open_connection(&sessions_dir).unwrap();
+    connection
+        .execute(
+            "INSERT INTO watch_web_session_state (session_id, restart_when_idle)
+         VALUES (?1, ?2)",
+            rusqlite::params!["fixture-invalid/id", true],
+        )
+        .unwrap();
+    drop(connection);
+
+    let response = action_context
+        .router()
+        .oneshot(post_empty("/restart-all/cancel"))
+        .await
+        .unwrap();
+    let pending =
+        store::pending_watch_web_restart_when_idle_session_ids_from(&sessions_dir).unwrap();
+
+    assert_eq!(
+        (response_snapshot(response, &action_context).await, pending,),
+        (
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": {
+                    "cancelled": ["fixture-first", "fixture-last"],
+                    "failed": [{
+                        "sessionId": "fixture-invalid/id",
+                        "reason": "Invalid session ID: fixture-invalid/id",
+                    }],
+                },
+                "calls": [],
+            }),
+            vec!["fixture-invalid/id".to_string()],
         ),
     );
 }

@@ -5,14 +5,17 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use anyhow::Result;
-use axum::extract::{DefaultBodyLimit, Path as RoutePath, State};
+use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
-use axum::{Json, Router};
-use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+#[cfg(test)]
+use chrono::Utc;
 
+#[cfg(test)]
 use super::super::store;
-use super::super::types::{Engine, Session, SessionStatus};
+use super::super::types::Session;
+#[cfg(test)]
+use super::super::types::{Engine, SessionStatus};
 use super::messages::RouteLoaders;
 #[cfg(test)]
 use crate::infra::process::SHELL_COMMANDS;
@@ -43,6 +46,7 @@ pub(super) mod restart_when_idle;
 pub(super) mod resume;
 pub(super) mod rewind;
 mod runtime;
+mod session_controls;
 mod support;
 mod title;
 mod todos;
@@ -60,10 +64,6 @@ pub(in crate::commands::agent::watch_web) use restart_when_idle::RestartWhenIdle
 pub(super) use restart_when_idle::spawn_restart_when_idle;
 pub(super) use resume::PendingSessionResumes;
 pub(super) use runtime::{ActionRuntime, LiveActionRuntime};
-use support::{
-    Success, load_session, load_session_start_generation, require_tmux, resolve_current_session_id,
-    resolve_sessions_dir, run_blocking, send_claude_escape,
-};
 pub(super) use until_done::{UntilDoneContinuation, continue_until_done};
 
 pub(super) fn live_until_done_runtime() -> Arc<dyn ActionRuntime> {
@@ -110,7 +110,7 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
 
 fn router_with_state(state: ActionState) -> Router {
     Router::new()
-        .route("/sessions/{id}/actions", get(actions))
+        .route("/sessions/{id}/actions", get(session_controls::actions))
         .route("/sessions/{id}/pane", get(pane::get_pane_snapshot))
         .route("/sessions/{id}/resume", post(resume::resume_session))
         .route("/sessions/{id}/resume/retry", post(resume::retry_resume))
@@ -169,13 +169,22 @@ fn router_with_state(state: ActionState) -> Router {
         )
         .route(
             "/sessions/{id}/permission/approve",
-            post(approve_permission),
+            post(session_controls::approve_permission),
         )
-        .route("/sessions/{id}/permission/reject", post(reject_permission))
-        .route("/sessions/{id}/interrupt", post(interrupt))
-        .route("/sessions/{id}/focus", post(focus))
-        .route("/sessions/{id}/read", post(mark_read))
-        .route("/sessions/{id}/primary-task", post(set_primary_task))
+        .route(
+            "/sessions/{id}/permission/reject",
+            post(session_controls::reject_permission),
+        )
+        .route(
+            "/sessions/{id}/interrupt",
+            post(session_controls::interrupt),
+        )
+        .route("/sessions/{id}/focus", post(session_controls::focus))
+        .route("/sessions/{id}/read", post(session_controls::mark_read))
+        .route(
+            "/sessions/{id}/primary-task",
+            post(session_controls::set_primary_task),
+        )
         .route("/sessions/{id}/close", post(close::close))
         .route(
             "/sessions/{id}/pull-requests/{number}/merge",
@@ -228,281 +237,6 @@ pub(super) struct CommandResult {
     pub(super) stdout: String,
     pub(super) stderr: String,
     pub(super) timed_out: bool,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ActionCapabilities {
-    message: bool,
-    answer_question: bool,
-    resume: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    startup: Option<resume::ResumeStartupStatus>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    startup_at: Option<DateTime<Utc>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    resume_disabled_reason: Option<ResumeDisabledReason>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    permission: Option<PermissionCapabilities>,
-    interrupt: bool,
-    open_in_terminal: bool,
-    rewind: bool,
-    #[serde(skip_serializing_if = "is_false")]
-    restart: bool,
-}
-
-fn is_false(value: &bool) -> bool {
-    !*value
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-enum ResumeDisabledReason {
-    NoTmux,
-    WorkingDirectoryMissing,
-}
-
-#[derive(Serialize)]
-struct PermissionCapabilities {
-    approve: bool,
-    reject: bool,
-}
-
-async fn actions(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-) -> Result<Json<ActionCapabilities>, ApiError> {
-    let current_id = resolve_current_session_id(&state, &id).await?;
-    let session = load_session(state.clone(), current_id.clone()).await?;
-    let session_start_generation = load_session_start_generation(&state, &current_id).await?;
-    let (startup, startup_at) = state
-        .resume_pending
-        .startup_status(&current_id, session.status, session_start_generation)
-        .await
-        .map_or((None, None), |(status, started_at)| {
-            (Some(status), Some(started_at))
-        });
-    let has_tmux = session.tmux_info.is_some();
-    let can_restart = restart::is_available(&state, &session, session_start_generation).await;
-    let can_resume_by_status =
-        matches!(session.status, SessionStatus::Ended | SessionStatus::Paused);
-    let has_working_directory = if can_resume_by_status && has_tmux {
-        let cwd = session.cwd.clone();
-        tokio::task::spawn_blocking(move || cwd.is_dir())
-            .await
-            .map_err(ApiError::internal)?
-    } else {
-        false
-    };
-    let resume_disabled_reason = if can_resume_by_status {
-        if !has_tmux {
-            Some(ResumeDisabledReason::NoTmux)
-        } else if !has_working_directory {
-            Some(ResumeDisabledReason::WorkingDirectoryMissing)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-    let has_live_session = session.status != SessionStatus::Ended;
-    Ok(Json(ActionCapabilities {
-        message: has_live_session,
-        answer_question: has_live_session
-            && session.engine == Engine::Claude
-            && session.has_pending_permission_requests(),
-        resume: can_resume_by_status && resume_disabled_reason.is_none(),
-        startup,
-        startup_at,
-        resume_disabled_reason,
-        permission: (has_live_session
-            && matches!(session.engine, Engine::Claude | Engine::Codex)
-            && session.has_pending_permission_requests())
-        .then_some(PermissionCapabilities {
-            approve: true,
-            reject: true,
-        }),
-        interrupt: session.status == SessionStatus::Running && has_tmux,
-        open_in_terminal: has_tmux,
-        rewind: super::rewind::can_rewind(&session),
-        restart: can_restart,
-    }))
-}
-
-async fn approve_permission(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-    request: Option<Json<PermissionRequestAction>>,
-) -> Result<Json<Success>, ApiError> {
-    let request_id = require_permission_request_id(request)?;
-    resolve_permission_action(state, id, request_id, true).await
-}
-
-async fn reject_permission(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-    request: Option<Json<PermissionRequestAction>>,
-) -> Result<Json<Success>, ApiError> {
-    let request_id = require_permission_request_id(request)?;
-    resolve_permission_action(state, id, request_id, false).await
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PermissionRequestAction {
-    request_id: Option<String>,
-}
-
-fn require_permission_request_id(
-    request: Option<Json<PermissionRequestAction>>,
-) -> Result<String, ApiError> {
-    request
-        .and_then(|Json(request)| request.request_id)
-        .filter(|request_id| !request_id.trim().is_empty())
-        .ok_or_else(|| ApiError::bad_request("requestId is required"))
-}
-
-async fn resolve_permission_action(
-    state: ActionState,
-    id: String,
-    request_id: String,
-    approved: bool,
-) -> Result<Json<Success>, ApiError> {
-    let session = load_session(state.clone(), id).await?;
-    if !matches!(session.engine, Engine::Claude | Engine::Codex) {
-        return Err(ApiError::conflict(
-            "permission approval is unavailable for this session",
-        ));
-    }
-    if session.status == SessionStatus::Ended {
-        return Err(ApiError::conflict("session has ended"));
-    }
-    let pending_request = session
-        .pending_permission_request_ids
-        .iter()
-        .find(|(agent_key, pending_request_id)| {
-            pending_request_id.as_str() == request_id
-                && session
-                    .pending_permission_agent_ids
-                    .contains(agent_key.as_str())
-        })
-        .map(|(agent_key, pending_request_id)| (agent_key.clone(), pending_request_id.clone()));
-    let Some((agent_key, request_id)) = pending_request else {
-        return Err(ApiError::conflict(
-            "permission request is no longer pending; answer it in the terminal",
-        ));
-    };
-    let decision = if approved {
-        store::PermissionRequestDecision::Allow
-    } else {
-        store::PermissionRequestDecision::Deny {
-            message: "Rejected from watch-web.".to_string(),
-            interrupt: false,
-        }
-    };
-    let sessions_dir = resolve_sessions_dir(state.sessions_dir).map_err(ApiError::internal)?;
-    let resolution = run_blocking(move || {
-        store::resolve_permission_request(
-            &sessions_dir,
-            &session.session_id,
-            &agent_key,
-            &request_id,
-            &decision,
-        )
-    })
-    .await?;
-    match resolution {
-        store::PermissionRequestResolution::Resolved => {}
-        store::PermissionRequestResolution::Missing
-        | store::PermissionRequestResolution::Finished => {
-            return Err(ApiError::conflict(
-                "permission request is no longer pending; answer it in the terminal",
-            ));
-        }
-    }
-    Ok(Json(Success::new()))
-}
-
-async fn interrupt(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-) -> Result<Json<Success>, ApiError> {
-    let session = load_session(state.clone(), id).await?;
-    if session.status == SessionStatus::Ended {
-        return Err(ApiError::conflict("session has ended"));
-    }
-    if session.status != SessionStatus::Running {
-        return Err(ApiError::conflict("session is not running"));
-    }
-    let _guard = state
-        .interrupt_locks
-        .try_acquire(&session.session_id)
-        .await
-        .ok_or_else(|| ApiError::conflict("interrupt is already in progress"))?;
-
-    let runtime = state.runtime;
-    match session.engine {
-        Engine::Codex => {
-            let thread_id = session.session_id;
-            run_blocking(move || runtime.interrupt_codex(&thread_id)).await?;
-        }
-        Engine::Claude => {
-            let tmux_info = require_tmux(&session)?;
-            send_claude_escape(runtime, tmux_info).await?;
-        }
-    }
-    Ok(Json(Success::new()))
-}
-
-async fn focus(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-) -> Result<Json<Success>, ApiError> {
-    let session = load_session(state.clone(), id).await?;
-    let tmux_info = require_tmux(&session)?;
-    let runtime = state.runtime;
-    let tmux_info = tmux_info.clone();
-    run_blocking(move || runtime.focus(&tmux_info)).await?;
-    Ok(Json(Success::new()))
-}
-
-async fn mark_read(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-) -> Result<Json<Success>, ApiError> {
-    let session = load_session(state.clone(), id.clone()).await?;
-    let sessions_dir = resolve_sessions_dir(state.sessions_dir).map_err(ApiError::internal)?;
-    run_blocking(move || {
-        store::mark_session_read_in(&sessions_dir, &session.session_id, Utc::now())
-    })
-    .await?;
-    Ok(Json(Success::new()))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PrimaryTaskRequest {
-    task_id: String,
-}
-
-async fn set_primary_task(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-    Json(request): Json<PrimaryTaskRequest>,
-) -> Result<Json<Success>, ApiError> {
-    let session = load_session(state.clone(), id).await?;
-    if request.task_id.trim().is_empty() {
-        return Err(ApiError::bad_request("taskId cannot be empty"));
-    }
-    let sessions_dir = resolve_sessions_dir(state.sessions_dir).map_err(ApiError::internal)?;
-    let changed = run_blocking(move || {
-        store::set_watch_web_primary_task_in(&sessions_dir, &session.session_id, &request.task_id)
-    })
-    .await?;
-    if !changed {
-        return Err(ApiError::not_found());
-    }
-    Ok(Json(Success::new()))
 }
 
 #[cfg(test)]
@@ -819,21 +553,12 @@ mod tests {
             Ok("fixture-fork-session".to_string())
         }
 
-        fn restart_session(
-            &self,
-            _sessions_dir: &Path,
-            session: &Session,
-            agent_pid: Option<u32>,
-        ) -> Result<()> {
-            let mut call = json!({
+        fn restart_session(&self, _sessions_dir: &Path, session: &Session) -> Result<()> {
+            self.calls.lock().unwrap().push(json!({
                 "kind": "restart",
                 "sessionId": session.session_id,
                 "engine": session.engine,
-            });
-            if let Some(agent_pid) = agent_pid {
-                call["agentPid"] = json!(agent_pid);
-            }
-            self.calls.lock().unwrap().push(call);
+            }));
             self.restart_notifications.notify_one();
             if *self.restart_agent_not_running.lock().unwrap() {
                 return Err(super::super::session_restart::AgentNotRunningError.into());
@@ -862,7 +587,6 @@ mod tests {
             &self,
             sessions_dir: &Path,
             session: &Session,
-            agent_pid: Option<u32>,
         ) -> Result<bool> {
             let mut effective_session = session.clone();
             self.include_pending_status(&mut effective_session);
@@ -872,7 +596,7 @@ mod tests {
             if !super::restart_when_idle::should_restart_when_idle(&effective_session, codex_idle) {
                 return Ok(false);
             }
-            self.restart_session(sessions_dir, &effective_session, agent_pid)?;
+            self.restart_session(sessions_dir, &effective_session)?;
             Ok(true)
         }
 

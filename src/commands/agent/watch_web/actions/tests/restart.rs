@@ -69,6 +69,7 @@ async fn process_pending_restart(context: &ActionContext) -> anyhow::Result<()> 
         "fixture-session".to_string(),
     )
     .await
+    .map(|_| ())
 }
 
 #[rstest]

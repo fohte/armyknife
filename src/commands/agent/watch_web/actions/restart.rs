@@ -51,7 +51,6 @@ pub(super) async fn restart_session(
         request
             .map(|Json(request)| request.mode)
             .unwrap_or_default(),
-        None,
     )
     .await?;
     Ok(Json(Success::new()))
@@ -61,7 +60,6 @@ pub(super) async fn restart_session_for_mode(
     state: ActionState,
     current_id: String,
     mode: RestartMode,
-    agent_pid: Option<u32>,
 ) -> Result<bool, ApiError> {
     if matches!(mode, RestartMode::WhenIdle) {
         {
@@ -87,7 +85,7 @@ pub(super) async fn restart_session_for_mode(
         }
         let sessions_dir =
             resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
-        let restarted = super::restart_when_idle::process_pending_with_agent_pid(
+        let restarted = super::restart_when_idle::process_pending(
             sessions_dir,
             state.runtime.clone(),
             state.resume_pending.clone(),
@@ -95,10 +93,21 @@ pub(super) async fn restart_session_for_mode(
             state.restart_retries.clone(),
             state.restart_shutdown.clone(),
             current_id,
-            agent_pid,
         )
         .await
-        .map_err(ApiError::operation)?;
+        .map_err(|error| {
+            if error
+                .downcast_ref::<super::super::session_restart::SessionNotRestartableError>()
+                .is_some()
+                || error
+                    .downcast_ref::<super::super::session_restart::AgentNotRunningError>()
+                    .is_some()
+            {
+                ApiError::conflict(error.to_string())
+            } else {
+                ApiError::operation(error)
+            }
+        })?;
         return Ok(restarted);
     }
 
@@ -137,24 +146,22 @@ pub(super) async fn restart_session_for_mode(
     })
     .await?;
     let runtime = state.runtime;
-    tokio::task::spawn_blocking(move || {
-        runtime.restart_session(&sessions_dir, &session, agent_pid)
-    })
-    .await
-    .map_err(ApiError::internal)?
-    .map_err(|error| {
-        if error
-            .downcast_ref::<super::super::session_restart::SessionNotRestartableError>()
-            .is_some()
-            || error
-                .downcast_ref::<super::super::session_restart::AgentNotRunningError>()
+    tokio::task::spawn_blocking(move || runtime.restart_session(&sessions_dir, &session))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(|error| {
+            if error
+                .downcast_ref::<super::super::session_restart::SessionNotRestartableError>()
                 .is_some()
-        {
-            ApiError::conflict(error.to_string())
-        } else {
-            ApiError::operation(error)
-        }
-    })?;
+                || error
+                    .downcast_ref::<super::super::session_restart::AgentNotRunningError>()
+                    .is_some()
+            {
+                ApiError::conflict(error.to_string())
+            } else {
+                ApiError::operation(error)
+            }
+        })?;
 
     state
         .resume_pending
@@ -168,6 +175,14 @@ pub(super) async fn cancel_restart_when_idle(
     RoutePath(id): RoutePath<String>,
 ) -> Result<Json<Success>, ApiError> {
     let current_id = resolve_current_session_id(&state, &id).await?;
+    cancel_restart_when_idle_for_session(state, current_id).await?;
+    Ok(Json(Success::new()))
+}
+
+pub(super) async fn cancel_restart_when_idle_for_session(
+    state: ActionState,
+    current_id: String,
+) -> Result<(), ApiError> {
     let _session_action_guard =
         super::messages::lock_session_action(&state.session_action_locks, &current_id).await;
     let sessions_dir =
@@ -181,5 +196,5 @@ pub(super) async fn cancel_restart_when_idle(
         Ok(())
     })
     .await?;
-    Ok(Json(Success::new()))
+    Ok(())
 }
