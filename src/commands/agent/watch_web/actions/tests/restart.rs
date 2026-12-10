@@ -678,7 +678,6 @@ async fn actions_report_restart_capability_for_running_and_paused_sessions(
                     "interrupt": false,
                     "openInTerminal": true,
                     "rewind": true,
-                    "restart": false,
                 },
                 "calls": [],
             }),
