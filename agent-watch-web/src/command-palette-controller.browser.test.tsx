@@ -4,7 +4,10 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { useCommandPaletteController } from '#command-palette-controller'
-import type { RestartAllDialogState } from '#restart-all-types'
+import type {
+  RestartAllDialogState,
+  RestartAllPreview,
+} from '#restart-all-types'
 import type { SessionOperation } from '#session-operation-types'
 import type { Session } from '#types'
 
@@ -319,6 +322,8 @@ it('does not submit a bulk restart when the preview has no eligible targets', as
       label: 'Restart all sessions when idle',
       description: 'Restart every live session after it becomes idle',
     })
+  })
+  await act(async () => {
     await currentController().confirmRestartAll()
   })
 
@@ -332,4 +337,65 @@ it('does not submit a bulk restart when the preview has no eligible targets', as
     },
   })
   expect(restartSessions.mock.calls).toEqual([])
+})
+
+it('ignores another bulk command while the preview request is pending', async () => {
+  const preview = {
+    targets: [{ sessionId: 'live-session' }],
+    excluded: [],
+    unknown: [],
+  }
+  let resolvePreview: (value: RestartAllPreview) => void = () => undefined
+  const cancelAll = vi.fn(() =>
+    ResultAsync.fromSafePromise(Promise.resolve({ cancelled: [], failed: [] })),
+  )
+  const restartAllApi: NonNullable<ControllerOptions['restartAllApi']> = {
+    getPreview: () =>
+      ResultAsync.fromSafePromise(
+        new Promise((resolve) => {
+          resolvePreview = resolve
+        }),
+      ),
+    restartSessions: () =>
+      ResultAsync.fromSafePromise(Promise.resolve({ results: [] })),
+    cancelAll,
+  }
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ControllerHarness
+        sessions={[]}
+        runOperation={() => Promise.resolve(ok(null))}
+        restartAllApi={restartAllApi}
+      />,
+    )
+  })
+
+  let pendingPreview = Promise.resolve()
+  await act(async () => {
+    pendingPreview = currentController().runCommand({
+      type: 'command',
+      id: 'restart-all-now',
+      label: 'Restart all sessions now',
+      description: 'Restart every live session immediately',
+    })
+    await currentController().runCommand({
+      type: 'command',
+      id: 'cancel-all-restarts',
+      label: 'Cancel all scheduled restarts',
+      description: 'Cancel every restart scheduled for when idle',
+    })
+  })
+
+  expect(cancelAll.mock.calls).toEqual([])
+  await act(async () => {
+    resolvePreview(preview)
+    await pendingPreview
+  })
+
+  expect(currentController().restartAllDialogState).toEqual({
+    kind: 'confirm',
+    mode: 'immediate',
+    preview,
+  })
 })

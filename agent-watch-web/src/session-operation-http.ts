@@ -111,21 +111,10 @@ function postAction(
 export function requestPostJson<T>(
   url: string,
   validate: (value: unknown) => value is T,
-  options: { signal?: AbortSignal } = {},
+  options: { payload?: Record<string, unknown>; signal?: AbortSignal } = {},
 ) {
-  return postResponse(url, undefined, options.signal).andThen((response) =>
-    jsonFromResponse(response, validate),
-  )
-}
-
-export function requestPostJsonBody<T>(
-  url: string,
-  payload: Record<string, unknown>,
-  validate: (value: unknown) => value is T,
-  options: { signal?: AbortSignal } = {},
-) {
-  return postResponse(url, payload, options.signal).andThen((response) =>
-    jsonFromResponse(response, validate),
+  return postResponse(url, options.payload, options.signal).andThen(
+    (response) => jsonFromResponse(response, validate),
   )
 }
 

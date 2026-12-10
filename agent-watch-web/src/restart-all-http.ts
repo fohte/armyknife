@@ -4,11 +4,7 @@ import type {
   RestartAllPreview,
   RestartAllResponse,
 } from '#restart-all-types'
-import {
-  requestGetJson,
-  requestPostJson,
-  requestPostJsonBody,
-} from '#session-operation-http'
+import { requestGetJson, requestPostJson } from '#session-operation-http'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -71,11 +67,9 @@ export function getRestartAllPreview() {
 }
 
 export function restartAllSessions(mode: RestartAllMode, sessionIds: string[]) {
-  return requestPostJsonBody(
-    '/api/restart-all',
-    { mode, sessionIds },
-    isRestartAllResponse,
-  )
+  return requestPostJson('/api/restart-all', isRestartAllResponse, {
+    payload: { mode, sessionIds },
+  })
 }
 
 export function cancelAllRestarts() {

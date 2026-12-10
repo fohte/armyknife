@@ -61,6 +61,12 @@ type CommandPaletteControllerOptions = {
   }
 }
 
+const defaultRestartAllApi = {
+  getPreview: getRestartAllPreview,
+  restartSessions: restartAllSessions,
+  cancelAll: cancelAllRestarts,
+}
+
 export function useCommandPaletteController({
   sessions,
   requestComposerFocus,
@@ -78,11 +84,7 @@ export function useCommandPaletteController({
   startAsyncAction,
   restartAllApi: restartAllApiOverride,
 }: CommandPaletteControllerOptions) {
-  const restartAllApi = restartAllApiOverride ?? {
-    getPreview: getRestartAllPreview,
-    restartSessions: restartAllSessions,
-    cancelAll: cancelAllRestarts,
-  }
+  const restartAllApi = restartAllApiOverride ?? defaultRestartAllApi
   const sessionConversationCache = useSessionConversationCache()
   const [isOpen, setIsOpen] = useState(false)
   const [pendingFocusSessionId, setPendingFocusSessionId] = useState<
@@ -96,6 +98,8 @@ export function useCommandPaletteController({
   const closeQueue = useRef<CloseBatch[]>([])
   const pendingCloseSessionIds = useRef(new Set<string>())
   const closeBatchInFlight = useRef(false)
+  const restartAllOperationGeneration = useRef(0)
+  const restartAllOperationInFlight = useRef(false)
   const focusSession = useCallback(
     async (id: string) => {
       setPendingFocusSessionId(id)
@@ -323,10 +327,15 @@ export function useCommandPaletteController({
         command.id === 'restart-all-now' ||
         command.id === 'restart-all-when-idle'
       ) {
+        if (restartAllOperationInFlight.current) return
+        restartAllOperationInFlight.current = true
+        const generation = ++restartAllOperationGeneration.current
         const mode: RestartAllMode =
           command.id === 'restart-all-now' ? 'immediate' : 'whenIdle'
         setRestartAllDialogState({ kind: 'loading-preview', mode })
         const preview = await restartAllApi.getPreview()
+        if (generation !== restartAllOperationGeneration.current) return
+        restartAllOperationInFlight.current = false
         preview.match(
           (value) => {
             setRestartAllDialogState({ kind: 'confirm', mode, preview: value })
@@ -341,8 +350,13 @@ export function useCommandPaletteController({
         return
       }
       if (command.id === 'cancel-all-restarts') {
+        if (restartAllOperationInFlight.current) return
+        restartAllOperationInFlight.current = true
+        const generation = ++restartAllOperationGeneration.current
         setRestartAllDialogState({ kind: 'canceling' })
         const response = await restartAllApi.cancelAll()
+        if (generation !== restartAllOperationGeneration.current) return
+        restartAllOperationInFlight.current = false
         response.match(
           (value) => {
             setRestartAllDialogState({ kind: 'cancel-result', response: value })
@@ -374,26 +388,34 @@ export function useCommandPaletteController({
     [
       closeDoneSessions,
       navigate,
+      restartAllOperationInFlight,
+      restartAllOperationGeneration,
       restartAllApi,
       sessions,
-      setError,
       setFocusedProjectName,
     ],
   )
 
   const cancelRestartAllDialog = useCallback(() => {
+    restartAllOperationGeneration.current += 1
+    restartAllOperationInFlight.current = false
     setRestartAllDialogState(null)
   }, [])
 
   const confirmRestartAll = useCallback(async () => {
     if (restartAllDialogState?.kind !== 'confirm') return
+    if (restartAllOperationInFlight.current) return
     const { mode, preview } = restartAllDialogState
     if (preview.targets.length === 0) return
+    restartAllOperationInFlight.current = true
+    const generation = ++restartAllOperationGeneration.current
     setRestartAllDialogState({ kind: 'submitting', mode, preview })
     const response = await restartAllApi.restartSessions(
       mode,
       preview.targets.map(({ sessionId }) => sessionId),
     )
+    if (generation !== restartAllOperationGeneration.current) return
+    restartAllOperationInFlight.current = false
     response.match(
       (value) => {
         setRestartAllDialogState({

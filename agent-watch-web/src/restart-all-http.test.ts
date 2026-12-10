@@ -80,19 +80,32 @@ it('uses the bulk restart endpoints and sends confirmed target IDs', async () =>
   ])
 })
 
-it('rejects malformed preview and restart responses', async () => {
+it('rejects malformed preview responses', async () => {
   const fetchMock = vi
     .fn()
-    .mockResolvedValueOnce(new Response(JSON.stringify({ targets: [] })))
     .mockResolvedValueOnce(
-      new Response(JSON.stringify({ results: [{ outcome: 'done' }] })),
+      new Response(JSON.stringify({ targets: [] }), { status: 200 }),
     )
   vi.stubGlobal('fetch', fetchMock)
 
   const preview = await getRestartAllPreview()
+
+  expect(preview._unsafeUnwrapErr().message).toEqual(
+    'The server returned an invalid response',
+  )
+})
+
+it('rejects malformed restart responses', async () => {
+  const fetchMock = vi.fn().mockResolvedValueOnce(
+    new Response(JSON.stringify({ results: [{ outcome: 'done' }] }), {
+      status: 200,
+    }),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+
   const response = await restartAllSessions('immediate', ['session-a'])
 
-  expect(preview.isErr()).toBe(true)
-  expect(response.isErr()).toBe(true)
-  expect(fetchMock.mock.calls.length).toBe(2)
+  expect(response._unsafeUnwrapErr().message).toEqual(
+    'The server returned an invalid response',
+  )
 })
