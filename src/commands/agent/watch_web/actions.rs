@@ -612,6 +612,7 @@ mod tests {
         pub(super) restart_notifications: tokio::sync::Notify,
         message_error: Mutex<Option<String>>,
         restart_error: Mutex<Option<String>>,
+        restart_agent_not_running: Mutex<bool>,
         rewind_not_available: Mutex<bool>,
         after_message: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         message_gate: Mutex<
@@ -656,6 +657,7 @@ mod tests {
                 restart_notifications: tokio::sync::Notify::new(),
                 message_error: Mutex::new(None),
                 restart_error: Mutex::new(None),
+                restart_agent_not_running: Mutex::new(false),
                 rewind_not_available: Mutex::new(false),
                 after_message: Mutex::new(None),
                 message_gate: Mutex::new(None),
@@ -812,6 +814,9 @@ mod tests {
                 "engine": session.engine,
             }));
             self.restart_notifications.notify_one();
+            if *self.restart_agent_not_running.lock().unwrap() {
+                return Err(super::super::session_restart::AgentNotRunningError.into());
+            }
             if let Some(error) = self.restart_error.lock().unwrap().clone() {
                 if let Some(sessions_dir) = self.sessions_dir.lock().unwrap().clone() {
                     store::update_session_in(&sessions_dir, &session.session_id, |stored| {

@@ -11,6 +11,10 @@ use crate::commands::agent::types::{Engine, Session, SessionStatus};
 #[error("session cannot be restarted")]
 pub(in crate::commands::agent::watch_web) struct SessionNotRestartableError;
 
+#[derive(Debug, thiserror::Error)]
+#[error("agent is not running")]
+pub(in crate::commands::agent::watch_web) struct AgentNotRunningError;
+
 pub(in crate::commands::agent::watch_web) fn stopped_restart_grace_remaining(
     updated_at: DateTime<Utc>,
     now: DateTime<Utc>,
@@ -131,6 +135,16 @@ fn restart_session_locked(
             return Err(error);
         }
     };
+
+    if stop_outcome == StopOutcome::NotStopped {
+        let error = anyhow::Error::new(AgentNotRunningError);
+        if let Err(marker_error) = clear_restart_marker(sessions_dir, &session.session_id) {
+            return Err(error).context(format!(
+                "could not clear the restart marker after the agent was not running: {marker_error:#}"
+            ));
+        }
+        return Err(error);
+    }
 
     if let Err(error) = pause_session_after_stop(sessions_dir, &session.session_id)
         .context("could not persist the paused session after stopping the agent")
@@ -404,7 +418,9 @@ mod tests {
     }
 
     #[rstest]
-    fn paused_session_restarts_immediately_when_idle(restart_fixture: (TempDir, Session)) {
+    fn paused_session_without_a_running_agent_is_not_respawned(
+        restart_fixture: (TempDir, Session),
+    ) {
         let (directory, mut session) = restart_fixture;
         let sessions_dir = directory.path().join("sessions");
         session.status = SessionStatus::Paused;
@@ -417,23 +433,57 @@ mod tests {
 
         let result = restart_session_when_idle(&sessions_dir, &session, &host, |_| true)
             .map_err(|error| error.to_string());
+        let stored = store::load_session_from(&sessions_dir, &session.session_id)
+            .unwrap()
+            .unwrap();
 
         assert_eq!(
             (
                 result,
                 host.calls.into_inner().unwrap(),
-                store::load_session_from(&sessions_dir, &session.session_id)
-                    .unwrap()
-                    .unwrap()
-                    .status,
+                stored.status,
+                stored.sweep_signaled,
             ),
             (
-                Ok(true),
-                vec![
-                    "stop".to_string(),
-                    "respawn:NotStopped:a agent resume fixture-session --engine claude".to_string(),
-                ],
+                Err("agent is not running".to_string()),
+                vec!["stop".to_string()],
                 SessionStatus::Paused,
+                false,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn running_session_without_a_running_agent_keeps_its_status(
+        restart_fixture: (TempDir, Session),
+    ) {
+        let (directory, session) = restart_fixture;
+        let sessions_dir = directory.path().join("sessions");
+        store::save_session_to(&sessions_dir, &session).unwrap();
+        let host = FakeHost {
+            calls: Mutex::new(Vec::new()),
+            failure_point: None,
+            stop_outcome: StopOutcome::NotStopped,
+        };
+
+        let result =
+            restart_session(&sessions_dir, &session, &host).map_err(|error| error.to_string());
+        let stored = store::load_session_from(&sessions_dir, &session.session_id)
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(
+            (
+                result,
+                host.calls.into_inner().unwrap(),
+                stored.status,
+                stored.sweep_signaled,
+            ),
+            (
+                Err("agent is not running".to_string()),
+                vec!["stop".to_string()],
+                SessionStatus::Running,
+                false,
             ),
         );
     }
