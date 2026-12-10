@@ -118,6 +118,17 @@ export function requestPostJson<T>(
   )
 }
 
+export function requestPostJsonBody<T>(
+  url: string,
+  payload: Record<string, unknown>,
+  validate: (value: unknown) => value is T,
+  options: { signal?: AbortSignal } = {},
+) {
+  return postResponse(url, payload, options.signal).andThen((response) =>
+    jsonFromResponse(response, validate),
+  )
+}
+
 export function createSessionOperation(
   sessionId: string,
   action: string,

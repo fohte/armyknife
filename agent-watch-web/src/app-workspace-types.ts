@@ -5,6 +5,7 @@ import type { PaletteItem } from '#command-palette-model'
 import type { CommandPaletteShortcut } from '#command-palette-shortcut'
 import type { InboxSort } from '#inbox-sort'
 import type { LaunchSessionRequest } from '#new-session-api'
+import type { RestartAllDialogState } from '#restart-all-types'
 import type { useSessionHistory } from '#session-history'
 import type { LaterPreset, LaterPresetTimes } from '#session-navigation'
 import type { SessionOperation } from '#session-operations'
@@ -67,6 +68,7 @@ type AppWorkspaceState = {
   closeConfirmationSession: Session | undefined
   closeConfirmationChildren: readonly Session[]
   discardConfirmation: SessionDiscardConfirmationState | undefined
+  restartAllDialogState: RestartAllDialogState | null
 }
 
 type AppWorkspaceActions = {
@@ -134,6 +136,8 @@ type AppWorkspaceActions = {
   runPaletteCommand: (
     command: Extract<PaletteItem, { type: 'command' }>,
   ) => unknown
+  cancelRestartAllDialog: () => void
+  confirmRestartAll: () => Promise<void>
   navigate: ReturnType<typeof useSessionHistory>['navigate']
   clearLinkedMessage: () => void
   closeMobileNav: () => void
