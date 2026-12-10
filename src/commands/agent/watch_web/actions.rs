@@ -17,6 +17,7 @@ use super::super::types::Engine;
 use super::super::types::Session;
 use super::super::types::SessionStatus;
 use super::messages::RouteLoaders;
+use super::session_enrichment::SessionEnrichmentCache;
 #[cfg(test)]
 use crate::infra::process::SHELL_COMMANDS;
 use crate::shared::config::{self, Config};
@@ -77,6 +78,7 @@ pub(super) fn live_until_done_runtime() -> Arc<dyn ActionRuntime> {
 pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
     message_loaders: RouteLoaders,
     resume_pending: PendingSessionResumes,
+    pull_request_cache: SessionEnrichmentCache,
     session_action_locks: SessionActionLocks,
     restart_retries: RestartWhenIdleRetryScheduler,
     restart_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
@@ -85,6 +87,7 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
         sessions_dir: None,
         attachment_dir: None,
         runtime: Arc::new(LiveActionRuntime),
+        pull_request_cache,
         vibe_config: Arc::new(config::load_config_or_default),
         repo_identity: Arc::new(crate::commands::agent::vibe::repo_identity_for_path),
         proposal_answer_locks: ProposalAnswerLocks::default(),
@@ -203,6 +206,7 @@ struct ActionState {
     sessions_dir: Option<PathBuf>,
     attachment_dir: Option<PathBuf>,
     runtime: Arc<dyn ActionRuntime>,
+    pull_request_cache: SessionEnrichmentCache,
     close_checks_inspector: CloseChecksInspector,
     vibe_config: VibeConfigLoader,
     repo_identity: RepoIdentityResolver,
@@ -796,7 +800,17 @@ mod tests {
         }
 
         fn router(&self) -> Router {
-            self.router_with_proposal_answer_locks().0
+            self.router_with_pull_request_cache(SessionEnrichmentCache::new(
+                self.resume_updates.clone(),
+            ))
+        }
+
+        fn router_with_pull_request_cache(
+            &self,
+            pull_request_cache: SessionEnrichmentCache,
+        ) -> Router {
+            self.router_with_loaders_and_cache(empty_message_loaders(), pull_request_cache)
+                .0
         }
 
         fn router_with_proposal_answer_locks(&self) -> (Router, ProposalAnswerLocks) {
@@ -822,6 +836,7 @@ mod tests {
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
                 runtime: self.runtime.clone(),
+                pull_request_cache: SessionEnrichmentCache::new(self.resume_updates.clone()),
                 close_checks_inspector: test_close_checks_inspector(),
                 vibe_config: Arc::new(vibe_config),
                 repo_identity: Arc::new(repo_identity),
@@ -853,6 +868,7 @@ mod tests {
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
                 runtime: self.runtime.clone(),
+                pull_request_cache: SessionEnrichmentCache::new(self.resume_updates.clone()),
                 close_checks_inspector: test_close_checks_inspector(),
                 vibe_config: Arc::new(Config::default),
                 repo_identity: Arc::new(|_| None),
@@ -882,12 +898,24 @@ mod tests {
             &self,
             message_loaders: super::super::messages::RouteLoaders,
         ) -> (Router, ProposalAnswerLocks) {
+            self.router_with_loaders_and_cache(
+                message_loaders,
+                SessionEnrichmentCache::new(self.resume_updates.clone()),
+            )
+        }
+
+        fn router_with_loaders_and_cache(
+            &self,
+            message_loaders: super::super::messages::RouteLoaders,
+            pull_request_cache: SessionEnrichmentCache,
+        ) -> (Router, ProposalAnswerLocks) {
             let proposal_answer_locks = ProposalAnswerLocks::default();
             let (process_is_alive, current_peer_pid) = self.process_resolvers();
             let router = router_with_state(ActionState {
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
                 runtime: self.runtime.clone(),
+                pull_request_cache,
                 close_checks_inspector: test_close_checks_inspector(),
                 vibe_config: Arc::new(Config::default),
                 repo_identity: Arc::new(|_| None),
