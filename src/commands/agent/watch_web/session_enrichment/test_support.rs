@@ -10,8 +10,9 @@ use crate::commands::agent::watch_web::blockers::{
     SessionBlockerKind, SessionBlockerState, SessionBlockerView,
 };
 
-use super::{FETCH_TIMEOUT, TqRefreshPlan};
+use super::{FETCH_TIMEOUT, SessionPullRequestInfo, TqRefreshPlan};
 
+use crate::infra::github::{PrCiState, PrInfo, PrProgressInfo, PrState};
 use chrono::{TimeZone, Utc};
 
 use crate::commands::agent::tq_session_tasks::SessionTask;
@@ -377,5 +378,32 @@ pub(super) fn blocker(state: SessionBlockerState) -> SessionBlockerView {
         url: None,
         state,
         references: Vec::new(),
+    }
+}
+
+pub(super) fn pull_request_progress(number: u64, state: PrState) -> PrProgressInfo {
+    PrProgressInfo {
+        pull_request: PrInfo {
+            number,
+            title: format!("Example pull request {number}"),
+            state,
+            url: format!("https://github.com/example-owner/example-repository/pull/{number}"),
+            merged_at: None,
+        },
+        ci_state: PrCiState::Successful,
+        head_sha: Some("sample-head".to_string()),
+    }
+}
+
+pub(super) fn session_pull_request_info(
+    number: u64,
+    state: PrState,
+    from_cwd_branch: bool,
+) -> SessionPullRequestInfo {
+    SessionPullRequestInfo {
+        owner: "example-owner".to_string(),
+        repo: "example-repository".to_string(),
+        progress: pull_request_progress(number, state),
+        from_cwd_branch,
     }
 }

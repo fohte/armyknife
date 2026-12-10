@@ -245,8 +245,8 @@ mod tests {
     use super::super::test_support::{
         CacheFactory, EventRefreshHarness, blocker, cache_factory, event_refresh_harness,
         event_refresh_harness_with_unlinked_task, linked_task, metadata,
-        prime_event_refresh_harness, prime_event_refresh_harness_sessions, session,
-        session_with_branch, wait_for_refresh,
+        prime_event_refresh_harness, prime_event_refresh_harness_sessions, pull_request_progress,
+        session, session_pull_request_info, session_with_branch, wait_for_refresh,
     };
     use super::super::{
         BlockerFetcher, CACHE_TTL, CacheRefresh, EnrichmentUpdates, FETCH_TIMEOUT,
@@ -255,7 +255,7 @@ mod tests {
     };
     use crate::commands::agent::types::Session;
     use crate::commands::agent::watch_web::blockers::{SessionBlockerState, blocker_from_target};
-    use crate::infra::github::{PrCiState, PrInfo, PrNumberQuery, PrProgressInfo, PrState};
+    use crate::infra::github::{PrNumberQuery, PrState};
     use crate::infra::tq::{
         TqChangeEvent, TqChangeResource, TqEvent, TqGithubLink, TqProviderSessionId,
         TqSessionProvider,
@@ -2519,33 +2519,6 @@ mod tests {
             title: None,
             url: None,
             state: Some("open".to_string()),
-        }
-    }
-
-    fn pull_request_progress(number: u64, state: PrState) -> PrProgressInfo {
-        PrProgressInfo {
-            pull_request: PrInfo {
-                number,
-                title: format!("Example pull request {number}"),
-                state,
-                url: format!("https://github.com/example-owner/example-repository/pull/{number}"),
-                merged_at: None,
-            },
-            ci_state: PrCiState::Successful,
-            head_sha: Some("sample-head".to_string()),
-        }
-    }
-
-    fn session_pull_request_info(
-        number: u64,
-        state: PrState,
-        from_cwd_branch: bool,
-    ) -> super::super::SessionPullRequestInfo {
-        super::super::SessionPullRequestInfo {
-            owner: "example-owner".to_string(),
-            repo: "example-repository".to_string(),
-            progress: pull_request_progress(number, state),
-            from_cwd_branch,
         }
     }
 

@@ -394,13 +394,16 @@ pub(super) async fn fetch_pull_requests(
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_support::{cache_with_fetchers, session_with_branch, wait_for_refresh};
+    use super::super::test_support::{
+        cache_with_fetchers, pull_request_progress, session_pull_request_info, session_with_branch,
+        wait_for_refresh,
+    };
     use super::super::{
-        EnrichmentUpdates, FETCH_TIMEOUT, PullRequestFetcher, PullRequestKey,
-        SessionPullRequestInfo, SessionTaskMetadata, TaskMetadataFetcher,
+        EnrichmentUpdates, FETCH_TIMEOUT, PullRequestFetcher, PullRequestKey, SessionTaskMetadata,
+        TaskMetadataFetcher,
     };
     use crate::commands::agent::watch_web::session_enrichment::SessionEnrichmentCache;
-    use crate::infra::github::{PrCiState, PrInfo, PrNumberQuery, PrProgressInfo, PrState};
+    use crate::infra::github::{PrNumberQuery, PrState};
     use std::collections::{HashMap, HashSet};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
@@ -470,11 +473,11 @@ mod tests {
             cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
         let mut session = session_with_branch("session-a");
         let context = session.pr_context.as_mut().unwrap();
-        context.owner = "sample-owner".to_string();
-        context.repo = "sample-repository".to_string();
+        context.owner = "example-owner".to_string();
+        context.repo = "example-repository".to_string();
         session.created_pr_urls = vec![
-            "https://github.com/sample-owner/sample-repository/pull/11".to_string(),
-            "https://github.com/sample-owner/sample-repository/pull/12".to_string(),
+            "https://github.com/example-owner/example-repository/pull/11".to_string(),
+            "https://github.com/example-owner/example-repository/pull/12".to_string(),
         ];
         let metadata = SessionTaskMetadata::default();
 
@@ -525,32 +528,32 @@ mod tests {
                 vec![
                     (
                         HashSet::from([(
-                            "sample-owner".to_string(),
-                            "sample-repository".to_string(),
+                            "example-owner".to_string(),
+                            "example-repository".to_string(),
                             "feature/example".to_string(),
                         )]),
                         HashSet::from([
                             (
-                                "sample-owner".to_string(),
-                                "sample-repository".to_string(),
+                                "example-owner".to_string(),
+                                "example-repository".to_string(),
                                 11,
                             ),
                             (
-                                "sample-owner".to_string(),
-                                "sample-repository".to_string(),
+                                "example-owner".to_string(),
+                                "example-repository".to_string(),
                                 12,
                             ),
                         ]),
                     ),
                     (
                         HashSet::from([(
-                            "sample-owner".to_string(),
-                            "sample-repository".to_string(),
+                            "example-owner".to_string(),
+                            "example-repository".to_string(),
                             "feature/example".to_string(),
                         )]),
                         HashSet::from([(
-                            "sample-owner".to_string(),
-                            "sample-repository".to_string(),
+                            "example-owner".to_string(),
+                            "example-repository".to_string(),
                             11,
                         )]),
                     ),
@@ -558,32 +561,5 @@ mod tests {
                 2,
             ),
         );
-    }
-
-    fn pull_request_progress(number: u64, state: PrState) -> PrProgressInfo {
-        PrProgressInfo {
-            pull_request: PrInfo {
-                number,
-                title: format!("Example pull request {number}"),
-                state,
-                url: format!("https://github.com/sample-owner/sample-repository/pull/{number}"),
-                merged_at: None,
-            },
-            ci_state: PrCiState::Successful,
-            head_sha: Some("sample-head".to_string()),
-        }
-    }
-
-    fn session_pull_request_info(
-        number: u64,
-        state: PrState,
-        from_cwd_branch: bool,
-    ) -> SessionPullRequestInfo {
-        SessionPullRequestInfo {
-            owner: "sample-owner".to_string(),
-            repo: "sample-repository".to_string(),
-            progress: pull_request_progress(number, state),
-            from_cwd_branch,
-        }
     }
 }
