@@ -9,7 +9,7 @@ use super::support::{
 };
 use super::{ActionState, ApiError, restart};
 use crate::commands::agent::store;
-use crate::commands::agent::types::{Engine, Session, SessionStatus};
+use crate::commands::agent::types::{Engine, SessionStatus};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

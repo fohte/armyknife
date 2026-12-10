@@ -7,16 +7,16 @@ use crate::infra::process::ProcessSnapshot;
 const MAX_DESCENDANT_NODES: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum AgentLiveness {
+pub(in crate::commands::agent::watch_web::actions) enum AgentLiveness {
     Running,
     Exited,
     Unknown(String),
 }
 
-pub(super) type RestartLivenessInspector =
+pub(in crate::commands::agent::watch_web::actions) type RestartLivenessInspector =
     Arc<dyn Fn(&[Session]) -> HashMap<String, AgentLiveness> + Send + Sync>;
 
-pub(super) enum PaneBinding {
+pub(in crate::commands::agent::watch_web::actions) enum PaneBinding {
     Matches,
     Missing,
     Mismatched,
@@ -96,7 +96,7 @@ fn inspect_live_agents(sessions: &[Session]) -> HashMap<String, AgentLiveness> {
     liveness
 }
 
-pub(super) fn classify_agent_liveness(
+pub(in crate::commands::agent::watch_web::actions) fn classify_agent_liveness(
     binding: PaneBinding,
     process_liveness: Option<Result<Vec<u32>, String>>,
 ) -> AgentLiveness {
@@ -117,6 +117,7 @@ pub(super) fn classify_agent_liveness(
     }
 }
 
-pub(super) fn default_inspector() -> RestartLivenessInspector {
+pub(in crate::commands::agent::watch_web::actions) fn default_inspector() -> RestartLivenessInspector
+{
     Arc::new(inspect_live_agents)
 }
