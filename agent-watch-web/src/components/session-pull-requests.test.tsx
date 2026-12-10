@@ -1138,6 +1138,41 @@ it('shows the missing head SHA reason as read-only row status text', () => {
   ).toEqual({ reason: 'Head SHA unavailable', hasMergeAction: false })
 })
 
+it('shows the conflict reason without a merge action', () => {
+  render(false, [
+    {
+      number: 46,
+      state: 'Open',
+      owner: 'example-org',
+      repo: 'example-repository',
+      title: 'Update the release checks',
+      url: 'https://github.com/example-org/example-repository/pull/46',
+      headSha: 'fixture-head-sha',
+      mergeable: 'CONFLICTING',
+      ciState: 'Successful',
+      isCurrentBranch: true,
+    },
+  ])
+
+  act(() => {
+    container.querySelector<HTMLButtonElement>('.session-pr-trigger')?.click()
+  })
+
+  const row = container.querySelector<HTMLElement>('.session-pr-row')
+  const snapshot = () =>
+    row === null
+      ? null
+      : {
+          reason: row.querySelector('.session-pr-row-state')?.textContent,
+          hasMergeAction:
+            row.querySelector('button[aria-label^="Merge PR"]') !== null,
+        }
+  expect(snapshot()).toEqual({
+    reason: 'Conflicting with base branch',
+    hasMergeAction: false,
+  })
+})
+
 it.each([
   {
     description: 'desktop with an open pull request',

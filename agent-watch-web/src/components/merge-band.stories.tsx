@@ -67,11 +67,6 @@ export const PhoneReadyToMerge: Story = {
   decorators: [phoneDecorator],
 }
 
-export const ConflictingPullRequestDoesNotShowMergeBand: Story = {
-  name: 'A conflicting pull request does not show the merge band',
-  args: { rows: [] },
-}
-
 export const MergeIsInProgress: Story = {
   name: 'The band shows that the merge is in progress',
   args: { rows: [row('merging')] },

@@ -867,12 +867,31 @@ mod tests {
             "state": "OPEN",
             "url": "https://github.com/example-org/example-project/pull/7",
             "mergedAt": null,
+            "headRefOid": "head-sha",
             "mergeable": mergeable,
+            "commits": {
+                "nodes": [{
+                    "commit": {
+                        "statusCheckRollup": {"state": "SUCCESS"}
+                    }
+                }]
+            },
         });
 
         assert_eq!(
-            parse_pr_progress_node(&input).map(|progress| progress.mergeable),
-            Some(Some(expected)),
+            parse_pr_progress_node(&input),
+            Some(PrProgressInfo {
+                pull_request: PrInfo {
+                    number: 7,
+                    title: "Example change".to_string(),
+                    state: PrState::Open,
+                    url: "https://github.com/example-org/example-project/pull/7".to_string(),
+                    merged_at: None,
+                },
+                ci_state: PrCiState::Successful,
+                head_sha: Some("head-sha".to_string()),
+                mergeable: Some(expected),
+            }),
         );
     }
 }
