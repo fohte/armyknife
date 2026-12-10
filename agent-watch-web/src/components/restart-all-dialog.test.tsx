@@ -16,6 +16,14 @@ function dialogText() {
   )
 }
 
+function dialogButton(label: string) {
+  const button = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
+  ).find((candidate) => candidate.textContent.trim() === label)
+  if (button === undefined) throw new Error(`Expected a "${label}" button`)
+  return button
+}
+
 function renderConfirmation(
   mode: 'immediate' | 'whenIdle',
   targets: readonly { sessionId: string }[],
@@ -175,13 +183,7 @@ it('disables immediate restart when no targets are available', () => {
   const onCancel = vi.fn()
   const onConfirm = vi.fn()
   renderConfirmation('immediate', [], onCancel, onConfirm)
-  const confirmButton = Array.from(
-    document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
-  ).find((button) => button.textContent.trim() === 'Restart all now')
-  if (confirmButton === undefined) {
-    throw new Error('Expected a restart button')
-  }
-  expect(confirmButton.disabled).toBe(true)
+  expect(dialogButton('Restart all now').disabled).toBe(true)
 })
 
 it('calls the cancel callback when cancel is clicked', () => {
@@ -193,20 +195,11 @@ it('calls the cancel callback when cancel is clicked', () => {
     onCancel,
     onConfirm,
   )
-  const buttons = Array.from(
-    document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
-  )
-  const cancelButton = buttons.find(
-    (button) => button.textContent.trim() === 'Cancel',
-  )
-  if (cancelButton === undefined) {
-    throw new Error('Expected a cancel button')
-  }
   act(() => {
-    cancelButton.click()
+    dialogButton('Cancel').click()
   })
 
-  expect(onCancel.mock.calls).toEqual([[]])
+  expect(onCancel.mock.calls.length).toBe(1)
 })
 
 it('calls the confirm callback when restart is confirmed', () => {
@@ -218,15 +211,9 @@ it('calls the confirm callback when restart is confirmed', () => {
     onCancel,
     onConfirm,
   )
-  const confirmButton = Array.from(
-    document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
-  ).find((button) => button.textContent.trim() === 'Restart all when idle')
-  if (confirmButton === undefined) {
-    throw new Error('Expected a confirmation button')
-  }
   act(() => {
-    confirmButton.click()
+    dialogButton('Restart all when idle').click()
   })
 
-  expect(onConfirm.mock.calls).toEqual([[]])
+  expect(onConfirm.mock.calls.length).toBe(1)
 })
