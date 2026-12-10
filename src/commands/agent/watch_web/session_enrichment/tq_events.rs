@@ -243,10 +243,11 @@ fn sessions_linked_to_project(
 #[cfg(test)]
 mod tests {
     use super::super::test_support::{
-        CacheFactory, EventRefreshHarness, blocker, cache_factory, event_refresh_harness,
-        event_refresh_harness_with_unlinked_task, linked_task, metadata,
-        prime_event_refresh_harness, prime_event_refresh_harness_sessions, pull_request_progress,
-        session, session_pull_request_info, session_with_branch, wait_for_refresh,
+        CacheFactory, EventRefreshHarness, PullRequestFetcherHarness, blocker, cache_factory,
+        event_refresh_harness, event_refresh_harness_with_unlinked_task, linked_task, metadata,
+        prime_event_refresh_harness, prime_event_refresh_harness_sessions,
+        pull_request_fetcher_harness, pull_request_progress, session, session_pull_request_info,
+        session_with_branch, wait_for_refresh,
     };
     use super::super::{
         BlockerFetcher, CACHE_TTL, CacheRefresh, EnrichmentUpdates, FETCH_TIMEOUT,
@@ -255,7 +256,7 @@ mod tests {
     };
     use crate::commands::agent::types::Session;
     use crate::commands::agent::watch_web::blockers::{SessionBlockerState, blocker_from_target};
-    use crate::infra::github::{PrNumberQuery, PrState};
+    use crate::infra::github::PrState;
     use crate::infra::tq::{
         TqChangeEvent, TqChangeResource, TqEvent, TqGithubLink, TqProviderSessionId,
         TqSessionProvider,
@@ -2334,7 +2335,15 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn task_event_refreshes_only_linked_pull_requests(cache_factory: CacheFactory) {
+    async fn task_event_refreshes_only_linked_pull_requests(
+        cache_factory: CacheFactory,
+        pull_request_fetcher_harness: PullRequestFetcherHarness,
+    ) {
+        let PullRequestFetcherHarness {
+            fetcher: pull_request_fetcher,
+            calls,
+            fetched_scopes: fetched_queries,
+        } = pull_request_fetcher_harness;
         let metadata = SessionTaskMetadata {
             links: HashMap::from([(
                 "session-a".to_string(),
@@ -2350,65 +2359,6 @@ mod tests {
         let task_fetcher: TaskMetadataFetcher = Arc::new(move |_, _, _| {
             let metadata = initial_metadata.clone();
             Box::pin(async move { Ok(metadata) })
-        });
-        let calls = Arc::new(AtomicUsize::new(0));
-        let fetch_calls = Arc::clone(&calls);
-        let fetched_queries = Arc::new(Mutex::new(Vec::new()));
-        let recorded_queries = Arc::clone(&fetched_queries);
-        let pull_request_fetcher: PullRequestFetcher = Arc::new(move |sessions, queries| {
-            let call = fetch_calls.fetch_add(1, Ordering::SeqCst);
-            let branch_keys = sessions
-                .iter()
-                .filter_map(|session| session.pr_context.as_ref())
-                .map(|context| {
-                    (
-                        context.owner.clone(),
-                        context.repo.clone(),
-                        context.branch.clone(),
-                    )
-                })
-                .collect::<HashSet<_>>();
-            let number_keys = queries
-                .iter()
-                .map(PrNumberQuery::key)
-                .collect::<HashSet<_>>();
-            recorded_queries
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push((branch_keys, number_keys));
-            Box::pin(async move {
-                let mut result = sessions
-                    .into_iter()
-                    .filter_map(|session| session.pr_context)
-                    .map(|context| {
-                        let state = if call > 0 {
-                            PrState::Merged
-                        } else {
-                            PrState::Open
-                        };
-                        (
-                            super::super::PullRequestKey::Branch((
-                                context.owner,
-                                context.repo,
-                                context.branch,
-                            )),
-                            Some(pull_request_progress(11, state)),
-                        )
-                    })
-                    .collect::<HashMap<_, _>>();
-                result.extend(queries.into_iter().map(|query| {
-                    let state = if call > 0 && query.number == 11 {
-                        PrState::Merged
-                    } else {
-                        PrState::Open
-                    };
-                    (
-                        super::super::PullRequestKey::Number(query.key()),
-                        Some(pull_request_progress(query.number, state)),
-                    )
-                }));
-                Ok(result)
-            })
         });
         let super::super::test_support::CacheHarness {
             cache,

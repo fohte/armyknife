@@ -395,78 +395,31 @@ pub(super) async fn fetch_pull_requests(
 #[cfg(test)]
 mod tests {
     use super::super::test_support::{
-        cache_with_fetchers, pull_request_progress, session_pull_request_info, session_with_branch,
+        PullRequestFetcherHarness, cache_with_fetchers, pull_request_fetcher_harness,
+        pull_request_progress, session_pull_request_info, session_with_branch,
         wait_for_refresh_with_timeout,
     };
     use super::super::{
-        EnrichmentUpdates, FETCH_TIMEOUT, PullRequestFetcher, PullRequestKey, SessionTaskMetadata,
-        TaskMetadataFetcher,
+        EnrichmentUpdates, FETCH_TIMEOUT, SessionTaskMetadata, TaskMetadataFetcher,
     };
     use crate::commands::agent::watch_web::session_enrichment::SessionEnrichmentCache;
-    use crate::infra::github::{PrNumberQuery, PrState};
+    use crate::infra::github::PrState;
+    use rstest::rstest;
     use std::collections::{HashMap, HashSet};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
+    #[rstest]
     #[tokio::test]
-    async fn merged_pull_request_invalidation_refreshes_matching_branch_and_number_keys() {
-        let calls = Arc::new(AtomicUsize::new(0));
-        let fetch_calls = Arc::clone(&calls);
-        let fetched_scopes = Arc::new(Mutex::new(Vec::new()));
-        let recorded_scopes = Arc::clone(&fetched_scopes);
+    async fn merged_pull_request_invalidation_refreshes_matching_branch_and_number_keys(
+        pull_request_fetcher_harness: PullRequestFetcherHarness,
+    ) {
+        let PullRequestFetcherHarness {
+            fetcher: pull_request_fetcher,
+            calls,
+            fetched_scopes,
+        } = pull_request_fetcher_harness;
         let task_fetcher: TaskMetadataFetcher =
             Arc::new(|_, previous, _| Box::pin(async move { Ok(previous) }));
-        let pull_request_fetcher: PullRequestFetcher = Arc::new(move |sessions, queries| {
-            let call = fetch_calls.fetch_add(1, Ordering::SeqCst);
-            let branch_keys = sessions
-                .iter()
-                .filter_map(|session| session.pr_context.as_ref())
-                .map(|context| {
-                    (
-                        context.owner.clone(),
-                        context.repo.clone(),
-                        context.branch.clone(),
-                    )
-                })
-                .collect::<HashSet<_>>();
-            let number_keys = queries
-                .iter()
-                .map(PrNumberQuery::key)
-                .collect::<HashSet<_>>();
-            recorded_scopes
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push((branch_keys, number_keys));
-            Box::pin(async move {
-                let mut refreshed = sessions
-                    .into_iter()
-                    .filter_map(|session| session.pr_context)
-                    .map(|context| {
-                        let state = if call > 0 {
-                            PrState::Merged
-                        } else {
-                            PrState::Open
-                        };
-                        (
-                            PullRequestKey::Branch((context.owner, context.repo, context.branch)),
-                            Some(pull_request_progress(11, state)),
-                        )
-                    })
-                    .collect::<HashMap<_, _>>();
-                refreshed.extend(queries.into_iter().map(|query| {
-                    let state = if call > 0 && query.number == 11 {
-                        PrState::Merged
-                    } else {
-                        PrState::Open
-                    };
-                    (
-                        PullRequestKey::Number(query.key()),
-                        Some(pull_request_progress(query.number, state)),
-                    )
-                }));
-                Ok(refreshed)
-            })
-        });
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let cache: SessionEnrichmentCache =
