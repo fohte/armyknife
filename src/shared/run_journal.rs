@@ -456,7 +456,7 @@ mod tests {
         finish_usage_with_active, is_network_error, is_short_lived_command, read_version,
         record_exec_handoff_with_state, start_with_config,
     };
-    use crate::shared::update::judgment::{
+    use crate::shared::update::{
         FailureReason, PreviousVersionErrors, RollbackJudgment, RollbackTrigger, judge_rollback,
     };
 
