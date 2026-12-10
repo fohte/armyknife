@@ -469,6 +469,7 @@ pub(super) fn pull_request_progress(number: u64, state: PrState) -> PrProgressIn
         },
         ci_state: PrCiState::Successful,
         head_sha: Some("sample-head".to_string()),
+        mergeable: None,
     }
 }
 
