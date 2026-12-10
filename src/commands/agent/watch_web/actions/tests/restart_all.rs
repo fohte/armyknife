@@ -16,12 +16,12 @@ fn get(uri: &str) -> Request<Body> {
 #[rstest]
 #[case::running_pane(
     PaneBinding::Matches,
-    Some(AgentLiveness::Running),
+    Some(Ok(vec![17])),
     AgentLiveness::Running
 )]
 #[case::exited_process(
     PaneBinding::Matches,
-    Some(AgentLiveness::Exited),
+    Some(Ok(vec![])),
     AgentLiveness::Exited
 )]
 #[case::missing_pane(
@@ -41,21 +41,19 @@ fn get(uri: &str) -> Request<Body> {
 )]
 #[case::process_snapshot_unavailable(
     PaneBinding::Matches,
-    Some(AgentLiveness::Unknown(
-        "process state could not be read".to_string()
-    )),
+    Some(Err("process state could not be read".to_string())),
     AgentLiveness::Unknown("process state could not be read".to_string())
 )]
 #[case::process_tree_incomplete(
     PaneBinding::Matches,
-    Some(AgentLiveness::Unknown(
+    Some(Err(
         "tmux pane process tree could not be fully inspected".to_string()
     )),
     AgentLiveness::Unknown("tmux pane process tree could not be fully inspected".to_string())
 )]
 fn restart_all_liveness_classification(
     #[case] binding: PaneBinding,
-    #[case] process_liveness: Option<AgentLiveness>,
+    #[case] process_liveness: Option<Result<Vec<u32>, String>>,
     #[case] expected: AgentLiveness,
 ) {
     assert_eq!(classify_agent_liveness(binding, process_liveness), expected);
@@ -368,6 +366,66 @@ async fn restart_all_when_idle_reports_an_immediate_restart(action_context: Acti
                 "engine": "claude",
             }],
         }),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn restart_all_when_idle_excludes_an_agent_that_exits_before_restart(
+    action_context: ActionContext,
+) {
+    let mut idle_session = session("fixture-idle-exited");
+    idle_session.status = SessionStatus::Stopped;
+    idle_session.updated_at = chrono::Utc::now() - chrono::Duration::seconds(11);
+    action_context.save_session(&idle_session);
+    action_context
+        .restart_all_liveness_values
+        .lock()
+        .unwrap()
+        .insert(idle_session.session_id.clone(), AgentLiveness::Running);
+    *action_context
+        .runtime
+        .restart_agent_not_running
+        .lock()
+        .unwrap() = true;
+
+    let response = action_context
+        .router()
+        .oneshot(post(
+            "/restart-all",
+            json!({
+                "mode": "whenIdle",
+                "sessionIds": [idle_session.session_id],
+            }),
+        ))
+        .await
+        .unwrap();
+    let pending = store::watch_web_restart_when_idle_from(
+        &action_context.temp_dir.path().join("sessions"),
+        "fixture-idle-exited",
+    )
+    .unwrap();
+
+    assert_eq!(
+        (response_snapshot(response, &action_context).await, pending,),
+        (
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": {
+                    "results": [{
+                        "sessionId": "fixture-idle-exited",
+                        "outcome": "excluded",
+                        "reason": "agent is not running",
+                    }],
+                },
+                "calls": [{
+                    "kind": "restart",
+                    "sessionId": "fixture-idle-exited",
+                    "engine": "claude",
+                }],
+            }),
+            false,
+        ),
     );
 }
 

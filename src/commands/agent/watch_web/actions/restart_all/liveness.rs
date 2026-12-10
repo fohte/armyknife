@@ -75,21 +75,17 @@ fn inspect_live_agents(sessions: &[Session]) -> HashMap<String, AgentLiveness> {
                 ),
             };
             let process_liveness = pane_pid.map(|pane_pid| match process_snapshot.as_ref() {
-                None => AgentLiveness::Unknown("process state could not be read".to_string()),
-                Some(process_snapshot) => {
-                    match process_snapshot.find_self_and_descendants_by_command_excluding(
+                None => Err("process state could not be read".to_string()),
+                Some(process_snapshot) => process_snapshot
+                    .find_self_and_descendants_by_command_excluding(
                         pane_pid,
                         session.engine.process_name(),
                         MAX_DESCENDANT_NODES,
                         &[],
-                    ) {
-                        None => AgentLiveness::Unknown(
-                            "tmux pane process tree could not be fully inspected".to_string(),
-                        ),
-                        Some(agent_pids) if agent_pids.is_empty() => AgentLiveness::Exited,
-                        Some(_) => AgentLiveness::Running,
-                    }
-                }
+                    )
+                    .ok_or_else(|| {
+                        "tmux pane process tree could not be fully inspected".to_string()
+                    }),
             });
             liveness.insert(
                 session.session_id.clone(),
@@ -102,12 +98,15 @@ fn inspect_live_agents(sessions: &[Session]) -> HashMap<String, AgentLiveness> {
 
 pub(super) fn classify_agent_liveness(
     binding: PaneBinding,
-    process_liveness: Option<AgentLiveness>,
+    process_liveness: Option<Result<Vec<u32>, String>>,
 ) -> AgentLiveness {
     match binding {
-        PaneBinding::Matches => process_liveness.unwrap_or_else(|| {
-            AgentLiveness::Unknown("process state could not be read".to_string())
-        }),
+        PaneBinding::Matches => match process_liveness {
+            Some(Ok(agent_pids)) if agent_pids.is_empty() => AgentLiveness::Exited,
+            Some(Ok(_)) => AgentLiveness::Running,
+            Some(Err(reason)) => AgentLiveness::Unknown(reason),
+            None => AgentLiveness::Unknown("process state could not be read".to_string()),
+        },
         PaneBinding::Missing => {
             AgentLiveness::Unknown("recorded tmux pane is unavailable".to_string())
         }
