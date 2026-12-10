@@ -52,6 +52,51 @@ async fn merge_forwards_the_confirmed_head_and_returns_the_merge_result(
 
 #[rstest]
 #[tokio::test]
+async fn successful_merge_invalidates_the_pull_request_cache(action_context: ActionContext) {
+    action_context.save_session(&session("sample-session"));
+    let updates = crate::commands::agent::watch_web::EnrichmentUpdates::new();
+    let mut receiver = updates.subscribe();
+    let cache =
+        crate::commands::agent::watch_web::session_enrichment::SessionEnrichmentCache::new(updates);
+
+    let response = action_context
+        .router_with_pull_request_cache(Some(cache))
+        .oneshot(post(
+            "/sessions/sample-session/pull-requests/42/merge",
+            json!({
+                "owner": "sample-org",
+                "repo": "sample-repo",
+                "expectedHeadSha": "confirmed-head",
+            }),
+        ))
+        .await
+        .unwrap();
+    let response = response_snapshot(response, &action_context).await;
+
+    assert_eq!(
+        (
+            response,
+            receiver.has_changed().is_ok_and(|changed| changed),
+        ),
+        (
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "result": "merged" },
+                "calls": [{
+                    "kind": "merge-pull-request",
+                    "owner": "sample-org",
+                    "repo": "sample-repo",
+                    "number": 42,
+                    "expectedHeadSha": "confirmed-head",
+                }],
+            }),
+            true,
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn merge_errors_are_returned_with_the_failure_reason(action_context: ActionContext) {
     action_context.save_session(&session("sample-session"));
     *action_context.runtime.merge_error.lock().unwrap() =

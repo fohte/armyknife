@@ -3555,6 +3555,7 @@ mod tests {
                 |_| Ok(Vec::new()),
             ),
             super::super::actions::PendingSessionResumes::new(EnrichmentUpdates::new()),
+            SessionEnrichmentCache::new(EnrichmentUpdates::new()),
             locks.clone(),
             super::super::actions::RestartWhenIdleRetryScheduler::default(),
             None,

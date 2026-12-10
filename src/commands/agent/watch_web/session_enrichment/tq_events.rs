@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use crate::infra::tq::{TqChangeEvent, TqChangeResource, TqEvent};
 
 use super::task_metadata_fetch::{TqRefreshPlan, task_ids_from_tq_event};
+use super::task_pull_requests::task_pull_request_keys;
 use super::{SessionEnrichmentCache, SessionTaskMetadata};
 
 impl SessionEnrichmentCache {
@@ -53,10 +54,16 @@ impl SessionEnrichmentCache {
                     linked_session_ids,
                     requested_session_ids,
                     cached_session_task_ids,
+                    linked_pull_request_keys,
                 ) = {
                     let state = self.tq.state.lock().await;
                     let (linked_task_ids, linked_session_ids) =
                         cached_task_scope(&state.value, &event_task_ids);
+                    let linked_pull_request_keys = if event.resource == TqChangeResource::Task {
+                        task_pull_request_keys(&event_task_ids, &state.value)
+                    } else {
+                        HashSet::new()
+                    };
                     let requested_session_ids = state.last_requested.keys().cloned().collect();
                     let cached_session_task_ids = event_session_ids
                         .as_ref()
@@ -67,6 +74,7 @@ impl SessionEnrichmentCache {
                         linked_session_ids,
                         requested_session_ids,
                         cached_session_task_ids,
+                        linked_pull_request_keys,
                     )
                 };
                 let mut should_notify = false;
@@ -120,6 +128,11 @@ impl SessionEnrichmentCache {
                 }
                 if event.resource == TqChangeResource::Github {
                     self.pull_requests.invalidate(false).await;
+                    should_notify = true;
+                }
+                if !linked_pull_request_keys.is_empty() {
+                    self.invalidate_pull_request_keys(linked_pull_request_keys)
+                        .await;
                     should_notify = true;
                 }
                 if should_notify {
@@ -242,8 +255,10 @@ mod tests {
     };
     use crate::commands::agent::types::Session;
     use crate::commands::agent::watch_web::blockers::{SessionBlockerState, blocker_from_target};
+    use crate::infra::github::{PrCiState, PrInfo, PrNumberQuery, PrProgressInfo, PrState};
     use crate::infra::tq::{
-        TqChangeEvent, TqChangeResource, TqEvent, TqProviderSessionId, TqSessionProvider,
+        TqChangeEvent, TqChangeResource, TqEvent, TqGithubLink, TqProviderSessionId,
+        TqSessionProvider,
     };
     use rstest::{fixture, rstest};
     use std::collections::{HashMap, HashSet};
@@ -2315,6 +2330,181 @@ mod tests {
             ),
             (empty.clone(), empty.clone(), empty.clone(), empty, 2),
         );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn task_event_refreshes_only_linked_pull_requests(cache_factory: CacheFactory) {
+        let metadata = SessionTaskMetadata {
+            links: HashMap::from([(
+                "session-a".to_string(),
+                vec![linked_task("task-a"), linked_task("task-b")],
+            )]),
+            github_links: HashMap::from([
+                ("task-a".to_string(), vec![github_pull_request_link(11)]),
+                ("task-b".to_string(), vec![github_pull_request_link(12)]),
+            ]),
+            ..SessionTaskMetadata::default()
+        };
+        let initial_metadata = metadata.clone();
+        let task_fetcher: TaskMetadataFetcher = Arc::new(move |_, _, _| {
+            let metadata = initial_metadata.clone();
+            Box::pin(async move { Ok(metadata) })
+        });
+        let calls = Arc::new(AtomicUsize::new(0));
+        let fetch_calls = Arc::clone(&calls);
+        let fetched_number_queries = Arc::new(Mutex::new(Vec::new()));
+        let recorded_queries = Arc::clone(&fetched_number_queries);
+        let pull_request_fetcher: PullRequestFetcher = Arc::new(move |_, queries| {
+            let call = fetch_calls.fetch_add(1, Ordering::SeqCst);
+            recorded_queries
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(
+                    queries
+                        .iter()
+                        .map(PrNumberQuery::key)
+                        .collect::<HashSet<_>>(),
+                );
+            Box::pin(async move {
+                Ok(queries
+                    .into_iter()
+                    .map(|query| {
+                        let state = if call > 0 && query.number == 11 {
+                            PrState::Merged
+                        } else {
+                            PrState::Open
+                        };
+                        (
+                            super::super::PullRequestKey::Number(query.key()),
+                            Some(pull_request_progress(query.number, state)),
+                        )
+                    })
+                    .collect())
+            })
+        });
+        let super::super::test_support::CacheHarness {
+            cache,
+            mut receiver,
+        } = cache_factory(task_fetcher, Some(pull_request_fetcher));
+        let session = session("session-a", None);
+
+        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
+        wait_for_refresh(&mut receiver).await;
+        let cached_metadata = cache.task_metadata(std::slice::from_ref(&session)).await;
+        let _ = cache
+            .pull_requests(std::slice::from_ref(&session), &cached_metadata)
+            .await;
+        wait_for_refresh(&mut receiver).await;
+        let initially_open = cache
+            .pull_requests(std::slice::from_ref(&session), &cached_metadata)
+            .await;
+
+        cache
+            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+                resource: TqChangeResource::Task,
+                id: Some("task-a".to_string()),
+                origin: None,
+                task_ids: Some(vec!["task-a".to_string()]),
+                provider_session_ids: None,
+            }))
+            .await;
+        let _ = receiver.changed().await;
+        let _ = cache
+            .pull_requests(std::slice::from_ref(&session), &cached_metadata)
+            .await;
+        wait_for_refresh(&mut receiver).await;
+        let refreshed = cache
+            .pull_requests(std::slice::from_ref(&session), &cached_metadata)
+            .await;
+
+        let expected = HashMap::from([(
+            "session-a".to_string(),
+            vec![
+                session_pull_request_info(11, PrState::Merged),
+                session_pull_request_info(12, PrState::Open),
+            ],
+        )]);
+        assert_eq!(
+            (
+                initially_open,
+                refreshed,
+                fetched_number_queries
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                calls.load(Ordering::SeqCst),
+            ),
+            (
+                HashMap::from([(
+                    "session-a".to_string(),
+                    vec![
+                        session_pull_request_info(11, PrState::Open),
+                        session_pull_request_info(12, PrState::Open),
+                    ],
+                )]),
+                expected,
+                vec![
+                    HashSet::from([
+                        (
+                            "sample-owner".to_string(),
+                            "sample-repository".to_string(),
+                            11
+                        ),
+                        (
+                            "sample-owner".to_string(),
+                            "sample-repository".to_string(),
+                            12
+                        ),
+                    ]),
+                    HashSet::from([(
+                        "sample-owner".to_string(),
+                        "sample-repository".to_string(),
+                        11,
+                    )]),
+                ],
+                2,
+            ),
+        );
+    }
+
+    fn github_pull_request_link(number: u64) -> TqGithubLink {
+        TqGithubLink {
+            id: format!("link-{number}"),
+            kind: Some("pull_request".to_string()),
+            owner: Some("sample-owner".to_string()),
+            repo: Some("sample-repository".to_string()),
+            number: Some(number),
+            title: None,
+            url: None,
+            state: Some("open".to_string()),
+        }
+    }
+
+    fn pull_request_progress(number: u64, state: PrState) -> PrProgressInfo {
+        PrProgressInfo {
+            pull_request: PrInfo {
+                number,
+                title: format!("Example pull request {number}"),
+                state,
+                url: format!("https://github.com/sample-owner/sample-repository/pull/{number}"),
+                merged_at: None,
+            },
+            ci_state: PrCiState::Successful,
+            head_sha: Some("sample-head".to_string()),
+        }
+    }
+
+    fn session_pull_request_info(
+        number: u64,
+        state: PrState,
+    ) -> super::super::SessionPullRequestInfo {
+        super::super::SessionPullRequestInfo {
+            owner: "sample-owner".to_string(),
+            repo: "sample-repository".to_string(),
+            progress: pull_request_progress(number, state),
+            from_cwd_branch: false,
+        }
     }
 
     #[rstest]

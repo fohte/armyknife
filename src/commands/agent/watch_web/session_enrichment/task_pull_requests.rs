@@ -11,6 +11,46 @@ use super::{
 };
 
 impl SessionEnrichmentCache {
+    pub(in crate::commands::agent::watch_web) async fn invalidate_pull_request(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u64,
+    ) {
+        let mut state = self.pull_requests.state.lock().await;
+        let mut keys = HashSet::from([PullRequestKey::Number((
+            owner.to_string(),
+            repo.to_string(),
+            number,
+        ))]);
+        keys.extend(state.value.iter().filter_map(|(key, cached)| {
+            match key {
+                PullRequestKey::Branch((cached_owner, cached_repo, _))
+                    if cached_owner.eq_ignore_ascii_case(owner)
+                        && cached_repo.eq_ignore_ascii_case(repo)
+                        && cached
+                            .as_ref()
+                            .is_some_and(|progress| progress.pull_request.number == number) =>
+                {
+                    Some(key.clone())
+                }
+                _ => None,
+            }
+        }));
+        for key in &keys {
+            super::cache::invalidate_key(&mut state, key);
+        }
+        drop(state);
+        self.pull_requests.updates.notify();
+    }
+
+    pub(super) async fn invalidate_pull_request_keys(&self, keys: HashSet<PullRequestKey>) {
+        if keys.is_empty() {
+            return;
+        }
+        self.pull_requests.invalidate_keys(&keys).await;
+    }
+
     pub(in crate::commands::agent::watch_web) async fn pull_requests(
         &self,
         sessions: &[Session],
@@ -221,6 +261,19 @@ fn linked_task_pr_queries_for_session(
         .flatten()
         .filter_map(task_pr_query)
         .filter(|query| seen.insert(query.key()))
+        .collect()
+}
+
+pub(super) fn task_pull_request_keys(
+    task_ids: &HashSet<String>,
+    task_metadata: &SessionTaskMetadata,
+) -> HashSet<PullRequestKey> {
+    task_ids
+        .iter()
+        .filter_map(|task_id| task_metadata.github_links.get(task_id))
+        .flatten()
+        .filter_map(task_pr_query)
+        .map(|query| PullRequestKey::Number(query.key()))
         .collect()
 }
 
