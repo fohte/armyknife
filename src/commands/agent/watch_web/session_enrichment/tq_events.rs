@@ -2448,8 +2448,8 @@ mod tests {
         let expected = HashMap::from([(
             "session-a".to_string(),
             vec![
-                session_pull_request_info(11, PrState::Merged),
-                session_pull_request_info(12, PrState::Open),
+                session_pull_request_info(11, PrState::Merged, true),
+                session_pull_request_info(12, PrState::Open, false),
             ],
         )]);
         assert_eq!(
@@ -2466,8 +2466,8 @@ mod tests {
                 HashMap::from([(
                     "session-a".to_string(),
                     vec![
-                        session_pull_request_info(11, PrState::Open),
-                        session_pull_request_info(12, PrState::Open),
+                        session_pull_request_info(11, PrState::Open, true),
+                        session_pull_request_info(12, PrState::Open, false),
                     ],
                 )]),
                 expected,
@@ -2539,12 +2539,13 @@ mod tests {
     fn session_pull_request_info(
         number: u64,
         state: PrState,
+        from_cwd_branch: bool,
     ) -> super::super::SessionPullRequestInfo {
         super::super::SessionPullRequestInfo {
             owner: "example-owner".to_string(),
             repo: "example-repository".to_string(),
             progress: pull_request_progress(number, state),
-            from_cwd_branch: false,
+            from_cwd_branch,
         }
     }
 
