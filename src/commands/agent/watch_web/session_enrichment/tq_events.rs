@@ -246,8 +246,8 @@ mod tests {
         CacheFactory, EventRefreshHarness, PullRequestFetcherHarness, blocker, cache_factory,
         event_refresh_harness, event_refresh_harness_with_unlinked_task, linked_task, metadata,
         prime_event_refresh_harness, prime_event_refresh_harness_sessions,
-        pull_request_fetcher_harness, pull_request_progress, session, session_pull_request_info,
-        session_with_branch, wait_for_refresh,
+        pull_request_fetcher_harness, session, session_pull_request_info, session_with_branch,
+        wait_for_refresh,
     };
     use super::super::{
         BlockerFetcher, CACHE_TTL, CacheRefresh, EnrichmentUpdates, FETCH_TIMEOUT,
