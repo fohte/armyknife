@@ -105,6 +105,40 @@ async fn restart_endpoint_delegates_supported_sessions_to_runtime(
 }
 
 #[rstest]
+#[tokio::test]
+async fn restart_endpoint_returns_conflict_when_no_agent_was_stopped(
+    action_context: ActionContext,
+) {
+    let mut session = session("fixture-session");
+    session.status = SessionStatus::Running;
+    action_context.save_session(&session);
+    *action_context
+        .runtime
+        .restart_agent_not_running
+        .lock()
+        .unwrap() = true;
+
+    let response = action_context
+        .router()
+        .oneshot(post_empty("/sessions/fixture-session/restart"))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        response_snapshot(response, &action_context).await,
+        json!({
+            "status": StatusCode::CONFLICT.as_u16(),
+            "body": { "error": "agent is not running" },
+            "calls": [{
+                "kind": "restart",
+                "sessionId": "fixture-session",
+                "engine": Engine::Claude,
+            }],
+        }),
+    );
+}
+
+#[rstest]
 #[case::ended(
     SessionStatus::Ended,
     false,
@@ -541,7 +575,50 @@ async fn failed_pending_restart_is_cleared_after_the_session_is_paused(
 
 #[rstest]
 #[tokio::test]
-async fn actions_report_restart_capability_for_live_claude_and_codex_sessions(
+async fn pending_restart_is_cleared_for_a_paused_session_without_a_running_agent(
+    action_context: ActionContext,
+) {
+    let mut session = session("fixture-session");
+    session.status = SessionStatus::Paused;
+    action_context.save_session(&session);
+    set_pending_restart(&action_context, true);
+    *action_context
+        .runtime
+        .restart_agent_not_running
+        .lock()
+        .unwrap() = true;
+
+    let result = process_pending_restart(&action_context).await;
+    let saved_session = store::load_session_from(
+        &action_context.temp_dir.path().join("sessions"),
+        "fixture-session",
+    )
+    .unwrap()
+    .unwrap();
+
+    assert_eq!(
+        (
+            result.map_err(|error| error.to_string()),
+            pending_restart(&action_context),
+            saved_session.status,
+            action_context.runtime.calls.lock().unwrap().clone(),
+        ),
+        (
+            Err("agent is not running".to_string()),
+            false,
+            SessionStatus::Paused,
+            vec![json!({
+                "kind": "restart",
+                "sessionId": "fixture-session",
+                "engine": Engine::Claude,
+            })],
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn actions_report_restart_capability_for_running_and_paused_sessions(
     action_context: ActionContext,
 ) {
     let mut claude = session("fixture-claude");
@@ -601,7 +678,6 @@ async fn actions_report_restart_capability_for_live_claude_and_codex_sessions(
                     "interrupt": false,
                     "openInTerminal": true,
                     "rewind": true,
-                    "restart": true,
                 },
                 "calls": [],
             }),

@@ -28,6 +28,7 @@ pub(super) async fn is_available(
     session_start_generation: i64,
 ) -> bool {
     super::super::session_restart::can_restart(session)
+        && session.status != crate::commands::agent::types::SessionStatus::Paused
         && !state
             .resume_pending
             .is_pending(
@@ -129,6 +130,9 @@ pub(super) async fn restart_session(
             if error
                 .downcast_ref::<super::super::session_restart::SessionNotRestartableError>()
                 .is_some()
+                || error
+                    .downcast_ref::<super::super::session_restart::AgentNotRunningError>()
+                    .is_some()
             {
                 ApiError::conflict(error.to_string())
             } else {
