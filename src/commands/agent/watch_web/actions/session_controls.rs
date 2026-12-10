@@ -105,7 +105,7 @@ pub(super) async fn actions(
         }),
         interrupt: session.status == SessionStatus::Running && has_tmux,
         open_in_terminal: has_tmux,
-        rewind: super::rewind::can_rewind(&session),
+        rewind: super::super::rewind::can_rewind(&session),
         restart: can_restart,
     }))
 }

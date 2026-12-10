@@ -11,11 +11,11 @@ use axum::routing::{get, post};
 #[cfg(test)]
 use chrono::Utc;
 
-#[cfg(test)]
 use super::super::store;
-use super::super::types::Session;
 #[cfg(test)]
-use super::super::types::{Engine, SessionStatus};
+use super::super::types::Engine;
+use super::super::types::Session;
+use super::super::types::SessionStatus;
 use super::messages::RouteLoaders;
 #[cfg(test)]
 use crate::infra::process::SHELL_COMMANDS;
@@ -66,7 +66,7 @@ pub(super) use resume::PendingSessionResumes;
 pub(super) use runtime::{ActionRuntime, LiveActionRuntime};
 use support::{
     Success, load_session, load_session_start_generation, require_tmux, resolve_current_session_id,
-    resolve_sessions_dir, run_blocking, send_claude_escape,
+    resolve_sessions_dir, run_blocking,
 };
 pub(super) use until_done::{UntilDoneContinuation, continue_until_done};
 
