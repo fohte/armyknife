@@ -396,7 +396,7 @@ pub(super) async fn fetch_pull_requests(
 mod tests {
     use super::super::test_support::{
         cache_with_fetchers, pull_request_progress, session_pull_request_info, session_with_branch,
-        wait_for_refresh,
+        wait_for_refresh_with_timeout,
     };
     use super::super::{
         EnrichmentUpdates, FETCH_TIMEOUT, PullRequestFetcher, PullRequestKey, SessionTaskMetadata,
@@ -484,7 +484,7 @@ mod tests {
         let _ = cache
             .pull_requests(std::slice::from_ref(&session), &metadata)
             .await;
-        wait_for_refresh(&mut receiver).await;
+        wait_for_refresh_with_timeout(&mut receiver, std::time::Duration::from_secs(5)).await;
         let initially_open = cache
             .pull_requests(std::slice::from_ref(&session), &metadata)
             .await;
@@ -495,7 +495,7 @@ mod tests {
         let _ = cache
             .pull_requests(std::slice::from_ref(&session), &metadata)
             .await;
-        wait_for_refresh(&mut receiver).await;
+        wait_for_refresh_with_timeout(&mut receiver, std::time::Duration::from_secs(5)).await;
         let refreshed = cache
             .pull_requests(std::slice::from_ref(&session), &metadata)
             .await;

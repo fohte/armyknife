@@ -55,7 +55,7 @@ async fn merge_forwards_the_confirmed_head_and_returns_the_merge_result(
 async fn successful_merge_invalidates_the_pull_request_cache(action_context: ActionContext) {
     action_context.save_session(&session("sample-session"));
     let updates = crate::commands::agent::watch_web::EnrichmentUpdates::new();
-    let mut receiver = updates.subscribe();
+    let receiver = updates.subscribe();
     let cache = crate::commands::agent::watch_web::session_enrichment::SessionEnrichmentCache::new(
         updates.clone(),
     );
