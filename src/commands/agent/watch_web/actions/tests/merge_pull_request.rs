@@ -56,11 +56,12 @@ async fn successful_merge_invalidates_the_pull_request_cache(action_context: Act
     action_context.save_session(&session("sample-session"));
     let updates = crate::commands::agent::watch_web::EnrichmentUpdates::new();
     let mut receiver = updates.subscribe();
-    let cache =
-        crate::commands::agent::watch_web::session_enrichment::SessionEnrichmentCache::new(updates);
+    let cache = crate::commands::agent::watch_web::session_enrichment::SessionEnrichmentCache::new(
+        updates.clone(),
+    );
 
     let response = action_context
-        .router_with_pull_request_cache(Some(cache))
+        .router_with_pull_request_cache(cache)
         .oneshot(post(
             "/sessions/sample-session/pull-requests/42/merge",
             json!({

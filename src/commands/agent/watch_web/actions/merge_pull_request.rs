@@ -48,9 +48,11 @@ pub(super) async fn merge_pull_request(
         &result,
         crate::commands::gh::WatchWebPrMergeResult::Merged
             | crate::commands::gh::WatchWebPrMergeResult::AlreadyMerged
-    ) && let Some(cache) = state.pull_request_cache
-    {
-        cache.invalidate_pull_request(&owner, &repo, number).await;
+    ) {
+        state
+            .pull_request_cache
+            .invalidate_pull_request(&owner, &repo, number)
+            .await;
     }
     Ok(Json(result))
 }

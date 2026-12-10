@@ -2353,41 +2353,68 @@ mod tests {
         });
         let calls = Arc::new(AtomicUsize::new(0));
         let fetch_calls = Arc::clone(&calls);
-        let fetched_number_queries = Arc::new(Mutex::new(Vec::new()));
-        let recorded_queries = Arc::clone(&fetched_number_queries);
-        let pull_request_fetcher: PullRequestFetcher = Arc::new(move |_, queries| {
+        let fetched_queries = Arc::new(Mutex::new(Vec::new()));
+        let recorded_queries = Arc::clone(&fetched_queries);
+        let pull_request_fetcher: PullRequestFetcher = Arc::new(move |sessions, queries| {
             let call = fetch_calls.fetch_add(1, Ordering::SeqCst);
+            let branch_keys = sessions
+                .iter()
+                .filter_map(|session| session.pr_context.as_ref())
+                .map(|context| {
+                    (
+                        context.owner.clone(),
+                        context.repo.clone(),
+                        context.branch.clone(),
+                    )
+                })
+                .collect::<HashSet<_>>();
+            let number_keys = queries
+                .iter()
+                .map(PrNumberQuery::key)
+                .collect::<HashSet<_>>();
             recorded_queries
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(
-                    queries
-                        .iter()
-                        .map(PrNumberQuery::key)
-                        .collect::<HashSet<_>>(),
-                );
+                .push((branch_keys, number_keys));
             Box::pin(async move {
-                Ok(queries
+                let mut result = sessions
                     .into_iter()
-                    .map(|query| {
-                        let state = if call > 0 && query.number == 11 {
+                    .filter_map(|session| session.pr_context)
+                    .map(|context| {
+                        let state = if call > 0 {
                             PrState::Merged
                         } else {
                             PrState::Open
                         };
                         (
-                            super::super::PullRequestKey::Number(query.key()),
-                            Some(pull_request_progress(query.number, state)),
+                            super::super::PullRequestKey::Branch((
+                                context.owner,
+                                context.repo,
+                                context.branch,
+                            )),
+                            Some(pull_request_progress(11, state)),
                         )
                     })
-                    .collect())
+                    .collect::<HashMap<_, _>>();
+                result.extend(queries.into_iter().map(|query| {
+                    let state = if call > 0 && query.number == 11 {
+                        PrState::Merged
+                    } else {
+                        PrState::Open
+                    };
+                    (
+                        super::super::PullRequestKey::Number(query.key()),
+                        Some(pull_request_progress(query.number, state)),
+                    )
+                }));
+                Ok(result)
             })
         });
         let super::super::test_support::CacheHarness {
             cache,
             mut receiver,
         } = cache_factory(task_fetcher, Some(pull_request_fetcher));
-        let session = session("session-a", None);
+        let session = session_with_branch("session-a");
 
         let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
         wait_for_refresh(&mut receiver).await;
@@ -2429,7 +2456,7 @@ mod tests {
             (
                 initially_open,
                 refreshed,
-                fetched_number_queries
+                fetched_queries
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clone(),
@@ -2445,23 +2472,37 @@ mod tests {
                 )]),
                 expected,
                 vec![
-                    HashSet::from([
-                        (
-                            "sample-owner".to_string(),
-                            "sample-repository".to_string(),
-                            11
-                        ),
-                        (
-                            "sample-owner".to_string(),
-                            "sample-repository".to_string(),
-                            12
-                        ),
-                    ]),
-                    HashSet::from([(
-                        "sample-owner".to_string(),
-                        "sample-repository".to_string(),
-                        11,
-                    )]),
+                    (
+                        HashSet::from([(
+                            "example-owner".to_string(),
+                            "example-repository".to_string(),
+                            "feature/example".to_string(),
+                        )]),
+                        HashSet::from([
+                            (
+                                "example-owner".to_string(),
+                                "example-repository".to_string(),
+                                11,
+                            ),
+                            (
+                                "example-owner".to_string(),
+                                "example-repository".to_string(),
+                                12,
+                            ),
+                        ]),
+                    ),
+                    (
+                        HashSet::from([(
+                            "example-owner".to_string(),
+                            "example-repository".to_string(),
+                            "feature/example".to_string(),
+                        )]),
+                        HashSet::from([(
+                            "example-owner".to_string(),
+                            "example-repository".to_string(),
+                            11,
+                        )]),
+                    ),
                 ],
                 2,
             ),
@@ -2472,8 +2513,8 @@ mod tests {
         TqGithubLink {
             id: format!("link-{number}"),
             kind: Some("pull_request".to_string()),
-            owner: Some("sample-owner".to_string()),
-            repo: Some("sample-repository".to_string()),
+            owner: Some("example-owner".to_string()),
+            repo: Some("example-repository".to_string()),
             number: Some(number),
             title: None,
             url: None,
@@ -2487,7 +2528,7 @@ mod tests {
                 number,
                 title: format!("Example pull request {number}"),
                 state,
-                url: format!("https://github.com/sample-owner/sample-repository/pull/{number}"),
+                url: format!("https://github.com/example-owner/example-repository/pull/{number}"),
                 merged_at: None,
             },
             ci_state: PrCiState::Successful,
@@ -2500,8 +2541,8 @@ mod tests {
         state: PrState,
     ) -> super::super::SessionPullRequestInfo {
         super::super::SessionPullRequestInfo {
-            owner: "sample-owner".to_string(),
-            repo: "sample-repository".to_string(),
+            owner: "example-owner".to_string(),
+            repo: "example-repository".to_string(),
             progress: pull_request_progress(number, state),
             from_cwd_branch: false,
         }

@@ -17,38 +17,46 @@ impl SessionEnrichmentCache {
         repo: &str,
         number: u64,
     ) {
-        let mut state = self.pull_requests.state.lock().await;
-        let mut keys = HashSet::from([PullRequestKey::Number((
+        let keys = HashSet::from([PullRequestKey::Number((
             owner.to_string(),
             repo.to_string(),
             number,
         ))]);
-        keys.extend(state.value.iter().filter_map(|(key, cached)| {
-            match key {
-                PullRequestKey::Branch((cached_owner, cached_repo, _))
-                    if cached_owner.eq_ignore_ascii_case(owner)
-                        && cached_repo.eq_ignore_ascii_case(repo)
-                        && cached
-                            .as_ref()
-                            .is_some_and(|progress| progress.pull_request.number == number) =>
-                {
-                    Some(key.clone())
-                }
-                _ => None,
-            }
-        }));
-        for key in &keys {
-            super::cache::invalidate_key(&mut state, key);
-        }
-        drop(state);
+        self.invalidate_pull_request_keys(keys).await;
         self.pull_requests.updates.notify();
     }
 
     pub(super) async fn invalidate_pull_request_keys(&self, keys: HashSet<PullRequestKey>) {
-        if keys.is_empty() {
-            return;
+        let pull_request_identities = keys
+            .iter()
+            .filter_map(|key| match key {
+                PullRequestKey::Number((owner, repo, number)) => {
+                    Some(normalized_pull_request_key(owner, repo, *number))
+                }
+                PullRequestKey::Branch(_) => None,
+            })
+            .collect::<HashSet<_>>();
+        let mut state = self.pull_requests.state.lock().await;
+        let mut keys_to_invalidate = keys;
+        keys_to_invalidate.extend(state.value.iter().filter_map(|(key, cached)| {
+            pull_request_key_identity(key, cached.as_ref())
+                .filter(|identity| pull_request_identities.contains(identity))
+                .map(|_| key.clone())
+        }));
+        keys_to_invalidate.extend(
+            state
+                .refreshing_keys
+                .iter()
+                .chain(state.last_requested.keys())
+                .filter(|key| {
+                    pull_request_key_identity(key, state.value.get(*key).and_then(Option::as_ref))
+                        .is_some_and(|identity| pull_request_identities.contains(&identity))
+                })
+                .cloned(),
+        );
+        for key in &keys_to_invalidate {
+            super::cache::invalidate_key(&mut state, key);
         }
-        self.pull_requests.invalidate_keys(&keys).await;
     }
 
     pub(in crate::commands::agent::watch_web) async fn pull_requests(
@@ -199,6 +207,19 @@ fn normalized_pull_request_key(owner: &str, repo: &str, number: u64) -> (String,
         repo.to_ascii_lowercase(),
         number,
     )
+}
+
+fn pull_request_key_identity(
+    key: &PullRequestKey,
+    progress: Option<&PrProgressInfo>,
+) -> Option<(String, String, u64)> {
+    match key {
+        PullRequestKey::Number((owner, repo, number)) => {
+            Some(normalized_pull_request_key(owner, repo, *number))
+        }
+        PullRequestKey::Branch((owner, repo, _)) => progress
+            .map(|progress| normalized_pull_request_key(owner, repo, progress.pull_request.number)),
+    }
 }
 
 fn pull_request_keys(
@@ -369,4 +390,200 @@ pub(super) async fn fetch_pull_requests(
     );
 
     Ok(prs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_support::{cache_with_fetchers, session_with_branch, wait_for_refresh};
+    use super::super::{
+        EnrichmentUpdates, FETCH_TIMEOUT, PullRequestFetcher, PullRequestKey,
+        SessionPullRequestInfo, SessionTaskMetadata, TaskMetadataFetcher,
+    };
+    use crate::commands::agent::watch_web::session_enrichment::SessionEnrichmentCache;
+    use crate::infra::github::{PrCiState, PrInfo, PrNumberQuery, PrProgressInfo, PrState};
+    use std::collections::{HashMap, HashSet};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    #[tokio::test]
+    async fn merged_pull_request_invalidation_refreshes_matching_branch_and_number_keys() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let fetch_calls = Arc::clone(&calls);
+        let fetched_scopes = Arc::new(Mutex::new(Vec::new()));
+        let recorded_scopes = Arc::clone(&fetched_scopes);
+        let task_fetcher: TaskMetadataFetcher =
+            Arc::new(|_, previous, _| Box::pin(async move { Ok(previous) }));
+        let pull_request_fetcher: PullRequestFetcher = Arc::new(move |sessions, queries| {
+            let call = fetch_calls.fetch_add(1, Ordering::SeqCst);
+            let branch_keys = sessions
+                .iter()
+                .filter_map(|session| session.pr_context.as_ref())
+                .map(|context| {
+                    (
+                        context.owner.clone(),
+                        context.repo.clone(),
+                        context.branch.clone(),
+                    )
+                })
+                .collect::<HashSet<_>>();
+            let number_keys = queries
+                .iter()
+                .map(PrNumberQuery::key)
+                .collect::<HashSet<_>>();
+            recorded_scopes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push((branch_keys, number_keys));
+            Box::pin(async move {
+                let mut refreshed = sessions
+                    .into_iter()
+                    .filter_map(|session| session.pr_context)
+                    .map(|context| {
+                        let state = if call > 0 {
+                            PrState::Merged
+                        } else {
+                            PrState::Open
+                        };
+                        (
+                            PullRequestKey::Branch((context.owner, context.repo, context.branch)),
+                            Some(pull_request_progress(11, state)),
+                        )
+                    })
+                    .collect::<HashMap<_, _>>();
+                refreshed.extend(queries.into_iter().map(|query| {
+                    let state = if call > 0 && query.number == 11 {
+                        PrState::Merged
+                    } else {
+                        PrState::Open
+                    };
+                    (
+                        PullRequestKey::Number(query.key()),
+                        Some(pull_request_progress(query.number, state)),
+                    )
+                }));
+                Ok(refreshed)
+            })
+        });
+        let updates = EnrichmentUpdates::new();
+        let mut receiver = updates.subscribe();
+        let cache: SessionEnrichmentCache =
+            cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let mut session = session_with_branch("session-a");
+        let context = session.pr_context.as_mut().unwrap();
+        context.owner = "sample-owner".to_string();
+        context.repo = "sample-repository".to_string();
+        session.created_pr_urls = vec![
+            "https://github.com/sample-owner/sample-repository/pull/11".to_string(),
+            "https://github.com/sample-owner/sample-repository/pull/12".to_string(),
+        ];
+        let metadata = SessionTaskMetadata::default();
+
+        let _ = cache
+            .pull_requests(std::slice::from_ref(&session), &metadata)
+            .await;
+        wait_for_refresh(&mut receiver).await;
+        let initially_open = cache
+            .pull_requests(std::slice::from_ref(&session), &metadata)
+            .await;
+        cache
+            .invalidate_pull_request("SAMPLE-OWNER", "SAMPLE-REPOSITORY", 11)
+            .await;
+        let _ = receiver.changed().await;
+        let _ = cache
+            .pull_requests(std::slice::from_ref(&session), &metadata)
+            .await;
+        wait_for_refresh(&mut receiver).await;
+        let refreshed = cache
+            .pull_requests(std::slice::from_ref(&session), &metadata)
+            .await;
+
+        assert_eq!(
+            (
+                initially_open,
+                refreshed,
+                fetched_scopes
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                calls.load(Ordering::SeqCst),
+            ),
+            (
+                HashMap::from([(
+                    "session-a".to_string(),
+                    vec![
+                        session_pull_request_info(11, PrState::Open, true),
+                        session_pull_request_info(12, PrState::Open, false),
+                    ],
+                )]),
+                HashMap::from([(
+                    "session-a".to_string(),
+                    vec![
+                        session_pull_request_info(11, PrState::Merged, true),
+                        session_pull_request_info(12, PrState::Open, false),
+                    ],
+                )]),
+                vec![
+                    (
+                        HashSet::from([(
+                            "sample-owner".to_string(),
+                            "sample-repository".to_string(),
+                            "feature/example".to_string(),
+                        )]),
+                        HashSet::from([
+                            (
+                                "sample-owner".to_string(),
+                                "sample-repository".to_string(),
+                                11,
+                            ),
+                            (
+                                "sample-owner".to_string(),
+                                "sample-repository".to_string(),
+                                12,
+                            ),
+                        ]),
+                    ),
+                    (
+                        HashSet::from([(
+                            "sample-owner".to_string(),
+                            "sample-repository".to_string(),
+                            "feature/example".to_string(),
+                        )]),
+                        HashSet::from([(
+                            "sample-owner".to_string(),
+                            "sample-repository".to_string(),
+                            11,
+                        )]),
+                    ),
+                ],
+                2,
+            ),
+        );
+    }
+
+    fn pull_request_progress(number: u64, state: PrState) -> PrProgressInfo {
+        PrProgressInfo {
+            pull_request: PrInfo {
+                number,
+                title: format!("Example pull request {number}"),
+                state,
+                url: format!("https://github.com/sample-owner/sample-repository/pull/{number}"),
+                merged_at: None,
+            },
+            ci_state: PrCiState::Successful,
+            head_sha: Some("sample-head".to_string()),
+        }
+    }
+
+    fn session_pull_request_info(
+        number: u64,
+        state: PrState,
+        from_cwd_branch: bool,
+    ) -> SessionPullRequestInfo {
+        SessionPullRequestInfo {
+            owner: "sample-owner".to_string(),
+            repo: "sample-repository".to_string(),
+            progress: pull_request_progress(number, state),
+            from_cwd_branch,
+        }
+    }
 }
