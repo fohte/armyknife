@@ -60,7 +60,7 @@ pub(super) fn failure_for_run(
             process_start_time: None,
         });
     }
-    if is_short_lived_command(&run.command)
+    if crate::shared::run_journal::is_short_lived_command(&run.command)
         && now_ms.saturating_sub(run.started_at_ms) >= super::HUNG_COMMAND_TIMEOUT_MS
     {
         return Some(ObservedFailureRecord {
@@ -77,20 +77,6 @@ pub(super) fn failure_for_run(
 
 pub(super) fn process_matches_run(run: &ActiveRun, current_start_time: Option<&str>) -> bool {
     run.process_start_time.as_deref() == current_start_time
-}
-
-pub(super) fn is_short_lived_command(command: &str) -> bool {
-    matches!(
-        command,
-        "agent attribution commit-msg"
-            | "agent attribution pre-tool-use"
-            | "agent attribution prepare-commit-msg"
-            | "agent attribution reference-transaction"
-            | "agent bg reminder-hook"
-            | "agent current"
-            | "agent hook"
-            | "completions"
-    )
 }
 
 pub(super) fn hung_runs_for_trigger(
@@ -164,10 +150,8 @@ pub(super) fn merge_previous_errors(
 mod tests {
     use rstest::rstest;
 
-    use super::{
-        ActiveRun, failure_for_run, hung_runs_for_trigger, is_short_lived_command,
-        process_matches_run,
-    };
+    use super::{ActiveRun, failure_for_run, hung_runs_for_trigger, process_matches_run};
+    use crate::shared::run_journal::is_short_lived_command;
     use crate::shared::update::FailureReason;
     use crate::shared::update::guard::{ObservedFailureRecord, ObservedFailureRecordKind};
     use crate::shared::update::judgment::RollbackTrigger;
@@ -204,6 +188,8 @@ mod tests {
     #[case::interactive_review("ai pr-draft review", false)]
     #[case::issue_review("gh issue-agent review", false)]
     #[case::pull_request_merge("gh pr-merge", false)]
+    #[case::agent_close("agent close", false)]
+    #[case::config_get("config get", false)]
     #[case::update("update", false)]
     #[case::resident_watch("agent watch", false)]
     #[case::unknown_command("unknown command", false)]

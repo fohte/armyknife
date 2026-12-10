@@ -56,6 +56,21 @@ pub enum JournalResult {
     Signal,
 }
 
+/// Returns whether a command is watched for hangs and its errors can roll back an update.
+pub fn is_short_lived_command(command: &str) -> bool {
+    matches!(
+        command,
+        "agent attribution commit-msg"
+            | "agent attribution pre-tool-use"
+            | "agent attribution prepare-commit-msg"
+            | "agent attribution reference-transaction"
+            | "agent bg reminder-hook"
+            | "agent current"
+            | "agent hook"
+            | "completions"
+    )
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct RunJournalEntry {
     pub schema_version: u8,
@@ -150,22 +165,17 @@ pub fn finish_success() {
     finish_with_active(JournalResult::Ok, None, false, 0);
 }
 
-/// Records an error command exit if a release run was started.
-pub fn finish_error(error: &Error) {
-    finish_with_error(error, 1, JournalResult::Error);
-}
-
-/// Preserves a dedicated process exit code alongside its error details.
-pub fn finish_error_with_exit_code(error: &Error, code: i32) {
-    finish_with_error(error, code, JournalResult::Error);
-}
-
-/// Records caller-target errors as usage results so older guards can read them.
-pub fn finish_caller_error(error: &Error) {
+/// Records a command error according to whether the command can roll back an update.
+pub fn finish_command_error(command: &str, error: &Error) {
     let Some(active_run) = ACTIVE_RUN.get() else {
         return;
     };
-    finish_caller_error_with_state(active_run, error, 1);
+    finish_command_error_with_state(active_run, command, error);
+}
+
+/// Records an error as an intentional exit while preserving its fingerprint.
+pub fn finish_error_with_exit_code(error: &Error, code: i32) {
+    finish_with_error(error, code, JournalResult::Exit);
 }
 
 /// Records a panic command exit if a release run was started.
@@ -223,6 +233,19 @@ fn finish_with_error(error: &Error, exit_code: i32, result: JournalResult) {
     finish_error_result_with_state(active_run, error, exit_code, result);
 }
 
+fn finish_command_error_with_state(
+    active_run: &Mutex<Option<RunMetadata>>,
+    command: &str,
+    error: &Error,
+) {
+    let result = if is_short_lived_command(command) {
+        JournalResult::Error
+    } else {
+        JournalResult::Exit
+    };
+    finish_error_result_with_state(active_run, error, 1, result);
+}
+
 fn finish_with_active(
     result: JournalResult,
     error: Option<String>,
@@ -244,14 +267,6 @@ fn finish_panic_with_state(active_run: &Mutex<Option<RunMetadata>>, message: &st
         PANIC_EXIT_CODE,
         None,
     );
-}
-
-fn finish_caller_error_with_state(
-    active_run: &Mutex<Option<RunMetadata>>,
-    error: &Error,
-    exit_code: i32,
-) {
-    finish_error_result_with_state(active_run, error, exit_code, JournalResult::Usage);
 }
 
 fn finish_error_result_with_state(
@@ -436,7 +451,7 @@ mod tests {
 
     use super::{
         JournalResult, PANIC_EXIT_CODE, RunMetadata, error_fingerprint,
-        finish_caller_error_with_state, finish_error_result_with_state,
+        finish_command_error_with_state, finish_error_result_with_state,
         finish_exit_code_with_active, finish_panic_with_state, finish_signal_with_state,
         finish_usage_with_active, is_network_error, record_exec_handoff_with_state,
         start_with_config,
@@ -453,16 +468,20 @@ mod tests {
         active_run: Mutex<Option<RunMetadata>>,
     }
 
-    #[fixture]
-    fn started_run(tempdir: TempDir) -> StartedRun {
+    fn start_run(tempdir: TempDir, command: &str) -> StartedRun {
         let state_dir = tempdir.path().to_path_buf();
         let active_run = Mutex::new(None);
-        start_with_config(&active_run, "sample inspect", true, Some(state_dir.clone()));
+        start_with_config(&active_run, command, true, Some(state_dir.clone()));
         StartedRun {
             _tempdir: tempdir,
             state_dir,
             active_run,
         }
+    }
+
+    #[fixture]
+    fn started_run(tempdir: TempDir) -> StartedRun {
+        start_run(tempdir, "sample inspect")
     }
 
     fn journal_entries(state_dir: &std::path::Path) -> Vec<Value> {
@@ -580,9 +599,16 @@ mod tests {
     }
 
     #[rstest]
-    fn records_caller_errors_as_usage_with_error_details(started_run: StartedRun) {
+    #[case::hook_error("agent hook", "error")]
+    #[case::non_hook_error("agent close", "exit")]
+    fn records_command_errors_with_their_rollback_classification(
+        tempdir: TempDir,
+        #[case] command: &str,
+        #[case] expected_result: &str,
+    ) {
+        let started_run = start_run(tempdir, command);
         let error = anyhow::anyhow!("Session not found: fixture");
-        finish_caller_error_with_state(&started_run.active_run, &error, 1);
+        finish_command_error_with_state(&started_run.active_run, command, &error);
 
         assert_eq!(
             journal_entries(&started_run.state_dir),
@@ -592,7 +618,7 @@ mod tests {
                     "event": "start",
                     "pid": 0,
                     "version": "<version>",
-                    "command": "sample inspect",
+                    "command": command,
                     "timestamp_ms": 0,
                     "result": null,
                     "exit_code": null,
@@ -606,9 +632,9 @@ mod tests {
                     "event": "finish",
                     "pid": 0,
                     "version": "<version>",
-                    "command": "sample inspect",
+                    "command": command,
                     "timestamp_ms": 0,
-                    "result": "usage",
+                    "result": expected_result,
                     "exit_code": 1,
                     "error_fingerprint": "Session not found: fixture",
                     "is_network_error": false,

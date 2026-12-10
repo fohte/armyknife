@@ -26,8 +26,8 @@ use crate::shared::run_journal;
 use crate::shared::update::judgment::judge_rollback;
 use crate::shared::update::versions::{install_location, versions_dir};
 use analysis::{
-    active_runs, failure_for_run, hung_runs_for_trigger, is_short_lived_command,
-    merge_previous_errors, observations, process_matches_run,
+    active_runs, failure_for_run, hung_runs_for_trigger, merge_previous_errors, observations,
+    process_matches_run,
 };
 use rollback::{failure_reason_label, rollback};
 use watcher::{journal_watcher, register_target_file_watches};
@@ -222,7 +222,7 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
         }
         let next_hung_deadline = active_runs
             .iter()
-            .filter(|run| is_short_lived_command(&run.command))
+            .filter(|run| run_journal::is_short_lived_command(&run.command))
             .map(|run| run.started_at_ms.saturating_add(HUNG_COMMAND_TIMEOUT_MS))
             .filter(|deadline| *deadline > now)
             .min();

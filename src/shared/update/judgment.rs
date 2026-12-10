@@ -347,10 +347,21 @@ mod tests {
     }
 
     #[rstest]
-    #[case::new_errors(JournalResult::Error, FailureReason::NewError, "synthetic failure")]
-    #[case::panics(JournalResult::Panic, FailureReason::Panic, "panic fingerprint")]
+    #[case::hook_errors(
+        "agent hook",
+        JournalResult::Error,
+        FailureReason::NewError,
+        "hook failure"
+    )]
+    #[case::non_hook_panics(
+        "config get",
+        JournalResult::Panic,
+        FailureReason::Panic,
+        "panic fingerprint"
+    )]
     fn triggers_after_three_failures_for_one_command(
         journal: Vec<RunJournalEntry>,
+        #[case] command: &str,
         #[case] result: JournalResult,
         #[case] reason: FailureReason,
         #[case] fingerprint: &str,
@@ -360,7 +371,7 @@ mod tests {
             entry(
                 JournalEvent::Finish,
                 "9.8.7",
-                "fixture inspect",
+                command,
                 timestamp,
                 Some(result),
                 Some(fingerprint),
@@ -372,9 +383,9 @@ mod tests {
         assert_eq!(
             judge(&entries, &[]),
             RollbackJudgment {
-                consecutive_failures: BTreeMap::from([("fixture inspect".to_owned(), 3)]),
+                consecutive_failures: BTreeMap::from([(command.to_owned(), 3)]),
                 trigger: Some(RollbackTrigger {
-                    command: "fixture inspect".to_owned(),
+                    command: command.to_owned(),
                     consecutive_failures: 3,
                     reason,
                     error_fingerprint: Some(fingerprint.to_owned()),
@@ -824,67 +835,26 @@ mod tests {
     }
 
     #[rstest]
-    fn caller_target_usage_results_do_not_count_or_reset(journal: Vec<RunJournalEntry>) {
+    #[case::agent_close("agent close")]
+    #[case::config_get("config get")]
+    fn non_hook_command_errors_recorded_as_exits_do_not_trigger_rollback(
+        journal: Vec<RunJournalEntry>,
+        #[case] command: &str,
+    ) {
         let mut entries = journal;
-        entries.extend([
+        entries.extend((1..=3).map(|timestamp| {
             entry(
                 JournalEvent::Finish,
                 "9.8.7",
-                "fixture inspect",
-                1,
-                Some(JournalResult::Error),
-                Some("synthetic failure"),
+                command,
+                timestamp,
+                Some(JournalResult::Exit),
+                Some("expected command rejection"),
                 Some(false),
                 1,
-            ),
-            entry(
-                JournalEvent::Finish,
-                "9.8.7",
-                "fixture inspect",
-                2,
-                Some(JournalResult::Usage),
-                Some("caller target missing"),
-                Some(false),
-                2,
-            ),
-            entry(
-                JournalEvent::Finish,
-                "9.8.7",
-                "fixture inspect",
-                3,
-                Some(JournalResult::Usage),
-                Some("caller target ended"),
-                Some(false),
-                3,
-            ),
-            entry(
-                JournalEvent::Finish,
-                "9.8.7",
-                "fixture inspect",
-                4,
-                Some(JournalResult::Usage),
-                Some("caller target missing"),
-                Some(false),
-                4,
-            ),
-            entry(
-                JournalEvent::Finish,
-                "9.8.7",
-                "fixture inspect",
-                5,
-                Some(JournalResult::Error),
-                Some("synthetic failure"),
-                Some(false),
-                5,
-            ),
-        ]);
+            )
+        }));
 
-        assert_eq!(
-            judge(&entries, &[]),
-            RollbackJudgment {
-                consecutive_failures: BTreeMap::from([("fixture inspect".to_owned(), 2)]),
-                trigger: None,
-            },
-        );
+        assert_eq!(judge(&entries, &[]), RollbackJudgment::default());
     }
 }
