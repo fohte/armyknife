@@ -1071,6 +1071,57 @@ it('keeps the phone composer reachable when several merge rows fill the viewport
   })
 })
 
+it.each([
+  {
+    description: 'a conflicting pull request',
+    mergeable: 'CONFLICTING' as const,
+    expectedRows: 0,
+  },
+  {
+    description: 'a mergeable pull request',
+    mergeable: 'MERGEABLE' as const,
+    expectedRows: 1,
+  },
+  {
+    description: 'a pull request with unknown mergeability',
+    mergeable: 'UNKNOWN' as const,
+    expectedRows: 1,
+  },
+])(
+  'shows $expectedRows merge band rows for $description',
+  ({ mergeable, expectedRows }) => {
+    const pullRequest = {
+      number: 42,
+      state: 'Open' as const,
+      owner: 'example-org',
+      repo: 'example-service',
+      title: 'Update service behavior',
+      url: 'https://github.com/example-org/example-service/pull/42',
+      headSha: 'fixture-head-sha',
+      mergeable,
+      ciState: 'Successful' as const,
+      isCurrentBranch: true,
+    }
+    renderView(
+      () => Promise.resolve(true),
+      { ...session, pullRequest, pullRequests: [pullRequest] },
+      undefined,
+      [],
+      actions,
+      true,
+    )
+
+    const snapshot = () => ({
+      mergeRows: container.querySelectorAll('.merge-band-row').length,
+      mergeButtons: container.querySelectorAll('.merge-band button').length,
+    })
+    expect(snapshot()).toEqual({
+      mergeRows: expectedRows,
+      mergeButtons: expectedRows,
+    })
+  },
+)
+
 it('resumes an ended session and restores the composer after it becomes active', async () => {
   let resolveResume: ((success: boolean) => void) | undefined
   const resumeRequest = new Promise<boolean>((resolve) => {

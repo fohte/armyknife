@@ -64,6 +64,17 @@ pub struct PrProgressInfo {
     pub ci_state: PrCiState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mergeable: Option<PrMergeableState>,
+}
+
+/// GitHub's current mergeability assessment for a pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum PrMergeableState {
+    Mergeable,
+    Conflicting,
+    Unknown,
 }
 
 /// Pull request details and head commit SHA used by the watch-web header.
@@ -293,7 +304,7 @@ impl PrBodyClient for GitHubClient {
 /// Maximum number of branch queries per single GraphQL request.
 /// GitHub GraphQL API has complexity limits; 50 branches keeps us well within bounds.
 const BATCH_SIZE: usize = 50;
-pub(super) const PR_PROGRESS_FIELDS: &str = "number title state url mergedAt headRefOid commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
+pub(super) const PR_PROGRESS_FIELDS: &str = "number title state url mergedAt headRefOid mergeable commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
 
 #[derive(Clone, Copy)]
 enum BranchPrQueryFields {
@@ -544,6 +555,15 @@ pub(super) fn parse_pr_progress_node(node: &serde_json::Value) -> Option<PrProgr
             .get("headRefOid")
             .and_then(serde_json::Value::as_str)
             .map(str::to_string),
+        mergeable: node
+            .get("mergeable")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|state| match state {
+                "MERGEABLE" => Some(PrMergeableState::Mergeable),
+                "CONFLICTING" => Some(PrMergeableState::Conflicting),
+                "UNKNOWN" => Some(PrMergeableState::Unknown),
+                _ => None,
+            }),
     })
 }
 
@@ -556,8 +576,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        BranchPrQuery, PrBodyClient, PrCiState, PrHeadInfo, PrInfo, PrProgressInfo, PrState,
-        UpdatePrBodyParams, parse_pr_node, parse_pr_progress_node,
+        BranchPrQuery, PrBodyClient, PrCiState, PrHeadInfo, PrInfo, PrMergeableState,
+        PrProgressInfo, PrState, UpdatePrBodyParams, parse_pr_node, parse_pr_progress_node,
     };
 
     fn expected_timestamp(value: &str) -> DateTime<Utc> {
@@ -614,6 +634,7 @@ mod tests {
             "url": "https://github.com/example-org/example-project/pull/7",
             "mergedAt": null,
             "headRefOid": "head-sha",
+            "mergeable": "CONFLICTING",
             "commits": {
                 "nodes": [{
                     "commit": {
@@ -649,6 +670,7 @@ mod tests {
                     },
                     ci_state: PrCiState::InProgress,
                     head_sha: Some("head-sha".to_string()),
+                    mergeable: Some(PrMergeableState::Conflicting),
                 }),
             )]),
         );
@@ -829,7 +851,28 @@ mod tests {
                 },
                 ci_state: expected,
                 head_sha: Some("head-sha".to_string()),
+                mergeable: None,
             }),
+        );
+    }
+
+    #[rstest]
+    #[case::mergeable("MERGEABLE", PrMergeableState::Mergeable)]
+    #[case::conflicting("CONFLICTING", PrMergeableState::Conflicting)]
+    #[case::unknown("UNKNOWN", PrMergeableState::Unknown)]
+    fn parses_mergeability(#[case] mergeable: &str, #[case] expected: PrMergeableState) {
+        let input = json!({
+            "number": 7,
+            "title": "Example change",
+            "state": "OPEN",
+            "url": "https://github.com/example-org/example-project/pull/7",
+            "mergedAt": null,
+            "mergeable": mergeable,
+        });
+
+        assert_eq!(
+            parse_pr_progress_node(&input).map(|progress| progress.mergeable),
+            Some(Some(expected)),
         );
     }
 }

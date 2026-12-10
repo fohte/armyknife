@@ -68,6 +68,7 @@ export function isPullRequestMergeable(
 } {
   return (
     pullRequest.state === 'Open' &&
+    pullRequest.mergeable !== 'CONFLICTING' &&
     pullRequest.ciState === 'Successful' &&
     pullRequest.headSha !== null &&
     pullRequest.headSha !== undefined
@@ -76,6 +77,9 @@ export function isPullRequestMergeable(
 
 export function pullRequestMergeReason(pullRequest: PullRequest) {
   if (pullRequest.state !== 'Open') return pullRequest.state
+  if (pullRequest.mergeable === 'CONFLICTING') {
+    return 'Conflicting with base branch'
+  }
   if (pullRequest.ciState !== 'Successful') {
     return ciStateLabel(pullRequest.ciState)
   }
