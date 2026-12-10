@@ -64,7 +64,7 @@ pub(in crate::commands::agent::watch_web) use restart_when_idle::RestartWhenIdle
 pub(super) use restart_when_idle::spawn_restart_when_idle;
 pub(super) use resume::PendingSessionResumes;
 pub(super) use runtime::{ActionRuntime, LiveActionRuntime};
-pub(super) use support::{
+use support::{
     Success, load_session, load_session_start_generation, require_tmux, resolve_current_session_id,
     resolve_sessions_dir, run_blocking, send_claude_escape,
 };
