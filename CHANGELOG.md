@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1140](https://github.com/fohte/armyknife/compare/v0.1.1139...v0.1.1140) (2026-12-10)
+
+
+### Bug Fixes
+
+* **agent/watch-web:** avoid reviving exited agents ([#2781](https://github.com/fohte/armyknife/issues/2781)) ([0d9c790](https://github.com/fohte/armyknife/commit/0d9c790e4c28d182853cc43c26aad46c785bc35c))
+
 ## [0.1.1139](https://github.com/fohte/armyknife/compare/v0.1.1138...v0.1.1139) (2026-12-09)
 
 
