@@ -6,6 +6,7 @@ use super::super::{
     GuardState, ObservedFailureRecord, ObservedFailureRecordKind, read_state, with_lock,
     write_state,
 };
+use crate::shared::run_journal;
 use crate::shared::run_journal::{JournalEvent, JournalResult, RunJournalEntry};
 use crate::shared::update::judgment::{ObservedFailure, ObservedFailureKind, RollbackTrigger};
 
@@ -60,7 +61,7 @@ pub(super) fn failure_for_run(
             process_start_time: None,
         });
     }
-    if crate::shared::run_journal::is_short_lived_command(&run.command)
+    if run_journal::is_short_lived_command(&run.command)
         && now_ms.saturating_sub(run.started_at_ms) >= super::HUNG_COMMAND_TIMEOUT_MS
     {
         return Some(ObservedFailureRecord {

@@ -453,8 +453,11 @@ mod tests {
         JournalResult, PANIC_EXIT_CODE, RunMetadata, error_fingerprint,
         finish_command_error_with_state, finish_error_result_with_state,
         finish_exit_code_with_active, finish_panic_with_state, finish_signal_with_state,
-        finish_usage_with_active, is_network_error, is_short_lived_command,
+        finish_usage_with_active, is_network_error, is_short_lived_command, read_version,
         record_exec_handoff_with_state, start_with_config,
+    };
+    use crate::shared::update::judgment::{
+        FailureReason, PreviousVersionErrors, RollbackJudgment, RollbackTrigger, judge_rollback,
     };
 
     #[fixture]
@@ -633,7 +636,7 @@ mod tests {
         #[case] expected_result: &str,
     ) {
         let started_run = start_run(tempdir, command);
-        let error = anyhow::anyhow!("Session not found: fixture");
+        let error = anyhow::anyhow!("synthetic command failure");
         finish_command_error_with_state(&started_run.active_run, command, &error);
 
         assert_eq!(
@@ -662,13 +665,56 @@ mod tests {
                     "timestamp_ms": 0,
                     "result": expected_result,
                     "exit_code": 1,
-                    "error_fingerprint": "Session not found: fixture",
+                    "error_fingerprint": "synthetic command failure",
                     "is_network_error": false,
                     "signal": null,
                     "process_start_time": "<process-start-time>",
                 }),
             ],
         );
+    }
+
+    #[rstest]
+    #[case::non_hook_command("agent close", None)]
+    #[case::hook_command("agent hook", Some(FailureReason::NewError))]
+    fn judges_three_command_errors_through_the_journal_classification(
+        tempdir: TempDir,
+        #[case] command: &str,
+        #[case] trigger_reason: Option<FailureReason>,
+    ) {
+        let state_dir = tempdir.path().to_path_buf();
+        let active_run = Mutex::new(None);
+        let error = anyhow::anyhow!("synthetic command failure");
+        for _ in 0..3 {
+            start_with_config(&active_run, command, true, Some(state_dir.clone()));
+            finish_command_error_with_state(&active_run, command, &error);
+        }
+
+        let entries = read_version(
+            state_dir.join("run-journal.jsonl"),
+            env!("CARGO_PKG_VERSION"),
+        )
+        .expect("journal entries should be readable");
+        let judgment = judge_rollback(
+            env!("CARGO_PKG_VERSION"),
+            &PreviousVersionErrors::default(),
+            &entries,
+            &[],
+        );
+        let expected = match trigger_reason {
+            Some(reason) => RollbackJudgment {
+                consecutive_failures: std::collections::BTreeMap::from([(command.to_owned(), 3)]),
+                trigger: Some(RollbackTrigger {
+                    command: command.to_owned(),
+                    consecutive_failures: 3,
+                    reason,
+                    error_fingerprint: Some("synthetic command failure".to_owned()),
+                }),
+            },
+            None => RollbackJudgment::default(),
+        };
+
+        assert_eq!(judgment, expected);
     }
 
     #[rstest]
