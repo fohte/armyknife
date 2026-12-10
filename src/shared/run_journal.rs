@@ -453,8 +453,8 @@ mod tests {
         JournalResult, PANIC_EXIT_CODE, RunMetadata, error_fingerprint,
         finish_command_error_with_state, finish_error_result_with_state,
         finish_exit_code_with_active, finish_panic_with_state, finish_signal_with_state,
-        finish_usage_with_active, is_network_error, record_exec_handoff_with_state,
-        start_with_config,
+        finish_usage_with_active, is_network_error, is_short_lived_command,
+        record_exec_handoff_with_state, start_with_config,
     };
 
     #[fixture]
@@ -482,6 +482,32 @@ mod tests {
     #[fixture]
     fn started_run(tempdir: TempDir) -> StartedRun {
         start_run(tempdir, "sample inspect")
+    }
+
+    #[rstest]
+    #[case::hook("agent hook", true)]
+    #[case::reminder_hook("agent bg reminder-hook", true)]
+    #[case::current_session("agent current", true)]
+    #[case::attribution_pre_tool_use("agent attribution pre-tool-use", true)]
+    #[case::attribution_commit_msg("agent attribution commit-msg", true)]
+    #[case::attribution_prepare_commit_msg("agent attribution prepare-commit-msg", true)]
+    #[case::attribution_reference_transaction("agent attribution reference-transaction", true)]
+    #[case::completions("completions", true)]
+    #[case::attribution_group("agent attribution", false)]
+    #[case::agent_close("agent close", false)]
+    #[case::config_get("config get", false)]
+    #[case::codex_session("agent codex", false)]
+    #[case::interactive_review("ai pr-draft review", false)]
+    #[case::issue_review("gh issue-agent review", false)]
+    #[case::pull_request_merge("gh pr-merge", false)]
+    #[case::update("update", false)]
+    #[case::resident_watch("agent watch", false)]
+    #[case::unknown_command("unknown command", false)]
+    fn classifies_commands_that_can_trigger_error_rollbacks(
+        #[case] command: &str,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(is_short_lived_command(command), expected);
     }
 
     fn journal_entries(state_dir: &std::path::Path) -> Vec<Value> {

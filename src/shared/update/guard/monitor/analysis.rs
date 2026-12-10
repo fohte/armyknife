@@ -151,7 +151,6 @@ mod tests {
     use rstest::rstest;
 
     use super::{ActiveRun, failure_for_run, hung_runs_for_trigger, process_matches_run};
-    use crate::shared::run_journal::is_short_lived_command;
     use crate::shared::update::FailureReason;
     use crate::shared::update::guard::{ObservedFailureRecord, ObservedFailureRecordKind};
     use crate::shared::update::judgment::RollbackTrigger;
@@ -172,32 +171,6 @@ mod tests {
         };
 
         assert_eq!(process_matches_run(&run, current_start_time), expected);
-    }
-
-    #[rstest]
-    #[case::hook("agent hook", true)]
-    #[case::reminder_hook("agent bg reminder-hook", true)]
-    #[case::current_session("agent current", true)]
-    #[case::attribution_pre_tool_use("agent attribution pre-tool-use", true)]
-    #[case::attribution_commit_msg("agent attribution commit-msg", true)]
-    #[case::attribution_prepare_commit_msg("agent attribution prepare-commit-msg", true)]
-    #[case::attribution_reference_transaction("agent attribution reference-transaction", true)]
-    #[case::attribution_group("agent attribution", false)]
-    #[case::completions("completions", true)]
-    #[case::codex_session("agent codex", false)]
-    #[case::interactive_review("ai pr-draft review", false)]
-    #[case::issue_review("gh issue-agent review", false)]
-    #[case::pull_request_merge("gh pr-merge", false)]
-    #[case::agent_close("agent close", false)]
-    #[case::config_get("config get", false)]
-    #[case::update("update", false)]
-    #[case::resident_watch("agent watch", false)]
-    #[case::unknown_command("unknown command", false)]
-    fn only_known_short_commands_are_checked_for_hangs(
-        #[case] command: &str,
-        #[case] expected: bool,
-    ) {
-        assert_eq!(is_short_lived_command(command), expected);
     }
 
     #[rstest]

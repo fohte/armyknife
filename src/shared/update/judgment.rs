@@ -809,8 +809,8 @@ mod tests {
                 "fixture inspect",
                 3,
                 Some(JournalResult::Exit),
-                None,
-                None,
+                Some("expected command rejection"),
+                Some(false),
                 3,
             ),
             entry(
@@ -818,43 +818,49 @@ mod tests {
                 "9.8.7",
                 "fixture inspect",
                 4,
+                Some(JournalResult::Exit),
+                Some("expected command rejection"),
+                Some(false),
+                4,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                5,
+                Some(JournalResult::Exit),
+                Some("expected command rejection"),
+                Some(false),
+                5,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                6,
                 Some(JournalResult::Signal),
                 None,
                 None,
-                4,
+                6,
+            ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                7,
+                Some(JournalResult::Error),
+                Some("synthetic failure"),
+                Some(false),
+                7,
             ),
         ]);
 
         assert_eq!(
             judge(&entries, &[]),
             RollbackJudgment {
-                consecutive_failures: BTreeMap::from([("fixture inspect".to_owned(), 1)]),
+                consecutive_failures: BTreeMap::from([("fixture inspect".to_owned(), 2)]),
                 trigger: None,
             },
         );
-    }
-
-    #[rstest]
-    #[case::agent_close("agent close")]
-    #[case::config_get("config get")]
-    fn non_hook_command_errors_recorded_as_exits_do_not_trigger_rollback(
-        journal: Vec<RunJournalEntry>,
-        #[case] command: &str,
-    ) {
-        let mut entries = journal;
-        entries.extend((1..=3).map(|timestamp| {
-            entry(
-                JournalEvent::Finish,
-                "9.8.7",
-                command,
-                timestamp,
-                Some(JournalResult::Exit),
-                Some("expected command rejection"),
-                Some(false),
-                1,
-            )
-        }));
-
-        assert_eq!(judge(&entries, &[]), RollbackJudgment::default());
     }
 }
