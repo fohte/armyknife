@@ -86,6 +86,40 @@ pub(in crate::commands::agent::watch_web) fn restart_session(
     Ok(())
 }
 
+pub(in crate::commands::agent::watch_web) fn restart_session_with_agent_pid(
+    sessions_dir: &Path,
+    session: &Session,
+    agent_pid: u32,
+) -> Result<()> {
+    restart_session(
+        sessions_dir,
+        session,
+        &VerifiedAgentHost {
+            agent_pid,
+            respawn: LiveHost,
+        },
+    )
+}
+
+struct VerifiedAgentHost<H> {
+    agent_pid: u32,
+    respawn: H,
+}
+
+impl<H: Host> Host for VerifiedAgentHost<H> {
+    fn stop_agent(&self, session: &Session) -> Result<StopOutcome> {
+        crate::commands::agent::stop::stop_agent_with_pid(
+            session,
+            self.agent_pid,
+            session.engine == Engine::Codex,
+        )
+    }
+
+    fn respawn_session(&self, session: &Session, stop_outcome: StopOutcome) -> Result<()> {
+        self.respawn.respawn_session(session, stop_outcome)
+    }
+}
+
 pub(super) fn restart_session_when_idle(
     sessions_dir: &Path,
     session: &Session,
@@ -100,6 +134,23 @@ pub(super) fn restart_session_when_idle(
         return Ok(false);
     }
     restart_session_locked(sessions_dir, &session, host, true, Some(session.updated_at))
+}
+
+pub(super) fn restart_session_when_idle_with_agent_pid(
+    sessions_dir: &Path,
+    session: &Session,
+    agent_pid: u32,
+    is_idle: impl FnOnce(&Session) -> bool,
+) -> Result<bool> {
+    restart_session_when_idle(
+        sessions_dir,
+        session,
+        &VerifiedAgentHost {
+            agent_pid,
+            respawn: LiveHost,
+        },
+        is_idle,
+    )
 }
 
 fn restart_session_locked(

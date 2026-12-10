@@ -38,6 +38,7 @@ mod proposals;
 mod queued_prompts;
 mod request_fields;
 mod restart;
+mod restart_all;
 pub(super) mod restart_when_idle;
 pub(super) mod resume;
 pub(super) mod rewind;
@@ -96,6 +97,7 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
             crate::commands::agent::claude_registry::load_peer_connection(session_id)
                 .map(|connection| connection.pid)
         }),
+        restart_all_liveness: restart_all::default_inspector(),
         message_loaders,
         close_checks_inspector: Arc::new(|session, stop_and_close| {
             Box::pin(
@@ -116,6 +118,7 @@ fn router_with_state(state: ActionState) -> Router {
             "/sessions/{id}/restart/cancel",
             post(restart::cancel_restart_when_idle),
         )
+        .merge(restart_all::router())
         .route("/sessions/{id}/vibe", post(vibe::set_vibe))
         .route(
             "/sessions/{id}/messages",
@@ -202,6 +205,7 @@ struct ActionState {
     restart_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
     process_is_alive: ProcessLiveness,
     current_peer_pid: CurrentPeerPidResolver,
+    restart_all_liveness: restart_all::RestartLivenessInspector,
 }
 
 type ProcessLiveness = Arc<dyn Fn(u32) -> bool + Send + Sync>;
@@ -583,6 +587,9 @@ mod tests {
     #[path = "restart.rs"]
     mod restart;
 
+    #[path = "restart_all.rs"]
+    mod restart_all;
+
     #[path = "todos.rs"]
     mod todos;
 
@@ -612,6 +619,7 @@ mod tests {
         pub(super) restart_notifications: tokio::sync::Notify,
         message_error: Mutex<Option<String>>,
         restart_error: Mutex<Option<String>>,
+        restart_errors_by_session: Mutex<std::collections::HashMap<String, String>>,
         restart_agent_not_running: Mutex<bool>,
         rewind_not_available: Mutex<bool>,
         after_message: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -657,6 +665,7 @@ mod tests {
                 restart_notifications: tokio::sync::Notify::new(),
                 message_error: Mutex::new(None),
                 restart_error: Mutex::new(None),
+                restart_errors_by_session: Mutex::new(std::collections::HashMap::new()),
                 restart_agent_not_running: Mutex::new(false),
                 rewind_not_available: Mutex::new(false),
                 after_message: Mutex::new(None),
@@ -817,7 +826,15 @@ mod tests {
             if *self.restart_agent_not_running.lock().unwrap() {
                 return Err(super::super::session_restart::AgentNotRunningError.into());
             }
-            if let Some(error) = self.restart_error.lock().unwrap().clone() {
+            let session_error = self
+                .restart_errors_by_session
+                .lock()
+                .unwrap()
+                .get(&session.session_id)
+                .cloned();
+            if let Some(error) =
+                session_error.or_else(|| self.restart_error.lock().unwrap().clone())
+            {
                 if let Some(sessions_dir) = self.sessions_dir.lock().unwrap().clone() {
                     store::update_session_in(&sessions_dir, &session.session_id, |stored| {
                         stored.status = SessionStatus::Paused;
@@ -1023,6 +1040,8 @@ mod tests {
         process_is_alive: Arc<Mutex<bool>>,
         current_peer_pid: Arc<Mutex<Option<u32>>>,
         pub(super) session_action_locks: SessionActionLocks,
+        pub(super) restart_all_liveness_values:
+            Arc<Mutex<std::collections::HashMap<String, super::restart_all::AgentLiveness>>>,
     }
 
     impl ActionContext {
@@ -1078,6 +1097,9 @@ mod tests {
                 restart_shutdown: None,
                 process_is_alive,
                 current_peer_pid,
+                restart_all_liveness: super::restart_all::fake_inspector(
+                    self.restart_all_liveness_values.clone(),
+                ),
                 message_loaders: empty_message_loaders(),
             })
         }
@@ -1105,6 +1127,9 @@ mod tests {
                 restart_shutdown: None,
                 process_is_alive,
                 current_peer_pid,
+                restart_all_liveness: super::restart_all::fake_inspector(
+                    self.restart_all_liveness_values.clone(),
+                ),
                 message_loaders: empty_message_loaders(),
             });
             (router, permission_denied_locks)
@@ -1136,6 +1161,9 @@ mod tests {
                 restart_shutdown: None,
                 process_is_alive,
                 current_peer_pid,
+                restart_all_liveness: super::restart_all::fake_inspector(
+                    self.restart_all_liveness_values.clone(),
+                ),
                 message_loaders,
             });
             (router, proposal_answer_locks)
@@ -1296,6 +1324,7 @@ mod tests {
             process_is_alive: Arc::new(Mutex::new(false)),
             current_peer_pid: Arc::new(Mutex::new(None)),
             session_action_locks: SessionActionLocks::default(),
+            restart_all_liveness_values: Arc::new(Mutex::new(std::collections::HashMap::new())),
         }
     }
 

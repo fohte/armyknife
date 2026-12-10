@@ -1,9 +1,9 @@
 mod worker;
 
-pub(super) use worker::process_pending;
 pub(in crate::commands::agent::watch_web) use worker::{
     RetryScheduler as RestartWhenIdleRetryScheduler, spawn_restart_when_idle,
 };
+pub(super) use worker::{process_pending, process_pending_with_agent_pid};
 
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
 

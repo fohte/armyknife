@@ -42,6 +42,7 @@ struct RestartWorkerContext {
     session_action_locks: SessionActionLocks,
     retries: RetryScheduler,
     shutdown: Option<watch::Receiver<bool>>,
+    verified_agent_pid: Option<u32>,
 }
 
 pub(in crate::commands::agent::watch_web) fn spawn_restart_when_idle(
@@ -134,6 +135,7 @@ async fn process_all(
         session_action_locks,
         retries,
         shutdown: Some(shutdown),
+        verified_agent_pid: None,
     };
 
     for session_id in session_ids {
@@ -155,6 +157,29 @@ pub(in crate::commands::agent::watch_web) async fn process_pending(
     shutdown: Option<watch::Receiver<bool>>,
     session_id: String,
 ) -> Result<()> {
+    process_pending_with_agent_pid(
+        sessions_dir,
+        runtime,
+        resume_pending,
+        session_action_locks,
+        retries,
+        shutdown,
+        session_id,
+        None,
+    )
+    .await
+}
+
+pub(super) async fn process_pending_with_agent_pid(
+    sessions_dir: PathBuf,
+    runtime: Arc<dyn ActionRuntime>,
+    resume_pending: PendingSessionResumes,
+    session_action_locks: SessionActionLocks,
+    retries: RetryScheduler,
+    shutdown: Option<watch::Receiver<bool>>,
+    session_id: String,
+    verified_agent_pid: Option<u32>,
+) -> Result<()> {
     let worker_context = RestartWorkerContext {
         sessions_dir,
         runtime,
@@ -162,6 +187,7 @@ pub(in crate::commands::agent::watch_web) async fn process_pending(
         session_action_locks,
         retries,
         shutdown,
+        verified_agent_pid,
     };
     let result = process_pending_inner(worker_context, session_id, RetryContext::default()).await;
     if let Err(error) = &result {
@@ -319,9 +345,11 @@ async fn schedule_retry(
     session_id: String,
     context: RetryContext,
 ) -> bool {
+    let mut deferred_context = worker_context.clone();
+    deferred_context.verified_agent_pid = None;
     worker_context
         .retries
-        .schedule(delay, worker_context.clone(), session_id, context)
+        .schedule(delay, deferred_context, session_id, context)
         .await
 }
 
@@ -347,8 +375,12 @@ async fn execute_deferred_restart(
 
     let restart_path = worker_context.sessions_dir.clone();
     let runtime = worker_context.runtime.clone();
-    let restart_result = tokio::task::spawn_blocking(move || {
-        runtime.restart_session_when_idle(&restart_path, &session)
+    let verified_agent_pid = worker_context.verified_agent_pid;
+    let restart_result = tokio::task::spawn_blocking(move || match verified_agent_pid {
+        Some(agent_pid) => {
+            runtime.restart_session_when_idle_with_agent_pid(&restart_path, &session, agent_pid)
+        }
+        None => runtime.restart_session_when_idle(&restart_path, &session),
     })
     .await
     .context("session restart worker failed")?;
