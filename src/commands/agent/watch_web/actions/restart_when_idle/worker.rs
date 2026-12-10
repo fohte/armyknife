@@ -168,6 +168,7 @@ pub(in crate::commands::agent::watch_web) async fn process_pending(
         None,
     )
     .await
+    .map(|_| ())
 }
 
 pub(super) async fn process_pending_with_agent_pid(
@@ -179,7 +180,7 @@ pub(super) async fn process_pending_with_agent_pid(
     shutdown: Option<watch::Receiver<bool>>,
     session_id: String,
     verified_agent_pid: Option<u32>,
-) -> Result<()> {
+) -> Result<bool> {
     let worker_context = RestartWorkerContext {
         sessions_dir,
         runtime,
@@ -201,14 +202,18 @@ fn process_pending_with_retry(
     session_id: String,
     context: RetryContext,
 ) -> BoxFuture<'static, Result<()>> {
-    Box::pin(process_pending_inner(worker_context, session_id, context))
+    Box::pin(async move {
+        process_pending_inner(worker_context, session_id, context)
+            .await
+            .map(|_| ())
+    })
 }
 
 async fn process_pending_inner(
     worker_context: RestartWorkerContext,
     session_id: String,
     mut context: RetryContext,
-) -> Result<()> {
+) -> Result<bool> {
     let _guard = super::super::messages::lock_session_action(
         &worker_context.session_action_locks,
         &session_id,
@@ -225,7 +230,7 @@ async fn process_pending_inner(
     .context("pending restart lookup worker failed")??;
     if !loaded.1 {
         worker_context.retries.cancel(&session_id).await;
-        return Ok(());
+        return Ok(false);
     }
     let Some(session) = loaded.0 else {
         clear_pending(
@@ -234,7 +239,7 @@ async fn process_pending_inner(
             &worker_context.retries,
         )
         .await?;
-        return Ok(());
+        return Ok(false);
     };
     context.codex_retries = worker_context
         .retries
@@ -250,10 +255,10 @@ async fn process_pending_inner(
             &worker_context.retries,
         )
         .await?;
-        return Ok(());
+        return Ok(false);
     }
     if !super::should_restart_when_idle_except_codex(&session) {
-        return Ok(());
+        return Ok(false);
     }
 
     let runtime_for_status = worker_context.runtime.clone();
@@ -269,7 +274,7 @@ async fn process_pending_inner(
     .await
     .context("pending session status worker failed")?;
     match decide_restart(&session_with_pending, codex_idle, context, Utc::now()) {
-        RestartDecision::Wait => Ok(()),
+        RestartDecision::Wait => Ok(false),
         RestartDecision::WaitForStoreEvent { retry_count } => {
             tracing::info!(
                 event = "agent.watch_web.restart_when_idle.codex_retry_limit_reached",
@@ -277,7 +282,7 @@ async fn process_pending_inner(
                 retry_count,
                 "deferred restart is waiting for another session-store event"
             );
-            Ok(())
+            Ok(false)
         }
         RestartDecision::RetryCodex(next_context) => {
             if schedule_retry(
@@ -297,11 +302,11 @@ async fn process_pending_inner(
                     )
                     .await;
             }
-            Ok(())
+            Ok(false)
         }
         RestartDecision::RetryClaude { delay, context } => {
             schedule_retry(&worker_context, delay, session_id, context).await;
-            Ok(())
+            Ok(false)
         }
         RestartDecision::Restart => {
             execute_deferred_restart(worker_context, session_id, session_with_pending).await
@@ -357,7 +362,7 @@ async fn execute_deferred_restart(
     worker_context: RestartWorkerContext,
     session_id: String,
     session: Session,
-) -> Result<()> {
+) -> Result<bool> {
     let session_start_generation = tokio::task::spawn_blocking({
         let sessions_dir = worker_context.sessions_dir.clone();
         let session_id = session_id.clone();
@@ -370,22 +375,19 @@ async fn execute_deferred_restart(
         .is_pending(&session_id, session.status, session_start_generation)
         .await
     {
-        return Ok(());
+        return Ok(false);
     }
 
     let restart_path = worker_context.sessions_dir.clone();
     let runtime = worker_context.runtime.clone();
     let verified_agent_pid = worker_context.verified_agent_pid;
-    let restart_result = tokio::task::spawn_blocking(move || match verified_agent_pid {
-        Some(agent_pid) => {
-            runtime.restart_session_when_idle_with_agent_pid(&restart_path, &session, agent_pid)
-        }
-        None => runtime.restart_session_when_idle(&restart_path, &session),
+    let restart_result = tokio::task::spawn_blocking(move || {
+        runtime.restart_session_when_idle(&restart_path, &session, verified_agent_pid)
     })
     .await
     .context("session restart worker failed")?;
     match restart_result {
-        Ok(false) => Ok(()),
+        Ok(false) => Ok(false),
         Ok(true) => {
             clear_pending(
                 &worker_context.sessions_dir,
@@ -397,7 +399,7 @@ async fn execute_deferred_restart(
                 .resume_pending
                 .mark_pending(session_id, session_start_generation)
                 .await;
-            Ok(())
+            Ok(true)
         }
         Err(error) => {
             if let Err(clear_error) = clear_pending(

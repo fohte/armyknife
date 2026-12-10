@@ -98,6 +98,7 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
                 .map(|connection| connection.pid)
         }),
         restart_all_liveness: restart_all::default_inspector(),
+        restart_all_when_idle_lock: Arc::new(tokio::sync::Mutex::new(())),
         message_loaders,
         close_checks_inspector: Arc::new(|session, stop_and_close| {
             Box::pin(
@@ -206,6 +207,8 @@ struct ActionState {
     process_is_alive: ProcessLiveness,
     current_peer_pid: CurrentPeerPidResolver,
     restart_all_liveness: restart_all::RestartLivenessInspector,
+    // Cancel-all must wait for a bulk request to finish adding reservations.
+    restart_all_when_idle_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 type ProcessLiveness = Arc<dyn Fn(u32) -> bool + Send + Sync>;
@@ -816,12 +819,21 @@ mod tests {
             Ok("fixture-fork-session".to_string())
         }
 
-        fn restart_session(&self, _sessions_dir: &Path, session: &Session) -> Result<()> {
-            self.calls.lock().unwrap().push(json!({
+        fn restart_session(
+            &self,
+            _sessions_dir: &Path,
+            session: &Session,
+            agent_pid: Option<u32>,
+        ) -> Result<()> {
+            let mut call = json!({
                 "kind": "restart",
                 "sessionId": session.session_id,
                 "engine": session.engine,
-            }));
+            });
+            if let Some(agent_pid) = agent_pid {
+                call["agentPid"] = json!(agent_pid);
+            }
+            self.calls.lock().unwrap().push(call);
             self.restart_notifications.notify_one();
             if *self.restart_agent_not_running.lock().unwrap() {
                 return Err(super::super::session_restart::AgentNotRunningError.into());
@@ -850,6 +862,7 @@ mod tests {
             &self,
             sessions_dir: &Path,
             session: &Session,
+            agent_pid: Option<u32>,
         ) -> Result<bool> {
             let mut effective_session = session.clone();
             self.include_pending_status(&mut effective_session);
@@ -859,7 +872,7 @@ mod tests {
             if !super::restart_when_idle::should_restart_when_idle(&effective_session, codex_idle) {
                 return Ok(false);
             }
-            self.restart_session(sessions_dir, &effective_session)?;
+            self.restart_session(sessions_dir, &effective_session, agent_pid)?;
             Ok(true)
         }
 
@@ -1100,6 +1113,7 @@ mod tests {
                 restart_all_liveness: super::restart_all::fake_inspector(
                     self.restart_all_liveness_values.clone(),
                 ),
+                restart_all_when_idle_lock: Arc::new(tokio::sync::Mutex::new(())),
                 message_loaders: empty_message_loaders(),
             })
         }
@@ -1130,6 +1144,7 @@ mod tests {
                 restart_all_liveness: super::restart_all::fake_inspector(
                     self.restart_all_liveness_values.clone(),
                 ),
+                restart_all_when_idle_lock: Arc::new(tokio::sync::Mutex::new(())),
                 message_loaders: empty_message_loaders(),
             });
             (router, permission_denied_locks)
@@ -1164,6 +1179,7 @@ mod tests {
                 restart_all_liveness: super::restart_all::fake_inspector(
                     self.restart_all_liveness_values.clone(),
                 ),
+                restart_all_when_idle_lock: Arc::new(tokio::sync::Mutex::new(())),
                 message_loaders,
             });
             (router, proposal_answer_locks)

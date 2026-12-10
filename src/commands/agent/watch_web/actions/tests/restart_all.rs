@@ -4,13 +4,61 @@ use rstest::rstest;
 use serde_json::json;
 use tower::ServiceExt;
 
-use super::super::restart_all::AgentLiveness;
+use super::super::restart_all::{AgentLiveness, PaneBinding, classify_agent_liveness};
 use super::{ActionContext, action_context, post, post_empty, response_snapshot, session};
 use crate::commands::agent::store;
 use crate::commands::agent::types::SessionStatus;
 
 fn get(uri: &str) -> Request<Body> {
     Request::get(uri).body(Body::empty()).unwrap()
+}
+
+#[rstest]
+#[case::running_pane(
+    PaneBinding::Matches,
+    Some(AgentLiveness::Running { agent_pid: 17 }),
+    AgentLiveness::Running { agent_pid: 17 }
+)]
+#[case::exited_process(
+    PaneBinding::Matches,
+    Some(AgentLiveness::Exited),
+    AgentLiveness::Exited
+)]
+#[case::missing_pane(
+    PaneBinding::Missing,
+    None,
+    AgentLiveness::Unknown("recorded tmux pane is unavailable".to_string())
+)]
+#[case::rebound_pane(
+    PaneBinding::Mismatched,
+    None,
+    AgentLiveness::Unknown("recorded tmux pane belongs to another session".to_string())
+)]
+#[case::tmux_unavailable(
+    PaneBinding::Unknown("tmux probe failed".to_string()),
+    None,
+    AgentLiveness::Unknown("tmux probe failed".to_string())
+)]
+#[case::process_snapshot_unavailable(
+    PaneBinding::Matches,
+    Some(AgentLiveness::Unknown(
+        "process state could not be read".to_string()
+    )),
+    AgentLiveness::Unknown("process state could not be read".to_string())
+)]
+#[case::process_tree_incomplete(
+    PaneBinding::Matches,
+    Some(AgentLiveness::Unknown(
+        "tmux pane process tree could not be fully inspected".to_string()
+    )),
+    AgentLiveness::Unknown("tmux pane process tree could not be fully inspected".to_string())
+)]
+fn restart_all_liveness_classification(
+    #[case] binding: PaneBinding,
+    #[case] process_liveness: Option<AgentLiveness>,
+    #[case] expected: AgentLiveness,
+) {
+    assert_eq!(classify_agent_liveness(binding, process_liveness), expected);
 }
 
 #[rstest]
@@ -79,9 +127,19 @@ async fn restart_all_continues_after_a_failure_and_reports_stale_targets(
     let failing = session("fixture-failing");
     let mut exited_paused = session("fixture-exited-paused");
     exited_paused.status = SessionStatus::Paused;
+    let unknown = session("fixture-unknown");
     let mut ended = session("fixture-ended");
     ended.status = SessionStatus::Ended;
-    for session in [live_paused, failing, exited_paused, ended] {
+    let mut archived = session("fixture-archived");
+    archived.archived_at = Some(chrono::Utc::now());
+    for session in [
+        live_paused,
+        failing,
+        exited_paused,
+        unknown,
+        ended,
+        archived,
+    ] {
         action_context.save_session(&session);
     }
     *action_context.restart_all_liveness_values.lock().unwrap() =
@@ -95,6 +153,10 @@ async fn restart_all_continues_after_a_failure_and_reports_stale_targets(
                 AgentLiveness::Running { agent_pid: 456 },
             ),
             ("fixture-exited-paused".to_string(), AgentLiveness::Exited),
+            (
+                "fixture-unknown".to_string(),
+                AgentLiveness::Unknown("recorded tmux pane is unavailable".to_string()),
+            ),
         ]);
     action_context
         .runtime
@@ -113,7 +175,9 @@ async fn restart_all_continues_after_a_failure_and_reports_stale_targets(
                     "fixture-live-paused",
                     "fixture-failing",
                     "fixture-exited-paused",
+                    "fixture-unknown",
                     "fixture-ended",
+                    "fixture-archived",
                 ],
             }),
         ))
@@ -137,11 +201,26 @@ async fn restart_all_continues_after_a_failure_and_reports_stale_targets(
                         "outcome": "excluded",
                         "reason": "agent process is not running",
                     },
+                    {
+                        "sessionId": "fixture-unknown",
+                        "outcome": "excluded",
+                        "reason": "recorded tmux pane is unavailable",
+                    },
                 ],
             },
             "calls": [
-                {"kind": "restart", "sessionId": "fixture-live-paused", "engine": "claude"},
-                {"kind": "restart", "sessionId": "fixture-failing", "engine": "claude"},
+                {
+                    "kind": "restart",
+                    "sessionId": "fixture-live-paused",
+                    "engine": "claude",
+                    "agentPid": 123,
+                },
+                {
+                    "kind": "restart",
+                    "sessionId": "fixture-failing",
+                    "engine": "claude",
+                    "agentPid": 456,
+                },
             ],
         }),
     );
@@ -193,6 +272,54 @@ async fn restart_all_when_idle_schedules_the_requested_session(action_context: A
             }),
             true,
         ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn restart_all_when_idle_reports_an_immediate_restart(action_context: ActionContext) {
+    let mut idle_session = session("fixture-idle");
+    idle_session.status = SessionStatus::Stopped;
+    idle_session.updated_at = chrono::Utc::now() - chrono::Duration::seconds(11);
+    action_context.save_session(&idle_session);
+    action_context
+        .restart_all_liveness_values
+        .lock()
+        .unwrap()
+        .insert(
+            idle_session.session_id.clone(),
+            AgentLiveness::Running { agent_pid: 123 },
+        );
+
+    let response = action_context
+        .router()
+        .oneshot(post(
+            "/restart-all",
+            json!({
+                "mode": "whenIdle",
+                "sessionIds": [idle_session.session_id],
+            }),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        response_snapshot(response, &action_context).await,
+        json!({
+            "status": StatusCode::OK.as_u16(),
+            "body": {
+                "results": [{
+                    "sessionId": "fixture-idle",
+                    "outcome": "restarted",
+                }],
+            },
+            "calls": [{
+                "kind": "restart",
+                "sessionId": "fixture-idle",
+                "engine": "claude",
+                "agentPid": 123,
+            }],
+        }),
     );
 }
 

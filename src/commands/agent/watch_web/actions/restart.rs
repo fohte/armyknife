@@ -62,7 +62,7 @@ pub(super) async fn restart_session_for_mode(
     current_id: String,
     mode: RestartMode,
     agent_pid: Option<u32>,
-) -> Result<(), ApiError> {
+) -> Result<bool, ApiError> {
     if matches!(mode, RestartMode::WhenIdle) {
         {
             let _session_action_guard =
@@ -71,15 +71,6 @@ pub(super) async fn restart_session_for_mode(
             let session = load_session(state.clone(), current_id.clone()).await?;
             if !super::super::session_restart::can_restart(&session) {
                 return Err(ApiError::conflict("session cannot be restarted"));
-            }
-            let session_start_generation =
-                load_session_start_generation(&state, &current_id).await?;
-            if state
-                .resume_pending
-                .is_pending(&current_id, session.status, session_start_generation)
-                .await
-            {
-                return Err(ApiError::conflict("session startup is already in progress"));
             }
             let sessions_dir =
                 resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
@@ -96,7 +87,7 @@ pub(super) async fn restart_session_for_mode(
         }
         let sessions_dir =
             resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
-        super::restart_when_idle::process_pending_with_agent_pid(
+        let restarted = super::restart_when_idle::process_pending_with_agent_pid(
             sessions_dir,
             state.runtime.clone(),
             state.resume_pending.clone(),
@@ -108,7 +99,7 @@ pub(super) async fn restart_session_for_mode(
         )
         .await
         .map_err(ApiError::operation)?;
-        return Ok(());
+        return Ok(restarted);
     }
 
     let _session_action_guard =
@@ -146,11 +137,8 @@ pub(super) async fn restart_session_for_mode(
     })
     .await?;
     let runtime = state.runtime;
-    tokio::task::spawn_blocking(move || match agent_pid {
-        Some(agent_pid) => {
-            runtime.restart_session_with_agent_pid(&sessions_dir, &session, agent_pid)
-        }
-        None => runtime.restart_session(&sessions_dir, &session),
+    tokio::task::spawn_blocking(move || {
+        runtime.restart_session(&sessions_dir, &session, agent_pid)
     })
     .await
     .map_err(ApiError::internal)?
@@ -172,7 +160,7 @@ pub(super) async fn restart_session_for_mode(
         .resume_pending
         .mark_pending(current_id, session_start_generation)
         .await;
-    Ok(())
+    Ok(true)
 }
 
 pub(super) async fn cancel_restart_when_idle(

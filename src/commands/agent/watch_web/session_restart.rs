@@ -108,6 +108,7 @@ struct VerifiedAgentHost<H> {
 
 impl<H: Host> Host for VerifiedAgentHost<H> {
     fn stop_agent(&self, session: &Session) -> Result<StopOutcome> {
+        verify_pane_binding(session)?;
         crate::commands::agent::stop::stop_agent_with_pid(
             session,
             self.agent_pid,

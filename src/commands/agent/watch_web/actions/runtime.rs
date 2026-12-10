@@ -29,24 +29,18 @@ pub(in crate::commands::agent::watch_web) trait ActionRuntime:
         message_id: &str,
         mode: super::super::rewind::RewindMode,
     ) -> Result<String>;
-    fn restart_session(&self, sessions_dir: &Path, session: &Session) -> Result<()>;
-    fn restart_session_with_agent_pid(
+    fn restart_session(
         &self,
         sessions_dir: &Path,
         session: &Session,
-        _agent_pid: u32,
-    ) -> Result<()> {
-        self.restart_session(sessions_dir, session)
-    }
-    fn restart_session_when_idle(&self, sessions_dir: &Path, session: &Session) -> Result<bool>;
-    fn restart_session_when_idle_with_agent_pid(
+        agent_pid: Option<u32>,
+    ) -> Result<()>;
+    fn restart_session_when_idle(
         &self,
         sessions_dir: &Path,
         session: &Session,
-        _agent_pid: u32,
-    ) -> Result<bool> {
-        self.restart_session_when_idle(sessions_dir, session)
-    }
+        agent_pid: Option<u32>,
+    ) -> Result<bool>;
     fn pane_current_command(&self, tmux_info: &TmuxInfo) -> Option<String>;
     fn capture_pane(&self, tmux_info: &TmuxInfo) -> Result<String>;
     fn send_claude_escape_if_agent_is_running(
@@ -74,6 +68,23 @@ pub(in crate::commands::agent::watch_web) trait ActionRuntime:
 }
 
 pub(in crate::commands::agent::watch_web) struct LiveActionRuntime;
+
+impl LiveActionRuntime {
+    fn is_idle_for_restart(&self, current_session: &Session, requested_session: &Session) -> bool {
+        if current_session.status == super::super::super::types::SessionStatus::Stopped
+            && current_session.updated_at != requested_session.updated_at
+        {
+            return false;
+        }
+        let mut effective_session = current_session.clone();
+        self.include_pending_status(&mut effective_session);
+        let codex_idle = effective_session.status
+            == super::super::super::types::SessionStatus::Paused
+            || effective_session.engine != Engine::Codex
+            || self.codex_thread_is_idle(&effective_session.session_id);
+        super::restart_when_idle::should_restart_when_idle(&effective_session, codex_idle)
+    }
+}
 
 impl ActionRuntime for LiveActionRuntime {
     fn include_pending_status(&self, session: &mut Session) {
@@ -192,80 +203,50 @@ impl ActionRuntime for LiveActionRuntime {
         .map(|session| session.session_id)
     }
 
-    fn restart_session(&self, sessions_dir: &std::path::Path, session: &Session) -> Result<()> {
-        super::super::session_restart::restart_session(
-            sessions_dir,
-            session,
-            &super::super::session_restart::LiveHost,
-        )
-    }
-
-    fn restart_session_with_agent_pid(
+    fn restart_session(
         &self,
         sessions_dir: &std::path::Path,
         session: &Session,
-        agent_pid: u32,
+        agent_pid: Option<u32>,
     ) -> Result<()> {
-        super::super::session_restart::restart_session_with_agent_pid(
-            sessions_dir,
-            session,
-            agent_pid,
-        )
+        match agent_pid {
+            Some(agent_pid) => super::super::session_restart::restart_session_with_agent_pid(
+                sessions_dir,
+                session,
+                agent_pid,
+            ),
+            None => super::super::session_restart::restart_session(
+                sessions_dir,
+                session,
+                &super::super::session_restart::LiveHost,
+            ),
+        }
     }
 
     fn restart_session_when_idle(
         &self,
         sessions_dir: &std::path::Path,
         session: &Session,
+        agent_pid: Option<u32>,
     ) -> Result<bool> {
-        let expected_updated_at = session.updated_at;
-        super::super::session_restart::restart_session_when_idle(
-            sessions_dir,
-            session,
-            &super::super::session_restart::LiveHost,
-            |current_session| {
-                if current_session.status == super::super::super::types::SessionStatus::Stopped
-                    && current_session.updated_at != expected_updated_at
-                {
-                    return false;
-                }
-                let mut effective_session = current_session.clone();
-                self.include_pending_status(&mut effective_session);
-                let codex_idle = effective_session.status
-                    == super::super::super::types::SessionStatus::Paused
-                    || effective_session.engine != Engine::Codex
-                    || self.codex_thread_is_idle(&effective_session.session_id);
-                super::restart_when_idle::should_restart_when_idle(&effective_session, codex_idle)
-            },
-        )
-    }
-
-    fn restart_session_when_idle_with_agent_pid(
-        &self,
-        sessions_dir: &std::path::Path,
-        session: &Session,
-        agent_pid: u32,
-    ) -> Result<bool> {
-        let expected_updated_at = session.updated_at;
-        super::super::session_restart::restart_session_when_idle_with_agent_pid(
-            sessions_dir,
-            session,
-            agent_pid,
-            |current_session| {
-                if current_session.status == super::super::super::types::SessionStatus::Stopped
-                    && current_session.updated_at != expected_updated_at
-                {
-                    return false;
-                }
-                let mut effective_session = current_session.clone();
-                self.include_pending_status(&mut effective_session);
-                let codex_idle = effective_session.status
-                    == super::super::super::types::SessionStatus::Paused
-                    || effective_session.engine != Engine::Codex
-                    || self.codex_thread_is_idle(&effective_session.session_id);
-                super::restart_when_idle::should_restart_when_idle(&effective_session, codex_idle)
-            },
-        )
+        let is_idle =
+            |current_session: &Session| self.is_idle_for_restart(current_session, session);
+        match agent_pid {
+            Some(agent_pid) => {
+                super::super::session_restart::restart_session_when_idle_with_agent_pid(
+                    sessions_dir,
+                    session,
+                    agent_pid,
+                    is_idle,
+                )
+            }
+            None => super::super::session_restart::restart_session_when_idle(
+                sessions_dir,
+                session,
+                &super::super::session_restart::LiveHost,
+                is_idle,
+            ),
+        }
     }
 
     fn pane_current_command(&self, tmux_info: &TmuxInfo) -> Option<String> {
