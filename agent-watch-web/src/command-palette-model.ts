@@ -174,6 +174,24 @@ function baseCommands(): PaletteCommandItem[] {
       label: 'Close all done',
       description: 'Close every done session',
     },
+    {
+      type: 'command',
+      id: 'restart-all-now',
+      label: 'Restart all sessions now',
+      description: 'Restart every live session immediately',
+    },
+    {
+      type: 'command',
+      id: 'restart-all-when-idle',
+      label: 'Restart all sessions when idle',
+      description: 'Restart every live session after it becomes idle',
+    },
+    {
+      type: 'command',
+      id: 'cancel-all-restarts',
+      label: 'Cancel all scheduled restarts',
+      description: 'Cancel every restart scheduled for when idle',
+    },
   ]
 }
 

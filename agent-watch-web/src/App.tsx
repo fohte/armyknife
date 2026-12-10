@@ -197,6 +197,9 @@ function AppContent() {
     restartSession,
     pendingFocusSessionId,
     closeDoneSessions,
+    restartAllDialogState,
+    cancelRestartAllDialog,
+    confirmRestartAll,
     toggleToday,
   } = useCommandPaletteController({
     sessions: sessionsWithElapsedTime,
@@ -419,6 +422,7 @@ function AppContent() {
           closeConfirmationSession,
           closeConfirmationChildren,
           discardConfirmation,
+          restartAllDialogState,
         }}
         updateNoticeVersion={
           availableVersion === dismissedVersion ? null : availableVersion
@@ -479,6 +483,8 @@ function AppContent() {
           onComposerFocusRequestHandled: handleComposerFocusRequest,
           focusSession,
           runPaletteCommand,
+          cancelRestartAllDialog,
+          confirmRestartAll,
           navigate,
           clearLinkedMessage,
           closeMobileNav,

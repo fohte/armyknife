@@ -11,6 +11,12 @@ import {
 import { getCommandPaletteShortcut } from '#command-palette-shortcut'
 import { useSessionConversationCache } from '#components/session-conversation-cache'
 import { clearSessionAttachments } from '#components/use-composer-message'
+import {
+  cancelAllRestarts,
+  getRestartAllPreview,
+  restartAllSessions,
+} from '#restart-all-http'
+import type { RestartAllDialogState, RestartAllMode } from '#restart-all-types'
 import { isLivingDirectChildOf } from '#session-child-state'
 import type { HistoryMode, SessionHistoryState } from '#session-history'
 import { createSessionNavigationActions } from '#session-navigation-actions'
@@ -48,6 +54,17 @@ type CommandPaletteControllerOptions = {
     operation: SessionOperation,
   ) => Promise<Result<unknown, SessionOperationError>>
   startAsyncAction?: (options: StartAsyncActionOptions) => number
+  restartAllApi?: {
+    getPreview: typeof getRestartAllPreview
+    restartSessions: typeof restartAllSessions
+    cancelAll: typeof cancelAllRestarts
+  }
+}
+
+const defaultRestartAllApi = {
+  getPreview: getRestartAllPreview,
+  restartSessions: restartAllSessions,
+  cancelAll: cancelAllRestarts,
 }
 
 export function useCommandPaletteController({
@@ -65,18 +82,24 @@ export function useCommandPaletteController({
   conversationOpen,
   runOperation,
   startAsyncAction,
+  restartAllApi: restartAllApiOverride,
 }: CommandPaletteControllerOptions) {
+  const restartAllApi = restartAllApiOverride ?? defaultRestartAllApi
   const sessionConversationCache = useSessionConversationCache()
   const [isOpen, setIsOpen] = useState(false)
   const [pendingFocusSessionId, setPendingFocusSessionId] = useState<
     string | null
   >(null)
+  const [restartAllDialogState, setRestartAllDialogState] =
+    useState<RestartAllDialogState | null>(null)
   const [recentSessionIds, setRecentSessionIds] = useState(() =>
     readRecentSessionIds(getRecentSessionStorage()),
   )
   const closeQueue = useRef<CloseBatch[]>([])
   const pendingCloseSessionIds = useRef(new Set<string>())
   const closeBatchInFlight = useRef(false)
+  const restartAllOperationGeneration = useRef(0)
+  const restartAllOperationInFlight = useRef(false)
   const focusSession = useCallback(
     async (id: string) => {
       setPendingFocusSessionId(id)
@@ -300,6 +323,53 @@ export function useCommandPaletteController({
   const runCommand = useCallback(
     async (command: Extract<PaletteItem, { type: 'command' }>) => {
       setIsOpen(false)
+      if (
+        command.id === 'restart-all-now' ||
+        command.id === 'restart-all-when-idle'
+      ) {
+        if (restartAllOperationInFlight.current) return
+        restartAllOperationInFlight.current = true
+        const generation = ++restartAllOperationGeneration.current
+        const mode: RestartAllMode =
+          command.id === 'restart-all-now' ? 'immediate' : 'whenIdle'
+        setRestartAllDialogState({ kind: 'loading-preview', mode })
+        const preview = await restartAllApi.getPreview()
+        if (generation !== restartAllOperationGeneration.current) return
+        restartAllOperationInFlight.current = false
+        preview.match(
+          (value) => {
+            setRestartAllDialogState({ kind: 'confirm', mode, preview: value })
+          },
+          (error) => {
+            setRestartAllDialogState({
+              kind: 'error',
+              message: error.message || 'Could not check restart targets.',
+            })
+          },
+        )
+        return
+      }
+      if (command.id === 'cancel-all-restarts') {
+        if (restartAllOperationInFlight.current) return
+        restartAllOperationInFlight.current = true
+        const generation = ++restartAllOperationGeneration.current
+        setRestartAllDialogState({ kind: 'canceling' })
+        const response = await restartAllApi.cancelAll()
+        if (generation !== restartAllOperationGeneration.current) return
+        restartAllOperationInFlight.current = false
+        response.match(
+          (value) => {
+            setRestartAllDialogState({ kind: 'cancel-result', response: value })
+          },
+          (error) => {
+            setRestartAllDialogState({
+              kind: 'error',
+              message: error.message || 'Could not cancel scheduled restarts.',
+            })
+          },
+        )
+        return
+      }
       switch (command.id) {
         case 'switch-board':
           setFocusedProjectName(null)
@@ -315,8 +385,54 @@ export function useCommandPaletteController({
           return
       }
     },
-    [closeDoneSessions, navigate, sessions, setError, setFocusedProjectName],
+    [
+      closeDoneSessions,
+      navigate,
+      restartAllOperationInFlight,
+      restartAllOperationGeneration,
+      restartAllApi,
+      sessions,
+      setFocusedProjectName,
+    ],
   )
+
+  const cancelRestartAllDialog = useCallback(() => {
+    restartAllOperationGeneration.current += 1
+    restartAllOperationInFlight.current = false
+    setRestartAllDialogState(null)
+  }, [])
+
+  const confirmRestartAll = useCallback(async () => {
+    if (restartAllDialogState?.kind !== 'confirm') return
+    if (restartAllOperationInFlight.current) return
+    const { mode, preview } = restartAllDialogState
+    if (preview.targets.length === 0) return
+    restartAllOperationInFlight.current = true
+    const generation = ++restartAllOperationGeneration.current
+    setRestartAllDialogState({ kind: 'submitting', mode, preview })
+    const response = await restartAllApi.restartSessions(
+      mode,
+      preview.targets.map(({ sessionId }) => sessionId),
+    )
+    if (generation !== restartAllOperationGeneration.current) return
+    restartAllOperationInFlight.current = false
+    response.match(
+      (value) => {
+        setRestartAllDialogState({
+          kind: 'restart-result',
+          mode,
+          preview,
+          response: value,
+        })
+      },
+      (error) => {
+        setRestartAllDialogState({
+          kind: 'error',
+          message: error.message || 'Could not restart the sessions.',
+        })
+      },
+    )
+  }, [restartAllApi, restartAllDialogState])
 
   useEffect(() => {
     const { modifier } = getCommandPaletteShortcut(navigator.platform)
@@ -345,6 +461,9 @@ export function useCommandPaletteController({
     restartSession,
     pendingFocusSessionId,
     closeDoneSessions,
+    restartAllDialogState,
+    cancelRestartAllDialog,
+    confirmRestartAll,
     toggleToday,
     runCommand,
   }

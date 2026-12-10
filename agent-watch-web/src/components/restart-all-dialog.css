@@ -1,0 +1,49 @@
+.restart-all-dialog {
+  width: min(520px, calc(100vw - 32px));
+}
+
+.restart-all-dialog-summary {
+  display: block;
+  color: var(--aw-text-secondary);
+  font-size: 13px;
+}
+
+.restart-all-dialog-list {
+  max-height: min(240px, 32vh);
+  overflow: auto;
+  margin-top: 16px;
+}
+
+.restart-all-dialog-list h3 {
+  margin: 0 0 6px;
+  color: var(--aw-text-primary);
+  font-size: 13px;
+}
+
+.restart-all-dialog-list ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.restart-all-dialog-list li {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--aw-bg-palette-muted);
+  font-size: 12px;
+}
+
+.restart-all-dialog-list li strong {
+  overflow: hidden;
+  color: var(--aw-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.restart-all-dialog-list li span {
+  color: var(--aw-text-secondary);
+}
