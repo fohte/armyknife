@@ -127,34 +127,33 @@ fn restart_session_locked(
     let stop_outcome = match host.stop_agent(&session) {
         Ok(outcome) => outcome,
         Err(error) => {
-            if let Err(marker_error) = clear_restart_marker(sessions_dir, &session.session_id) {
-                return Err(error).context(format!(
-                    "could not clear the restart marker after stop failed: {marker_error:#}"
-                ));
-            }
-            return Err(error);
+            return Err(error_after_clearing_restart_marker(
+                sessions_dir,
+                &session.session_id,
+                error,
+                "stop failed",
+            ));
         }
     };
 
     if stop_outcome == StopOutcome::NotStopped {
-        let error = anyhow::Error::new(AgentNotRunningError);
-        if let Err(marker_error) = clear_restart_marker(sessions_dir, &session.session_id) {
-            return Err(error).context(format!(
-                "could not clear the restart marker after the agent was not running: {marker_error:#}"
-            ));
-        }
-        return Err(error);
+        return Err(error_after_clearing_restart_marker(
+            sessions_dir,
+            &session.session_id,
+            anyhow::Error::new(AgentNotRunningError),
+            "the agent was not running",
+        ));
     }
 
     if let Err(error) = pause_session_after_stop(sessions_dir, &session.session_id)
         .context("could not persist the paused session after stopping the agent")
     {
-        if let Err(marker_error) = clear_restart_marker(sessions_dir, &session.session_id) {
-            return Err(error).context(format!(
-                "could not clear the restart marker after pausing failed: {marker_error:#}"
-            ));
-        }
-        return Err(error);
+        return Err(error_after_clearing_restart_marker(
+            sessions_dir,
+            &session.session_id,
+            error,
+            "pausing failed",
+        ));
     }
     host.respawn_session(&session, stop_outcome)?;
     Ok(true)
@@ -201,6 +200,20 @@ fn clear_restart_marker(sessions_dir: &Path, session_id: &str) -> Result<()> {
         session.updated_at = Utc::now();
         true
     })
+}
+
+fn error_after_clearing_restart_marker(
+    sessions_dir: &Path,
+    session_id: &str,
+    error: anyhow::Error,
+    reason: &str,
+) -> anyhow::Error {
+    match clear_restart_marker(sessions_dir, session_id) {
+        Ok(()) => error,
+        Err(marker_error) => error.context(format!(
+            "could not clear the restart marker after {reason}: {marker_error:#}"
+        )),
+    }
 }
 
 fn pause_session_after_stop(sessions_dir: &Path, session_id: &str) -> Result<()> {

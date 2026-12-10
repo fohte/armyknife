@@ -582,8 +582,11 @@ async fn pending_restart_is_cleared_for_a_paused_session_without_a_running_agent
     session.status = SessionStatus::Paused;
     action_context.save_session(&session);
     set_pending_restart(&action_context, true);
-    *action_context.runtime.restart_error.lock().unwrap() =
-        Some("agent is not running".to_string());
+    *action_context
+        .runtime
+        .restart_agent_not_running
+        .lock()
+        .unwrap() = true;
 
     let result = process_pending_restart(&action_context).await;
     let saved_session = store::load_session_from(

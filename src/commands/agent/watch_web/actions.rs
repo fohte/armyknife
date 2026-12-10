@@ -2442,7 +2442,9 @@ mod tests {
             .await
             .unwrap();
 
-        let can_restart = status != SessionStatus::Ended && has_pane && !sweep_signaled;
+        let can_restart = !matches!(status, SessionStatus::Ended | SessionStatus::Paused)
+            && has_pane
+            && !sweep_signaled;
         let mut expected = json!({
             "status": StatusCode::OK.as_u16(),
             "body": {
