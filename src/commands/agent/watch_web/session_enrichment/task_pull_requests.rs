@@ -489,7 +489,7 @@ mod tests {
             .pull_requests(std::slice::from_ref(&session), &metadata)
             .await;
         cache
-            .invalidate_pull_request("SAMPLE-OWNER", "SAMPLE-REPOSITORY", 11)
+            .invalidate_pull_request("EXAMPLE-OWNER", "EXAMPLE-REPOSITORY", 11)
             .await;
         let _ = receiver.changed().await;
         let _ = cache
