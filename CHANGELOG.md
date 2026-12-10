@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1141](https://github.com/fohte/armyknife/compare/v0.1.1140...v0.1.1141) (2026-12-10)
+
+
+### Features
+
+* **agent/watch-web:** bulk restart API ([#2785](https://github.com/fohte/armyknife/issues/2785)) ([303a98b](https://github.com/fohte/armyknife/commit/303a98b6817b579eebe38a6c55c40f933413b15b))
+
 ## [0.1.1140](https://github.com/fohte/armyknife/compare/v0.1.1139...v0.1.1140) (2026-12-10)
 
 
