@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.1142](https://github.com/fohte/armyknife/compare/v0.1.1141...v0.1.1142) (2026-12-10)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** hide merge on PR conflicts ([#2788](https://github.com/fohte/armyknife/issues/2788)) ([f3d8d23](https://github.com/fohte/armyknife/commit/f3d8d23714b64d3741983197e3cf02f55d4df416))
+* **agent-watch-web:** refresh merged PRs ([#2790](https://github.com/fohte/armyknife/issues/2790)) ([ee74be9](https://github.com/fohte/armyknife/commit/ee74be921deaa35e9c86c00b34080de913842943))
+* **agent/watch-web:** include mergeable in test fixture ([#2791](https://github.com/fohte/armyknife/issues/2791)) ([5665b4e](https://github.com/fohte/armyknife/commit/5665b4ee4a2548902a4d9da034cb07e579364c3c))
+
 ## [0.1.1141](https://github.com/fohte/armyknife/compare/v0.1.1140...v0.1.1141) (2026-12-10)
 
 
