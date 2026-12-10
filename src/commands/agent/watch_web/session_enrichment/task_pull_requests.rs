@@ -396,8 +396,7 @@ pub(super) async fn fetch_pull_requests(
 mod tests {
     use super::super::test_support::{
         PullRequestFetcherHarness, cache_with_fetchers, pull_request_fetcher_harness,
-        pull_request_progress, session_pull_request_info, session_with_branch,
-        wait_for_refresh_with_timeout,
+        session_pull_request_info, session_with_branch, wait_for_refresh_with_timeout,
     };
     use super::super::{
         EnrichmentUpdates, FETCH_TIMEOUT, SessionTaskMetadata, TaskMetadataFetcher,
@@ -407,6 +406,7 @@ mod tests {
     use rstest::rstest;
     use std::collections::{HashMap, HashSet};
     use std::sync::Arc;
+    use std::sync::atomic::Ordering;
 
     #[rstest]
     #[tokio::test]
