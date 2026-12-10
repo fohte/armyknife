@@ -32,7 +32,7 @@ export const ImmediateConfirmation: Story = {
 }
 
 export const WhenIdleConfirmation: Story = {
-  name: 'The confirmation waits for every session to become idle',
+  name: 'Each session restarts when its own work becomes idle',
   args: {
     state: { kind: 'confirm', mode: 'whenIdle', preview },
   },

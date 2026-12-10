@@ -16,6 +16,29 @@ function dialogText() {
   )
 }
 
+function renderConfirmation(
+  mode: 'immediate' | 'whenIdle',
+  targets: readonly { sessionId: string }[],
+  onCancel: () => void,
+  onConfirm: () => void,
+) {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <RestartAllDialog
+        sessions={[]}
+        state={{
+          kind: 'confirm',
+          mode,
+          preview: { targets: [...targets], excluded: [], unknown: [] },
+        }}
+        onCancel={onCancel}
+        onConfirm={onConfirm}
+      />,
+    )
+  })
+}
+
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   container = document.createElement('div')
@@ -127,4 +150,83 @@ it('shows the count canceled and the reason each cancellation failed', () => {
     'The session is unavailable.',
     'Done',
   ])
+})
+
+it('shows which work an immediate restart interrupts', () => {
+  const onCancel = vi.fn()
+  const onConfirm = vi.fn()
+  renderConfirmation(
+    'immediate',
+    [{ sessionId: 'live-session' }],
+    onCancel,
+    onConfirm,
+  )
+
+  expect(dialogText()).toEqual([
+    'Restart all live sessions now?',
+    'Immediate restart stops each current turn, background task, and subagent before resuming the same conversation.',
+    '1 to restart · 0 excluded · 0 unknown',
+    'Cancel',
+    'Restart all now',
+  ])
+})
+
+it('disables immediate restart when no targets are available', () => {
+  const onCancel = vi.fn()
+  const onConfirm = vi.fn()
+  renderConfirmation('immediate', [], onCancel, onConfirm)
+  const confirmButton = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
+  ).find((button) => button.textContent.trim() === 'Restart all now')
+  if (confirmButton === undefined) {
+    throw new Error('Expected a restart button')
+  }
+  expect(confirmButton.disabled).toBe(true)
+})
+
+it('calls the cancel callback when cancel is clicked', () => {
+  const onCancel = vi.fn()
+  const onConfirm = vi.fn()
+  renderConfirmation(
+    'whenIdle',
+    [{ sessionId: 'live-session' }],
+    onCancel,
+    onConfirm,
+  )
+  const buttons = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
+  )
+  const cancelButton = buttons.find(
+    (button) => button.textContent.trim() === 'Cancel',
+  )
+  if (cancelButton === undefined) {
+    throw new Error('Expected a cancel button')
+  }
+  act(() => {
+    cancelButton.click()
+  })
+
+  expect(onCancel.mock.calls).toEqual([[]])
+})
+
+it('calls the confirm callback when restart is confirmed', () => {
+  const onCancel = vi.fn()
+  const onConfirm = vi.fn()
+  renderConfirmation(
+    'whenIdle',
+    [{ sessionId: 'live-session' }],
+    onCancel,
+    onConfirm,
+  )
+  const confirmButton = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
+  ).find((button) => button.textContent.trim() === 'Restart all when idle')
+  if (confirmButton === undefined) {
+    throw new Error('Expected a confirmation button')
+  }
+  act(() => {
+    confirmButton.click()
+  })
+
+  expect(onConfirm.mock.calls).toEqual([[]])
 })
