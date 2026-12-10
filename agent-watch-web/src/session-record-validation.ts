@@ -31,6 +31,10 @@ export function isPullRequest(value: unknown): value is PullRequest {
     (value['headSha'] === undefined ||
       value['headSha'] === null ||
       typeof value['headSha'] === 'string') &&
+    (value['mergeable'] === undefined ||
+      value['mergeable'] === 'MERGEABLE' ||
+      value['mergeable'] === 'CONFLICTING' ||
+      value['mergeable'] === 'UNKNOWN') &&
     (value['ciState'] === undefined ||
       value['ciState'] === 'Waiting' ||
       value['ciState'] === 'InProgress' ||

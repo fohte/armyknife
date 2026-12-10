@@ -32,6 +32,7 @@ export type PullRequest = {
   title?: string
   url?: string
   headSha?: string | null
+  mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN'
   ciState?: 'Waiting' | 'InProgress' | 'Successful' | 'Failed' | 'Unknown'
   isCurrentBranch?: boolean
 }

@@ -571,6 +571,7 @@ mod tests {
             },
             ci_state,
             head_sha: None,
+            mergeable: None,
         }
     }
 
