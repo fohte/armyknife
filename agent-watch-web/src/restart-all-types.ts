@@ -1,6 +1,6 @@
 export type RestartAllMode = 'immediate' | 'whenIdle'
 
-export type RestartAllSessionReason = {
+type RestartAllSessionReason = {
   sessionId: string
   reason: string
 }
@@ -11,7 +11,7 @@ export type RestartAllPreview = {
   unknown: RestartAllSessionReason[]
 }
 
-export type RestartAllResult = {
+type RestartAllResult = {
   sessionId: string
   outcome: 'restarted' | 'scheduled' | 'excluded' | 'failed'
   reason?: string
