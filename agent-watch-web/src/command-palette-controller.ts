@@ -49,7 +49,7 @@ type CommandPaletteControllerOptions = {
     operation: SessionOperation,
   ) => Promise<Result<unknown, SessionOperationError>>
   startAsyncAction: (options: StartAsyncActionOptions) => number
-  restartAllApi?: Parameters<typeof useRestartAllController>[0]
+  restartAllApi?: Parameters<typeof useRestartAllController>[1]
 }
 
 export function useCommandPaletteController({
