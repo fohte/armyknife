@@ -150,7 +150,7 @@ it('right-aligns the quota reset time', () => {
   expect(getComputedStyle(resetTime).textAlign).toBe('right')
 })
 
-it('shows each proxy account reset and sums remaining quota by window', () => {
+it('shows weekly-only proxy quota and account retry times', () => {
   const nowSeconds = 1_800_000_000
   const proxyUsage: CliproxyApiUsage = {
     error: null,
@@ -181,22 +181,24 @@ it('shows each proxy account reset and sums remaining quota by window', () => {
       {
         id: 'fixture-account-maple',
         label: 'Maple',
-        status: 'reauthentication required',
-        statusMessage: 'session expired',
+        status: 'error',
+        statusMessage: 'weekly quota exhausted',
         disabled: false,
         unavailable: true,
         nextRetryAfter: '2030-01-15T12:30:00Z',
-        cooldowns: [{ reason: 'authentication' }],
+        cooldowns: [
+          { reason: 'weekly quota', retry_at: '2030-01-15T12:45:00Z' },
+        ],
         quota: {
           observedAt: new Date((nowSeconds - 60) * 1_000).toISOString(),
           fiveHour: {
-            status: 'rejected',
-            usedPercentage: 68,
-            resetsAt: nowSeconds + 7_200,
+            status: null,
+            usedPercentage: null,
+            resetsAt: null,
           },
           sevenDay: {
-            status: 'allowed',
-            usedPercentage: 25,
+            status: 'rejected',
+            usedPercentage: 100,
             resetsAt: nowSeconds + 172_800,
           },
         },
@@ -227,15 +229,15 @@ it('shows each proxy account reset and sums remaining quota by window', () => {
       ],
       [
         'Maple',
-        'reauthentication required: session expired · unavailable · retry after 2030-01-15T12:30:00Z',
+        'error: weekly quota exhausted · unavailable · retry after 2030-01-15T12:30:00Z, 2030-01-15T12:45:00Z',
         [
-          ['68%', '2h0m'],
-          ['25%', '2d0h'],
+          ['--', '--'],
+          ['100%', '2d0h'],
         ],
         'Observed 1m ago · 2027-01-15T07:59:00.000Z',
       ],
     ],
-    remaining: 'Remaining total5h 90.0% · 7d 107.0%',
+    remaining: 'Remaining total5h -- · 7d 32.0%',
   })
 })
 

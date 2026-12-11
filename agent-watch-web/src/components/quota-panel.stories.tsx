@@ -80,22 +80,22 @@ const cliProxyApiUsage: CliproxyApiUsage = {
     {
       id: 'fixture-account-maple',
       label: 'Maple',
-      status: 'active',
-      statusMessage: 'ready',
+      status: 'error',
+      statusMessage: 'weekly quota exhausted',
       disabled: false,
-      unavailable: false,
-      nextRetryAfter: null,
-      cooldowns: [],
+      unavailable: true,
+      nextRetryAfter: '2026-11-17T12:30:00Z',
+      cooldowns: [{ reason: 'weekly quota', retry_at: '2026-11-17T12:45:00Z' }],
       quota: {
         observedAt: '2026-11-16T12:00:00Z',
         fiveHour: {
-          status: 'allowed',
-          usedPercentage: 68,
-          resetsAt: nowSeconds + 5_400,
+          status: null,
+          usedPercentage: null,
+          resetsAt: null,
         },
         sevenDay: {
-          status: 'allowed',
-          usedPercentage: 25,
+          status: 'rejected',
+          usedPercentage: 100,
           resetsAt: nowSeconds + 345_600,
         },
       },
@@ -126,7 +126,7 @@ export const BothEnginesShowTheirWindows: Story = {
 }
 
 export const ProxyAccountsShowSeparateResetsAndRemainingTotals: Story = {
-  name: 'The panel shows each proxy account and separate reset times',
+  name: 'The panel shows separate resets and a weekly-only account',
   args: { cliProxyApi: cliProxyApiUsage },
 }
 

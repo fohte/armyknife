@@ -50,7 +50,7 @@ impl UsageSource for LiveUsageSource {
         let transcript_cache = Arc::clone(&self.transcript_cache);
         let codex_home = self.codex_home.clone();
         let codex_quota_cache = Arc::clone(&self.codex_quota_cache);
-        let mut usage = tokio::task::spawn_blocking(move || {
+        let local_usage = tokio::task::spawn_blocking(move || {
             load_usage_response(
                 &store,
                 &transcript_cache,
@@ -58,9 +58,11 @@ impl UsageSource for LiveUsageSource {
                 &codex_quota_cache,
                 rescan_codex_rollouts,
             )
-        })
-        .await??;
-        usage.cli_proxy_api = self.cliproxyapi_source.load().await;
+        });
+        let (local_usage, cli_proxy_api) =
+            tokio::join!(local_usage, self.cliproxyapi_source.load());
+        let mut usage = local_usage??;
+        usage.cli_proxy_api = cli_proxy_api;
         Ok(usage)
     }
 }

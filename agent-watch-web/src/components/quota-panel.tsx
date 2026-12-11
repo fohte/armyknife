@@ -26,6 +26,61 @@ type QuotaPanelProps = {
   nowSeconds?: number
 }
 
+function quotaColor(usedPercentage: number | null) {
+  const severity = getUsageSeverity(usedPercentage)
+  return severity === 'danger'
+    ? '#f87171'
+    : severity === 'warning'
+      ? '#fbbf24'
+      : '#d4d4d8'
+}
+
+function QuotaMeter({
+  engine,
+  label,
+  usedPercentage,
+  ariaValueNow,
+  ariaValueText,
+  expectedPercentage = null,
+}: {
+  engine: string
+  label: string
+  usedPercentage: number | null
+  ariaValueNow?: number
+  ariaValueText: string
+  expectedPercentage?: number | null
+}) {
+  const color = quotaColor(usedPercentage)
+  return (
+    <span
+      aria-label={`${engine} ${label} quota used`}
+      aria-valuemax={100}
+      aria-valuemin={0}
+      aria-valuenow={ariaValueNow ?? usedPercentage ?? undefined}
+      aria-valuetext={ariaValueText}
+      className="quota-meter"
+      role="meter"
+    >
+      {usedPercentage !== null ? (
+        <span
+          className="quota-meter-fill"
+          style={{
+            width: `${String(Math.max(0, Math.min(100, usedPercentage)))}%`,
+            backgroundColor: color,
+          }}
+        />
+      ) : null}
+      {expectedPercentage !== null ? (
+        <span
+          aria-hidden="true"
+          className="quota-meter-pace"
+          style={{ left: `${String(expectedPercentage)}%` }}
+        />
+      ) : null}
+    </span>
+  )
+}
+
 function ProxyQuotaWindow({
   label,
   window,
@@ -40,40 +95,23 @@ function ProxyQuotaWindow({
     window.usedPercentage === null || expired
       ? null
       : Math.round(window.usedPercentage)
-  const severity = getUsageSeverity(usedPercentage)
-  const color =
-    severity === 'danger'
-      ? '#f87171'
-      : severity === 'warning'
-        ? '#fbbf24'
-        : '#d4d4d8'
   return (
     <div className="quota-window">
       <span>{label}</span>
-      <span
-        aria-label={`Claude account ${label} quota used`}
-        aria-valuemax={100}
-        aria-valuemin={0}
-        aria-valuenow={usedPercentage ?? undefined}
-        aria-valuetext={
+      <QuotaMeter
+        ariaValueText={
           usedPercentage === null
             ? 'Unavailable'
             : `${String(usedPercentage)}% used`
         }
-        className="quota-meter"
-        role="meter"
+        engine="Claude account"
+        label={label}
+        usedPercentage={usedPercentage}
+      />
+      <span
+        className="quota-window-percentage"
+        style={{ color: quotaColor(usedPercentage) }}
       >
-        {usedPercentage !== null ? (
-          <span
-            className="quota-meter-fill"
-            style={{
-              width: `${String(Math.max(0, Math.min(100, usedPercentage)))}%`,
-              backgroundColor: color,
-            }}
-          />
-        ) : null}
-      </span>
-      <span className="quota-window-percentage" style={{ color }}>
         {usedPercentage === null ? '--' : `${String(usedPercentage)}%`}
       </span>
       <span
@@ -111,6 +149,32 @@ function formatAccountValue(value: unknown) {
   return JSON.stringify(value)
 }
 
+function cooldownRetryTimes(cooldowns: unknown) {
+  if (!Array.isArray(cooldowns)) return []
+  return cooldowns.flatMap((cooldown: unknown) => {
+    if (
+      cooldown === null ||
+      typeof cooldown !== 'object' ||
+      !('retry_at' in cooldown)
+    ) {
+      return []
+    }
+    const formatted = formatAccountValue(cooldown.retry_at)
+    return formatted === null ? [] : [formatted]
+  })
+}
+
+function retryAfterLabel(account: CliproxyApiAccount) {
+  const retryTimes = [
+    formatAccountValue(account.nextRetryAfter),
+    ...cooldownRetryTimes(account.cooldowns),
+  ].filter((value): value is string => value !== null)
+  const uniqueRetryTimes = [...new Set(retryTimes)]
+  return uniqueRetryTimes.length === 0
+    ? ''
+    : ` · retry after ${uniqueRetryTimes.join(', ')}`
+}
+
 function totalRemaining(
   accounts: CliproxyApiAccount[],
   window: 'fiveHour' | 'sevenDay',
@@ -143,7 +207,6 @@ function CliproxyApiAccountRow({
   const status = [account.status, account.statusMessage]
     .filter((value) => value !== null)
     .join(': ')
-  const retryAfter = formatAccountValue(account.nextRetryAfter)
   const name = account.label ?? account.id
   return (
     <div className="quota-proxy-account">
@@ -154,7 +217,7 @@ function CliproxyApiAccountRow({
         {status || 'Status unavailable'}
         {account.disabled ? ' · disabled' : ''}
         {account.unavailable ? ' · unavailable' : ''}
-        {retryAfter === null ? '' : ` · retry after ${retryAfter}`}
+        {retryAfterLabel(account)}
       </span>
       <ProxyQuotaWindow
         label="5h"
@@ -198,13 +261,7 @@ function QuotaWindow({
     currentWindow === null
       ? null
       : getExpectedUsagePercentage(currentWindow, nowSeconds)
-  const severity = getUsageSeverity(usedPercentage)
-  const color =
-    severity === 'danger'
-      ? '#f87171'
-      : severity === 'warning'
-        ? '#fbbf24'
-        : '#d4d4d8'
+  const color = quotaColor(usedPercentage)
   const reset =
     currentWindow === null
       ? '--'
@@ -221,37 +278,19 @@ function QuotaWindow({
   return (
     <div className="quota-window" title={landingDescription ?? undefined}>
       <span>{label}</span>
-      <span
-        aria-label={`${engine} ${label} quota used`}
-        aria-valuemax={100}
-        aria-valuemin={0}
-        aria-valuenow={usedPercentage ?? 0}
-        aria-valuetext={
+      <QuotaMeter
+        ariaValueNow={usedPercentage ?? 0}
+        ariaValueText={
           landingDescription ??
           (usedPercentage === null
             ? 'Unavailable'
             : `${String(usedPercentage)}% used`)
         }
-        className="quota-meter"
-        role="meter"
-      >
-        {usedPercentage !== null ? (
-          <span
-            className="quota-meter-fill"
-            style={{
-              width: `${String(Math.max(0, Math.min(100, usedPercentage)))}%`,
-              backgroundColor: color,
-            }}
-          />
-        ) : null}
-        {expectedPercentage !== null ? (
-          <span
-            aria-hidden="true"
-            className="quota-meter-pace"
-            style={{ left: `${String(expectedPercentage)}%` }}
-          />
-        ) : null}
-      </span>
+        engine={engine}
+        expectedPercentage={expectedPercentage}
+        label={label}
+        usedPercentage={usedPercentage}
+      />
       <span className="quota-window-percentage" style={{ color }}>
         {usedPercentage === null ? '--' : `${String(usedPercentage)}%`}
       </span>

@@ -11,14 +11,18 @@ use crate::commands::agent::usage::model::{
 
 const URL_ENV: &str = "ARMYKNIFE_CLIPROXYAPI_URL";
 const API_KEY_ENV: &str = "ARMYKNIFE_CLIPROXYAPI_API_KEY";
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 const CREDENTIALS_PATH: &str = "/v8/management/credentials";
 
 #[derive(Clone)]
 pub(super) enum Source {
     Disabled,
     ConfigurationError(String),
-    Configured { base_url: String, api_key: String },
+    Configured {
+        endpoint: String,
+        api_key: String,
+        client: reqwest::Client,
+    },
 }
 
 impl Source {
@@ -30,7 +34,20 @@ impl Source {
         match (base_url, api_key) {
             (None, None) => Self::Disabled,
             (Some(base_url), Some(api_key)) if !base_url.is_empty() && !api_key.is_empty() => {
-                Self::Configured { base_url, api_key }
+                let client = reqwest::Client::builder()
+                    .timeout(REQUEST_TIMEOUT)
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build();
+                match client {
+                    Ok(client) => Self::Configured {
+                        endpoint: format!("{}{}", base_url.trim_end_matches('/'), CREDENTIALS_PATH),
+                        api_key,
+                        client,
+                    },
+                    Err(_) => Self::ConfigurationError(
+                        "CLIProxyAPI client could not be created".to_owned(),
+                    ),
+                }
             }
             (Some(_), Some(_)) => Self::ConfigurationError(format!(
                 "{URL_ENV} and {API_KEY_ENV} must both be non-empty"
@@ -43,22 +60,26 @@ impl Source {
         match self {
             Self::Disabled => None,
             Self::ConfigurationError(error) => Some(failure(error.clone())),
-            Self::Configured { base_url, api_key } => {
-                Some(fetch(base_url, api_key).await.unwrap_or_else(failure))
-            }
+            Self::Configured {
+                endpoint,
+                api_key,
+                client,
+            } => Some(
+                fetch(client, endpoint, api_key)
+                    .await
+                    .unwrap_or_else(failure),
+            ),
         }
     }
 }
 
-async fn fetch(base_url: &str, api_key: &str) -> Result<CliproxyApiUsage, String> {
-    let client = reqwest::Client::builder()
-        .timeout(REQUEST_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| "CLIProxyAPI client could not be created".to_owned())?;
-    let url = format!("{}{}", base_url.trim_end_matches('/'), CREDENTIALS_PATH);
+async fn fetch(
+    client: &reqwest::Client,
+    endpoint: &str,
+    api_key: &str,
+) -> Result<CliproxyApiUsage, String> {
     let response = client
-        .get(url)
+        .get(endpoint)
         .bearer_auth(api_key)
         .send()
         .await
@@ -177,14 +198,16 @@ mod tests {
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    use super::{Source, fetch};
+    use rstest::rstest;
+
+    use super::Source;
     use crate::commands::agent::usage::model::{
         CliproxyApiAccount, CliproxyApiQuota, CliproxyApiQuotaWindow, CliproxyApiUsage,
         EngineQuotas, UsageResponse,
     };
 
     #[tokio::test]
-    async fn fetches_claude_account_quota_with_bearer_auth_and_keeps_the_key_private() {
+    async fn maps_claude_account_quota_with_normalized_signal_names_and_unix_resets() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/v8/management/credentials"))
@@ -204,28 +227,30 @@ mod tests {
                     "quota": {
                         "observed_at": "2032-01-03T04:05:00Z",
                         "signals": {
-                            "anthropic-ratelimit-unified-5h-utilization": "0.42",
-                            "anthropic-ratelimit-unified-5h-reset": "2032-01-03T05:05:00Z",
-                            "anthropic-ratelimit-unified-5h-status": "allowed",
-                            "anthropic-ratelimit-unified-7d-utilization": "0.68",
-                            "anthropic-ratelimit-unified-7d-reset": "1956870300",
-                            "anthropic-ratelimit-unified-7d-status": "allowed"
+                            "Anthropic-Ratelimit-Unified-5h-Utilization": "0.42",
+                            "Anthropic-Ratelimit-Unified-5h-Reset": "1956719100",
+                            "Anthropic-Ratelimit-Unified-5h-Status": "allowed",
+                            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.68",
+                            "Anthropic-Ratelimit-Unified-7d-Reset": "1956870300",
+                            "Anthropic-Ratelimit-Unified-7d-Status": "allowed"
                         }
                     }
                 }, {
                     "id": "fixture-account-pending",
                     "label": "Pending",
                     "provider": "claude",
-                    "status": "unavailable",
-                    "status_message": "awaiting retry",
+                    "status": "error",
+                    "status_message": "weekly quota exhausted",
                     "disabled": false,
                     "unavailable": true,
-                    "next_retry_after": "2032-01-03T05:10:00Z",
-                    "cooldowns": [{"reason": "authentication"}],
+                    "next_retry_after": "1956719400",
+                    "cooldowns": [{"reason": "weekly quota", "retry_at": "1956719400"}],
                     "quota": {
                         "observed_at": "2032-01-03T03:05:00Z",
                         "signals": {
-                            "anthropic-ratelimit-unified-5h-reset": "2032-01-03T05:05:00Z"
+                            "Anthropic-Ratelimit-Unified-7d-Utilization": "1.0",
+                            "Anthropic-Ratelimit-Unified-7d-Reset": "1956870300",
+                            "Anthropic-Ratelimit-Unified-7d-Status": "rejected"
                         }
                     }
                 }, {
@@ -237,9 +262,10 @@ mod tests {
             .mount(&server)
             .await;
 
-        let usage = fetch(&server.uri(), "synthetic-secret")
+        let usage = Source::from_values(Some(server.uri()), Some("synthetic-secret".to_owned()))
+            .load()
             .await
-            .expect("the fixture credentials response should parse");
+            .expect("configured source should return quota data");
 
         assert_eq!(
             usage,
@@ -263,11 +289,7 @@ mod tests {
                             five_hour: CliproxyApiQuotaWindow {
                                 status: Some("allowed".to_owned()),
                                 used_percentage: Some(42.0),
-                                resets_at: Some(
-                                    DateTime::parse_from_rfc3339("2032-01-03T05:05:00Z")
-                                        .expect("fixture timestamp should parse")
-                                        .timestamp(),
-                                ),
+                                resets_at: Some(1_956_719_100),
                             },
                             seven_day: CliproxyApiQuotaWindow {
                                 status: Some("allowed".to_owned()),
@@ -279,12 +301,14 @@ mod tests {
                     CliproxyApiAccount {
                         id: "fixture-account-pending".to_owned(),
                         label: Some("Pending".to_owned()),
-                        status: Some("unavailable".to_owned()),
-                        status_message: Some("awaiting retry".to_owned()),
+                        status: Some("error".to_owned()),
+                        status_message: Some("weekly quota exhausted".to_owned()),
                         disabled: false,
                         unavailable: true,
-                        next_retry_after: Some(json!("2032-01-03T05:10:00Z")),
-                        cooldowns: Some(json!([{"reason": "authentication"}])),
+                        next_retry_after: Some(json!("1956719400")),
+                        cooldowns: Some(
+                            json!([{"reason": "weekly quota", "retry_at": "1956719400"}])
+                        ),
                         quota: CliproxyApiQuota {
                             observed_at: Some(
                                 DateTime::parse_from_rfc3339("2032-01-03T03:05:00Z")
@@ -294,16 +318,12 @@ mod tests {
                             five_hour: CliproxyApiQuotaWindow {
                                 status: None,
                                 used_percentage: None,
-                                resets_at: Some(
-                                    DateTime::parse_from_rfc3339("2032-01-03T05:05:00Z")
-                                        .expect("fixture timestamp should parse")
-                                        .timestamp(),
-                                ),
+                                resets_at: None,
                             },
                             seven_day: CliproxyApiQuotaWindow {
-                                status: None,
-                                used_percentage: None,
-                                resets_at: None,
+                                status: Some("rejected".to_owned()),
+                                used_percentage: Some(100.0),
+                                resets_at: Some(1_956_870_300),
                             },
                         },
                     }
@@ -311,66 +331,61 @@ mod tests {
                 error: None,
             },
         );
+    }
+
+    #[tokio::test]
+    async fn keeps_proxy_api_key_out_of_usage_response() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v8/management/credentials"))
+            .and(header("authorization", "Bearer synthetic-secret"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"files": []})))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let cli_proxy_api =
+            Source::from_values(Some(server.uri()), Some("synthetic-secret".to_owned()))
+                .load()
+                .await;
         let serialized = serde_json::to_value(UsageResponse {
             sessions: Vec::new(),
             quotas: EngineQuotas::default(),
-            cli_proxy_api: Some(usage),
+            cli_proxy_api,
         })
         .expect("usage response should serialize");
+
         assert_eq!(
             serialized,
             json!({
                 "sessions": [],
                 "quotas": {"claude": null, "codex": null},
-                "cliProxyApi": {
-                    "accounts": [{
-                    "id": "fixture-account",
-                    "label": "Primary",
-                    "status": "active",
-                    "statusMessage": "ready",
-                    "disabled": false,
-                    "unavailable": false,
-                    "nextRetryAfter": null,
-                    "cooldowns": [],
-                    "quota": {
-                        "observedAt": "2032-01-03T04:05:00Z",
-                        "fiveHour": {
-                            "status": "allowed",
-                            "usedPercentage": 42.0,
-                            "resetsAt": 1956719100
-                        },
-                        "sevenDay": {
-                            "status": "allowed",
-                            "usedPercentage": 68.0,
-                            "resetsAt": 1956870300
-                        }
-                    }
-                    }, {
-                    "id": "fixture-account-pending",
-                    "label": "Pending",
-                    "status": "unavailable",
-                    "statusMessage": "awaiting retry",
-                    "disabled": false,
-                    "unavailable": true,
-                    "nextRetryAfter": "2032-01-03T05:10:00Z",
-                    "cooldowns": [{"reason": "authentication"}],
-                    "quota": {
-                        "observedAt": "2032-01-03T03:05:00Z",
-                        "fiveHour": {
-                            "status": null,
-                            "usedPercentage": null,
-                            "resetsAt": 1956719100
-                        },
-                        "sevenDay": {
-                            "status": null,
-                            "usedPercentage": null,
-                            "resetsAt": null
-                        }
-                    }
-                    }],
-                    "error": null
-                }
-            })
+                "cliProxyApi": {"accounts": [], "error": null}
+            }),
+        );
+    }
+
+    #[rstest]
+    #[case::zero("0.0", Some(0.0))]
+    #[case::one("1.0", Some(100.0))]
+    #[case::out_of_range("42", None)]
+    #[case::invalid("unknown", None)]
+    fn parses_utilization_fraction(#[case] raw: &str, #[case] expected_percentage: Option<f64>) {
+        let observation = super::QuotaObservation {
+            observed_at: None,
+            signals: std::collections::HashMap::from([(
+                "Anthropic-Ratelimit-Unified-5h-Utilization".to_owned(),
+                raw.to_owned(),
+            )]),
+        };
+
+        assert_eq!(
+            observation.window("5h"),
+            CliproxyApiQuotaWindow {
+                status: None,
+                used_percentage: expected_percentage,
+                resets_at: None,
+            },
         );
     }
 
@@ -384,12 +399,9 @@ mod tests {
             .mount(&server)
             .await;
 
-        let usage = Source::Configured {
-            base_url: server.uri(),
-            api_key: "synthetic-secret".to_owned(),
-        }
-        .load()
-        .await;
+        let usage = Source::from_values(Some(server.uri()), Some("synthetic-secret".to_owned()))
+            .load()
+            .await;
         assert_eq!(
             usage,
             Some(CliproxyApiUsage {
@@ -399,24 +411,39 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn disables_proxy_usage_when_both_values_are_absent() {
-        assert_eq!(super::Source::from_values(None, None).load().await, None);
-    }
-
-    #[tokio::test]
-    async fn reports_partial_proxy_configuration_without_exposing_a_value() {
-        assert_eq!(
-            super::Source::from_values(Some("fixture-base".to_owned()), None)
-                .load()
-                .await,
-            Some(CliproxyApiUsage {
-                accounts: Vec::new(),
-                error: Some(
-                    "ARMYKNIFE_CLIPROXYAPI_URL and ARMYKNIFE_CLIPROXYAPI_API_KEY must both be set"
-                        .to_owned(),
-                ),
-            }),
-        );
+    #[rstest]
+    #[case::both_absent(None, None, None)]
+    #[case::url_only(
+        Some("fixture-base"),
+        None,
+        Some("ARMYKNIFE_CLIPROXYAPI_URL and ARMYKNIFE_CLIPROXYAPI_API_KEY must both be set")
+    )]
+    #[case::api_key_only(
+        None,
+        Some("fixture-key"),
+        Some("ARMYKNIFE_CLIPROXYAPI_URL and ARMYKNIFE_CLIPROXYAPI_API_KEY must both be set")
+    )]
+    #[case::empty_url(
+        Some(""),
+        Some("fixture-key"),
+        Some("ARMYKNIFE_CLIPROXYAPI_URL and ARMYKNIFE_CLIPROXYAPI_API_KEY must both be non-empty")
+    )]
+    #[case::empty_key(
+        Some("fixture-base"),
+        Some(""),
+        Some("ARMYKNIFE_CLIPROXYAPI_URL and ARMYKNIFE_CLIPROXYAPI_API_KEY must both be non-empty")
+    )]
+    async fn proxy_source_configuration(
+        #[case] base_url: Option<&str>,
+        #[case] api_key: Option<&str>,
+        #[case] expected_error: Option<&str>,
+    ) {
+        let source =
+            super::Source::from_values(base_url.map(str::to_owned), api_key.map(str::to_owned));
+        let expected = expected_error.map(|error| CliproxyApiUsage {
+            accounts: Vec::new(),
+            error: Some(error.to_owned()),
+        });
+        assert_eq!(source.load().await, expected);
     }
 }

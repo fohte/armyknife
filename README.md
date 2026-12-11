@@ -1347,9 +1347,9 @@ Assistant replies and to-do/proposal cards can display local images written as M
 
 By default, watch-web accepts loopback Host values. To access it through a proxy or tunnel, set `ARMYKNIFE_WATCH_WEB_ALLOWED_HOSTS` to the comma-separated DNS hostnames it will receive, then forward requests to `127.0.0.1:4317` (or the port selected with `--port`) with matching Host and Origin authorities.
 
-`GET /api/events` sends per-session usage for Claude Code and Codex plus the latest quota for each engine with the `usage` event, and sends `usage-error` when a snapshot cannot be loaded. It emits `review-documents` with the `changed` payload when a PR draft file changes.
+`GET /api/events` sends per-session usage for Claude Code and Codex plus the latest quota for each engine with the `usage` event. When CLIProxyAPI is configured, the event also includes `cliProxyApi` with account quotas. The endpoint sends `usage-error` when a snapshot cannot be loaded and emits `review-documents` with the `changed` payload when a PR draft file changes.
 
-Set both `ARMYKNIFE_CLIPROXYAPI_URL` (the management API base URL) and `ARMYKNIFE_CLIPROXYAPI_API_KEY` to show Claude account quotas from CLIProxyAPI in the quota panel. The panel shows each account's last recorded quota observation, which may be stale when that account has not handled a request. Management API errors appear separately from direct Claude and Codex quotas.
+Set both `ARMYKNIFE_CLIPROXYAPI_URL` (the CLIProxyAPI server root, for example `https://cliproxy.example.invalid`; watch-web appends `/v8/management/credentials`) and `ARMYKNIFE_CLIPROXYAPI_API_KEY` to show Claude account quotas in the quota panel. The panel shows each account's last recorded quota observation, which may be stale when that account has not handled a request. Management API errors appear separately from direct Claude and Codex quotas.
 
 Files sent by an agent are served by `GET /api/sessions/{id}/files/{file_id}` only when recorded for that session, or by `GET /api/sessions/{id}/transcript-files/{tool_use_id}/{index}` only when the session transcript contains the matching file-send record and file index.
 
